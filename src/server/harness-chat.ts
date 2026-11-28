@@ -1618,6 +1618,12 @@ async function startQueuedPastBackgroundTasks(connection: HarnessChatConnection)
   await interruptTurnForQueue(connection, "Stopped its background tasks to run your next message");
 }
 
+/** A refused queue action means the page showed an old copy, so it gets the current queue instead of a request to reload. */
+function queuedPromptChanged(connection: HarnessChatConnection): Error {
+  refreshHarnessPromptQueue(connection);
+  return new Error("Queued message changed. Its status has been updated; try again if it is still queued.");
+}
+
 async function applyQueueCommand(connection: HarnessChatConnection, message: ReturnType<typeof socketMessageSchema.parse>): Promise<void> {
   if (message.type === "forceStartQueuedPrompt") {
     if (!message.queueId || !message.queueRevision) throw new Error("Queued prompt force start is incomplete");
@@ -1632,10 +1638,7 @@ async function applyQueueCommand(connection: HarnessChatConnection, message: Ret
     const current = starting
       ? message.queueRevision === starting.revision || message.queueRevision === starting.revision - 1
       : prioritizeQueuedPrompt(key, message.queueId, revision);
-    if (!current) {
-      refreshHarnessPromptQueue(connection);
-      throw new Error("Queued message changed. Its status has been updated; try again if it is still queued.");
-    }
+    if (!current) throw queuedPromptChanged(connection);
     await resumePromptQueue(connection);
     await interruptTurnForQueue(connection, "Stopped to run the queued prompt you started now");
     return;
@@ -1644,7 +1647,7 @@ async function applyQueueCommand(connection: HarnessChatConnection, message: Ret
     if (!message.queueId || !message.queueRevision || message.message === undefined) throw new Error("Queued prompt edit is incomplete");
     const queued = listQueuedPrompts(queueKey(connection)).find(({ id }) => id === message.queueId);
     // A "starting" prompt no dispatch here owns was cut off by a restart; editing it is how the person settles it.
-    if (!queued || startingIds.has(queued.id)) throw new Error("Queued prompt changed; refresh and try again");
+    if (!queued || startingIds.has(queued.id)) throw queuedPromptChanged(connection);
     if (!message.message.trim()) throw new Error("Queued prompt cannot be empty");
     if (message.queueSettings) await (await getHarnessRuntime(selectedHarness(message.queueSettings))).validateSettings(runtimeSettings(message.queueSettings));
     const added = message.images?.length || message.files?.length ? await editedPromptWithNewAttachments(connection, queued, message.message, message.images ?? [], message.files ?? []) : null;
@@ -1652,13 +1655,13 @@ async function applyQueueCommand(connection: HarnessChatConnection, message: Ret
     const adopt = takesOverQueuedPrompt(queued, connection.author?.accountId) ? connection.author : undefined;
     if (!editQueuedPrompt(queueKey(connection), queued.id, edited.promptText, edited.displayText, message.message, message.queueSettings, message.queueRevision, adopt, added?.attachments)) {
       if (added) await removeAttachments(connection, added.newPaths);
-      throw new Error("Queued prompt changed; refresh and try again");
+      throw queuedPromptChanged(connection);
     }
     publish(connection, { type: "queuedPromptEdited", queueId: queued.id, text: edited.displayText, editableText: message.message, settings: message.queueSettings === undefined ? queued.settings : message.queueSettings, revision: queued.revision + 1, attachments: attachmentList(added?.attachments ?? queued), ...(adopt ? { author: adopt } : {}) });
   } else if (message.type === "cancelQueuedPrompt") {
     if (!message.queueId || !message.queueRevision || startingIds.has(message.queueId)) throw new Error("Queued prompt cancellation is incomplete");
     const queued = cancelQueuedPrompt(queueKey(connection), message.queueId, message.queueRevision);
-    if (!queued) throw new Error("Queued prompt changed; refresh and try again");
+    if (!queued) throw queuedPromptChanged(connection);
     await removeAttachments(connection, queued.attachmentPaths);
     publish(connection, { type: "queuedPromptCancelled", queueId: queued.id });
   } else if (message.type === "swapQueuedPrompts") {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.346.21 — 2026-11-28
+
+- **Queued messages:** When Edit or Delete on a queued message is refused because the message already changed, for example after a second tap on a slow phone connection or after it started, the page now shows the message as it is now and says "Queued message changed. Its status has been updated; try again if it is still queued." Before, it said "Queued prompt changed; refresh and try again" and kept showing the old message until you reloaded the page.
+
 ## 2.346.20 — 2026-11-28
 
 - **Chat on phones:** A long email address under your message no longer sticks out of the message bubble. The time and ticks now move to a second line when they do not fit beside it.

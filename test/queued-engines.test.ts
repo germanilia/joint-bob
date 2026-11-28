@@ -323,6 +323,35 @@ for (const action of ["editQueuedPrompt", "forceStartQueuedPrompt"] as const) {
   });
 }
 
+// fix: a second tap on a phone reached a message that was already edited and started or deleted; the refusal said "refresh and try again" and left the old bubble on the page (homeserver, 2026-11-28).
+for (const action of ["editQueuedPrompt", "cancelQueuedPrompt"] as const) {
+  test(`a repeated ${action} is refused with the current queue for the page`, async (context) => {
+    const opened = openChat(baseUrl, fixture.cookie, fixture.projectId, "new");
+    sockets.push(opened.socket);
+    await waitForChatSession(opened);
+    const sessionId = String(opened.messages.find((frame) => frame.type === "ready")!.sessionId);
+    const { harnessSessions } = await import("../src/server/harness-sessions.js");
+    const { harnessChatConnections, handleHarnessChatMessage, drainHarnessPromptQueue } = await import("../src/server/harness-chat.js");
+    const { enqueuePrompt, listQueuedPrompts } = await import("../src/prompt-queue.js");
+    const shared = [...harnessSessions.values()].find((candidate) => candidate.session.id === sessionId)!;
+    const connection = [...harnessChatConnections].find((candidate) => candidate.shared === shared)!;
+    context.mock.method(shared.session, "prompt", async (input) => { input.onStarted?.(); });
+    const engineLog = process.env.JOINT_BOB_TEST_ENGINE_LOG;
+    delete process.env.JOINT_BOB_TEST_ENGINE_LOG;
+    try {
+      const key = `${fixture.projectId}:${sessionId}`;
+      const queued = enqueuePrompt(key, "first", "first", { messageText: "first", promptSuffix: "", displaySuffix: "", attachmentPaths: [] });
+      const tap = Buffer.from(JSON.stringify({ type: action, queueId: queued.id, queueRevision: queued.revision, ...(action === "editQueuedPrompt" ? { message: "first, edited" } : {}) }));
+      await handleHarnessChatMessage(connection, tap);
+      await drainHarnessPromptQueue(connection);
+      assert.deepEqual(listQueuedPrompts(key), []);
+      const seen = opened.messages.length;
+      await assert.rejects(handleHarnessChatMessage(connection, tap), /Its status has been updated; try again if it is still queued/);
+      await waitFor(opened.messages, () => opened.messages.slice(seen).some((frame) => frame.type === "queuedPrompts" && Array.isArray(frame.prompts) && frame.prompts.length === 0));
+    } finally { process.env.JOINT_BOB_TEST_ENGINE_LOG = engineLog; }
+  });
+}
+
 for (const outcome of ["cancelled", "started", "cancel-failed"] as const) {
   test(`force starting an in-flight Pi queue entry handles ${outcome} without duplicate dispatch`, async (context) => {
     const opened = openChat(baseUrl, fixture.cookie, fixture.projectId, "new");
