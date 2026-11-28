@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.346.20 — 2026-11-28
+
+- **Chat on phones:** A long email address under your message no longer sticks out of the message bubble. The time and ticks now move to a second line when they do not fit beside it.
+
 ## 2.346.19 — 2026-11-28
 
 - **Connection:** When the connection drops while a page is still downloading an answer, as on a phone switching networks, Joint Bob now shows the "No connection to Joint Bob" notice and sends no error report. Before, it showed an error such as "Could not complete GET /api/control-center/board: Failed to fetch" and reported it as an app error.

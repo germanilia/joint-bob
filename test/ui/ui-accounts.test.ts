@@ -138,8 +138,9 @@ test("a user message shows who wrote it, live and after a reload", { timeout: 15
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.getByText("Internal Assistant", { exact: true }).click();
-  await page.getByText("Short one", { exact: true }).click();
+  await page.locator("#projectList .list-row", { hasText: "Internal Assistant" }).locator("button").first().click();
+  await page.locator('[data-filter="all"]').click();
+  await page.locator("#sessionList .list-row", { hasText: "Short one" }).locator("button").first().click();
   await page.getByTestId("chat-message-input").fill("who wrote this");
   await page.locator("#composer").evaluate((form: HTMLFormElement) => form.requestSubmit());
   await page.locator("#messages").getByText("stubbed response", { exact: true }).last().waitFor();
@@ -149,6 +150,18 @@ test("a user message shows who wrote it, live and after a reload", { timeout: 15
   const reloaded = page.locator("#messages .message.user").filter({ hasText: "who wrote this" }).last();
   await reloaded.waitFor();
   assert.equal(await reloaded.getByTestId("message-author").textContent(), `${environment.username}@example.test`, "the reloaded bubble keeps its author");
+  // A phone is too narrow for a long email beside the time, so the footer must wrap.
+  await page.setViewportSize({ width: 360, height: 800 });
+  for (const email of ["iliagerman@gmail.com", `${"very.long.address.".repeat(4)}@example.test`]) {
+    const outside = await reloaded.evaluate((element, text) => {
+      element.querySelector(".message-author")!.textContent = text;
+      const box = element.getBoundingClientRect();
+      return [...element.querySelectorAll(".message-meta > *")]
+        .filter((child) => { const rect = child.getBoundingClientRect(); return rect.left < box.left || rect.right > box.right; })
+        .map((child) => child.className);
+    }, email);
+    assert.deepEqual(outside, [], `the footer stays inside the bubble for ${email}`);
+  }
   assert.equal(await page.locator("#messages .message.user").filter({ hasText: "Single short line" }).getByTestId("message-author").count(), 0, "messages from before authors existed show no name");
 });
 
