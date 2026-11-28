@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.346.18 — 2026-11-28
+
+- **Instructions:** Opening or saving a project's AGENTS.md for a conversation that runs on another machine, while that machine cannot be reached, now says "The conversation's machine did not answer; try again when it is back". Before, it failed with a server error ("fetch failed").
+
 ## 2.346.17 — 2026-11-28
 
 - **Instructions:** Opening a project's AGENTS.md for a conversation that runs on another machine while that machine is restarting now waits and tries again, as other pages already do, instead of showing "This node is starting". Before, the machine's request to try again was dropped on the way to the page.
