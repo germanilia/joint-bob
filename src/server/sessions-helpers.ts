@@ -83,9 +83,13 @@ async function reviewScope(project: ProjectRecord, userId: string, username: str
   };
 }
 
+/**
+ * Callers look one conversation up in this list, so it is not capped: a conversation marked
+ * done sinks below every live one, and Done and the review mark are sent together.
+ */
 export async function listReviewScopeSessions(project: ProjectRecord, userId: string, username: string): Promise<SessionSummary[]> {
   const scope = await reviewScope(project, userId, username);
-  return listHarnessSessions(scope.project, scope.includedSessionPaths, scope.includedSessionIds);
+  return listHarnessSessions(scope.project, scope.includedSessionPaths, scope.includedSessionIds, Infinity);
 }
 
 /** The conversation was marked done at or after its last activity. */

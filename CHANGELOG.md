@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.346.22 — 2026-11-28
+
+- **Reviews:** Marking a conversation done in a project with many conversations no longer fails with "Could not complete PUT …/sessions/reviewed: Conversation not found". The review mark used to look the conversation up only among the first 50 the project lists, and a conversation marked done moves below every open one. It now finds the conversation wherever it sits in the list. Bob's side chat and conversation digests look conversations up the same way and get the same fix.
+
 ## 2.346.21 — 2026-11-28
 
 - **Queued messages:** When Edit or Delete on a queued message is refused because the message already changed, for example after a second tap on a slow phone connection or after it started, the page now shows the message as it is now and says "Queued message changed. Its status has been updated; try again if it is still queued." Before, it said "Queued prompt changed; refresh and try again" and kept showing the old message until you reloaded the page.
