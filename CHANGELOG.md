@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.346.23 — 2026-11-28
+
+- **Deleting conversations:** Deleting a conversation while its turn is running now shows a warning that it was not deleted, and sends no error report. The conversation stays in the list and its turn keeps running. Before, it showed two errors and reported both. Other delete failures are shown and reported as before.
+
 ## 2.346.22 — 2026-11-28
 
 - **Reviews:** Marking a conversation done in a project with many conversations no longer fails with "Could not complete PUT …/sessions/reviewed: Conversation not found". The review mark used to look the conversation up only among the first 50 the project lists, and a conversation marked done moves below every open one. It now finds the conversation wherever it sits in the list. Bob's side chat and conversation digests look conversations up the same way and get the same fix.

@@ -98,6 +98,8 @@ test("conversation actions change the row before the server answers and undo on 
     await row.locator(".session-done-badge").waitFor();
     await page.unroute("**/sessions/done");
 
+    const reports: string[] = [];
+    page.on("request", (request) => { if (request.url().endsWith("/api/client-errors")) reports.push(request.postData() ?? ""); });
     const removal = gate();
     await page.route(`**/api/projects/${project.id}/sessions?sessionId=*`, (route) => route.request().method() === "DELETE" ? removal.handle(route) : route.continue());
     await row.getByTestId("session-menu-button").click();
@@ -110,6 +112,21 @@ test("conversation actions change the row before the server answers and undo on 
     await removal.refuse("Conversation owner is unavailable");
     await page.getByText(/^Could not remove the conversation: .*Conversation owner is unavailable$/).waitFor();
     await row.waitFor();
+    assert.ok(reports.some((report) => report.includes("Conversation owner is unavailable")), "other delete failures are still reported");
+
+    // A running turn refuses the delete: a warning, the row back, and no error report.
+    reports.length = 0;
+    await page.unroute(`**/api/projects/${project.id}/sessions?sessionId=*`);
+    await page.route(`**/api/projects/${project.id}/sessions?sessionId=*`, (route) => route.request().method() === "DELETE"
+      ? route.fulfill({ status: 409, json: { error: "Wait for the current turn to finish before deleting" } }) : route.continue());
+    await row.getByTestId("session-menu-button").click();
+    await page.getByTestId("session-remove-button").click();
+    await page.locator("#confirmAcceptButton").click();
+    await page.locator(".toast-warning").filter({ hasText: "was not deleted. Wait for its current turn to finish." }).waitFor();
+    await row.waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator(".toast-error").filter({ hasText: "current turn" }).count(), 0);
+    assert.deepEqual(reports, []);
     assert.equal((await api<{ sessions: SessionSummary[] }>(node, auth, "GET", `/projects/${project.id}/sessions`)).body.sessions.some((entry) => entry.path === target.path), true, "nothing was deleted");
     assert.deepEqual(errors, []);
   } finally {

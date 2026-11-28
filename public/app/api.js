@@ -31,8 +31,12 @@ function requestFailure(error, path, options, status) {
   else if (cause.name === "SyntaxError") reason = "The server returned an unreadable response.";
   const uncertainWrite = !["GET", "HEAD"].includes(method) && (interrupted || timedOut || status < 400);
   const message = `Could not complete ${method} ${requestPath}: ${reason}${uncertainWrite ? ` ${UNCERTAIN_WRITE}` : ""}`;
+  // Refusing to delete a conversation mid-turn is expected, not an error: nothing is reported, and the
+  // code that asked for the delete shows a warning.
+  const turnRunning = method === "DELETE" && status === 409 && /^\/api\/projects\/[^/]+\/sessions$/.test(requestPath)
+    && cause.message === "Wait for the current turn to finish before deleting";
   const failure = Object.assign(new Error(message, { cause }), {
-    name: cause.name, method, path: requestPath, status, details: cause.details, cancelled,
+    name: cause.name, method, path: requestPath, status, details: cause.details, cancelled, turnRunning,
   });
   // Most callers catch and toast only the message, so record diagnostics here.
   // Never log request headers, bodies or query values.
@@ -42,7 +46,7 @@ function requestFailure(error, path, options, status) {
   if (!cancelled && !options.quietStatuses?.includes(status)) {
     recordFailure({ method, path: requestPath, status, name: cause.name, message: cause.message, reason, details: cause.details, cancelled, uncertainWrite });
     console.warn("API request failed", { method, path: requestPath, status, name: cause.name, message: reason });
-    if (!(options.background && noAnswer)) {
+    if (!(options.background && noAnswer) && !turnRunning) {
       window.dispatchEvent(new CustomEvent("joint-bob-client-error", { detail: { kind: "toast", message } }));
     }
   }

@@ -688,6 +688,7 @@ async function removeSessionFromRow(session, sessionActive) {
     await changeSessionOptimistically(session, { remove: true }, () => api(url, { method: "DELETE" }), renderSessions);
   } catch (error) {
     if (sessionActive && state.activeProjectId === projectId && !state.activeSessionPath) openListedSession(session);
+    if (error.turnRunning) { toast(`“${shortSessionTitle(session)}” was not deleted. Wait for its current turn to finish.`, 8000, "warning"); return; }
     throw new Error(`Could not remove the conversation: ${error.message}`);
   }
   void refreshSessionsQuietly();

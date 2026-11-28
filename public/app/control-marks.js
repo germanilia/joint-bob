@@ -132,7 +132,10 @@ export async function deleteConversations(cards, { redraw, refresh }) {
   const results = await Promise.allSettled(cards.map((card) => api(`/api/projects/${encodeURIComponent(card.projectId)}/sessions?${new URLSearchParams({ sessionId: card.sessionId, engine: card.harnessId })}`, { method: "DELETE" })));
   // Already gone (a cleanup or another machine deleted it first) is what was asked for: nothing to tell.
   const failed = results.filter((result) => result.status === "rejected" && result.reason.status !== 404);
-  if (failed.length) toast.error(cards.length === 1 ? `Could not delete “${cards[0].title}”: ${failed[0].reason.message}` : `Could not delete ${failed.length} of ${cards.length}: ${failed[0].reason.message}`);
+  const running = failed.filter((result) => result.reason.turnRunning);
+  const errors = failed.filter((result) => !result.reason.turnRunning);
+  if (errors.length) toast.error(cards.length === 1 ? `Could not delete “${cards[0].title}”: ${errors[0].reason.message}` : `Could not delete ${errors.length} of ${cards.length}: ${errors[0].reason.message}`);
+  if (running.length) toast(cards.length === 1 ? `“${cards[0].title}” was not deleted. Wait for its current turn to finish.` : `Not deleted: ${running.length} of ${cards.length}. Wait for the current turn to finish.`, 8000, "warning");
   for (const card of cards) hidden.delete(cardKey(card));
   await refresh();
 }
