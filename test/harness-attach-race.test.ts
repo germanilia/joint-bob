@@ -278,7 +278,7 @@ test("visible starting prompt remains fenced against mutation and duplicate disp
     for (const type of ["editQueuedPrompt", "cancelQueuedPrompt", "swapQueuedPrompts", "mergeQueuedPrompts"]) {
       await assert.rejects(f.exports.handleHarnessChatMessage(f.connection, Buffer.from(JSON.stringify({
         type, queueId: f.queued.id, queueRevision: 1, message: "changed", queueItems: [{ id: f.queued.id, revision: 1 }],
-      }))), /Queued prompt.*(changed|incomplete)/, `${type} must not mutate an in-flight start`);
+      }))), /Queued (prompt|message).*(changed|incomplete)/, `${type} must not mutate an in-flight start`);
     }
     await assert.rejects(f.exports.dispatch(f.connection, f.queued), /start is uncertain/);
     assert.equal(f.claims(), 0, "no false claim while runtime start is held");
