@@ -119,6 +119,26 @@ for (const kind of ["api", "apiBlob", "apiLines"]) {
   });
 }
 
+for (const kind of ["api", "apiBlob", "apiLines"]) {
+  test(`${kind} treats a connection lost while the answer downloads as no answer`, async () => {
+    const request = client(async () => new Response(new ReadableStream({ start(stream) { stream.error(new TypeError("Failed to fetch")); } }), {
+      headers: { "Content-Type": kind === "apiLines" ? "application/x-ndjson" : "application/json" },
+    }));
+    await assert.rejects(request[kind]("/api/control-center/board", {}, () => {}), (failure: any) => {
+      assert.match(failure.message, /GET \/api\/control-center\/board: No response was received/);
+      assert.equal(failure.status, 200);
+      return true;
+    });
+    assert.equal(request.alerts.length, 1);
+    assert.doesNotMatch(request.alerts[0].message, /Failed to fetch/, "the toast must take the connection notice path, not an error report");
+  });
+}
+
+test("a TypeError in a streamed line's handler stays a reported error", async () => {
+  const request = client(async () => new Response('{"type":"done"}\n', { headers: { "Content-Type": "application/x-ndjson" } }));
+  await assert.rejects(request.apiLines("/api/story", {}, () => { throw new TypeError("line.items is undefined"); }), /GET \/api\/story: line\.items is undefined/);
+});
+
 test("a read that gets no answer is retried without telling anyone", async () => {
   let calls = 0;
   const request = client(async () => {
