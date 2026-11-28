@@ -11,6 +11,7 @@ import { getProject } from "../../store.js";
 import { sendError } from "../http-auth.js";
 import { assertProjectEditable } from "../projects.js";
 import { instructionsChanged } from "../realtime.js";
+import { isPeerUnreachable } from "../peer-availability.js";
 import { getRuntimePeer, runtimeFetch } from "../runtime-peers.js";
 import { app } from "../state.js";
 import { ProjectFileError, resolutionRoot } from "./project-files.js";
@@ -111,7 +112,12 @@ for (const method of ["get", "put"] as const) {
         const url = new URL("/api/cluster/project-instructions-content", peer.url);
         url.searchParams.set("projectId", request.params.projectId);
         for (const [key, value] of Object.entries(location)) url.searchParams.set(key, value);
-        const routed = await runtimeFetch(url, { method: method.toUpperCase(), headers: update ? { "Content-Type": "application/json" } : {}, ...(update ? { body: JSON.stringify(update) } : {}), signal: AbortSignal.timeout(30_000) });
+        // A peer that drops off the network is a 503 the person can act on, not a 500 "fetch failed".
+        // A save that timed out may still have landed; its version check turns a retry into a 409, not an overwrite.
+        const routed = await runtimeFetch(url, { method: method.toUpperCase(), headers: update ? { "Content-Type": "application/json" } : {}, ...(update ? { body: JSON.stringify(update) } : {}), signal: AbortSignal.timeout(30_000) }).catch((error: unknown) => {
+          if (isPeerUnreachable(error)) throw new ProjectFileError(503, "The conversation's machine did not answer; try again when it is back");
+          throw error;
+        });
         // A starting peer asks to be retried; the page only retries a 503 that carries Retry-After.
         const retryAfter = routed.headers.get("retry-after");
         if (retryAfter) response.set("Retry-After", retryAfter);

@@ -39,6 +39,12 @@ test("read and save project instructions on a paired execution node", { timeout:
   const response = await fetch(`${local.url}/api${url}`, { headers: { Cookie: session.cookie } });
   assert.equal(response.status, 503);
   assert.equal(response.headers.get("retry-after"), "5");
+
+  // An execution node that is gone entirely is a 503 the person can act on, not a 500 "fetch failed".
+  await new Promise<void>((resolve) => starting.close(() => resolve()));
+  const away = await api<{ error: string }>(local, session, "GET", url);
+  assert.equal(away.status, 503, JSON.stringify(away.body));
+  assert.equal(away.body.error, "The conversation's machine did not answer; try again when it is back");
 });
 
 function cookie(response: Response): string {
