@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.346.24 — 2026-11-28
+
+- **Files:** Opening a file link in a conversation whose file no longer exists, for example one deleted since or kept in a worktree that was removed after its run, now says "File not found" in the file dialog and sends no error report. Before, it also showed an error toast ("Could not complete GET …/file-resolution: File not found") and reported it as an app error.
+
 ## 2.346.23 — 2026-11-28
 
 - **Deleting conversations:** Deleting a conversation while its turn is running now shows a warning that it was not deleted, and sends no error report. The conversation stays in the list and its turn keeps running. Before, it showed two errors and reported both. Other delete failures are shown and reported as before.

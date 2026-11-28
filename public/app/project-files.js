@@ -70,7 +70,7 @@ export async function openFileAction(path) {
   elements.fileActionDialog.showModal();
   elements.fileActionStatus.textContent = "Finding file...";
   try {
-    const body = await api(projectFileResolutionUrl(path));
+    const body = await api(projectFileResolutionUrl(path), { quietStatuses: [404] });
     if (!elements.fileActionDialog.open || state.fileEditor.requestedPath !== path) return;
     Object.assign(state.fileEditor, { path: body.path, viewUrl: body.viewUrl, downloadUrl: body.downloadUrl, contentUrl: body.contentUrl });
     elements.fileActionPath.textContent = body.path;
@@ -85,6 +85,8 @@ export async function openFileAction(path) {
     elements.fileActionStatus.textContent = "";
   } catch (error) {
     if (!elements.fileActionDialog.open || state.fileEditor.requestedPath !== path) return;
+    // A link to a file that is gone (deleted, or in a worktree removed after its run) is an answer, shown in place.
+    if (error.status === 404) { elements.fileActionStatus.textContent = error.cause.message; return; }
     toast.error(error.message);
     elements.fileActionStatus.textContent = error.message;
   }

@@ -74,6 +74,9 @@ test("assistant filesystem paths open through the authenticated project file rou
   assert.match(app, /file-resolution/);
   assert.match(app, /fileActionViewButton/);
   assert.match(app, /fileActionStatus/);
+  // A link to a missing file is answered in the dialog, without an error toast or report.
+  assert.match(app, /api\(projectFileResolutionUrl\(path\), \{ quietStatuses: \[404\] \}\)/);
+  assert.match(app, /if \(error\.status === 404\) \{ elements\.fileActionStatus\.textContent = error\.cause\.message; return; \}\s*toast\.error\(error\.message\);/);
   assert.match(app, /CodeMirror\.fromTextArea/);
   assert.match(app, /keyMap: "vim"/);
   assert.match(app, /CodeMirror\.findModeByFileName/);
