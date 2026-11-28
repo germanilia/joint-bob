@@ -21,11 +21,13 @@ function requestFailure(error, path, options, status) {
   const cancelled = cause.name === "AbortError" && Boolean(options.signal?.aborted) && options.signal.reason?.name === "AbortError" && status < 400;
   const timedOut = cause.name === "TimeoutError" || (cause.name === "AbortError" && options.signal?.reason?.name === "TimeoutError") || status === 408 || status === 504;
   const interrupted = cause.name === "AbortError" || cause.message === "This operation was aborted";
+  // No answer arrived, or the connection dropped while it downloaded (see readBody).
+  const noAnswer = status === 0 || Boolean(cause.answerLost);
   let reason = cause.message;
   if (cancelled) reason = "The request was cancelled.";
   else if (timedOut) reason = "The request timed out.";
   else if (interrupted) reason = "The request was interrupted before completion. No reason was provided.";
-  else if (status === 0 && cause.name === "TypeError") reason = NO_RESPONSE;
+  else if (noAnswer && cause.name === "TypeError") reason = NO_RESPONSE;
   else if (cause.name === "SyntaxError") reason = "The server returned an unreadable response.";
   const uncertainWrite = !["GET", "HEAD"].includes(method) && (interrupted || timedOut || status < 400);
   const message = `Could not complete ${method} ${requestPath}: ${reason}${uncertainWrite ? ` ${UNCERTAIN_WRITE}` : ""}`;
@@ -40,7 +42,7 @@ function requestFailure(error, path, options, status) {
   if (!cancelled && !options.quietStatuses?.includes(status)) {
     recordFailure({ method, path: requestPath, status, name: cause.name, message: cause.message, reason, details: cause.details, cancelled, uncertainWrite });
     console.warn("API request failed", { method, path: requestPath, status, name: cause.name, message: reason });
-    if (!(options.background && status === 0)) {
+    if (!(options.background && noAnswer)) {
       window.dispatchEvent(new CustomEvent("joint-bob-client-error", { detail: { kind: "toast", message } }));
     }
   }
@@ -78,6 +80,13 @@ async function fetchWithRetry(path, init) {
   }
 }
 
+// A connection lost while the answer downloads (a phone changing network) rejects the body read with a
+// TypeError ("Failed to fetch" in Chrome) after the status arrived. It is still no answer, so it is marked here,
+// where it can only be the network, and not in a caller's own code.
+function readBody(reading) {
+  return reading.catch((error) => { throw error.name === "TypeError" ? Object.assign(error, { answerLost: true }) : error; });
+}
+
 async function send(path, options, consume) {
   let status = 0;
   try {
@@ -100,12 +109,12 @@ async function send(path, options, consume) {
 }
 
 export async function api(path, options = {}) {
-  return send(path, options, (response) => response.status === 204 ? null : response.json());
+  return send(path, options, (response) => response.status === 204 ? null : readBody(response.json()));
 }
 
 /** For a route that replies with a file, such as audio. */
 export async function apiBlob(path, options = {}) {
-  return send(path, options, (response) => response.blob());
+  return send(path, options, (response) => readBody(response.blob()));
 }
 
 const NDJSON = "application/x-ndjson";
@@ -113,10 +122,10 @@ const NDJSON = "application/x-ndjson";
 /** Calls a route that streams JSON lines, handing each line to onLine. A plain JSON reply arrives as one "done" line. */
 export async function apiLines(path, options, onLine) {
   return send(path, { ...options, headers: { Accept: `${NDJSON}, application/json`, ...(options.headers || {}) } }, async (response) => {
-    if (!response.headers.get("content-type")?.startsWith(NDJSON)) { onLine({ type: "done", ...await response.json() }); return; }
+    if (!response.headers.get("content-type")?.startsWith(NDJSON)) { onLine({ type: "done", ...await readBody(response.json()) }); return; }
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";
-    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+    for (let chunk = await readBody(reader.read()); !chunk.done; chunk = await readBody(reader.read())) {
       buffer += chunk.value;
       const lines = buffer.split("\n");
       buffer = lines.pop();

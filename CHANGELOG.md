@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.346.19 — 2026-11-28
+
+- **Connection:** When the connection drops while a page is still downloading an answer, as on a phone switching networks, Joint Bob now shows the "No connection to Joint Bob" notice and sends no error report. Before, it showed an error such as "Could not complete GET /api/control-center/board: Failed to fetch" and reported it as an app error.
+
 ## 2.346.18 — 2026-11-28
 
 - **Instructions:** Opening or saving a project's AGENTS.md for a conversation that runs on another machine, while that machine cannot be reached, now says "The conversation's machine did not answer; try again when it is back". Before, it failed with a server error ("fetch failed").
