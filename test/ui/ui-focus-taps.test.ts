@@ -46,14 +46,7 @@ test("focus controls support single, double, and triple taps", { timeout: 180_00
 
   const title = await page.locator("#sessionTitle").boundingBox();
   assert.ok(title);
-  const tapTitle = async (count: number) => {
-    for (let i = 0; i < count; i++) await page.touchscreen.tap(title.x + title.width / 2, title.y + title.height / 2);
-  };
-  await tapTitle(2);
-  await page.waitForFunction(() => document.querySelector<HTMLElement>("#focusControlsButton")!.hidden);
-  await tapTitle(2);
-  await page.waitForFunction(() => !document.querySelector<HTMLElement>("#focusControlsButton")!.hidden);
-  await tapTitle(3);
+  for (let i = 0; i < 3; i++) await page.touchscreen.tap(title.x + title.width / 2, title.y + title.height / 2);
   await page.getByTestId("recent-sessions-dialog").waitFor();
   assert.equal(await fab.isVisible(), true, "triple tap leaves the controls button visible");
   await page.getByTestId("recent-sessions-close-button").tap();

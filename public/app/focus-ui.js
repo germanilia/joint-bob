@@ -113,7 +113,7 @@ function showMenu(show = menu.hidden) {
   menu.hidden = !show;
   scrim.hidden = !show;
   fab.setAttribute("aria-expanded", String(show));
-  if (show) { fab.hidden = false; syncQuickActionLabels(); syncMenuLayout(); menu.querySelector(".focus-context-scroll").scrollTop = 0; }
+  if (show) { syncQuickActionLabels(); syncMenuLayout(); menu.querySelector(".focus-context-scroll").scrollTop = 0; }
   else if (menu.contains(document.activeElement)) fab.focus();
 }
 const byId = id => document.getElementById(id);
@@ -346,12 +346,6 @@ function resize() {
   if (position && !fab.hidden) move(position.x, position.y);
   placeMenu();
 }
-function toggleFab() {
-  const hide = !fab.hidden;
-  showMenu(false);
-  fab.hidden = hide;
-  if (!hide) resize();
-}
 export function initializeFocusUi({ openSettings, startConversation, createNote, inspectReviews, inspectRunning }) {
   const settings = () => { showMenu(false); openSettings().catch(error => toast.error(error.message)); };
   const start = () => { showMenu(false); startConversation().catch(error => toast.error(error.message)); };
@@ -460,7 +454,6 @@ function installTapGestures() {
     if (!enabled || !completed) return;
     if (completed.count >= 4 && mobileFocusViewport.matches) document.querySelector("#focusRunning").click();
     else if (completed.count >= 3) { showMenu(false); openRecentSessions(); }
-    else if (completed.count === 2 && !completed.target.closest(controls)) toggleFab();
     else activateTap(completed.target, controls, completed);
   };
   document.addEventListener("pointerdown", event => {
