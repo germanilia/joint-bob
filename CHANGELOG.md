@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.348.0 — 2026-11-29
+
+- **Assistant Teams set up by chat:** **+ New team** now creates the team with a Chief and opens Team Chat, where Chief interviews you (name, purpose, services, limits), decides the roles, says which secrets and sign-ins they need, and asks for each sign-in with an in-chat card. The approval card can name the team. The four-step setup wizard is gone; voice and Telegram stay in the team's settings.
+- **Faster team design:** the catalog Chief reads now lists the secret variables each skill needs, so it no longer searches the disk for them.
+- Added an Outlook (Microsoft 365) shortcut to a team member's live browser sign-in.
+
 ## 2.347.2 — 2026-11-29
 
 - **Conversations:** Typing `/compact` while a turn is still running now shows a warning asking you to wait for the turn to finish, instead of a "Conversation is busy" error and an error report. Switching harness or restarting during a turn is refused the same way.
