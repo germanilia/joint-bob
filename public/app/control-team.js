@@ -209,7 +209,14 @@ function input(parent, label, id, value, type = 'text') {
 const deleteButton = (teamId, name) => {
   const btn = button('Delete team', 'team-delete', async () => {
     if (!await confirmAction({ eyebrow: 'Assistant team', title: `Delete "${name}"?`, message: "Its members stay as assistants; the team's conversations, memory and requests are removed.", confirmLabel: 'Delete team', destructive: true })) return;
-    await api(`/api/team-hub/${encodeURIComponent(teamId)}`, { method: 'DELETE' });
+    // A team still on Telegram or with work in progress is refused (409). The person settles that, so it is a
+    // warning with the server's reason, not a reported error.
+    try { await api(`/api/team-hub/${encodeURIComponent(teamId)}`, { method: 'DELETE', quietStatuses: [409] }); }
+    catch (error) {
+      if (error.status !== 409) throw error;
+      toast(`"${name}" was not deleted. ${error.cause.message}`, 8000, 'warning');
+      return;
+    }
     // Leave first: reloading drops the deleted team's option and clears the picker without a change event,
     // which would leave its view and polling open.
     exitTeamContext();
