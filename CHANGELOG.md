@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.348.2 — 2026-11-29
+
+- **Assistants:** An assistant created inside a team, which stays behind when that team is deleted, can now be deleted from the control center. Before, its Delete button failed with "Assistant not found" because the team's project was already gone.
+
 ## 2.348.1 — 2026-11-29
 
 - **Conversations:** Pressing Compact right after Stop now compacts the conversation, instead of failing with "You stopped the turn" and sending an error report. Like sending a message, Compact ends the pause that Stop put on the queue.

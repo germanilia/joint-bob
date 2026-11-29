@@ -11,7 +11,7 @@ import { queueConversationPrompt, type PromptAttachment } from "../conversation-
 import { ensureSessionTitle } from "../../names.js";
 import { sharedProjectSessions } from "../sessions-helpers.js";
 import { projectAdditionalPaths } from "../session-scope.js";
-import { getProject, projectVisible } from "../../store.js";
+import { canonicalProjectId, getProject, projectVisible } from "../../store.js";
 import { addPersonalAssistantTopic, beginPersonalAssistantTurn, deleteItem, deletePersonalAssistant, finishPersonalAssistantTurn, getPersonalAssistant, getPersonalAssistantSourceHistory, getPersonalAssistantTurn, listPersonalAssistantTopics, listPersonalAssistantTurnSourceIds, listPersonalAssistantTurns, listPersonalAssistants, listSavedItems, saveItem, savePersonalAssistant, savePersonalAssistantSourceHistory, savedImage, type PersonalAssistantExecutionSettings, type TurnOrigin } from "../../personal-assistants.js";
 import { routeAssistantMessage, type AssistantRoute } from "../../classifiers/conversation-routing.js";
 import { getHarness, getHarnessRuntime, listHarnessModels, listHarnesses, listHarnessSessions } from "../../harnesses.js";
@@ -320,6 +320,12 @@ async function visible(accountId: string, id: string) {
   const entry = await getPersonalAssistant(accountId, id);
   return entry && !await teamConversation(entry.projectId, entry.sessionId) && await projectVisible(entry.projectId) ? entry : undefined;
 }
+/** Its owner may also delete an assistant whose project is gone, such as one made inside a deleted team's project. */
+async function deletable(accountId: string, id: string): Promise<boolean> {
+  if (await visible(accountId, id)) return true;
+  const entry = await getPersonalAssistant(accountId, id);
+  return Boolean(entry && !await canonicalProjectId(entry.projectId));
+}
 app.get("/api/personal-assistants", async (_request, response, next) => {
   try {
     const entries = await listPersonalAssistants(actor(response));
@@ -445,7 +451,7 @@ app.put("/api/personal-assistants/:id", async (request, response, next) => {
 });
 app.delete("/api/personal-assistants/:id", async (request, response, next) => {
   try {
-    if (!await visible(actor(response), request.params.id)) { sendError(response, 404, "Assistant not found"); return; }
+    if (!await deletable(actor(response), request.params.id)) { sendError(response, 404, "Assistant not found"); return; }
     await disconnectTelegram(request.params.id);
     // A member leaves its team with the assistant; the bot's command menu follows.
     const { removeAssistantFromTeams } = await import("../../assistant-teams/store.js");
