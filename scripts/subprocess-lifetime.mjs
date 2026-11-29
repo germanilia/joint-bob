@@ -53,9 +53,16 @@ function freshProcessTable() {
   return pendingFreshTable;
 }
 async function readProcessTable() {
-  const output = await new Promise((resolve, reject) => execFile("/bin/ps", ["-axo", "pid=,ppid=,uid=,stat=,rss=,time=,lstart="], {
-    timeout: 2000, maxBuffer: 8 * 1024 * 1024, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
-  }, (error, stdout) => error ? reject(error) : resolve(stdout)));
+  const output = await new Promise((resolve, reject) => {
+    const ps = execFile("/bin/ps", ["-axo", "pid=,ppid=,uid=,stat=,rss=,time=,lstart="], {
+      timeout: 2000, maxBuffer: 8 * 1024 * 1024, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
+    }, (error, stdout) => {
+      // After an event-loop stall the timeout can fire once ps has already exited:
+      // Node then drops the unread output and reports success with a short table.
+      if (!error && ps.killed) error = Object.assign(new Error("Process table scan timed out"), { killed: true });
+      error ? reject(error) : resolve(stdout);
+    });
+  });
   const rows = new Map();
   for (const line of output.split("\n")) {
     const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/.exec(line);
@@ -187,7 +194,9 @@ export function watchSubprocess(child, options = {}) {
       if (state.exited && !state.descendants.size || !child.pid) dispose();
     } catch (error) {
       // Never signal an unverified PID after a failed observation.
-      console.error(`Joint Bob subprocess lifetime check failed: ${error.message}`);
+      // A timed-out scan (a stalled event loop or a saturated host) is retried on the next tick.
+      if (error.killed) console.warn(`Joint Bob subprocess lifetime check skipped: process table scan timed out`);
+      else console.error(`Joint Bob subprocess lifetime check failed: ${error.message}`);
     } finally {
       state.running = false;
       if (state.exited && !state.descendants.size) dispose();

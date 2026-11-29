@@ -86,6 +86,35 @@ test("failed spawn releases its lifetime watch", async () => {
   await cleaned(watch);
 });
 
+test("a scan cut short by a stalled event loop is a failed observation, not an empty table", async () => {
+  // A separate module instance, so a table cached by another test's watcher cannot answer.
+  const { processTable } = await import("../scripts/subprocess-lifetime.mjs?stalled-scan");
+  // Stall outside the timers phase, as an I/O callback would: the timeout then runs before ps's exit is read.
+  await new Promise(resolve => setImmediate(resolve));
+  const scan = processTable();
+  const until = Date.now() + 2500;
+  while (Date.now() < until) { /* block the event loop past the ps timeout */ }
+  await assert.rejects(scan, (error: { killed?: boolean }) => error.killed === true);
+});
+
+test("a timed-out scan is a warning and never signals", async (t) => {
+  const errors = t.mock.method(console, "error", () => {});
+  const warnings = t.mock.method(console, "warn", () => {});
+  const child = Object.assign(new EventEmitter(), { pid: 900003, exitCode: null, signalCode: null, kill: () => true });
+  const signals: number[] = [];
+  const watch = watchSubprocess(child as any, {
+    lifetimeMs: () => 1, pollMs: 10,
+    observe: async () => { throw Object.assign(new Error("Command failed: /bin/ps"), { killed: true }); },
+    signalDescendant: pid => { signals.push(pid); },
+  });
+  try {
+    await delay(50);
+    assert.equal(errors.mock.callCount(), 0);
+    assert.match(String(warnings.mock.calls[0]?.arguments[0]), /process table scan timed out/);
+    assert.deepEqual(signals, []);
+  } finally { watch.dispose(); }
+});
+
 test("normal root exit cleans a previously observed stubborn descendant", async () => {
   const child = spawn(process.execPath, ["-e", `const sub=require('child_process').spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{stdio:'ignore'});console.log(sub.pid);process.stdin.once('data',()=>process.exit(0));setInterval(()=>{},1000)`]);
   const [output] = await once(child.stdout!, "data");
