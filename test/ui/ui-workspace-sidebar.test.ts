@@ -107,3 +107,28 @@ test("Teams and Projects fold independently and remember their state", { timeout
   assert.equal(await teams.getAttribute("aria-expanded"), "true");
   assert.equal(await projects.getAttribute("aria-expanded"), "true");
 });
+
+test("the collapsed sidebar on Bob's page is an icon rail with nothing spilling out", { timeout: 120_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await page.goto(node.url, { waitUntil: "domcontentloaded" });
+  await page.getByTestId("login-username-input").fill(environment.username);
+  await page.getByTestId("login-password-input").fill(environment.password);
+  await page.getByTestId("login-submit-button").click();
+  await page.getByTestId("projects-open-control-center-button").click();
+  await page.waitForFunction(() => document.body.classList.contains("bob-desk") && Boolean(document.querySelector(".ws-places > #controlTabs .control-tab")));
+
+  await page.getByTestId("workspace-sidebar-toggle").click();
+  const spills = await page.evaluate(() => {
+    const side = document.getElementById("workspaceSide")!.getBoundingClientRect();
+    const items = [...document.querySelectorAll("#workspaceSide :is(.ws-place, .control-tab, .ws-bob-mark, .control-icon-badge, .control-tab-badge)")];
+    return items.flatMap((item) => {
+      const box = item.getBoundingClientRect();
+      if (!box.width || !box.height) return [];
+      const outside = box.left < side.left || box.right > side.right;
+      const text = item.matches(".control-tab") && [...item.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent!.trim()) && getComputedStyle(item).fontSize !== "0px";
+      return outside || text ? [`${item.className} ${Math.round(box.left)}-${Math.round(box.right)} in ${Math.round(side.left)}-${Math.round(side.right)}`] : [];
+    });
+  });
+  if (process.env.SIDEBAR_SHOT) await page.screenshot({ path: process.env.SIDEBAR_SHOT });
+  assert.deepEqual(spills, [], "every rail item is an icon inside the rail");
+});
