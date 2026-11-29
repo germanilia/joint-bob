@@ -747,6 +747,23 @@ test("Claude queue resumes after compaction completes", async () => {
   await waitFor(opened.messages, () => opened.messages.some((frame) => frame.type === "promptStarted"), 1500);
 });
 
+test("Claude compact after Stop runs instead of failing as a stopped turn", async () => {
+  const opened = openChat(baseUrl, fixture.cookie, fixture.projectId, "claude:new");
+  sockets.push(opened.socket);
+  await waitForChatSession(opened);
+  await writeFile(path.join(root, "hold", "claude.release"), "");
+  const sessionId = String(opened.messages.find((frame) => frame.type === "ready")!.sessionId);
+  const { harnessChatConnections, handleHarnessChatMessage } = await import("../src/server/harness-chat.js");
+  const { promptQueuePaused } = await import("../src/prompt-queue.js");
+  const connection = [...harnessChatConnections].find((candidate) => candidate.shared.session.id === sessionId)!;
+  await handleHarnessChatMessage(connection, Buffer.from(JSON.stringify({ type: "stop" })));
+  assert.equal(promptQueuePaused(`${fixture.projectId}:${sessionId}`), true);
+  // fix: the Compact button right after Stop failed with "You stopped the turn" (homeserver, 2026-11-29).
+  await handleHarnessChatMessage(connection, Buffer.from(JSON.stringify({ type: "compact", message: "after stop" })));
+  await waitFor(opened.messages, () => opened.messages.some((frame) => frame.type === "userMessage" && frame.text === "/compact after stop"));
+  assert.equal(promptQueuePaused(`${fixture.projectId}:${sessionId}`), false);
+});
+
 test("Claude restart reopens the same conversation with a fresh harness session", async () => {
   const opened = openChat(baseUrl, fixture.cookie, fixture.projectId, "claude:new");
   sockets.push(opened.socket);

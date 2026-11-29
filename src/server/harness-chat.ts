@@ -1494,6 +1494,8 @@ async function controls(connection: HarnessChatConnection, message: ReturnType<t
     markHarnessInput(connection.shared);
     try {
       await writable(connection);
+      // Compact is the person's own request, so it lifts their Stop like sending a message does.
+      await resumePromptQueue(connection);
       const shared = connection.shared;
       await compactHarnessSession(shared, () => compactConversation(connection, message.message));
       autoCompacted.add(shared.session.id);
