@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.347.2 — 2026-11-29
+
+- **Conversations:** Typing `/compact` while a turn is still running now shows a warning asking you to wait for the turn to finish, instead of a "Conversation is busy" error and an error report. Switching harness or restarting during a turn is refused the same way.
+
 ## 2.347.1 — 2026-11-29
 
 - **Worktrees:** When an agent's worktree merge stops because uncommitted edits in the project folder touch the same files, the agent now gets a clear refusal that lists the files and points it to `pr --merge`, instead of a server error and an error report ("Protected uncommitted edits overlap this task"). The edits in the project folder are still left untouched.
