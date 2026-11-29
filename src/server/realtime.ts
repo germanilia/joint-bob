@@ -240,7 +240,8 @@ export function handleSessionChange(projectId: string, changedFiles: string[]): 
 }
 
 function updateRecoveryRecord(values: Omit<UpdateRecoveryRecord, "id" | "createdAt">): UpdateRecoveryRecord {
-  if (!values.sessionId || !values.sessionPath) throw new Error("Active run has no durable session identity");
+  // A turn that has not reached its agent yet (or never will) has no transcript to resume from after the restart.
+  if (!values.sessionId || !values.sessionPath) throw new UpdateRefusalError("A running conversation has no transcript to resume from yet; wait before updating again");
   return { ...values, id: randomUUID(), createdAt: new Date().toISOString() };
 }
 
@@ -275,6 +276,7 @@ async function performUpdatePreparation(): Promise<number> {
     // Asked before anyone is told. A refusal used to tell every open page that the node was
     // restarting and then drop its connection, each time a deployment found the node busy.
     if ((await listPendingUpdateRecoveries()).length) throw new UpdateRefusalError("Interrupted work is still recovering; wait before updating again");
+    activeUpdateRecoveries();
     announced = true;
     broadcastUpdatePreparing();
     await shown;

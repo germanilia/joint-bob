@@ -108,13 +108,22 @@ test("signed local preparation client succeeds idempotently while fenced", async
 
 test("failed recovery capture removes the write fence and allows a fresh preparation", async () => {
   setActiveSession(activeSession("", async () => {}));
-  await assert.rejects(prepareForUpdate(), /no durable session identity/);
+  await assert.rejects(prepareForUpdate(), /no transcript to resume from/);
   assert.equal(flags.updatePreparing, false, "failure before stopping work must not strand the server");
   assert.equal(flags.updatePreparation, null, "a rejected preparation must not be cached forever");
   const response = await signedSelfInstall();
   assert.equal(response.status, 403, "installation without a twin is forbidden, not hidden by a stale fence");
   harnessSessions.clear();
   assert.equal(await prepareForUpdate(), 0);
+});
+
+test("a running conversation without a transcript refuses the update instead of failing it", async () => {
+  setActiveSession(activeSession("", async () => {}));
+  const response = await signedSelfPrepare();
+  assert.equal(response.status, 409, "the updater is told to wait, not handed an unhandled error");
+  assert.match((await response.json()).error, /no transcript to resume from yet; wait before updating again/);
+  assert.equal(flags.updatePreparing, false);
+  assert.deepEqual(await listPendingUpdateRecoveries(), []);
 });
 
 test("an abandoned prepared update restarts through the service manager with recovery intact", async (context) => {
