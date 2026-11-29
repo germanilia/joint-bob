@@ -57,10 +57,21 @@ async function fileHash(file:string,info:{mtimeMs:number;size:number}):Promise<s
  // prefix, so the advertised size and digest always describe the same bytes.
  const hash=createHash('sha256');let bytes=0;
  if(info.size>0)for await(const chunk of createReadStream(file,{start:0,end:info.size-1})){bytes+=chunk.length;hash.update(chunk);}
- if(bytes!==info.size)throw new Error('Transcript changed during hashing');
+ if(bytes!==info.size)throw new TranscriptChangedError();
  const digest=hash.digest('hex');hashCache.set(file,{mtimeMs:info.mtimeMs,size:info.size,hash:digest});
  db.prepare('INSERT INTO transcript_hashes VALUES(?,?,?,?) ON CONFLICT(file) DO UPDATE SET mtime_ms=excluded.mtime_ms,size=excluded.size,hash=excluded.hash').run(file,info.mtimeMs,info.size,digest);
  return digest;
+}
+class TranscriptChangedError extends Error{constructor(){super('Transcript changed during hashing');}}
+/** A transcript rewritten or replaced between the stat and the read comes up shorter than the
+    stat said. That is a passing race, not a failure of the whole inventory: stat it again and
+    hash what is there now. */
+async function transcriptSnapshot(file:string):Promise<{size:number;hash:string}>{
+ for(let attempt=1;;attempt++){
+  const info=await stat(file);
+  try{return {size:info.size,hash:await fileHash(file,info)};}
+  catch(error){if(!(error instanceof TranscriptChangedError)||attempt===3)throw error;}
+ }
 }
 export async function sharedTranscriptProject(peer:string,id:string){
  const db=await clusterV2Database(),local=await getClusterNode();
@@ -171,10 +182,10 @@ async function sharedTranscriptInventoryNow(peer:string,projectId:string,only:{e
  for(const session of sessions){
   const privacy=permission(session.id);
   if(privacy===false||session.path.startsWith('draft:'))continue;
-  const adapter=getHarness(session.engine),file=await localTranscriptFile(session),info=await stat(file);
+  const adapter=getHarness(session.engine),file=await localTranscriptFile(session),{size,hash}=await transcriptSnapshot(file);
   const attachmentSessionId=privacy&&/^[0-9a-f-]{36}$/i.test(session.conversationId)?session.conversationId:undefined;
   const attachments=attachmentSessionId?await privateAttachmentEntries(attachmentSessionId):undefined;
-  entries.push(entrySchema.parse({engine:session.engine,sessionId:session.id,relativePath:path.relative(adapter.sync.transcriptRoot(),file),size:info.size,hash:await fileHash(file,info),privacy,attachmentSessionId,attachments}));
+  entries.push(entrySchema.parse({engine:session.engine,sessionId:session.id,relativePath:path.relative(adapter.sync.transcriptRoot(),file),size,hash,privacy,attachmentSessionId,attachments}));
  }
  return entries;
 }

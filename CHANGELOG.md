@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.348.3 — 2026-11-29
+
+- **Twin sync:** A transcript that was rewritten or replaced by a shorter copy while a twin was listing the project no longer fails the whole transcript list with "Transcript changed during hashing" and an error report. The file is read again and listed as it is now.
+
 ## 2.348.2 — 2026-11-29
 
 - **Assistants:** An assistant created inside a team, which stays behind when that team is deleted, can now be deleted from the control center. Before, its Delete button failed with "Assistant not found" because the team's project was already gone.
