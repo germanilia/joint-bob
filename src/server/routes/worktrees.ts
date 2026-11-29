@@ -3,6 +3,7 @@ import { z } from "zod";
 import { GitReviewError } from "../../git-review.js";
 import { createProjectWorktree, deleteProjectWorktree, listProjectWorktrees, mergeProjectWorktree, ProjectWorktreeError, updateProjectWorktree } from "../../project-worktrees.js";
 import type { WorktreeAgentIdentity } from "../../worktree-agent.js";
+import { LocalIntegrationRefusal } from "../../worktree-git.js";
 import { cleanupDoneWorktrees } from "../worktree-cleanup.js";
 import { genericSecretEnvironment } from "../../secrets.js";
 import { getProject } from "../../store.js";
@@ -97,6 +98,7 @@ app.post("/api/worktrees/agent", async (request, response, next) => {
     if (error instanceof z.ZodError) sendError(response, 400, `Invalid worktree request: ${error.issues.map((issue) => `${issue.path.join(".") || "request"} ${issue.message}`).join("; ")}`);
     else if (error instanceof ProjectWorktreeError || error instanceof GitReviewError) sendError(response, error.status, error.message);
     else if (error instanceof ProjectLockedError) sendError(response, 423, error.message);
+    else if (error instanceof LocalIntegrationRefusal) sendError(response, 409, error.message);
     else next(error);
   }
 });

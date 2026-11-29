@@ -366,6 +366,9 @@ export async function prepareLocalWorktreeCommit(projectPath: string, env: NodeJ
   return { status: "prepared", targetCommit, commit, tree, digest, paths: delta.map(file => file.file).sort() };
 }
 
+/** The project checkout cannot take a verified candidate without touching someone's uncommitted work; nothing was changed. */
+export class LocalIntegrationRefusal extends Error {}
+
 interface LocalIntegrationJournal {
   candidate: LocalWorktreeCandidate;
   phase: "prepared" | "installing" | "committed";
@@ -462,7 +465,7 @@ async function prepareInstallation(git: Git, projectPath: string, candidate: Loc
     if (candidate.reconciliation) {
       if (!await candidateFilesMatch(git, projectPath, candidate, candidate.commit)) throw new Error("Synced files changed before reconciliation; no history was advanced");
       if ((await git(["diff", "--cached", "--quiet", candidate.targetCommit, "--", ...candidate.paths])).code !== 0) throw new Error("Staged edits overlap reconciliation; no history was advanced");
-    } else if (dirty) throw new Error(`Protected uncommitted edits overlap this task:\n${dirty}`);
+    } else if (dirty) throw new LocalIntegrationRefusal(`Protected uncommitted edits in the project folder overlap this task; nothing was changed:\n${dirty}\n${BLOCKED_MAIN_NEXT_STEP}`);
   }
   const bytes = await fs.readFile(index);
   await writeIndexSnapshot(`${shadow}.before`, bytes);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.347.1 — 2026-11-29
+
+- **Worktrees:** When an agent's worktree merge stops because uncommitted edits in the project folder touch the same files, the agent now gets a clear refusal that lists the files and points it to `pr --merge`, instead of a server error and an error report ("Protected uncommitted edits overlap this task"). The edits in the project folder are still left untouched.
+
 ## 2.347.0 — 2026-11-29
 
 - **Assistant Teams in-chat access requests:** Chief and specialists can now request missing API secrets, persistent live browser logins, MCP servers, or skills inline in Team Chat via interactive approval cards. Granted access persists in Joint Bob Secrets, Browser Profiles, MCP, and Skills so it can be reviewed, edited, or revoked anytime.
