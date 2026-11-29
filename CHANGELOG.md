@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.346.26 — 2026-11-29
+
+- **Activity summary:** A conversation that opens read-only because its machine does not accept runs from this one no longer asks that machine to write its summary, and no longer shows the Write summary button. Its stored summary still shows. Before, opening the panel, each new answer under the "while this panel is open" policy, or the button sent a request the machine refused, which showed an error ("This node does not accept runs from other nodes") and sent an error report.
+
 ## 2.346.25 — 2026-11-29
 
 - **Bob auto:** A request to read a cost, usage or status figure and send a notice only if it crosses a limit is now treated as operating work (level 2), not building (level 6), so it runs on the lighter model for that level.

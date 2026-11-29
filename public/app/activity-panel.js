@@ -606,7 +606,7 @@ function waitingText(policy) {
 function renderSummary(statusOverride = "") {
   const { digest, policy, writing } = summary;
   elements.activitySummaryRefreshButton.textContent = digest ? "Update summary" : "Write summary";
-  elements.activitySummaryRefreshButton.hidden = !state.activeConversationId;
+  elements.activitySummaryRefreshButton.hidden = !state.activeConversationId || summaryRunsRefused();
   elements.activitySummaryRefreshButton.disabled = writing;
   const status = statusOverride || (writing ? (digest ? "Updating…" : "Writing…") : digest ? digestStatus(digest) : "");
   if (digest) showSummary({ markdown: digest.summary }, status);
@@ -617,10 +617,15 @@ function renderSummary(statusOverride = "") {
   elements.activitySummaryModelButton.title = policy ? `Summaries update ${policy.updates === "each-message" ? "after each message" : policy.updates === "panel" ? "while this panel is open" : "only when asked"}, set by ${policy.from}. Change it in Settings → Conversations.` : "";
 }
 
+/** A machine that refuses runs from this one shows its stored summary but writes none for it. */
+function summaryRunsRefused() {
+  return state.conversationReadOnlyReason === "runnerAccess";
+}
+
 /** Asks the conversation's node to bring the summary up to date; it writes only when something is new. */
 function requestSummary() {
   const socket = state.socket;
-  if (!state.activeConversationId || !socket || socket.readyState !== WebSocket.OPEN) return false;
+  if (!state.activeConversationId || summaryRunsRefused() || !socket || socket.readyState !== WebSocket.OPEN) return false;
   socket.send(JSON.stringify({ type: "refreshDigest" }));
   return true;
 }
