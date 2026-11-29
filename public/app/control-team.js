@@ -42,11 +42,16 @@ document.querySelector('#controlTabs').before(contextLabel);
 // First-class Teams section for desktop sidebar (moved into #workspaceSide by bob-page.js).
 const sidebarSection = makeNode('section', 'team-sidebar-section');
 sidebarSection.dataset.testid = 'team-sidebar-section';
-const sidebarHead = makeNode('div', 'team-sidebar-head');
-sidebarHead.append(makeNode('span', 'team-sidebar-title', 'TEAMS'));
+const sidebarHead = tagged(makeNode('button', 'ws-section-toggle team-sidebar-head', 'Teams'), 'team-sidebar-toggle');
+sidebarHead.type = 'button';
+sidebarHead.id = 'teamSidebarToggle';
+sidebarHead.setAttribute('aria-expanded', 'true');
+sidebarHead.setAttribute('aria-controls', 'teamSidebarList teamSidebarNew');
 const sidebarList = makeNode('div', 'team-sidebar-list');
+sidebarList.id = 'teamSidebarList';
 sidebarList.dataset.testid = 'team-sidebar-list';
 const sidebarNewBtn = makeButton('+ New team with Chief…', 'team-sidebar-new', () => Promise.resolve().then(launchWizard).catch(fail));
+sidebarNewBtn.id = 'teamSidebarNew';
 sidebarNewBtn.className = 'ghost compact team-sidebar-new';
 sidebarSection.append(sidebarHead, sidebarList, sidebarNewBtn);
 document.querySelector('#controlTabs').before(sidebarSection);

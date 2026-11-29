@@ -22,6 +22,17 @@
 .ws-sidebar-toggle, .ws-sidebar-resize, .ws-menu:not(:popover-open) { display: none; }
 #activityPanel .ws-seg-tab { display: none; }
 
+.ws-section-toggle {
+  display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 8px; border: 0;
+  border-radius: 8px; background: transparent; box-shadow: none; color: inherit; font: inherit; cursor: pointer;
+}
+.ws-section-toggle:hover:not(:disabled) { background: var(--paper-raised); color: var(--text); }
+.ws-section-toggle::after {
+  content: ""; width: 6px; height: 6px; margin: -3px 2px 0; border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+.ws-section-toggle[aria-expanded="false"]::after { margin-top: 0; transform: rotate(-45deg); }
+
 @media (min-width: 701px) {
   /* ---------- the frame ---------- */
   /* Columns: the left column (places, then the groups or the projects), in Projects the chosen project's
@@ -255,6 +266,8 @@
   body:not(.focus-ui) #projectsPanel .brand { display: none; }
   body:not(.focus-ui) #projectsPanel .ws-picker-title { display: block; }
   body:not(.focus-ui) #projectsPanel .panel-title h1 { color: var(--muted); font: 400 15px/1.2 var(--serif); }
+  body:not(.focus-ui) #projectsSectionToggle { margin-left: -8px; }
+  body:not(.focus-ui) #projectsPanel:has(#projectsSectionToggle[aria-expanded="false"]) > :is(#projectsLoading, #projectSearchRow, #projectFilterRow, #projectList) { display: none; }
   /* The conversations column is headed by its project's name, level with the brand. */
   body:not(.focus-ui) #chatsPanel > .panel-bar { height: 44px; min-height: 44px; margin-top: 4px; padding-left: 10px; }
   body:not(.focus-ui) #chatsPanel .panel-title h1 { color: var(--heading); font: 400 19px/1.1 var(--serif); }

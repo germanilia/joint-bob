@@ -52,3 +52,58 @@ test("the desktop sidebar resizes, collapses, and restores its width", { timeout
   assert.ok(await toggle.isHidden());
   assert.ok(await resize.isHidden());
 });
+
+test("Teams and Projects fold independently and remember their state", { timeout: 120_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await page.goto(node.url, { waitUntil: "domcontentloaded" });
+  await page.getByTestId("login-username-input").fill(environment.username);
+  await page.getByTestId("login-password-input").fill(environment.password);
+  await page.getByTestId("login-submit-button").click();
+
+  const projectsPlace = page.getByTestId("workspace-projects-button");
+  const teams = page.getByTestId("team-sidebar-toggle");
+  const projects = page.getByTestId("projects-section-toggle");
+  const teamList = page.getByTestId("team-sidebar-list");
+  const newTeam = page.getByTestId("team-sidebar-new");
+  const projectList = page.locator("#projectList");
+  const projectSearch = page.getByTestId("project-list-search-input");
+  const newProject = page.getByTestId("project-create-button");
+
+  await projectsPlace.click();
+  await projectList.getByText("Joint Bob", { exact: true }).waitFor();
+  assert.ok(await projects.isVisible(), "Projects has a section toggle");
+  assert.ok(await teams.isVisible(), "Teams has a section toggle");
+  assert.equal(await teams.getAttribute("aria-expanded"), "true");
+  assert.equal(await projects.getAttribute("aria-expanded"), "true");
+  await teams.click();
+  assert.equal(await teams.getAttribute("aria-expanded"), "false");
+  assert.ok(await teamList.isHidden());
+  assert.ok(await newTeam.isHidden());
+  assert.ok(await projectList.isVisible(), "folding Teams leaves Projects open");
+
+  await projects.press("Enter");
+  assert.equal(await projects.getAttribute("aria-expanded"), "false");
+  assert.ok(await projectList.isHidden());
+  assert.ok(await projectSearch.isHidden());
+  assert.ok(await newProject.isHidden());
+  assert.equal(await page.getByTestId("workspace-sidebar-toggle").getAttribute("aria-expanded"), "true");
+  assert.ok(await newTeam.isHidden());
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await projectsPlace.click();
+  assert.equal(await teams.getAttribute("aria-expanded"), "false");
+  assert.equal(await projects.getAttribute("aria-expanded"), "false");
+  assert.ok(await teamList.isHidden());
+  assert.ok(await projectList.isHidden());
+  await teams.click();
+  await newTeam.waitFor({ state: "visible" });
+  assert.ok(await projectList.isHidden(), "opening Teams leaves Projects folded");
+  await projects.click();
+  await projectList.getByText("Joint Bob", { exact: true }).waitFor();
+  assert.ok(await newProject.isVisible());
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await projectsPlace.click();
+  assert.equal(await teams.getAttribute("aria-expanded"), "true");
+  assert.equal(await projects.getAttribute("aria-expanded"), "true");
+});
