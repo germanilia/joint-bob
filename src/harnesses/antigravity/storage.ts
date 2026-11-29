@@ -213,4 +213,12 @@ export async function loadAntigravityMessages(_project: HarnessProject, sessionP
   return (await readAntigravitySession(sessionPath.replace(/^antigravity:/, ""))).messages;
 }
 
-export async function readAntigravityCwd(file: string): Promise<string> { return (await readAntigravitySession(file)).cwd; }
+// A deleted conversation's transcript is gone by the time the watcher reads its owner; like Pi and Kiro, that has no owner.
+export async function readAntigravityCwd(file: string): Promise<string | null> {
+  try { return (await readAntigravitySession(file)).cwd; }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw error;
+  }
+}
