@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.348.1 — 2026-11-29
+
+- **Conversations:** Pressing Compact right after Stop now compacts the conversation, instead of failing with "You stopped the turn" and sending an error report. Like sending a message, Compact ends the pause that Stop put on the queue.
+
 ## 2.348.0 — 2026-11-29
 
 - **Assistant Teams set up by chat:** **+ New team** now creates the team with a Chief and opens Team Chat, where Chief interviews you (name, purpose, services, limits), decides the roles, says which secrets and sign-ins they need, and asks for each sign-in with an in-chat card. The approval card can name the team. The four-step setup wizard is gone; voice and Telegram stay in the team's settings.
