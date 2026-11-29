@@ -142,6 +142,28 @@ test("merge commits a verified task through the CLI, scopes status and retries a
   assert.equal((await cliRun(creator.environment, "status", "--operation", operationId)).result.commit, result.commit);
 });
 
+test("merge refuses with 409 when uncommitted project edits overlap the task, leaving them untouched", async () => {
+  const projectPath = path.join(root, "dirty-merge-project");
+  await mkdir(projectPath);
+  const git = (...args: string[]) => run("git", ["-C", projectPath, ...args]);
+  await git("init", "-b", "main"); await git("config", "user.name", "Fixture"); await git("config", "user.email", "fixture@example.test");
+  await writeFile(path.join(projectPath, "app.txt"), "base\n"); await git("add", "."); await git("commit", "-qm", "base");
+  const base = (await git("rev-parse", "HEAD")).stdout.trim();
+  const { addProject } = await import("../src/store.js");
+  const project = await addProject("Dirty merge fixture", projectPath, { writeInstructions: false });
+  const creator = await capability(randomUUID(), project.id);
+  const { worktree } = await cliRun(creator.environment, "create", "--name", "Overlapping task");
+  await writeFile(path.join(worktree.path, "app.txt"), "task\n");
+  await writeFile(path.join(projectPath, "app.txt"), "someone else's work\n");
+  const refused = await post(creator.token, { operation: "merge", worktreeId: worktree.id, operationId: randomUUID(), title: "feat: task", check: "node -e 'process.exit(0)'" });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /uncommitted edits.*overlap/);
+  assert.match(refused.body.error, /app\.txt/);
+  assert.match(refused.body.error, /pr --merge/);
+  assert.equal((await git("rev-parse", "HEAD")).stdout.trim(), base);
+  assert.equal(await readFile(path.join(projectPath, "app.txt"), "utf8"), "someone else's work\n");
+});
+
 test("merge succeeds after a worktree's earlier PR was merged and still blocks when a PR is open", async () => {
   const projectPath = path.join(root, "pr-then-merge-project");
   await mkdir(projectPath);

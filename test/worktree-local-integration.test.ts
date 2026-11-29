@@ -286,7 +286,7 @@ test("installation protects overlapping uncommitted edits and leaves the candida
   assert.equal(candidate.status, "prepared"); if (candidate.status !== "prepared") return;
   await writeFile(path.join(root, "app.txt"), "someone else's work\n"); git(root, "add", "app.txt");
   const index = await readFile(path.join(root, ".git/index"));
-  await assert.rejects(install(root, candidate), /uncommitted|overwrite|protected/i);
+  await assert.rejects(install(root, candidate), (error: Error) => error instanceof worktreeGit.LocalIntegrationRefusal && /uncommitted/i.test(error.message) && /pr --merge/.test(error.message));
   assert.equal(git(root, "rev-parse", "HEAD"), base);
   assert.deepEqual(await readFile(path.join(root, ".git/index")), index);
   assert.equal(await readFile(path.join(root, "app.txt"), "utf8"), "someone else's work\n");
