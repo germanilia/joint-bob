@@ -1,6 +1,6 @@
 {
   "reviewedAt": "2026-11-29",
-  "notes": "Checks that read a cost, usage or status figure and send a notice only past a limit are now level 2 (operating) instead of level 6 (building): three such turns in a row ran on a stronger model than they needed.",
+  "notes": "Planning on Antigravity now uses Gemini 4 Neon at high reasoning, as the person chose, with Antigravity's default as fallback. Planning on Claude stays on Opus first.",
   "sources": [
     {
       "id": "s1",
@@ -559,11 +559,27 @@
             "thinkingLevel": "high"
           },
           "10": {
-            "score": 85,
+            "score": 90,
             "thinkingLevel": "high"
           }
         },
         "evidence": "Antigravity's own model choice; only the thinking level is routed [s14]."
+      },
+      {
+        "provider": "antigravity",
+        "modelId": "gemini-4-neon",
+        "billing": "subscription",
+        "priceUsdPerMTok": {
+          "input": 3,
+          "output": 15
+        },
+        "levels": {
+          "10": {
+            "score": 90,
+            "thinkingLevel": "high"
+          }
+        },
+        "evidence": "The person's choice for planning on Antigravity (2026-11-29): Gemini 4 Neon at high reasoning. Antigravity's own default stays as the fallback."
       }
     ]
   }

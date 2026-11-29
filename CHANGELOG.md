@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.346.28 — 2026-11-29
+
+- **Model routing:** Planning on Antigravity now uses Gemini 4 Neon at high reasoning, falling back to Antigravity’s own default.
+
 ## 2.346.27 — 2026-11-29
 
 - **Git AI features across machines:** Asking for an overview, story or answer about a project another machine holds now uses your own subscription there, instead of failing with "Claude is signed out".
