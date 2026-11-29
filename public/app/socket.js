@@ -788,6 +788,8 @@ export function handleSocketPayload(payload, scrollOnReady = false) {
       state.toolsLoading = false;
       renderToolsDialog();
     }
+    // A command refused because a turn is running is expected: a warning, not an error report.
+    if (payload.warning) { toast(payload.error, 5_000, "warning"); return; }
     void reconcileTranscriptConflict(payload.error, {
       projectId: state.activeProjectId, engine: state.engine, sessionId: state.activeSessionId,
     }).then((handled) => { if (!handled) toast.error(payload.error); });

@@ -130,6 +130,22 @@ test("Claude tool and compact commands work over the chat WebSocket", async () =
 
     socket.send(JSON.stringify({ type: "setTools", toolNames: ["Missing"] }));
     await waitFor(messages, () => messages.some((message) => message.type === "error" && message.error === "Unknown tool: Missing"));
+
+    // A second /compact while the first runs is refused as a warning and never logged as a server fault.
+    const logged: unknown[][] = [];
+    const consoleError = console.error;
+    console.error = (...args: unknown[]) => { logged.push(args); consoleError(...args); };
+    try {
+      const busyStart = messages.length;
+      socket.send(JSON.stringify({ type: "compact", message: "first" }));
+      socket.send(JSON.stringify({ type: "compact", message: "second" }));
+      await waitFor(messages, () => messages.slice(busyStart).some((message) => message.type === "agent_end"));
+      const errors = messages.slice(busyStart).filter((message) => message.type === "error");
+      assert.deepEqual(errors, [{ type: "error", error: "Wait for the current turn to finish before compacting", warning: true }]);
+      assert.ok(!logged.some((args) => String(args[0]).startsWith("Chat command failed")), `Logged: ${JSON.stringify(logged)}`);
+    } finally {
+      console.error = consoleError;
+    }
   } finally {
     socket?.terminate();
     if (server?.listening) await new Promise<void>((resolve) => server!.close(() => resolve()));

@@ -103,6 +103,9 @@ export interface AttachOptions {
 export const harnessChatConnections = new Set<HarnessChatConnection>();
 const mutations = new Map<string, Promise<void>>();
 const drains = new Map<string, Promise<void>>();
+
+/** A command refused because a turn is running: an answer to the person, shown as a warning and never reported. */
+class ConversationBusyError extends Error {}
 const idleWakes = new Map<string, () => void>();
 const pausedDrains = new Set<string>();
 const stops = new Map<string, Promise<void>>();
@@ -1292,7 +1295,7 @@ export function drainHarnessPromptQueue(connection: HarnessChatConnection): Prom
 
 async function switchHarness(connection: HarnessChatConnection, engine: HarnessId, internal = false): Promise<void> {
   if (engine === connection.engine) return;
-  if (!internal && (harnessSessionBusy(connection.shared) || harnessPromptQueueIsDraining(queueKey(connection)))) throw new Error("Conversation is busy");
+  if (!internal && (harnessSessionBusy(connection.shared) || harnessPromptQueueIsDraining(queueKey(connection)))) throw new ConversationBusyError("Conversation is busy");
   await writable(connection);
   const old = connection.shared;
   const local = await getClusterNode();
@@ -1462,7 +1465,7 @@ async function stopConversationExecution(connection: HarnessChatConnection): Pro
 /** Closes the live harness session and opens it again from its transcript, keeping the conversation and its settings. */
 async function restartHarnessSession(connection: HarnessChatConnection): Promise<void> {
   const old = connection.shared;
-  if (harnessSessionBusy(old)) throw new Error("Stop the current turn before restarting");
+  if (harnessSessionBusy(old)) throw new ConversationBusyError("Stop the current turn before restarting");
   const settings = old.session.settings();
   const others = [...old.clients].filter((client) => client !== connection.socket);
   disposeHarnessSession(old);
@@ -1486,7 +1489,7 @@ async function controls(connection: HarnessChatConnection, message: ReturnType<t
   if (message.type === "models") { await models(connection); return true; }
   if (message.type === "tools") { send(connection.socket, { type: "tools", tools: connection.shared.session.tools(), supported: true }); return true; }
   if (message.type === "compact") {
-    if (harnessSessionBusy(connection.shared)) throw new Error("Conversation is busy");
+    if (harnessSessionBusy(connection.shared)) throw new ConversationBusyError("Wait for the current turn to finish before compacting");
     connection.shared.turnInFlight += 1;
     markHarnessInput(connection.shared);
     try {
@@ -1747,9 +1750,9 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
   throw new Error(`Unknown chat command: ${message.type}`);
 }
 
-/** Ownership conflicts and malformed commands are answers to the client, not server faults. */
+/** Ownership conflicts, busy refusals and malformed commands are answers to the client, not server faults. */
 function logChatFailure(context: string, connection: HarnessChatConnection, error: unknown): void {
-  if (error instanceof ConversationOwnershipError || (error instanceof Error && error.name === "ZodError")) return;
+  if (error instanceof ConversationOwnershipError || error instanceof ConversationBusyError || (error instanceof Error && error.name === "ZodError")) return;
   console.error(`${context} failed in ${connection.engine}:${connection.shared.session.id}`, error);
 }
 
@@ -1854,7 +1857,7 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
   }
   options.socket.on("message", (raw) => void handleHarnessChatMessage(connection, raw as Buffer).catch(async (error) => {
     logChatFailure("Chat command", connection, error);
-    send(options.socket, { type: "error", error: chatErrorMessage(error) });
+    send(options.socket, { type: "error", error: chatErrorMessage(error), ...(error instanceof ConversationBusyError ? { warning: true } : {}) });
     if (error instanceof ConversationOwnershipError) send(options.socket, { type: "ownership", ownership: await describeConversationOwner(error.ownership, local.id) });
     sendHarnessStatus(connection.shared, options.socket);
   }));
