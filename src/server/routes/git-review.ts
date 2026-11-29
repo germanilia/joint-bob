@@ -43,6 +43,8 @@ import { GitReviewRunError, runGitReview } from "../git-review-run.js";
 import { checkedConversationFiles, conversationReviewContext, discoverConversationFiles, generateReviewGuide, pendingReviewDiff } from "../git-review-guide.js";
 import { gitReviewAskSchema, gitReviewFollowUpSchema } from "../schemas.js";
 import { app } from "../state.js";
+import { actingAccount, runAsAccount } from "../../account-context.js";
+import { forwardedAccount } from "../forwarded-account.js";
 
 async function reviewRoot(projectId: string): Promise<string> {
   const project = await getProject(projectId);
@@ -78,6 +80,9 @@ function queryOptional(request: Request, name: string): string | undefined {
 async function proxyGitJson(response: Response, peer: ClusterPeer, clusterRoute: string, query: Record<string, string | undefined>, request?: Request): Promise<void> {
   const url = new URL(clusterRoute, peer.url);
   for (const [key, value] of Object.entries(query)) if (value) url.searchParams.set(key, value);
+  // Name who is asking, so the owner node's AI work uses their subscription. The signature covers the query.
+  const asking = request && actingAccount()?.accountId;
+  if (asking) url.searchParams.set("actingAccount", asking);
   const routed = await runtimeFetch(url, {
     method: request?.method ?? "GET",
     headers: { ...(request ? { "Content-Type": "application/json" } : {}), ...(request && wantsStream(request) ? { Accept: NDJSON } : {}) },
@@ -129,6 +134,15 @@ async function withOwningNode(
   if (repository !== undefined) await reviewCwd(projectId, repository);
   const result = await local();
   if (result !== SENT) response.json(result);
+}
+
+/** Runs a peer's AI request as the person it names. A peer on an older version names nobody. */
+async function asForwardedPerson(request: Request, response: Response, work: () => Promise<void>): Promise<void> {
+  const accountId = queryString(request, "actingAccount");
+  if (!accountId) return work();
+  const account = await forwardedAccount(response.locals.machineNodeId, accountId);
+  if (!account) throw new GitReviewError(409, "The machine that holds this project does not know your account, so it cannot use your subscription. Sign in on that machine from the one you are using, then try again.");
+  await runAsAccount(account, work);
 }
 
 /** Returned by a local handler that already wrote its own response. */
@@ -453,8 +467,10 @@ async function performGuide(projectId: string, cwd: string, input: z.infer<typeo
 app.post("/api/cluster/git/guide", async (request, response, next) => {
   try {
     if (!response.locals.machineAuth) { sendError(response, 401, "Unauthorized"); return; }
-    const projectId = queryString(request, "projectId");
-    response.json(await performGuide(projectId, await reviewCwd(projectId, queryOptional(request, "repository")), guideRequest.parse(request.body), queryOptional(request, "repository")));
+    await asForwardedPerson(request, response, async () => {
+      const projectId = queryString(request, "projectId");
+      response.json(await performGuide(projectId, await reviewCwd(projectId, queryOptional(request, "repository")), guideRequest.parse(request.body), queryOptional(request, "repository")));
+    });
   } catch (error) { handleGitError(response, error, next); }
 });
 
@@ -638,10 +654,12 @@ async function sendStory(request: Request, response: Response, run: (onProgress?
 app.post("/api/cluster/git/story", async (request, response, next) => {
   try {
     if (!response.locals.machineAuth) { sendError(response, 401, "Unauthorized"); return; }
-    const projectId = queryString(request, "projectId");
-    const cwd = await reviewCwd(projectId, queryOptional(request, "repository"));
-    const input = storyRequest.parse(request.body);
-    await sendStory(request, response, (onProgress) => performStory(projectId, cwd, input, onProgress, queryOptional(request, "repository")));
+    await asForwardedPerson(request, response, async () => {
+      const projectId = queryString(request, "projectId");
+      const cwd = await reviewCwd(projectId, queryOptional(request, "repository"));
+      const input = storyRequest.parse(request.body);
+      await sendStory(request, response, (onProgress) => performStory(projectId, cwd, input, onProgress, queryOptional(request, "repository")));
+    });
   } catch (error) { handleGitError(response, error, next); }
 });
 
@@ -784,10 +802,12 @@ async function performPodcast(projectId: string, cwd: string, input: z.infer<typ
 app.post("/api/cluster/git/overview", async (request, response, next) => {
   try {
     if (!response.locals.machineAuth) { sendError(response, 401, "Unauthorized"); return; }
-    const projectId = queryString(request, "projectId");
-    const cwd = await reviewCwd(projectId, queryOptional(request, "repository"));
-    const input = overviewRequest.parse(request.body);
-    await sendStory(request, response, (onProgress) => performOverview(projectId, cwd, input, onProgress, queryOptional(request, "repository")));
+    await asForwardedPerson(request, response, async () => {
+      const projectId = queryString(request, "projectId");
+      const cwd = await reviewCwd(projectId, queryOptional(request, "repository"));
+      const input = overviewRequest.parse(request.body);
+      await sendStory(request, response, (onProgress) => performOverview(projectId, cwd, input, onProgress, queryOptional(request, "repository")));
+    });
   } catch (error) { handleGitError(response, error, next); }
 });
 
@@ -825,10 +845,12 @@ app.get("/api/projects/:projectId/git/story-podcast", async (request, response, 
 app.post("/api/cluster/git/story-podcast", async (request, response, next) => {
   try {
     if (!response.locals.machineAuth) { sendError(response, 401, "Unauthorized"); return; }
-    const projectId = queryString(request, "projectId");
-    const cwd = await reviewCwd(projectId, queryOptional(request, "repository"));
-    const input = podcastRequest.parse(request.body);
-    await sendStory(request, response, (onProgress) => performPodcast(projectId, cwd, input, onProgress, queryOptional(request, "repository")));
+    await asForwardedPerson(request, response, async () => {
+      const projectId = queryString(request, "projectId");
+      const cwd = await reviewCwd(projectId, queryOptional(request, "repository"));
+      const input = podcastRequest.parse(request.body);
+      await sendStory(request, response, (onProgress) => performPodcast(projectId, cwd, input, onProgress, queryOptional(request, "repository")));
+    });
   } catch (error) { handleGitError(response, error, next); }
 });
 
@@ -911,10 +933,12 @@ async function selectionDiff(cwd: string, selection: GitReviewSelection): Promis
 app.post("/api/cluster/git/ask", async (request, response, next) => {
   try {
     if (!response.locals.machineAuth) { sendError(response, 401, "Unauthorized"); return; }
-    const projectId = queryString(request, "projectId");
-    const payload = gitReviewAskSchema.parse(request.body);
-    const cwd = await reviewCwd(projectId, queryOptional(request, "repository"));
-    response.json(await performAsk(projectId, cwd, payload, queryOptional(request, "repository")));
+    await asForwardedPerson(request, response, async () => {
+      const projectId = queryString(request, "projectId");
+      const payload = gitReviewAskSchema.parse(request.body);
+      const cwd = await reviewCwd(projectId, queryOptional(request, "repository"));
+      response.json(await performAsk(projectId, cwd, payload, queryOptional(request, "repository")));
+    });
   } catch (error) { handleGitError(response, error, next); }
 });
 
@@ -995,11 +1019,13 @@ async function performFollowUp(projectId: string, cwd: string, threadId: string,
 app.post("/api/cluster/git/reviews/ask", async (request, response, next) => {
   try {
     if (!response.locals.machineAuth) { sendError(response, 401, "Unauthorized"); return; }
-    const projectId = queryString(request, "projectId");
-    const threadId = queryString(request, "threadId");
-    const payload = gitReviewFollowUpSchema.parse(request.body);
-    const cwd = await reviewCwd(projectId, queryOptional(request, "repository"));
-    response.json(await performFollowUp(projectId, cwd, threadId, payload.question, queryOptional(request, "repository")));
+    await asForwardedPerson(request, response, async () => {
+      const projectId = queryString(request, "projectId");
+      const threadId = queryString(request, "threadId");
+      const payload = gitReviewFollowUpSchema.parse(request.body);
+      const cwd = await reviewCwd(projectId, queryOptional(request, "repository"));
+      response.json(await performFollowUp(projectId, cwd, threadId, payload.question, queryOptional(request, "repository")));
+    });
   } catch (error) { handleGitError(response, error, next); }
 });
 

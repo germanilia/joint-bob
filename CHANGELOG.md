@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.346.27 — 2026-11-29
+
+- **Git AI features across machines:** Asking for an overview, story or answer about a project another machine holds now uses your own subscription there, instead of failing with "Claude is signed out".
+- **Updates:** A running conversation that has no transcript to resume from yet now postpones the update with a clear message instead of failing it.
+- **Queued messages:** A message already being sent to the agent now shows "Starting", with Delete, Edit and the move and merge controls disabled.
+
 ## 2.346.26 — 2026-11-29
 
 - **Activity summary:** A conversation that opens read-only because its machine does not accept runs from this one no longer asks that machine to write its summary, and no longer shows the Write summary button. Its stored summary still shows. Before, opening the panel, each new answer under the "while this panel is open" policy, or the button sent a request the machine refused, which showed an error ("This node does not accept runs from other nodes") and sent an error report.

@@ -879,21 +879,26 @@ function queuedRef(bubble) {
 function refreshQueuedControls() {
   elements.messages.querySelectorAll(".queued-batch-controls").forEach((toolbar) => toolbar.remove());
   const queued = queuedMessages();
+  // The server refuses to edit, move, merge or delete a message it is handing to the agent.
+  const locked = (bubble) => bubble.hasAttribute("data-queue-uncertain") || bubble.hasAttribute("data-queue-starting");
   for (const [index, bubble] of queued.entries()) {
     const uncertain = bubble.hasAttribute("data-queue-uncertain");
+    const starting = bubble.hasAttribute("data-queue-starting");
     const badge = bubble.querySelector(".queued-badge");
-    badge.textContent = uncertain ? "Start uncertain" : "Queued";
-    badge.title = uncertain ? "This message may have reached the agent before a restart." : "";
+    badge.textContent = starting ? "Starting" : uncertain ? "Start uncertain" : "Queued";
+    badge.title = starting ? "This message is being sent to the agent. Use Stop to end its turn." : uncertain ? "This message may have reached the agent before a restart." : "";
+    bubble.querySelector('[data-testid="queued-message-edit-button"]').disabled = starting;
+    bubble.querySelector('[data-testid="queued-message-cancel-button"]').disabled = starting;
     const force = bubble.querySelector('[data-testid="queued-message-force-start-button"]');
     const spinner = force.querySelector(".queued-force-spinner");
     force.textContent = uncertain ? "Retry start" : "Force start";
     force.title = uncertain ? "Review the interrupted start before retrying" : "Stop the current turn and start this message now";
     if (spinner) force.prepend(spinner);
     const select = bubble.querySelector('[data-testid="queued-message-merge-checkbox"]');
-    select.disabled = uncertain;
-    if (uncertain) select.checked = false;
-    bubble.querySelector('[data-testid="queued-message-move-earlier-button"]').disabled = uncertain || index === 0 || queued[index - 1].hasAttribute("data-queue-uncertain");
-    bubble.querySelector('[data-testid="queued-message-move-later-button"]').disabled = uncertain || index === queued.length - 1 || queued[index + 1].hasAttribute("data-queue-uncertain");
+    select.disabled = locked(bubble);
+    if (locked(bubble)) select.checked = false;
+    bubble.querySelector('[data-testid="queued-message-move-earlier-button"]').disabled = locked(bubble) || index === 0 || locked(queued[index - 1]);
+    bubble.querySelector('[data-testid="queued-message-move-later-button"]').disabled = locked(bubble) || index === queued.length - 1 || locked(queued[index + 1]);
   }
   if (queued.length < 2) return;
   const selected = queued.filter((bubble) => bubble.querySelector('[data-testid="queued-message-merge-checkbox"]').checked);

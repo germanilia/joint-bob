@@ -1659,7 +1659,8 @@ async function applyQueueCommand(connection: HarnessChatConnection, message: Ret
     }
     publish(connection, { type: "queuedPromptEdited", queueId: queued.id, text: edited.displayText, editableText: message.message, settings: message.queueSettings === undefined ? queued.settings : message.queueSettings, revision: queued.revision + 1, attachments: attachmentList(added?.attachments ?? queued), ...(adopt ? { author: adopt } : {}) });
   } else if (message.type === "cancelQueuedPrompt") {
-    if (!message.queueId || !message.queueRevision || startingIds.has(message.queueId)) throw new Error("Queued prompt cancellation is incomplete");
+    if (!message.queueId || !message.queueRevision) throw new Error("Queued prompt cancellation is incomplete");
+    if (startingIds.has(message.queueId)) throw new Error("Queued prompt is already starting; use Stop to end its turn");
     const queued = cancelQueuedPrompt(queueKey(connection), message.queueId, message.queueRevision);
     if (!queued) throw queuedPromptChanged(connection);
     await removeAttachments(connection, queued.attachmentPaths);
