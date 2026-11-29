@@ -5,9 +5,8 @@ import { currentControlView, registerContextView, setControlContext, showControl
 import { renderTeamTelegram } from './control-team-telegram.js';
 import { createTeamWork } from './control-team-work.js';
 import { openExecutionDetailModal, openMemberConnectionsModal } from './control-team-modals.js';
-import { openNewTeamWizard } from './control-team-wizard.js';
 import { openConversation } from './control-center.js';
-import { confirmAction, toast } from './shell.js';
+import { chooseOption, confirmAction, toast } from './shell.js';
 import { setMobileView } from './layout.js';
 
 const api = (path, options = {}) => request(path, { ...options, ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
@@ -50,7 +49,7 @@ sidebarHead.setAttribute('aria-controls', 'teamSidebarList teamSidebarNew');
 const sidebarList = makeNode('div', 'team-sidebar-list');
 sidebarList.id = 'teamSidebarList';
 sidebarList.dataset.testid = 'team-sidebar-list';
-const sidebarNewBtn = makeButton('+ New team with Chief…', 'team-sidebar-new', () => Promise.resolve().then(launchWizard).catch(fail));
+const sidebarNewBtn = makeButton('+ New team', 'team-sidebar-new', () => startNewTeam().catch(fail));
 sidebarNewBtn.id = 'teamSidebarNew';
 sidebarNewBtn.className = 'ghost compact team-sidebar-new';
 sidebarSection.append(sidebarHead, sidebarList, sidebarNewBtn);
@@ -223,22 +222,28 @@ const deleteButton = (teamId, name) => {
 
 let teamsLoaded = false, teamsLoadPromise = null;
 
-function launchWizard() {
-  if (document.querySelector('[data-testid="team-wizard-dialog"]')) return;
-  openNewTeamWizard({
-    clusters: knownClusters,
-    teams: [...hubTeams.values()],
-    unreachable: knownUnreachable,
-    loadInitial: teamsLoaded ? null : async () => {
-      await loadTeams(false);
-      return { clusters: knownClusters, teams: [...hubTeams.values()], unreachable: knownUnreachable };
-    },
-    onTeamCreated: () => { void loadTeams(true); },
-    onLaunch: async newTeamId => {
-      await loadTeams(true);
-      if (newTeamId) selectTeamById(newTeamId, 'live');
-    },
-  });
+let creatingTeam = false;
+
+/** Creates a team with a Chief and opens its chat, where Chief interviews the person to set the team up. */
+async function startNewTeam(clusterId = null) {
+  if (creatingTeam) return;
+  creatingTeam = true;
+  try {
+    await loadTeams(true);
+    const creatable = knownClusters.filter(c => ![...hubTeams.values()].some(t => t.clusterId === c.id) && !knownUnreachable.includes(c.id));
+    if (!creatable.length) throw new Error(knownClusters.length ? 'Every cluster you joined already has a team. Open it from the Teams list.' : 'Create a cluster in Settings → Clusters first.');
+    let chosenId = clusterId ?? (creatable.length === 1 ? creatable[0].id : null);
+    if (!chosenId) {
+      chosenId = await chooseOption({ eyebrow: 'New team', title: 'Which cluster should host the team?', confirmLabel: 'Start', options: creatable.map(c => ({ value: c.id, label: c.name })) });
+      if (!chosenId) return;
+    }
+    const { team: created } = await api('/api/assistant-teams', { method: 'POST', body: { clusterId: chosenId } });
+    await api(`/api/assistant-teams/${encodeURIComponent(created.id)}/chief`, { method: 'POST', body: { mode: 'create', name: 'Chief', role: 'chief' } });
+    await loadTeams(true);
+    // Open the chat first: accepting the request can take a while, and the chat shows it as soon as it lands.
+    selectTeamById(created.id, 'live');
+    await api(`/api/team-hub/${encodeURIComponent(created.id)}/assign`, { method: 'POST', body: { role: null, message: 'Help me set up this team.' } });
+  } finally { creatingTeam = false; }
 }
 
 async function loadTeams(force = false, { fresh = force } = {}) {
@@ -262,7 +267,7 @@ async function loadTeams(force = false, { fresh = force } = {}) {
     select.replaceChildren(...options);
     if (previous && [...select.options].some(o => o.value === previous)) select.value = previous;
     const creatable = clusters.filter(cluster => !teams.some(item => item.clusterId === cluster.id) && !unreachable.includes(cluster.id));
-    newTeamButtons.replaceChildren(...creatable.map(cluster => button(`+ New team (${cluster.name})`, 'team-new', () => launchWizard())));
+    newTeamButtons.replaceChildren(...creatable.map(cluster => button(`+ New team (${cluster.name})`, 'team-new', () => startNewTeam(cluster.id))));
     syncMobile();
   })();
   teamsLoadPromise = run.finally(() => { if (teamsLoadPromise === run) teamsLoadPromise = null; });
@@ -374,7 +379,7 @@ async function renderMembersWorkspace(url, agents, readiness) {
 function drawMemberDetail(container, url, rows, readiness) {
   container.replaceChildren();
   const member = rows.find(r => r.role === selectedMemberRole);
-  if (!member) { container.append(makeNode('p', 'team-muted', 'No members in this team yet. Use Manage Roster or run the Chief Setup Wizard.')); return; }
+  if (!member) { container.append(makeNode('p', 'team-muted', 'No members in this team yet. Ask Chief in Team Chat to set up the team.')); return; }
 
   const { active, past } = memberWorkGroups(member.role);
   const head = makeNode('div', 'team-detail-head');

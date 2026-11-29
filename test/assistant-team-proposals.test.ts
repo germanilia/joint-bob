@@ -106,6 +106,7 @@ test('coordinator inspects node secrets metadata (never values), proposes bundle
           files: [{ relativePath: 'SKILL.md', content: '---\nname: ci-check\ndescription: Check GitHub Actions CI runs\n---\nRun `gh run list --limit 5`.' }],
         },
         { kind: 'remove_member', role: 'support' },
+        { kind: 'rename_team', name: 'Release Crew' },
       ],
     });
     assert.equal(proposeRes.isError, undefined);
@@ -156,7 +157,8 @@ test('coordinator inspects node secrets metadata (never values), proposes bundle
     const settled = (await getTeamProposal(proposalId))!;
     assert.equal(settled.state, 'applied');
     assert.equal(settled.decidedBy, secondUser.accountId);
-    assert.ok((settled.appliedSummary?.length ?? 0) === 4);
+    assert.ok((settled.appliedSummary?.length ?? 0) === 5);
+    assert.equal((await getTeam(f.team.id)).name, 'Release Crew');
 
     const updatedQa = (await getPersonalAssistantById(qaMember.assistantId))!;
     assert.equal(updatedQa.allowTerminal, true);

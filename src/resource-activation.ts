@@ -152,6 +152,16 @@ export function skillNameFromFile(file: string, fallback: string): string {
   return name;
 }
 
+/** The secret variable names a skill's frontmatter says it cannot work without. `location` is its folder or manifest. */
+export function skillRequiredEnv(location: string): string[] {
+  const file = path.basename(location).endsWith(".md") ? location : path.join(location, "SKILL.md");
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(readFileSync(file, "utf8"));
+  if (!frontmatter) return [];
+  const env = (parseYaml(frontmatter[1]) as { requires?: { env?: unknown } } | null)?.requires?.env;
+  if (!Array.isArray(env)) return [];
+  return env.flatMap((entry: { name?: unknown; required?: unknown } | null) => typeof entry?.name === "string" && entry.required !== false ? [entry.name] : []);
+}
+
 function loadSkillName(file: string, fallback: string): string | null {
   try { return skillNameFromFile(file, fallback); }
   catch (error) {

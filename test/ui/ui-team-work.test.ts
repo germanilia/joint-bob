@@ -214,7 +214,6 @@ test('a team is created with the New team button, and the selector has no create
   await openTeams(page, environment, node);
   assert.deepEqual(await page.getByTestId('team-select').locator('option').allInnerTexts(), ['Select a team']);
   await page.getByTestId('team-new').click();
-  await page.getByTestId('confirm-accept-button').click();
   await page.waitForFunction(() => document.querySelector('[data-testid="team-select"]')?.selectedOptions[0]?.textContent === 'Button team');
   assert.equal(await page.getByTestId('team-new').count(), 0, 'the cluster has its team now');
 });

@@ -21,6 +21,7 @@ import {
   type PersonalAssistant,
   type PersonalAssistantExecutionSettings,
 } from '../personal-assistants.js';
+import { skillRequiredEnv } from '../resource-activation.js';
 import { resourceInventory } from '../resource-inventory.js';
 import {
   conversationScopeId,
@@ -43,6 +44,7 @@ import {
   getTeam,
   isReservedTeamRole,
   listTeamAgents,
+  renameTeam,
   saveTeamMembers,
   TEAM_ROLE_PATTERN,
   teamCoordinator,
@@ -161,6 +163,10 @@ export const teamProposalChangeSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('remove_member'),
     role: roleSchema,
+  }).strict(),
+  z.object({
+    kind: z.literal('rename_team'),
+    name: z.string().trim().min(1).max(80),
   }).strict(),
 ]);
 
@@ -573,7 +579,7 @@ export async function readTeamNodeCatalog(teamId: string) {
     secrets,
     unusableSecrets,
     mcpServers: [...new Map(inventory.mcpServers.map(s => [s.name, { name: s.name, source: s.source }])).values()],
-    skills: inventory.skills.slice(0, 100).map(s => ({ name: s.name, description: s.description, origin: s.origin, harnesses: s.harnesses })),
+    skills: inventory.skills.slice(0, 100).map(s => ({ name: s.name, description: s.description, origin: s.origin, harnesses: s.harnesses, requiredEnv: skillRequiredEnv(s.path) })),
     plugins: inventory.plugins.slice(0, 100).map(p => ({ name: p.name, source: p.source, harnesses: p.harnesses })),
     harnesses,
     browserProfiles,
@@ -788,6 +794,10 @@ async function validateAndPreviewChanges(teamId: string, changes: TeamProposalCh
   }
   const previews: TeamProposalPreviewItem[] = [];
   for (const change of changes) {
+    if (change.kind === 'rename_team') {
+      previews.push({ kind: change.kind, role: '', headline: `Name the team "${change.name}"`, detail: `The team is currently called "${team.name ?? 'unnamed'}".` });
+      continue;
+    }
     if (change.kind === 'create_member') {
       if (isReservedTeamRole(change.role)) throw new TeamError(`Role "${change.role}" is a reserved team command`, 400);
       if (simulatedRoles.has(change.role)) throw new TeamError(`Role "${change.role}" already exists in this team`, 409);
@@ -1243,6 +1253,12 @@ async function applyProposalChanges(teamId: string, changes: TeamProposalChange[
       await saveTeamMembers(teamId, remaining, team.coordinatorRole, team.revision);
       rosterChanged = true;
       applied.push(`Removed /${change.role} from team`);
+      continue;
+    }
+
+    if (change.kind === 'rename_team') {
+      await renameTeam(teamId, change.name);
+      applied.push(`Named the team "${change.name}"`);
       continue;
     }
 

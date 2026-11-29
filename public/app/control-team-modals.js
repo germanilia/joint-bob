@@ -349,7 +349,7 @@ function renderBrowserTab(parent, base, data, role, reload) {
     const presets = makeNode('div', 'team-preset-row');
     const label = makeInput(form, 'Session name', 'e.g. WhatsApp Web or Sela SSO', 'team-login-label');
     const url = makeInput(form, 'Sign-in URL', 'https://web.whatsapp.com', 'team-login-url', 'url');
-    for (const [name, presetUrl] of [['WhatsApp Web (QR)', 'https://web.whatsapp.com'], ['Slack / Sela SSO', 'https://app.slack.com'], ['Gmail / Google', 'https://mail.google.com']]) {
+    for (const [name, presetUrl] of [['WhatsApp Web (QR)', 'https://web.whatsapp.com'], ['Slack / Sela SSO', 'https://app.slack.com'], ['Gmail / Google', 'https://mail.google.com'], ['Outlook (Microsoft 365)', 'https://outlook.office.com/mail/']]) {
       const chip = makeButton(name, `team-login-preset-${name}`, () => { label.value = name.replace(/\s*\(.+\)/, ''); url.value = presetUrl; });
       chip.className = 'ghost compact team-wizard-secondary-btn';
       presets.append(chip);

@@ -221,6 +221,12 @@ export async function saveTeamSettings(member: TeamMember, settings: TeamSetting
   if (!db.prepare('UPDATE assistant_teams SET settings=?, name=?, revision=revision+1 WHERE id=? AND revision=?').run(JSON.stringify(merged), nextName, team.id, expectedRevision).changes) throw new TeamError('Stale team revision', 409);
   announceTeamChange(team.id); return getTeam(team.id);
 }
+/** Sets the team's display name; used by an approved Chief proposal during the setup interview. */
+export async function renameTeam(teamId: string, name: string): Promise<void> {
+  const db = await teamDatabase();
+  if (!db.prepare('UPDATE assistant_teams SET name=?, revision=revision+1 WHERE id=?').run(name.trim().slice(0, 80), teamId).changes) throw new TeamError('Unknown team', 404);
+  announceTeamChange(teamId);
+}
 /** Base persistence only: dispatch and transitions belong to the assignment service. */
 export async function insertTeamAssignment(assignment: TeamAssignment): Promise<void> {
   await requireTeamExecution(assignment.teamId, assignment.requestedBy);
