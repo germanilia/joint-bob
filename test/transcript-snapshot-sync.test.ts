@@ -110,6 +110,30 @@ test("transcript inventory hashes only the advertised bytes when the owner appen
   assert.equal(entries[0].hash, hash(f.content), "the advertised hash must describe exactly the advertised size");
 });
 
+test("transcript inventory hashes the file again when it is replaced by a shorter one during hashing", async (t) => {
+  const f = await fixture(t);
+  await mkdir(path.dirname(f.destination), { recursive: true });
+  await writeFile(f.destination, f.content);
+  const shorter = f.content.split("\n")[0] + "\n";
+  const original = fs.createReadStream;
+  let replaced = false;
+  const mock = t.mock.method(fs, "createReadStream", (...args: Parameters<typeof original>) => {
+    if (args[0] === f.destination && !replaced) {
+      replaced = true;
+      fs.writeFileSync(`${f.destination}.next`, shorter);
+      fs.renameSync(`${f.destination}.next`, f.destination);
+    }
+    return original(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  const entries = await sharedTranscriptInventory(f.peer, f.project.id, { engine: "pi", sessionId: f.sessionId });
+  assert.equal(replaced, true, "the file was replaced after stat but before hashing");
+  assert.equal(entries.length, 1, "the inventory is answered instead of failing");
+  assert.equal(entries[0].size, Buffer.byteLength(shorter));
+  assert.equal(entries[0].hash, hash(shorter), "the entry describes the file as it is now");
+});
+
 test("takeover keeps a local history that strictly extends the owner's current snapshot", async (t) => {
   const f = await fixture(t);
   await mkdir(path.dirname(f.destination), { recursive: true });
