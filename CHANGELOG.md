@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.349.1 — 2026-11-29
+
+- **Assistant Teams:** Deleting a team that still has work in progress, or is still connected to Telegram, now shows a warning that names what to do first, instead of an error and an error report. A new team's Chief is busy with its first setup message for a few seconds, so Delete right after **+ New team** hit this.
+
 ## 2.349.0 — 2026-11-29
 
 - **Team chat redesigned:** a team's page is now a normal chat, oldest first, with the reply box under it. The suggested team and each sign-in or key request appear as cards in the chat, one request at a time, and a side panel shows the team's name, members and what is still not connected (one line on a phone). A sent message shows at once, and Enter sends it.
