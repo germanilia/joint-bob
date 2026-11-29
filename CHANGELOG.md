@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.346.30 — 2026-11-29
+
+- **Inbox:** Deleting a conversation that is already gone, for example one a cleanup or another machine removed first, no longer shows "Session not found" or sends an error report.
+
 ## 2.346.29 — 2026-11-29
 
 - **Subprocess lifetime:** A process-table check that times out because the app was briefly busy or the machine was overloaded is now logged as a warning and retried a second later, instead of sending an error report ("Joint Bob subprocess lifetime check failed: Command failed: /bin/ps …"). A check cut short this way is no longer read as an empty process list, which could make the app lose track of a command's child processes.

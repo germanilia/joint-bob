@@ -129,7 +129,7 @@ export function hideUnlisted(card) {
 export async function deleteConversations(cards, { redraw, refresh }) {
   for (const card of cards) hidden.add(cardKey(card));
   redraw();
-  const results = await Promise.allSettled(cards.map((card) => api(`/api/projects/${encodeURIComponent(card.projectId)}/sessions?${new URLSearchParams({ sessionId: card.sessionId, engine: card.harnessId })}`, { method: "DELETE" })));
+  const results = await Promise.allSettled(cards.map((card) => api(`/api/projects/${encodeURIComponent(card.projectId)}/sessions?${new URLSearchParams({ sessionId: card.sessionId, engine: card.harnessId })}`, { method: "DELETE", quietStatuses: [404] })));
   // Already gone (a cleanup or another machine deleted it first) is what was asked for: nothing to tell.
   const failed = results.filter((result) => result.status === "rejected" && result.reason.status !== 404);
   const running = failed.filter((result) => result.reason.turnRunning);
