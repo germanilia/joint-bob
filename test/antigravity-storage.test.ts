@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { getSettings, updateSettings } from "../src/settings.js";
 import { addProject } from "../src/store.js";
-import { appendAntigravityRecord, initializeAntigravitySession, listAntigravitySessions, loadAntigravityMessages, readAntigravitySession, antigravitySessionFilePath } from "../src/harnesses/antigravity/storage.js";
+import { appendAntigravityRecord, initializeAntigravitySession, listAntigravitySessions, loadAntigravityMessages, readAntigravityCwd, readAntigravitySession, antigravitySessionFilePath } from "../src/harnesses/antigravity/storage.js";
 
 const timestamp = "2026-11-10T12:00:00.000Z";
 
@@ -39,6 +39,20 @@ test("Google Antigravity transcript restores native session, settings, messages 
       { id: options.sessionId, title: "Inspect Antigravity storage", firstMessage: "Inspect Antigravity storage" },
     ]);
     assert.throws(() => antigravitySessionFilePath("../outside"), /session ID must be safe/);
+  } finally {
+    updateSettings({ runtimes: previous.runtimes });
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a deleted Antigravity transcript has no owner folder instead of failing", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "antigravity-owner-")), previous = getSettings();
+  try {
+    updateSettings({ runtimes: { ...previous.runtimes, antigravity: { ...previous.runtimes.antigravity, sessionPath: path.join(root, "sessions") } } });
+    const file = await initializeAntigravitySession({ projectId: "owner-fixture", cwd: root, sessionId: "antigravity-owner-1" }, { provider: "antigravity", modelId: "default", reasoning: "medium" });
+    assert.equal(await readAntigravityCwd(file), root);
+    await rm(file);
+    assert.equal(await readAntigravityCwd(file), null);
   } finally {
     updateSettings({ runtimes: previous.runtimes });
     await rm(root, { recursive: true, force: true });
