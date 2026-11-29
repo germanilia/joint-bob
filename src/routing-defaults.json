@@ -1,6 +1,6 @@
 {
-  "reviewedAt": "2026-11-27",
-  "notes": "Pi's operating and shipping turns (level 2, GPT-6.1 Terra) now use high instead of medium thinking: 4 of 17 judged turns in the last 7 reports were underpowered, mostly stopping at a failing test, and none overkill.",
+  "reviewedAt": "2026-11-29",
+  "notes": "Checks that read a cost, usage or status figure and send a notice only past a limit are now level 2 (operating) instead of level 6 (building): three such turns in a row ran on a stronger model than they needed.",
   "sources": [
     {
       "id": "s1",
@@ -107,7 +107,7 @@
     },
     {
       "level": "2",
-      "description": "Operating and shipping: running commands, checking or watching CI, deploys and servers, verifying a session or environment, committing, pushing, merging or landing a PR, promoting a version, and continue/keep-monitoring nudges for that work.",
+      "description": "Operating and shipping: running commands, checking or watching CI, deploys and servers, verifying a session or environment, reading a cost, usage or status figure and sending a notice if it crosses a limit, committing, pushing, merging or landing a PR, promoting a version, and continue/keep-monitoring nudges for that work.",
       "minimumScore": 60
     },
     {
