@@ -1,4 +1,4 @@
-// What a team is doing and work for it, for a team on this machine or on another machine of the cluster (/api/team-hub).
+// A team's chat and its side panel, for a team on this machine or on another machine of the cluster (/api/team-hub).
 import { api as request } from './api.js';
 import { renderMarkdown } from '../markdown.js';
 import { makeNode, makeButton } from './relay-ui.js';
@@ -6,7 +6,8 @@ import { openExecutionDetailModal, openInlineBrowserLogin, openMemberConnections
 import { toast } from './shell.js';
 
 const api = (path, options = {}) => request(path, { ...options, ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
-const LABELS = { running: 'running', queued: 'queued', needs_you: 'needs you', stopped: 'stopped', done: 'done', cancelled: 'cancelled' };
+/** Sent for the person when they press New team, so Chief speaks first; the chat does not show it as their message. */
+export const SETUP_OPENER = 'Help me set up this team.';
 const REASONS = {
   dispatch_outcome_unknown: 'stopped without a result; what it already did stays done',
   runtime_unavailable: 'its machine or model was not ready; nothing ran',
@@ -21,29 +22,43 @@ const ago = createdAt => {
 const clip = (s, n) => (!s ? '' : s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /**
- * One team's Chief Chat & Activity: send work to Chief or a member, review pending proposals,
- * inspect live/past delegation chains and drill into any assignment's execution trace.
+ * One team's chat: messages oldest first with Chief's plans and access requests inline, the reply box
+ * under them, and a side panel saying who is on the team and what is still not connected.
  */
-export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone, isLocal = true, hostName = 'Host', openConversation, onRequestsUpdated, onProposalDecided }) {
+export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone, isLocal = true, hostName = 'Host', teamName = () => null, openConversation, onRequestsUpdated, onProposalDecided }) {
   const node = makeNode('section', 'team-work');
   node.dataset.testid = 'team-work';
-  const form = makeNode('div', 'team-work-form');
-  const target = makeNode('select'); target.dataset.testid = 'team-work-role'; target.setAttribute('aria-label', 'Send work to');
-  const text = makeNode('textarea'); text.dataset.testid = 'team-work-message'; text.rows = 3; text.placeholder = 'Ask Chief to coordinate work, or address a specific role…';
-  const accessHeading = makeNode('h3', 'team-section-title', 'Access requested by team');
-  const accessList = makeNode('div', 'team-work-access'); accessList.dataset.testid = 'team-work-access';
-  const proposalsHeading = makeNode('h3', 'team-section-title', 'Pending Chief proposals');
-  const proposalsList = makeNode('div', 'team-work-proposals'); proposalsList.dataset.testid = 'team-work-proposals';
-  const automationsHeading = makeNode('h3', 'team-section-title', 'Team Automations & Schedules');
-  const automationsList = makeNode('div', 'team-work-automations'); automationsList.dataset.testid = 'team-work-automations';
+  const side = makeNode('details', 'team-side'); side.dataset.testid = 'team-side';
+  side.open = window.matchMedia('(min-width: 1101px)').matches;
+  const sideSummary = makeNode('summary', 'team-side-summary');
+  const sideBody = makeNode('div', 'team-side-body');
+  side.append(sideSummary, sideBody);
+  const thread = makeNode('div', 'team-thread');
   const list = makeNode('div', 'team-work-list'); list.dataset.testid = 'team-work-requests';
+  const sending = makeNode('div', 'team-turn'); sending.hidden = true;
+  const proposalsList = makeNode('div', 'team-work-proposals'); proposalsList.dataset.testid = 'team-work-proposals';
+  const accessList = makeNode('div', 'team-work-access'); accessList.dataset.testid = 'team-work-access';
+  const automationsList = makeNode('div', 'team-work-automations'); automationsList.dataset.testid = 'team-work-automations';
+  const form = makeNode('div', 'team-work-form');
+  const target = makeNode('select'); target.dataset.testid = 'team-work-role'; target.setAttribute('aria-label', 'Send to');
+  const text = makeNode('textarea'); text.dataset.testid = 'team-work-message'; text.rows = 1; text.placeholder = 'Reply to your team…';
   let timer;
   let lastRequests = [];
+  let roster = [];
+  let access = [];
+  let proposals = [];
+  let automations = [];
+  let chosenAccess = null;
+  let threadSignature = '';
+  let sideSignature = '';
   let lastAccessSignature = '';
   let recentlyGrantedNote = null;
   const run = fn => () => Promise.resolve().then(fn).catch(fail);
+  const nameOf = role => roster.find(member => member.role === role)?.name || `/${role}`;
+  const coordinatorName = () => roster.find(member => member.coordinator)?.name || 'Chief';
 
-  const KIND_LABELS = { secret: 'API Secret', browser_login: 'Live Browser Login', mcp: 'MCP Server', skill: 'Skill' };
+  const KIND_TITLES = { secret: 'Key needed', browser_login: 'Sign in', mcp: 'Allow tools', skill: 'Allow skill' };
+  const KIND_NEEDS = { secret: 'needs key', browser_login: 'needs sign-in', mcp: 'needs approval', skill: 'needs approval' };
 
   const resolveAccess = async (requestId, decision, extra = {}) => {
     await api(`/api/assistant-teams/${encodeURIComponent(teamId)}/access-requests/${encodeURIComponent(requestId)}/resolve`, {
@@ -59,13 +74,11 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     const item = makeNode('article', 'team-record team-proposal-card team-access-card');
     item.dataset.state = req.state;
     item.dataset.testid = `team-access-card-${req.id}`;
+    const left = access.length > 1 ? ` · ${access.length} left` : '';
     const head = makeNode('div', 'team-row-head');
-    head.append(
-      makeNode('strong', '', `/${req.targetRole} needs ${KIND_LABELS[req.kind] || req.kind}: ${req.label}`),
-      makeNode('span', 'team-pill state-needs_you', KIND_LABELS[req.kind] || req.kind),
-    );
+    head.append(makeNode('strong', '', `${KIND_TITLES[req.kind] || req.kind}: ${req.label}`), makeNode('span', 'team-muted', `for ${nameOf(req.targetRole)}${left}`));
     item.append(head, makeNode('p', '', req.why));
-    item.append(makeNode('p', 'team-muted', 'Saved persistently on this host — review, edit, or revoke anytime in Members → Connect or Settings.'));
+    item.append(makeNode('p', 'team-muted', 'What you type here never goes into the chat. Change or remove it later under Members.'));
 
     const actions = makeNode('div', 'team-row-actions');
     if (req.kind === 'secret') {
@@ -83,7 +96,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       });
       item.append(fields);
       const saveBtn = makeButton('Save & Grant Access', `team-access-grant-${req.id}`, run(async () => {
-        const variables = inputs.map(({ varName, inputEl }) => ({ name: varName, value: inputEl.value.trim(), kind: 'secret' })).filter(v => v.value);
+        const variables = inputs.map(({ varName, inputEl }) => ({ name: varName, value: inputEl.value.trim() })).filter(v => v.value);
         if (variables.length !== inputs.length) throw new Error('Fill in every requested secret field before saving.');
         saveBtn.disabled = true;
         try {
@@ -167,31 +180,25 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
 
   function proposalRow(proposal) {
     const item = makeNode('article', 'team-record team-proposal-card'); item.dataset.state = proposal.state;
-    const head = makeNode('div', 'team-row-head');
-    head.append(makeNode('strong', '', `/${proposal.proposedByRole} proposes: ${proposal.summary}`), makeNode('span', `team-pill state-${proposal.state}`, proposal.state));
-    item.append(head, makeNode('p', 'team-muted', proposal.rationale));
+    const creates = proposal.changes.some(change => change.kind === 'create_member');
+    item.append(makeNode('h3', '', creates ? 'Here is the team I suggest' : proposal.summary), makeNode('p', 'team-muted', proposal.rationale));
     const changesList = makeNode('ul', 'team-proposal-changes');
-    for (const preview of proposal.previews ?? []) {
-      const li = makeNode('li', '');
-      const details = makeNode('details');
-      details.append(makeNode('summary', '', preview.headline), makeNode('pre', 'team-memory-read', preview.detail));
-      li.append(details);
+    proposal.previews.forEach((preview, index) => {
+      const change = proposal.changes[index];
+      const details = makeNode('details', 'team-proposal-change-row');
+      details.append(makeNode('summary', '', change.kind === 'create_member' ? change.name : preview.headline), makeNode('p', 'team-muted', preview.headline), makeNode('pre', 'team-memory-read', preview.detail));
+      const li = makeNode('li', ''); li.append(details);
       changesList.append(li);
-    }
-    item.append(changesList);
-    if (proposal.state === 'pending') {
-      const actions = makeNode('div', 'team-row-actions');
-      const approve = makeButton('Approve & Apply', `team-proposal-approve-${proposal.id}`, decideProposal(proposal.id, 'approve'));
-      approve.className = 'primary compact';
-      const reject = makeButton('Reject', `team-proposal-reject-${proposal.id}`, decideProposal(proposal.id, 'reject'));
-      reject.className = 'ghost compact';
-      actions.append(approve, reject);
-      item.append(actions);
-    } else if (proposal.state === 'applied' && proposal.appliedSummary?.length) {
-      item.append(makeNode('p', 'team-muted', `Applied: ${proposal.appliedSummary.join('; ')}`));
-    } else if (proposal.state === 'failed' && proposal.error) {
-      item.append(makeNode('p', 'team-error-inline', `Failed: ${proposal.error}`));
-    }
+    });
+    const approve = makeButton(creates ? 'Create this team' : 'Apply changes', `team-proposal-approve-${proposal.id}`, decideProposal(proposal.id, 'approve'));
+    approve.className = 'primary compact';
+    const change = makeButton('Change something', `team-proposal-change-${proposal.id}`, () => text.focus());
+    change.className = 'ghost compact';
+    const reject = makeButton('Reject', `team-proposal-reject-${proposal.id}`, decideProposal(proposal.id, 'reject'));
+    reject.className = 'ghost compact';
+    const actions = makeNode('div', 'team-row-actions');
+    actions.append(approve, change, reject);
+    item.append(changesList, actions);
     return item;
   }
 
@@ -224,6 +231,87 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     return item;
   }
 
+  /** One card at a time: the one picked in the side panel, else the oldest still waiting. */
+  function renderAccess() {
+    const current = access.find(req => req.id === chosenAccess) ?? access[0];
+    const signature = `${current?.id ?? ''}|${access.length}|${recentlyGrantedNote || ''}`;
+    if (signature === lastAccessSignature || accessList.contains(document.activeElement)) return false;
+    lastAccessSignature = signature;
+    const nodes = current ? [accessRequestCard(current)] : [];
+    if (!current && recentlyGrantedNote) {
+      const doneBanner = makeNode('div', 'team-record team-access-done');
+      const noteText = recentlyGrantedNote;
+      doneBanner.append(makeNode('span', '', `${noteText}.`));
+      const resumeBtn = makeButton('Tell Chief to continue →', 'team-access-resume', run(async () => {
+        recentlyGrantedNote = null;
+        lastAccessSignature = '';
+        await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role: null, message: `${noteText}. Please verify access and continue.` } });
+        await refresh();
+      }));
+      resumeBtn.className = 'primary compact';
+      doneBanner.append(resumeBtn);
+      nodes.push(doneBanner);
+    }
+    accessList.replaceChildren(...nodes);
+    return true;
+  }
+
+  function setupStatus() {
+    if (proposals.length) return 'Waiting for your approval';
+    const waiting = access.filter(req => req.state === 'pending').length;
+    if (waiting) return `${waiting} connection${waiting === 1 ? '' : 's'} left`;
+    return roster.length > 1 ? 'Ready' : 'Setting up';
+  }
+
+  function connectionLine(req) {
+    if (req.state === 'granted') return makeNode('span', 'team-side-ok', `✓ ${req.label}`);
+    const button = makeButton(`${req.label} · ${KIND_NEEDS[req.kind]}`, `team-side-connect-${req.id}`, () => {
+      chosenAccess = req.id;
+      if (!window.matchMedia('(min-width: 1101px)').matches) side.open = false;
+      document.activeElement.blur();
+      renderAccess();
+      accessList.scrollIntoView({ block: 'end' });
+    });
+    button.className = 'team-side-need';
+    return button;
+  }
+
+  function sideMember(title, subtitle, connections = []) {
+    const item = makeNode('div', 'team-side-member');
+    item.append(makeNode('strong', '', title), makeNode('small', 'team-muted', subtitle), ...connections.map(connectionLine));
+    return item;
+  }
+
+  function renderSide(allAccess) {
+    const proposed = proposals.flatMap(proposal => proposal.changes);
+    const name = teamName() || proposed.find(change => change.kind === 'rename_team')?.name;
+    const signature = JSON.stringify([name, roster, proposals.map(p => p.id), allAccess.map(r => [r.id, r.state]), automations]);
+    if (signature === sideSignature) return;
+    sideSignature = signature;
+    sideSummary.replaceChildren(makeNode('span', '', 'Your team'), makeNode('small', 'team-muted', setupStatus()));
+    const nameBlock = makeNode('div', 'team-side-member');
+    nameBlock.append(makeNode('small', 'team-muted', 'Name'), makeNode(name ? 'strong' : 'span', name ? '' : 'team-muted', name || 'not decided yet'));
+    sideBody.replaceChildren(
+      nameBlock,
+      ...roster.map(member => sideMember(member.name || `/${member.role}`, member.coordinator ? 'Coordinates the team' : `/${member.role}`,
+        allAccess.filter(req => req.targetRole === member.role && req.state !== 'declined'))),
+      ...proposed.filter(change => change.kind === 'create_member').map(change => sideMember(change.name, 'proposed')),
+      ...automations.map(entry => sideMember(entry.name, `${entry.trigger === 'schedule' ? 'Schedule' : 'Webhook'} · ${entry.enabled ? 'active' : 'paused'}`)),
+    );
+  }
+
+  function renderThread() {
+    const shown = lastRequests.slice(0, 30).reverse();
+    const signature = JSON.stringify([shown, roster]);
+    if (signature === threadSignature) return false;
+    threadSignature = signature;
+    const empty = makeNode('p', 'team-muted team-thread-empty');
+    if (roster.length > 1) empty.textContent = 'Say what you want the team to do.';
+    else empty.append(makeNode('span', 'team-spinner'), `${coordinatorName()} is joining…`);
+    list.replaceChildren(...(shown.length ? shown.map(turn) : [empty]));
+    return true;
+  }
+
   const refresh = async () => {
     if (!isCurrent()) { stop(); return; }
     // A 404 may mean the team is gone, which is said once in place rather than toasted on every poll.
@@ -244,141 +332,119 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     if (!isCurrent()) return;
     lastRequests = requests ?? [];
     onRequestsUpdated?.(lastRequests);
-
-    const pendingAccess = (accessRes.requests ?? []).filter(r => r.state === 'pending');
-    const accessSig = pendingAccess.map(r => `${r.id}:${r.state}`).join('|') + `|${recentlyGrantedNote || ''}`;
-    if (accessSig !== lastAccessSignature && !accessList.contains(document.activeElement)) {
-      lastAccessSignature = accessSig;
-      const showAccess = pendingAccess.length > 0 || Boolean(recentlyGrantedNote);
-      accessHeading.hidden = !showAccess;
-      accessList.hidden = !showAccess;
-      const nodes = pendingAccess.map(accessRequestCard);
-      if (!pendingAccess.length && recentlyGrantedNote) {
-        const doneBanner = makeNode('div', 'team-record team-access-done');
-        const noteText = recentlyGrantedNote;
-        doneBanner.append(makeNode('span', '', `${noteText}.`));
-        const resumeBtn = makeButton('Tell Chief to continue →', 'team-access-resume', run(async () => {
-          recentlyGrantedNote = null;
-          lastAccessSignature = '';
-          await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role: null, message: `${noteText}. Please verify access and continue.` } });
-          await refresh();
-        }));
-        resumeBtn.className = 'primary compact';
-        doneBanner.append(resumeBtn);
-        nodes.push(doneBanner);
-      }
-      accessList.replaceChildren(...nodes);
-    }
+    const atBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
+    const allAccess = [...(accessRes.requests ?? [])].reverse();
+    access = allAccess.filter(r => r.state === 'pending');
     const pending = (proposalsRes.proposals ?? []).filter(p => p.state === 'pending');
-    proposalsHeading.hidden = !pending.length;
-    proposalsList.hidden = !pending.length;
-    proposalsList.replaceChildren(...pending.map(proposalRow));
-    const pendingAutoReqs = (automationsRes.requests ?? []).filter(r => r.state === 'pending_chief');
-    const liveAutos = automationsRes.automations ?? [];
-    const hasAutos = pendingAutoReqs.length > 0 || liveAutos.length > 0;
-    automationsHeading.hidden = !hasAutos;
-    automationsList.hidden = !hasAutos;
-    automationsList.replaceChildren(
-      ...pendingAutoReqs.map(r => automationCard(r, true)),
-      ...liveAutos.map(a => automationCard(a, false)),
-    );
-    list.replaceChildren(...(lastRequests.length ? lastRequests.slice(0, 30).map(row) : [makeNode('p', 'team-muted', 'No requests yet. Ask Chief above to start coordinating work.')]));
+    const proposalsChanged = pending.map(p => p.id).join() !== proposals.map(p => p.id).join();
+    proposals = pending;
+    automations = automationsRes.automations ?? [];
+    const messagesChanged = renderThread();
+    if (proposalsChanged) proposalsList.replaceChildren(...proposals.map(proposalRow));
+    const accessChanged = renderAccess();
+    automationsList.replaceChildren(...(automationsRes.requests ?? []).filter(r => r.state === 'pending_chief').map(r => automationCard(r, true)));
+    renderSide(allAccess);
+    if (atBottom && (messagesChanged || proposalsChanged || accessChanged)) thread.scrollTop = thread.scrollHeight;
   };
 
   const act = (verb, shortId) => run(async () => { await api(`/api/team-hub/${encodeURIComponent(teamId)}/${verb}`, { method: 'POST', body: { ref: shortId } }); await refresh(); });
 
-  function row(view) {
-    const item = makeNode('article', 'team-record team-work-row'); item.dataset.state = view.state;
-    const head = makeNode('div', 'team-row-head');
-    const left = makeNode('div', 'team-row-meta');
-    const roles = [...new Set(view.assignments.map(part => `/${part.role}`))].join(', ');
-    left.append(
-      makeNode('span', `team-pill state-${view.state}`, LABELS[view.state] || view.state),
-      makeNode('code', 'team-short-id', `#${view.shortId}`),
-      makeNode('span', 'team-muted', `${roles} · ${ago(view.createdAt)}`),
-    );
-    const controls = makeNode('div', 'team-row-actions');
-    if (['running', 'queued', 'needs_you', 'stopped'].includes(view.state)) {
-      const stopBtn = makeButton('Stop', `team-work-cancel-${view.shortId}`, act('cancel', view.shortId));
-      stopBtn.className = 'ghost compact';
-      controls.append(stopBtn);
-    }
-    if (['stopped', 'needs_you', 'cancelled'].includes(view.state)) {
-      const retryBtn = makeButton('Run again', `team-work-retry-${view.shortId}`, act('retry', view.shortId));
-      retryBtn.className = 'ghost compact';
-      controls.append(retryBtn);
-    }
-    head.append(left, controls);
-    item.append(head, makeNode('p', 'team-request-text', view.text));
+  function bubble(who, className) {
+    const box = makeNode('div', `team-msg ${className}`);
+    if (who) box.append(makeNode('div', 'team-msg-who', who));
+    return box;
+  }
 
-    // Delegation / execution chain with per-assignment drill-down.
-    if (view.assignments.length) {
-      const chain = makeNode('div', 'team-delegation-chain');
-      for (const part of view.assignments) {
-        const chip = makeNode('div', 'team-assignment-chip');
-        const info = makeNode('div', 'team-assignment-info');
-        info.append(
-          makeNode('code', '', `/${part.role}`),
-          makeNode('span', `team-pill state-${part.state}`, part.state.replaceAll('_', ' ')),
-          ...(part.delegated ? [makeNode('span', 'team-muted', 'delegated')] : []),
-          ...(part.prompt && part.delegated ? [makeNode('span', 'team-muted', clip(part.prompt, 90))] : []),
-        );
-        chip.append(info);
-        if (isLocal && part.id) {
-          const inspectBtn = makeButton('Inspect execution →', `team-inspect-${part.id}`, () => {
-            void openExecutionDetailModal(teamId, part.id, { openConversation });
-          });
-          inspectBtn.className = 'ghost compact team-inspect-btn';
-          chip.append(inspectBtn);
-        }
-        chain.append(chip);
-      }
-      item.append(chain);
-    }
+  function turnActions(view, publisher) {
+    const bar = makeNode('div', 'team-turn-actions');
+    const awaitingApproval = view.assignments.some(part => part.reason === 'awaiting_proposal_approval');
+    const add = (label, testid, handler) => {
+      const button = makeButton(label, testid, handler);
+      button.className = 'team-turn-link';
+      bar.append(button);
+    };
+    if (!awaitingApproval && ['running', 'queued', 'needs_you', 'stopped'].includes(view.state)) add('Stop', `team-work-cancel-${view.shortId}`, act('cancel', view.shortId));
+    if (!awaitingApproval && ['stopped', 'needs_you', 'cancelled'].includes(view.state)) add('Run again', `team-work-retry-${view.shortId}`, act('retry', view.shortId));
+    if (isLocal && publisher?.id) add('Details', `team-inspect-${publisher.id}`, () => void openExecutionDetailModal(teamId, publisher.id, { openConversation }));
+    return bar;
+  }
 
-    const part = view.assignments.find(entry => !entry.delegated && entry.result) ?? view.assignments.find(entry => !entry.delegated);
-    if (view.state === 'done' && part?.result) {
-      const answer = makeNode('details', 'team-answer-box');
-      const answerBody = makeNode('div', 'team-answer-markdown markdown');
-      renderMarkdown(answerBody, part.result);
-      answer.append(makeNode('summary', '', 'Answer'), answerBody);
-      answer.open = true;
-      item.append(answer);
+  /** One request and what came of it, read top to bottom: what was asked, who was asked, the answer. */
+  function turn(view) {
+    const item = makeNode('article', 'team-turn'); item.dataset.state = view.state; item.title = `#${view.shortId} · ${ago(view.createdAt)}`;
+    if (view.text !== SETUP_OPENER) {
+      const mine = bubble(null, 'team-msg-me');
+      mine.textContent = view.text;
+      item.append(mine);
+    }
+    const publisher = view.assignments.find(part => !part.delegated && part.result) ?? view.assignments.find(part => !part.delegated);
+    const who = publisher ? nameOf(publisher.role) : coordinatorName();
+    for (const part of view.assignments.filter(entry => entry.delegated)) {
+      item.append(makeNode('p', 'team-muted team-turn-delegated', `Asked ${nameOf(part.role)} · ${part.state.replaceAll('_', ' ')}`));
+    }
+    if (publisher?.result) {
+      const reply = bubble(who, 'team-msg-reply');
+      const body = makeNode('div', 'markdown');
+      renderMarkdown(body, publisher.result);
+      reply.append(body);
+      item.append(reply);
+    }
+    if (['running', 'queued'].includes(view.state)) {
+      const thinking = makeNode('p', 'team-muted team-thinking');
+      thinking.append(makeNode('span', 'team-spinner'), `${who} is thinking…`);
+      item.append(thinking);
     }
     const why = view.assignments.find(entry => entry.reason && REASONS[entry.reason])?.reason;
-    if (['stopped', 'needs_you'].includes(view.state) && why) item.append(makeNode('p', 'team-muted', REASONS[why]));
+    if (['stopped', 'needs_you'].includes(view.state) && why && why !== 'awaiting_proposal_approval') item.append(makeNode('p', 'team-muted', `${who}: ${REASONS[why]}`));
+    if (view.state === 'cancelled') item.append(makeNode('p', 'team-muted', 'Cancelled'));
+    item.append(turnActions(view, publisher));
     return item;
   }
 
   function setMembers(next) {
+    roster = next;
     const chosen = target.value;
     target.replaceChildren(...next.map(member => new Option(`${member.coordinator ? `Chief (/${member.role})` : `/${member.role}`}${member.name ? ` — ${member.name}` : ''}${member.ready ? '' : ' (not ready)'}`, member.coordinator ? '' : member.role)));
     if ([...target.options].some(option => option.value === chosen)) target.value = chosen;
+    // A team that is only its Chief has nobody to choose between.
+    target.hidden = next.length < 2;
   }
 
-  setMembers(members);
-  const topBar = makeNode('div', 'team-work-composer-top');
-  const targetLabel = makeNode('label', 'team-inline-field');
-  targetLabel.append(makeNode('span', '', 'Send to'), target);
-  topBar.append(targetLabel);
-  const sendBtn = makeButton('Send to Team', 'team-work-send', run(async () => {
+  /** Shows the message at once, so a slow machine never looks like a lost one. */
+  async function send() {
     const message = text.value.trim();
     if (!message) throw new Error('Write what the team should do.');
-    await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role: target.value || null, message } });
-    text.value = ''; await refresh();
-  }));
-  sendBtn.className = 'primary compact';
-  const sendBar = makeNode('div', 'team-row-actions');
-  sendBar.append(sendBtn);
-  form.append(topBar, text, sendBar);
+    const mine = makeNode('div', 'team-msg team-msg-me', message);
+    const wait = makeNode('p', 'team-muted team-thinking');
+    wait.append(makeNode('span', 'team-spinner'), 'Sending…');
+    sending.replaceChildren(mine, wait);
+    sending.hidden = false;
+    sendBtn.disabled = true;
+    thread.scrollTop = thread.scrollHeight;
+    try {
+      await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role: target.value || null, message } });
+      text.value = '';
+      await refresh();
+      thread.scrollTop = thread.scrollHeight;
+    } finally { sending.hidden = true; sendBtn.disabled = false; }
+  }
 
-  accessHeading.hidden = true;
-  accessList.hidden = true;
-  proposalsHeading.hidden = true;
-  proposalsList.hidden = true;
-  automationsHeading.hidden = true;
-  automationsList.hidden = true;
-  node.append(makeNode('h3', 'team-section-title', 'Chief Chat & Dispatch'), form, accessHeading, accessList, proposalsHeading, proposalsList, automationsHeading, automationsList, makeNode('h3', 'team-section-title', 'Team Activity'), list);
+  const sendBtn = makeButton('Send', 'team-work-send', run(send));
+  sendBtn.className = 'primary compact';
+  // Enter sends from a keyboard; on a touch screen it stays a new line.
+  text.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || window.matchMedia('(pointer: coarse)').matches) return;
+    event.preventDefault();
+    if (!sendBtn.disabled) sendBtn.click();
+  });
+  setMembers(members);
+  const sendRow = makeNode('div', 'team-send-row');
+  sendRow.append(text, sendBtn);
+  form.append(target, sendRow);
+  thread.append(list, sending, proposalsList, accessList, automationsList);
+  const column = makeNode('div', 'team-thread-column');
+  column.append(thread, form);
+  node.append(side, column);
   refresh().catch(fail);
   timer = setInterval(() => refresh().catch(fail), 4000);
   function stop() { clearInterval(timer); }

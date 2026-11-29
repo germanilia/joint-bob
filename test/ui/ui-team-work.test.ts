@@ -97,7 +97,7 @@ test('a team on this machine takes work from the app: send it, stop a request, r
   await row.waitFor();
   assert.match(await row.innerText(), /Check the sign-in page/);
   assert.match(await row.innerText(), /its machine or model was not ready/);
-  const id = (await row.locator('strong').innerText()).split(' ')[0];
+  const id = (await row.getAttribute('title'))!.split(' ')[0].slice(1);
   await page.getByTestId(`team-work-cancel-${id}`).click();
   await page.locator('[data-testid="team-work-requests"] article[data-state="cancelled"]').waitFor();
   await page.getByTestId(`team-work-retry-${id}`).click();

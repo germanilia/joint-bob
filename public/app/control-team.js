@@ -1,9 +1,9 @@
-// Shared host team workspace: first-class Teams sidebar, Chief Chat & Activity, Members & Work, Memory CRUD, Channels & Settings.
+// Shared host team workspace: first-class Teams sidebar, Chat, Members & Work, Memory CRUD, Channels & Settings.
 import { api as request } from './api.js';
 import { makeNode, makeButton, copyText } from './relay-ui.js';
 import { currentControlView, registerContextView, setControlContext, showControlView } from './control-views.js';
 import { renderTeamTelegram } from './control-team-telegram.js';
-import { createTeamWork } from './control-team-work.js';
+import { createTeamWork, SETUP_OPENER } from './control-team-work.js';
 import { openExecutionDetailModal, openMemberConnectionsModal } from './control-team-modals.js';
 import { openConversation } from './control-center.js';
 import { chooseOption, confirmAction, toast } from './shell.js';
@@ -60,7 +60,7 @@ const workspaceBar = makeNode('nav', 'team-workspace-tabs');
 workspaceBar.dataset.testid = 'team-workspace-tabs';
 workspaceBar.hidden = true;
 const TAB_DEFS = [
-  ['live', 'Chief Chat & Activity'],
+  ['live', 'Chat'],
   ['assistants', 'Members & Work'],
   ['memory', 'Memory'],
   ['settings', 'Channels & Settings'],
@@ -224,10 +224,20 @@ let teamsLoaded = false, teamsLoadPromise = null;
 
 let creatingTeam = false;
 
+/** Creating a team takes a while (every machine is asked first), so the button shows that it is working. */
+function showTeamCreating(busy) {
+  sidebarNewBtn.disabled = busy;
+  sidebarNewBtn.setAttribute('aria-busy', String(busy));
+  sidebarNewBtn.textContent = busy ? 'Creating team…' : '+ New team';
+  for (const other of newTeamButtons.querySelectorAll('button')) other.disabled = busy;
+  if (busy) toast('Creating your team…');
+}
+
 /** Creates a team with a Chief and opens its chat, where Chief interviews the person to set the team up. */
 async function startNewTeam(clusterId = null) {
   if (creatingTeam) return;
   creatingTeam = true;
+  showTeamCreating(true);
   try {
     await loadTeams(true);
     const creatable = knownClusters.filter(c => ![...hubTeams.values()].some(t => t.clusterId === c.id) && !knownUnreachable.includes(c.id));
@@ -242,8 +252,9 @@ async function startNewTeam(clusterId = null) {
     await loadTeams(true);
     // Open the chat first: accepting the request can take a while, and the chat shows it as soon as it lands.
     selectTeamById(created.id, 'live');
-    await api(`/api/team-hub/${encodeURIComponent(created.id)}/assign`, { method: 'POST', body: { role: null, message: 'Help me set up this team.' } });
-  } finally { creatingTeam = false; }
+    showTeamCreating(false);
+    await api(`/api/team-hub/${encodeURIComponent(created.id)}/assign`, { method: 'POST', body: { role: null, message: SETUP_OPENER } });
+  } finally { creatingTeam = false; showTeamCreating(false); }
 }
 
 async function loadTeams(force = false, { fresh = force } = {}) {
@@ -853,7 +864,7 @@ select.addEventListener('change', () => {
     for (const member of remote.members) ul.append(makeNode('li', '', `/${member.role}${member.coordinator ? ' (Chief)' : ''}${member.name ? ` — ${member.name}` : ''}${member.ready ? '' : ' · not ready'}`));
     intro.append(ul, deleteButton(remote.id, remote.name || remote.clusterName));
     panels.assistants.append(intro);
-    work = createTeamWork(remote.id, remote.members, { isCurrent: () => mine === generation, fail, noticeIfGone: () => noticeIfGone(remote.id, remote.clusterId), isLocal: false, openConversation });
+    work = createTeamWork(remote.id, remote.members, { teamName: () => hubTeams.get(remote.id)?.name, isCurrent: () => mine === generation, fail, noticeIfGone: () => noticeIfGone(remote.id, remote.clusterId), isLocal: false, openConversation });
     panels.live.append(work.node);
     switchTeamTab('live');
     return;
@@ -866,6 +877,8 @@ select.addEventListener('change', () => {
     noticeIfGone: () => noticeIfGone(teamId),
     isLocal: true,
     hostName: hubTeams.get(select.value)?.hostName ?? 'Host',
+    // The saved name only: the team list falls back to the cluster's name for a team nobody has named yet.
+    teamName: () => team?.name,
     openConversation,
     onRequestsUpdated: reqs => {
       latestRequests = reqs;
@@ -878,7 +891,8 @@ select.addEventListener('change', () => {
         }
       }
     },
-    onProposalDecided: () => void refresh(true),
+    // An approved proposal can rename the team, so the sidebar and picker are reloaded with the view.
+    onProposalDecided: () => { void loadTeams(true).catch(fail); void refresh(true); },
   });
   panels.live.append(work.node);
   switchTeamTab('live');
