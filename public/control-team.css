@@ -14,9 +14,9 @@
 
 /* First-class Teams section in desktop sidebar */
 .team-sidebar-section { display: none; }
-.team-sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 8px 4px; }
-.team-sidebar-title { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--muted); }
+.team-sidebar-head.ws-section-toggle { justify-content: space-between; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 .team-sidebar-list { display: flex; flex-direction: column; gap: 3px; }
+.team-sidebar-head[aria-expanded="false"] ~ :is(.team-sidebar-list, .team-sidebar-new) { display: none; }
 .team-sidebar-empty { margin: 4px 8px; font-size: 12px; color: var(--muted); }
 .team-sidebar-pill {
   display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 10px; border: 0; border-radius: 10px;

@@ -199,7 +199,7 @@
       <section class="ws-groups" id="workspaceGroups" aria-label="Needs you, running and to review, in every project" data-testid="workspace-groups"></section>
       <section class="panel view-panel" id="projectsPanel" aria-label="Projects">
         <header class="panel-bar">
-          <div class="panel-title ws-picker-title"><h1>Projects</h1></div>
+          <div class="panel-title ws-picker-title"><h1><button class="ws-section-toggle" id="projectsSectionToggle" type="button" aria-expanded="true" aria-controls="projectsLoading projectSearchRow projectFilterRow projectList" data-testid="projects-section-toggle">Projects</button></h1></div>
           <div class="brand">
             <div class="brand-mark" id="brandMark" role="button" tabindex="0" aria-label="Appearance: themes and font size" title="Appearance: themes and font size" aria-haspopup="dialog" data-testid="appearance-open"><img src="/icon-mark.svg" alt="" width="32" height="32" /></div>
             <div class="brand-copy">
@@ -214,7 +214,7 @@
              the rest is in the column's ⋯ menu (public/index.html #workspaceSide). The phone reaches
              them from its own menu. -->
         <div class="project-actions" hidden></div>
-        <div class="project-search-row">
+        <div class="project-search-row" id="projectSearchRow">
           <label class="search-shell" for="projectSearchInput">
             <span class="sr-only">Search projects</span>
             <input id="projectSearchInput" type="search" autocomplete="off" placeholder="Search projects" data-testid="project-list-search-input" />
