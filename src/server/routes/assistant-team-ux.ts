@@ -23,6 +23,7 @@ import {
   readTeamNodeCatalog,
 } from '../../assistant-teams/proposals.js';
 import { decideTeamAutomationRequest, listTeamAutomations } from '../../assistant-teams/automations.js';
+import { getTeamAccessRequest, listTeamAccessRequests, resolveTeamAccessRequest } from '../../assistant-teams/access-requests.js';
 import { announceTeamChange, getTeam, listTeamAgents, saveTeamMembers, TEAM_ROLE_PATTERN, TeamError } from '../../assistant-teams/store.js';
 import { WebhookResourceError } from '../../webhook-resources.js';
 import { announceAssistantChanges } from '../../assistant-collaboration/twin-sync.js';
@@ -466,4 +467,114 @@ export function registerAssistantTeamUxRoutes(): void {
     const body = z.object({ decision: z.enum(['approve', 'reject']), note: z.string().max(500).optional() }).strict().parse(request.body);
     return { request: await decideTeamAutomationRequest(teamId, requestId, body.decision, { kind: 'human', accountId: member.accountId }, body.note) };
   }));
+
+  // List conversational in-chat access requests (secrets, persistent browser logins, MCP, skills).
+  app.get('/api/assistant-teams/:id/access-requests', teamRoute(async (request, response) => {
+    const auth = authSession(response);
+    const teamId = teamIdSchema.parse(request.params.id);
+    await requireTeamMember(auth, teamId);
+    const { limit } = z.object({ limit: z.coerce.number().int().min(1).max(100).default(30) }).strict().parse(request.query);
+    return { requests: await listTeamAccessRequests(teamId, limit) };
+  }));
+
+  // Mark an access request granted or declined; for MCP/skill grants, apply the attachment immediately.
+  app.post('/api/assistant-teams/:id/access-requests/:requestId/resolve', teamRoute(async (request, response) => {
+    const auth = authSession(response);
+    const teamId = teamIdSchema.parse(request.params.id);
+    const member = await requireTeamMember(auth, teamId);
+    const requestId = z.string().uuid().parse(request.params.requestId);
+    const body = z.object({
+      decision: z.enum(['granted', 'declined']),
+      resourceId: z.string().trim().min(1).max(200).optional(),
+      note: z.string().trim().max(500).optional(),
+    }).strict().parse(request.body);
+    const existing = await getTeamAccessRequest(teamId, requestId);
+    if (!existing) throw new TeamError('Unknown access request', 404);
+    if (body.decision === 'granted' && existing.state === 'pending' && (existing.kind === 'mcp' || existing.kind === 'skill')) {
+      const { team, profile } = await resolveTeamMemberProfile(teamId, existing.targetRole);
+      assertMemberEditable(auth, team, profile);
+      if (existing.kind === 'mcp' && existing.mcpServer) {
+        if (profile.mcpServerNames !== null && !profile.mcpServerNames.includes(existing.mcpServer)) {
+          const updatedProfile = await savePersonalAssistant(profile.accountId, {
+            projectId: profile.projectId,
+            engine: profile.engine,
+            sessionId: profile.sessionId,
+            nodeId: profile.nodeId,
+            name: profile.name,
+            instructions: profile.instructions,
+            allowBrowser: profile.allowBrowser,
+            allowTerminal: profile.allowTerminal,
+            mcpServerNames: [...profile.mcpServerNames, existing.mcpServer],
+            classifierId: profile.classifierId,
+            executionSettings: profile.executionSettings,
+          });
+          await invalidateAssistantLiveSessions(updatedProfile, true, true);
+          announceAssistantChanges();
+        }
+      } else if (existing.kind === 'skill' && existing.skillName) {
+        const prefs = await assistantResourcePreferences(profile.id);
+        if (prefs.disabledSkills.includes(existing.skillName)) {
+          await saveResourcePreferences(profile.id, {
+            disabledSkills: prefs.disabledSkills.filter(name => name !== existing.skillName),
+            disabledPlugins: prefs.disabledPlugins,
+          });
+          await invalidateAssistantLiveSessions(profile, true, true);
+          announceAssistantChanges();
+        }
+      }
+    }
+    const resolved = await resolveTeamAccessRequest(teamId, requestId, body.decision, member.accountId, { resourceId: body.resourceId, note: body.note });
+    return { request: resolved };
+  }));
+
+  // Dynamic PWA manifest for a team shortcut (works over Relay, Tailscale, or localhost with relative start_url).
+  app.get('/team/:id/manifest.webmanifest', async (request, response) => {
+    const parsed = teamIdSchema.safeParse(request.params.id);
+    if (!parsed.success) { response.status(400).end(); return; }
+    const teamId = parsed.data;
+    let label = 'Assistant Team';
+    const auth = response.locals.authSession as AuthSession | undefined;
+    if (auth) {
+      try {
+        await requireTeamMember(auth, teamId);
+        const team = await getTeam(teamId);
+        if (team.name?.trim()) label = team.name.trim();
+      } catch { /* fall back to generic name without leaking team info */ }
+    }
+    const chatUrl = `/?team=${encodeURIComponent(teamId)}&tab=live`;
+    const settingsUrl = `/?team=${encodeURIComponent(teamId)}&tab=settings`;
+    response.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    response.setHeader('Cache-Control', 'no-store');
+    response.json({
+      name: `${label} · Joint Bob`,
+      short_name: label.slice(0, 24),
+      description: 'Direct access to your Assistant Team chat and settings.',
+      start_url: chatUrl,
+      scope: '/',
+      display: 'standalone',
+      background_color: '#1b1815',
+      theme_color: '#1b1815',
+      icons: [
+        { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+        { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+      ],
+      shortcuts: [
+        { name: 'Team Chat', short_name: 'Chat', url: chatUrl },
+        { name: 'Team Settings', short_name: 'Settings', url: settingsUrl },
+      ],
+    });
+  });
+
+  // Clean short links (/team/:id and /team/:id/:tab) that work over any Relay or Tailscale URL.
+  app.get('/team/:id/:tab', (request, response) => {
+    const parsed = teamIdSchema.safeParse(request.params.id);
+    const tab = z.enum(['live', 'assistants', 'memory', 'settings']).safeParse(request.params.tab);
+    if (!parsed.success || !tab.success) { response.redirect(302, '/'); return; }
+    response.redirect(302, `/?team=${encodeURIComponent(parsed.data)}&tab=${tab.data}`);
+  });
+  app.get('/team/:id', (request, response) => {
+    const parsed = teamIdSchema.safeParse(request.params.id);
+    if (!parsed.success) { response.redirect(302, '/'); return; }
+    response.redirect(302, `/?team=${encodeURIComponent(parsed.data)}&tab=live`);
+  });
 }

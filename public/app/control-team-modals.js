@@ -35,7 +35,7 @@ function openLiveBrowserUrl(session) {
   window.open(`/?${params.toString()}`, '_blank', 'noopener');
 }
 
-function openInlineBrowserLogin(session, { role, label, hostName, onDone }) {
+export function openInlineBrowserLogin(session, { role, label, hostName, onDone }) {
   if (!session?.id || !session?.nodeId) return;
   const { dialog, body } = createDialog(
     'team-browser-login-dialog',

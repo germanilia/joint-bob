@@ -218,14 +218,23 @@
 .team-wizard-composer-hint { font-size: 12px; }
 .team-wizard-actions { display: flex; justify-content: flex-end; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
 
+.team-access-card { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.team-access-fields { display: grid; gap: 8px; margin: 8px 0; }
+.team-access-done { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.team-direct-links { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 14px; }
+.team-link-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2, rgba(255,255,255,.02)); }
+.team-link-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.team-link-url { font-size: 12px; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .team-phone-entry, .team-phone-context { display: none; }
 @media (max-width: 1023px) {
-  body.view-control.team-context-active.team-phone-live #controlViews { display: flex; position: absolute; inset: 0; z-index: 6; background: var(--panel); }
+  body.view-control.team-context-active:is(.team-phone-live, .team-phone-settings) #controlViews { display: flex; position: absolute; inset: 0; z-index: 6; background: var(--panel); }
   .control-chat-head:has(.team-phone-entry) { flex-wrap: wrap; }
   .control-chat-head .team-phone-entry { display: inline-flex; flex: 0 0 100%; width: fit-content; font-size: 12px; }
-  body:is(.control-phone-view, .team-phone-live) #controlViews > .team-phone-context { display: flex; flex: none; align-items: center; padding: 6px 12px; gap: 8px; }
+  body:is(.control-phone-view, .team-phone-live, .team-phone-settings) #controlViews > .team-phone-context { display: flex; flex: none; align-items: center; padding: 6px 12px; gap: 8px; }
   .team-phone-context select { flex: 1; min-width: 0; min-height: 40px; }
 }
 @media (max-width: 820px) {
   .team-split, .team-wizard-grid, .team-wizard-steps, .team-conn-methods { grid-template-columns: minmax(0, 1fr); }
+  .team-link-row { flex-direction: column; align-items: stretch; }
 }

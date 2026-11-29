@@ -1,6 +1,6 @@
 // Shared host team workspace: first-class Teams sidebar, Chief Chat & Activity, Members & Work, Memory CRUD, Channels & Settings.
 import { api as request } from './api.js';
-import { makeNode, makeButton } from './relay-ui.js';
+import { makeNode, makeButton, copyText } from './relay-ui.js';
 import { currentControlView, registerContextView, setControlContext, showControlView } from './control-views.js';
 import { renderTeamTelegram } from './control-team-telegram.js';
 import { createTeamWork } from './control-team-work.js';
@@ -128,6 +128,7 @@ function syncWorkspaceTabUi() {
   workspaceBar.hidden = !inTeam;
   backToAssistants.hidden = !inTeam;
   settingsWorkspacePanel.hidden = !inTeam || activeTeamTab !== 'settings';
+  document.body.classList.toggle('team-phone-settings', inTeam && activeTeamTab === 'settings');
   if (inTeam && activeTeamTab === 'settings') {
     for (const panel of Object.values(panels)) panel.hidden = true;
   }
@@ -705,12 +706,29 @@ async function renderSettingsWorkspace(url, readiness) {
   coreCard.append(saveBtn);
   wrap.append(coreCard);
 
-  // Channels: Joint Bob UI + Telegram Group
+  // Channels: Joint Bob UI + Direct Phone/Relay Links + Telegram Group
   const channelsCard = makeNode('section', 'team-card');
-  channelsCard.append(makeNode('h3', '', 'Channels'));
+  channelsCard.append(makeNode('h3', '', 'Channels & Direct Phone Links'));
   const uiRow = makeNode('div', 'team-conn-row');
   uiRow.append(makeNode('span', '', 'Joint Bob UI · Desktop & mobile workspace'), makeNode('span', 'team-pill state-done', 'Active'));
   channelsCard.append(uiRow);
+  const chatDirectUrl = `${location.origin}/team/${encodeURIComponent(team.id)}`;
+  const settingsDirectUrl = `${location.origin}/team/${encodeURIComponent(team.id)}/settings`;
+  const linksBox = makeNode('div', 'team-direct-links');
+  linksBox.append(makeNode('p', 'team-muted', 'Works over Relay, Tailscale, or localhost (no subdomain needed). Open the Chat link on your phone and tap Share → Add to Home Screen for a 1-tap app icon.'));
+  for (const [label, href, testid] of [
+    ['Team Chat', chatDirectUrl, 'team-copy-chat-link'],
+    ['Team Settings', settingsDirectUrl, 'team-copy-settings-link'],
+  ]) {
+    const linkRow = makeNode('div', 'team-link-row');
+    const info = makeNode('div', 'team-link-info');
+    info.append(makeNode('strong', '', label), makeNode('code', 'team-link-url', href));
+    const copyBtn = makeButton('Copy link', testid, () => { void copyText(href, `${label} link copied`); });
+    copyBtn.className = 'ghost compact';
+    linkRow.append(info, copyBtn);
+    linksBox.append(linkRow);
+  }
+  channelsCard.append(linksBox);
   const tgHost = makeNode('div', 'team-telegram-host');
   channelsCard.append(makeNode('h4', '', 'Telegram Group Pairing'), tgHost);
   wrap.append(channelsCard);
@@ -792,12 +810,21 @@ async function refresh(force = false) {
   syncWorkspaceTabUi();
 }
 
+function syncTeamManifest(teamId) {
+  const link = document.querySelector('link[rel="manifest"]');
+  if (!link) return;
+  link.href = teamId && !teamId.startsWith('remote:')
+    ? `/team/${encodeURIComponent(teamId)}/manifest.webmanifest`
+    : '/manifest.webmanifest';
+}
+
 select.addEventListener('change', () => {
   ++generation; stream?.close(); stream = undefined; team = undefined; latestAgents = null; latestRequests = [];
   editingSettings = false; memoryDirty = false; error.textContent = ''; gone.hidden = true;
   work?.stop(); work = undefined;
   syncMobile();
   const inTeam = Boolean(select.value);
+  syncTeamManifest(select.value);
   document.body.classList.toggle('team-context-active', inTeam);
   if (!inTeam) {
     delete document.body.dataset.teamName;
@@ -833,6 +860,7 @@ select.addEventListener('change', () => {
     fail,
     noticeIfGone: () => noticeIfGone(teamId),
     isLocal: true,
+    hostName: hubTeams.get(select.value)?.hostName ?? 'Host',
     openConversation,
     onRequestsUpdated: reqs => {
       latestRequests = reqs;
@@ -865,8 +893,9 @@ select.addEventListener('change', () => {
 });
 
 window.addEventListener('open-team-workspace', async event => {
-  await loadTeams(true);
-  if (event.detail?.teamId) selectTeamById(event.detail.teamId, 'live');
+  await loadTeams(false);
+  const tab = ['live', 'assistants', 'memory', 'settings'].includes(event.detail?.tab) ? event.detail.tab : 'live';
+  if (event.detail?.teamId) selectTeamById(event.detail.teamId, tab);
 });
 window.addEventListener('exit-team-context', () => exitTeamContext());
 window.addEventListener('pagehide', () => { ++generation; stream?.close(); stream = undefined; });

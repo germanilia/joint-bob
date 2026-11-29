@@ -2,7 +2,8 @@
 import { api as request } from './api.js';
 import { renderMarkdown } from '../markdown.js';
 import { makeNode, makeButton } from './relay-ui.js';
-import { openExecutionDetailModal } from './control-team-modals.js';
+import { openExecutionDetailModal, openInlineBrowserLogin, openMemberConnectionsModal } from './control-team-modals.js';
+import { toast } from './shell.js';
 
 const api = (path, options = {}) => request(path, { ...options, ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
 const LABELS = { running: 'running', queued: 'queued', needs_you: 'needs you', stopped: 'stopped', done: 'done', cancelled: 'cancelled' };
@@ -23,12 +24,14 @@ const clip = (s, n) => (!s ? '' : s.length > n ? `${s.slice(0, n - 1)}…` : s);
  * One team's Chief Chat & Activity: send work to Chief or a member, review pending proposals,
  * inspect live/past delegation chains and drill into any assignment's execution trace.
  */
-export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone, isLocal = true, openConversation, onRequestsUpdated, onProposalDecided }) {
+export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone, isLocal = true, hostName = 'Host', openConversation, onRequestsUpdated, onProposalDecided }) {
   const node = makeNode('section', 'team-work');
   node.dataset.testid = 'team-work';
   const form = makeNode('div', 'team-work-form');
   const target = makeNode('select'); target.dataset.testid = 'team-work-role'; target.setAttribute('aria-label', 'Send work to');
   const text = makeNode('textarea'); text.dataset.testid = 'team-work-message'; text.rows = 3; text.placeholder = 'Ask Chief to coordinate work, or address a specific role…';
+  const accessHeading = makeNode('h3', 'team-section-title', 'Access requested by team');
+  const accessList = makeNode('div', 'team-work-access'); accessList.dataset.testid = 'team-work-access';
   const proposalsHeading = makeNode('h3', 'team-section-title', 'Pending Chief proposals');
   const proposalsList = makeNode('div', 'team-work-proposals'); proposalsList.dataset.testid = 'team-work-proposals';
   const automationsHeading = makeNode('h3', 'team-section-title', 'Team Automations & Schedules');
@@ -36,7 +39,125 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   const list = makeNode('div', 'team-work-list'); list.dataset.testid = 'team-work-requests';
   let timer;
   let lastRequests = [];
+  let lastAccessSignature = '';
+  let recentlyGrantedNote = null;
   const run = fn => () => Promise.resolve().then(fn).catch(fail);
+
+  const KIND_LABELS = { secret: 'API Secret', browser_login: 'Live Browser Login', mcp: 'MCP Server', skill: 'Skill' };
+
+  const resolveAccess = async (requestId, decision, extra = {}) => {
+    await api(`/api/assistant-teams/${encodeURIComponent(teamId)}/access-requests/${encodeURIComponent(requestId)}/resolve`, {
+      method: 'POST',
+      body: { decision, ...extra },
+    });
+    lastAccessSignature = '';
+    await refresh();
+    onProposalDecided?.();
+  };
+
+  function accessRequestCard(req) {
+    const item = makeNode('article', 'team-record team-proposal-card team-access-card');
+    item.dataset.state = req.state;
+    item.dataset.testid = `team-access-card-${req.id}`;
+    const head = makeNode('div', 'team-row-head');
+    head.append(
+      makeNode('strong', '', `/${req.targetRole} needs ${KIND_LABELS[req.kind] || req.kind}: ${req.label}`),
+      makeNode('span', 'team-pill state-needs_you', KIND_LABELS[req.kind] || req.kind),
+    );
+    item.append(head, makeNode('p', '', req.why));
+    item.append(makeNode('p', 'team-muted', 'Saved persistently on this host — review, edit, or revoke anytime in Members → Connect or Settings.'));
+
+    const actions = makeNode('div', 'team-row-actions');
+    if (req.kind === 'secret') {
+      const fields = makeNode('div', 'team-access-fields');
+      const inputs = (req.variableNames ?? []).map(varName => {
+        const labelEl = makeNode('label', 'team-field');
+        const inputEl = document.createElement('input');
+        inputEl.type = 'password';
+        inputEl.autocomplete = 'off';
+        inputEl.placeholder = `Paste ${varName} (stored securely, never sent to chat)`;
+        inputEl.dataset.varName = varName;
+        labelEl.append(makeNode('span', '', varName), inputEl);
+        fields.append(labelEl);
+        return { varName, inputEl };
+      });
+      item.append(fields);
+      const saveBtn = makeButton('Save & Grant Access', `team-access-grant-${req.id}`, run(async () => {
+        const variables = inputs.map(({ varName, inputEl }) => ({ name: varName, value: inputEl.value.trim(), kind: 'secret' })).filter(v => v.value);
+        if (variables.length !== inputs.length) throw new Error('Fill in every requested secret field before saving.');
+        saveBtn.disabled = true;
+        try {
+          const created = await api(`/api/assistant-teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(req.targetRole)}/secrets`, {
+            method: 'POST',
+            body: { label: req.label, variables },
+          });
+          await resolveAccess(req.id, 'granted', { resourceId: created.secret?.id });
+          recentlyGrantedNote = `Access granted for /${req.targetRole}: ${req.label}`;
+          toast(`Saved & attached "${req.label}" to /${req.targetRole}`);
+        } finally { saveBtn.disabled = false; }
+      }));
+      saveBtn.className = 'primary compact';
+      actions.append(saveBtn);
+    } else if (req.kind === 'browser_login') {
+      if (req.url) item.append(makeNode('p', 'team-muted', `Sign-in URL: ${req.url}`));
+      const signBtn = makeButton('Sign in live →', `team-access-grant-${req.id}`, run(async () => {
+        signBtn.disabled = true;
+        try {
+          const created = await api(`/api/assistant-teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(req.targetRole)}/logins`, {
+            method: 'POST',
+            body: { label: req.label, url: req.url },
+          });
+          openInlineBrowserLogin(created.session, {
+            role: req.targetRole,
+            label: req.label,
+            hostName,
+            onDone: async () => {
+              await resolveAccess(req.id, 'granted', { resourceId: created.login?.id });
+              recentlyGrantedNote = `Browser login granted for /${req.targetRole}: ${req.label}`;
+              toast(`Persistent login "${req.label}" saved for /${req.targetRole}`);
+            },
+          });
+        } finally { signBtn.disabled = false; }
+      }));
+      signBtn.className = 'primary compact';
+      const existingBtn = makeButton('Attach existing…', `team-access-existing-${req.id}`, () => {
+        openMemberConnectionsModal(teamId, req.targetRole, { initialTab: 'logins', onSaved: () => void resolveAccess(req.id, 'granted') });
+      });
+      existingBtn.className = 'ghost compact';
+      actions.append(signBtn, existingBtn);
+    } else if (req.kind === 'mcp') {
+      item.append(makeNode('p', 'team-muted', `MCP server: ${req.mcpServer}`));
+      const approveBtn = makeButton(`Approve & Attach ${req.mcpServer}`, `team-access-grant-${req.id}`, run(async () => {
+        await resolveAccess(req.id, 'granted', { resourceId: req.mcpServer });
+        recentlyGrantedNote = `MCP access granted for /${req.targetRole}: ${req.mcpServer}`;
+        toast(`Attached MCP "${req.mcpServer}" to /${req.targetRole}`);
+      }));
+      approveBtn.className = 'primary compact';
+      actions.append(approveBtn);
+    } else {
+      if (req.skillName) item.append(makeNode('p', 'team-muted', `Skill: ${req.skillName}`));
+      const approveBtn = makeButton(req.skillName ? `Enable ${req.skillName}` : 'Configure Skills…', `team-access-grant-${req.id}`, run(async () => {
+        if (req.skillName) {
+          await resolveAccess(req.id, 'granted', { resourceId: req.skillName });
+          recentlyGrantedNote = `Skill enabled for /${req.targetRole}: ${req.skillName}`;
+          toast(`Enabled skill "${req.skillName}" for /${req.targetRole}`);
+        } else {
+          openMemberConnectionsModal(teamId, req.targetRole, { initialTab: 'skills', onSaved: () => void resolveAccess(req.id, 'granted') });
+        }
+      }));
+      approveBtn.className = 'primary compact';
+      actions.append(approveBtn);
+    }
+
+    const declineBtn = makeButton('Decline', `team-access-decline-${req.id}`, run(async () => {
+      await resolveAccess(req.id, 'declined');
+      toast(`Declined access request for /${req.targetRole}`);
+    }));
+    declineBtn.className = 'ghost compact';
+    actions.append(declineBtn);
+    item.append(actions);
+    return item;
+  }
 
   const decideProposal = (proposalId, decision) => run(async () => {
     await api(`/api/team-hub/${encodeURIComponent(teamId)}/proposals/${encodeURIComponent(proposalId)}/decide`, { method: 'POST', body: { decision } });
@@ -113,15 +234,41 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
         api(`/api/team-hub/${encodeURIComponent(teamId)}/requests`, quiet),
         api(`/api/team-hub/${encodeURIComponent(teamId)}/proposals`, quiet).catch(() => ({ proposals: [] })),
         isLocal ? api(`/api/assistant-teams/${encodeURIComponent(teamId)}/automations`, quiet).catch(() => ({ automations: [], requests: [] })) : Promise.resolve({ automations: [], requests: [] }),
+        isLocal ? api(`/api/assistant-teams/${encodeURIComponent(teamId)}/access-requests`, quiet).catch(() => ({ requests: [] })) : Promise.resolve({ requests: [] }),
       ]);
     } catch (error) {
       if (error.status === 404 && (!isCurrent() || await noticeIfGone())) return;
       throw error;
     }
-    const [{ requests }, proposalsRes, automationsRes] = loaded;
+    const [{ requests }, proposalsRes, automationsRes, accessRes] = loaded;
     if (!isCurrent()) return;
     lastRequests = requests ?? [];
     onRequestsUpdated?.(lastRequests);
+
+    const pendingAccess = (accessRes.requests ?? []).filter(r => r.state === 'pending');
+    const accessSig = pendingAccess.map(r => `${r.id}:${r.state}`).join('|') + `|${recentlyGrantedNote || ''}`;
+    if (accessSig !== lastAccessSignature && !accessList.contains(document.activeElement)) {
+      lastAccessSignature = accessSig;
+      const showAccess = pendingAccess.length > 0 || Boolean(recentlyGrantedNote);
+      accessHeading.hidden = !showAccess;
+      accessList.hidden = !showAccess;
+      const nodes = pendingAccess.map(accessRequestCard);
+      if (!pendingAccess.length && recentlyGrantedNote) {
+        const doneBanner = makeNode('div', 'team-record team-access-done');
+        const noteText = recentlyGrantedNote;
+        doneBanner.append(makeNode('span', '', `${noteText}.`));
+        const resumeBtn = makeButton('Tell Chief to continue →', 'team-access-resume', run(async () => {
+          recentlyGrantedNote = null;
+          lastAccessSignature = '';
+          await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role: null, message: `${noteText}. Please verify access and continue.` } });
+          await refresh();
+        }));
+        resumeBtn.className = 'primary compact';
+        doneBanner.append(resumeBtn);
+        nodes.push(doneBanner);
+      }
+      accessList.replaceChildren(...nodes);
+    }
     const pending = (proposalsRes.proposals ?? []).filter(p => p.state === 'pending');
     proposalsHeading.hidden = !pending.length;
     proposalsList.hidden = !pending.length;
@@ -225,11 +372,13 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   sendBar.append(sendBtn);
   form.append(topBar, text, sendBar);
 
+  accessHeading.hidden = true;
+  accessList.hidden = true;
   proposalsHeading.hidden = true;
   proposalsList.hidden = true;
   automationsHeading.hidden = true;
   automationsList.hidden = true;
-  node.append(makeNode('h3', 'team-section-title', 'Chief Chat & Dispatch'), form, proposalsHeading, proposalsList, automationsHeading, automationsList, makeNode('h3', 'team-section-title', 'Team Activity'), list);
+  node.append(makeNode('h3', 'team-section-title', 'Chief Chat & Dispatch'), form, accessHeading, accessList, proposalsHeading, proposalsList, automationsHeading, automationsList, makeNode('h3', 'team-section-title', 'Team Activity'), list);
   refresh().catch(fail);
   timer = setInterval(() => refresh().catch(fail), 4000);
   function stop() { clearInterval(timer); }

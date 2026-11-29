@@ -9,6 +9,7 @@ import { getPersonalAssistantById } from '../personal-assistants.js';
 async function memberOwner(teamId:string,role:string):Promise<string|undefined>{const member=(await listTeamAgents(teamId)).find(item=>item.role===role);return member&&(await getPersonalAssistantById(member.assistantId))?.accountId;}
 import { createTeamProposal, inspectTeamAgent, listTeamAgentSummaries, listTeamProposals, readAssignmentTrace, readTeamNodeCatalog } from './proposals.js';
 import { decideTeamAutomationRequest, listTeamAutomations, requestTeamAutomation } from './automations.js';
+import { createTeamAccessRequest } from './access-requests.js';
 import { requireTeamExecution } from './access.js';
 import { runningPromptRequestId } from '../assistant-collaboration/bridge-tools.js';
 
@@ -37,6 +38,7 @@ export const TEAM_TOOLS:Tool[]=[
 export const TEAM_AUTOMATION_MEMBER_TOOLS:Tool[]=[
  {name:'team_list_automations',description:'List live scheduled tasks and webhook automations for this team, plus pending/recent automation requests awaiting Chief approval.',inputSchema:{type:'object',properties:{limit:{type:'integer',minimum:1,maximum:100}},additionalProperties:false}},
  {name:'team_propose_automation',description:'Propose creating a scheduled task or webhook automation for this team (targeting your own role by default, or another team role). Specialist requests require approval from the Chief (coordinator); Chief requests apply immediately. Agents run in Auto mode unless pinned.',inputSchema:{type:'object',properties:{name:{type:'string',description:'Short automation name (e.g. "Nightly AI-DLC regression check")'},trigger:{type:'string',enum:['schedule','webhook']},targetRole:{type:'string',description:'Optional team role to run this automation (defaults to your own role)'},instructions:{type:'string',description:'Standing prompt / instructions executed on each run'},schedule:{type:['object','null'],description:'Required when trigger="schedule". Uses IANA timezone (e.g. "UTC" or "Asia/Jerusalem").',properties:{frequency:{type:'string',enum:['once','minutely','hourly','daily','weekly','monthly']},intervalMinutes:{type:'integer'},intervalHours:{type:'integer'},hour:{type:'integer'},minute:{type:'integer'},weekday:{type:'integer'},timezone:{type:'string'},startHour:{type:'integer'},days:{type:'array',items:{type:'integer'}},quietStart:{type:'string'},quietEnd:{type:'string'},startDate:{type:'string'},endDate:{type:'string'}},required:['frequency','hour','minute','weekday','timezone'],additionalProperties:false},rationale:{type:'string',description:'Why the team needs this automation or scheduled task'},enabled:{type:'boolean'},pauseOnFailure:{type:'boolean'},secretAccountIds:{type:'array',items:{type:'string'}}},required:['name','trigger','instructions','rationale'],additionalProperties:false}},
+ {name:'team_request_access',description:'Ask the human inline in Team Chat for missing access: a new API secret (kind="secret" with variableNames), a persistent live browser login (kind="browser_login" with url), an MCP server (kind="mcp" with mcpServer), or a skill (kind="skill" with skillName). Credentials never enter chat, browser sessions persist on this host, and the human can review, edit, or revoke access anytime in Joint Bob.',inputSchema:{type:'object',properties:{role:{type:'string',description:'Target team role (defaults to caller role; Chief may specify any role on this team).'},kind:{type:'string',enum:['secret','browser_login','mcp','skill']},label:{type:'string',description:'Short title shown on the inline access card (e.g. "WhatsApp Web", "Sela Jira API Token").'},why:{type:'string',description:'Concise explanation of why this role needs this access.'},url:{type:'string',description:'Required for kind="browser_login": starting HTTP(S) URL for inline sign-in.'},variableNames:{type:'array',items:{type:'string'},description:'Required for kind="secret": UPPER_SNAKE_CASE environment variable names (e.g. ["JIRA_URL","JIRA_TOKEN"]).'},mcpServer:{type:'string',description:'Required for kind="mcp": MCP server name on this host.'},skillName:{type:'string',description:'Optional for kind="skill": skill name to enable or attach.'}},required:['kind','label','why'],additionalProperties:false}},
 ];
 export const TEAM_MEMORY_TOOLS:Tool[]=[
  {name:'team_memory_read',description:'Read a memory topic and its revision. Scope "team" (default) is shared by every member; scope "member" is your own notes.',inputSchema:{type:'object',properties:{topic:{type:'string'},scope:{type:'string',enum:['team','member']}},required:['topic'],additionalProperties:false}},
@@ -62,7 +64,7 @@ export async function listTeamTools(identity:McpAgentIdentity):Promise<Tool[]> {
 export async function callTeamTool(identity:McpAgentIdentity,name:string,args:unknown):Promise<CallToolResult> {
  try {
  const a=await context(identity,true);let result:unknown;
- const memberAllowed = name.startsWith('team_memory_') || name === 'team_list_automations' || name === 'team_propose_automation';
+ const memberAllowed = name.startsWith('team_memory_') || name === 'team_list_automations' || name === 'team_propose_automation' || name === 'team_request_access';
  if(!memberAllowed)await requireLiveTeamBob(a.id);
  if(name.startsWith('team_memory_')){
   const memory=await import('./memory.js');const member=await requireTeamExecution(a.teamId,a.requestedBy);
@@ -81,6 +83,10 @@ export async function callTeamTool(identity:McpAgentIdentity,name:string,args:un
   result=created.request.state==='approved'
    ? {requestId:created.request.id,status:created.request.state,automationId:created.automation?.id,nextRun:created.automation?.nextRun??null,message:'Automation approved and created live on this host.'}
    : {requestId:created.request.id,status:created.request.state,message:'Automation request submitted for Chief approval. The Chief will review and approve or reject it.'};
+ }
+ else if(name==='team_request_access'){
+  const created=await createTeamAccessRequest(a.id,args);
+  result={requestId:created.id,status:created.state,role:created.targetRole,kind:created.kind,label:created.label,message:'Access request card sent to Team Chat. Tell the user concisely what you requested and wait for them to grant it.'};
  }
  else if(name==='team_decide_automation'){
   const input=z.object({requestId:z.string().uuid(),decision:z.enum(['approve','reject']),note:z.string().max(500).optional()}).strict().parse(args);

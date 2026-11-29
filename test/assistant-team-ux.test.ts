@@ -10,9 +10,10 @@ import {
   revertTeamMemory,
   writeTeamMemory,
 } from '../src/assistant-teams/memory.js';
-import { TEAM_MEMORY_TOOLS } from '../src/assistant-teams/tools.js';
+import { TEAM_AUTOMATION_MEMBER_TOOLS, TEAM_MEMORY_TOOLS } from '../src/assistant-teams/tools.js';
 import { acceptTeamAssignment } from '../src/assistant-teams/assignments.js';
 import { readAssignmentExecutionDetail } from '../src/assistant-teams/proposals.js';
+import { createTeamAccessRequest, listTeamAccessRequests, resolveTeamAccessRequest } from '../src/assistant-teams/access-requests.js';
 
 test('team custom name, allowBob, and voiceProvider/kokoroVoice persist across saveTeamSettings', async () => {
   const f = await fixture();
@@ -115,4 +116,61 @@ test('readAssignmentExecutionDetail returns redacted assignment details and hand
   assert.equal(detail.delegated, false);
   assert.equal(detail.projectId, f.team.projectId);
   assert.ok(Array.isArray(detail.toolCalls));
+});
+
+test('team_request_access creates, deduplicates, guards roles, and resolves inline access requests', async () => {
+  const f = await fixture();
+  assert.ok(TEAM_AUTOMATION_MEMBER_TOOLS.some(t => t.name === 'team_request_access'));
+
+  const [qaAssignment] = await acceptTeamAssignment(f.member, await f.message('/qa check WhatsApp'), ['qa'], null);
+
+  // Specialist can request browser_login for itself
+  const loginReq = await createTeamAccessRequest(qaAssignment.id, {
+    kind: 'browser_login',
+    label: 'WhatsApp Web',
+    why: 'Need persistent WhatsApp session for chat summaries.',
+    url: 'https://web.whatsapp.com',
+  });
+  assert.equal(loginReq.targetRole, 'qa');
+  assert.equal(loginReq.state, 'pending');
+
+  // Identical pending request deduplicates cleanly
+  const dup = await createTeamAccessRequest(qaAssignment.id, {
+    kind: 'browser_login',
+    label: 'whatsapp web',
+    why: 'Duplicate check',
+    url: 'https://web.whatsapp.com',
+  });
+  assert.equal(dup.id, loginReq.id);
+
+  // Specialist cannot request access for another role
+  await assert.rejects(
+    () => createTeamAccessRequest(qaAssignment.id, {
+      role: 'bob',
+      kind: 'secret',
+      label: 'Other key',
+      why: 'Should be blocked',
+      variableNames: ['OTHER_API_KEY'],
+    }),
+    /own role/,
+  );
+
+  // Chief can request secret access for a specialist role
+  const [chiefAssignment] = await acceptTeamAssignment(f.member, await f.message('/bob set up qa'), ['bob'], null);
+  const secretReq = await createTeamAccessRequest(chiefAssignment.id, {
+    role: 'qa',
+    kind: 'secret',
+    label: 'Jira API Token',
+    why: 'Read sprint tickets for /qa.',
+    variableNames: ['JIRA_URL', 'JIRA_TOKEN'],
+  });
+  assert.equal(secretReq.targetRole, 'qa');
+  assert.deepEqual(secretReq.variableNames, ['JIRA_URL', 'JIRA_TOKEN']);
+
+  const listed = await listTeamAccessRequests(f.team.id);
+  assert.equal(listed.length, 2);
+
+  const granted = await resolveTeamAccessRequest(f.team.id, loginReq.id, 'granted', f.member.accountId, { resourceId: 'prof-123' });
+  assert.equal(granted.state, 'granted');
+  assert.equal(granted.resourceId, 'prof-123');
 });

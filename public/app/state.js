@@ -18,6 +18,8 @@ export const state = {
   // follows the scroll position.
   followChat: true,
   initialAction: bootParams.get("action"),
+  initialTeamId: bootParams.get("team"),
+  initialTeamTab: bootParams.get("tab"),
   initialSessionId: bootParams.get("sessionId"),
   initialNodeId: bootParams.get("nodeId"),
   keymap: DEFAULT_KEYMAP,

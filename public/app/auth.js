@@ -253,6 +253,15 @@ export async function initializeApplication() {
     state.initialAction = null;
     setMobileView("control");
   }
+  // Direct team deep link (/?team=<id>&tab=live|assistants|memory|settings or /team/<id>).
+  if (state.initialTeamId) {
+    const teamId = state.initialTeamId;
+    const tab = state.initialTeamTab || "live";
+    state.initialTeamId = null;
+    state.initialTeamTab = null;
+    setMobileView("control");
+    window.dispatchEvent(new CustomEvent("open-team-workspace", { detail: { teamId, tab } }));
+  }
 }
 
 async function submitLogin(event) {
