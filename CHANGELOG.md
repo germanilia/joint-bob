@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.347.0 — 2026-11-29
+
+- **Assistant Teams in-chat access requests:** Chief and specialists can now request missing API secrets, persistent live browser logins, MCP servers, or skills inline in Team Chat via interactive approval cards. Granted access persists in Joint Bob Secrets, Browser Profiles, MCP, and Skills so it can be reviewed, edited, or revoked anytime.
+- **Direct team links & mobile PWA shortcut:** Added Relay/Tailscale-friendly `/team/<id>` and `/team/<id>/settings` deep links, per-team PWA manifests for 1-tap phone Home Screen icons, and copyable links in **Channels & Settings**.
 ## 2.346.31 — 2026-11-29
 
 - **Sidebar:** Clicking **Teams** or **Projects** collapses that section without hiding the sidebar, and each section remembers its state after a reload.
