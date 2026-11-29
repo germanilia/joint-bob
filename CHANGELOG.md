@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.349.0 — 2026-11-29
+
+- **Team chat redesigned:** a team's page is now a normal chat, oldest first, with the reply box under it. The suggested team and each sign-in or key request appear as cards in the chat, one request at a time, and a side panel shows the team's name, members and what is still not connected (one line on a phone). A sent message shows at once, and Enter sends it.
+- **Team setup interview:** messages typed in the app now carry the coordinator's setup and connection instructions. Before this they reached only Telegram messages, so the interview never ran from the app.
+- Fixed **Save & Grant Access** on a key request always failing, and the sidebar keeping a team's old name after it was renamed.
+- **+ New team** now shows a spinner while the team is being created.
+
 ## 2.348.3 — 2026-11-29
 
 - **Twin sync:** A transcript that was rewritten or replaced by a shorter copy while a twin was listing the project no longer fails the whole transcript list with "Transcript changed during hashing" and an error report. The file is read again and listed as it is now.
