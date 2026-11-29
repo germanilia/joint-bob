@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.346.31 — 2026-11-29
+
+- **Sidebar:** Clicking **Teams** or **Projects** collapses that section without hiding the sidebar, and each section remembers its state after a reload.
+- **Sidebar:** The collapsed sidebar on Bob's page stays a narrow icon rail.
+
 ## 2.346.30 — 2026-11-29
 
 - **Inbox:** Deleting a conversation that is already gone, for example one a cleanup or another machine removed first, no longer shows "Session not found" or sends an error report.

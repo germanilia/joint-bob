@@ -249,14 +249,14 @@ const shell = sidebar.parentElement;
 
 for (const [id, section] of [["teamSidebarToggle", "teams"], ["projectsSectionToggle", "projects"]]) {
   const toggle = byId(id);
-  const key = `joint-bob-sidebar-${section}-collapsed`;
+  const SIDEBAR_SECTION_KEY = `joint-bob-sidebar-${section}-collapsed`;
   try {
-    if (localStorage.getItem(key) === "1") toggle.setAttribute("aria-expanded", "false");
+    if (localStorage.getItem(SIDEBAR_SECTION_KEY) === "1") toggle.setAttribute("aria-expanded", "false");
   } catch { /* storage unavailable */ }
   toggle.addEventListener("click", () => {
     const collapse = toggle.getAttribute("aria-expanded") === "true";
     toggle.setAttribute("aria-expanded", String(!collapse));
-    try { localStorage.setItem(key, collapse ? "1" : "0"); } catch { /* the choice lasts the page */ }
+    try { localStorage.setItem(SIDEBAR_SECTION_KEY, collapse ? "1" : "0"); } catch { /* the choice lasts the page */ }
   });
 }
 
