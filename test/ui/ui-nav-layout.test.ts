@@ -159,6 +159,22 @@ test("tree: the conversations are inside the open project and survive the list b
   assert.equal(await page.locator("#projectList .project-card.active").locator("xpath=ancestor::div[contains(@class,'list-row')][1]/following-sibling::*[1][@id='chatsPanel']").count(), 1);
 });
 
+// The menus are children of the column the layouts empty; a rule that hid them there left both buttons doing nothing.
+for (const id of ["top", "command", "dock", "tree"]) test(`${id}: New and More open their menus`, async () => {
+  await page.evaluate(([key, value]) => localStorage.setItem(key, value), [NAV_LAYOUT_KEY, id]);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator(`body.nav-${id}`).waitFor();
+  for (const name of ["new", "more"]) {
+    await page.getByTestId(`workspace-${name}-button`).click();
+    const menu = page.getByTestId(`workspace-${name}-menu`);
+    await menu.waitFor({ state: "visible" });
+    const box = await menu.boundingBox();
+    assert.ok(box && box.width > 100 && box.height > 40, `the ${name} menu is drawn in ${id}`);
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+  }
+});
+
 test("classic puts everything back where it was", async () => {
   await choose("classic");
   assert.equal(await bodyHas("nav-fixed"), false);

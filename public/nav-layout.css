@@ -25,7 +25,8 @@
 
 @media (min-width: 701px) {
   /* The column keeps only what belongs to its list (the Inbox's grouping and filter, a running move) under any head. */
-  body.nav-fixed .ws-side > :not(.nav-head, .ws-column-tools, .control-moves-job) { display: none !important; }
+  /* The New and More menus are the column's children too: an open one is in the top layer and must stay drawn. */
+  body.nav-fixed .ws-side > :not(.nav-head, .ws-column-tools, .control-moves-job, .ws-menu:popover-open) { display: none !important; }
 
   /* ---------- the bar of "top" and "command" ---------- */
   .nav-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; height: 56px; padding: 6px 14px 0; }
