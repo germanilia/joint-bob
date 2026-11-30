@@ -46,7 +46,7 @@ import { harnessSessionBusy, harnessSessions } from "./server/harness-sessions.j
 import { clusterWorkAllowed, flags, port, server } from "./server/state.js";
 import { browserRuntime, closeBrowserRuntime } from "./server/browser.js";
 import { recoverPendingUpdateRuns } from "./server/update-recovery-runs.js";
-import { startRelay, stopRelay } from "./relay/index.js";
+import { relayRuntimeInstance, startRelay, stopRelay } from "./relay/index.js";
 import "./server/schemas.js";
 import "./server/http-auth.js";
 import "./server/projects.js";
@@ -293,6 +293,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       lastTick = now;
       void initializeStartupReadiness();
       sweepRuntimeLeases();
+      // A relay out of reach (its VPN is down) is tried rarely; a wake or a new network address tries it now.
+      relayRuntimeInstance()?.networkTick(slept);
       if (slept && clusterStarted && clusterWorkAllowed()) announceReturn(true).catch((error) => console.warn("Announcing this machine's return failed", error));
       // Re-derives the shared folders only when a trigger bumped file_sync_revision.
       void fileSync?.then(({ fileSyncTick }) => fileSyncTick()).catch(() => undefined);

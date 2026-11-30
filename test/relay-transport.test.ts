@@ -13,7 +13,7 @@ import test, { type TestContext } from "node:test";
 import { getOrCreateClusterIdentity, pinClusterPublicKey } from "../src/cluster-identity.js";
 import { FRAME_DATA, decodeFrame, encodeControl, pairingCode, virtualRelayUrl } from "../src/relay/protocol.js";
 import { RelayServer } from "../src/relay/relay-server.js";
-import { RelayRuntime } from "../src/relay/runtime.js";
+import { RelayRuntime, localAddressSignature, relayReconnectDelay } from "../src/relay/runtime.js";
 import { createRelayToken, ensureRelaySchema, lastPeerRoutes, listMemberships, listRelayTransportEvents, recordRelayTransportEvent, relayMachine, saveServingSettings } from "../src/relay/store.js";
 import { ChannelHub } from "../src/relay/hub.js";
 import { RelayStream, relayPeerOf } from "../src/relay/stream.js";
@@ -907,4 +907,32 @@ test("a relay limited to its owner's machines admits its twins and refuses every
     // When it reconnects it is refused.
     await eventually(() => assert.equal(listMemberships(twin.db)[0]?.status, "denied"));
   } finally { limited.close(); }
+});
+
+test("a relay out of reach is tried rarely, and at once when the machine wakes or its network changes", async () => {
+  // The first tries stay quick for a relay that only blinked; after eight failures in a row the wait grows to 15 minutes.
+  assert.deepEqual([0, 3, 6, 7].map(relayReconnectDelay), [1_000, 8_000, 60_000, 60_000]);
+  assert.deepEqual([8, 9, 10, 11, 12, 40].map(relayReconnectDelay), [120_000, 240_000, 480_000, 900_000, 900_000, 900_000]);
+  // Only routable IPv4 addresses count: container link-local addresses come and go without a new network.
+  const lan = { address: "10.0.0.5", netmask: "255.0.0.0", family: "IPv4" as const, mac: "", internal: false, cidr: null };
+  const vpn = { ...lan, address: "172.16.4.9" };
+  const noise = { address: "fe80::1", netmask: "", family: "IPv6" as const, mac: "", internal: false, cidr: null, scopeid: 1 };
+  assert.equal(localAddressSignature({ en0: [lan], veth1: [noise] }), localAddressSignature({ en0: [lan] }));
+  assert.notEqual(localAddressSignature({ en0: [lan], utun9: [vpn] }), localAddressSignature({ en0: [lan] }));
+
+  // A relay behind a VPN that is down: nothing listens at its address.
+  const closed = http.createServer();
+  await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
+  const gone = `http://127.0.0.1:${(closed.address() as AddressInfo).port}`;
+  await new Promise((resolve) => closed.close(resolve));
+  const away = await machine("away", () => [], { reconnectScale: 0.002 });
+  const membership = away.runtime.addWithToken(`${gone}/enroll#${relay.fingerprint}.${"a".repeat(43)}`);
+  const tries = (): number => listRelayTransportEvents(away.db, membership.id).filter((entry) => entry.event === "closed").length;
+  // Ten failures put it in the long wait (15 minutes, here scaled to about two seconds).
+  await eventually(() => assert.ok(tries() >= 10, `only ${tries()} tries`), 20_000);
+  const before = tries();
+  assert.equal(away.runtime.networkTick(false), 0, "nothing changed, so the long wait stands");
+  assert.equal(away.runtime.networkTick(false, "utun9=172.16.4.9"), 1, "a new address tries the relay now");
+  await eventually(() => assert.ok(tries() > before), 500);
+  await eventually(() => assert.equal(away.runtime.networkTick(true, "utun9=172.16.4.9"), 1, "waking tries it now"), 5_000);
 });

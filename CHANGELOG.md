@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.349.5 — 2026-11-30
+
+- **Relays out of reach:** a relay that keeps failing to connect, such as one behind a VPN that is not connected, is now tried at most every 15 minutes instead of about every two. It is tried at once when the machine wakes or joins a network, so it connects as soon as the VPN is up.
+
 ## 2.349.4 — 2026-11-30
 
 - **Take back here:** the read-only notice that offers to take a conversation back now looks like the other takeover notices, with the same amber strip and button.

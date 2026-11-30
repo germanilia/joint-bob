@@ -7,6 +7,7 @@
 // Incoming channels are handed to the ordinary HTTP server, so every request meets the
 // same routes, signed-request checks and sharing rules as a direct one.
 import { EventEmitter } from "node:events";
+import os from "node:os";
 import { randomBytes, randomUUID } from "node:crypto";
 import { applyMembershipSnapshot, ensureMembershipSchema, prepareMembershipJoin } from "../cluster-membership.js";
 import { recordMembershipEndpoints } from "../cluster-peer-endpoints.js";
@@ -31,6 +32,23 @@ import { reconcileOwnedResourceTopology } from "../cluster-sharing.js";
 
 const RECONNECT_MIN_MS = 1_000;
 const RECONNECT_MAX_MS = 60_000;
+/** A relay that failed this many tries in a row is out of reach (its VPN is down, its host is off), not flaky. */
+const UNREACHABLE_AFTER = 8;
+/** How rarely a relay out of reach is tried; a wake or a new network address tries it at once. */
+const UNREACHABLE_MAX_MS = 15 * 60_000;
+
+/** The wait before reconnect number `attempt` (0 is the first after a drop), before jitter. */
+export function relayReconnectDelay(attempt: number): number {
+  if (attempt < UNREACHABLE_AFTER) return Math.min(RECONNECT_MAX_MS, RECONNECT_MIN_MS * 2 ** Math.min(attempt, 6));
+  return Math.min(UNREACHABLE_MAX_MS, RECONNECT_MAX_MS * 2 ** (attempt - UNREACHABLE_AFTER + 1));
+}
+
+/** This machine's routable IPv4 addresses as one string: it changes when a VPN or another network comes or goes. */
+export function localAddressSignature(interfaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces()): string {
+  const found: string[] = [];
+  for (const [name, list] of Object.entries(interfaces)) for (const item of list ?? []) if (!item.internal && item.family === "IPv4") found.push(`${name}=${item.address}`);
+  return found.sort().join(",");
+}
 const WEBSOCKET_RETRY_MS = 5 * 60_000;
 /** How long a new channel waits for a relay to report its peer online. */
 const ROUTE_WAIT_MS = 5_000;
@@ -65,6 +83,8 @@ export interface RuntimeHandlers {
   silenceLimitMs?: number;
   /** Override only in isolated transport tests. */
   channelOpenMs?: number;
+  /** Override only in isolated transport tests: multiplies every reconnect wait. */
+  reconnectScale?: number;
 }
 
 export interface RelayRoute { membershipId: string; hub: ChannelHub }
@@ -365,9 +385,18 @@ class RelayConnection {
     this.websocketRetry.unref();
   }
 
+  /** Tries a relay that is out of reach now instead of at the end of its long wait; a failure keeps the long wait. */
+  retryIfUnreachable(): boolean {
+    if (this.stopped || !this.timer || this.attempt <= UNREACHABLE_AFTER) return false;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.connect();
+    return true;
+  }
+
   private scheduleReconnect(): void {
     if (this.stopped) return;
-    const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_MIN_MS * 2 ** Math.min(this.attempt, 6));
+    const delay = relayReconnectDelay(this.attempt) * (this.runtime.handlers.reconnectScale ?? 1);
     this.attempt += 1;
     this.timer = setTimeout(() => { this.timer = undefined; this.connect(); }, delay * (0.75 + Math.random() * 0.5));
     this.timer.unref();
@@ -548,6 +577,21 @@ export class RelayRuntime extends EventEmitter {
     connection.start();
     this.changed();
     return membership(this.db, item.id)!;
+  }
+
+  private addresses = localAddressSignature();
+
+  /**
+   * Called from the node's tick. A relay out of reach waits up to 15 minutes between tries; when this
+   * machine woke or its addresses changed (a VPN connected), the network differs and it is tried at once.
+   */
+  networkTick(slept: boolean, addresses = localAddressSignature()): number {
+    const changed = addresses !== this.addresses;
+    this.addresses = addresses;
+    if (!slept && !changed) return 0;
+    let retried = 0;
+    for (const connection of this.connections.values()) if (connection.retryIfUnreachable()) retried += 1;
+    return retried;
   }
 
   reconnect(id: string): void {
