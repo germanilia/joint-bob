@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.351.0 — 2026-11-30
+
+- **Twins' automations:** when an automation was changed on both twins while they were apart, the Automations list now asks which change to keep, with **Keep my change** and **Keep the one on** the other machine, instead of keeping the newer one on its own.
+
 ## 2.350.1 — 2026-11-30
 
 - **Conversation details:** when a conversation's worktree is removed while it is open, such as at the end of a run that cleans up after itself, the panel now just says it could not read the project's instructions, instead of also showing an error and sending an error report.
