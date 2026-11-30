@@ -422,7 +422,7 @@ export class ShareScanner {
         db.writeTx(() => db.updateShare(key, { fullScanAt: this.now(), rulesHash: this.ctx.matcher.hash }));
         this.fullRequired = false;
       }
-      this.settleDeletes(run);
+      await this.settleDeletes(run);
       for (let attempt = 0; run.conflicts.size && attempt < 3; attempt++) {
         const paths = [...run.conflicts];
         run.conflicts.clear();
@@ -432,7 +432,7 @@ export class ShareScanner {
         run.goneDirs.clear();
         await this.processScope(run, { paths });
         this.commit(run);
-        this.settleDeletes(run);
+        await this.settleDeletes(run);
       }
       if (run.conflicts.size) this.deps.recheck?.([...run.conflicts], 0);
       // In pages, with a pause between two: the worker answers its other requests while a large backlog goes.
@@ -1018,16 +1018,23 @@ export class ShareScanner {
   }
 
   /** Tombstones for the candidates of a complete scan: a synced path that is really gone is deleted on every peer, however many go at once. */
-  private settleDeletes(run: Run): void {
+  private async settleDeletes(run: Run): Promise<void> {
     if (!run.gone.size) return;
     this.assertCurrent(run);
     // Candidates collected before a .gitignore change in the same run: what the rules ignore now leaves silently.
-    for (const row of [...run.gone.values()]) if (this.classify(row.path, row.type === DIRECTORY)) this.queueDrop(run, row);
+    for (const row of [...run.gone.values()]) {
+      await this.deps.slicer.maybeYield();
+      if (this.classify(row.path, row.type === DIRECTORY)) this.queueDrop(run, row);
+    }
     const rows = [...run.gone.values()];
     run.gone.clear();
     // No complete scan of this generation yet: rows an interrupted first scan indexed leave without telling peers.
     const kind = run.complete ? "tombstone" : "drop";
-    for (const row of rows) this.queue(run, { kind, path: row.path, expect: row.seq });
+    // Between slices, like the walk: a mass delete's 115k tombstones in one go once held the worker past every RPC's 60 s wait.
+    for (const row of rows) {
+      await this.deps.slicer.maybeYield();
+      this.queue(run, { kind, path: row.path, expect: row.seq });
+    }
     this.commit(run);
   }
 

@@ -419,6 +419,29 @@ test("a removed worktree is tombstoned whole, beside another worktree's few dele
   assert.equal(s.row("w2/f10.txt")!.deleted, false);
 });
 
+test("a large delete yields to the worker's other requests between its tombstone batches", async (t) => {
+  let turns = 0;
+  const turnsAtCommit: number[] = [];
+  let watching = false;
+  const s = setup(t, {
+    scanner: { batchSize: 100 },
+    slicer: new Slicer(new SliceScheduler(() => 0)),
+    inTransaction: (changes) => { if (watching && changes.some((change) => change.after?.deleted)) turnsAtCommit.push(turns); },
+  });
+  manyFiles(s, "src", 600);
+  await s.scanner.scan("full");
+  for (let index = 0; index < 500; index++) unlinkSync(path.join(s.root, "src", `f${index}.txt`));
+  watching = true;
+  const turn = () => { turns += 1; if (watching) setImmediate(turn); };
+  setImmediate(turn);
+  const result = await s.scanner.scan("full");
+  watching = false;
+  assert.equal(result.tombstones, 500);
+  assert.equal(turnsAtCommit.length, 5);
+  // Each batch commits in its own turn of the event loop, so an RPC waits one slice, not the whole delete.
+  for (let index = 1; index < turnsAtCommit.length; index++) assert.ok(turnsAtCommit[index]! > turnsAtCommit[index - 1]!, `commits at turns ${turnsAtCommit.join(", ")}`);
+});
+
 test("a path the rules now ignore leaves the index without a tombstone", async (t) => {
   const s = setup(t);
   s.write("notes.txt");

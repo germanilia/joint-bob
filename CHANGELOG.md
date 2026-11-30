@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.353.3 — 2026-11-30
+
+- **File sync:** deleting a very large folder, such as a removed worktree with over 100,000 files, no longer stops file sync from answering other machines while it records the deletions. Before this, their requests waited more than 60 seconds and failed.
+
 ## 2.353.2 — 2026-11-30
 
 - **File sync:** when a machine's file sync is too busy to answer another machine within 60 seconds, it now answers that it is busy, and the other machine tries again later, instead of failing with an error and sending an error report.
