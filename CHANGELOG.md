@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.353.6 — 2026-11-30
+
+- **Worktree merges no longer freeze a busy machine:** checking or merging a worktree with many changed files started one git process per file, and on a machine with a large server each start paused everything for a moment. The files are now stored with a single git process.
+
 ## 2.353.5 — 2026-11-30
 
 - **Lighter cluster history:** a machine that shares projects keeps less old bookkeeping, which was slowing busy machines. Usage and difficulty records sent to other machines are now kept for 5 days instead of 14 (each machine still keeps all of its own), and the text of a queued message is dropped from that history a day after the message was sent or removed. A machine that was away for more than 5 days no longer receives its peers' older usage.
