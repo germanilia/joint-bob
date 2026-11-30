@@ -112,7 +112,7 @@ const webhookResourceCommandSchema = z.discriminatedUnion("action", [
 
 type WebhookResourceCommand = z.infer<typeof webhookResourceCommandSchema>;
 /** A change made on the twin while this machine was away (twin-automations.ts). */
-const queuedEditSchema = z.object({ id: z.string().uuid(), at: z.string().datetime() }).strict();
+const queuedEditSchema = z.object({ id: z.string().uuid(), at: z.string().datetime(), force: z.literal(true).optional() }).strict();
 /** A twin's whole list, pushed after each change it makes. */
 const mirrorSchema = z.object({ action: z.literal("mirror"), automations: z.array(z.object({ id: z.string().uuid(), name: z.string() }).passthrough()).max(5_000) }).strict();
 const commandSchema = z.discriminatedUnion("action", [

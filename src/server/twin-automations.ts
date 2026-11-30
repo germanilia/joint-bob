@@ -4,8 +4,8 @@
 // owner's last list (peer_snapshots, scope "automations"): the owner pushes it after every change, and it
 // is fetched again whenever the list is opened or the twin comes back. A change made here while the twin is
 // away waits in twin_automation_edits and goes out, in order, when it answers again. The owner applies each
-// waiting change once, and only over an automation not changed after it: the newer change wins, and the list
-// says which change was not applied.
+// waiting change once, and only over an automation not changed after it. When both twins changed it, the list
+// shows the conflict and the person chooses which change to keep.
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { getClusterNode } from "../cluster.js";
@@ -18,16 +18,23 @@ import { peerSnapshot, staleSnapshotReason, storedPeerSnapshot, storePeerSnapsho
 import { listRuntimePeers } from "./runtime-peers.js";
 
 const SCOPE = "automations";
-/** How long a change that was not applied is mentioned above the list. */
+/** How long a change the owner refused is mentioned above the list. A conflict stays until the person chooses. */
 const NOTICE_MS = 24 * 60 * 60_000;
 /** How long the owner remembers which waiting changes it applied, so a resent one is not applied twice. */
 const APPLIED_MS = 30 * 24 * 60 * 60_000;
 
-/** A change that waited for its twin: the owner applies it once (`id`), and only over an automation not changed since `at`. */
-export interface QueuedEdit { id: string; at: string }
-type WaitingCommand = { action: "update"; id: string; input: WebhookInput } | { action: "delete"; id: string };
+/**
+ * A change that waited for its twin: the owner applies it once (`id`), and only over an automation not changed since
+ * `at`, unless the person chose it over the twin's change (`force`).
+ */
+export interface QueuedEdit { id: string; at: string; force?: true }
+type WaitingCommand = ({ action: "update"; id: string; input: WebhookInput } | { action: "delete"; id: string }) & { force?: true };
 type Peer = { id: string; name: string; url: string };
-interface EditRow { edit_id: string; peer_node_id: string; automation_name: string; command: string; edited_at: string; status: "pending" | "replaced" | "refused"; message: string | null }
+/** Stored as 'replaced' since 2.350.0, when the newer change won on its own; it now waits for the person's choice. */
+const CONFLICT = "replaced";
+interface EditRow { edit_id: string; peer_node_id: string; automation_id: string; automation_name: string; command: string; edited_at: string; status: "pending" | typeof CONFLICT | "refused"; message: string | null }
+/** A change made here that the twin did not apply because the automation was changed there too. */
+export interface TwinEditConflict { editId: string; automationId: string; name: string; machine: string; action: "update" | "delete"; editedAt: string }
 
 function ensureSchema(db: DatabaseSync): void {
   db.exec(`CREATE TABLE IF NOT EXISTS twin_automation_edits(seq INTEGER PRIMARY KEY AUTOINCREMENT, edit_id TEXT NOT NULL UNIQUE, peer_node_id TEXT NOT NULL,
@@ -106,48 +113,65 @@ async function flushOnce(peerId: string): Promise<void> {
   const peer = (await listRuntimePeers()).find((candidate) => candidate.id === peerId);
   if (!peer) return;
   for (const edit of edits) {
-    const command = { ...JSON.parse(edit.command) as WaitingCommand, edit: { id: edit.edit_id, at: edit.edited_at } };
+    const { force, ...waiting } = JSON.parse(edit.command) as WaitingCommand;
+    const command = { ...waiting, edit: { id: edit.edit_id, at: edit.edited_at, ...(force ? { force } : {}) } };
     try {
       await inBackground(() => signedAutomationFetch(peer, command, 30_000));
     } catch (error) {
       // Away, starting, or busy with a run or a move of this automation: it is sent again on the next return or list.
       if (!(error instanceof WebhookError) || error.statusCode === 503 || error.statusCode === 409) return;
-      const status = error.statusCode === 412 ? "replaced" : "refused";
+      const status = error.statusCode === 412 ? CONFLICT : "refused";
       db.prepare("UPDATE twin_automation_edits SET status=?, message=?, settled_at=? WHERE edit_id=?").run(status, error.message, new Date().toISOString(), edit.edit_id);
       continue;
     }
     db.prepare("DELETE FROM twin_automation_edits WHERE edit_id=?").run(edit.edit_id);
   }
-  db.prepare("DELETE FROM twin_automation_edits WHERE status<>'pending' AND settled_at<?").run(new Date(Date.now() - NOTICE_MS).toISOString());
+  db.prepare("DELETE FROM twin_automation_edits WHERE status='refused' AND settled_at<?").run(new Date(Date.now() - NOTICE_MS).toISOString());
 }
 
-/** Lines for above the list: changes still waiting, and those a twin did not apply. */
-export async function twinEditNotices(): Promise<string[]> {
+/** Lines for above the list: changes still waiting, and those a twin refused; plus the conflicts the person chooses between. */
+export async function twinEditNotices(): Promise<{ notices: string[]; conflicts: TwinEditConflict[] }> {
   const db = await clusterV2Database();
   ensureSchema(db);
   const names = new Map((await listRuntimePeers()).map((peer) => [peer.id, peer.name]));
-  const rows = db.prepare("SELECT * FROM twin_automation_edits WHERE status='pending' OR settled_at>=? ORDER BY seq").all(new Date(Date.now() - NOTICE_MS).toISOString()) as unknown as EditRow[];
+  const rows = db.prepare("SELECT * FROM twin_automation_edits WHERE status<>'refused' OR settled_at>=? ORDER BY seq").all(new Date(Date.now() - NOTICE_MS).toISOString()) as unknown as EditRow[];
   const notices: string[] = [];
+  const conflicts: TwinEditConflict[] = [];
   const waiting = new Map<string, number>();
   for (const row of rows) {
     const machine = names.get(row.peer_node_id) ?? row.peer_node_id;
     if (row.status === "pending") waiting.set(machine, (waiting.get(machine) ?? 0) + 1);
+    else if (row.status === CONFLICT) conflicts.push({ editId: row.edit_id, automationId: row.automation_id, name: row.automation_name, machine, action: (JSON.parse(row.command) as WaitingCommand).action, editedAt: row.edited_at });
     else notices.push(`Your change to "${row.automation_name}" was not applied on ${machine}: ${row.message}`);
   }
   for (const [machine, count] of waiting) notices.unshift(`${count === 1 ? "1 change waits" : `${count} changes wait`} for ${machine} to answer; it is sent when it does.`);
-  return notices;
+  return { notices, conflicts };
+}
+
+/**
+ * The person's choice for a conflict. "theirs" keeps the change made on the twin and drops this one. "mine" sends
+ * this one again, marked to replace the twin's; it waits if the twin is away.
+ */
+export async function chooseTwinEdit(editId: string, keep: "mine" | "theirs"): Promise<void> {
+  const db = await clusterV2Database();
+  ensureSchema(db);
+  const row = db.prepare("SELECT * FROM twin_automation_edits WHERE edit_id=? AND status=?").get(editId, CONFLICT) as unknown as EditRow | undefined;
+  if (!row) throw new WebhookError(404, "That conflict is no longer there");
+  if (keep === "theirs") { db.prepare("DELETE FROM twin_automation_edits WHERE edit_id=?").run(editId); return; }
+  db.prepare("UPDATE twin_automation_edits SET status='pending', message=NULL, settled_at=NULL, command=? WHERE edit_id=?").run(JSON.stringify({ ...JSON.parse(row.command) as WaitingCommand, force: true }), editId);
+  await flushTwinEdits(row.peer_node_id);
 }
 
 /**
  * On the owner, before a change that waited on the twin: undefined to apply it, or the answer when it was already
  * applied (resent after a lost answer) or the automation is already gone. Refused with 412 when the automation
- * changed after the waiting change was made, so the newer change stands.
+ * changed after the waiting change was made: the twin then asks the person which change to keep.
  */
 export function waitingEditOutcome(db: DatabaseSync, edit: QueuedEdit, hook: Webhook | undefined, ownerName: string): "applied" | undefined {
   ensureSchema(db);
   if (db.prepare("SELECT 1 FROM twin_automation_applied WHERE edit_id=?").get(edit.id)) return "applied";
   if (!hook) return undefined;
-  if (hook.updatedAt > edit.at) throw new WebhookError(412, `"${hook.name}" was changed on ${ownerName} after this change was made, so the newer change was kept`);
+  if (!edit.force && hook.updatedAt > edit.at) throw new WebhookError(412, `"${hook.name}" was changed on ${ownerName} after this change was made`);
   return undefined;
 }
 

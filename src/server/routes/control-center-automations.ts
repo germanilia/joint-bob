@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import type { AuthSession } from "../../auth.js";
-import { AutomationError, createReport, deleteAutomation, listAutomations, reportChangeSchema, reportInputSchema, setAutomationEnabled, updateReport } from "../control-center-automations.js";
+import { AutomationError, chooseTwinChange, createReport, deleteAutomation, listAutomations, reportChangeSchema, reportInputSchema, setAutomationEnabled, updateReport } from "../control-center-automations.js";
 import "../control-center-automation-chat.js";
 import { sendReportNow, startBobReports } from "../control-center-reports.js";
 import { sendError } from "../http-auth.js";
@@ -36,6 +36,13 @@ app.put("/api/control-center/automations/:kind/:id/enabled", route(async (reques
 
 app.delete("/api/control-center/automations/:kind/:id", route(async (request, response) => {
   response.json({ deleted: await deleteAutomation(session(response), kindSchema.parse(request.params.kind), idSchema.parse(request.params.id)) });
+}));
+
+/** The person's choice for a change made here that conflicts with one made on the twin. */
+app.post("/api/control-center/automations/twin-changes/:editId", route(async (request, response) => {
+  const { keep } = z.object({ keep: z.enum(["mine", "theirs"]) }).strict().parse(request.body);
+  await chooseTwinChange(z.string().uuid().parse(request.params.editId), keep);
+  response.json({ ok: true });
 }));
 
 app.post("/api/control-center/automations/bob", route(async (request, response) => {

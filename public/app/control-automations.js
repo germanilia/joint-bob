@@ -18,7 +18,7 @@ const LAST_STATES = {
   ok: ["ok", "ok"], failed: ["failed", "bad"], running: ["running now", "ok"], never: ["never", ""], paused: ["paused", ""], skipped: ["skipped", "warn"], refused: ["refused", "bad"],
 };
 
-let data = { rows: [], projects: [], errors: [], notices: [], timezone: "UTC" };
+let data = { rows: [], projects: [], errors: [], notices: [], conflicts: [], timezone: "UTC" };
 let loading = null;
 let filterKey = "";
 let liveFilterStale = false;
@@ -80,12 +80,25 @@ function renderProblems(errors) {
   problemsList.replaceChildren(...errors.map((error) => makeNode("li", "", error)));
 }
 
-// Changes made here to a twin's automations while it is away: waiting, or not applied because a newer change won.
+// Changes made here to a twin's automations while it was away: still waiting, refused, or in conflict with a
+// change made there. For a conflict the person keeps one of the two.
 const notices = testid(makeNode("ul", "automations-notices"), "automations-notices");
 notices.hidden = true;
-function renderNotices(lines) {
-  notices.hidden = !lines.length;
-  notices.replaceChildren(...lines.map((line) => makeNode("li", "", line)));
+function renderNotices(lines, conflicts) {
+  notices.hidden = !lines.length && !conflicts.length;
+  notices.replaceChildren(...lines.map((line) => makeNode("li", "", line)), ...conflicts.map(conflictItem));
+}
+
+function conflictItem(conflict) {
+  const item = testid(makeNode("li", "automations-conflict"), "automations-conflict");
+  const what = conflict.action === "delete" ? "You deleted" : "You changed";
+  const choose = (keep) => async () => {
+    try { await api(`${BASE}/twin-changes/${conflict.editId}`, { method: "POST", body: JSON.stringify({ keep }) }); await load(); } catch (error) { toast.error(error.message); }
+  };
+  item.append(`${what} "${conflict.name}" here while ${conflict.machine} was away, and it was changed there too. `,
+    makeButton(conflict.action === "delete" ? "Delete it" : "Keep my change", "automations-conflict-mine", choose("mine")),
+    makeButton(`Keep the one on ${conflict.machine}`, "automations-conflict-theirs", choose("theirs")));
+  return item;
 }
 
 const table = makeNode("div", "automations-table");
@@ -218,7 +231,7 @@ function paint(page = "first") {
   filterKey = JSON.stringify(state.controlCenter.filter);
   renderFilters();
   renderProblems(data.errors);
-  renderNotices(data.notices);
+  renderNotices(data.notices, data.conflicts);
   handle.setBadge(visibleRows().length);
   return page === "first" ? fitted.first() : fitted.reload();
 }
