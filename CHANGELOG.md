@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.2 — 2026-12-01
+
+- **Bob's scheduled reports wake once:** the timer behind a scheduled report could fire a moment before the report was due, find nothing to run and wake again. It now runs the report on that first wake.
+
 ## 2.354.1 — 2026-12-01
 
 - **New and ⋯ work in every layout:** in the top bar, command bar, bottom dock and tree layouts, clicking New or the ⋯ button did nothing, because the menus they open were hidden along with the rest of the left column. Both menus now open under their buttons as they do in the classic layout.
