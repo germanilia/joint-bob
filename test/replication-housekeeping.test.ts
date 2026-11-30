@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { ensureHubSchema } from "../src/server/cluster-hubs.js";
-import { EVENT_HISTORY_DAYS, housekeepReplication, INBOX_DAYS } from "../src/server/replication-housekeeping.js";
+import { EVENT_HISTORY_DAYS, housekeepReplication, INBOX_DAYS, SETTLED_PROMPT_DAYS } from "../src/server/replication-housekeeping.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse("2026-10-01T12:00:00.000Z");
@@ -58,7 +58,7 @@ test("usage and recent-conversation events expire after their windows; every oth
   assert.deepEqual(ids(db, "SELECT event_id id FROM replication_deliveries"), [freshRecent], "an expired event takes its delivery rows along");
   assert.deepEqual(ids(db, "SELECT event_id id FROM cluster_v2_relay_log"), [relayOldTask, relayFreshRecent].sort());
   assert.deepEqual(ids(db, "SELECT event_id id FROM cluster_v2_hub_queue"), [relayFreshRecent], "a queue row must not outlive its relay entry");
-  assert.deepEqual(result, { expiredOutbox: 2, expiredRelay: 2, repeatedRecents: 0, expiredInbox: 0, deliveredHubQueue: 0 });
+  assert.deepEqual(result, { expiredOutbox: 2, expiredRelay: 2, repeatedRecents: 0, expiredInbox: 0, deliveredHubQueue: 0, settledPrompts: 0 });
 });
 
 test("the newest outbox row stays even when expired, so its rowid is never reused", async () => {
@@ -153,4 +153,39 @@ test("relay expiry and the repeat walk use the expiry index, not a scan of the l
   const walk = (db.prepare(`EXPLAIN QUERY PLAN SELECT seq FROM cluster_v2_relay_log WHERE json_extract(event,'$.entityType')='user.recent' AND json_extract(event,'$.createdAt')>=? AND (json_extract(event,'$.createdAt')>? OR seq>?) ORDER BY json_extract(event,'$.createdAt'), seq LIMIT 500`)
     .all("", "", 0) as unknown as Array<{ detail: string }>).map((row) => row.detail).join("\n");
   assert.match(walk, /cluster_v2_relay_log_expiry \(<expr>=\? AND <expr>>\?\)/, "the repeat walk must resume by range, not rescan from the start");
+});
+
+test("a sent or removed queued prompt drops the events that carried its text; its removal and a waiting prompt stay", async () => {
+  const db = database();
+  db.exec("CREATE TABLE queued_prompt_tombstones (id TEXT PRIMARY KEY, queue_key TEXT NOT NULL)");
+  db.prepare("INSERT INTO queued_prompt_tombstones VALUES('sent','project:conversation')").run();
+  const old = ago((SETTLED_PROMPT_DAYS + 1) * DAY), fresh = ago(SETTLED_PROMPT_DAYS * DAY / 2);
+  const queued = (operation: string, prompt: string, createdAt: string): { outbox: string; relay: string } => {
+    const outboxId = randomUUID(), relayId = randomUUID();
+    db.prepare("INSERT INTO replication_outbox VALUES(?,'node-a','conversation.queue',?,?,'{}',?)").run(outboxId, prompt, operation, createdAt);
+    const event = { id: relayId, originNodeId: "node-b", entityType: "conversation.queue", entityKey: prompt, operation, payload: {}, createdAt };
+    db.prepare("INSERT INTO cluster_v2_relay_log(cluster_id,event_id,event,signature,from_node_id) VALUES('cluster-1',?,?,'sig','node-b')").run(relayId, JSON.stringify(event));
+    return { outbox: outboxId, relay: relayId };
+  };
+  const sentText = queued("upsert", "sent", old);
+  const sentEdit = queued("upsert", "sent", old);
+  const sentRemoval = queued("delete", "sent", old);
+  const sentToday = queued("upsert", "sent", fresh);
+  const waiting = queued("upsert", "waiting", ago(90 * DAY));
+  const settings = queued("settings", "project:conversation", ago(90 * DAY));
+  db.prepare("INSERT INTO cluster_v2_hub_queue(event_id,cluster_id,slot,next_attempt_at) VALUES(?,'cluster-1','low',?)").run(sentText.relay, ago(0));
+  // The newest outbox row is never removed, whatever it is.
+  const newest = outbox(db, "task", ago(0));
+
+  const result = await housekeepReplication(db, NOW);
+
+  const kept = [sentRemoval, sentToday, waiting, settings];
+  assert.deepEqual(ids(db, "SELECT event_id id FROM replication_outbox"), [...kept.map((entry) => entry.outbox), newest].sort());
+  assert.deepEqual(ids(db, "SELECT event_id id FROM cluster_v2_relay_log"), kept.map((entry) => entry.relay).sort());
+  assert.deepEqual(ids(db, "SELECT event_id id FROM cluster_v2_hub_queue"), [], "the dropped text is not delivered later either");
+  assert.equal(result.settledPrompts, 4);
+  assert.ok(sentEdit);
+
+  // A node that never queued a prompt has no tombstone table.
+  assert.equal((await housekeepReplication(database(), NOW)).settledPrompts, 0);
 });

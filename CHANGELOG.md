@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.353.5 — 2026-11-30
+
+- **Lighter cluster history:** a machine that shares projects keeps less old bookkeeping, which was slowing busy machines. Usage and difficulty records sent to other machines are now kept for 5 days instead of 14 (each machine still keeps all of its own), and the text of a queued message is dropped from that history a day after the message was sent or removed. A machine that was away for more than 5 days no longer receives its peers' older usage.
+
 ## 2.353.4 — 2026-11-30
 
 - **Layout menus:** in the new layouts' menus, Dashboard now has its own icon and is back in the top bar's Dashboards menu, and teams are listed under their own Teams heading, with Settings and the theme at the bottom. The search names a team as a team.
