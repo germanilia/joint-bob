@@ -150,6 +150,10 @@ test("a file on a machine that stopped answering resolves to a 503, not a 500", 
     const away = await api<{ error: string }>(b, session, "GET", route);
     assert.equal(away.status, 503, JSON.stringify(away.body));
     assert.equal(away.body.error, "The machine holding this file did not answer; try again when it is back");
+    // Opening the file itself (an image thumbnail, the viewer) is the same read through the same peer.
+    const file = await api<{ error: string }>(b, session, "GET", `/projects/${project.id}/file?path=held-by-a.txt&nodeId=${a.nodeId}`);
+    assert.equal(file.status, 503, JSON.stringify(file.body));
+    assert.equal(file.body.error, "The machine holding this file did not answer; try again when it is back");
   } finally {
     await Promise.all(servers.map(stopDevNode));
     await rm(root, { recursive: true, force: true });

@@ -397,16 +397,21 @@ async function updateProjectFileContent(projectId: string, requestedPath: string
   return { path: relativePath, version: fileVersion(nextBytes) };
 }
 
+/**
+ * For a read from the peer holding a file: a peer that dropped off the network, or did not answer
+ * within the read's time limit, is a 503 the person can act on, not a 500 "fetch failed" or "TimeoutError".
+ */
+function peerFileFailure(error: unknown): never {
+  if (isPeerUnreachable(error)) throw new ProjectFileError(503, "The machine holding this file did not answer; try again when it is back");
+  throw error;
+}
+
 async function proxyProjectFileResolution(peer: ClusterPeer, projectId: string, requestedPath: string, worktreeId: string): Promise<{ path: string }> {
   const url = new URL("/api/cluster/project-file-resolution", peer.url);
   url.searchParams.set("projectId", projectId);
   url.searchParams.set("path", requestedPath);
   if (worktreeId) url.searchParams.set("worktreeId", worktreeId);
-  // A peer that drops off the network is a 503 the person can act on, not a 500 "fetch failed".
-  const routed = await runtimeFetch(url, { signal: AbortSignal.timeout(30_000) }).catch((error: unknown) => {
-    if (isPeerUnreachable(error)) throw new ProjectFileError(503, "The machine holding this file did not answer; try again when it is back");
-    throw error;
-  });
+  const routed = await runtimeFetch(url, { signal: AbortSignal.timeout(30_000) }).catch(peerFileFailure);
   const body = await routed.json().catch(() => null) as { path?: unknown; error?: unknown } | null;
   if (!routed.ok) {
     if (typeof body?.error === "string") throw new ProjectFileError(routed.status, body.error);
@@ -421,7 +426,7 @@ async function proxyProjectFile(response: Response, peer: ClusterPeer, projectId
   url.searchParams.set("projectId", projectId);
   url.searchParams.set("path", requestedPath);
   if (mode !== "view") url.searchParams.set(mode, "1");
-  const routed = await runtimeFetch(url, { headers: range ? { Range: range } : {}, signal: AbortSignal.timeout(30_000) });
+  const routed = await runtimeFetch(url, { headers: range ? { Range: range } : {}, signal: AbortSignal.timeout(30_000) }).catch(peerFileFailure);
   // The peer's sandbox policy must replace this node's own CSP, or the page is held
   // to the app's script-src 'self'.
   const headers = ["content-type", "content-disposition", "content-length", "accept-ranges", "content-range", ...(mode === "browser" ? ["content-security-policy"] as const : [])];
@@ -490,7 +495,10 @@ app.get("/api/projects/:projectId/file", async (request, response, next) => {
       return;
     }
     await sendProjectFile(response, request.params.projectId, requestedPath, projectFileMode(request.query));
-  } catch (error) { next(error); }
+  } catch (error) {
+    if (error instanceof ProjectFileError) { sendError(response, error.status, error.message); return; }
+    next(error);
+  }
 });
 
 async function proxyProjectFileContent(response: Response, peer: ClusterPeer, projectId: string, requestedPath: string, request?: Request): Promise<void> {

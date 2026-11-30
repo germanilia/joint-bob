@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.352.1 — 2026-11-30
+
+- **Files on another machine:** opening a file, image or attachment held by a machine that is away or too busy to answer within 30 seconds now says the machine did not answer, try again when it is back, instead of failing with an error and sending an error report.
+
 ## 2.352.0 — 2026-11-30
 
 - **Several conversations per team:** messages typed in the app now belong to conversations that keep their history. Before this every message started a fresh one, so the coordinator did not remember what you had just said. Pick a conversation in the side panel to reply in it; otherwise the decision model files the message, and the chat asks you which conversation it is for when the model is unsure or unavailable.
