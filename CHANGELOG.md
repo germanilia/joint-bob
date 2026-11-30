@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.350.0 — 2026-11-30
+
+- **Twins' automations:** a machine now lists its twin's automations even while the twin is away, showing what the twin last reported. You can pause, change or delete them there: the change waits and reaches the twin when it is back. Each automation still runs only on the machine that owns it. If it was changed on that machine in the meantime, the newer change is kept and the list says yours was not applied.
+
 ## 2.349.5 — 2026-11-30
 
 - **Relays out of reach:** a relay that keeps failing to connect, such as one behind a VPN that is not connected, is now tried at most every 15 minutes instead of about every two. It is tried at once when the machine wakes or joins a network, so it connects as soon as the VPN is up.
