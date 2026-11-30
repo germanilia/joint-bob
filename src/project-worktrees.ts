@@ -808,7 +808,8 @@ function gitIgnoredPaths(projectPath: string, paths: string[]): Promise<Set<stri
     child.stdin.on("error", (error: Error) => { inputError = error; });
     child.on("close", (code) => {
       // Exit status 1 means no path matched; anything else (not a repository, git missing) must not pass silently.
-      if (code !== 0 && code !== 1) reject(new Error(stderr.trim() || `git check-ignore exited with status ${code}`));
+      if (/not a git repository/i.test(stderr)) reject(new ProjectWorktreeError(409, "This project folder is not a Git repository, so its worktree cannot become a Git commit or pull request; tell the user to use Merge to project in the app"));
+      else if (code !== 0 && code !== 1) reject(new Error(stderr.trim() || `git check-ignore exited with status ${code}`));
       else if (inputError) reject(inputError);
       else resolve(new Set(stdout.split("\0").filter(Boolean)));
     });

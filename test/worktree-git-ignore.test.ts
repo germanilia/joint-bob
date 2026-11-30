@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createProjectWorktree, withoutGitIgnored, worktreeChanges } from "../src/project-worktrees.ts";
+import { createProjectWorktree, ProjectWorktreeError, withoutGitIgnored, worktreeChanges } from "../src/project-worktrees.ts";
 import type { ProjectRecord } from "../src/types.ts";
 
 test("worktree changes drop what the project's git ignores and keep tracked files", async () => {
@@ -33,10 +33,11 @@ test("worktree changes drop what the project's git ignores and keep tracked file
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("a path outside a git repository fails instead of passing unfiltered", async () => {
+test("a path outside a git repository is refused instead of passing unfiltered", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "jb-worktree-ignore-"));
   try {
-    await assert.rejects(withoutGitIgnored(root, { gitBase: null, writes: [{ path: "a.ts", content: Buffer.from("x"), executable: false }], deletes: [], uncommittedPaths: [] }));
+    await assert.rejects(withoutGitIgnored(root, { gitBase: null, writes: [{ path: "a.ts", content: Buffer.from("x"), executable: false }], deletes: [], uncommittedPaths: [] }),
+      (error: unknown) => error instanceof ProjectWorktreeError && error.status === 409 && /not a Git repository/.test(error.message));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
