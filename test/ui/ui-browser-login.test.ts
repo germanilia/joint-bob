@@ -389,3 +389,34 @@ test("signing out during global browser discovery cannot mount or control a late
   assert.equal(await page.getByTestId("browser-login-panel").count(), 0, "late discovery after logout must not mount a browser login popup");
   assert.equal(takeControlRequests, 0, "late discovery after logout must not take browser control");
 });
+
+test("a connection lost while naming another conversation's sign-in shows the connection notice, not an error report", { timeout: 180_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  const login = await signIn(environment, node);
+  await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
+  await page.goto(node.url);
+  await page.getByText("Internal Assistant", { exact: true }).waitFor();
+
+  const reports: string[] = [];
+  await page.route("**/api/client-errors", async route => { reports.push(route.request().postData() || ""); await route.fulfill({ json: {} }); });
+  await page.route("**/api/browser/**", async route => {
+    const request = route.request();
+    if (new URL(request.url()).pathname !== "/api/browser/sessions" || request.method() !== "GET") return route.fallback();
+    await route.fulfill({ json: { sessions: [{
+      id: sessionId, nodeId: ownerNodeId, state: "running", owner: "agent", canControl: true,
+      projectId: backgroundProjectId, engine: "kiro", conversationId: backgroundConversationId, appNodeId: backgroundAppNodeId,
+      activePageId: pageId, tabs: [{ id: pageId, title: "Sign in", url: "https://accounts.example.test/login" }], downloads: [],
+      loginRequest: { id: requestId, expectedOrigin: "https://accounts.example.test", readySelector: "body", automatic: true },
+    }] } });
+  });
+  // The phone loses its connection after the browser list arrived, while the conversation list is asked for.
+  let listAttempts = 0;
+  await page.route(`**/api/projects/${backgroundProjectId}/sessions*`, route => { listAttempts++; return route.abort("internetdisconnected"); });
+
+  await page.evaluate(() => document.dispatchEvent(new Event("browserSessionsChanged")));
+  await page.locator(".toast-message", { hasText: "No connection to Joint Bob" }).waitFor({ timeout: 30_000 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.ok(listAttempts >= 4, "the read is retried before the connection notice");
+  assert.equal(await page.locator(".toast-message", { hasText: "Could not check for browser sign-in requests" }).count(), 0);
+  assert.deepEqual(reports, [], "a lost connection is not an error report");
+});

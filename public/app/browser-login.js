@@ -1,4 +1,4 @@
-import { api } from "./api.js";
+import { api, NO_RESPONSE } from "./api.js";
 import { createBrowserViewer } from "./browser-viewer.js";
 import { createBrowserLoginCard } from "./browser-login-card.js";
 import { elements } from "./elements.js";
@@ -186,8 +186,9 @@ async function discover() {
       notice.querySelector(".toast-message").append(open);
       markAnnounced(key);
     }
-  } catch {
-    if (!discoveryOutage) toast.error("Could not check for browser sign-in requests. Check your connection.");
+  } catch (error) {
+    // A lost connection already shows the one connection notice (api.js); it is not an error to report.
+    if (!discoveryOutage && !error.message.includes(NO_RESPONSE)) toast.error("Could not check for browser sign-in requests. Check your connection.");
     discoveryOutage = true;
   }
   finally {
