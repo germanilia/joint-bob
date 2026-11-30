@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { EventEmitter } from "node:events";
 import { decodeAuthor, encodeAuthor } from "../src/message-authors.js";
-import { assertQueuedPromptEditor } from "../src/prompt-queue.js";
+import { assertQueuedPromptEditor, QueuedPromptEditorError } from "../src/prompt-queue.js";
 import vm from "node:vm";
 import test from "node:test";
 import ts from "typescript";
@@ -88,7 +88,7 @@ function fixture(selection: Selection, failure?: string) {
     // An ordinary public conversation: nothing about it is kept private.
     conversationPrivacy: () => undefined, keepConversationPrivate: () => {}, privateAttachmentCwd: (sessionId: string) => `/private/${sessionId}`,
     withGuardianBypass, flags: {}, onGuardianEvent: () => {}, actingAccount, asNode, runAsAccount, withPoolProfile, withoutAutomationProfile, automationProfileContext,
-    runPoolAttempts, runOnModels, memberModelLadder, classifyPoolAttemptFailure, resolvePoolModelSettings, resolvePoolSwitchModel, ConversationOwnershipError,
+    runPoolAttempts, runOnModels, memberModelLadder, classifyPoolAttemptFailure, resolvePoolModelSettings, resolvePoolSwitchModel, ConversationOwnershipError, QueuedPromptEditorError,
     listHarnessModels: async () => [{ provider: "claude", id: "opus", thinkingLevels: ["high"] }],
     nearestReasoning: (_levels: string[], reasoning: string) => reasoning,
     ownerAsActor: actor, resourceOwner: () => "project-owner",
@@ -182,7 +182,7 @@ for (const selection of ["profile", "pool", "relay-pool"] as const) {
         f.connection.author = f.queued.author;
         assert.deepEqual(f.queued.author, author(writer), "Bob retains the local member's identity, not the project's owner");
         assert.doesNotThrow(() => assertQueuedPromptEditor(f.queued, writer));
-        assert.throws(() => assertQueuedPromptEditor(f.queued, "unrelated-viewer"), /Only the prompt's author/);
+        assert.throws(() => assertQueuedPromptEditor(f.queued, "unrelated-viewer"), (error) => error instanceof QueuedPromptEditorError && /Only the prompt's author/.test(error.message));
       }
       if (origin === "remote-human") f.queued.author = author("remote-writer", "remote-node");
       if (origin.startsWith("automation")) f.queued.automationProfile = { accountId: "creator", profileId: origin === "automation-explicit" ? "pinned-profile" : null, nodeId: "node" };

@@ -50,7 +50,7 @@ import { conversationScopeId, genericSecretEnvironment, getScopeSecretAccounts }
 import { getProjectLock } from "../project-locks.js";
 import { catchUpGitHead } from "../git-catch-up.js";
 import { getSettings } from "../settings.js";
-import { promptQueuePaused, setPromptQueuePaused, assertQueuedPromptEditor, takesOverQueuedPrompt, beginQueuedPrompt, bumpRoutingPromptCount, cancelQueuedPrompt, claimQueuedPrompt, editQueuedPrompt, enqueuePrompt, listQueuedPrompts, mergeQueuedPrompts, prioritizeQueuedPrompt, queuedSettingsSchema, readQueueSettings, readRoutingState, recordQueueSettings, recordRoutingEval, resetQueuedPromptAttempt, setRoutingMode, swapQueuedPrompts, type QueuedPrompt, type QueuedSettings } from "../prompt-queue.js";
+import { promptQueuePaused, setPromptQueuePaused, assertQueuedPromptEditor, QueuedPromptEditorError, takesOverQueuedPrompt, beginQueuedPrompt, bumpRoutingPromptCount, cancelQueuedPrompt, claimQueuedPrompt, editQueuedPrompt, enqueuePrompt, listQueuedPrompts, mergeQueuedPrompts, prioritizeQueuedPrompt, queuedSettingsSchema, readQueueSettings, readRoutingState, recordQueueSettings, recordRoutingEval, resetQueuedPromptAttempt, setRoutingMode, swapQueuedPrompts, type QueuedPrompt, type QueuedSettings } from "../prompt-queue.js";
 import { queuedAttachments } from "../queued-attachments.js";
 import { describeImage } from "../attachment-digest.js";
 import { listTurnFailures, recordTurnFailure, withTurnFailures } from "../turn-failures.js";
@@ -1752,9 +1752,9 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
   throw new Error(`Unknown chat command: ${message.type}`);
 }
 
-/** Ownership conflicts, busy refusals and malformed commands are answers to the client, not server faults. */
+/** Ownership conflicts, busy refusals, another person's queued prompt and malformed commands are answers to the client, not server faults. */
 function logChatFailure(context: string, connection: HarnessChatConnection, error: unknown): void {
-  if (error instanceof ConversationOwnershipError || error instanceof ConversationBusyError || (error instanceof Error && error.name === "ZodError")) return;
+  if (error instanceof ConversationOwnershipError || error instanceof ConversationBusyError || error instanceof QueuedPromptEditorError || (error instanceof Error && error.name === "ZodError")) return;
   console.error(`${context} failed in ${connection.engine}:${connection.shared.session.id}`, error);
 }
 
@@ -1859,7 +1859,7 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
   }
   options.socket.on("message", (raw) => void handleHarnessChatMessage(connection, raw as Buffer).catch(async (error) => {
     logChatFailure("Chat command", connection, error);
-    send(options.socket, { type: "error", error: chatErrorMessage(error), ...(error instanceof ConversationBusyError ? { warning: true } : {}) });
+    send(options.socket, { type: "error", error: chatErrorMessage(error), ...(error instanceof ConversationBusyError || error instanceof QueuedPromptEditorError ? { warning: true } : {}) });
     if (error instanceof ConversationOwnershipError) send(options.socket, { type: "ownership", ownership: await describeConversationOwner(error.ownership, local.id) });
     sendHarnessStatus(connection.shared, options.socket);
   }));

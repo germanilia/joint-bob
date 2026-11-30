@@ -373,6 +373,9 @@ export function swapQueuedPrompts(queueKey: string, refs: QueuedPromptRef[]): bo
   });
 }
 
+/** A change to another person's queued prompt: an answer to the person, shown as a warning and never reported. */
+export class QueuedPromptEditorError extends Error {}
+
 /**
  * Who may start, move, edit or delete a queued prompt: its author, the person whose automation queued it, and anyone who may
  * write the conversation for a prompt with neither (Bob's, or one an older machine queued). Another person's prompt stays theirs.
@@ -380,7 +383,7 @@ export function swapQueuedPrompts(queueKey: string, refs: QueuedPromptRef[]): bo
 export function assertQueuedPromptEditor(prompt: QueuedPrompt, accountId: string | undefined): void {
   const nobody = !prompt.author && !prompt.automationProfile;
   const theirs = prompt.author?.accountId === accountId || prompt.automationProfile?.accountId === accountId;
-  if (!accountId || !(theirs || nobody)) throw new Error("Only the prompt's author may change it");
+  if (!accountId || !(theirs || nobody)) throw new QueuedPromptEditorError("Only the prompt's author may change it");
 }
 
 /** The person is changing a prompt they did not write themselves: Bob's, or one their automation queued. */

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.352.3 — 2026-11-30
+
+- In a conversation several people share, changing, moving or deleting a queued message another person wrote is refused with a warning, "Only the prompt's author may change it", instead of an error and an error report.
+
 ## 2.352.2 — 2026-11-30
 
 - **Learning:** see and edit cluster and project lessons in Settings, ask an agent for explanations or changes, and inspect routing decisions. Each node can opt in to contributing while still applying shared lessons when contribution is off.
