@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.353.9 — 2026-11-30
+
+- **Picking a model from another machine:** choosing a model or reasoning level in a conversation another machine runs could fail with "No API key for …" even though the model was offered, because the pick was checked against that machine's own sign-ins instead of yours. It now uses your subscriptions, as the model list and every turn do. A model your connections don't offer now shows a warning instead of an error report.
+
 ## 2.353.8 — 2026-11-30
 
 - **File sync:** a large delete still lets the machine answer others while it is recorded, and no longer brings deleted folders back, renames a file that replaced a folder to a conflict copy, or leaves removed files in the index after an interrupted first scan.
