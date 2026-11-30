@@ -19,6 +19,7 @@ test('retired Quality endpoints cannot collect and Done feedback is stored and q
       const response = await api(node, session, method, endpoint, body);
       assert.equal(response.status, 404, `${method} ${endpoint}`);
     }
+    assert.equal((await api(node, session, 'PUT', '/learning/settings', { contributes: true })).status, 200);
     const project = node.projects[0], conversationId = 'retired-quality-feedback';
     const feedback = { rating: 'bad', description: 'Keep this exact feedback for the scheduled review.' };
     const done = await api(node, session, 'PUT', `/projects/${project.id}/sessions/done`, { engine: 'pi', sessionId: conversationId, done: true, feedback });
