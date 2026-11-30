@@ -49,6 +49,7 @@ import { webhookMemoryEnabled } from "../../webhook-resources.js";
 import { listWebhookSkills, listSelectableWebhookSkills, uploadWebhookSkill, importExistingWebhookSkill, discoverWebhookGitSkills, importWebhookGitSkill, removeWebhookSkill } from "../../webhook-skills.js";
 import { urlBases } from "./webhooks.js";
 import { harnessProblems } from "../harness-readiness.js";
+import { pushAutomationsToTwins, queueTwinEdit, recordWaitingEdit, storeTwinAutomations, twinEditMustWait, waitingEditOutcome } from "../twin-automations.js";
 
 function handle(work: (request: Request, response: Response) => Promise<void>) {
   return async (request: Request, response: Response, next: NextFunction): Promise<void> => {
@@ -110,6 +111,10 @@ const webhookResourceCommandSchema = z.discriminatedUnion("action", [
 ]);
 
 type WebhookResourceCommand = z.infer<typeof webhookResourceCommandSchema>;
+/** A change made on the twin while this machine was away (twin-automations.ts). */
+const queuedEditSchema = z.object({ id: z.string().uuid(), at: z.string().datetime() }).strict();
+/** A twin's whole list, pushed after each change it makes. */
+const mirrorSchema = z.object({ action: z.literal("mirror"), automations: z.array(z.object({ id: z.string().uuid(), name: z.string() }).passthrough()).max(5_000) }).strict();
 const commandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("profiles"), accountId: z.string().nullable().optional() }).strict(),
   z.object({ action: z.literal("list"), projectId: z.string().min(1).max(240).optional() }).strict(),
@@ -117,14 +122,14 @@ const commandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("options") }).strict(),
   z.object({ action: z.literal("sessions"), projectId: z.string().min(1).max(240) }).strict(),
   z.object({ action: z.literal("create"), input: webhookInputSchema }).strict(),
-  z.object({ action: z.literal("update"), id: z.string().uuid(), input: webhookInputSchema }).strict(),
+  z.object({ action: z.literal("update"), id: z.string().uuid(), input: webhookInputSchema, edit: queuedEditSchema.optional() }).strict(),
   z.object({ action: z.literal("transfer"), id: z.string().uuid(), nodeId: z.string().uuid(), creatorAccountId: z.string().nullable().optional() }).strict(),
   z.object({ action: z.literal("install-transfer"), bundle: webhookTransferSchema }).strict(),
   z.object({ action: z.literal("regenerate"), id: z.string().uuid() }).strict(),
   z.object({ action: z.literal("history"), id: z.string().uuid() }).strict(),
   z.object({ action: z.literal("run"), id: z.string().uuid() }).strict(),
   z.object({ action: z.literal("ready"), projectId: z.string().min(1), sessionId: z.string().min(1), engine: z.string().min(1).max(80) }).strict(),
-  z.object({ action: z.literal("delete"), id: z.string().uuid() }).strict(),
+  z.object({ action: z.literal("delete"), id: z.string().uuid(), edit: queuedEditSchema.optional() }).strict(),
   ...webhookResourceCommandSchema.options,
 ]);
 export type AutomationCommand = z.infer<typeof commandSchema>;
@@ -224,6 +229,12 @@ async function savedAutomation(db: Awaited<ReturnType<typeof clusterV2Database>>
     broadcastToProject(projectId, { type: "sessionsChanged" });
   }
   broadcastToProject(projectId, { type: "automationsChanged" });
+  pushToTwins(db);
+}
+
+/** Its twins keep this machine's automations, so each change is sent to them; one that is away fetches the list when it returns. */
+function pushToTwins(db: Awaited<ReturnType<typeof clusterV2Database>>): void {
+  void pushAutomationsToTwins(listWebhooks(db).filter(hook => !hook.reply).map(hook => automationItem(db, hook)));
 }
 
 async function manage(command: Command, scope?: AutomationPeerScope): Promise<unknown> {
@@ -322,7 +333,16 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
     const workspace = automationWorkspaceIdentity(db, local.id, project.type ?? "personal");
     validateAutomationTagAssignments(db, workspace.workspaceId, input.tags, workspace.ownerNodeId);
     const installed = await installWebhookTransfer(db, command.bundle, local.id);
+    pushToTwins(db);
     return { automation: automationItem(db, installed.webhook), secret: installed.secret, bases: installed.secret ? await urlBases() : [] };
+  }
+  if ((command.action === "update" || command.action === "delete") && command.edit) {
+    const hook = getWebhook(db, command.id);
+    if (waitingEditOutcome(db, command.edit, hook, (await getClusterNode()).name) === "applied" || !hook && command.action === "delete") {
+      if (command.action === "delete") return { ok: true };
+      if (!hook) throw new WebhookError(404, "Webhook not found");
+      return { automation: automationItem(db, hook), secret: null, bases: [] };
+    }
   }
   if (command.action === "create" || command.action === "update") {
     const existing = command.action === "update" ? getWebhook(db, command.id) : undefined;
@@ -347,6 +367,7 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
     ensureWebhookAgentSchema(db);
     const saved = command.action === "create" ? createAutomation(db, command.input, options) : updateAutomation(db, command.id, command.input, options);
     if (command.action === "update") await updateWebhookHistory(saved.webhook);
+    if (command.action === "update" && command.edit) recordWaitingEdit(db, command.edit);
     await savedAutomation(db, saved.webhook);
     return { automation: automationItem(db, saved.webhook), secret: saved.secret, bases: saved.secret ? await urlBases() : [] };
   }
@@ -367,7 +388,9 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
   if (cronStore().active(command.id)) throw new WebhookError(409, "Wait for the scheduled run to finish before deleting");
   deleteWebhook(db, command.id);
   cronStore().purge(command.id);
+  if (command.action === "delete" && command.edit) recordWaitingEdit(db, command.edit);
   broadcastToProject(doomed.target.projectId, { type: "automationsChanged" });
+  pushToTwins(db);
   return { ok: true };
 }
 
@@ -388,6 +411,7 @@ async function transferAutomation(command: Extract<Command, { action: "transfer"
     const bundle = await exportWebhookTransfer(db, hook.id);
     const result = await dispatchAutomationCommand(command.nodeId, { action: "install-transfer", bundle }) as { automation: AutomationItem; secret: string | null; bases: Array<{ id: string; label: string; base: string }> };
     await removeTransferredWebhook(db, hook.id);
+    pushToTwins(db);
     const input = { ...bundle.input, enabled: hook.enabled };
     const updated = await dispatchAutomationCommand(command.nodeId, { action: "update", id: hook.id, input }) as { automation: AutomationItem };
     return { ...result, automation: updated.automation };
@@ -439,6 +463,8 @@ export async function runAutomationCommand(nodeId: string | undefined, command: 
 export async function dispatchAutomationCommand(nodeId: string | undefined, command: Command, timeoutMs?: number): Promise<unknown> {
   const local = await getClusterNode();
   if (!nodeId || nodeId === local.id) return manage(command);
+  // A twin's automation changed while it is away waits here and goes out when it answers.
+  if ((command.action === "update" || command.action === "delete") && await twinEditMustWait(nodeId, command)) return queueTwinEdit(nodeId, command);
   const projectId = "input" in command ? command.input.target.projectId : command.action === "install-transfer" ? command.bundle.input.target.projectId : "projectId" in command ? command.projectId : undefined;
   const peer = (await listRuntimePeers()).find(peer => peer.id === nodeId);
   if (!peer) throw new WebhookError(403, "Webhook owner is unavailable or does not share this project");
@@ -450,6 +476,12 @@ export async function dispatchAutomationCommand(nodeId: string | undefined, comm
 app.post("/api/cluster/v2/automations", handle(async (request, response) => {
   const peerId = response.locals.machineNodeId;
   if (response.locals.machineProtocol !== 2 || !(await listRuntimePeers()).some(peer => peer.id === peerId)) throw new WebhookError(403, "Only machines sharing a project may manage webhooks");
+  const mirror = mirrorSchema.safeParse(request.body);
+  if (mirror.success) {
+    await storeTwinAutomations(peerId, mirror.data.automations as unknown as Webhook[]);
+    response.json({ ok: true });
+    return;
+  }
   const command = commandSchema.parse(request.body);
   if (["create", "update", "install-transfer", "run"].includes(command.action) && !await peerMayRunHere(peerId, "automations")) throw new WebhookError(403, "This node does not accept automations from other nodes");
   response.json(await manage(command, await automationPeerScope(peerId)));

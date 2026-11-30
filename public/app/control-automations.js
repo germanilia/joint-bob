@@ -18,7 +18,7 @@ const LAST_STATES = {
   ok: ["ok", "ok"], failed: ["failed", "bad"], running: ["running now", "ok"], never: ["never", ""], paused: ["paused", ""], skipped: ["skipped", "warn"], refused: ["refused", "bad"],
 };
 
-let data = { rows: [], projects: [], errors: [], timezone: "UTC" };
+let data = { rows: [], projects: [], errors: [], notices: [], timezone: "UTC" };
 let loading = null;
 let filterKey = "";
 let liveFilterStale = false;
@@ -80,6 +80,14 @@ function renderProblems(errors) {
   problemsList.replaceChildren(...errors.map((error) => makeNode("li", "", error)));
 }
 
+// Changes made here to a twin's automations while it is away: waiting, or not applied because a newer change won.
+const notices = testid(makeNode("ul", "automations-notices"), "automations-notices");
+notices.hidden = true;
+function renderNotices(lines) {
+  notices.hidden = !lines.length;
+  notices.replaceChildren(...lines.map((line) => makeNode("li", "", line)));
+}
+
 const table = makeNode("div", "automations-table");
 table.setAttribute("role", "table");
 const columns = makeNode("div", "automation-columns");
@@ -96,7 +104,7 @@ table.append(columns, list, pager);
 
 const form = testid(makeNode("form", "automations-form"), "automation-form");
 form.hidden = true;
-root.append(head, bar, problems, table, form);
+root.append(head, bar, problems, notices, table, form);
 
 // ── The table ─────────────────────────────────────────────────────────────────────────────────────────
 
@@ -210,6 +218,7 @@ function paint(page = "first") {
   filterKey = JSON.stringify(state.controlCenter.filter);
   renderFilters();
   renderProblems(data.errors);
+  renderNotices(data.notices);
   handle.setBadge(visibleRows().length);
   return page === "first" ? fitted.first() : fitted.reload();
 }

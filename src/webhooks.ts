@@ -1,8 +1,9 @@
 // Automations. One automation is instructions for an agent plus what starts it: a call to a secret
 // URL (the webhook trigger), or the clock (the schedule trigger). A webhook call becomes a message in
 // one conversation, or the first message of a new conversation in one project; a scheduled run does
-// the same at its time. Node-local: the URL points at the machine that stores the automation, so
-// nothing here replicates. The table is still called `webhooks`, so an older build keeps its webhooks.
+// the same at its time. Node-local: the URL points at the machine that stores the automation, and only
+// that machine runs it. A twin keeps a copy of the list and queues changes for it (server/twin-automations.ts).
+// The table is still called `webhooks`, so an older build keeps its webhooks.
 //
 // Only the SHA-256 of the secret is stored. The URL is shown once, when the webhook is
 // created or its URL is regenerated, like a relay token. A scheduled automation has no URL: its

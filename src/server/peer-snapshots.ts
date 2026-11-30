@@ -99,4 +99,10 @@ export function staleSnapshotReason(fetchedAt: string, now = Date.now()): string
   return `Not answering; showing what it reported ${minutes < 1 ? "just now" : minutes < 90 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`}`;
 }
 
+/** The last answer stored for a peer, without asking it. */
+export async function storedPeerSnapshot<T>(scope: string, peerId: string): Promise<T | undefined> { return (await stored(scope, peerId))?.value as T | undefined; }
+
+/** Stores what a peer sent on its own, as if it had just answered: a twin pushes its automations after each change. */
+export async function storePeerSnapshot(scope: string, peerId: string, value: unknown): Promise<void> { await store(scope, peerId, value); }
+
 export function resetPeerSnapshots(): void { memory.clear(); inFlight.clear(); }

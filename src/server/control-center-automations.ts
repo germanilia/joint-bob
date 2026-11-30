@@ -16,6 +16,7 @@ import { projectsWithSharedNames } from "./projects.js";
 import { listRuntimePeers } from "./runtime-peers.js";
 import { automationOwners, runAutomationCommand } from "./routes/automations.js";
 import { rearmReportTimer } from "./control-center-report-timer.js";
+import { peerAutomations, twinEditNotices } from "./twin-automations.js";
 
 /** A refusal the person can act on: nothing there, or not theirs to change. */
 export class AutomationError extends Error {
@@ -23,7 +24,7 @@ export class AutomationError extends Error {
 }
 
 interface Entry { row: AutomationRow; automation?: AutomationItem; bob?: BobSchedule }
-export interface Collected { entries: Entry[]; projects: Array<{ id: string; name: string }>; errors: string[] }
+export interface Collected { entries: Entry[]; projects: Array<{ id: string; name: string }>; errors: string[]; notices: string[] }
 
 const failure = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, 200);
 
@@ -45,7 +46,11 @@ export async function collectAutomations(session: AuthSession): Promise<Collecte
     const owners = await automationOwners();
     await Promise.all(owners.map(async (owner) => {
       try {
-        const { automations } = await runAutomationCommand(owner.id, { action: "list" }) as { automations: AutomationItem[] };
+        // Another machine's list may be the one it last gave: a twin that is away keeps its automations listed and editable.
+        const { automations, stale } = owner.local
+          ? { automations: (await runAutomationCommand(owner.id, { action: "list" }) as { automations: AutomationItem[] }).automations, stale: null }
+          : await peerAutomations<AutomationItem>(peers.find((candidate) => candidate.id === owner.id)!);
+        if (stale) errors.push(`${owner.name}: ${stale}`);
         for (const automation of automations) {
           const key = `${automation.trigger}:${automation.id}`;
           if (seen.has(key) || !projectNames.has(automation.target.projectId) || automation.trigger === "webhook" && !webhooksShown) continue;
@@ -58,13 +63,13 @@ export async function collectAutomations(session: AuthSession): Promise<Collecte
 
     for (const schedule of listBobSchedules(db, session.accountId)) entries.push({ row: bobRow(schedule, { projectName: context.projectName, nodeId: local.id, nodeName: local.name }), bob: schedule });
     entries.sort((a, b) => compareRows(a.row, b.row));
-    return { entries, projects: projects.map((project) => ({ id: project.id, name: project.name })), errors };
+    return { entries, projects: projects.map((project) => ({ id: project.id, name: project.name })), errors, notices: await twinEditNotices() };
   });
 }
 
-export async function listAutomations(session: AuthSession): Promise<{ rows: AutomationRow[]; projects: Collected["projects"]; errors: string[]; timezone: string }> {
-  const { entries, projects, errors } = await collectAutomations(session);
-  return { rows: entries.map((entry) => entry.row), projects, errors, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+export async function listAutomations(session: AuthSession): Promise<{ rows: AutomationRow[]; projects: Collected["projects"]; errors: string[]; notices: string[]; timezone: string }> {
+  const { entries, projects, errors, notices } = await collectAutomations(session);
+  return { rows: entries.map((entry) => entry.row), projects, errors, notices, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
 }
 
 async function find(session: AuthSession, kind: AutomationKind, id: string): Promise<{ entry: Entry; collected: Collected }> {
