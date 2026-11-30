@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.1 — 2026-12-01
+
+- **New and ⋯ work in every layout:** in the top bar, command bar, bottom dock and tree layouts, clicking New or the ⋯ button did nothing, because the menus they open were hidden along with the rest of the left column. Both menus now open under their buttons as they do in the classic layout.
+
 ## 2.354.0 — 2026-12-01
 
 - **Spread a machine over two disks:** Settings > Projects has two new folders for this machine. The worktrees folder says where its worktrees are kept; the temporary files folder says where agents and their commands put scratch files, and agents are told to use it instead of /tmp. Both are empty by default, which keeps today's behaviour.
