@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.353.12 — 2026-12-01
+
+- **Agents keep checkouts current:** the worktree instructions agents receive now tell them to compare the project folder and each worktree with upstream before judging what is uncommitted, to bring a stale one current with reconcile-main, and to back up before any reset that discards files.
+
 ## 2.353.11 — 2026-11-30
 
 - **Cluster history cleanup finishes on a busy machine:** the cleanup that trims old usage and queued-message history stopped with "database is locked" as soon as another part of the app wrote at the same moment, so a large backlog was never cleared. It now waits its turn and carries on.
