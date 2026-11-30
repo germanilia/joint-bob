@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.350.1 — 2026-11-30
+
+- **Conversation details:** when a conversation's worktree is removed while it is open, such as at the end of a run that cleans up after itself, the panel now just says it could not read the project's instructions, instead of also showing an error and sending an error report.
+
 ## 2.350.0 — 2026-11-30
 
 - **Twins' automations:** a machine now lists its twin's automations even while the twin is away, showing what the twin last reported. You can pause, change or delete them there: the change waits and reaches the twin when it is back. Each automation still runs only on the machine that owns it. If it was changed on that machine in the meantime, the newer change is kept and the list says yours was not applied.

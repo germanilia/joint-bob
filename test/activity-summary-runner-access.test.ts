@@ -28,16 +28,19 @@ function stub(): any {
 }
 
 /** The real activity panel module, open on a wide window, on a conversation that opened for the given reason. */
-function panel(readOnlyReason: string | null) {
+function panel(readOnlyReason: string | null, api: (path: string, options?: any) => Promise<unknown> = () => new Promise(() => {})) {
   const sent: string[] = [];
   const elements = stub();
   const window = stub();
   window.innerWidth = 2000;
-  const state = { activeConversationId: "c1", conversationReadOnlyReason: readOnlyReason, sessions: [], socket: { readyState: 1, send: (message: string) => sent.push(message) } };
+  const state = {
+    activeConversationId: "c1", activeConversationProjectId: "p1", activeSessionId: "s1", conversationReadOnlyReason: readOnlyReason,
+    sessions: [{ id: "s1", worktree: { id: "w1" } }], socket: { readyState: 1, send: (message: string) => sent.push(message) },
+  };
   const module = runInNewContext(`${source}\n({ activityReady, activityProgressed, setActivityPanelOpen })`, {
     window, document: stub(), elements, state, localStorage: stub(), console: { warn: () => {} },
-    api: () => new Promise(() => {}), toast: stub(), renderMarkdown: stub(), formatDateTime: () => "", formatDuration: () => "", isNodeAdmin: () => false,
-    MutationObserver: stub(), ResizeObserver: stub(), WebSocket: { OPEN: 1 }, CustomEvent: class {},
+    api, toast: stub(), renderMarkdown: stub(), formatDateTime: () => "", formatDuration: () => "", isNodeAdmin: () => false,
+    MutationObserver: stub(), ResizeObserver: stub(), WebSocket: { OPEN: 1 }, CustomEvent: class {}, URLSearchParams,
   });
   const summaryRequests = () => sent.filter((message) => JSON.parse(message).type === "refreshDigest").length;
   return { ...module, elements, summaryRequests };
@@ -63,4 +66,21 @@ test("a conversation this machine may run still asks for its summary", () => {
   allowed.elements.activitySummaryRefreshButton.fire("click");
   assert.equal(allowed.summaryRequests(), 4);
   assert.equal(allowed.elements.activitySummaryRefreshButton.hidden, false);
+});
+
+// A cleaned-up run removes its worktree while the conversation is still open; the instructions
+// read then answers 404 "Worktree is not available on this node". The panel says so itself.
+test("a removed worktree's instructions read is handled in the panel, without an error report", async () => {
+  const reads: { path: string; options?: { quietStatuses?: number[] } }[] = [];
+  const opened = panel(null, async (path, options) => {
+    reads.push({ path, options });
+    if (path.startsWith("/api/projects/")) throw Object.assign(new Error("Worktree is not available on this node"), { status: 404 });
+    return { content: "", version: "absent" };
+  });
+  opened.activityReady({ summaryPolicy: { updates: "manual" }, digest: null });
+  await new Promise((resolve) => setImmediate(resolve));
+  const project = reads.find((read) => read.path === "/api/projects/p1/instructions/content?worktreeId=w1");
+  assert.deepEqual(Array.from(project!.options!.quietStatuses!), [404]);
+  assert.equal(reads.find((read) => read.path === "/api/instructions/global/content")?.options, undefined, "a failed global read still reports");
+  assert.equal(opened.elements.activityInstructionsStatus.textContent, "Could not read all instructions");
 });
