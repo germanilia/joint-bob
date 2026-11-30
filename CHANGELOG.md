@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.349.2 — 2026-11-30
+
+- **Browser sign-in:** when the connection drops while the app checks for a browser sign-in waiting in another conversation, it now shows only the usual "No connection to Joint Bob" notice, instead of also showing an error and sending an error report.
+
 ## 2.349.1 — 2026-11-29
 
 - **Assistant Teams:** Deleting a team that still has work in progress, or is still connected to Telegram, now shows a warning that names what to do first, instead of an error and an error report. A new team's Chief is busy with its first setup message for a few seconds, so Delete right after **+ New team** hit this.
