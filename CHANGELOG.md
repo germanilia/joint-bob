@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.0 — 2026-12-01
+
+- **Spread a machine over two disks:** Settings > Projects has two new folders for this machine. The worktrees folder says where its worktrees are kept; the temporary files folder says where agents and their commands put scratch files, and agents are told to use it instead of /tmp. Both are empty by default, which keeps today's behaviour.
+
 ## 2.353.14 — 2026-12-01
 
 - **Show automations covers webhooks:** conversations started by a webhook stayed in a project's list whatever the checkbox said, because only scheduled tasks obeyed it. They now stay out until "Show automations" (was "Show scheduled") is on, the scheduled chip counts them, and a busy webhook no longer pushes ordinary conversations out of the list. Assistant chats stay visible; ones created before this version are filed with automations until their webhook is saved again.

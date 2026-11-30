@@ -1,4 +1,4 @@
-import { accessSync, constants as fsConstants, statSync } from "node:fs";
+import { accessSync, constants as fsConstants, mkdirSync, readdirSync, statSync } from "node:fs";
 import { runtimeHome, usingServiceRuntime } from "./account-runtime.js";
 import os from "node:os";
 import path from "node:path";
@@ -17,7 +17,8 @@ import { decrypt, save, setting, settingsDatabase, value } from "./settings-stor
 import { untilNextWrite } from "./sqlite-generation.js";
 import { knownReadyHarnesses } from "./harness-readiness.js";
 import { commandPresetSchema, identifyCommandPresets } from "./saved-commands.js";
-import { defaultManagedHome } from "./managed-home.js";
+import { defaultManagedHome, managedHomePaths } from "./managed-home.js";
+import { applyTempDirectory } from "./temp-directory.js";
 import { scopedSkillRoots } from "./scoped-skills.js";
 import { DEFAULT_SUBPROCESS_MAX_LIFETIME_MINUTES, validSubprocessLifetime } from "../scripts/subprocess-lifetime.mjs";
 import { validConversationCpuLimit, validConversationMemoryLimit } from "../scripts/conversation-limits.mjs";
@@ -262,13 +263,34 @@ export function remoteTerminalAllowed(settings: RemoteTerminalSettings, peerIsTw
   return peerIsTwin ? settings.twins : settings.otherNodes;
 }
 
+/** A worktrees or temporary files folder that cannot be used: the person's to fix, so a bad request. */
+export class MachineFolderSettingError extends Error {}
+
+/**
+ * A worktree is found only in the worktrees folder, and its conversations are matched by its path
+ * there. Pointing the setting elsewhere while worktrees remain would hide them, so the change waits
+ * until every project's worktrees are in the new folder.
+ */
+function assertWorktreesMoved(from: string, to: string): void {
+  if (path.resolve(from) === path.resolve(to)) return;
+  const projects = (folder: string): string[] => {
+    try { return readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.startsWith(".")).map((entry) => entry.name); } catch { return []; }
+  };
+  const holdsWorktrees = (folder: string): boolean => projects(folder).length > 0;
+  const there = new Set(projects(to));
+  const left = projects(from).filter((project) => holdsWorktrees(path.join(from, project)) && !there.has(project));
+  if (left.length) throw new MachineFolderSettingError(`${left.length} project${left.length === 1 ? " has" : "s have"} worktrees in ${from}. Move them to ${to} first, or they will no longer be listed.`);
+  try { mkdirSync(to, { recursive: true }); accessSync(to, fsConstants.W_OK | fsConstants.X_OK); } catch { throw new MachineFolderSettingError("Worktrees folder cannot be created or written to"); }
+}
+
 export interface SettingsInput {
   kiroEnabled?: boolean;
   pi?: RuntimeSettings;
   claude?: RuntimeSettings;
   runtimes?: Record<string, RuntimeSettings>;
   /** Absent keeps the configured endpoint and key. */
-  projects?: { homePath?: string; rootPath?: string; personalRootPath?: string; workRootPath?: string };
+  /** `worktreesPath` and `tempPath` are this machine's own; empty means under the home folder and the system's temporary folder. */
+  projects?: { homePath?: string; worktreesPath?: string; tempPath?: string; rootPath?: string; personalRootPath?: string; workRootPath?: string };
   resources?: ResourcePaths;
   conversationLabels?: string[];
   conversationLabelIcons?: Record<string, string>;
@@ -315,7 +337,7 @@ export interface SettingsResponse {
   /** @deprecated Use runtimes.claude. */ claude: RuntimeSettings;
   runtimes: Record<string, RuntimeSettings>;
   runtimeOverrides: Record<string, RuntimeSettings>;
-  projects: { homePath: string };
+  projects: { homePath: string; worktreesPath: string; tempPath: string };
   resources: ResourcePaths;
   conversationLabels: string[];
   conversationLabelIcons: Record<string, string>;
@@ -609,6 +631,10 @@ interface StoredSettings {
   kiroEnabled: boolean;
   /** Absent when no home folder is saved: the default depends on the account's home. */
   homePath: string | undefined;
+  /** Empty when worktrees live under the home folder. */
+  worktreesPath: string;
+  /** Empty when temporary files use the system's folder. */
+  tempPath: string;
   resources: ResourcePaths;
   conversationLabels: string[];
   conversationLabelIcons: Record<string, string>;
@@ -681,6 +707,8 @@ function readStoredSettings(): { settings: StoredSettings; unsaved: boolean } {
     runtimeOverrides: runtimeOverridesById,
     kiroEnabled: value("kiro.enabled", "true") === "true",
     homePath: storedValue("projects.homePath"),
+    worktreesPath: storedValue("projects.worktreesPath") ?? "",
+    tempPath: storedValue("projects.tempPath") ?? "",
     resources: readResourcePaths("resources."),
     conversationLabels: conversationLabelsSchema.parse(JSON.parse(value("conversationLabels", JSON.stringify(DEFAULT_CONVERSATION_LABELS)))),
     conversationLabelIcons: labelIcons(),
@@ -768,7 +796,7 @@ export function nodeSettings(): SettingsResponse {
     runtimes,
     runtimeOverrides: stored.runtimeOverrides,
     kiroEnabled: stored.kiroEnabled,
-    projects: { homePath: stored.homePath ?? fallbackHome },
+    projects: { homePath: stored.homePath ?? fallbackHome, worktreesPath: stored.worktreesPath, tempPath: stored.tempPath },
     resources: stored.resources,
     conversationLabels: stored.conversationLabels,
     conversationLabelIcons: stored.conversationLabelIcons,
@@ -882,6 +910,8 @@ export function updateSettings(input: SettingsInput, actorId?: string): Settings
   validateSessionRoots(suppliedRuntimes);
   const db = settingsDatabase();
   const homePath = input.projects?.homePath ?? previous.projects.homePath;
+  const worktreesPath = (input.projects?.worktreesPath ?? previous.projects.worktreesPath).trim();
+  const tempPath = (input.projects?.tempPath ?? previous.projects.tempPath).trim();
   const resources = input.resources ? normalizeResourcePaths(input.resources) : previous.resources;
   const conversationLabels = conversationLabelsSchema.parse(input.conversationLabels ?? previous.conversationLabels);
   const conversationLabelIcons = iconsForLabels(conversationLabels, conversationLabelIconsSchema.parse(input.conversationLabelIcons ?? previous.conversationLabelIcons));
@@ -925,6 +955,12 @@ export function updateSettings(input: SettingsInput, actorId?: string): Settings
   const conversationCommands = { ...commandInput, presets: identifyCommandPresets(commandInput.presets ?? [], previous.conversationCommands.presets) };
   const conversationDefaults = conversationDefaultsSchema.parse(input.conversationDefaults ?? previous.conversationDefaults);
   if (!homePath.trim() || !path.isAbsolute(homePath)) throw new Error("Joint Bob home folder must be absolute");
+  if (worktreesPath && !path.isAbsolute(worktreesPath)) throw new MachineFolderSettingError("Worktrees folder must be absolute");
+  if (tempPath && !path.isAbsolute(tempPath)) throw new MachineFolderSettingError("Temporary files folder must be absolute");
+  if (worktreesPath !== previous.projects.worktreesPath) assertWorktreesMoved(previous.projects.worktreesPath || managedHomePaths(previous.projects.homePath).worktrees, worktreesPath || managedHomePaths(homePath).worktrees);
+  if (tempPath !== previous.projects.tempPath) {
+    try { applyTempDirectory(tempPath); } catch { throw new MachineFolderSettingError("Temporary files folder cannot be created or written to"); }
+  }
   db.exec("BEGIN");
   try {
     for (const [id, runtimeSettings] of Object.entries(suppliedRuntimes)) {
@@ -934,6 +970,8 @@ export function updateSettings(input: SettingsInput, actorId?: string): Settings
     }
     save(db, "kiro.enabled", String(kiroEnabled));
     save(db, "projects.homePath", path.resolve(homePath));
+    save(db, "projects.worktreesPath", worktreesPath ? path.resolve(worktreesPath) : "");
+    save(db, "projects.tempPath", tempPath ? path.resolve(tempPath) : "");
     save(db, "conversationLabels", JSON.stringify(conversationLabels));
     save(db, "conversationLabelIcons", JSON.stringify({ ...clearedIcons, ...conversationLabelIcons }));
     save(db, "conversationHistoryDays", String(conversationHistoryDays));
@@ -975,6 +1013,8 @@ export function updateSettings(input: SettingsInput, actorId?: string): Settings
         runtimesChanged: JSON.stringify(runtimeAdapters().filter((adapter) => JSON.stringify(previous.runtimes[adapter.id]) !== JSON.stringify(settings.runtimes[adapter.id])).map((adapter) => adapter.id)),
         kiroEnabledChanged: previous.kiroEnabled !== settings.kiroEnabled,
         projectHomeChanged: previous.projects.homePath !== settings.projects.homePath,
+        worktreesFolderChanged: previous.projects.worktreesPath !== settings.projects.worktreesPath,
+        tempFolderChanged: previous.projects.tempPath !== settings.projects.tempPath,
         resourcesChanged: JSON.stringify(previous.resources) !== JSON.stringify(settings.resources),
         strictResourceIsolationChanged: previous.strictResourceIsolation !== settings.strictResourceIsolation,
         conversationDefaultsChanged: JSON.stringify(previous.conversationDefaults) !== JSON.stringify(settings.conversationDefaults),

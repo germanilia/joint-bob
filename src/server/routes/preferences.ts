@@ -17,7 +17,7 @@ import { clearHarnessSessionCache, harnessForSessionPath, listHarnessSessions } 
 import { ensureManagedHome } from "../../managed-home.js";
 import { getUserPreferences, normalizeKeymapPreference, readLegacyRecentSessions, type RecentSession, updateUserPreferences, type UserPreferences } from "../../preferences.js";
 import { listUserRecentSessions, migrateLegacyRecentSessions, removeUserRecentSession, setUserRecentSession, type SyncedRecentSession } from "../../recent-sessions.js";
-import { checkRuntimeSettings, getProjectResourcePaths, getRuntimeDefaults, getSettings, updateProjectResourcePaths, updateSettings } from "../../settings.js";
+import { checkRuntimeSettings, getProjectResourcePaths, getRuntimeDefaults, getSettings, MachineFolderSettingError, updateProjectResourcePaths, updateSettings } from "../../settings.js";
 import { getProject, listWorkspaces } from "../../store.js";
 import { isHarnessId } from "../../types.js";
 import { listUserPins, setUserPin } from "../../user-pins.js";
@@ -328,6 +328,7 @@ app.put("/api/settings", async (request, response, next) => {
       return;
     }
     // Tagged, so the page can show the reason next to the backup fields as well as where every failed save shows.
+    if (error instanceof MachineFolderSettingError) { sendError(response, 400, error.message); return; }
     if (error instanceof ConversationBackupSettingError) { response.status(400).json({ error: error.message, details: { setting: "conversationBackup" } }); return; }
     if (error instanceof Error && (
       error.message === "Joint Bob home folder must be absolute" ||

@@ -146,3 +146,27 @@ test("every agent is told how to maintain the knowledge base", async () => {
   assert.ok(section);
   assert.match(section.content, /Ask the user before removing or rewriting a rule/);
 });
+
+test("a machine with a temporary files folder tells every agent to use it, moves TMPDIR there, and keeps worktrees where Settings says", async () => {
+  const paths = agentResourcePaths();
+  const { worktreeRoot } = await import("../src/project-worktrees.js");
+  const before = process.env.TMPDIR;
+  assert.equal(agentInstructionFiles(paths, "claude", { cwd: project }).some((file) => file.label === "Temporary files"), false);
+  assert.equal(worktreeRoot(), path.join(root, "worktrees"));
+  const temp = path.join(root, "second-disk", "tmp"), worktrees = path.join(root, "second-disk", "worktrees");
+  try {
+    updateSettings({ projects: { homePath: root, tempPath: temp, worktreesPath: worktrees } });
+    for (const harness of ["claude", "pi", "kiro", "antigravity"] as const) {
+      const told = agentInstructionFiles(paths, harness, { cwd: project }).find((file) => file.label === "Temporary files");
+      assert.ok(told?.content.includes(temp) && told.content.includes("never in `/tmp`"), harness);
+    }
+    assert.equal(process.env.TMPDIR, temp, "commands started from here on inherit it");
+    assert.equal(os.tmpdir(), temp);
+    assert.ok(existsSync(temp) && existsSync(worktrees), "both folders are created when saved");
+    assert.equal(worktreeRoot(), worktrees);
+  } finally {
+    updateSettings({ projects: { homePath: root, tempPath: "", worktreesPath: "" } });
+  }
+  assert.equal(process.env.TMPDIR, before, "clearing the setting restores what the machine had");
+  assert.equal(worktreeRoot(), path.join(root, "worktrees"));
+});

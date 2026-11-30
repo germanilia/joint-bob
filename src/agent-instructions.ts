@@ -7,6 +7,7 @@ import { generalKnowledgeInstructionFile, learnedGeneralInstructionFile } from "
 import { memoryInstructionFile } from "./agent-memory.js";
 import { projectInstructionSources, type ProjectInstructionSource } from "./project-folder-resources.js";
 import { getSettings } from "./settings.js";
+import { tempDirectoryInstruction } from "./temp-directory.js";
 
 export interface InstructionFile { path: string; label: string; content: string }
 
@@ -87,6 +88,8 @@ export function agentInstructionFiles(paths: AgentResourcePaths, harness: "pi" |
   }
   // Claude reads the same folder through its own auto-memory, pointed there by the app.
   if (options.memory && harness !== "claude" && getSettings().strictResourceIsolation) files.push(memoryInstructionFile(options.memory));
+  const temporary = getSettings().projects.tempPath;
+  if (temporary) files.push(tempDirectoryInstruction(temporary));
   const general = generalKnowledgeInstructionFile();
   if (general) files.push(general);
   const learned = learnedGeneralInstructionFile();

@@ -355,6 +355,11 @@ The **Joint Bob home folder** controls where new projects are stored on each nod
 
 A workspace is a folder directly under the home folder. Joint Bob creates `personal` and `work` workspaces by default. Add more under **Settings > Projects > Workspaces**.
 
+Two more folders under **Settings > Projects** belong to the machine and let you spread its work over more than one disk:
+
+- **Worktrees folder on this machine.** Where the machine keeps worktrees. Empty means `<home>/worktrees`. Existing worktrees are not moved for you: move them to the new folder first, since the change is refused while a project still has worktrees only in the old one.
+- **Temporary files folder on this machine.** Where agents and their commands put temporary files. Commands started after the change get it as `TMPDIR`, and every agent is told in its instructions to use it instead of `/tmp`. Empty means the system's temporary folder.
+
 Projects created through the UI are synchronized with the machines they are shared with. To import an existing project, choose its source folder and one of these modes:
 
 - **Move into Joint Bob and leave a symlink** keeps the old path working.

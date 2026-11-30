@@ -239,6 +239,8 @@ export const elements = {
   whatsNewList: document.querySelector("#whatsNewList"),
   whatsNewVersion: document.querySelector("#whatsNewVersion"),
   settingsProjectHome: document.querySelector("#settingsProjectHome"),
+  settingsWorktreesPath: document.querySelector("#settingsWorktreesPath"),
+  settingsTempPath: document.querySelector("#settingsTempPath"),
   settingsAutoCompactEnabled: document.querySelector("#settingsAutoCompactEnabled"),
   settingsAutoCompactThreshold: document.querySelector("#settingsAutoCompactThreshold"),
   settingsShellTimeoutEnabled: document.querySelector("#settingsShellTimeoutEnabled"),

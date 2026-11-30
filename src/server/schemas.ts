@@ -357,6 +357,8 @@ export const settingsSchema = z.object({
   runtimes: z.record(z.string(), runtimeSettingsSchema).optional().refine((runtimes) => !runtimes || Object.keys(runtimes).every((id) => configuredRuntimeIds.has(id)), "Runtime is not configured"),
   projects: z.object({
     homePath: z.string().max(1000).optional(),
+    worktreesPath: z.string().max(1000).optional(),
+    tempPath: z.string().max(1000).optional(),
     rootPath: z.string().max(1000).optional(),
     personalRootPath: z.string().max(1000).optional(),
     workRootPath: z.string().max(1000).optional(),

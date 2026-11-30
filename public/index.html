@@ -1854,6 +1854,16 @@
               </div>
             </label>
             <p>New projects use &lt;home&gt;/&lt;workspace&gt;/... Existing projects are not moved.</p>
+            <label>
+              Worktrees folder on this machine
+              <input id="settingsWorktreesPath" autocomplete="off" placeholder="&lt;home&gt;/worktrees" data-testid="settings-worktrees-path-input" />
+            </label>
+            <p>Where this machine keeps worktrees, for example on a second disk. Leave empty to keep them under the home folder. Move existing worktrees to the new folder first: the change is refused while a project still has worktrees only in the old one.</p>
+            <label>
+              Temporary files folder on this machine
+              <input id="settingsTempPath" autocomplete="off" placeholder="The system's temporary folder" data-testid="settings-temp-path-input" />
+            </label>
+            <p>Where agents and their commands put temporary files, such as scratch clones and test output. Agents are told to use it instead of /tmp, and commands started after the change use it by default. Leave empty for the system's folder.</p>
           </fieldset>
           <fieldset class="phase-settings">
             <legend>Workspaces</legend>

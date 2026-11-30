@@ -29,6 +29,8 @@ import { measureOperation } from "./server/performance-diagnostics.js";
 import { flushReplicationOutbox, flushRoutingConfigDeliveries, initializeStartupReadiness, pushRuntimeLeaseSnapshots, reconcileManagedAgentResources, reapInactiveConversations, sweepRuntimeLeases, sweepStaleConversations } from "./server/maintenance.js";
 import { runSyncCheck } from "./server/sync-check.js";
 import { loadErrorWebhookDefault } from "./error-webhook.js";
+import { getSettings } from "./settings.js";
+import { applyTempDirectory } from "./temp-directory.js";
 import { installBackendErrorCapture } from "./server/error-capture.js";
 import { flushPushSubscriptionOutbox } from "./server/push-flush.js";
 import { syncNtfyServiceShares } from "./server/ntfy-share.js";
@@ -143,6 +145,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   installBackendErrorCapture();
   // JOINT_BOB_DATABASE_URL is read here, at start; an unreachable PostgreSQL stops the node before it serves anything.
   console.log(`Node database: ${describeNodeDatabase(resolveDataDirectory())}`);
+  // The temporary files folder chosen in Settings applies to this process and to everything it starts.
+  try { applyTempDirectory(getSettings().projects.tempPath); } catch (error) { console.warn("The temporary files folder set in Settings cannot be used; the system's is used instead", error); }
   // Playwright installs signal handlers of its own. Explicitly finish node shutdown
   // after closing Chrome rather than leaving the HTTP server alive after SIGTERM.
   let stopping = false;

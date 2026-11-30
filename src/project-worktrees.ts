@@ -126,7 +126,8 @@ function assertSegment(value: string, label: string): void {
 }
 
 export function worktreeRoot(): string {
-  return path.resolve(process.env.JOINT_BOB_WORKTREE_ROOT ?? managedHomePaths(getSettings().projects.homePath).worktrees);
+  const { homePath, worktreesPath } = getSettings().projects;
+  return path.resolve(process.env.JOINT_BOB_WORKTREE_ROOT ?? (worktreesPath || managedHomePaths(homePath).worktrees));
 }
 
 export function projectWorktreeRoot(projectId: string, root = worktreeRoot()): string {

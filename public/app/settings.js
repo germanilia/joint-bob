@@ -496,14 +496,14 @@ const MAIN_FIELDS = [
   "#settingsNewConversationWorktree",
   "#settingsStartConversationEnabled", "#settingsStartConversationPrompt", "#settingsEndConversationEnabled", "#settingsEndConversationPrompt",
   "#savedCommandsList > .saved-command-row input", "#savedCommandsList > .saved-command-row textarea",
-  "#settingsProjectHome", "#settingsGitPullFileLimit", "#settingsGitPullTimeoutSeconds",
+  "#settingsProjectHome", "#settingsWorktreesPath", "#settingsTempPath", "#settingsGitPullFileLimit", "#settingsGitPullTimeoutSeconds",
   "#harnessPanels input[data-save-when-left]", "#harnessPanels [data-testid='settings-kiro-enabled']",
   "#harnessPanels .searchable-select-trigger[data-testid*='-default-']", "#harnessPanels select[data-testid*='-default-']",
   "#settingsRemoteTerminalTwins", "#settingsRemoteTerminalOtherNodes", "#settingsRunnerConversations", "#settingsRunnerAutomations",
   "#settingsResourceSkillsPaths", "#settingsResourcePromptsPaths", "#settingsResourceRulesPaths", "#settingsResourcePluginsPaths",
 ].join(", ");
 /** Saved when the field is left, not while typing: a half-typed number or path must never apply. */
-const SAVE_WHEN_LEFT = "input[type='number'], #settingsProjectHome, #harnessPanels [data-testid$='-input'], .resource-paths-input, #settingsBackup input";
+const SAVE_WHEN_LEFT = "input[type='number'], #settingsProjectHome, #settingsWorktreesPath, #settingsTempPath, #harnessPanels [data-testid$='-input'], .resource-paths-input, #settingsBackup input";
 
 /** Without a tab, phones open on the section list; desktop shows Account beside the list. */
 export async function openSettings(tab) {
@@ -590,6 +590,9 @@ async function loadSettings() {
   elements.settingsGitPullFileLimit.value = settings.gitPullFileLimit ?? 1000;
   elements.settingsGitPullTimeoutSeconds.value = settings.gitPullTimeoutSeconds ?? 360;
   elements.settingsProjectHome.value = settings.projects.homePath;
+  // A node that predates these folders sends neither.
+  elements.settingsWorktreesPath.value = settings.projects.worktreesPath ?? "";
+  elements.settingsTempPath.value = settings.projects.tempPath ?? "";
   document.querySelector("#settingsConversationRetentionDays").value = settings.conversationRetentionDays;
   fillRetentionScope(settings.conversationRetentionScope);
   savedRetention = { days: settings.conversationRetentionDays, scope: retentionScopeValue() };
@@ -750,7 +753,7 @@ async function saveSettings() {
       runtimes: runtime,
       kiroEnabled: kiroEnabledValue(),
       conversationDefaults: conversationDefaultsValue(),
-      projects: { homePath: elements.settingsProjectHome.value.trim() },
+      projects: { homePath: elements.settingsProjectHome.value.trim(), worktreesPath: elements.settingsWorktreesPath.value.trim(), tempPath: elements.settingsTempPath.value.trim() },
       resources: resourceFieldsValue(globalResourceFields),
       conversationLabels: document.querySelector("#settingsConversationLabels").value.split("\n").map((label) => label.trim()).filter(Boolean),
       conversationLabelIcons: labelIconsValue(),
