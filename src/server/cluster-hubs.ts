@@ -78,6 +78,8 @@ function hubClusters(db: DatabaseSync, local: string, event: ReplicationEvent): 
   if (scope === "cluster") {
     const clusterId = (event.payload as { clusterId?: unknown } | null)?.clusterId;
     if (typeof clusterId !== "string" || !listSharingMemberships(db, local, true).some((membership) => membership.clusterId === clusterId)) return [];
+    // Keep lessons in the cluster log even when it has no other members yet. A later join pulls them.
+    if (event.entityType === "cluster.learning") return [clusterId];
     return otherMembers(db, clusterId, local).some((member) => mayReplicateEvent(db, local, member, event)) ? [clusterId] : [];
   }
   if (!replicationEventProject(db, event)) return [];
@@ -93,7 +95,8 @@ function logEnvelope(db: DatabaseSync, clusterId: string, envelope: RelayEnvelop
 function queueForCluster(db: DatabaseSync, local: string, clusterId: string, event: ReplicationEvent, now: string): void {
   if (conversationEventPrivacy(db, event)) return;
   logEnvelope(db, clusterId, { event, signature: signClusterMessage(db, local, "replication-event", canonical(event)) }, local);
-  const slots = otherMembers(db, clusterId, local).length > 1 ? ["low", "high"] : ["low"];
+  const peerCount = otherMembers(db, clusterId, local).length;
+  const slots = peerCount > 1 ? ["low", "high"] : peerCount === 1 ? ["low"] : [];
   for (const slot of slots) db.prepare("INSERT OR IGNORE INTO cluster_v2_hub_queue(event_id,cluster_id,slot,next_attempt_at) VALUES(?,?,?,?)").run(event.id, clusterId, slot, now);
 }
 
@@ -287,6 +290,9 @@ export function acceptEnvelopes(db: DatabaseSync, local: string, clusterId: stri
   if (!isMember(db, clusterId, local) || !isMember(db, clusterId, sender)) throw new ClusterV2HttpError(403, "Sender and receiver must share the cluster");
   for (const envelope of envelopes) {
     const { event } = envelope, key = pinnedClusterPublicKey(db, event.originNodeId);
+    if (event.entityType === "cluster.learning" && (event.payload as { clusterId?: unknown } | null)?.clusterId !== clusterId) {
+      throw new ClusterV2HttpError(403, "Learning event belongs to another cluster");
+    }
     if (!isMember(db, clusterId, event.originNodeId) || !key || !verifyClusterMessage(key, "replication-event", canonical(event), envelope.signature)) {
       throw new ClusterV2HttpError(403, "Relayed event signature is invalid");
     }

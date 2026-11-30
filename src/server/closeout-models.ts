@@ -5,6 +5,7 @@ import { askSystemOneChoices, type SystemOneQuestion } from "../classifiers/type
 import type { CloseoutDeps } from "../conversation-closeout.js";
 import { digestMaterial, digestMessages } from "../conversation-digest.js";
 import { installedGeneralSubjects } from "../general-knowledge.js";
+import { activeGeneralLessons } from "../learning.js";
 import { isKnowledgeSlug, readSubjects } from "../project-knowledge.js";
 import { systemAiSettings } from "../system-ai-config.js";
 import { withSystemAiProfile } from "../system-ai.js";
@@ -81,9 +82,9 @@ export function closeoutModels(project: ProjectRecord, conversationId: string, t
           `Authoritative rating: ${rating}. User description (empty means infer one): ${JSON.stringify(description)}.`,
           "Describe what went well or badly in one or two sentences. Do not pretend an inferred description was written by the user.",
           "Propose up to three concrete reusable rules supported by the feedback and transcript. For bad outcomes, describe how to avoid the mistake. No secrets or one-off facts. No useful lesson means an empty rules array. Rules are installed without a person reviewing them, so propose only what you are sure of.",
-          'Give each rule a scope. "project": it depends on this project\'s code, infrastructure, tools or conventions. "general": it is about how an agent should work in any project (asking, verifying, reporting, using tools), with nothing specific to this project in it.',
+          'Give each rule a scope. "project": it depends on this project\'s code, infrastructure, tools or conventions. "general": it is about how an agent should work in any project (asking, verifying, reporting, using tools), with nothing specific to this project in its text or evidence. General evidence must describe only the reusable pattern, with no identities, names, paths, URLs, conversation excerpts or project details.',
           `Existing project rules, to preserve rather than duplicate: ${JSON.stringify(readSubjects(project.path)).slice(0, 12000)}`,
-          `Existing general rules, to preserve rather than duplicate: ${JSON.stringify(installedGeneralSubjects()).slice(0, 8000)}`,
+          `Existing general rules, to preserve rather than duplicate: ${JSON.stringify([...installedGeneralSubjects(), ...activeGeneralLessons().map(({ subject, text }) => ({ subject, text }))]).slice(0, 8000)}`,
           'Return only JSON: {"description":"at most 1000 characters","rules":[{"scope":"project or general","subject":"lowercase-kebab-case","text":"at most 320 characters","evidence":"at most 240 characters"}]}',
         ].join("\n"),
       }));

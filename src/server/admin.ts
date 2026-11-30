@@ -18,6 +18,7 @@ export const ADMIN_ROUTES: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "*", path: /^\/system-ai(\/|$)/ },
   // Node settings: harness paths, home folder, limits, sync check, skills publishing.
   { method: "PUT", path: /^\/settings$/ },
+  { method: "PUT", path: /^\/learning\/settings$/ },
   { method: "*", path: /^\/settings\/(sync-check|runtime-defaults|runtime-check|skills|retention-preview|conversation-backups)(\/|$)/ },
   { method: "*", path: /^\/terminal-policy$/ },
   { method: "*", path: /^\/error-reporting\/webhook$/ },

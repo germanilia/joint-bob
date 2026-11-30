@@ -28,6 +28,7 @@ import { applyClusterAgentPolicyEvent, applyClusterAgentPolicySourceEvent } from
 import { applyClusterSubscriptionPoolEvent } from "./provider-profiles/pool-sharing.js";
 import { applyStoryEvent } from "./story-replication.js";
 import { applySystemAiEvent } from "./system-ai-replication.js";
+import { applyLearningEvent } from "./learning.js";
 
 export interface ReplicationEvent {
   id: string;
@@ -412,6 +413,7 @@ const REPLICATION_APPLIERS: Record<string, ReplicationApplier> = {
   "cluster.agentPolicySource": applyClusterAgentPolicySourceEvent,
   story: applyStoryEvent,
   "system.ai": applySystemAiEvent,
+  "cluster.learning": applyLearningEvent,
 };
 
 /** Every event type this node can apply. Each one needs a scope in replication-v2.ts. */

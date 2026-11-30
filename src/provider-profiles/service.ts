@@ -7,6 +7,7 @@ import { automationProfileContext, poolProfileContext, type PoolProfileContext }
 import { resolveDataDirectory } from "../data-directory.js";
 import { adminAccountId } from "../ownership.js";
 import { getProject } from "../store.js";
+import { LEARNING_AGENT_SCOPE } from "../internal-sessions.js";
 import { profileLogins } from "./login.js";
 import { claudeOAuthIdentity } from "./claude-identity.js";
 import { prepareClaudeProfile, readLegacyClaudeCredential, removeLegacyClaudeCredential } from "./claude.js";
@@ -62,9 +63,10 @@ export async function bootstrapPiProfile(projectId: string, conversationId: stri
   const accountId = automation?.accountId ?? actingAccount()?.accountId;
   if (!accountId) return undefined;
   const project = await asNode(() => getProject(projectId));
-  if (!project) throw new Error("Project not found");
+  if (!project && projectId !== LEARNING_AGENT_SCOPE) throw new Error("Project not found");
   const { resolveSubscriptionChoice } = await import("./pools.js");
-  const choice = resolveSubscriptionChoice(accountId, "pi", await projectScope(project.id, project.type!, conversationId, "pi"), automation ? "automation" : "interactive");
+  const scope = project ? await projectScope(project.id, project.type!, conversationId, "pi") : { projectId, workspaceId: "" };
+  const choice = resolveSubscriptionChoice(accountId, "pi", scope, automation ? "automation" : "interactive");
   return choice?.kind === "profile" ? choice.profile : undefined;
 }
 
@@ -111,9 +113,9 @@ export async function projectProviderProfile(projectId: string, conversationId: 
   }
   if (!accountId) return undefined;
   const project = await asNode(() => getProject(projectId));
-  if (!project) throw new Error("Project not found");
-  const owner = subscriptionOwner(accountId, project.id);
-  const scope = await projectScope(project.id, project.type!, conversationId, engine);
+  if (!project && projectId !== LEARNING_AGENT_SCOPE) throw new Error("Project not found");
+  const owner = project ? subscriptionOwner(accountId, project.id) : accountId;
+  const scope = project ? await projectScope(project.id, project.type!, conversationId, engine) : { projectId, workspaceId: "" };
   if (engine === "pi") {
     const selected = resolveProviderProfile(owner, "pi", scope, automation ? "automation" : "interactive");
     if (selected) return selected.profile;

@@ -383,6 +383,16 @@ New conversations use the model and thinking defaults in **Settings > Harnesses*
 
 **Fork conversation** works while the original is running. The fork gets an independent copy of completed history, excluding an unfinished tool exchange and queued work. The original keeps running; later output does not appear in the fork. A request from another node snapshots history on the original's owner.
 
+## Learning
+
+Open **Settings > Learning** on any node. Choose a cluster to see its shared projects and general lessons, including which node contributed each lesson. Project lessons stay in that project's `.agents/knowledge/`; learned general lessons live in Joint Bob's node database. Lessons shipped with the release are shown separately.
+
+**Contribute to learning** is off by default on each node. Turning it on lets Bob review eligible conversations and save lessons without a source checkout. Turning it off stops this node from learning from conversations; it still applies shared lessons. Node administrators can add, edit and remove general lessons, and project members can edit their project's lessons where the project permits edits. Private conversations don't contribute.
+
+Use **Ask an agent** to explain lessons or suggest changes. Pick the harness for that request, then review and apply the proposed change in the same screen. The Routing tab shows the active configuration and recent recorded routing decisions. Nodes keep their own routing configuration selection, and conversation reviews do not rewrite routing policies.
+
+On the installed node, `joint-bob learning status`, `joint-bob learning enable`, `joint-bob learning disable`, `joint-bob learning list`, and `joint-bob learning routing` manage or inspect learning without a checkout. `joint-bob learning add [cluster-id]` reads `{"subject":"verification","text":"Check the result.","evidence":"A failed check was missed."}` on stdin. `edit` reads `id`, `updatedAt` and `text`; `remove` reads `id` and `updatedAt`. The CLI runs as the OS account that administers the node. The authenticated `/api/learning` endpoints power the screen.
+
 ## Notes and automatic backlog
 
 Notes are paused conversation drafts. Save a title and prompt, choose the agent, model, thinking level, execution node and secret accounts, and attach up to four images. Without a schedule or automatic processing, saving does not start a conversation. **Start conversation** sends the saved draft through the normal conversation queue on the selected node, without falling back to another node.

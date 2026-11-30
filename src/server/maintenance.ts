@@ -353,7 +353,7 @@ export async function flushReplicationOutbox(): Promise<void> {
       // whole outbox was judged and refused for it on every flush.
       const accounts = twin ? undefined : visitorEventAccounts(db, peer.nodeId);
       if (accounts && !accounts.length) continue;
-      const events = await eventsForPeer(peer.nodeId, new Date(), (event) => event.originNodeId === local.id && (twin || visitorEventRoute(db, local.id, peer.nodeId, event)) && mayReplicateEvent(db, local.id, peer.nodeId, event), accounts);
+      const events = await eventsForPeer(peer.nodeId, new Date(), (event) => event.entityType !== "cluster.learning" && event.originNodeId === local.id && (twin || visitorEventRoute(db, local.id, peer.nodeId, event)) && mayReplicateEvent(db, local.id, peer.nodeId, event), accounts);
       if (!events.length) continue;
       for (const batch of replicationDeliveryBatches(events, db)) {
         const logKey = `replication:${peer.nodeId}:${batch[0].entityType === "system.ai" ? "system-ai" : "events"}`;

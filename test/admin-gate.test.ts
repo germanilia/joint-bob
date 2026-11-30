@@ -49,8 +49,7 @@ async function registeredRoutes(root: string): Promise<Array<{ method: string; p
       if (!layer.route || typeof layer.route.path !== "string" || !layer.route.path.startsWith("/api/")) continue;
       for (const method of Object.keys(layer.route.methods)) routes.push({ method: method.toUpperCase(), path: layer.route.path.replace(/:[A-Za-z]+/g, "11111111-1111-4111-8111-111111111111") });
     }
-    process.stdout.write("ROUTES" + JSON.stringify(routes) + "\\n");
-    process.exit(0);
+    process.stdout.write("ROUTES" + JSON.stringify(routes) + "\\n", () => process.exit(0));
   `], { cwd: process.cwd(), env: { ...process.env, HOME: path.join(root, "routes-home"), JOINT_BOB_DATA_DIR: path.join(root, "routes-data"), NODE_ENV: "test" }, encoding: "utf8" });
   return JSON.parse(output.split("ROUTES")[1].trim()) as Array<{ method: string; path: string }>;
 }
@@ -70,6 +69,7 @@ test("every admin route answers a member like an unknown route, and the admin st
 
     assert.ok(adminRoutes.some((route) => route.method === "GET" && route.path === "/api/error-reporting/webhook"));
     assert.ok(adminRoutes.some((route) => route.method === "PUT" && route.path === "/api/error-reporting/webhook"));
+    assert.ok(adminRoutes.some((route) => route.method === "PUT" && route.path === "/api/learning/settings"));
     const unknown = await fetch(`${node.url}/api/no-such-route`, { headers: { Cookie: noam.cookie } });
     const unknownBody = await unknown.text();
     assert.equal(unknown.status, 404);

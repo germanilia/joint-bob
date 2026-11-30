@@ -21,6 +21,7 @@ import { loadErrorReportingSettings } from "./error-reporting-settings.js";
 import { loadStorySettings } from "./story-settings.js";
 import { loadMfaSettings } from "./mfa.js";
 import { loadRoutingConfigs, saveDirtyRoutingConfig } from "./routing-configs.js";
+import { loadLearning } from "./learning.js";
 import { showResourcesPanel } from "./resources.js";
 import { loadSecretAccounts, revealSecretAccount, secretAccounts } from "./secrets.js";
 import { confirmAction, syncNotifyButton, toast } from "./shell.js";
@@ -154,6 +155,7 @@ function selectSettingsTab(requested) {
   if (name === "relay") void loadRelayServing();
   if (name === "automation-tags") void loadAutomationTags();
   if (name === "notifications") { void loadNtfyServicesPanel(); void loadErrorReportingSettings(); }
+  if (name === "learning") void loadLearning(() => selectSettingsTab("classifiers"));
   if (name === "classifiers") void loadRoutingConfigs().catch((error) => { elements.routingConfigStatus.textContent = error.message; });
   if (name === "guardian" || name === "classifiers") void loadGuardianSettings().catch((error) => toast.error(error.message));
   if (name === "system-ai") {

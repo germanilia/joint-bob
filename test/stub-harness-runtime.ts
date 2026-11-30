@@ -114,7 +114,7 @@ function wrapPiSession(session: HarnessSession, options: HarnessOpenOptions): Ha
       await recordStubRun("pi");
       completed.push(await transcript.finish());
       emit({ type: "sessionFile", sessionId: session.id, sessionFile: session.file });
-      emit({ type: "textDelta", text: "stubbed response" });
+      emit({ type: "textDelta", text: process.env.JOINT_BOB_TEST_ENGINE_REPLY ?? "stubbed response" });
     } finally {
       busy = false;
       emit({ type: "status", status: session.status() });
@@ -147,7 +147,7 @@ function wrapClaudeSession(session: HarnessSession, options: HarnessOpenOptions)
     await appendClaudeTranscript(session, options, input);
     claude.transcript.push({ id: `${session.id}:assistant:${claude.transcript.length}`, role: "assistant", text: "stubbed response" });
     claude.emit({ type: "sessionFile", sessionId: session.id, sessionFile: session.file });
-    claude.emit({ type: "textDelta", text: streaming ? " response" : "stubbed response" });
+    claude.emit({ type: "textDelta", text: streaming ? " response" : process.env.JOINT_BOB_TEST_ENGINE_REPLY ?? "stubbed response" });
   };
   return session;
 }

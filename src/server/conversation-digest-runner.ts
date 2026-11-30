@@ -1,5 +1,7 @@
 import { getDifficultyClassifier } from "../classifiers/registry.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
+import { conversationPrivacy } from "../conversation-privacy.js";
+import { learningContributes } from "../learning.js";
 import { type ConversationDigest, type DigestKnowledge, type DigestModel, type ProposedRule, coveredMessages, digestIsStale, digestMaterial, digestMessages, digestPrompt, parseDigestReply, saveDigest, storedDigest, turnCount } from "../conversation-digest.js";
 import { effectiveSummaryPolicy, type EffectiveSummaryPolicy, nodeSummaryInstructions, summaryWriterLabel } from "../conversation-summary-policy.js";
 import { type ConversationModel, routedSummaryModel, type SummaryRun } from "../conversation-summary-routing.js";
@@ -159,7 +161,7 @@ async function writeDigest(project: ProjectRecord, conversationId: string, live:
   }
   const material = digestMaterial(said, coveredMessages(previous, said));
   onWriting();
-  const knowledge = digestKnowledge(project, conversationId);
+  const knowledge = learningContributes() && !conversationPrivacy(conversationId) ? digestKnowledge(project, conversationId) : undefined;
   const instructions = digestPrompt(previous?.summary, knowledge, nodeSummaryInstructions());
   const run = await summaryRun(await summaryPolicyNow(project.id), project, live, messages, lastHarness, material);
   const model: DigestModel = { harnessId: run.harnessId, provider: run.provider, modelId: run.modelId, source: run.source };
@@ -183,7 +185,7 @@ async function writeDigest(project: ProjectRecord, conversationId: string, live:
   saveDigest(project.id, conversationId, digest);
   // The control center's cards show this summary as their live line.
   broadcastToAllClients({ type: "controlCenterChanged" });
-  await recordKnowledge(project, conversationId, knowledge, reply);
+  if (knowledge && learningContributes() && !conversationPrivacy(conversationId)) await recordKnowledge(project, conversationId, knowledge, reply);
   return digest;
 }
 

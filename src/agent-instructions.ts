@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AgentResourcePaths } from "./agent-resources.js";
 import { knowledgeInstructionFile } from "./project-knowledge-agent.js";
-import { generalKnowledgeInstructionFile } from "./general-knowledge.js";
+import { generalKnowledgeInstructionFile, learnedGeneralInstructionFile } from "./general-knowledge.js";
 import { memoryInstructionFile } from "./agent-memory.js";
 import { projectInstructionSources, type ProjectInstructionSource } from "./project-folder-resources.js";
 import { getSettings } from "./settings.js";
@@ -89,6 +89,8 @@ export function agentInstructionFiles(paths: AgentResourcePaths, harness: "pi" |
   if (options.memory && harness !== "claude" && getSettings().strictResourceIsolation) files.push(memoryInstructionFile(options.memory));
   const general = generalKnowledgeInstructionFile();
   if (general) files.push(general);
+  const learned = learnedGeneralInstructionFile();
+  if (learned) files.push(learned);
   const knowledge = options.cwd ? knowledgeInstructionFile(options.cwd) : null;
   if (knowledge) files.push(knowledge);
   // A file left empty (an AGENTS.md created and not yet written) adds nothing but its heading.

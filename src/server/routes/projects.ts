@@ -22,6 +22,7 @@ import { listHarnessCommands } from "../../commands.js";
 import { ensureManagedHome, managedProjectPath } from "../../managed-home.js";
 import type { CloseoutRecord } from "../../conversation-closeout.js";
 import { beginConversationCloseout, finishConversationCloseout } from "../conversation-closeout.js";
+import { learningContributes } from "../../learning.js";
 import { setProjectName, setSessionClassification, setSessionColor, setSessionDone, setSessionFeedback, sessionFeedbackOverrides, setSessionTitle } from "../../names.js";
 import { importProjectDirectory, ProjectDirectoryImportError } from "../../project-directory-import.js";
 import { setProjectLock } from "../../project-locks.js";
@@ -305,7 +306,7 @@ export async function markConversationDoneAsActor(projectId: string, raw: unknow
   if (await conversationOfAnotherProject(project, payload.engine, payload.sessionId)) throw new NotFoundError("Conversation not found");
   // Like classification, a conversation can be closed out before its transcript exists.
   if (payload.done) {
-    // Every conversation closed out is learned from; without a rating the decision model decides good or bad.
+    // A contributing node reviews eligible conversations. Without a rating the decision model decides good or bad.
     const record = await beginConversationCloseout(project, payload.engine, payload.sessionId, payload.feedback ?? { rating: "unimportant", description: "" });
     // The mark is durable now. Learning, filesystem scans and peer checks must not delay its reply.
     setImmediate(() => { void learnThenCleanup(project, payload.sessionId, record); });
@@ -329,7 +330,7 @@ const learnThenCleanup = async (project: ProjectRecord, id: string, record: Clos
 const cleanupDone = async (project: ProjectRecord): Promise<void> => {
   try {
     await withProjectRuntime(project.id, async () => {
-      if (!await feedbackPending(project.id)) await cleanupDoneWorktrees(project);
+      if (!learningContributes() || !await feedbackPending(project.id)) await cleanupDoneWorktrees(project);
     });
   } catch (error) {
     console.warn("Done worktree cleanup failed", error);
