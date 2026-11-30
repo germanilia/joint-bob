@@ -110,8 +110,8 @@ function fromPeer(method: "GET" | "POST", target: string, payload?: unknown, ini
   return fetch(new URL(target, origin), { ...init, method, headers: { ...init.headers as Record<string, string>, "content-type": "application/json", authorization }, ...(payload === undefined ? {} : { body }) });
 }
 
-async function startBridge(): Promise<WorkerBridge> {
-  const started = new WorkerBridge({ nodeId: localId, dataDir: path.join(directory, "data"), launch: workerLaunch(new URL("./fixtures/file-sync-net-worker.js", import.meta.url)), workerData: { manual: true }, relayReaderIdleMs: 500 });
+async function startBridge(timeoutMs?: number): Promise<WorkerBridge> {
+  const started = new WorkerBridge({ nodeId: localId, dataDir: path.join(directory, "data"), launch: workerLaunch(new URL("./fixtures/file-sync-net-worker.js", import.meta.url)), workerData: { manual: true }, relayReaderIdleMs: 500, ...(timeoutMs ? { timeoutMs } : {}) });
   started.start();
   return started;
 }
@@ -242,6 +242,17 @@ test("once the engine stops, the routes are off again", async () => {
   assert.equal(servingBridge(), undefined);
   const status = await fromPeer("POST", "/api/cluster/v2/files/status", { projectId: "p1" });
   assert.equal(status.status, 503);
+});
+
+test("a worker too busy to answer in time gets the peer a 503 it retries later, not an unhandled error", async () => {
+  const busy = await startBridge(1_000);
+  try {
+    assert.equal(servingBridge(), busy);
+    const response = await fromPeer("POST", "/api/cluster/v2/files/status?hang=1", { projectId: "p1" });
+    assert.equal(response.status, 503);
+    // Not "off" or "starting", which a peer reads as the engine being off (sync.ts engineNotRunning).
+    assert.deepEqual(await response.json(), { error: "File sync is busy on this node; try again later" });
+  } finally { await busy.stop(); }
 });
 
 test("in-thread, a serve answer streams with flow control, and service failures become answers", async (t) => {

@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.353.6 — 2026-11-30
+
+- **Worktree merges no longer freeze a busy machine:** checking or merging a worktree with many changed files started one git process per file, and on a machine with a large server each start paused everything for a moment. The files are now stored with a single git process.
+
+## 2.353.5 — 2026-11-30
+
+- **Lighter cluster history:** a machine that shares projects keeps less old bookkeeping, which was slowing busy machines. Usage and difficulty records sent to other machines are now kept for 5 days instead of 14 (each machine still keeps all of its own), and the text of a queued message is dropped from that history a day after the message was sent or removed. A machine that was away for more than 5 days no longer receives its peers' older usage.
+
+## 2.353.4 — 2026-11-30
+
+- **Layout menus:** in the new layouts' menus, Dashboard now has its own icon and is back in the top bar's Dashboards menu, and teams are listed under their own Teams heading, with Settings and the theme at the bottom. The search names a team as a team.
+
+## 2.353.3 — 2026-11-30
+
+- **File sync:** deleting a very large folder, such as a removed worktree with over 100,000 files, no longer stops file sync from answering other machines while it records the deletions. Before this, their requests waited more than 60 seconds and failed.
+
+## 2.353.2 — 2026-11-30
+
+- **File sync:** when a machine's file sync is too busy to answer another machine within 60 seconds, it now answers that it is busy, and the other machine tries again later, instead of failing with an error and sending an error report.
+
 ## 2.353.1 — 2026-11-30
 
 - Deleting a queued message just as it starts is refused with a warning, "Queued prompt is already starting; use Stop to end its turn", instead of an error and an error report.

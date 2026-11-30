@@ -1,6 +1,7 @@
 // The real port adapter (src/file-sync/worker.ts) around a stand-in core, for the relay-bridge tests:
 // main's relay fallback and serve routes see exactly the messages a production worker sends.
 // `status` runs a transport request (its `shares` arg is [peer, target, delayMs | "never"]); `repair` reports counters.
+// A served `status` with `?hang=1` never answers.
 import { createHash } from "node:crypto";
 import { parentPort, workerData } from "node:worker_threads";
 import type { DirectTransport } from "../../src/file-sync/direct.js";
@@ -29,7 +30,10 @@ async function* pattern(total: number, chunk = 64 * 1024): AsyncGenerator<Uint8A
 async function serve(peer: string, endpoint: FilesEndpoint, query: Record<string, string>, body: unknown, range?: string): Promise<ServeAnswer> {
   switch (endpoint) {
     case "shares": return { status: 200, headers: {}, json: { fileSync: { protocol: 1, minProtocol: 1, enabled: true }, nodeId, peer, shares: [] } };
-    case "status": return { status: 200, headers: {}, json: { peer, body, query } };
+    case "status":
+      // A worker too busy to answer: main's serve timeout has to answer the peer.
+      if (query.hang) await new Promise(() => {});
+      return { status: 200, headers: {}, json: { peer, body, query } };
     case "changed": return { status: 202, headers: {}, json: {} };
     case "index": return { status: 200, headers: { "content-type": "application/x-joint-bob-index+gzip" }, body: pattern(Number(query.bytes ?? 1_000_000)) };
     case "file": {

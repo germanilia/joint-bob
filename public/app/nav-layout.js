@@ -46,11 +46,14 @@ const ICONS = {
   home: "M4 10.5 12 4l8 6.5V20H4z", inbox: "M4 13h4l2 2.500h4L16 13h4M4 13l2.500-8h11L20 13v6H4z", projects: "M3.500 7h6l2 2h9v10h-17z",
   bob: "M12 3.500v2.600M12 17.900v2.600M3.500 12h2.600M17.900 12h2.600M12 8.800a3.200 3.200 0 1 0 0 6.400 3.200 3.200 0 0 0 0-6.400z",
   agents: "M5 8h14v12H5zM12 4v4M9 13h.01M15 13h.01M9.500 17h5", automations: "M13 3 5 14h6l-1 7 8-11h-6z",
-  dashboard: "M4 4h6v9H4zM14 4h6v5h-6zM14 13h6v7h-6zM4 17h6v3H4z", costs: "M12 6v12M15 8.500h-4.500a2 2 0 0 0 0 4h3a2 2 0 0 1 0 4H9",
+  dashboard: "M4 4h6v9H4zM14 4h6v5h-6zM14 13h6v7h-6zM4 17h6v3H4z", boards: "M4 5h16v14H4zM9.300 5v14M14.700 5v14",
+  team: "M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM3.500 19c0-3.500 2.500-5 5.500-5s5.500 1.500 5.500 5M16 6a3 3 0 0 1 0 5M17 14c2.300.400 3.500 2 3.500 5", plus: "M12 5v14M5 12h14",
+  appearance: "M12 3.500a8.500 8.500 0 1 0 0 17c1.200 0 1.800-.9 1.400-1.900-.5-1.2.3-2.4 1.600-2.4H17a3.500 3.500 0 0 0 3.500-3.500c0-5.1-3.8-9.2-8.5-9.2z", costs: "M12 6v12M15 8.500h-4.500a2 2 0 0 0 0 4h3a2 2 0 0 1 0 4H9",
   search: "M11 4.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM20 20l-4.200-4.200", more: "M5 12h.01M12 12h.01M19 12h.01",
   settings: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100",
 };
-const ICON_OF = { dashboards: "dashboard", assistants: "agents" };
+// "my-dashboard" is the Dashboard place, "dashboards" the list of them.
+const ICON_OF = { "my-dashboard": "dashboard", dashboards: "boards", assistants: "agents" };
 
 function icon(id) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -62,12 +65,12 @@ function icon(id) {
   return svg;
 }
 
-function navButton({ id, label, badge, active, run }, className = "nav-item", testid = `nav-${id}`) {
+function navButton({ id, picture = id, label, badge, active, run }, className = "nav-item", testid = `nav-${id}`) {
   const button = element("button", `ghost ${className}${active ? " on" : ""}`);
   button.type = "button";
   button.dataset.testid = testid;
   button.title = label;
-  button.append(icon(id), element("span", "nav-label", label));
+  button.append(icon(picture), element("span", "nav-label", label));
   if (badge) button.append(element("b", "nav-badge", badge));
   button.addEventListener("click", run);
   return button;
@@ -84,6 +87,7 @@ body.append(menu);
 
 function openMenu(anchor, items) {
   menu.replaceChildren(...items.map((item) => {
+    if ("heading" in item) return element("div", "nav-menu-heading", item.heading);
     const button = navButton({ ...item, run: () => { menu.hidePopover(); item.run(); } }, "ws-menu-item", `nav-menu-${item.id}`);
     button.setAttribute("role", "menuitem");
     return button;
@@ -109,8 +113,17 @@ function menuButton(id, label, items, className = "nav-item") {
 
 const appearance = { id: "appearance", label: "Theme and text size", badge: "", active: false, run: () => byId("workspacePersonButton").click() };
 const pick = (ids) => () => ids.map((id) => navDestinations().find((item) => item.id === id)).filter(Boolean);
-/** Every place not shown on the bar itself, with teams and the appearance. */
-const others = (shown) => () => [...navDestinations().filter((item) => !shown.includes(item.id)), ...teamDestinations(), appearance];
+/** A menu's teams under their own heading: a team's name can be any word, also a place's. */
+const teamItems = () => {
+  const teams = teamDestinations();
+  return teams.length ? [{ heading: "Teams" }, ...teams] : [];
+};
+/** Every place not shown on the bar itself, then the teams, then settings and the appearance. */
+const others = (shown) => () => {
+  const rest = navDestinations().filter((item) => !shown.includes(item.id));
+  const last = rest.filter((item) => item.id === "settings");
+  return [...rest.filter((item) => item.id !== "settings"), ...teamItems(), { heading: "" }, ...last, appearance];
+};
 
 /* ---------- the pieces of each layout ---------- */
 
@@ -195,8 +208,8 @@ function giveBack() {
 function drawTopBar() {
   const [inbox, projects] = pick(["inbox", "projects"])();
   const nav = group("nav-segments", navButton(inbox), navButton(projects),
-    menuButton("agents", "Agents", () => [...pick(["bob", "assistants"])(), ...teamDestinations()]),
-    menuButton("dashboards", "Dashboards", pick(["dashboard", "dashboards"])));
+    menuButton("agents", "Agents", () => [...pick(["bob", "assistants"])(), ...teamItems()]),
+    menuButton("dashboards", "Dashboards", pick(["my-dashboard", "dashboards"])));
   const { create, more } = MOVED();
   const end = group("nav-end", searchButton("Search or ask Bob…", "nav-field"));
   bar.replaceChildren(group("nav-start", brand()), nav, end);

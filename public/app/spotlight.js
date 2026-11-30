@@ -50,7 +50,8 @@ const PLACE_DETAILS = {
 /** The app's places by name: the left column's, read as the search opens, and the teams. */
 function placeResults() {
   return [...navDestinations(), ...teamDestinations()].map((item) => ({
-    kind: "destination", title: item.label, subtitle: PLACE_DETAILS[item.id] ?? "Page", badge: item.badge,
+    kind: "destination", title: item.label, subtitle: item.picture === "team" ? "Team" : PLACE_DETAILS[item.id] ?? "Page", badge: item.badge,
+    tile: item.picture === "team" ? `Team: ${item.label}` : item.label,
     // The phone's Projects and Inbox are its own tabs; the column's place event moves both interfaces.
     action: () => { if (item.id === "inbox") place("inbox"); else item.run(); },
   }));
@@ -102,7 +103,8 @@ function renderGoto(query) {
     button.type = "button";
     button.className = `ghost spotlight-tile ${result.kind}`;
     button.dataset.testid = "spotlight-tile";
-    button.textContent = result.badge ? `${result.title} · ${result.badge}` : result.title;
+    const name = result.tile ?? result.title;
+    button.textContent = result.badge ? `${name} · ${result.badge}` : name;
     button.addEventListener("click", () => { elements.spotlightDialog.close(); void run(result); });
     return button;
   }));

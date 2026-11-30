@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs, type Stats } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { runtimeExec } from "./account-runtime.js";
@@ -207,13 +208,30 @@ function rawChanges(text: string): Array<{ file: string; mode: string; blob: str
   return changes;
 }
 
+/**
+ * Stores every content as a blob with one git process. Starting a process stalls a large server
+ * for about 0.1 s (the kernel copies its page tables), so one `hash-object` per file froze the
+ * homeserver for the length of a 200-file snapshot.
+ */
+async function writeBlobs(git: Git, contents: Buffer[]): Promise<string[]> {
+  if (!contents.length) return [];
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "joint-bob-blobs-"));
+  try {
+    const files = contents.map((_, index) => path.join(directory, String(index)));
+    for (let index = 0; index < files.length; index += 1) await fs.writeFile(files[index], contents[index], { mode: 0o600 });
+    // No filters, as with --stdin before: the content is already what the repository stores.
+    const blobs = (await output(git, ["hash-object", "-w", "--no-filters", "--stdin-paths"], { input: files.join("\n") + "\n" })).split("\n");
+    if (blobs.length !== files.length || blobs.some((blob) => !COMMIT.test(blob))) throw new Error("git did not store every changed file");
+    return blobs;
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 /** Commits the worktree's changes on its base with a throwaway index; nothing in the project's checkout moves. */
 async function commitChanges(projectPath: string, git: Git, gitBase: string, changes: WorktreeChanges): Promise<string> {
-  const entries: string[] = [];
-  for (const file of changes.writes) {
-    const blob = await output(git, ["hash-object", "-w", "--stdin"], { input: file.content });
-    entries.push(`${file.executable ? "100755" : "100644"} ${blob}\t${file.path}\0`);
-  }
+  const blobs = await writeBlobs(git, changes.writes.map((file) => file.content));
+  const entries = changes.writes.map((file, index) => `${file.executable ? "100755" : "100644"} ${blobs[index]}\t${file.path}\0`);
   for (const file of changes.deletes) entries.push(`0 ${"0".repeat(40)}\t${file}\0`);
   const index = path.resolve(projectPath, await output(git, ["rev-parse", "--git-path", `joint-bob-worktree-${randomUUID()}.index`]));
   const env = { GIT_INDEX_FILE: index };

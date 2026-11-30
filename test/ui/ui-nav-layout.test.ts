@@ -85,6 +85,9 @@ test("top bar: sections and their menus, with the column's places gone", async (
   assert.equal(await page.getByTestId("workspace-projects-button").isVisible(), false);
   assert.equal(await page.locator("#projectsPanel").isVisible(), true);
   await shot("top");
+  await page.getByTestId("nav-dashboards").click();
+  await page.getByTestId("nav-menu-my-dashboard").waitFor();
+  await page.keyboard.press("Escape");
   await page.getByTestId("nav-agents").click();
   await page.getByTestId("nav-menu-bob").waitFor();
   await page.keyboard.press("Escape");
@@ -126,6 +129,11 @@ test("bottom dock: the places sit under the projects", async () => {
   await shot("dock");
   await page.getByTestId("nav-more").click();
   await page.getByTestId("nav-menu-automations").waitFor();
+  assert.deepEqual(await page.locator(".nav-menu-heading").allTextContents(), ["Teams", ""], "teams are set apart from the pages");
+  // Every entry has a picture of its own, not the stand-in dots.
+  const dotted = await page.locator('#navMenu button').evaluateAll((buttons) => buttons.filter((button) => button.querySelector("path")?.getAttribute("d") === "M5 12h.01M12 12h.01M19 12h.01").map((button) => button.textContent));
+  assert.deepEqual(dotted, []);
+  await shot("dock-more");
   await page.keyboard.press("Escape");
 });
 
