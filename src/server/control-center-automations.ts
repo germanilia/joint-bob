@@ -10,13 +10,13 @@ import { calendarDateSchema } from "../cron.js";
 import type { Schedule } from "../schedule.js";
 import { Feature, hasFeature } from "../features.js";
 import { getProject } from "../store.js";
-import { webhookInputSchema, type WebhookInput } from "../webhooks.js";
+import { webhookInputSchema, WebhookError, type WebhookInput } from "../webhooks.js";
 import { iconHarnessId } from "./label-icon.js";
 import { projectsWithSharedNames } from "./projects.js";
 import { listRuntimePeers } from "./runtime-peers.js";
 import { automationOwners, runAutomationCommand } from "./routes/automations.js";
 import { rearmReportTimer } from "./control-center-report-timer.js";
-import { peerAutomations, twinEditNotices } from "./twin-automations.js";
+import { chooseTwinEdit, peerAutomations, twinEditNotices, type TwinEditConflict } from "./twin-automations.js";
 
 /** A refusal the person can act on: nothing there, or not theirs to change. */
 export class AutomationError extends Error {
@@ -24,7 +24,7 @@ export class AutomationError extends Error {
 }
 
 interface Entry { row: AutomationRow; automation?: AutomationItem; bob?: BobSchedule }
-export interface Collected { entries: Entry[]; projects: Array<{ id: string; name: string }>; errors: string[]; notices: string[] }
+export interface Collected { entries: Entry[]; projects: Array<{ id: string; name: string }>; errors: string[]; notices: string[]; conflicts: TwinEditConflict[] }
 
 const failure = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, 200);
 
@@ -63,13 +63,13 @@ export async function collectAutomations(session: AuthSession): Promise<Collecte
 
     for (const schedule of listBobSchedules(db, session.accountId)) entries.push({ row: bobRow(schedule, { projectName: context.projectName, nodeId: local.id, nodeName: local.name }), bob: schedule });
     entries.sort((a, b) => compareRows(a.row, b.row));
-    return { entries, projects: projects.map((project) => ({ id: project.id, name: project.name })), errors, notices: await twinEditNotices() };
+    return { entries, projects: projects.map((project) => ({ id: project.id, name: project.name })), errors, ...await twinEditNotices() };
   });
 }
 
-export async function listAutomations(session: AuthSession): Promise<{ rows: AutomationRow[]; projects: Collected["projects"]; errors: string[]; notices: string[]; timezone: string }> {
-  const { entries, projects, errors, notices } = await collectAutomations(session);
-  return { rows: entries.map((entry) => entry.row), projects, errors, notices, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+export async function listAutomations(session: AuthSession): Promise<{ rows: AutomationRow[]; projects: Collected["projects"]; errors: string[]; notices: string[]; conflicts: TwinEditConflict[]; timezone: string }> {
+  const { entries, projects, errors, notices, conflicts } = await collectAutomations(session);
+  return { rows: entries.map((entry) => entry.row), projects, errors, notices, conflicts, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
 }
 
 async function find(session: AuthSession, kind: AutomationKind, id: string): Promise<{ entry: Entry; collected: Collected }> {
@@ -98,6 +98,14 @@ function automationInputOf(item: AutomationItem, changes: { name?: string; conte
     // A change that names a field changes it; one that leaves it out keeps what is stored.
     ...Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== undefined)),
   });
+}
+
+/** Keeps one side of a conflict between a change made here and one made on the twin while it was away. */
+export async function chooseTwinChange(editId: string, keep: "mine" | "theirs"): Promise<void> {
+  try { await chooseTwinEdit(editId, keep); } catch (error) {
+    if (error instanceof WebhookError && error.statusCode === 404) throw new AutomationError(404, error.message);
+    throw error;
+  }
 }
 
 /** Turns a scheduled automation, a webhook automation or a Bob report on or off through the same commands the editor uses. */
