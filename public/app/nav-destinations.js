@@ -46,8 +46,8 @@ export function teamDestinations() {
   const teams = list ? [...list.children].filter((item) => item.tagName !== "P") : [];
   const create = document.getElementById("teamSidebarNew");
   return [
-    ...teams.map((item, index) => ({ id: `team-${index}`, label: item.querySelector("strong").textContent.trim(), badge: "", active: false, run: () => item.click() })),
-    ...(create ? [{ id: "new-team", label: "New team", badge: "", active: false, run: () => create.click() }] : []),
+    ...teams.map((item, index) => ({ id: `team-${index}`, picture: "team", label: item.querySelector("strong").textContent.trim(), badge: "", active: false, run: () => item.click() })),
+    ...(create ? [{ id: "new-team", picture: "plus", label: "New team", badge: "", active: false, run: () => create.click() }] : []),
   ];
 }
 

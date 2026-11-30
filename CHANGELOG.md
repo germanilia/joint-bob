@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.353.4 — 2026-11-30
+
+- **Layout menus:** in the new layouts' menus, Dashboard now has its own icon and is back in the top bar's Dashboards menu, and teams are listed under their own Teams heading, with Settings and the theme at the bottom. The search names a team as a team.
+
 ## 2.353.3 — 2026-11-30
 
 - **File sync:** deleting a very large folder, such as a removed worktree with over 100,000 files, no longer stops file sync from answering other machines while it records the deletions. Before this, their requests waited more than 60 seconds and failed.
