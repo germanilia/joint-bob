@@ -121,9 +121,14 @@ export async function hubRequestsOn(session: AuthSession, ref: TeamRef): Promise
   const member = await requireClusterMember(session, ref.clusterId);
   return (await call<{ requests: TeamRequestView[] }>(member, ref.hostNodeId, 'requests', { teamId: ref.teamId })).requests;
 }
-export async function hubAssign(session: AuthSession, teamId: string, role: string | null, message: string, requestId: string): Promise<TeamRequestView> {
+export async function hubAssign(session: AuthSession, teamId: string, role: string | null, message: string, requestId: string, subjectId: string | null = null): Promise<TeamRequestView> {
   const { team, member } = await teamFor(session, teamId);
-  return (await call<{ request: TeamRequestView }>(member, team.hostNodeId, 'assign', { teamId, role, message, requestId })).request;
+  // Sent only when chosen: a host on an older version refuses fields it does not know.
+  return (await call<{ request: TeamRequestView }>(member, team.hostNodeId, 'assign', { teamId, role, message, requestId, ...(subjectId ? { subjectId } : {}) })).request;
+}
+export async function hubRoute(session: AuthSession, teamId: string, assignmentId: string, route: { kind: 'new' } | { kind: 'continue'; subjectId: string }): Promise<void> {
+  const { team, member } = await teamFor(session, teamId);
+  await call(member, team.hostNodeId, 'route', { teamId, assignmentId, route });
 }
 export async function hubCancel(session: AuthSession, teamId: string, ref: string | null): Promise<{ request: TeamRequestView; stopFailures: number }> {
   const { team, member } = await teamFor(session, teamId);

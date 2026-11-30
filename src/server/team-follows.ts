@@ -34,10 +34,12 @@ const ended = (view: TeamRequestView): boolean => view.state !== "running" && vi
 export const requestViewSchema = z.object({
   id: z.string().max(100), shortId: z.string().max(20), text: z.string().max(25_000), requestedBy: z.string().max(100), chatId: z.string().max(100), createdAt: z.string().max(40), browser: z.boolean(),
   state: z.enum(["running", "queued", "needs_you", "stopped", "done", "cancelled"]),
+  subject: z.object({ id: z.string().max(100), title: z.string().max(400) }).strict().optional(),
   assignments: z.array(z.object({
     id: z.string().max(120).optional(),
     role: z.string().max(40), state: z.enum(["accepted", "queued", "running", "waiting_for_human", "completed", "failed", "cancelled", "uncertain"]), delegated: z.boolean(),
     reason: z.string().max(500).nullable(), conversationId: z.string().max(100).nullable(), prompt: z.string().max(1500).nullable().optional(), result: z.string().max(10_000).nullable(),
+    error: z.string().max(2000).optional(), retries: z.number().int().optional(), retryAt: z.string().max(40).optional(),
   }).strict()).max(50),
 }).strict();
 

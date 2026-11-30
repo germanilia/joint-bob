@@ -41,7 +41,8 @@ const operations = {
   // Steering a team from another machine (a member's Bob or app): its members, its requests, and work for it.
   roster: z.object({ teamId: id }).strict(),
   requests: z.object({ teamId: id, limit: z.number().int().min(1).max(100).optional() }).strict(),
-  assign: z.object({ teamId: id, role: z.string().regex(TEAM_ROLE_PATTERN).nullable(), message: z.string().trim().min(1).max(20000), requestId: z.string().uuid() }).strict(),
+  assign: z.object({ teamId: id, role: z.string().regex(TEAM_ROLE_PATTERN).nullable(), message: z.string().trim().min(1).max(20000), requestId: z.string().uuid(), subjectId: id.optional() }).strict(),
+  route: z.object({ teamId: id, assignmentId: id, route: z.discriminatedUnion('kind', [z.object({ kind: z.literal('new') }).strict(), z.object({ kind: z.literal('continue'), subjectId: id }).strict()]) }).strict(),
   cancel: z.object({ teamId: id, ref: z.string().max(64).nullable() }).strict(),
   retry: z.object({ teamId: id, ref: z.string().max(64).nullable() }).strict(),
   proposals: z.object({ teamId: id, limit: z.number().int().min(1).max(200).optional() }).strict(),
@@ -82,9 +83,17 @@ export async function operate(member: ClusterMember, operation: Operation, body:
   if (operation === 'roster') return { ...await teamRoster(target.teamId), snapshotRevision };
   if (operation === 'requests') return { requests: await listTeamRequests(actor, operations.requests.parse(input).limit), snapshotRevision };
   if (operation === 'assign') {
-    const work = operations.assign.parse(input), request = await startTeamRequest(actor, work.role, work.message, work.requestId);
+    const work = operations.assign.parse(input), request = await startTeamRequest(actor, work.role, work.message, work.requestId, work.subjectId ?? null);
     await watchTeamRequest(actor, work.teamId, request.id);
     return { request, snapshotRevision };
+  }
+  if (operation === 'route') {
+    // The person's answer to "which conversation is this for?".
+    const work = operations.route.parse(input), assignment = await getTeamAssignment(work.assignmentId);
+    if (!assignment || assignment.teamId !== work.teamId) throw new TeamError('Unknown team assignment', 404);
+    if (assignment.subjectId || assignment.state !== 'waiting_for_human') throw new TeamError('This message is already in a conversation', 409);
+    await routeTeamAssignment(assignment.id, work.route); wakeTeamWork(work.teamId);
+    return { ok: true, snapshotRevision };
   }
   if (operation === 'cancel') return { ...await cancelTeamRequest(actor, operations.cancel.parse(input).ref), snapshotRevision };
   if (operation === 'retry') {

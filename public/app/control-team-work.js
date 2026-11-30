@@ -41,10 +41,12 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   const automationsList = makeNode('div', 'team-work-automations'); automationsList.dataset.testid = 'team-work-automations';
   const form = makeNode('div', 'team-work-form');
   const target = makeNode('select'); target.dataset.testid = 'team-work-role'; target.setAttribute('aria-label', 'Send to');
-  const text = makeNode('textarea'); text.dataset.testid = 'team-work-message'; text.rows = 1; text.placeholder = 'Reply to your team…';
+  const text = makeNode('textarea'); text.dataset.testid = 'team-work-message'; text.rows = 1; text.placeholder = 'Message your team…';
   let timer;
   let lastRequests = [];
   let roster = [];
+  /** The conversation the page is showing and replies go to; null shows all and lets the team file each message. */
+  let focus = null;
   let access = [];
   let proposals = [];
   let automations = [];
@@ -282,16 +284,48 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     return item;
   }
 
+  const conversationTitle = title => (title === SETUP_OPENER ? 'Team setup' : clip(title, 60));
+  function conversations() {
+    const found = new Map();
+    for (const view of [...lastRequests].reverse()) if (view.subject) found.set(view.subject.id, { id: view.subject.id, title: conversationTitle(view.subject.title), state: view.state });
+    return [...found.values()];
+  }
+
+  function focusOn(id) {
+    focus = id;
+    threadSignature = ''; sideSignature = '';
+    const chosen = conversations().find(item => item.id === id);
+    replyTo.replaceChildren(...(chosen ? [makeNode('span', '', `In: ${chosen.title}`), makeButton('Show all', 'team-reply-all', () => focusOn(null))] : []));
+    replyTo.hidden = !chosen;
+    text.placeholder = chosen ? `Reply in “${chosen.title}”…` : 'Message your team…';
+    refresh().catch(fail);
+  }
+
+  function conversationList() {
+    const items = conversations();
+    if (items.length < 2) return [];
+    const box = makeNode('div', 'team-side-member team-side-conversations');
+    box.append(makeNode('small', 'team-muted', 'Conversations'));
+    const pick = (label, id, testid) => {
+      const button = makeButton(label, testid, () => focusOn(id));
+      button.className = `team-side-conversation${focus === id ? ' is-on' : ''}`;
+      return button;
+    };
+    box.append(pick('All', null, 'team-conversation-all'), ...items.map(item => pick(`${item.title}${['running', 'queued'].includes(item.state) ? ' · working' : item.state === 'needs_you' ? ' · needs you' : ''}`, item.id, `team-conversation-${item.id}`)));
+    return [box];
+  }
+
   function renderSide(allAccess) {
     const proposed = proposals.flatMap(proposal => proposal.changes);
     const name = teamName() || proposed.find(change => change.kind === 'rename_team')?.name;
-    const signature = JSON.stringify([name, roster, proposals.map(p => p.id), allAccess.map(r => [r.id, r.state]), automations]);
+    const signature = JSON.stringify([name, roster, proposals.map(p => p.id), allAccess.map(r => [r.id, r.state]), automations, conversations(), focus]);
     if (signature === sideSignature) return;
     sideSignature = signature;
     sideSummary.replaceChildren(makeNode('span', '', 'Your team'), makeNode('small', 'team-muted', setupStatus()));
     const nameBlock = makeNode('div', 'team-side-member');
     nameBlock.append(makeNode('small', 'team-muted', 'Name'), makeNode(name ? 'strong' : 'span', name ? '' : 'team-muted', name || 'not decided yet'));
     sideBody.replaceChildren(
+      ...conversationList(),
       nameBlock,
       ...roster.map(member => sideMember(member.name || `/${member.role}`, member.coordinator ? 'Coordinates the team' : `/${member.role}`,
         allAccess.filter(req => req.targetRole === member.role && req.state !== 'declined'))),
@@ -301,8 +335,8 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   }
 
   function renderThread() {
-    const shown = lastRequests.slice(0, 30).reverse();
-    const signature = JSON.stringify([shown, roster]);
+    const shown = lastRequests.filter(view => !focus || view.subject?.id === focus).slice(0, 30).reverse();
+    const signature = JSON.stringify([shown, roster, focus, conversations().length]);
     if (signature === threadSignature) return false;
     threadSignature = signature;
     const empty = makeNode('p', 'team-muted team-thread-empty');
@@ -364,9 +398,42 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       bar.append(button);
     };
     if (!awaitingApproval && ['running', 'queued', 'needs_you', 'stopped'].includes(view.state)) add('Stop', `team-work-cancel-${view.shortId}`, act('cancel', view.shortId));
-    if (!awaitingApproval && ['stopped', 'needs_you', 'cancelled'].includes(view.state)) add('Run again', `team-work-retry-${view.shortId}`, act('retry', view.shortId));
+    const filing = view.assignments.some(part => ['routing', 'subject_clarification'].includes(part.reason));
+    if (!awaitingApproval && !filing && ['stopped', 'needs_you', 'cancelled'].includes(view.state)) add('Run again', `team-work-retry-${view.shortId}`, act('retry', view.shortId));
     if (isLocal && publisher?.id) add('Details', `team-inspect-${publisher.id}`, () => void openExecutionDetailModal(teamId, publisher.id, { openConversation }));
     return bar;
+  }
+
+  /** What the model provider said, and when the turn is tried again if it will be. */
+  function failureText(part) {
+    // Providers often wrap their sentence in JSON; show the sentence.
+    const sentence = part.error.match(/"message":\s*"([^"]+)"/)?.[1] ?? part.error;
+    const said = `${nameOf(part.role)} couldn't answer: ${clip(sentence, 200)}`;
+    if (!part.retryAt) return said;
+    const at = new Date(part.retryAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return `${said} Trying again by itself at ${at} (retry ${part.retries}).`;
+  }
+
+  /** Asked when the team could not tell which conversation a message is for. */
+  function whichConversation(part) {
+    const card = makeNode('div', 'team-record team-proposal-card team-which');
+    card.dataset.testid = `team-which-${part.id}`;
+    card.append(makeNode('strong', '', 'Which conversation is this for?'));
+    const choose = route => run(async () => {
+      await api(`/api/team-hub/${encodeURIComponent(teamId)}/route`, { method: 'POST', body: { assignmentId: part.id, route } });
+      await refresh();
+    });
+    const actions = makeNode('div', 'team-row-actions');
+    for (const item of conversations()) {
+      const button = makeButton(item.title, `team-which-${part.id}-${item.id}`, choose({ kind: 'continue', subjectId: item.id }));
+      button.className = 'ghost compact';
+      actions.append(button);
+    }
+    const fresh = makeButton('New conversation', `team-which-${part.id}-new`, choose({ kind: 'new' }));
+    fresh.className = 'primary compact';
+    actions.append(fresh);
+    card.append(actions);
+    return card;
   }
 
   /** One request and what came of it, read top to bottom: what was asked, who was asked, the answer. */
@@ -379,6 +446,21 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     }
     const publisher = view.assignments.find(part => !part.delegated && part.result) ?? view.assignments.find(part => !part.delegated);
     const who = publisher ? nameOf(publisher.role) : coordinatorName();
+    if (!focus && view.subject && conversations().length > 1) {
+      const chip = makeButton(conversationTitle(view.subject.title), `team-turn-conversation-${view.shortId}`, () => focusOn(view.subject.id));
+      chip.className = 'team-turn-conversation';
+      item.append(chip);
+    }
+    if (publisher?.reason === 'routing') {
+      const finding = makeNode('p', 'team-muted team-thinking');
+      finding.append(makeNode('span', 'team-spinner'), 'Finding the right conversation…');
+      item.append(finding, turnActions(view, null));
+      return item;
+    }
+    if (publisher?.reason === 'subject_clarification') {
+      item.append(whichConversation(publisher), turnActions(view, null));
+      return item;
+    }
     for (const part of view.assignments.filter(entry => entry.delegated)) {
       item.append(makeNode('p', 'team-muted team-turn-delegated', `Asked ${nameOf(part.role)} · ${part.state.replaceAll('_', ' ')}`));
     }
@@ -389,13 +471,15 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       reply.append(body);
       item.append(reply);
     }
-    if (['running', 'queued'].includes(view.state)) {
+    const failed = view.assignments.find(entry => entry.error);
+    if (failed) item.append(makeNode('p', 'team-turn-error', failureText(failed)));
+    if (['running', 'queued'].includes(view.state) && !failed?.retryAt) {
       const thinking = makeNode('p', 'team-muted team-thinking');
       thinking.append(makeNode('span', 'team-spinner'), `${who} is thinking…`);
       item.append(thinking);
     }
     const why = view.assignments.find(entry => entry.reason && REASONS[entry.reason])?.reason;
-    if (['stopped', 'needs_you'].includes(view.state) && why && why !== 'awaiting_proposal_approval') item.append(makeNode('p', 'team-muted', `${who}: ${REASONS[why]}`));
+    if (!failed && ['stopped', 'needs_you'].includes(view.state) && why && why !== 'awaiting_proposal_approval') item.append(makeNode('p', 'team-muted', `${who}: ${REASONS[why]}`));
     if (view.state === 'cancelled') item.append(makeNode('p', 'team-muted', 'Cancelled'));
     item.append(turnActions(view, publisher));
     return item;
@@ -410,23 +494,32 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     target.hidden = next.length < 2;
   }
 
-  /** Shows the message at once, so a slow machine never looks like a lost one. */
+  /**
+   * Shows the message at once and empties the box, so a slow machine never looks like a lost message and the
+   * next one can be typed straight away. The text goes back into the box if it could not be sent.
+   */
   async function send() {
     const message = text.value.trim();
     if (!message) throw new Error('Write what the team should do.');
-    const mine = makeNode('div', 'team-msg team-msg-me', message);
+    const pending = makeNode('div', 'team-turn');
     const wait = makeNode('p', 'team-muted team-thinking');
     wait.append(makeNode('span', 'team-spinner'), 'Sending…');
-    sending.replaceChildren(mine, wait);
+    pending.append(makeNode('div', 'team-msg team-msg-me', message), wait);
+    sending.append(pending);
     sending.hidden = false;
-    sendBtn.disabled = true;
+    text.value = '';
     thread.scrollTop = thread.scrollHeight;
     try {
-      await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role: target.value || null, message } });
-      text.value = '';
+      await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role: target.value || null, message, ...(focus ? { subjectId: focus } : {}) } });
       await refresh();
       thread.scrollTop = thread.scrollHeight;
-    } finally { sending.hidden = true; sendBtn.disabled = false; }
+    } catch (error) {
+      if (!text.value.trim()) text.value = message;
+      throw error;
+    } finally {
+      pending.remove();
+      sending.hidden = !sending.childElementCount;
+    }
   }
 
   const sendBtn = makeButton('Send', 'team-work-send', run(send));
@@ -435,12 +528,13 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   text.addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing || window.matchMedia('(pointer: coarse)').matches) return;
     event.preventDefault();
-    if (!sendBtn.disabled) sendBtn.click();
+    sendBtn.click();
   });
   setMembers(members);
+  const replyTo = makeNode('div', 'team-reply-to'); replyTo.hidden = true;
   const sendRow = makeNode('div', 'team-send-row');
   sendRow.append(text, sendBtn);
-  form.append(target, sendRow);
+  form.append(replyTo, target, sendRow);
   thread.append(list, sending, proposalsList, accessList, automationsList);
   const column = makeNode('div', 'team-thread-column');
   column.append(thread, form);

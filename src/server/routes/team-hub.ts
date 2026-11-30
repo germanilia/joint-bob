@@ -3,7 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import type { AuthSession } from '../../auth.js';
 import { TeamError } from '../../assistant-teams/store.js';
-import { hubAssign, hubCancel, hubDecideProposal, hubDelete, hubOverview, hubProposals, hubRequests, hubRetry } from '../team-hub.js';
+import { hubAssign, hubRoute, hubCancel, hubDecideProposal, hubDelete, hubOverview, hubProposals, hubRequests, hubRetry } from '../team-hub.js';
 import { app } from '../state.js';
 
 // The app's view of the teams of the person's clusters, wherever they run: see ../team-hub.ts.
@@ -29,8 +29,13 @@ app.get('/api/team-hub', route(async (request, session) => {
 }));
 app.get('/api/team-hub/:teamId/requests', route(async (request, session) => ({ requests: await hubRequests(session, teamId.parse(request.params.teamId)) })));
 app.post('/api/team-hub/:teamId/assign', route(async (request, session) => {
-  const body = z.object({ role: z.string().nullable(), message: z.string().trim().min(1).max(20000) }).strict().parse(request.body);
-  return { request: await hubAssign(session, teamId.parse(request.params.teamId), body.role, body.message, randomUUID()) };
+  const body = z.object({ role: z.string().nullable(), message: z.string().trim().min(1).max(20000), subjectId: teamId.optional() }).strict().parse(request.body);
+  return { request: await hubAssign(session, teamId.parse(request.params.teamId), body.role, body.message, randomUUID(), body.subjectId ?? null) };
+}));
+app.post('/api/team-hub/:teamId/route', route(async (request, session) => {
+  const body = z.object({ assignmentId: teamId, route: z.discriminatedUnion('kind', [z.object({ kind: z.literal('new') }).strict(), z.object({ kind: z.literal('continue'), subjectId: teamId }).strict()]) }).strict().parse(request.body);
+  await hubRoute(session, teamId.parse(request.params.teamId), body.assignmentId, body.route);
+  return { ok: true };
 }));
 app.post('/api/team-hub/:teamId/cancel', route(async (request, session) => hubCancel(session, teamId.parse(request.params.teamId), ref.parse(request.body).ref)));
 app.post('/api/team-hub/:teamId/retry', route(async (request, session) => hubRetry(session, teamId.parse(request.params.teamId), ref.parse(request.body).ref)));

@@ -9,6 +9,8 @@ import { authorizeTeamTelegram } from './telegram.js';
 import { acknowledgmentConfirmed, bindTeamOutputSubject, deliverTeamOutbox, deliveryDatabase, enqueueTeamOutput, listTeamOutbox } from './delivery.js';
 import { decideTeamMessage, listTeamDecisions } from './decisions.js';
 import { runTeamTurn, teamAssignmentDestination, teamAgentReadiness } from './runtime.js';
+import { TURN_RETRY_DELAYS_MS, teamTurnFailure } from './turn-failure.js';
+import { OPEN_CONVERSATION_DAYS, routeAppMessage, type OpenConversation } from './app-routing.js';
 import { getPersonalAssistantById, getPersonalAssistantTurn } from '../personal-assistants.js';
 import { runningPromptRequestId } from '../assistant-collaboration/bridge-tools.js';
 import { formatPendingAutomationRequestsForChief, listPendingAutomationRequestsForRoot } from './automations.js';
@@ -25,7 +27,7 @@ import {
 } from './proposals.js';
 
 interface Root { id:string; teamId:string; source:TeamMessage; browser:boolean; subjectId:string|null }
-export interface TeamWork { originalMaterial?:string; assignmentId:string; phase:'queued'|'dispatched'|'done'|'held'; message:string; result:string|null; conversationId:string|null; consumed:boolean; reason:string|null }
+export interface TeamWork { originalMaterial?:string; assignmentId:string; phase:'queued'|'dispatched'|'done'|'held'; message:string; result:string|null; conversationId:string|null; consumed:boolean; reason:string|null; error?:string; retries?:number; retryAt?:string }
 export interface TeamInquiry { id:string; teamId:string; source:TeamMessage; roles:TeamRole[]; route:TeamRoute; state:'pending'|'confirmed'|'dismissed'; approvedBy?:string }
 export async function assignmentDatabase() {
  const db=await deliveryDatabase();
@@ -273,6 +275,8 @@ export async function delegateTeamAssignment(parentId:string,role:TeamRole,messa
  wakeTeamWork(parent.teamId);return child;
 }
 const executing=new Set<string>();
+/** Members with a turn under way, as `teamId:role`: the next turn for them starts when it ends. */
+const busyMembers=new Set<string>();
 /** Capability listing may occur while a real dispatcher is opening Pi, just before promptStarted. */
 export function teamDispatchActive(assignmentId:string):boolean {return executing.has(assignmentId);}
 async function complete(a:TeamAssignment,text:string,conversationId:string) {
@@ -283,18 +287,53 @@ function reportStopped(db:DatabaseSync,a:TeamAssignment):void {
  const r=root(db,a.rootId);
  output(db,r,`${a.id}:stopped`,'clarify',say(db,a.teamId,`${a.role} stopped without a result${a.parentId?' (delegated work)':''}. Whatever it already did stays done. Send /retry ${r.id.slice(0,6)} to run the request again as a new one, or /cancel ${r.id.slice(0,6)} to drop it.`),a.id);
 }
-async function dispatch(a:TeamAssignment):Promise<void> {
- if(executing.has(a.id))return;executing.add(a.id);
+/** A busy provider's turn is run again by itself; any other turn without a result stays held for the person. */
+async function holdFailedTurn(a:TeamAssignment,startedAt:string):Promise<void> {
+ const failure=await teamTurnFailure(a,startedAt);
+ const db=await assignmentDatabase(),current=work(db,a.id)!,latest=await getTeamAssignment(a.id);
+ if(current.phase==='done'||latest?.state==='cancelled')return;
+ current.phase='held';current.error=failure?.error;
+ const attempt=current.retries??0,delay=failure?.retryable?TURN_RETRY_DELAYS_MS[attempt]:undefined;
+ if(delay===undefined){
+  a.state='uncertain';current.reason='dispatch_outcome_unknown';
+  transaction(db,()=>{saveAssignment(db,a);saveWork(db,current);reportStopped(db,a);});
+  await deliverTeamOutbox(a.teamId);return;
+ }
+ a.state='queued';current.reason='provider_busy';current.retries=attempt+1;current.retryAt=new Date(Date.now()+delay).toISOString();
+ transaction(db,()=>{saveAssignment(db,a);saveWork(db,current);});
+ scheduleRetry(a.id,current.retryAt);
+}
+const retryTimers=new Map<string,NodeJS.Timeout>();
+function scheduleRetry(assignmentId:string,retryAt:string):void {
+ if(retryTimers.has(assignmentId))return;
+ retryTimers.set(assignmentId,setTimeout(()=>{
+  retryTimers.delete(assignmentId);
+  void requeueRetry(assignmentId).catch(error=>console.error('Team turn retry failed',error));
+ },Math.max(0,Date.parse(retryAt)-Date.now())).unref());
+}
+async function requeueRetry(assignmentId:string):Promise<void> {
+ const db=await assignmentDatabase(),a=await getTeamAssignment(assignmentId),w=work(db,assignmentId);
+ if(!a||a.state!=='queued'||w?.reason!=='provider_busy')return;
+ // A new request ID: the failed turn's receipt must not answer for the new one.
+ a.requestId=randomUUID();w.phase='queued';w.reason=null;delete w.error;delete w.retryAt;
+ transaction(db,()=>{saveAssignment(db,a);saveWork(db,w);});
+ wakeTeamWork(a.teamId);
+}
+/** False when the member was busy and nothing was started: only a turn that ran wakes the queue again. */
+async function dispatch(a:TeamAssignment):Promise<boolean> {
+ const member=`${a.teamId}:${a.role}`;
+ if(executing.has(a.id)||busyMembers.has(member))return false;executing.add(a.id);busyMembers.add(member);
  try {
-  const db=await assignmentDatabase(),w=work(db,a.id);if(!w||w.phase!=='queued'||!a.subjectId)return;
-  try {await requireTeamExecution(a.teamId,a.requestedBy);}catch{a.state='cancelled';w.phase='held';w.reason='membership_removed_before_dispatch';transaction(db,()=>{saveAssignment(db,a);saveWork(db,w);});return;}
+  const db=await assignmentDatabase(),w=work(db,a.id);if(!w||w.phase!=='queued'||!a.subjectId)return true;
+  try {await requireTeamExecution(a.teamId,a.requestedBy);}catch{a.state='cancelled';w.phase='held';w.reason='membership_removed_before_dispatch';transaction(db,()=>{saveAssignment(db,a);saveWork(db,w);});return true;}
   const resolved=await teamAssignmentDestination(a),problems=await asNode(()=>teamAgentReadiness(resolved.profile,resolved.team.projectId));
   if(problems.length){w.reason=problems.join('\n');saveWork(db,w);throw new TeamError(w.reason,503);}
   if(!a.parentId){w.originalMaterial??=w.message;w.message=await teamExecutionEvidence(a,w.originalMaterial);}
   a.state='running';w.phase='dispatched';w.reason=null;
   transaction(db,()=>{saveAssignment(db,a);saveWork(db,w);});
+  const startedAt=new Date().toISOString();
   try{const result=await runTeamTurn({assignment:a,message:w.message});await complete(a,result.text,result.conversationId);}
-  catch{const current=work(db,a.id)!,latest=await getTeamAssignment(a.id);if(current.phase!=='done'&&latest?.state!=='cancelled'){a.state='uncertain';current.phase='held';current.reason='dispatch_outcome_unknown';transaction(db,()=>{saveAssignment(db,a);saveWork(db,current);reportStopped(db,a);});await deliverTeamOutbox(a.teamId);}}
+  catch{await holdFailedTurn(a,startedAt);}
  }catch(error){
   const db=await assignmentDatabase(),w=work(db,a.id);
   // Only pre-dispatch failures are known not to have run. Never reset uncertain runtime effects.
@@ -305,7 +344,8 @@ async function dispatch(a:TeamAssignment):Promise<void> {
    await deliverTeamOutbox(a.teamId);
   }
   throw error;
- }finally{executing.delete(a.id);}
+ }finally{executing.delete(a.id);busyMembers.delete(member);}
+ return true;
 }
 /**
  * Immediately queues a coordinator review whenever direct specialist work in this team finishes.
@@ -448,6 +488,9 @@ async function recoverTeamWorkOnce(teamId:string):Promise<void> {
  await deliverTeamOutbox(teamId);
  for(let a of assignments(db,teamId)) {
   if(executing.has(a.id))continue;const w=work(db,a.id);if(!w)continue;
+  // Also how a waiting retry survives a restart.
+  if(w.phase==='held'&&w.reason==='provider_busy'){scheduleRetry(a.id,w.retryAt!);continue;}
+  if(a.state==='accepted'&&w.reason==='routing'){void routeAppRequest(teamId,a.rootId);continue;}
   if(w.phase==='queued') {
    try{await requireTeamExecution(teamId,a.requestedBy);}catch{a.state='cancelled';w.phase='held';w.reason='membership_removed_before_dispatch';transaction(db,()=>{saveAssignment(db,a);saveWork(db,w);});continue;}
   }
@@ -464,13 +507,17 @@ async function recoverTeamWorkOnce(teamId:string):Promise<void> {
    // Dispatch any newly queued coordinator review assignment on the same wake pass.
    const review=assignments(db,teamId).find(item=>item.rootId===a.rootId&&!item.parentId&&item.role===coordinator&&item.state==='queued'&&item.subjectId&&work(db,item.id)?.phase==='queued');
    if(review&&!executing.has(review.id)){
-    void dispatch(review).catch(()=>{}).finally(()=>{if(work(db,review.id)?.phase==='done')wakeTeamWork(teamId);});
+    void dispatch(review).catch(()=>true).then(ran=>{if(ran)wakeTeamWork(teamId);});
    }
   }
   a=(await getTeamAssignment(a.id))!;
-  if(a.state==='queued'&&a.subjectId&&work(db,a.id)?.phase==='queued') {
+  // A conversation keeps its order: nothing in it runs ahead of an earlier message waiting to be retried.
+  const all=assignments(db,teamId),position=all.findIndex(x=>x.id===a.id);
+  const behindRetry=all.some((o,index)=>index<position&&o.subjectId===a.subjectId&&o.role===a.role&&work(db,o.id)?.reason==='provider_busy');
+  if(a.state==='queued'&&a.subjectId&&work(db,a.id)?.phase==='queued'&&!behindRetry) {
    // Do not wait here: Bob may be running while his child is queued. Completion wakes the durable ledger.
-   void dispatch(a).catch(()=>{}).finally(()=>{if(work(db,a.id)?.phase==='done')wakeTeamWork(teamId);});
+   // The member's next waiting message starts once this one ends, however it ends.
+   void dispatch(a).catch(()=>true).then(ran=>{if(ran)wakeTeamWork(teamId);});
   }else await publishTeamResult(a.id);
  }
 }
@@ -616,6 +663,8 @@ export async function runBrowserTeamAssignment(member:TeamMember,role:TeamRole,s
   const accepted=accept(db,{id,teamId:member.teamId,source,browser:true,subjectId},[role],member.accountId)[0];accepted.requestId=requestId;saveAssignment(db,accepted);return accepted;
  });
  await dispatch(a);
+ // Whatever waited for this member starts now.
+ wakeTeamWork(a.teamId);
  const w=work(db,a.id)!;
  if(assignments(db,a.teamId).some(c=>c.parentId===a.id&&!work(db,c.id)?.consumed)){wakeTeamWork(a.teamId);throw new TeamError('Delegated work outstanding; root answer is not ready',409);}
  if(w.phase!=='done')throw new TeamError(w.reason??'Team work is still pending',409);
@@ -625,7 +674,7 @@ export async function runBrowserTeamAssignment(member:TeamMember,role:TeamRole,s
 /* ---- Steering the team: status, cancel and retry. Telegram's /status /cancel /retry and the app's Bob share these. ---- */
 export type TeamRequestState='running'|'queued'|'needs_you'|'stopped'|'done'|'cancelled';
 /** What a person sees of one request: its members' parts, including anything delegated. */
-export interface TeamRequestView { id:string; shortId:string; text:string; requestedBy:string; chatId:string; createdAt:string; browser:boolean; state:TeamRequestState; assignments:{ id?:string; role:TeamRole; state:AssignmentState; delegated:boolean; reason:string|null; conversationId:string|null; prompt?:string|null; result:string|null }[] }
+export interface TeamRequestView { id:string; shortId:string; text:string; requestedBy:string; chatId:string; createdAt:string; browser:boolean; state:TeamRequestState; subject?:{ id:string; title:string }; assignments:{ id?:string; role:TeamRole; state:AssignmentState; delegated:boolean; reason:string|null; conversationId:string|null; prompt?:string|null; result:string|null; error?:string; retries?:number; retryAt?:string }[] }
 function requestStateOf(states:AssignmentState[]):TeamRequestState {
  if(states.includes('running'))return 'running';
  if(states.some(state=>state==='queued'||state==='accepted'))return 'queued';
@@ -636,6 +685,7 @@ function requestStateOf(states:AssignmentState[]):TeamRequestState {
 /** Newest first. */
 function requestViews(db:DatabaseSync,teamId:string):TeamRequestView[] {
  const all=assignments(db,teamId),{roles,coordinator}=teamRolesSync(db,teamId);
+ const titles=new Map((db.prepare('SELECT id,record FROM assistant_team_subjects WHERE team_id=?').all(teamId) as {id:string;record:string}[]).map(row=>[row.id,(JSON.parse(row.record) as {title:string}).title]));
  return db.prepare('SELECT record FROM assistant_team_roots WHERE team_id=? ORDER BY rowid DESC').all(teamId).map(row=>JSON.parse(row.record as string) as Root).flatMap(r=>{
   const mine=all.filter(a=>a.rootId===r.id);
   if(!mine.length)return [];
@@ -644,9 +694,12 @@ function requestViews(db:DatabaseSync,teamId:string):TeamRequestView[] {
   // Direct specialist work is not done until the coordinator has also reviewed and completed it.
   const awaitingReview=rawState==='done'&&Boolean(coordinator&&roles.includes(coordinator)&&!hasCoordinatorRoot&&mine.some(a=>!a.parentId&&a.role!==coordinator));
   return [{id:r.id,shortId:r.id.slice(0,6),text:r.source.text,requestedBy:r.source.accountId,chatId:r.source.chatId,createdAt:r.source.createdAt,browser:r.browser,state:awaitingReview?'queued':rawState,
+   ...(r.subjectId&&titles.has(r.subjectId)?{subject:{id:r.subjectId,title:titles.get(r.subjectId)!}}:{}),
    assignments:mine.map(a=>{const w=work(db,a.id);
     const isFinalPublisher=!a.parentId&&(!hasCoordinatorRoot||a.role===coordinator);
     return {id:a.id,role:a.role,state:a.state,delegated:Boolean(a.parentId),reason:w?.reason??null,conversationId:w?.conversationId??null,
+     // Only when there is something to report: another machine validates this view strictly.
+     ...(w?.error?{error:w.error.slice(0,2000),retries:w.retries??0}:{}),...(w?.retryAt?{retryAt:w.retryAt}:{}),
      prompt:w?.message?w.message.slice(0,1200):null,
      // Delegated work and pre-review specialist drafts stay internal; the coordinator's vetted answer is published.
      result:isFinalPublisher&&w?.phase==='done'?(w.result??'').slice(0,6000):null};})}];
@@ -751,19 +804,51 @@ async function runTeamCommand(db:DatabaseSync,member:TeamMember,message:StoredTe
 }
 
 /** Work for someone who is not in the Telegram group (the app, a member's Bob): the same ledger and dispatcher, no group messages. Returns at once; progress is read with listTeamRequests. */
-export async function startTeamRequest(member:TeamMember,role:TeamRole|null,message:string,requestId:string):Promise<TeamRequestView> {
+/**
+ * A message typed in the app. With `subjectId` it continues that conversation; otherwise it waits while
+ * the decision model picks one of the open conversations (or a new one), and asks the person when unsure.
+ */
+export async function startTeamRequest(member:TeamMember,role:TeamRole|null,message:string,requestId:string,subjectId:string|null=null):Promise<TeamRequestView> {
  await recheckTeamActor(member);await requireTeamExecution(member.teamId,member.accountId);
  if(!message.trim()||message.length>20000)throw new TeamError('Invalid team message',400);
  const db=await assignmentDatabase(),{roles,coordinator}=teamRolesSync(db,member.teamId),target=role??coordinator;
  if(!target||!roles.includes(target))throw new TeamError(role?'Unknown team role':'This team has no members yet',role?404:409);
+ if(subjectId&&!db.prepare("SELECT 1 FROM assistant_team_subjects WHERE team_id=? AND id=? AND chat_id='browser'").get(member.teamId,subjectId))throw new TeamError('Unknown conversation',404);
  const id=key(member.teamId,'browser',requestId);
  const existing=assignments(db,member.teamId).find(a=>a.rootId===id);
  if(existing){const r=root(db,id);if(existing.requestedBy!==member.accountId||existing.role!==target||r.source.text!==message)throw new TeamError('Request ID belongs to another assignment',409);}
  else transaction(db,()=>{
-  const subjectId=randomUUID(),source:TeamMessage={id:requestId,teamId:member.teamId,accountId:member.accountId,chatId:'browser',telegramMessageId:0,threadId:null,replyToMessageId:null,text:message,revision:1,createdAt:new Date().toISOString()};
-  db.prepare('INSERT OR IGNORE INTO assistant_team_subjects VALUES(?,?,?,?,?)').run(subjectId,member.teamId,'browser',null,JSON.stringify({id:subjectId,teamId:member.teamId,title:message.slice(0,160),summary:''}));
+  const source:TeamMessage={id:requestId,teamId:member.teamId,accountId:member.accountId,chatId:'browser',telegramMessageId:0,threadId:null,replyToMessageId:null,text:message,revision:1,createdAt:new Date().toISOString()};
   const accepted=accept(db,{id,teamId:member.teamId,source,browser:true,subjectId},[target],member.accountId)[0];accepted.requestId=requestId;saveAssignment(db,accepted);
+  if(!subjectId){const w=work(db,accepted.id)!;w.reason='routing';saveWork(db,w);}
  });
- wakeTeamWork(member.teamId);
+ if(subjectId)wakeTeamWork(member.teamId);else void routeAppRequest(member.teamId,id);
  return requestViews(db,member.teamId).find(view=>view.id===id)!;
+}
+/** The app's open conversations, newest activity first, with what was last asked and answered in each. */
+function openAppConversations(db:DatabaseSync,teamId:string):OpenConversation[] {
+ const since=new Date(Date.now()-OPEN_CONVERSATION_DAYS*86_400_000).toISOString(),found=new Map<string,OpenConversation>();
+ for(const view of requestViews(db,teamId)){
+  if(!view.browser||!view.subject||view.createdAt<since||found.has(view.subject.id))continue;
+  const answer=view.assignments.find(part=>!part.delegated&&part.result)?.result??'';
+  found.set(view.subject.id,{id:view.subject.id,title:view.subject.title,lastAsked:view.text,lastAnswer:answer});
+ }
+ return [...found.values()].slice(0,6);
+}
+const routing=new Set<string>();
+/** Files a waiting app message: into a conversation the model is sure of, or as a question to the person. */
+async function routeAppRequest(teamId:string,rootId:string):Promise<void> {
+ if(routing.has(rootId))return;routing.add(rootId);
+ try{
+  const db=await assignmentDatabase(),a=assignments(db,teamId).find(item=>item.rootId===rootId&&!item.parentId);
+  if(!a||a.state!=='accepted'||work(db,a.id)?.reason!=='routing')return;
+  const route=await routeAppMessage(teamId,root(db,rootId).source.text,openAppConversations(db,teamId));
+  const current=await getTeamAssignment(a.id);if(!current||current.state!=='accepted')return;
+  if(route.kind==='clarify'){
+   const w=work(db,a.id)!;current.state='waiting_for_human';w.reason='subject_clarification';
+   transaction(db,()=>{saveAssignment(db,current);saveWork(db,w);});return;
+  }
+  await routeTeamAssignment(a.id,route);wakeTeamWork(teamId);
+ }catch(error){console.error('Team message routing failed',error);}
+ finally{routing.delete(rootId);}
 }

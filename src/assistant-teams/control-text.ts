@@ -9,6 +9,7 @@ export const teamRequestStateLabel = (state: TeamRequestState): string => STATE_
 
 const REASONS: Record<string, string> = {
   dispatch_outcome_unknown: 'stopped without a result; what it already did stays done',
+  provider_busy: 'the model provider was busy; it is tried again by itself',
   runtime_unavailable: 'its machine or model was not ready; nothing ran',
   membership_removed_before_dispatch: 'the person who asked is no longer in the team',
   membership_removed_before_publication: 'the person who asked is no longer in the team',
