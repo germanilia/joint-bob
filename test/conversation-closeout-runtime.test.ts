@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { beginConversationCloseout, finishConversationCloseout, type CloseoutRuntime } from "../src/server/conversation-closeout.js";
 import { sessionDoneOverrides, sessionFeedbackOverrides, setSessionDone, setSessionFeedback } from "../src/names.js";
-import { generalShelf } from "../src/general-knowledge.js";
-import { addRule, forgetRule, listProposals, projectShelf, readSubjects, readSubjectsIn } from "../src/project-knowledge.js";
+import { generalLessons, setLearningContribution } from "../src/learning.js";
+import { learnedGeneralInstructionFile } from "../src/general-knowledge.js";
+import { addRule, forgetRule, listProposals, projectShelf, readSubjects } from "../src/project-knowledge.js";
 import type { ProjectRecord } from "../src/types.js";
 
 const lesson = { scope: "project" as const, subject: "tests", text: "Run the focused tests before committing.", evidence: "Skipped a failing test" };
 const runtime = (): CloseoutRuntime => ({
   load: async () => ({ lastHarness: "pi", messages: [{ id: "m1", role: "user", text: "Fix this", timestamp: "2020-01-01T00:00:00Z" }] }),
   models: () => ({ classify: async () => "bad", describe: async () => ({ description: "Tests were skipped.", rules: [lesson] }), select: async () => [0] }),
-  sourceRoot: async () => null,
 });
 const ruleTexts = (root: string) => readSubjects(root).flatMap((subject) => subject.rules.map((rule) => rule.text));
 
@@ -22,8 +22,9 @@ async function fixture(run: (project: ProjectRecord, id: string) => Promise<void
   const root = await mkdtemp(path.join(os.tmpdir(), "closeout-runtime-"));
   const project = { id: randomUUID(), path: root } as ProjectRecord;
   const id = randomUUID();
+  setLearningContribution(true);
   try { await run(project, id); }
-  finally { await setSessionFeedback(id, null); await setSessionDone(id, false); await rm(root, { recursive: true, force: true }); }
+  finally { setLearningContribution(false); await setSessionFeedback(id, null); await setSessionDone(id, false); await rm(root, { recursive: true, force: true }); }
 }
 
 test("automatic closeout marks Done, persists inferred feedback, and installs the rule without a person", async () => {
@@ -55,29 +56,30 @@ test("a conversation marked not important is still reviewed and rated good or ba
   });
 });
 
-test("a general lesson is written to Joint Bob's source; a project lesson stays with the project", async () => {
+test("a closeout saves general lessons without a checkout and applies them with contribution off", async () => {
   await fixture(async (project, id) => {
-    const source = path.join(project.path, "joint-bob-source");
     const general = { ...lesson, scope: "general" as const, subject: "verification", text: "Run the check before saying it passed." };
     const boundary = runtime();
-    boundary.sourceRoot = async () => source;
     boundary.models = () => ({ classify: async () => "good", describe: async () => ({ description: "Fine", rules: [lesson, general] }), select: async () => [0, 1] });
     const record = await beginConversationCloseout(project, "pi", id, { rating: "good", description: "" });
-    await finishConversationCloseout(project, id, record, boundary);
+    assert.equal(await finishConversationCloseout(project, id, record, boundary), undefined);
     assert.deepEqual(ruleTexts(project.path), [lesson.text]);
-    const shelf = generalShelf(source);
-    assert.deepEqual(readSubjectsIn(shelf.directory).flatMap((subject) => subject.rules.map((rule) => rule.text)), [general.text]);
-    assert.match(await readFile(path.join(shelf.directory, "INDEX.md"), "utf8"), /# Joint Bob general knowledge[\s\S]*\[verification\]\(verification\.md\)/);
+    assert.deepEqual(generalLessons([null]).map(({ text }) => text), [general.text]);
+    setLearningContribution(false);
+    assert.match(learnedGeneralInstructionFile()?.content ?? "", /Run the check before saying it passed/);
   });
 });
 
-test("without Joint Bob's source on the machine a general lesson stays with the project, and says so", async () => {
+test("closing a conversation with contribution off preserves feedback without loading its transcript", async () => {
   await fixture(async (project, id) => {
-    const boundary = runtime();
-    boundary.models = () => ({ classify: async () => "good", describe: async () => ({ description: "Fine", rules: [{ ...lesson, scope: "general" }] }), select: async () => [0] });
-    const record = await beginConversationCloseout(project, "pi", id, { rating: "good", description: "" });
-    await finishConversationCloseout(project, id, record, boundary);
-    assert.match(readSubjects(project.path)[0].rules[0].evidence, /general lesson, kept here because this machine has no Joint Bob source/);
+    setLearningContribution(false);
+    const feedback = { rating: "bad", description: "Keep this feedback" } as const;
+    const record = await beginConversationCloseout(project, "pi", id, feedback);
+    assert.equal(record.status, "complete");
+    assert.equal(await finishConversationCloseout(project, id, record, { ...runtime(), load: async () => assert.fail("Do not review the transcript") }), undefined);
+    assert.deepEqual((await sessionFeedbackOverrides())[id].feedback, feedback);
+    assert.ok((await sessionDoneOverrides())[id]);
+    assert.deepEqual(ruleTexts(project.path), []);
   });
 });
 

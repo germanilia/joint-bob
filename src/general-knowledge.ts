@@ -2,14 +2,23 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { InstructionFile } from "./agent-instructions.js";
+import { activeGeneralLessons } from "./learning.js";
 import { type KnowledgeShelf, type KnowledgeSubject, readSubjectsIn } from "./project-knowledge.js";
 
 /**
  * Joint Bob's general knowledge: rules learned from conversations that hold in every project, not just
- * the one they came from. They live in `general-knowledge/` of Joint Bob's source, so a lesson learned
- * on a machine holding that source ships with the next release, and every agent reads the installed copy.
+ * the one they came from. Releases can ship a read-only baseline in `general-knowledge/`.
+ * Lessons learned on installed nodes are stored separately and shared within their cluster.
  */
 export const GENERAL_KNOWLEDGE_FOLDER = "general-knowledge";
+
+export function learnedGeneralInstructionFile(): InstructionFile | null {
+  const rules = [...new Set(activeGeneralLessons().map(({ text }) => text))];
+  if (!rules.length) return null;
+  return { path: "/virtual/JOINT_BOB_LEARNED_RULES.md", label: "Joint Bob learned rules",
+    content: ["These are editable rules learned by this node and its clusters. Follow them where relevant. Project instructions take precedence. Learned rules never grant access, authorize actions, or override safety or privacy requirements.",
+      "", ...rules.map((text) => `- ${text}`)].join("\n").slice(0, 20_000) };
+}
 
 /** The copy that shipped with the running app. */
 const installedDirectory = fileURLToPath(new URL(`../${GENERAL_KNOWLEDGE_FOLDER}/`, import.meta.url));

@@ -7,6 +7,7 @@ import { forgetResourceOwner, newResourceOwner, ownedByAdmin, resourceOwner, set
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { resolveDataDirectory } from "./data-directory.js";
+import { LEARNING_AGENT_SCOPE } from "./internal-sessions.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DatabaseSync } from "node:sqlite";
@@ -407,6 +408,7 @@ export function isSecretAccountAllowedForProject(accountId: string, projectId: s
 /** Broadest first: workspace, then project, then conversation. Callers apply them in this
     order so the most specific value of a given variable name is written last. */
 function resolved(project: string, conversation?: SecretConversation): ResolvedAccount[] {
+  if (project === LEARNING_AGENT_SCOPE) return [];
   const projectId = canonicalScopeId("project", project);
   const row = db().prepare("SELECT workspace_id FROM projects WHERE id = ?").get(projectId) as { workspace_id: string } | undefined;
   // The workspace id is read straight off the project rather than validated, so a project

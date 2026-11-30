@@ -8,6 +8,7 @@ import test from "node:test";
 import { claudeProjectsRoot, loadClaudeMessages } from "../src/claude-service.js";
 import { listHarnessSessions } from "../src/harnesses.js";
 import { beginConversationCloseout, finishConversationCloseout } from "../src/server/conversation-closeout.js";
+import { setLearningContribution } from "../src/learning.js";
 import { sessionFeedbackOverrides } from "../src/names.js";
 import { ensureConversationRecord } from "../src/conversation-records.js";
 import { claudeProjectDir } from "../src/harnesses/claude/paths.js";
@@ -67,7 +68,9 @@ test("learning reads a done conversation outside the first 50 listed rows", asyn
       { type: "assistant", sessionId: conversationId, cwd: root, timestamp: new Date().toISOString(), message: { role: "assistant", content: [{ type: "text", text: "Checked and fixed." }] } },
     ].map((record) => JSON.stringify(record)).join("\n") + "\n");
     for (let index = 0; index < 50; index++) await ensureConversationRecord(project.id, "pi", randomUUID(), "test-node");
+    setLearningContribution(true);
     const record = await beginConversationCloseout(project, "claude", conversationId, { rating: "good", description: "" });
+    assert.equal(record.status, "pending");
     const listed = await listHarnessSessions(project);
     assert.equal(listed.length, 50);
     assert.ok(!listed.some((session) => session.id === conversationId), "marking done pushes the target past the list cap");
@@ -79,8 +82,8 @@ test("learning reads a done conversation outside the first 50 listed rows", asyn
       },
     });
     assert.equal(error, undefined, "learning must load the requested transcript regardless of list position");
-    assert.equal((await sessionFeedbackOverrides())[conversationId].status, "complete");
-  } finally { await rm(root, { recursive: true, force: true }); }
+    assert.equal((await sessionFeedbackOverrides())[conversationId].feedback?.description, "Checked before editing.");
+  } finally { setLearningContribution(false); await rm(root, { recursive: true, force: true }); }
 });
 
 test("an unstarted conversation has no story transcript, not a Claude path error", async () => {

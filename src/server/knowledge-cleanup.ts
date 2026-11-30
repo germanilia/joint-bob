@@ -5,6 +5,7 @@ import { askSystemOneChoices } from "../classifiers/typesafe.js";
 import { decisionModelTarget } from "../classifiers/conversation-routing.js";
 import { getDifficultyClassifier } from "../classifiers/registry.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
+import { learningContributes } from "../learning.js";
 import { resourceOwner } from "../ownership.js";
 import {
   type KnowledgeSubject, appendCleanupLog, knowledgeDirectory, listProposals, pruneOld, readSubject, readSubjects, removeRule, writeProposal,
@@ -187,7 +188,7 @@ export function startKnowledgeCleanupScheduler(): void {
   const schedule = (): void => {
     setTimeout(() => {
       void (async () => {
-        if (flags.startupReady && servingSettings(await clusterV2Database()).enabled) await runKnowledgeCleanup();
+        if (flags.startupReady && learningContributes() && servingSettings(await clusterV2Database()).enabled) await runKnowledgeCleanup();
       })().catch((error) => console.warn("Knowledge cleanup failed", error instanceof Error ? error.message.slice(0, 200) : error))
         .finally(schedule);
     }, millisecondsUntilNextRun(new Date())).unref();

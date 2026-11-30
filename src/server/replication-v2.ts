@@ -110,6 +110,7 @@ export const EVENT_SCOPES: Readonly<Record<string, "project" | "account" | "twin
   "provider.poolAssignment": "cluster",
   "cluster.agentPolicy": "cluster",
   "cluster.agentPolicySource": "cluster",
+  "cluster.learning": "cluster",
   // Routing configurations have their own distribution (routing-configs.ts).
   "cluster.routing": "separate",
 };
@@ -248,8 +249,9 @@ function eventMayPass(db: DatabaseSync, local: string, peer: string, event: Repl
     if (event.entityType === "cluster.agentPolicySource") {
       if (getClusterAgentPolicy(db, clusterId)?.sourceRelayNodeId !== event.originNodeId) return false;
     }
-    if (state.manager_node_id !== event.originNodeId && event.entityType !== "cluster.agentPolicySource") return false;
     const member = (nodeId: string) => Boolean(db.prepare("SELECT 1 FROM sharing_memberships WHERE cluster_id=? AND node_id=?").get(clusterId, nodeId));
+    if (event.entityType === "cluster.learning") return member(local) && member(peer) && member(event.originNodeId);
+    if (state.manager_node_id !== event.originNodeId && event.entityType !== "cluster.agentPolicySource") return false;
     return member(local) && member(peer);
   }
   const project = replicationEventProject(db, event);

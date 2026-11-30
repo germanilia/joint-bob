@@ -154,6 +154,7 @@ test("the digest route folds new messages into the summary and follows the node'
     }
   };
   try {
+    assert.equal((await api(node, auth, "PUT", "/learning/settings", { contributes: true })).status, 200);
     const before = await api<DigestResponse>(node, auth, "GET", endpoint);
     assert.equal(before.status, 200);
     assert.deepEqual([before.body.digest, before.body.stale, before.body.turns], [null, true, 1]);
@@ -198,10 +199,12 @@ test("the digest route folds new messages into the summary and follows the node'
     assert.deepEqual(settings.body.effective.view, { updates: "each-message", writer: "gpt-test", from: "this machine" });
     assert.equal(settings.body.relayServing, null, "a machine that serves no relay has no relay policy to publish");
     assert.equal((await api(node, auth, "PUT", "/conversation-summary/settings", { updates: "hourly", writer: { source: "automatic" } })).status, 400);
+    assert.equal((await api(node, auth, "PUT", "/learning/settings", { contributes: false })).status, 200);
     await append([record("user", 6, [{ type: "text", text: "And the CA" }]), record("assistant", 7, [{ type: "text", text: "CA rotated." }])]);
     const third = await api<DigestResponse>(node, auth, "POST", endpoint, { conversation: sonnet });
     assert.equal(third.body.digest?.turns, 3);
     assert.deepEqual((await callsMade())[2].run, { harnessId: "pi", provider: "", modelId: "gpt-test", thinkingLevel: "low", source: "setting" });
+    assert.doesNotMatch((await callsMade())[2].instructions, /Existing rules by subject:/, "a node with learning off summarizes without asking the model to learn");
     assert.equal((await api(node, auth, "POST", endpoint, { conversation: { harnessId: "not-a-harness" } })).status, 400, "the reported model is validated");
     assert.equal((await api(node, auth, "PUT", "/conversation-summary/settings", { updates: "each-message", writer: { source: "automatic" } })).status, 200);
 
@@ -228,7 +231,8 @@ test("the digest route folds new messages into the summary and follows the node'
     assert.deepEqual([unstarted.status, unstarted.body.digest, unstarted.body.stale, unstarted.body.turns], [200, null, false, 0], "a conversation with no transcript yet simply has no summary");
     assert.equal((await api(node, auth, "POST", `/projects/${project.id}/conversations/00000000-0000-4000-8000-000000000000/digest`, {})).status, 404);
 
-    // Not important is still learned from: later summaries keep asking for lessons, and a known rule is not installed twice.
+    // On a contributing node, not important is still learned from. A known rule is not installed twice.
+    assert.equal((await api(node, auth, "PUT", "/learning/settings", { contributes: true })).status, 200);
     const closed = await api(node, auth, "PUT", `/projects/${project.id}/sessions/done`, { sessionId: conversationId, engine: "claude", done: true, feedback: { rating: "unimportant" } });
     assert.equal(closed.status, 200);
     await append([record("user", 12, [{ type: "text", text: "One last status" }]), record("assistant", 13, [{ type: "text", text: "All rotated." }])]);

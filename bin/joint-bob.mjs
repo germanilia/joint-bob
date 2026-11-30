@@ -121,6 +121,12 @@ if (command === "install") {
     saveReleaseToken(dataDirectory, token);
     console.log("GitHub update token saved for this machine. Check for updates in Settings → Updates.");
   } catch (error) { console.error(error.message); process.exitCode = 1; }
+} else if (command === "learning") {
+  try {
+    const { runLearningCli } = await import("../dist/learning-cli.js");
+    const output = await runLearningCli(process.argv.slice(3));
+    console.log(typeof output === "string" ? output : JSON.stringify(output, null, 2));
+  } catch (error) { console.error(error.message); process.exitCode = 1; }
 } else if (command === "doctor") run(path.join(packageRoot, "scripts", "check-prerequisites.sh"));
 else if (command === "claude-event") {
   let input = "";
@@ -128,7 +134,7 @@ else if (command === "claude-event") {
   const runtime = await import("../dist/claude-runtime.js");
   runtime.recordClaudeHookEvent(JSON.parse(input));
 } else if (["help", "--help", "-h"].includes(command)) {
-  console.log("Usage: joint-bob <install|doctor|update-token>");
+  console.log("Usage: joint-bob <install|doctor|update-token|learning>");
 } else {
   console.error(`Unknown command: ${command}`);
   process.exit(2);

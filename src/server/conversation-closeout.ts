@@ -3,12 +3,16 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { asNode } from "../account-context.js";
 import { getClusterNode } from "../cluster.js";
+import { listSharingMemberships } from "../cluster-sharing-policy.js";
+import { clusterV2Database } from "../cluster-v2-store.js";
+import { conversationPrivacy } from "../conversation-privacy.js";
+import { addGeneralLesson, learningContributes } from "../learning.js";
 import { closeoutAssessment, inactiveConversation, type CloseoutFeedback, type CloseoutRecord, type LearnedRule } from "../conversation-closeout.js";
 import { getConversationOwnership } from "../conversation-ownership.js";
 import { listConversationSegments } from "../conversation-records.js";
 import { listHarnessSessions } from "../harnesses.js";
 import { sessionDoneOverrides, sessionFeedbackOverrides, sessionFeedbackWriters, setSessionDone, setSessionFeedback } from "../names.js";
-import { generalShelf } from "../general-knowledge.js";
+import { installedGeneralSubjects } from "../general-knowledge.js";
 import { addRuleIn, normalizedRuleText, projectShelf, readSubjectsIn, removedRules } from "../project-knowledge.js";
 import { withProjectRuntime } from "../project-runtime.js";
 import { listProjects } from "../store.js";
@@ -20,13 +24,13 @@ import { broadcastToProject } from "./realtime.js";
 import { projectAdditionalPaths } from "./session-scope.js";
 import { flags } from "./state.js";
 import { cleanupDoneWorktrees } from "./worktree-cleanup.js";
+import { flushHubDeliveries } from "./cluster-hubs.js";
 
 export interface CloseoutRuntime {
   load: typeof loadConversationMessages;
   models: typeof closeoutModels;
-  sourceRoot: () => Promise<string | null>;
 }
-const realRuntime: CloseoutRuntime = { load: loadConversationMessages, models: closeoutModels, sourceRoot: async () => (await jointBobSourceProject())?.path ?? null };
+const realRuntime: CloseoutRuntime = { load: loadConversationMessages, models: closeoutModels };
 const running = new Map<string, Promise<string | undefined>>();
 /** Reviews run one at a time on a machine, so closing many conversations at once (Organize, Select) queues them instead of starting them all together. */
 let queue: Promise<unknown> = Promise.resolve();
@@ -41,7 +45,8 @@ function busy(projectId: string, id: string): boolean {
 
 /** Persist before inference so an interrupted closeout is picked up after restart. */
 export async function beginConversationCloseout(project: ProjectRecord, engine: string, id: string, feedback: CloseoutFeedback | null): Promise<CloseoutRecord> {
-  const record: CloseoutRecord = { revision: randomUUID(), projectId: project.id, engine, source: feedback ? "manual" : "automatic", feedback, status: "pending" };
+  const review = learningContributes() && !conversationPrivacy(id);
+  const record: CloseoutRecord = { revision: randomUUID(), projectId: project.id, engine, source: feedback ? "manual" : "automatic", feedback, status: review ? "pending" : "complete" };
   await setSessionFeedback(id, record);
   await setSessionDone(id, true);
   return record;
@@ -57,22 +62,33 @@ export async function jointBobSourceProject(): Promise<ProjectRecord | null> {
   return null;
 }
 
-/**
- * Installs the lessons the decision model kept, without waiting for a person: project lessons in the project's
- * knowledge, general ones in Joint Bob's source. On a machine without that source a general lesson stays
- * with the project, and its evidence says so. A rule already known in its place, or one a person removed there, is not written again.
- */
-async function learnLessons(project: ProjectRecord, id: string, rules: LearnedRule[], sourceRoot: () => Promise<string | null>): Promise<void> {
-  const source = rules.some((rule) => rule.scope === "general") ? await sourceRoot() : null;
+/** General lessons replicate to the project's clusters, without shipping a transcript or conversation ID. */
+async function learnLessons(project: ProjectRecord, id: string, rules: LearnedRule[]): Promise<void> {
+  const node = await getClusterNode();
+  const db = await clusterV2Database();
+  if (!learningContributes() || conversationPrivacy(id)) return;
+  const shelf = projectShelf(project.path);
+  const clusterIds: Array<string | null> = listSharingMemberships(db, node.id).map(({ clusterId }) => clusterId).filter((clusterId) => project.clusterIds?.includes(clusterId));
+  if (!clusterIds.length) clusterIds.push(null);
+  let shared = false;
   for (const rule of rules) {
-    const general = rule.scope === "general" && source !== null;
-    const shelf = general ? generalShelf(source) : projectShelf(project.path);
-    const text = normalizedRuleText(rule.text);
-    if (removedRules(shelf.directory).includes(text)) continue;
-    if (readSubjectsIn(shelf.directory).some((subject) => subject.rules.some((known) => normalizedRuleText(known.text) === text))) continue;
-    const kept = rule.scope === "general" && !general ? "; a general lesson, kept here because this machine has no Joint Bob source" : "";
-    addRuleIn(shelf, { subject: rule.subject, text: rule.text, evidence: `${rule.evidence} (conversation ${id}${kept})` });
+    const text = rule.text.replace(/\s+/g, " ").trim();
+    const evidence = rule.evidence.replace(/\s+/g, " ").trim();
+    const key = normalizedRuleText(text);
+    if (rule.scope === "general") {
+      if (installedGeneralSubjects().some(({ rules }) => rules.some((known) => normalizedRuleText(known.text) === key))) continue;
+      for (const clusterId of clusterIds) {
+        const added = addGeneralLesson(node.id, clusterId, { subject: rule.subject, text, evidence }, true);
+        shared ||= Boolean(clusterId && added);
+      }
+      continue;
+    }
+    if (["index", "cleanup-log"].includes(rule.subject) || /^(#|Evidence:)/i.test(text)) continue;
+    if (removedRules(shelf.directory).includes(key)) continue;
+    if (readSubjectsIn(shelf.directory).some((subject) => subject.rules.some((known) => normalizedRuleText(known.text) === key))) continue;
+    addRuleIn(shelf, { subject: rule.subject, text, evidence: `${evidence} (conversation ${id}; node ${node.name.replace(/\s+/g, " ")})` });
   }
+  if (shared) void flushHubDeliveries().catch((error) => console.warn("Could not share learned lessons", error));
 }
 
 /**
@@ -125,7 +141,7 @@ async function processCloseout(project: ProjectRecord, id: string, record: Close
   };
   let changed = true;
   try {
-    if (!await current()) return;
+    if (!await current() || !learningContributes() || conversationPrivacy(id)) return;
     const transcript = await runtime.load(project, id);
     if (record.source === "automatic" && !inactiveConversation(transcript.messages, busy(project.id, id), false, Date.now())) {
       if (await current()) { await setSessionFeedback(id, null); await setSessionDone(id, false); }
@@ -141,7 +157,7 @@ async function processCloseout(project: ProjectRecord, id: string, record: Close
         return;
       }
     }
-    if (result.rules.length) await learnLessons(project, id, result.rules, runtime.sourceRoot);
+    if (result.rules.length) await learnLessons(project, id, result.rules);
     await setSessionFeedback(id, { ...record, feedback: { rating: result.rating, description: result.description }, status: "complete", error: undefined });
     retries.delete(id);
   } catch (error) {
@@ -181,7 +197,7 @@ async function retryProjectCloseouts(project: ProjectRecord, nodeId: string, now
 /** Keep failed/pending worktree transcripts available for another attempt. */
 async function cleanupWhenLearned(project: ProjectRecord): Promise<void> {
   const pending = Object.values(await sessionFeedbackOverrides()).some((record) => record.projectId === project.id && record.status !== "complete");
-  if (!pending) await cleanupDoneWorktrees(project);
+  if (!pending || !learningContributes()) await cleanupDoneWorktrees(project);
 }
 
 /** Owner-only sweep: activity comes from the transcript, never file mtime or metadata replication. */
@@ -207,7 +223,7 @@ export async function retryUnfinishedCloseouts(now = Date.now()): Promise<void> 
   await asNode(async () => {
     const node = await getClusterNode();
     for (const project of await listProjects()) {
-      try { await withProjectRuntime(project.id, async () => { await retryProjectCloseouts(project, node.id, now); await cleanupWhenLearned(project); }); }
+      try { await withProjectRuntime(project.id, async () => { if (learningContributes()) await retryProjectCloseouts(project, node.id, now); await cleanupWhenLearned(project); }); }
       catch (error) { console.warn(`Conversation closeout retry failed for ${project.id}`, error); }
     }
   });

@@ -186,6 +186,16 @@ export function addRuleIn(shelf: KnowledgeShelf, input: { subject: string; descr
   return rule;
 }
 
+export function editRule(root: string, slug: string, ruleId: string, text: string): KnowledgeRule | null {
+  const shelf = projectShelf(root);
+  const subject = readSubject(root, slug);
+  const rule = subject?.rules.find((entry) => entry.id === ruleId);
+  if (!subject || !rule) return null;
+  rule.text = text;
+  writeTextAtomically(subjectFile(shelf.directory, slug), renderSubject(subject));
+  return rule;
+}
+
 export function removeRule(root: string, slug: string, ruleId: string): boolean {
   return removeRuleIn(projectShelf(root), slug, ruleId) !== null;
 }

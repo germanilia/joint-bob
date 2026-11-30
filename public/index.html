@@ -36,6 +36,7 @@
     <link rel="stylesheet" href="/vendor/codemirror/addon/dialog/dialog.css" />
     <link rel="stylesheet" href="/vendor/xterm/xterm.css" />
     <link rel="stylesheet" href="/settings-page.css" />
+    <link rel="stylesheet" href="/learning.css" />
     <link rel="stylesheet" href="/workspace.css" />
     <link rel="stylesheet" href="/phone.css" />
     <link rel="stylesheet" href="/home.css" />
@@ -1009,6 +1010,7 @@
           <div class="settings-group-label" role="presentation" data-testid="settings-group-agents">AI and agents</div>
           <button class="settings-tab" type="button" data-settings-tab="engines" role="tab" id="settingsTab-engines" aria-controls="settingsPanel-engines" aria-selected="false" tabindex="-1" data-testid="settings-tab-engines"><span class="settings-tab-icon" style="--tile:#a855f7" aria-hidden="true">🤖</span><span class="settings-tab-label">Harnesses</span></button>
           <button class="settings-tab" type="button" data-settings-tab="connections" role="tab" id="settingsTab-connections" aria-controls="settingsPanel-connections" aria-selected="false" tabindex="-1" data-testid="settings-tab-connections"><span class="settings-tab-icon" style="--tile:#f59e0b" aria-hidden="true">🔌</span><span class="settings-tab-label">Connections</span></button>
+          <button class="settings-tab" type="button" data-settings-tab="learning" role="tab" id="settingsTab-learning" aria-controls="settingsPanel-learning" aria-selected="false" tabindex="-1" data-testid="settings-tab-learning"><span class="settings-tab-icon" aria-hidden="true"></span><span class="settings-tab-label">Learning</span></button>
           <button class="settings-tab" type="button" data-settings-tab="classifiers" role="tab" id="settingsTab-classifiers" aria-controls="settingsPanel-classifiers" aria-selected="false" tabindex="-1" data-testid="settings-tab-classifiers"><span class="settings-tab-icon" style="--tile:#14b8a6" aria-hidden="true">🧭</span><span class="settings-tab-label">Classifiers</span></button>
           <button class="settings-tab" type="button" data-settings-tab="system-ai" role="tab" id="settingsTab-system-ai" aria-controls="settingsPanel-system-ai" aria-selected="false" tabindex="-1" data-testid="settings-tab-system-ai" data-admin-only><span class="settings-tab-icon" style="--tile:#6366f1" aria-hidden="true">🧠</span><span class="settings-tab-label">System AI</span></button>
           <button class="settings-tab" type="button" data-settings-tab="guardian" role="tab" id="settingsTab-guardian" aria-controls="settingsPanel-guardian" aria-selected="false" tabindex="-1" data-testid="settings-tab-guardian" data-admin-only><span class="settings-tab-icon" style="--tile:#dc2626" aria-hidden="true">🛡️</span><span class="settings-tab-label">Guardian</span></button>
@@ -1944,6 +1946,49 @@
 
         <section class="settings-panel" id="settingsPanel-guardian" role="tabpanel" aria-labelledby="settingsTab-guardian" tabindex="0" data-testid="settings-panel-guardian" data-admin-only hidden>
           <div class="guardian-settings" id="guardianSettings"></div>
+        </section>
+
+        <section class="settings-panel" id="settingsPanel-learning" role="tabpanel" aria-labelledby="settingsTab-learning" tabindex="0" hidden>
+          <p id="learningStatus" data-testid="learning-status" role="status"></p>
+          <div id="learningContent" hidden>
+            <div class="learning-summary" id="learningSummary"></div>
+            <div class="learning-toolbar">
+              <label>Cluster <select id="learningCluster" data-testid="learning-cluster"></select></label>
+              <button class="ghost" id="learningRefresh" type="button" data-testid="learning-refresh">Refresh</button>
+            </div>
+            <div class="learning-projects" id="learningClusterProjects" aria-label="Cluster projects"></div>
+            <div class="learning-scopes" role="group" aria-label="What Bob learns">
+              <button class="ghost" type="button" data-learning-scope="general" data-testid="learning-scope-general" aria-pressed="true">General</button>
+              <button class="ghost" type="button" data-learning-scope="project" data-testid="learning-scope-project" aria-pressed="false">Projects</button>
+              <button class="ghost" type="button" data-learning-scope="routing" data-testid="learning-scope-routing" aria-pressed="false">Routing</button>
+            </div>
+            <div class="learning-columns">
+              <div>
+                <div class="learning-toolbar" id="learningListToolbar">
+                  <label id="learningProjectLabel" hidden>Project <select id="learningProject" data-testid="learning-project"></select></label>
+                  <button id="learningNew" type="button" class="ghost" data-testid="learning-new">Add lesson</button>
+                </div>
+                <div class="learning-editor" id="learningEditor" hidden>
+                  <label id="learningSubjectLabel">Subject <input id="learningSubject" maxlength="60" placeholder="e.g. verification" data-testid="learning-subject" /></label>
+                  <label>Lesson <input id="learningText" maxlength="600" data-testid="learning-text" /></label>
+                  <label id="learningEvidenceLabel">Why <input id="learningEvidence" maxlength="600" data-testid="learning-evidence" /></label>
+                  <div class="learning-toolbar">
+                    <button id="learningSave" class="primary" type="button" data-testid="learning-save">Save lesson</button>
+                    <button id="learningCancel" class="ghost" type="button" data-testid="learning-cancel">Cancel</button>
+                  </div>
+                </div>
+                <div id="learningList" data-testid="learning-list"></div>
+              </div>
+              <aside class="learning-ask" aria-labelledby="learningAskTitle">
+                <h3 id="learningAskTitle">Ask an agent</h3>
+                <p>Ask why a rule exists, or request a change for you to review here.</p>
+                <label>Harness <select id="learningHarness" data-testid="learning-harness"></select></label>
+                <label>Question <textarea id="learningQuestion" maxlength="4000" rows="3" placeholder="What should Bob do differently?" data-testid="learning-question"></textarea></label>
+                <button id="learningAsk" class="primary" type="button" data-testid="learning-ask">Ask agent</button>
+                <div id="learningAnswer" data-testid="learning-answer" aria-live="polite"></div>
+              </aside>
+            </div>
+          </div>
         </section>
 
         <section class="settings-panel" id="settingsPanel-classifiers" role="tabpanel" aria-labelledby="settingsTab-classifiers" tabindex="0" hidden>
