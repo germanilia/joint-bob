@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { confirmAction } from "./shell.js";
 
 const $ = (name) => document.getElementById(`learning${name}`);
 const panel = document.querySelector("#settingsPanel-learning");
@@ -116,8 +117,8 @@ function ruleCard(rule) {
   if (rule.evidence) card.append(only("small", rule.evidence));
   if (!rule.shipped && canEdit()) {
     const actions = only("div", "", "learning-toolbar");
-    actions.append(button("Edit", "edit", () => showEditor(rule)), button("Remove", "remove", () => {
-      if (window.confirm(`Remove this lesson?\n\n${rule.text}`)) void handle(() => saveRule(rule, null));
+    actions.append(button("Edit", "edit", () => showEditor(rule)), button("Remove", "remove", async () => {
+      if (await confirmAction({ title: "Remove this lesson?", message: rule.text, confirmLabel: "Remove", destructive: true })) void handle(() => saveRule(rule, null));
     }));
     card.append(actions);
   }
