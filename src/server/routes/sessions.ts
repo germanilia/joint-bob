@@ -14,7 +14,7 @@ import { type ClusterPeer, getClusterNode } from "../../cluster.js";
 import { acceptOwnerTranscript, assertSharedTranscriptReady } from '../shared-transcripts.js';
 import { getRuntimePeer, listRuntimePeers, runtimeFetch } from "../runtime-peers.js";
 import { beginConversationRecovery, compareAndSetConversationOwnership, type ConversationEngine, type ConversationOwnership, finishConversationRecovery, getConversationOwnership, type OwnershipApplyResult, sameConversationOwnership } from "../../conversation-ownership.js";
-import { getConversationRecord } from "../../conversation-records.js";
+import { deletedConversationKeys, getConversationRecord } from "../../conversation-records.js";
 import { deleteConversationCompletely, type ConversationSegment, type FilesByHarness } from "../conversation-delete.js";
 import { dropBrowserConversationGrants } from "../../browser-store.js";
 import { askBobRecheck } from "../../control-center/bob-store.js";
@@ -1057,7 +1057,12 @@ export async function deleteConversationAsActor(project: ProjectRecord, payload:
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload), signal: AbortSignal.timeout(120_000),
       });
-    } catch { throw new ConversationDeleteError(409, "Conversation owner is unavailable; delete was not confirmed"); }
+    } catch {
+      // The owner commits the delete before it removes the files, so its tombstone can reach this machine
+      // while the owner is still working: the delete stands, and the person must not be told it failed.
+      if ((await deletedConversationKeys(project.id)).has(`${payload.engine}:${payload.sessionId}`)) return;
+      throw new ConversationDeleteError(409, "Conversation owner is unavailable; delete was not confirmed");
+    }
     if (routed.status === 204) return;
     const body = await routed.json().catch(() => null) as { error?: unknown } | null;
     throw new ConversationDeleteError(routed.status, typeof body?.error === "string" ? body.error : "Conversation owner delete failed");

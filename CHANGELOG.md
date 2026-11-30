@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.353.8 — 2026-11-30
+
+- **File sync:** a large delete still lets the machine answer others while it is recorded, and no longer brings deleted folders back, renames a file that replaced a folder to a conflict copy, or leaves removed files in the index after an interrupted first scan.
+
+## 2.353.7 — 2026-11-30
+
+- **Deleting a conversation another machine runs:** when that machine was too busy to answer in time but had already deleted the conversation, the delete showed "Conversation owner is unavailable; delete was not confirmed". It now counts as done once the other machine's record of the delete has arrived.
+
 ## 2.353.6 — 2026-11-30
 
 - **Worktree merges no longer freeze a busy machine:** checking or merging a worktree with many changed files started one git process per file, and on a machine with a large server each start paused everything for a moment. The files are now stored with a single git process.
