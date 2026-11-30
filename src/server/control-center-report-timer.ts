@@ -30,11 +30,15 @@ export function rearmReportTimer(): void {
     timer = undefined;
     const next = nextBobWake(db);
     if (next === null) return;
+    const wait = Math.min(Math.max(next - Date.now(), 0), LONGEST_WAIT_MS);
+    const aimedAt = Date.now() + wait;
     timer = setTimeout(() => {
       timer = undefined;
-      void dispatch!(Date.now()).catch((error) => console.warn("Bob's scheduled reports failed", error instanceof Error ? error.message.slice(0, 200) : error))
+      // A timer can fire a millisecond before the time it was aimed at. Run with that time at the earliest: with the
+      // clock's own, the schedule was not due yet, nothing ran, and the timer woke a second time for the same report.
+      void dispatch!(Math.max(Date.now(), Math.min(next, aimedAt))).catch((error) => console.warn("Bob's scheduled reports failed", error instanceof Error ? error.message.slice(0, 200) : error))
         .finally(rearmReportTimer);
-    }, Math.min(Math.max(next - Date.now(), 0), LONGEST_WAIT_MS));
+    }, wait);
     timer.unref();
   })().catch((error) => console.warn("Bob's report timer could not be set", error instanceof Error ? error.message.slice(0, 200) : error));
 }
