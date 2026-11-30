@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync, type Stats,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,7 +12,7 @@ import { FileSyncDb, type LocalEntry } from "../src/file-sync/db.js";
 import { digestOf } from "../src/file-sync/digest.js";
 import { compileRules, effectiveRules } from "../src/file-sync/ignore.js";
 import type { CoreEvent } from "../src/file-sync/protocol.js";
-import { REPLACED_MESSAGE, ShareScanner, SliceScheduler, Slicer, type ScannerOptions, type ShareContext, PRUNE_PAGE } from "../src/file-sync/scanner.js";
+import { REPLACED_MESSAGE, ScanAborted, ShareScanner, SliceScheduler, Slicer, type ScannerOptions, type ShareContext, PRUNE_PAGE } from "../src/file-sync/scanner.js";
 import type { Clock, Phase, RuleSettings, ShareKind } from "../src/file-sync/types.js";
 import { compareVectors } from "../src/file-sync/vectors.js";
 
@@ -417,6 +417,29 @@ test("a removed worktree is tombstoned whole, beside another worktree's few dele
   assert.equal(result.tombstones, 611);
   assert.equal(s.row("w1")!.deleted, true);
   assert.equal(s.row("w2/f10.txt")!.deleted, false);
+});
+
+test("a large delete yields to the worker's other requests between its tombstone batches", async (t) => {
+  let turns = 0;
+  const turnsAtCommit: number[] = [];
+  let watching = false;
+  const s = setup(t, {
+    scanner: { batchSize: 100 },
+    slicer: new Slicer(new SliceScheduler(() => 0)),
+    inTransaction: (changes) => { if (watching && changes.some((change) => change.after?.deleted)) turnsAtCommit.push(turns); },
+  });
+  manyFiles(s, "src", 600);
+  await s.scanner.scan("full");
+  for (let index = 0; index < 500; index++) unlinkSync(path.join(s.root, "src", `f${index}.txt`));
+  watching = true;
+  const turn = () => { turns += 1; if (watching) setImmediate(turn); };
+  setImmediate(turn);
+  const result = await s.scanner.scan("full");
+  watching = false;
+  assert.equal(result.tombstones, 500);
+  assert.equal(turnsAtCommit.length, 5);
+  // Each batch commits in its own turn of the event loop, so an RPC waits one slice, not the whole delete.
+  for (let index = 1; index < turnsAtCommit.length; index++) assert.ok(turnsAtCommit[index]! > turnsAtCommit[index - 1]!, `commits at turns ${turnsAtCommit.join(", ")}`);
 });
 
 test("a path the rules now ignore leaves the index without a tombstone", async (t) => {
@@ -986,3 +1009,145 @@ test("scans of many shares share one slice budget, so a timer waits about one sl
     await Promise.all(running);
   }
 });
+
+// ---- deletes are recorded in batches, with the worker's other work between them ----
+
+/** Always yields; `look` runs each time the scanner has had the event loop back. */
+class PauseSlicer extends Slicer {
+  look: (() => void) | undefined;
+
+  constructor() { super(new SliceScheduler(() => 0)); }
+
+  override async maybeYield(): Promise<void> {
+    await super.maybeYield();
+    this.look?.();
+    if (this.aborted) throw new ScanAborted();
+  }
+}
+
+/** A fully indexed share holding `d/sub/f0..f9` and `keep.txt`, recording changes in batches of 4. */
+async function pacedShare(t: TestContext, slicer: Slicer, scanner: Partial<ScannerOptions> = {}): Promise<Setup> {
+  const s = setup(t, { scanner: { batchSize: 4, ...scanner }, slicer });
+  for (let file = 0; file < 10; file++) s.write(`d/sub/f${file}`);
+  s.write("keep.txt");
+  await s.scanner.scan("full");
+  return s;
+}
+
+const tombstones = (s: Setup) => s.rows().filter((row) => row.deleted).map((row) => row.path);
+
+/** Folders deleted in the index while something below them is not: a peer must never be able to pull that. */
+function deletedAroundContent(s: Setup): string[] {
+  const live = [...s.live().keys()];
+  return tombstones(s).filter((folder) => live.some((below) => below.startsWith(`${folder}/`)));
+}
+
+test("other work runs between delete batches, and no folder is deleted before its content", async (t) => {
+  const s = await pacedShare(t, new Slicer(new SliceScheduler(() => 0)));
+  rmSync(path.join(s.root, "d"), { recursive: true });
+  const seen = new Map<number, string[]>();
+  let next: NodeJS.Immediate;
+  // Stands for a message to the worker: it gets a turn only when the scan lets the event loop go.
+  const answer = () => {
+    seen.set(tombstones(s).length, deletedAroundContent(s));
+    next = setImmediate(answer);
+  };
+  next = setImmediate(answer);
+  const result = await s.scanner.scan("full");
+  clearImmediate(next);
+  assert.equal(result.tombstones, 12);
+  assert.deepEqual([...seen.keys()].filter((count) => count > 0 && count < 12), [4, 8]);
+  assert.deepEqual([...seen.values()].flat(), []);
+});
+
+test("what is created again between delete batches is scanned, not deleted", async (t) => {
+  const slicer = new PauseSlicer();
+  const s = await pacedShare(t, slicer);
+  rmSync(path.join(s.root, "d"), { recursive: true });
+  let restored: LocalEntry | undefined;
+  slicer.look = () => {
+    if (restored || !tombstones(s).length) return;
+    // A file not recorded yet comes back, and so do its folders (as when a peer writes a new file into one).
+    restored = [...s.live().values()].find((row) => row.path.startsWith("d/sub/f"))!;
+    s.write(restored.path);
+    s.write("d/sub/new.txt");
+  };
+  await s.scanner.scan("full");
+  assert.ok(restored);
+  assert.deepEqual([...s.live().keys()].sort(), ["d", "d/sub", "d/sub/new.txt", restored.path, "keep.txt"].sort());
+  assert.deepEqual(s.row(restored.path)!.version, restored.version, "no delete and no new version for the same content");
+  assert.equal(tombstones(s).length, 9);
+});
+
+test("a link that takes a deleted folder's place between batches does not hide the deletes below it", async (t) => {
+  const slicer = new PauseSlicer();
+  const s = await pacedShare(t, slicer);
+  const outside = path.join(s.dir, "outside");
+  mkdirSync(path.join(outside, "sub"), { recursive: true });
+  for (let file = 0; file < 10; file++) writeFileSync(path.join(outside, "sub", `f${file}`), "elsewhere");
+  rmSync(path.join(s.root, "d"), { recursive: true });
+  let linked = false;
+  slicer.look = () => {
+    if (linked || !tombstones(s).length) return;
+    linked = true;
+    symlinkSync(outside, path.join(s.root, "d"));
+  };
+  await s.scanner.scan("full");
+  assert.ok(linked);
+  assert.deepEqual([...s.live().keys()].sort(), ["d", "keep.txt"]);
+  assert.equal(s.row("d")!.target, outside);
+  assert.equal(tombstones(s).length, 11);
+});
+
+test("after a case-only rename on a case-insensitive disk, later batches still delete the old spelling", async (t) => {
+  const s = await pacedShare(t, new PauseSlicer(), { fsNames: false });
+  // Stands for APFS: a path is found under either spelling of the folder's case.
+  const disk = s.scanner as unknown as { lstat(fs: string): Stats | null };
+  const lstat = disk.lstat.bind(s.scanner);
+  disk.lstat = (fs) => lstat(fs) ?? lstat(fs.replace(/^d(?=\/|$)/, "D"));
+  renameSync(path.join(s.root, "d"), path.join(s.root, "D"));
+  await s.scanner.scan("full");
+  assert.deepEqual([...s.live().keys()].filter((key) => key === "d" || key.startsWith("d/")), []);
+  assert.equal(tombstones(s).length, 12);
+});
+
+test("what was below a folder a file replaced is deleted with no pause", async (t) => {
+  const slicer = new PauseSlicer();
+  const s = await pacedShare(t, slicer);
+  for (let file = 0; file < 10; file++) s.write(`other/f${file}`);
+  await s.scanner.scan("full");
+  rmSync(path.join(s.root, "d"), { recursive: true });
+  rmSync(path.join(s.root, "other"), { recursive: true });
+  s.write("d", "now a file");
+  const seen: Array<{ deleted: number; belowTheFile: number }> = [];
+  slicer.look = () => {
+    const deleted = tombstones(s).length;
+    if (deleted) seen.push({ deleted, belowTheFile: [...s.live().keys()].filter((key) => key.startsWith("d/")).length });
+  };
+  await s.scanner.scan("full");
+  assert.ok(seen.some((look) => look.deleted < 22), "the unrelated deletes are still paced");
+  // A peer that pulled the file beside the folder's old content would keep the folder instead.
+  assert.deepEqual(seen.filter((look) => look.belowTheFile), []);
+  assert.equal(tombstones(s).length, 22);
+});
+
+for (const complete of [false, true]) {
+  test(`a scan stopped between delete batches is finished by the next one (${complete ? "deleting" : "first scan: dropping, never deleting"})`, async (t) => {
+    const slicer = new PauseSlicer();
+    const s = await pacedShare(t, slicer);
+    // An interrupted first scan: rows are indexed, the generation has no complete scan.
+    if (!complete) s.db.writeTx(() => s.db.updateShare(s.key, { fullScanAt: null }));
+    const indexed = s.rows().length;
+    rmSync(path.join(s.root, "d"), { recursive: true });
+    const gone = () => indexed - s.live().size;
+    slicer.look = () => { if (gone()) slicer.aborted = true; };
+    assert.equal((await s.scanner.scan("full")).error, "Scan stopped");
+    assert.equal(gone(), 4);
+    if (!complete) assert.equal(s.db.share(s.key)!.fullScanAt, null);
+    slicer.look = undefined;
+    slicer.aborted = false;
+    await s.scanner.scan("full");
+    assert.deepEqual([...s.live().keys()], ["keep.txt"]);
+    assert.equal(tombstones(s).length, complete ? 12 : 0);
+  });
+}
