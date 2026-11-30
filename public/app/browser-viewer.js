@@ -587,7 +587,9 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
       const unavailable = result.unavailableNodes || [];
       get("discovery-status").hidden = !unavailable.length;
       get("discovery-status").textContent = unavailable.length
-        ? `Some accounts could not be checked: ${unavailable.map((node) => `${machineName(node.nodeId)}: ${node.reason}`).join("; ")}. Reconnect to retry.` : "";
+        ? `${unavailable.map((node) => /unreachable/i.test(node.reason || "")
+          ? `${machineName(node.nodeId)} is offline, so browsers and accounts stored on it are not listed.`
+          : `Accounts on ${machineName(node.nodeId)} could not be checked: ${String(node.reason || "no reason given").replace(/[.\s]+$/, "")}.`).join(" ")} Reconnect to retry.` : "";
     }
   }
   function refreshSessionList() {

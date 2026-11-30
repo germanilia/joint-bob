@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.353.13 — 2026-12-01
+
+- **Browser sign-in card reads properly in a narrow panel:** the site address was squeezed into a column one letter wide and ran down the card. The title, address, session details and help now stack beside the Done button.
+- **Offline machine notice in the Browser panel:** it now says which machine is offline and that the browsers and accounts stored on it are not listed, instead of repeating an internal reason ending in a double period.
+
 ## 2.353.12 — 2026-12-01
 
 - **Agents keep checkouts current:** the worktree instructions agents receive now tell them to compare the project folder and each worktree with upstream before judging what is uncommitted, to bring a stale one current with reconcile-main, and to back up before any reset that discards files.

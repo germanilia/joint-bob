@@ -263,7 +263,7 @@ test("machine overrides affect new starts, never the viewed account owner", asyn
 test("partial machine discovery is visible without losing attached accounts", async () => {
   const f = await fixture();
   try {
-    assert.match(f.get("discovery-status").textContent, /offline.*Peer unreachable/);
+    assert.equal(f.get("discovery-status").textContent, "offline is offline, so browsers and accounts stored on it are not listed. Reconnect to retry.");
     assert.equal(f.get("session-select").children.length, 2);
   } finally { f.viewer.dispose(); }
 });
