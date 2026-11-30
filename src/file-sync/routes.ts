@@ -16,6 +16,8 @@ const FILES = "/api/cluster/v2/files";
 const MAX_BODY_BYTES = 1024 * 1024;
 const OFF = "File sync is off on this node";
 const STARTING = "File sync is starting on this node";
+/** Not "off"/"starting": a peer retries this later instead of treating the engine as off (sync.ts engineNotRunning). */
+const BUSY = "File sync is busy on this node; try again later";
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "transfer-encoding", "upgrade", "proxy-connection", "te", "trailer"]);
 
 function machineOnly(response: Response): string {
@@ -23,12 +25,14 @@ function machineOnly(response: Response): string {
   return response.locals.machineNodeId as string;
 }
 
-/** ZodError → 400, ClusterV2HttpError → its status, a worker that went away → 503; anything else is the app's 500. */
+/** ZodError → 400, ClusterV2HttpError → its status, a worker that went away or did not answer in time → 503; anything else is the app's 500. */
 function mapError(error: unknown, response: Response, next: NextFunction): void {
   if (response.headersSent) { response.destroy(error instanceof Error ? error : undefined); return; }
   if (error instanceof z.ZodError) { sendError(response, 400, "Invalid request"); return; }
   if (error instanceof ClusterV2HttpError) { sendError(response, error.statusCode, error.message); return; }
   if ((error as { code?: unknown })?.code === "not-running" || /File sync worker (is not running|stopped)/.test((error as Error)?.message ?? "")) { sendError(response, 503, OFF); return; }
+  // bridge.send's timeout: the worker is busy (a long scan or a saturated host), which its own utilization samples record.
+  if (/File sync worker did not answer serve\b/.test((error as Error)?.message ?? "")) { sendError(response, 503, BUSY); return; }
   next(error);
 }
 
