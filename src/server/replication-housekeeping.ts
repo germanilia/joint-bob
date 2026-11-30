@@ -34,6 +34,8 @@ export const EVENT_HISTORY_DAYS: Readonly<Record<string, number>> = { "model.usa
 export const SETTLED_PROMPT_DAYS = 1;
 export const INBOX_DAYS = 14;
 const HUB_QUEUE_DAYS = 1;
+/** How often, and after what pause, a page waits again for a write lock another process holds. */
+const LOCK_RETRIES = 5, LOCK_RETRY_MS = 1_000;
 /** Rows handled per transaction. node:sqlite is synchronous, so a page holds the event loop. */
 const PAGE = 500;
 /** Expressions the relay log's expiry index is built on; queries must repeat them exactly. */
@@ -49,13 +51,29 @@ function ensureHousekeepingSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS cluster_v2_relay_log_expiry ON cluster_v2_relay_log(${RELAY_TYPE}, ${RELAY_CREATED});`);
 }
 
-/** Runs one page in its own savepoint and yields before the next; `step` says whether more remain. */
+/**
+ * Runs one page in its own transaction and yields before the next; `step` says whether more remain.
+ * Each page reads and then deletes. In a deferred transaction (which a savepoint opens) that fails at
+ * once with "database is locked" when another connection wrote in between, and a backlog of 100,000
+ * rows never got past its first pages on a busy machine. An immediate one takes the write lock first
+ * and waits for it. Inside a caller's transaction it stays a savepoint.
+ */
 async function pages(db: DatabaseSync, step: () => boolean): Promise<void> {
   for (;;) {
-    db.exec("SAVEPOINT replication_housekeeping");
+    const nested = db.isTransaction;
     let more: boolean;
-    try { more = step(); db.exec("RELEASE replication_housekeeping"); }
-    catch (error) { db.exec("ROLLBACK TO replication_housekeeping; RELEASE replication_housekeeping"); throw error; }
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        db.exec(nested ? "SAVEPOINT replication_housekeeping" : "BEGIN IMMEDIATE");
+      } catch (error) {
+        // Another process held the write lock past this connection's busy timeout: let it finish.
+        if (nested || attempt >= LOCK_RETRIES || !/database is locked/i.test(String(error))) throw error;
+        await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
+        continue;
+      }
+      try { more = step(); db.exec(nested ? "RELEASE replication_housekeeping" : "COMMIT"); break; }
+      catch (error) { db.exec(nested ? "ROLLBACK TO replication_housekeeping; RELEASE replication_housekeeping" : "ROLLBACK"); throw error; }
+    }
     if (!more) return;
     await new Promise((resolve) => setImmediate(resolve));
   }

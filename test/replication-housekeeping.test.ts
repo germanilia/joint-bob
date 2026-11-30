@@ -189,3 +189,42 @@ test("a sent or removed queued prompt drops the events that carried its text; it
   // A node that never queued a prompt has no tombstone table.
   assert.equal((await housekeepReplication(database(), NOW)).settledPrompts, 0);
 });
+
+test("a page takes the write lock before it reads, so another process writing meanwhile does not fail the run", async () => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const { Worker } = await import("node:worker_threads");
+  const directory = await mkdtemp(path.join(tmpdir(), "housekeeping-"));
+  try {
+    const file = path.join(directory, "node.db");
+    const db = new DatabaseSync(file);
+    db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000");
+    ensureHubSchema(db);
+    db.exec("BEGIN");
+    for (let index = 0; index < 6000; index += 1) relay(db, "model.usage", expired("model.usage"));
+    db.exec("COMMIT");
+    // A second connection on its own thread commits writes all through the run, as the supervisor and workers do.
+    const writer = new Worker(`
+      const { DatabaseSync } = require("node:sqlite");
+      const { workerData, parentPort } = require("node:worker_threads");
+      const db = new DatabaseSync(workerData);
+      db.exec("PRAGMA busy_timeout=5000");
+      const insert = db.prepare("INSERT INTO cluster_v2_relay_log(cluster_id,event_id,event,signature,from_node_id) VALUES('cluster-2',?,'{}','sig','node-c')");
+      let n = 0, stop = false;
+      parentPort.on("message", () => { stop = true; });
+      const tick = () => { if (stop) { db.close(); parentPort.postMessage(n); return; } for (let i = 0; i < 20; i += 1) insert.run("w" + (n += 1)); setImmediate(tick); };
+      tick();
+    `, { eval: true, workerData: file });
+    try {
+      const result = await housekeepReplication(db, NOW);
+      assert.equal(result.expiredRelay, 6000);
+    } finally {
+      const written = new Promise<number>((resolve) => writer.once("message", resolve));
+      writer.postMessage("stop");
+      assert.ok(await written > 0, "the other connection wrote during the run");
+      await writer.terminate();
+      db.close();
+    }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

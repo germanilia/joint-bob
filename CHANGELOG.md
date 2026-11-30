@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.353.11 — 2026-11-30
+
+- **Cluster history cleanup finishes on a busy machine:** the cleanup that trims old usage and queued-message history stopped with "database is locked" as soon as another part of the app wrote at the same moment, so a large backlog was never cleared. It now waits its turn and carries on.
+
 ## 2.353.10 — 2026-11-30
 
 - **Teams on the phone:** New now offers Team, and a Teams tab opens or switches between your teams.
