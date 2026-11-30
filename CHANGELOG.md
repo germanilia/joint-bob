@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.349.4 — 2026-11-30
+
+- **Take back here:** the read-only notice that offers to take a conversation back now looks like the other takeover notices, with the same amber strip and button.
+
 ## 2.349.3 — 2026-11-30
 
 - **Take over here:** the button offered when a conversation's machine does not answer now looks like the other ownership buttons, instead of a plain grey browser button that wrapped onto two lines. The strip around it is laid out the same way whatever message it shows.

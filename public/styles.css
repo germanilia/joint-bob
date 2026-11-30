@@ -1941,10 +1941,10 @@ textarea.activity-rule-text { min-height: 54px; }
 .done-conversation-notice { flex-wrap: wrap; }
 .done-conversation-notice .conversation-lock-copy { flex: 1 1 260px; }
 .done-conversation-notice .conversation-lock-actions { flex: 0 0 auto; }
-#conversationTakeBackButton { white-space: nowrap; border-color: var(--accent); color: var(--accent); font-weight: 600; }
+#conversationTakeBackButton { white-space: nowrap; }
 .conversation-lock-copy strong { color: var(--amber); font-size: 12px; font-weight: 600; }
-.done-conversation-notice { background: color-mix(in srgb, var(--accent) 8%, var(--header)); }
-.done-conversation-notice .conversation-lock-copy strong { color: var(--accent); }
+.done-conversation-notice:not(:has(#conversationTakeBackButton:not([hidden]))) { background: color-mix(in srgb, var(--accent) 8%, var(--header)); }
+.done-conversation-notice:not(:has(#conversationTakeBackButton:not([hidden]))) .conversation-lock-copy strong { color: var(--accent); }
 .routing-warning { margin: 0 18px 8px; padding: 9px 12px; border: 1px solid color-mix(in srgb, var(--amber) 50%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--amber) 10%, var(--panel)); color: var(--text); font-size: 12px; }
 .conversation-lock-copy span { color: var(--muted); font-size: 12px; line-height: 1.4; }
 .conversation-lock-status:empty { display: none; }
