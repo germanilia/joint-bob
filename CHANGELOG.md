@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.353.2 — 2026-11-30
+
+- **File sync:** when a machine's file sync is too busy to answer another machine within 60 seconds, it now answers that it is busy, and the other machine tries again later, instead of failing with an error and sending an error report.
+
 ## 2.353.1 — 2026-11-30
 
 - Deleting a queued message just as it starts is refused with a warning, "Queued prompt is already starting; use Stop to end its turn", instead of an error and an error report.
