@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.352.2 — 2026-11-30
+
+- **Learning:** see and edit cluster and project lessons in Settings, ask an agent for explanations or changes, and inspect routing decisions. Each node can opt in to contributing while still applying shared lessons when contribution is off.
+
 ## 2.352.1 — 2026-11-30
 
 - **Files on another machine:** opening a file, image or attachment held by a machine that is away or too busy to answer within 30 seconds now says the machine did not answer, try again when it is back, instead of failing with an error and sending an error report.
