@@ -50,6 +50,8 @@ const sidebarList = makeNode('div', 'team-sidebar-list');
 sidebarList.id = 'teamSidebarList';
 sidebarList.dataset.testid = 'team-sidebar-list';
 const sidebarNewBtn = makeButton('+ New team', 'team-sidebar-new', () => startNewTeam().catch(fail));
+const workspaceNewTeam = document.querySelector('#workspaceNewTeam');
+workspaceNewTeam.addEventListener('click', () => startNewTeam().catch(fail));
 sidebarNewBtn.id = 'teamSidebarNew';
 sidebarNewBtn.className = 'ghost compact team-sidebar-new';
 sidebarSection.append(sidebarHead, sidebarList, sidebarNewBtn);
@@ -165,6 +167,17 @@ function selectTeamById(teamId, preferredTab = 'live') {
   switchTeamTab(preferredTab);
 }
 
+export async function openTeamPicker() {
+  await loadTeams(true, { fresh: false });
+  const teams = [...hubTeams.values()];
+  if (!teams.length) { toast('No teams yet. Tap + and choose Team to create one.'); return; }
+  const teamId = teams.length === 1 ? teams[0].id : await chooseOption({
+    eyebrow: 'Teams', title: 'Open a team', confirmLabel: 'Open',
+    options: teams.map(item => ({ value: item.id, label: item.name || item.clusterName, hint: item.local ? '' : `Hosted on ${item.hostName}` })),
+  });
+  if (teamId) selectTeamById(teamId);
+}
+
 function renderSidebarTeams() {
   sidebarList.replaceChildren();
   const activeId = select.value.startsWith('remote:') ? select.value.slice(7) : select.value;
@@ -233,6 +246,7 @@ let creatingTeam = false;
 
 /** Creating a team takes a while (every machine is asked first), so the button shows that it is working. */
 function showTeamCreating(busy) {
+  workspaceNewTeam.disabled = busy;
   sidebarNewBtn.disabled = busy;
   sidebarNewBtn.setAttribute('aria-busy', String(busy));
   sidebarNewBtn.textContent = busy ? 'Creating team…' : '+ New team';
