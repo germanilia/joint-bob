@@ -125,6 +125,8 @@ test("empty states never stack up in the transcript", async () => {
   assert.match(app, /function showChatEmptyState\(title, copy\) \{\s*elements\.messages\.querySelector\("\.empty-state"\)\?\.remove\(\);/);
   // Disconnect status belongs in its own strip, never inside the transcript.
   assert.match(html, /id="reconnectBanner"[^>]*data-testid="chat-reconnect-banner"/);
+  // The takeover offer in that strip is styled like the other ownership buttons, not left to the browser.
+  assert.match(html, /<button class="primary compact reconnect-takeover" id="reconnectTakeoverButton"/);
   assert.match(app, /socket\.addEventListener\("close"[\s\S]*?setConnecting\(true/);
   assert.doesNotMatch(app, /showChatEmptyState\("Cannot connect"/);
 });

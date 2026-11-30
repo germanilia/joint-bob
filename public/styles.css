@@ -1539,6 +1539,9 @@ select.chat-toolbar-control {
 
 .reconnect-banner { display: flex; align-items: center; justify-content: center; gap: 9px; padding: 7px 12px; border-top: 1px solid var(--line); color: var(--amber); background: color-mix(in srgb, var(--amber) 7%, transparent); font-size: 12px; font-weight: 550; }
 .reconnect-banner[hidden] { display: none; }
+/* With a takeover on offer it is an ownership notice, laid out like .conversation-lock whatever the message's length. */
+.reconnect-banner:has(.reconnect-takeover:not([hidden])) { justify-content: flex-start; padding: 12px 14px; background: color-mix(in srgb, var(--amber) 8%, var(--header)); }
+.reconnect-takeover { margin-inline-start: auto; white-space: nowrap; }
 .reconnect-dots { display: inline-flex; gap: 4px; }
 .reconnect-dots i { width: 5px; height: 5px; border-radius: 999px; background: currentColor; animation: reconnect-dot 1.05s ease-in-out infinite; }
 .reconnect-dots i:nth-child(2) { animation-delay: 0.15s; }

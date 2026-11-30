@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.349.3 — 2026-11-30
+
+- **Take over here:** the button offered when a conversation's machine does not answer now looks like the other ownership buttons, instead of a plain grey browser button that wrapped onto two lines. The strip around it is laid out the same way whatever message it shows.
+
 ## 2.349.2 — 2026-11-30
 
 - **Browser sign-in:** when the connection drops while the app checks for a browser sign-in waiting in another conversation, it now shows only the usual "No connection to Joint Bob" notice, instead of also showing an error and sending an error report.
