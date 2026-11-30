@@ -13,6 +13,7 @@ import { classifyPoolAttemptFailure, memberModelLadder, resolvePoolModelSettings
 import { ConversationOwnershipError } from "../src/conversation-ownership.js";
 import { withGuardianBypass } from "../src/guardian/bypass.js";
 import { poolMemberCompatible } from "../src/provider-profiles/pool-sharing.js";
+import { socketMessageSchema } from "../src/server/schemas.js";
 
 const require = createRequire(import.meta.url);
 function load(file: string, dependencies: Record<string, any>, extra = ""): any {
@@ -245,6 +246,20 @@ test("signed authors remain local only for this node and trusted twins", async (
   assert.deepEqual(await receiver.peerAuthor("teammate", person), { ...person, homeNodeId: "teammate" });
   const visitor = { ...person, homeNodeId: "visitor-home" };
   assert.deepEqual(await receiver.peerAuthor("node", visitor), visitor);
+});
+
+test("model and reasoning picks from a relayed socket configure the session as its author", async () => {
+  const f = fixture("profile");
+  f.dependencies.socketMessageSchema = socketMessageSchema;
+  f.shared.session.status = () => ({ availableThinkingLevels: ["high"], thinkingLevel: "high" });
+  const configured: Array<string | undefined> = [];
+  const configure = f.shared.session.configure;
+  f.shared.session.configure = async (value: unknown) => { configured.push(actingAccount()?.accountId); return configure(value); };
+  // A socket another node relays names its person only as the author; no account acts for its messages here.
+  for (const message of [{ type: "setModel", provider: "claude", modelId: "opus", level: "high" }, { type: "setThinking", level: "high" }, { type: "cycleThinking" }, { type: "cycleModel" }]) {
+    await asNode(() => f.exports.handleHarnessChatMessage(f.connection, Buffer.from(JSON.stringify(message))));
+  }
+  assert.deepEqual(configured, ["viewer", "viewer", "viewer", "viewer"], "the person's subscriptions decide the model, not this machine's own sign-in");
 });
 
 test("a pool turn restores saved settings on its first member and uses the default after switching", async () => {

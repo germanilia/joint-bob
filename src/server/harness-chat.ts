@@ -106,6 +106,9 @@ const drains = new Map<string, Promise<void>>();
 
 /** A command refused because a turn is running: an answer to the person, shown as a warning and never reported. */
 class ConversationBusyError extends Error {}
+
+/** A pick the conversation's connections do not offer, such as a signed-out provider: answered to the person, not a server fault. */
+class ModelUnavailableError extends Error {}
 const idleWakes = new Map<string, () => void>();
 const pausedDrains = new Set<string>();
 const stops = new Map<string, Promise<void>>();
@@ -1472,7 +1475,7 @@ async function restartHarnessSession(connection: HarnessChatConnection): Promise
   // Other windows on this conversation reconnect and reopen it themselves.
   for (const client of others) send(client, { type: "sessionFileChanged" });
   await ensureCurrentSession(connection);
-  await connection.shared.session.configure(settings);
+  await configureAsPerson(connection, settings);
   sendHarnessStatus(connection.shared);
   send(connection.socket, { type: "restarted" });
   void drainHarnessPromptQueue(connection).catch(promptQueueFailed(connection));
@@ -1530,25 +1533,25 @@ async function controls(connection: HarnessChatConnection, message: ReturnType<t
     const provider = message.provider ?? getHarness(connection.engine).configuration?.fixedProvider;
     if (!provider || !message.modelId) throw new Error("Model is required");
     if (connection.engine === "pi" && !(await chatPiModels(connection)).some((model) => model.provider === provider && model.id === message.modelId)) {
-      throw new Error(`Model is not available with this conversation's connections: ${provider}/${message.modelId}`);
+      throw new ModelUnavailableError(`Model is not available with this conversation's connections: ${provider}/${message.modelId}`);
     }
     const current = connection.shared.session.settings();
     let settings = { ...current, provider, modelId: message.modelId };
     if (message.level) settings.reasoning = message.level;
     else if (connection.engine === "pi") settings = await offeredReasoning(settings, current);
     await (await getHarnessRuntime(connection.engine)).validateSettings(settings);
-    await connection.shared.session.configure(settings);
+    await configureAsPerson(connection, settings);
     recordQueueSettings(queueKey(connection), currentSettings(connection));
     markRoutingManual(connection);
     sendHarnessStatus(connection.shared);
     return true;
   }
-  if (message.type === "setThinking" || message.type === "setEffort") { const reasoning = message.level ?? message.effort; if (!reasoning) throw new Error("Reasoning level is required"); await connection.shared.session.configure({ ...connection.shared.session.settings(), reasoning }); recordQueueSettings(queueKey(connection), currentSettings(connection)); markRoutingManual(connection); sendHarnessStatus(connection.shared); return true; }
+  if (message.type === "setThinking" || message.type === "setEffort") { const reasoning = message.level ?? message.effort; if (!reasoning) throw new Error("Reasoning level is required"); await configureAsPerson(connection, { ...connection.shared.session.settings(), reasoning }); recordQueueSettings(queueKey(connection), currentSettings(connection)); markRoutingManual(connection); sendHarnessStatus(connection.shared); return true; }
   if (message.type === "cycleThinking") {
     const status = connection.shared.session.status();
     const index = status.availableThinkingLevels.indexOf(status.thinkingLevel);
     const reasoning = status.availableThinkingLevels[(index + 1) % status.availableThinkingLevels.length];
-    await connection.shared.session.configure({ ...connection.shared.session.settings(), reasoning });
+    await configureAsPerson(connection, { ...connection.shared.session.settings(), reasoning });
     recordQueueSettings(queueKey(connection), currentSettings(connection)); markRoutingManual(connection); sendHarnessStatus(connection.shared); return true;
   }
   if (message.type === "cycleModel") {
@@ -1557,12 +1560,21 @@ async function controls(connection: HarnessChatConnection, message: ReturnType<t
     const settings = connection.shared.session.settings();
     const index = available.findIndex((model) => model.provider === settings.provider && model.id === settings.modelId);
     const model = available[(index + 1) % available.length];
-    await connection.shared.session.configure({ ...settings, provider: model.provider, modelId: model.id });
+    await configureAsPerson(connection, { ...settings, provider: model.provider, modelId: model.id });
     recordQueueSettings(queueKey(connection), currentSettings(connection)); markRoutingManual(connection); sendHarnessStatus(connection.shared); return true;
   }
   if (message.type === "rename") { await connection.shared.session.rename(message.name ?? ""); await setSessionTitle(connection.conversationId, message.name ?? ""); broadcastToProject(connection.project.id, { type: "sessionsChanged" }); return true; }
   if (message.type === "setSafeguards") { if (message.safeguardsEnabled === undefined) throw new Error("Safeguards setting is required"); try { await connection.shared.session.setSafeguards(message.safeguardsEnabled); } finally { sendHarnessStatus(connection.shared); void drainHarnessPromptQueue(connection).catch(promptQueueFailed(connection)); } return true; }
   return false;
+}
+
+/**
+ * A model or reasoning pick reads the subscriptions of the person whose turns use it, as the model list does.
+ * A socket relayed from another node carries that person only as its author, so without this a pool's
+ * model would be looked up in this machine's own sign-ins.
+ */
+function configureAsPerson(connection: HarnessChatConnection, settings: HarnessModelSettings): Promise<void> {
+  return withPromptProfile(connection, connection, () => connection.shared.session.configure(settings));
 }
 
 async function queueCommand(connection: HarnessChatConnection, message: ReturnType<typeof socketMessageSchema.parse>): Promise<void> {
@@ -1753,9 +1765,9 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
   throw new Error(`Unknown chat command: ${message.type}`);
 }
 
-/** Ownership conflicts, busy refusals, another person's queued prompt and malformed commands are answers to the client, not server faults. */
+/** Ownership conflicts, busy or unavailable-model refusals, another person's queued prompt and malformed commands are answers to the client, not server faults. */
 function logChatFailure(context: string, connection: HarnessChatConnection, error: unknown): void {
-  if (error instanceof ConversationOwnershipError || error instanceof ConversationBusyError || error instanceof QueuedPromptEditorError || (error instanceof Error && error.name === "ZodError")) return;
+  if (error instanceof ConversationOwnershipError || error instanceof ConversationBusyError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || (error instanceof Error && error.name === "ZodError")) return;
   console.error(`${context} failed in ${connection.engine}:${connection.shared.session.id}`, error);
 }
 
@@ -1860,7 +1872,7 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
   }
   options.socket.on("message", (raw) => void handleHarnessChatMessage(connection, raw as Buffer).catch(async (error) => {
     logChatFailure("Chat command", connection, error);
-    send(options.socket, { type: "error", error: chatErrorMessage(error), ...(error instanceof ConversationBusyError || error instanceof QueuedPromptEditorError ? { warning: true } : {}) });
+    send(options.socket, { type: "error", error: chatErrorMessage(error), ...(error instanceof ConversationBusyError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError ? { warning: true } : {}) });
     if (error instanceof ConversationOwnershipError) send(options.socket, { type: "ownership", ownership: await describeConversationOwner(error.ownership, local.id) });
     sendHarnessStatus(connection.shared, options.socket);
   }));

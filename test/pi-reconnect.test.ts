@@ -196,3 +196,19 @@ test("changed Pi tools register a local write while later external transcript ed
   await waitFor(opened.messages, () => opened.messages.some(({ type }) => type === "sessionFileChanged"));
   await disconnect(opened);
 });
+
+test("a model switch no connection offers is refused as a warning, not a server fault", async () => {
+  const { id, file } = await savedConversation();
+  const opened = await connect(file, id);
+  const logged: unknown[][] = [];
+  const consoleError = console.error;
+  console.error = (...args: unknown[]) => { logged.push(args); consoleError(...args); };
+  try {
+    opened.socket.send(JSON.stringify({ type: "setModel", provider: "openai-codex", modelId: "gpt-6.2-astra" }));
+    await waitFor(opened.messages, () => opened.messages.some(({ type }) => type === "error"));
+  } finally {
+    console.error = consoleError;
+  }
+  assert.deepEqual(opened.messages.filter(({ type }) => type === "error"), [{ type: "error", error: "Model is not available with this conversation's connections: openai-codex/gpt-6.2-astra", warning: true }]);
+  assert.ok(!logged.some((args) => String(args[0]).startsWith("Chat command failed")), `Logged: ${JSON.stringify(logged)}`);
+});
