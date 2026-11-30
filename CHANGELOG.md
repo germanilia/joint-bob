@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.353.10 — 2026-11-30
+
+- **Teams on the phone:** New now offers Team, and a Teams tab opens or switches between your teams.
+- **Worktrees of a project that is not a Git repository:** an agent's `merge` or `pr` there failed with a raw git error and sent an error report. It is now refused with a clear message that points to Merge to project in the app.
+
 ## 2.353.9 — 2026-11-30
 
 - **Picking a model from another machine:** choosing a model or reasoning level in a conversation another machine runs could fail with "No API key for …" even though the model was offered, because the pick was checked against that machine's own sign-ins instead of yours. It now uses your subscriptions, as the model list and every turn do. A model your connections don't offer now shows a warning instead of an error report.
