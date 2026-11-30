@@ -5,7 +5,7 @@ import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { Applier } from "../src/file-sync/apply.js";
 import type { LocalEntry } from "../src/file-sync/db.js";
-import { ShareScanner } from "../src/file-sync/scanner.js";
+import { ShareScanner, Slicer } from "../src/file-sync/scanner.js";
 import { Trash } from "../src/file-sync/trash.js";
 import { Harness, NO_FAULTS, prng, runSeed, sha256, SHARE, type HarnessOptions } from "./file-sync-harness.js";
 
@@ -365,3 +365,45 @@ test("a seed replays the same operations", async () => {
   assert.ok(first.log.length > 50, `seed 13 logged only ${first.log.length} lines`);
   assert.deepEqual(second.log, first.log);
 });
+
+/* A scan records many deletes in batches, with a pause between them in which a peer can pull and apply. */
+for (const replaced of [false, true]) {
+  test(`a peer that syncs between delete batches ends with the same tree${replaced ? " (a file replaced the folder)" : ""}`, async (t) => {
+    const h = await harness(t, { core: { scanner: { batchSize: 4 } } });
+    const [a, b] = h.nodes;
+    for (let file = 0; file < 6; file++) {
+      h.write(a, `d/sub/deep/f${file}`, `deep ${file}`);
+      h.write(a, `d/f${file}`, `top ${file}`);
+      h.write(a, `other/f${file}`, `other ${file}`);
+    }
+    await h.scan(a, "full");
+    await h.quiesce();
+    const deleted = () => a.core.db.entries(SHARE).filter((row) => row.deleted).length;
+    const onPeer = () => h.listing(b).files.length;
+    const seenOnPeer: number[] = [];
+    const total = replaced ? 20 : 22;
+    const yielding = Slicer.prototype.maybeYield;
+    let syncing = false;
+    t.mock.method(Slicer.prototype, "maybeYield", async function (this: Slicer) {
+      await yielding.call(this);
+      if (syncing || deleted() === 0 || deleted() >= total) return;
+      syncing = true;
+      for (let round = 0; round < 12; round++) {
+        await h.advance(300);
+        await h.deliver(h.net.parked.length + 8);
+        await h.transfer(b);
+        await h.settle();
+      }
+      seenOnPeer.push(onPeer());
+      syncing = false;
+    });
+    if (replaced) h.dirToFile(a, "d"); else h.removeTree(a, "d");
+    h.removeTree(a, "other");
+    await h.scan(a, "full");
+    t.mock.restoreAll();
+    assert.ok(seenOnPeer.some((files) => files > (replaced ? 1 : 0) && files < 18), `the peer applied part of the delete during the scan (${seenOnPeer})`);
+    await h.quiesce();
+    assert.deepEqual((await h.check()).problems, []);
+    for (const node of [a, b]) assert.deepEqual(h.listing(node), { files: replaced ? ["d"] : [], dirs: [""], links: [] }, `${node.id}: nothing came back`);
+  });
+}

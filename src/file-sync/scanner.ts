@@ -175,6 +175,8 @@ interface Run {
   gone: Map<string, LocalEntry>;
   /** Directories marked gone with their subtree: seeing one again re-walks it. */
   goneDirs: Set<string>;
+  /** Folders a file or link took the place of. */
+  replaced: Set<string>;
   visited: Set<string>;
   errorKeys: Set<string>;
   errorOps: Map<string, { kind: "error" | "notice"; reason: string } | null>;
@@ -311,7 +313,7 @@ export class ShareScanner {
 
   private newRun(): Run {
     return {
-      files: 0, hashedBytes: 0, changed: 0, tombstones: 0, pending: [], gone: new Map(), goneDirs: new Set(), visited: new Set(),
+      files: 0, hashedBytes: 0, changed: 0, tombstones: 0, pending: [], gone: new Map(), goneDirs: new Set(), replaced: new Set(), visited: new Set(),
       errorKeys: new Set(this.deps.db.errorPaths(this.ctx.key)), errorOps: new Map(), conflicts: new Set(), gitignoreDirs: new Set(),
       identity: null, epoch: this.epoch, complete: false, ancestors: new Map(),
     };
@@ -417,12 +419,13 @@ export class ShareScanner {
       }
       await this.afterGitignoreChanges(run);
       this.commit(run);
+      if (full) this.fullRequired = false;
+      await this.settleDeletes(run);
+      // Only now: a scan stopped between delete batches must not leave a first scan looking complete (its rows are dropped, not deleted).
       if (full) {
         this.assertCurrent(run);
         db.writeTx(() => db.updateShare(key, { fullScanAt: this.now(), rulesHash: this.ctx.matcher.hash }));
-        this.fullRequired = false;
       }
-      await this.settleDeletes(run);
       for (let attempt = 0; run.conflicts.size && attempt < 3; attempt++) {
         const paths = [...run.conflicts];
         run.conflicts.clear();
@@ -592,7 +595,7 @@ export class ShareScanner {
     }
     for (const [key, fs] of direct) {
       // A listing may have found a folder above it gone (or a link now): what was below went with it.
-      if (run.visited.has(key) || listed.has(parentKey(key)) || this.underGone(run, key)) continue;
+      if (run.visited.has(key) || listed.has(parentKey(key)) || this.under(run.goneDirs, key)) continue;
       await this.deps.slicer.maybeYield();
       let st: Stats | null;
       try {
@@ -614,8 +617,8 @@ export class ShareScanner {
     }
   }
 
-  private underGone(run: Run, key: string): boolean {
-    for (let above = parentKey(key); above; above = parentKey(above)) if (run.goneDirs.has(above)) return true;
+  private under(folders: ReadonlySet<string>, key: string): boolean {
+    for (let above = parentKey(key); above; above = parentKey(above)) if (folders.has(above)) return true;
     return false;
   }
 
@@ -825,7 +828,7 @@ export class ShareScanner {
 
   private async visitFile(run: Run, key: string, fs: string, fsName: string | null, st: Stats, row: LocalEntry | undefined): Promise<void> {
     const mode = st.mode & 0o777;
-    if (row && !row.deleted && row.type === DIRECTORY) this.markDescendantsGone(run, key);
+    if (row && !row.deleted && row.type === DIRECTORY) this.markReplaced(run, key);
     const live = row && !row.deleted && row.type === FILE ? row : undefined;
     if (live && live.size === st.size && live.fsMtimeMs === st.mtimeMs && live.mode === mode && live.ino === st.ino && live.ctimeMs === st.ctimeMs) {
       if (live.fsName !== fsName) this.queue(run, { kind: "touch", path: key, expect: live.seq, fs: this.fsFields(fsName, st) });
@@ -852,7 +855,7 @@ export class ShareScanner {
   }
 
   private visitSymlink(run: Run, key: string, fs: string, fsName: string | null, st: Stats, row: LocalEntry | undefined): void {
-    if (row && !row.deleted && row.type === DIRECTORY) this.markDescendantsGone(run, key);
+    if (row && !row.deleted && row.type === DIRECTORY) this.markReplaced(run, key);
     const live = row && !row.deleted && row.type === SYMLINK ? row : undefined;
     if (live && live.size === st.size && live.fsMtimeMs === st.mtimeMs && live.ino === st.ino && live.ctimeMs === st.ctimeMs && live.fsName === fsName) return;
     const target = readlinkSync(this.abs(fs), "utf8");
@@ -928,6 +931,11 @@ export class ShareScanner {
       if (isGitignore(key)) run.gitignoreDirs.add(parentKey(key));
     }
     this.settling.delete(key);
+    this.markDescendantsGone(run, key);
+  }
+
+  private markReplaced(run: Run, key: string): void {
+    run.replaced.add(key);
     this.markDescendantsGone(run, key);
   }
 
@@ -1017,25 +1025,60 @@ export class ShareScanner {
     if (written.length || dropped) this.deps.committed?.(written);
   }
 
-  /** Tombstones for the candidates of a complete scan: a synced path that is really gone is deleted on every peer, however many go at once. */
+  /**
+   * Tombstones for the candidates of a complete scan: a synced path that is really gone is deleted on every peer, however
+   * many go at once. The worker's other work runs between the batches (§5.1; 115K deletes in one go held it for two
+   * minutes), and peers can pull what is committed so far: deepest first, so none sees a folder deleted before its content.
+   */
   private async settleDeletes(run: Run): Promise<void> {
     if (!run.gone.size) return;
     this.assertCurrent(run);
-    // Candidates collected before a .gitignore change in the same run: what the rules ignore now leaves silently.
-    for (const row of [...run.gone.values()]) {
-      await this.deps.slicer.maybeYield();
-      if (this.classify(row.path, row.type === DIRECTORY)) this.queueDrop(run, row);
-    }
-    const rows = [...run.gone.values()];
+    // Below a folder a file or link replaced: that version is committed already, so these follow with no pause (a peer
+    // that saw the file beside the old content would keep the folder instead).
+    const first = (row: LocalEntry) => Number(this.under(run.replaced, row.path));
+    const rows = [...run.gone.values()].sort((a, b) => first(b) - first(a) || depth(b.path) - depth(a.path));
+    const unpaused = rows.filter(first).length;
     run.gone.clear();
-    // No complete scan of this generation yet: rows an interrupted first scan indexed leave without telling peers.
-    const kind = run.complete ? "tombstone" : "drop";
-    // Between slices, like the walk: a mass delete's 115k tombstones in one go once held the worker past every RPC's 60 s wait.
-    for (const row of rows) {
-      await this.deps.slicer.maybeYield();
-      this.queue(run, { kind, path: row.path, expect: row.seq });
+    const { batchSize } = this.options;
+    for (let start = 0; start < rows.length; start += batchSize) {
+      const paused = start > 0 && start >= unpaused;
+      if (paused) {
+        await this.deps.slicer.maybeYield();
+        this.assertCurrent(run);
+      }
+      const listings = new Map<string, Set<string>>();
+      for (const row of rows.slice(start, start + batchSize)) {
+        // Candidates collected before a .gitignore change in the same run: what the rules ignore now leaves silently.
+        // No complete scan of this generation yet: rows an interrupted first scan indexed leave without telling peers.
+        const kind = this.classify(row.path, row.type === DIRECTORY) || !run.complete ? "drop" : "tombstone";
+        const fs = row.fsName ?? row.path;
+        // Created again during a pause (a folder a peer just wrote into, say): scanned again, never deleted.
+        if (paused && kind === "tombstone" && this.cameBack(fs, listings)) run.conflicts.add(fs);
+        else this.queue(run, { kind, path: row.path, expect: row.seq });
+      }
+      this.commit(run);
     }
-    this.commit(run);
+  }
+
+  /**
+   * Whether a delete candidate is on disk: under exactly this spelling and below real folders (after a case-only rename,
+   * or behind a link, it is not). One that cannot be read counts as there: it is not confirmed gone.
+   */
+  private cameBack(fs: string, listings: Map<string, Set<string>>): boolean {
+    try {
+      if (!this.lstat(fs)) return false;
+      const names = fs.split("/");
+      for (let index = 0; index < names.length; index++) {
+        const parent = names.slice(0, index).join("/");
+        if (parent && !this.lstat(parent)?.isDirectory()) return false;
+        let listed = listings.get(parent);
+        if (!listed) listings.set(parent, listed = new Set(readdirSync(this.abs(parent)).map((name) => name.normalize("NFC"))));
+        if (!listed.has(names[index].normalize("NFC"))) return false;
+      }
+      return true;
+    } catch (error) {
+      return !isMissing(error);
+    }
   }
 
   /** The person confirmed that the replaced-looking folder is the share now: a new generation, then a full scan. */
