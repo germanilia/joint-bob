@@ -228,11 +228,11 @@ function syncRail() {
   const wide = (width, zoom) => innerWidth < 1024 ? width : Math.max(width, Math.min(width * zoom, innerWidth * 0.25));
   const side = innerWidth < 1024 ? 232 : wide(Math.min(288, Math.max(244, innerWidth * 0.19)), zoomOf("--ui-zoom-projects"));
   const list = body.classList.contains("chats-collapsed") ? 44 : wide(Math.min(336, Math.max(288, innerWidth * 0.2)), zoomOf("--ui-zoom-conversations"));
-  const narrow = two && innerWidth - side - list - 3 * 14 < READABLE_WITH_LISTS;
+  const narrow = two && !body.classList.contains("nav-fixed") && innerWidth - side - list - 3 * 14 < READABLE_WITH_LISTS;
   if (!narrow) railOpened = false;
   const auto = narrow && !railOpened && !body.classList.contains("projects-collapsed");
   body.classList.toggle("ws-auto-rail", auto);
-  elements.projectsPanel.classList.toggle("collapsed", auto || body.classList.contains("projects-collapsed"));
+  elements.projectsPanel.classList.toggle("collapsed", !body.classList.contains("nav-fixed") && (auto || body.classList.contains("projects-collapsed")));
 }
 addEventListener("resize", () => requestAnimationFrame(syncRail));
 byId("expandProjectsButton").addEventListener("click", () => {
@@ -241,6 +241,7 @@ byId("expandProjectsButton").addEventListener("click", () => {
 });
 byId("collapseProjectsButton").addEventListener("click", () => { railOpened = false; queueMicrotask(syncRail); });
 window.addEventListener("project-selected", syncColumn);
+window.addEventListener("app-nav-layout-changed", syncRail);
 
 const sidebar = byId("workspaceSide");
 const sidebarToggle = byId("workspaceSidebarToggle");
@@ -826,6 +827,8 @@ function placeColumnNotes() {
   if (bob) side.append(bob);
 }
 phoneWidth.addEventListener("change", placeColumnNotes);
+// Leaving a navigation layout puts the system messages back where it found them; on the phone they belong to Home.
+window.addEventListener("app-nav-layout-changed", (event) => { if (event.detail.layout === "classic") placeColumnNotes(); });
 placeColumnNotes();
 
 /** The phone's Home before the board has answered: the shape of what is coming (a card, then rows), not four empty headings. */

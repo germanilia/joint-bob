@@ -2,6 +2,7 @@
 
 export const elements = {
   projectList: document.querySelector("#projectList"),
+  spotlightGoto: document.querySelector("#spotlightGoto"),
   sessionList: document.querySelector("#sessionList"),
   projectsLoading: document.querySelector("#projectsLoading"),
   sessionsLoading: document.querySelector("#sessionsLoading"),

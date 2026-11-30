@@ -43,6 +43,7 @@
     <link rel="stylesheet" href="/bob-page.css" />
     <link rel="stylesheet" href="/workspace-cards.css" />
     <link rel="stylesheet" href="/phone-inbox.css" />
+    <link rel="stylesheet" href="/nav-layout.css" />
     <link rel="stylesheet" href="/paper.css" />
   </head>
   <body class="view-projects ws-column-inbox booting">
@@ -797,12 +798,13 @@
         <div>
           <span class="eyebrow">Go to</span>
           <h2>Search everything</h2>
-          <p>Open recent conversations, workspace windows, or any Settings tab. Search every project and conversation by name.</p>
+          <p>Type to find a page, an action, a project or a conversation.</p>
         </div>
         <label class="search-shell" for="spotlightInput">
           <span class="sr-only">Search conversations and workspace destinations</span>
           <input id="spotlightInput" type="search" role="combobox" aria-autocomplete="list" aria-controls="spotlightResults" aria-expanded="false" autocomplete="off" spellcheck="false" placeholder="Search or go to..." data-testid="spotlight-input" />
         </label>
+        <div class="spotlight-goto" id="spotlightGoto" role="group" aria-label="Go to" data-testid="spotlight-goto" hidden></div>
         <p class="picker-status" id="spotlightStatus" role="status" data-testid="spotlight-status"></p>
         <div class="spotlight-results" id="spotlightResults" role="listbox" data-testid="spotlight-results"></div>
         <div class="dialog-actions">
@@ -1151,8 +1153,12 @@
         <section class="settings-panel" id="settingsPanel-appearance" role="tabpanel" aria-labelledby="settingsTab-appearance" tabindex="0" hidden>
           <fieldset class="phase-settings settings-appearance" data-testid="settings-appearance">
             <legend>Theme, motion and size</legend>
+            <div class="settings-appearance-row settings-nav-layout-row">
+              <div class="settings-row-text"><strong>Layout</strong><span class="settings-hint">How the menu, projects and conversations are arranged on a wide window. Kept in this browser.</span></div>
+              <div class="nav-tiles" id="settingsNavLayouts" role="group" aria-label="Layout" data-testid="settings-nav-layouts"></div>
+            </div>
             <div class="settings-appearance-row">
-              <div class="settings-row-text"><strong>Theme</strong><span class="settings-hint">Colours only. The layout stays the same. Kept in this browser.</span></div>
+              <div class="settings-row-text"><strong>Theme</strong><span class="settings-hint">Colours only. Kept in this browser.</span></div>
               <div class="theme-tiles" id="settingsThemeTiles" role="radiogroup" aria-label="Theme" data-testid="settings-theme-tiles"></div>
             </div>
             <div class="settings-appearance-row">

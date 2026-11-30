@@ -40,6 +40,9 @@ export const CONVERSATION_FILTERS_KEY = "joint-bob-conversation-filters-open";
 /** The list of projects folds its own filter (clusters) the same way, behind the button beside its search box. */
 export const PROJECT_FILTERS_KEY = "joint-bob-project-filters-open";
 
+/** The desktop's navigation layout (public/app/nav-layout.js). Until one is chosen the app asks; the suite was written against classic. */
+export const NAV_LAYOUT_KEY = "joint-bob-nav-layout";
+
 /**
  * The suite was written against the project and conversation lists, which the desktop workspace shows when its left
  * column is in Projects; a person who never chose starts in Inbox. Every context this browser opens starts in Projects
@@ -50,14 +53,15 @@ function startInProjectsColumn(browser: Browser): Browser {
   const newContext = browser.newContext.bind(browser);
   browser.newContext = async (...args: Parameters<Browser["newContext"]>) => {
     const context = await newContext(...args);
-    await context.addInitScript(([key, filtersKey, projectFiltersKey, startViewKey]) => {
+    await context.addInitScript(([key, filtersKey, projectFiltersKey, startViewKey, layoutKey]) => {
       try {
+        if (localStorage.getItem(layoutKey) === null) localStorage.setItem(layoutKey, "classic");
         if (localStorage.getItem(startViewKey) === null) localStorage.setItem(startViewKey, "last");
         if (localStorage.getItem(key) === null) localStorage.setItem(key, "projects");
         if (localStorage.getItem(filtersKey) === null) localStorage.setItem(filtersKey, "1");
         if (localStorage.getItem(projectFiltersKey) === null) localStorage.setItem(projectFiltersKey, "1");
       } catch { /* opaque origins have no storage */ }
-    }, [WORKSPACE_COLUMN_KEY, CONVERSATION_FILTERS_KEY, PROJECT_FILTERS_KEY, START_VIEW_KEY]);
+    }, [WORKSPACE_COLUMN_KEY, CONVERSATION_FILTERS_KEY, PROJECT_FILTERS_KEY, START_VIEW_KEY, NAV_LAYOUT_KEY]);
     return context;
   };
   return browser;

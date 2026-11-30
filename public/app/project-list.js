@@ -23,6 +23,7 @@ import { closeWatchSocket } from "./socket.js";
 import { shared, state } from "./state.js";
 import { openProjectPathMapping } from "./workspaces.js";
 import { usageBadge } from "./usage-format.js";
+import { holdTreeConversations } from "./nav-tree.js";
 
 export function renderProjects() {
   // The badges, the menu count and the inbox read the same per-project counts as these rows,
@@ -32,6 +33,8 @@ export function renderProjects() {
   // A background refresh must not leave a menu floating over rows that just moved.
   queueMicrotask(refreshRowMenuAnchor);
   const projects = filteredProjects();
+  // The "tree" layout keeps the conversations inside this list (nav-layout.js): out before it is emptied, back after.
+  const reseatConversations = holdTreeConversations();
   elements.projectList.replaceChildren();
   if (state.projectsLoading) return;
   // A visitor's own projects at home show only while home answers; nothing stale is kept.
@@ -69,6 +72,7 @@ export function renderProjects() {
     }
   }
   drawChunked(elements.projectList, entries, { key: JSON.stringify([elements.projectSearchInput.value || "", [...state.projectClusterFilters]]), ensure: activeAt });
+  reseatConversations();
 }
 
 /** Remembered for this page view only — preferences live on the server and Web Storage is banned here. */

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.353.0 — 2026-11-30
+
+- **Choose your layout:** on a wide window the app now offers five arrangements: a top bar, a command bar, a bottom dock, a project tree, and the classic left column. It asks the first time it opens, and you can change it in Settings → Appearance. The phone is unchanged.
+- **Command search:** Cmd+K (Ctrl+K on Windows and Linux) opens the search, which now finds pages, actions such as New project or Mark done, and teams by typing, as well as projects and conversations.
+
 ## 2.352.3 — 2026-11-30
 
 - In a conversation several people share, changing, moving or deleting a queued message another person wrote is refused with a warning, "Only the prompt's author may change it", instead of an error and an error report.

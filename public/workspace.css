@@ -117,7 +117,7 @@
   }
   body:not(.focus-ui) .install-banner-copy { flex: 1 1 0; }
   body:not(.focus-ui) .install-banner-actions { flex: 1 0 100%; justify-content: flex-end; margin-left: 0; }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .install-banner { width: 300px; }
+  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .install-banner { width: 300px; }
   /* Dark themes draw a hairline instead of a shadow. */
   :root[data-theme="dark"] body:not(.focus-ui) :is(#controlCenterPanel, #workspaceGroupPage),
   :root[data-theme="dark"] body:not(.focus-ui) #chatPanel::before,
@@ -142,7 +142,7 @@
 
   body:not(.focus-ui) .ws-sidebar-toggle { display: inline-flex; flex: none; }
   .ws-sidebar-toggle[aria-expanded="false"] svg { transform: scaleX(-1); }
-  body:not(.focus-ui):not(.projects-collapsed, .ws-auto-rail) .ws-sidebar-resize {
+  body:not(.focus-ui):is(.nav-fixed, :not(.projects-collapsed, .ws-auto-rail)) .ws-sidebar-resize {
     display: block; position: relative; z-index: 2; grid-area: 1 / 1 / -1 / 2; justify-self: end;
     width: var(--ws-gap); margin-right: calc(-1 * var(--ws-gap)); cursor: col-resize; touch-action: none;
   }
@@ -390,13 +390,13 @@
      end and show when the pointer or the keyboard is on the row (the title then ends before them); a pinned row keeps
      its pin in sight, and a touch screen keeps ⋮, which also pins. --row-lead is the room a row's own mark takes
      there: the count of its sub-agent conversations. */
-  body:not(.focus-ui) #projectList .list-row,
+  body:not(.focus-ui) #projectList .project-group > .list-row,
   body:not(.focus-ui) #sessionList .list-row-main { --row-lead: 4px; --row-end: calc(var(--row-lead) + 2px); position: relative; display: flex; align-items: center; min-width: 0; border-radius: 12px; }
   body:not(.focus-ui) #sessionList .list-row:is(.has-children, .has-ticket) > .list-row-main { --row-lead: 36px; }
   body:not(.focus-ui) #sessionList .list-row.has-children.has-ticket > .list-row-main { --row-lead: 68px; }
-  body:not(.focus-ui) #projectList .list-row:hover,
+  body:not(.focus-ui) #projectList .project-group > .list-row:hover,
   body:not(.focus-ui) #sessionList .list-row-main:hover { background: color-mix(in srgb, var(--paper-raised) 55%, transparent); }
-  body:not(.focus-ui) #projectList .list-row.active,
+  body:not(.focus-ui) #projectList .project-group > .list-row.active,
   body:not(.focus-ui) #sessionList .list-row.active > .list-row-main { background: var(--panel); box-shadow: var(--shadow-soft); }
   body:not(.focus-ui) :is(#projectList .project-card, #sessionList .session-card),
   body:not(.focus-ui) :is(#projectList .project-card, #sessionList .session-card):is(:hover, .active) {
@@ -410,11 +410,11 @@
   body:not(.focus-ui) :is(#projectList .project-card, #sessionList .session-card)[data-color]:is(:hover, .active) { box-shadow: none; }
   body:not(.focus-ui) #projectList .project-card,
   body:not(.focus-ui) #projectList .project-card:is(:hover, .active) { padding-left: 26px; }
-  body:not(.focus-ui) #projectList .list-row::before {
+  body:not(.focus-ui) #projectList .project-group > .list-row::before {
     content: ""; position: absolute; left: 10px; top: 15px; width: 8px; height: 8px; border-radius: 50%;
     background: color-mix(in srgb, var(--muted) 45%, transparent); pointer-events: none;
   }
-  body:not(.focus-ui) #projectList .list-row[data-color]::before { background: var(--project-hue); }
+  body:not(.focus-ui) #projectList .project-group > .list-row[data-color]::before { background: var(--project-hue); }
   body:not(.focus-ui) #sessionList .list-row-main[data-color]::before {
     content: ""; position: absolute; left: 3px; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--project-hue); pointer-events: none;
   }
@@ -447,7 +447,7 @@
   /* Two fixed slots at the right edge of every row, so titles and row heights never change on hover: ⋯ (always visible)
      in the last, the pin in the one before it. A pinned row shows its pin there; the other rows reveal it on hover or
      focus (a touch screen has no hover: the menu also pins). The open menu is placed under or over ⋯, never over the pin. */
-  body:not(.focus-ui) :is(#projectList .list-row, #sessionList .list-row-main) { --row-end: calc(var(--row-lead) + 62px); }
+  body:not(.focus-ui) :is(#projectList .project-group > .list-row, #sessionList .list-row-main) { --row-end: calc(var(--row-lead) + 62px); }
   body:not(.focus-ui) :is(#projectList, #sessionList) .pin-button { right: calc(var(--row-lead) + 30px); }
   body:not(.focus-ui) :is(#projectList, #sessionList) .row-menu-button { right: var(--row-lead); opacity: 1; color: color-mix(in srgb, var(--text) 72%, transparent); }
   body:not(.focus-ui) :is(#projectList, #sessionList) .pin-button { color: color-mix(in srgb, var(--text) 72%, transparent); }
@@ -489,23 +489,23 @@
   /* Each column folds on its own chevron ([ and ]). The left column folds to a rail of icons with its expand button;
      a window too narrow for both columns folds it by itself (.ws-auto-rail, app/workspace.js syncRail). The
      conversations fold to a strip with theirs. */
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .shell { --ws-col-side: 64px; }
+  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .shell { --ws-col-side: 64px; }
   body:not(.focus-ui).chats-collapsed .shell { --ws-col-list: 40px; }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) :is(.ws-title, .ws-search, .ws-place-label, .ws-place-note, .ws-me-copy, .ws-me > svg, .ws-groups) { display: none !important; }
+  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) :is(.ws-title, .ws-search, .ws-place-label, .ws-place-note, .ws-me-copy, .ws-me > svg, .ws-groups) { display: none !important; }
   .ws-search-rail { display: none; }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-search-rail { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 36px; margin: 0 auto; padding: 0; border: 0; border-radius: 12px; background: transparent; box-shadow: none; color: var(--muted); }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-search-rail:hover { background: var(--field); color: var(--text); }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-search-rail svg { width: 18px; height: 18px; }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-brand { flex-direction: column; justify-content: center; padding-inline: 0; }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-new-button { width: 32px; padding: 0; justify-content: center; font-size: 0; }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) :is(.ws-place, .ws-me) { justify-content: center; padding: 0; }
+  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-search-rail { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 36px; margin: 0 auto; padding: 0; border: 0; border-radius: 12px; background: transparent; box-shadow: none; color: var(--muted); }
+  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-search-rail:hover { background: var(--field); color: var(--text); }
+  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-search-rail svg { width: 18px; height: 18px; }
+  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-brand { flex-direction: column; justify-content: center; padding-inline: 0; }
+  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-new-button { width: 32px; padding: 0; justify-content: center; font-size: 0; }
+  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) :is(.ws-place, .ws-me) { justify-content: center; padding: 0; }
   /* Folded, the foot stacks: the person (themes) over the Settings gear, both still one click away. */
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-foot { flex-direction: column; }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-me { flex: none; width: 100%; min-height: 40px; }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) :is(.ws-side, .ws-foot) { padding-left: 10px; }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-places { display: grid; }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .ws-places .control-icon-badge { position: absolute; top: 1px; right: 2px; min-width: 16px; height: 15px; margin: 0; padding: 0 4px; font-size: 10px; }
-  body:not(.focus-ui):is(.projects-collapsed, .ws-auto-rail) .shell > #projectsPanel { display: flex; margin-left: 10px; }
+  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-foot { flex-direction: column; }
+  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-me { flex: none; width: 100%; min-height: 40px; }
+  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) :is(.ws-side, .ws-foot) { padding-left: 10px; }
+  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-places { display: grid; }
+  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .ws-places .control-icon-badge { position: absolute; top: 1px; right: 2px; min-width: 16px; height: 15px; margin: 0; padding: 0 4px; font-size: 10px; }
+  body:not(.focus-ui):not(.nav-fixed):is(.projects-collapsed, .ws-auto-rail) .shell > #projectsPanel { display: flex; margin-left: 10px; }
   body:not(.focus-ui) :is(#projectsPanel, #chatsPanel).collapsed .panel-rail { align-items: center; padding-top: 6px; }
   body:not(.focus-ui) .view-panel.collapsed > :not(.panel-rail) { display: none !important; }
   body:not(.focus-ui) .view-panel.collapsed .panel-rail { display: flex; }

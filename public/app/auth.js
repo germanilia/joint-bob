@@ -236,6 +236,8 @@ export async function initializeApplication() {
   await loadProjects();
   if (!state.initialSessionId && !state.initialSessionPath) setMobileView(startingView(preferences));
   state.preferencesLoaded = true;
+  // A person who has not chosen a navigation layout is asked now (nav-layout.js).
+  window.dispatchEvent(new CustomEvent("app-signed-in"));
   void showWhatsNew(preferences.lastSeenVersion).catch((error) => console.warn("Could not load the changelog", error));
   if (state.initialProjectId || state.initialSessionPath) {
     savePreferencesInBackground({ activeProjectId: state.activeProjectId, activeSessionPath: state.activeSessionPath, activeSessionId: state.activeSessionId });

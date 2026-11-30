@@ -60,6 +60,7 @@ import "./app/icons.js";
 import "./app/quick-tooltips.js";
 import "./app/row-menu.js";
 import "./app/project-list.js";
+import "./app/nav-layout.js";
 import "./app/reviews.js";
 import "./app/recents.js";
 import "./app/running.js";
