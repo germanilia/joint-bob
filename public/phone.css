@@ -14,7 +14,7 @@
   body.focus-ui:is(.view-projects, .view-sessions, .view-control) .ph-tabs, #settingsDialog[open] > .ph-tabs { display: grid; }
   #settingsDialog:has(#settingsForm[data-mobile-view="panel"]) > .ph-tabs { display: none; }
   .ph-tabs {
-    position: fixed; z-index: 50; left: 0; right: 0; bottom: 0; grid-template-columns: repeat(4, minmax(0, 1fr)); height: var(--ph-tabs-h);
+    position: fixed; z-index: 50; left: 0; right: 0; bottom: 0; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: var(--ph-tabs-h);
     padding: 4px max(8px, env(safe-area-inset-right, 0px)) max(4px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
     background: var(--bg); box-shadow: 0 -1px 0 var(--line);
   }

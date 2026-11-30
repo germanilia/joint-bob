@@ -1,10 +1,10 @@
-// The phone (≤ 700 px, body.focus-ui): Home, the four tabs and the New button. Home is the projects view with the
+// The phone (≤ 700 px, body.focus-ui): Home, the bottom tabs and the New button. Home is the projects view with the
 // workspace column on Inbox (the desktop's own choice, workspace.js): a greeting with what waits, the search that also
-// asks Bob, then the same three groups as the desktop's left column. The tabs are Inbox, Bob (the control center),
-// Projects (the project list, then a project's conversations) and Settings; Costs is in every screen's ⋯ sheet.
+// asks Bob, then the same three groups as the desktop's left column. Costs is in every screen's ⋯ sheet.
 // Spec: "Layout › Phone" in docs/superpowers/specs/2026-11-10-ui-redo-paper-design.md. Styles: public/phone.css.
 
 import { openAppearance } from "./appearance.js";
+import { openTeamPicker } from "./control-team.js";
 import { currentMobileView, setMobileView } from "./layout.js";
 import { openSpotlight } from "./spotlight.js";
 import { toast } from "./shell.js";
@@ -63,7 +63,7 @@ search.addEventListener("click", () => openSpotlight(""));
 function activeTab() {
   if (settingsDialog.open) return "settings";
   const view = currentMobileView();
-  if (view === "control") return "bob";
+  if (view === "control") return body.classList.contains("team-context-active") ? "teams" : "bob";
   if (view === "sessions") return "projects";
   if (view === "projects") return body.classList.contains("ws-column-inbox") ? "inbox" : "projects";
   return "";
@@ -87,7 +87,8 @@ function go(tab) {
   }
   // Leaving Settings saves what waits, as its own back button does.
   if (settingsDialog.open) byId("cancelSettingsButton").click();
-  if (tab === "bob") { setMobileView("control"); syncTabs(); return; }
+  if (tab === "bob") { byId("openControlCenterButton").click(); return; }
+  if (tab === "teams") { openTeamPicker().catch((error) => toast.error(error.message)); return; }
   window.dispatchEvent(new CustomEvent("workspace-place", { detail: { place: tab } }));
   if (currentMobileView() !== "projects") setMobileView("projects");
   syncTabs();
@@ -117,6 +118,7 @@ window.addEventListener("app-view-changed", () => {
   syncTabs();
 });
 window.addEventListener("workspace-column-changed", syncTabs);
+window.addEventListener("team-context-changed", syncTabs);
 
 /* ---------- start ---------- */
 
