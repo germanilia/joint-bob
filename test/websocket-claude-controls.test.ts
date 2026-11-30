@@ -143,6 +143,22 @@ test("Claude tool and compact commands work over the chat WebSocket", async () =
       const errors = messages.slice(busyStart).filter((message) => message.type === "error");
       assert.deepEqual(errors, [{ type: "error", error: "Wait for the current turn to finish before compacting", warning: true }]);
       assert.ok(!logged.some((args) => String(args[0]).startsWith("Chat command failed")), `Logged: ${JSON.stringify(logged)}`);
+
+      // Another person's queued message in a shared conversation stays theirs: deleting it is refused as a warning, not a fault.
+      const { enqueuePrompt, listQueuedPrompts, setPromptQueuePaused } = await import("../src/prompt-queue.js");
+      const ready = messages.find((message) => message.type === "ready") as { conversationId: string };
+      const queueKey = `${project.id}:${ready.conversationId}`;
+      setPromptQueuePaused(queueKey, true);
+      const theirs = enqueuePrompt(queueKey, "Their message", "Their message", {
+        messageText: "Their message", promptSuffix: "", displaySuffix: "", attachmentPaths: [], settings: null,
+        author: { accountId: "b".repeat(32), username: "Another", email: null, homeNodeId: null },
+      });
+      const refusedStart = messages.length;
+      socket.send(JSON.stringify({ type: "cancelQueuedPrompt", queueId: theirs.id, queueRevision: theirs.revision }));
+      await waitFor(messages, () => messages.slice(refusedStart).some((message) => message.type === "error"));
+      assert.deepEqual(messages.slice(refusedStart).filter((message) => message.type === "error"), [{ type: "error", error: "Only the prompt's author may change it", warning: true }]);
+      assert.deepEqual(listQueuedPrompts(queueKey).map(({ id }) => id), [theirs.id], "their message stays queued");
+      assert.ok(!logged.some((args) => String(args[0]).startsWith("Chat command failed")), `Logged: ${JSON.stringify(logged)}`);
     } finally {
       console.error = consoleError;
     }
