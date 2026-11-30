@@ -112,7 +112,7 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
       prepare: async destination => {
         await attachAutomationSecrets(webhook, webhook.target.projectId, destination.engine, destination.sessionId);
         bindWebhookConversation(db, webhook.id, project.id, destination.sessionId, local.id, destination.isNew);
-        if (destination.isNew) setWebhookConversationHistory(db, project.id, destination.sessionId, webhook.id, webhook.hideFromHistory, local.id);
+        if (destination.isNew) setWebhookConversationHistory(db, project.id, destination.sessionId, webhook.id, webhook.hideFromHistory, local.id, true);
       },
       onStarted: destination => {
         activeSessionId = destination.sessionId;

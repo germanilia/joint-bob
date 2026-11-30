@@ -226,7 +226,36 @@ export function sessionIsVisible(session, projectId = state.activeProjectId) {
   // Other projects' snapshots already exclude schedules hidden from history on the server.
   return (session.guardianPending || visibility.done === true || !isDoneConversation(session))
     && (!session.cronTaskId || (visibility.scheduled === true
-      && (!active || (state.knownCronTaskIds.has(session.cronTaskId) && !state.hiddenCronTaskIds.has(session.cronTaskId)))));
+      && (!active || (state.knownCronTaskIds.has(session.cronTaskId) && !state.hiddenCronTaskIds.has(session.cronTaskId)))))
+    // A conversation a webhook started is an automation run like a scheduled one. An assistant
+    // chat is a conversation with a person, so it stays. Hidden webhooks never reach the page.
+    && (!isWebhookRun(session) || visibility.scheduled === true);
+}
+
+/** Started by a webhook delivery, not by a person. */
+export function isWebhookRun(session) {
+  return Boolean(session.webhookHistory && !session.webhookHistory.assistant);
+}
+
+function transcriptName(sessionPath) {
+  return sessionPath.replace(/\\/g, "/").split("/").at(-1);
+}
+
+/**
+ * Tells whether a row belongs in the active project's list. A sub-agent run follows the
+ * conversation that started it: with that one hidden (done, or an automation run), the
+ * sub-agent rows would otherwise be drawn as conversations of their own.
+ */
+function listVisibility() {
+  const byPath = new Map(state.sessions.map((session) => [session.path, session]));
+  const byName = new Map(state.sessions.map((session) => [transcriptName(session.path), session]));
+  const shown = (session, seen) => {
+    if (!sessionIsVisible(session)) return false;
+    if (!session.parentSessionPath || session.guardianPending || seen.has(session.path)) return true;
+    const parent = byPath.get(session.parentSessionPath) || byName.get(transcriptName(session.parentSessionPath));
+    return !parent || parent === session || shown(parent, new Set([...seen, session.path]));
+  };
+  return (session) => shown(session, new Set());
 }
 
 function matchesWorktree(session) {
@@ -241,12 +270,13 @@ function matchesClassification(session) {
 /** Status chips combine: choosing Running and Needs review shows both. None chosen is All. */
 function matchesChatFilters(session) {
   if (!state.chatFilters.size) return true;
-  return [...state.chatFilters].some((filter) => filter === "cron" ? Boolean(session.cronTaskId) : sessionChatState(session) === filter);
+  return [...state.chatFilters].some((filter) => filter === "cron" ? Boolean(session.cronTaskId) || isWebhookRun(session) : sessionChatState(session) === filter);
 }
 
 export function updateChatFilterCounts() {
-  const sessions = state.sessions.filter((session) => matchesClassification(session) && matchesWorktree(session) && sessionMatchesClusters(session) && sessionIsVisible(session));
-  const counts = { all: sessions.length, active: 0, review: 0, done: 0, cron: sessions.filter(session => session.cronTaskId).length };
+  const visible = listVisibility();
+  const sessions = state.sessions.filter((session) => matchesClassification(session) && matchesWorktree(session) && sessionMatchesClusters(session) && visible(session));
+  const counts = { all: sessions.length, active: 0, review: 0, done: 0, cron: sessions.filter(session => session.cronTaskId || isWebhookRun(session)).length };
   for (const session of sessions) counts[sessionChatState(session)] += 1;
   for (const count of elements.chatFilters.querySelectorAll("[data-filter-count]")) {
     count.textContent = counts[count.dataset.filterCount];
@@ -255,8 +285,9 @@ export function updateChatFilterCounts() {
 
 export function filteredSessions() {
   const query = normalizedQuery(elements.sessionSearchInput.value || "");
+  const visible = listVisibility();
   return state.sessions.filter((session) => {
-    if (!matchesClassification(session) || !matchesWorktree(session) || !sessionMatchesClusters(session) || !sessionIsVisible(session)) return false;
+    if (!matchesClassification(session) || !matchesWorktree(session) || !sessionMatchesClusters(session) || !visible(session)) return false;
     const searchableText = `${shortSessionTitle(session)}\n${session.firstMessage || ""}\n${session.path || ""}`.toLowerCase();
     if (query && !searchableText.includes(query)) return false;
     return matchesChatFilters(session);

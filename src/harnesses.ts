@@ -283,11 +283,11 @@ export function orderSessionFamilies(sessions: SessionSummary[], rootLimit = Inf
     ordered.push(session);
     for (const child of children.get(session.path) ?? []) append(child);
   };
-  // Scheduled runs stay hidden until the reader asks for them, so they draw on their own
-  // allowance; an hourly task would otherwise push every other conversation out of the list.
+  // Scheduled and webhook runs stay hidden until the reader asks for them, so they draw on their
+  // own allowance; an hourly task or a busy webhook would otherwise push every other conversation out.
   const kept = { ordinary: 0, scheduled: 0 };
   for (const root of roots) {
-    if (kept[root.cronTaskId || root.webhookHistory?.hidden ? "scheduled" : "ordinary"]++ < rootLimit) append(root);
+    if (kept[root.cronTaskId || (root.webhookHistory && !root.webhookHistory.assistant) ? "scheduled" : "ordinary"]++ < rootLimit) append(root);
   }
   return ordered;
 }

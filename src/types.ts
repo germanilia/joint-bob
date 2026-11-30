@@ -93,7 +93,7 @@ export interface SessionSummary {
   /** The title as the list and header show it, in title case. The stored title stays as named. */
   displayTitle?: string;
   cronTaskId?: string;
-  webhookHistory?: { webhookId: string; hidden: boolean; updatedAt: string };
+  webhookHistory?: { webhookId: string; hidden: boolean; updatedAt: string; /** An assistant chat: a conversation with a person, never filed with automation runs. */ assistant?: boolean };
   silentReviewFrom?: string;
   silentReviewUntil?: string;
   usage?: import("./usage-types.js").UsageTotals;

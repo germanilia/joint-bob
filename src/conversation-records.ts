@@ -21,7 +21,7 @@ export interface ConversationRecord {
   originNodeId: string;
   taskId: string | null;
   cronTaskId?: string;
-  webhookHistory?: { webhookId: string; hidden: boolean; updatedAt: string };
+  webhookHistory?: { webhookId: string; hidden: boolean; updatedAt: string; /** An assistant chat: a conversation with a person, never filed with automation runs. */ assistant?: boolean };
   /** Last reviewable activity before the silent run(s), or epoch for a new conversation. */
   silentReviewFrom?: string;
   /** Last transcript activity covered by those silent runs. */
@@ -230,13 +230,13 @@ export async function recordedConversationWorktrees(projectId: string): Promise<
   return worktrees;
 }
 
-export function setWebhookConversationHistory(db: DatabaseSync, projectId: string, sessionId: string, webhookId: string, hidden: boolean, originNodeId: string): void {
+export function setWebhookConversationHistory(db: DatabaseSync, projectId: string, sessionId: string, webhookId: string, hidden: boolean, originNodeId: string, assistant = false): void {
   const value = db.prepare("SELECT * FROM conversation_records WHERE project_id=? AND session_id=?").get(projectId, sessionId) as Record<string, unknown> | undefined;
   if (!value) return; // A retained webhook binding may refer to a deleted conversation.
   const existing = row(value);
-  if (existing.webhookHistory?.webhookId === webhookId && existing.webhookHistory.hidden === hidden) return;
+  if (existing.webhookHistory?.webhookId === webhookId && existing.webhookHistory.hidden === hidden && (existing.webhookHistory.assistant === true) === assistant) return;
   const now = new Date(Math.max(Date.now(), Date.parse(existing.webhookHistory?.updatedAt ?? existing.updatedAt) + 1)).toISOString();
-  const webhookHistory = { webhookId, hidden, updatedAt: now };
+  const webhookHistory = { webhookId, hidden, updatedAt: now, ...(assistant ? { assistant } : {}) };
   const record = { ...existing, webhookHistory, updatedAt: now, originNodeId };
   db.exec("BEGIN IMMEDIATE");
   try {

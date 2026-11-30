@@ -15,7 +15,7 @@ export async function updateWebhookHistory(webhook: Webhook): Promise<void> {
   const bindings = db.prepare("SELECT project_id,conversation_id FROM webhook_conversation_bindings WHERE webhook_id=? AND created_conversation=1")
     .all(webhook.id) as Array<{ project_id: string; conversation_id: string }>;
   for (const binding of bindings) {
-    setWebhookConversationHistory(db, binding.project_id, binding.conversation_id, webhook.id, current.hideFromHistory, owner.id);
+    setWebhookConversationHistory(db, binding.project_id, binding.conversation_id, webhook.id, current.hideFromHistory, owner.id, current.target.kind === "assistant");
   }
   for (const projectId of new Set(bindings.map(binding => binding.project_id))) broadcastToProject(projectId, { type: "sessionsChanged" });
 }
