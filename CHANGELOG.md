@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.353.14 — 2026-12-01
+
+- **Show automations covers webhooks:** conversations started by a webhook stayed in a project's list whatever the checkbox said, because only scheduled tasks obeyed it. They now stay out until "Show automations" (was "Show scheduled") is on, the scheduled chip counts them, and a busy webhook no longer pushes ordinary conversations out of the list. Assistant chats stay visible; ones created before this version are filed with automations until their webhook is saved again.
+- **Sub-agent runs follow their conversation:** when the conversation that started a sub-agent was hidden (marked done, or an automation run), each sub-agent run appeared as a conversation of its own with a `[Claude]` title. They now leave the list together with it.
+
 ## 2.353.13 — 2026-12-01
 
 - **Browser sign-in card reads properly in a narrow panel:** the site address was squeezed into a column one letter wide and ran down the card. The title, address, session details and help now stack beside the Done button.
