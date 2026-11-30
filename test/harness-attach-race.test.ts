@@ -48,8 +48,8 @@ function fixture(overrides: Record<string, any> = {}) {
     },
   };
   const frames: any[] = [];
-  const listeners = new Map<string, () => void>();
-  const socket = { on: (type: string, listener: () => void) => listeners.set(type, listener), readyState: 1, frames };
+  const listeners = new Map<string, (raw?: Buffer) => void>();
+  const socket = { on: (type: string, listener: (raw?: Buffer) => void) => listeners.set(type, listener), readyState: 1, frames };
   const options: any = { socket, project: { id: "project" }, engine: "pi", sessionId: "conversation", conversationId: "conversation", cwd: "/synthetic", accountIds: [], readOnly: false, ownership: {}, autoStartPrompt: null };
   const mocks: Record<string, any> = {
     resourceOwner: () => undefined, flags: {}, getProjectLock: async () => null,
@@ -120,6 +120,8 @@ function fixture(overrides: Record<string, any> = {}) {
     scheduledReport: () => { scheduled = true; backgroundBusy = true; messages.push({ role: "assistant", text: "terminal report" }); },
     finishBackground: () => { backgroundBusy = false; },
     closeSocket: () => { socket.readyState = 3; listeners.get("close")?.(); },
+    // A command arriving on the attached socket, answered the way the page sees it.
+    receive: (frame: unknown) => listeners.get("message")!(Buffer.from(JSON.stringify(frame))),
   };
 }
 test("execution-only attach skips browser history before accepting a scheduled prompt", async () => {
@@ -290,6 +292,28 @@ test("visible starting prompt remains fenced against mutation and duplicate disp
     assert.equal(f.executions(), 1);
     assert.equal(visiblePromptCount(f.frames), 1);
   } finally { f.startRelease.release(); f.finish.release(); await dispatch; }
+});
+
+test("deleting a prompt that has just started is a warning for the page, not a logged fault", async () => {
+  // The failure handler tells these refusals apart from faults by class.
+  const f = fixture({ ConversationOwnershipError: class extends Error {}, QueuedPromptEditorError: class extends Error {}, chatErrorMessage: (error: Error) => error.message });
+  f.holdStart();
+  const dispatch = f.exports.dispatch(f.connection, f.queued);
+  await f.startEntered.promise;
+  const logged: unknown[][] = [];
+  const consoleError = console.error;
+  console.error = (...args: unknown[]) => { logged.push(args); };
+  try {
+    await f.exports.attachHarnessChat(f.options);
+    // The page still showed the prompt as queued when the person tapped Delete.
+    f.receive({ type: "cancelQueuedPrompt", queueId: f.queued.id, queueRevision: 1 });
+    for (let turn = 0; turn < 100 && !f.frames.some(frame => frame.type === "error"); turn++) await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(f.frames.filter(frame => frame.type === "error"), [{ type: "error", error: "Queued prompt is already starting; use Stop to end its turn", warning: true }]);
+    assert.deepEqual(logged, [], "a correct refusal must not reach the error reports");
+  } finally {
+    console.error = consoleError;
+    f.startRelease.release(); f.finish.release(); await dispatch;
+  }
 });
 
 test("already attached client keeps one prompt through starting and claim", async () => {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.353.1 — 2026-11-30
+
+- Deleting a queued message just as it starts is refused with a warning, "Queued prompt is already starting; use Stop to end its turn", instead of an error and an error report.
+
 ## 2.353.0 — 2026-11-30
 
 - **Choose your layout:** on a wide window the app now offers five arrangements: a top bar, a command bar, a bottom dock, a project tree, and the classic left column. It asks the first time it opens, and you can change it in Settings → Appearance. The phone is unchanged.
