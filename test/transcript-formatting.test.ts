@@ -127,6 +127,7 @@ test("empty states never stack up in the transcript", async () => {
   assert.match(html, /id="reconnectBanner"[^>]*data-testid="chat-reconnect-banner"/);
   // The takeover offer in that strip is styled like the other ownership buttons, not left to the browser.
   assert.match(html, /<button class="primary compact reconnect-takeover" id="reconnectTakeoverButton"/);
+  assert.match(html, /<button class="primary compact" id="conversationTakeBackButton"/);
   assert.match(app, /socket\.addEventListener\("close"[\s\S]*?setConnecting\(true/);
   assert.doesNotMatch(app, /showChatEmptyState\("Cannot connect"/);
 });
