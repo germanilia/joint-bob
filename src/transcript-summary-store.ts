@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { openNodeDatabase } from "./node-database.js";
+import { withoutDiskFlush } from "./sqlite-statements.js";
 import { resolveDataDirectory } from "./data-directory.js";
 
 /**
@@ -31,7 +32,9 @@ export function storedTranscriptSummary<T>(kind: string, file: string): T | unde
 }
 
 export function storeTranscriptSummary(kind: string, file: string, value: unknown): void {
-  summaryDatabase().prepare("INSERT INTO transcript_summaries VALUES(?,?,?) ON CONFLICT(kind, file) DO UPDATE SET payload=excluded.payload").run(kind, file, JSON.stringify(value));
+  const db = summaryDatabase();
+  // A summary can be rebuilt from its transcript, so a power cut may lose it.
+  withoutDiskFlush(db, () => db.prepare("INSERT INTO transcript_summaries VALUES(?,?,?) ON CONFLICT(kind, file) DO UPDATE SET payload=excluded.payload").run(kind, file, JSON.stringify(value)));
 }
 
 export function forgetTranscriptSummary(kind: string, file: string): void {

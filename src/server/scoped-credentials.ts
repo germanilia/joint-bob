@@ -10,6 +10,7 @@ import {clearSecretAccountFiles,decryptSecretValue,encryptSecretValue,ensureSecr
 import {ensureSelectedSharingSchema} from '../selected-sharing.js';
 import {mayShareProject,sharedProjectIds} from './sharing-files.js';
 import {presentReplicationPeers,replicationPeers,signedPeerPost} from './replication-v2.js';
+import { withoutDiskFlush } from '../sqlite-statements.js';
 
 const scopeSchema=z.object({type:z.enum(['workspace','project','conversation']),id:z.string().min(1).max(300),projectIds:z.array(z.string().min(1).max(300)).min(1).max(10000),clusterIds:z.array(z.string().uuid()).max(100).optional()}).strict();
 const grantSchema=z.object({clusterId:z.string().uuid(),nodeId:z.string().min(1).max(300).nullable()}).strict();
@@ -180,9 +181,13 @@ export async function flushScopedCredentials():Promise<void>{
    // The full description is the authority: the signature can miss a rule it does not read (ownership),
    // so the description is rebuilt now and then, and still sent only when it differs.
    if(last?.payload!==payload)await signedPeerPost(peer,'/api/cluster/v2/credentials/scoped',{accounts});
-   sent.set(peer.nodeId,{signature,payload,checkedAt:Date.now()});db.prepare('DELETE FROM cluster_v2_scoped_secret_errors WHERE peer_id=?').run(peer.nodeId);
+   sent.set(peer.nodeId,{signature,payload,checkedAt:Date.now()});withoutDiskFlush(db,()=>db.prepare('DELETE FROM cluster_v2_scoped_secret_errors WHERE peer_id=?').run(peer.nodeId));
   }
-  catch(error){sent.delete(peer.nodeId);db.prepare('INSERT OR REPLACE INTO cluster_v2_scoped_secret_errors VALUES(?,?)').run(peer.nodeId,error instanceof Error?error.message:'Scoped credentials failed');}
+  catch(error){
+   sent.delete(peer.nodeId);
+   // Written again on every pass while a peer fails, so a power cut may lose it rather than every pass waiting for the disk.
+   withoutDiskFlush(db,()=>db.prepare('INSERT OR REPLACE INTO cluster_v2_scoped_secret_errors VALUES(?,?)').run(peer.nodeId,error instanceof Error?error.message:'Scoped credentials failed'));
+  }
  }
 }
 /** What was last delivered to each peer, by sentSignature. Kept in memory: after a restart everything is sent once. */

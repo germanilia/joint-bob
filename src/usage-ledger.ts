@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { openNodeDatabase } from "./node-database.js";
+import { withoutDiskFlush } from "./sqlite-statements.js";
 import { resolveDataDirectory } from "./data-directory.js";
 import { enqueueReplicationEvent, ensureReplicationSchema, resolveProjectAlias, type ReplicationEvent } from "./replication.js";
 import { usageDifficultySchema, usageEventSchema, type UsageDifficulty, type UsageDimension, type UsageEvent, type UsageFilters, type UsageTotals } from "./usage-types.js";
@@ -38,7 +39,9 @@ export function usageIngestFingerprint(key: string): { fingerprint: string; stat
   return usageDatabase().prepare("SELECT fingerprint,status FROM usage_ingest_files WHERE file_key=?").get(key) as { fingerprint: string; status: string } | undefined;
 }
 export function saveUsageIngestFingerprint(key: string, fingerprint: string, status: string): void {
-  usageDatabase().prepare("INSERT INTO usage_ingest_files(file_key,fingerprint,status) VALUES(?,?,?) ON CONFLICT(file_key) DO UPDATE SET fingerprint=excluded.fingerprint,status=excluded.status").run(key, fingerprint, status);
+  const db = usageDatabase();
+  // Losing it only means the transcript is imported again, which changes nothing already saved.
+  withoutDiskFlush(db, () => db.prepare("INSERT INTO usage_ingest_files(file_key,fingerprint,status) VALUES(?,?,?) ON CONFLICT(file_key) DO UPDATE SET fingerprint=excluded.fingerprint,status=excluded.status").run(key, fingerprint, status));
 }
 
 /**
@@ -579,9 +582,10 @@ export function upsertUsageInventory(value: { projectId: string; conversationId:
   const previous = db.prepare("SELECT conversation_id conversationId FROM usage_inventory WHERE project_id=? AND engine=? AND session_id=?")
     .get(value.projectId, value.engine, value.sessionId) as { conversationId: string } | undefined;
   // Every listing re-reports every session; an unchanged row must not rewrite the database.
-  const { changes } = db.prepare(`INSERT INTO usage_inventory(project_id,conversation_id,session_id,engine,title,classification,usage_status) VALUES(?,?,?,?,?,?,?) ON CONFLICT(project_id,engine,session_id) DO UPDATE SET conversation_id=excluded.conversation_id,title=excluded.title,classification=excluded.classification,usage_status=excluded.usage_status
+  // Listings report every session again after a restart, so a power cut may lose this.
+  const { changes } = withoutDiskFlush(db, () => db.prepare(`INSERT INTO usage_inventory(project_id,conversation_id,session_id,engine,title,classification,usage_status) VALUES(?,?,?,?,?,?,?) ON CONFLICT(project_id,engine,session_id) DO UPDATE SET conversation_id=excluded.conversation_id,title=excluded.title,classification=excluded.classification,usage_status=excluded.usage_status
     WHERE conversation_id IS NOT excluded.conversation_id OR title IS NOT excluded.title OR classification IS NOT excluded.classification OR usage_status IS NOT excluded.usage_status`)
-    .run(value.projectId, value.conversationId, value.sessionId, value.engine, value.title, value.classification, value.usageStatus);
+    .run(value.projectId, value.conversationId, value.sessionId, value.engine, value.title, value.classification, value.usageStatus));
   if (!Number(changes)) return;
   // Only the conversations the row left and joined count it. Dropping the whole project's totals
   // on each new row recomputed every conversation in it, about 100 a second on 2026-11-23 while a
