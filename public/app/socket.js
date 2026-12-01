@@ -842,6 +842,7 @@ const INVALIDATION_HANDLERS = {
   recentsChanged: () => loadRecentSessions().catch((error) => console.warn(error)),
   worktreesChanged: () => loadWorktrees().catch((error) => console.warn(error)),
   profileChanged: () => reloadTravellingPreferences().catch((error) => console.warn(error)),
+  claudeProfileReadiness: (payload) => document.dispatchEvent(new CustomEvent("claude-profile-readiness", { detail: payload })),
 };
 
 /** Runs the loader for an invalidation notice; false when the payload is not one. */

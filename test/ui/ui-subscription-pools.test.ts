@@ -35,9 +35,10 @@ test("subscription pools are built in their own tab, editable, testable, and clu
 
   // A signed-in Claude profile offers Pi's Claude models (provider "anthropic") as fallbacks.
   const { profiles } = await page.evaluate(async () => (await fetch("/api/provider-profiles")).json()) as { profiles: Array<{ id: string; label: string }> };
-  const claudeAuth = path.join(node.dataDir, "provider-profile-auth", profiles.find((item) => item.label === "Claude work")!.id, "auth.json");
+  const claudeId = profiles.find((item) => item.label === "Claude work")!.id;
+  const claudeAuth = path.join(node.dataDir, "provider-profile-auth", claudeId, "auth.json");
   await mkdir(path.dirname(claudeAuth), { recursive: true, mode: 0o700 });
-  await writeFile(claudeAuth, JSON.stringify({ anthropic: { type: "oauth", access: "fixture-access", refresh: "fixture-refresh", expires: Date.now() + 3_600_000 } }), { mode: 0o600 });
+  await writeFile(claudeAuth, JSON.stringify({ anthropic: { type: "oauth", access: "fixture-access", refresh: "fixture-refresh", expires: Date.now() + 8 * 3_600_000 } }), { mode: 0o600 });
   await page.reload();
   await page.getByTestId("settings-open-button").click();
   await page.getByTestId("settings-tab-connections").click();
@@ -85,6 +86,20 @@ test("subscription pools are built in their own tab, editable, testable, and clu
   assert.match(await pool.innerText(), /claude-fallback-test-model/);
   assert.match(await pool.innerText(), /pi-fallback-test-model/);
   assert.match(await pool.innerText(), /Not used yet/);
+  const memberStatus = pool.locator(`[data-pool-status-id="${claudeId}"]`);
+  await memberStatus.filter({ hasText: /^Ready on this node$/ }).waitFor();
+  await page.evaluate(async (profileId) => {
+    const { handleSocketPayload } = await import("/app/socket.js");
+    handleSocketPayload({ type: "claudeProfileReadiness", profileId, readiness: "reauthenticate", message: "Claude rejected the saved sign-in." });
+  }, claudeId);
+  await memberStatus.filter({ hasText: /^Sign in again$/ }).waitFor();
+  await page.getByTestId("provider-profiles-tab-profiles").click();
+  await page.getByTestId("provider-profile-provider-claude").click();
+  const claudeCard = page.getByTestId("provider-profile-row").filter({ hasText: "Claude work" });
+  await claudeCard.getByTestId("provider-profile-status").getByText("Ready on this node", { exact: true }).waitFor();
+  assert.equal(await claudeCard.getByTestId("provider-profile-signout").isVisible(), true);
+  await page.getByTestId("provider-profiles-tab-pools").click();
+  await memberStatus.filter({ hasText: /^Ready on this node$/ }).waitFor();
 
   await pool.getByTestId("subscription-pool-test").click();
   const simulated = page.getByTestId("subscription-pool-simulation-result");

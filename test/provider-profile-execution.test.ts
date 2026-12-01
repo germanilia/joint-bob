@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { createProviderProfile, setProviderProfileSelection } from "../src/provider-profiles/store.js";
 import { claudeProfileEnvironment, prepareClaudeProfile, prepareClaudeExecution, profileDirectory } from "../src/provider-profiles/claude.js";
 import { createSessionModelRuntime } from "../src/provider-profiles/pi.js";
-import { openAIAuthPath, persistOpenAIProfileCredential, profileModelRuntime, refreshedProfileCredential } from "../src/provider-profiles/service.js";
+import { localProfileCredential, openAIAuthPath, persistOpenAIProfileCredential, profileAvailability, profileModelRuntime, refreshedProfileCredential } from "../src/provider-profiles/service.js";
 import { readStoredCredential } from "@earendil-works/pi-coding-agent";
 import { getClusterNode } from "../src/cluster.js";
 
@@ -92,6 +92,33 @@ test("a signed-out or failed-refresh OpenAI profile never uses another node cred
   await assert.rejects(refreshedProfileCredential(profile), (error: Error) => {
     assert.match(error.message, /No other account was used/); assert.doesNotMatch(error.message, /fixture-token/); return true;
   });
+});
+
+test("Claude readiness distinguishes rejected refresh, temporary failure and a recovered sign-in", async () => {
+  const profile = createProviderProfile("claude-status-owner", { label: "Claude status", provider: "claude" });
+  const authPath = openAIAuthPath(profile);
+  await mkdir(path.dirname(authPath), { recursive: true });
+  const oldCredential = { type: "oauth", access: "fixture-access", refresh: "fixture-refresh", expires: 1 };
+  await writeFile(authPath, JSON.stringify({ anthropic: oldCredential }), { mode: 0o600 });
+  const models = await profileModelRuntime(profile), provider = models.getProvider("anthropic")!;
+  let failure: Error | undefined = new Error('Anthropic token refresh request failed. details=HTTP request failed. status=400; body={"error":"invalid_grant","error_description":"fixture-private-response"}');
+  models.registerNativeProvider({ ...provider, auth: { ...provider.auth, oauth: { ...provider.auth!.oauth!, refresh: async (credential) => {
+    if (failure) throw failure;
+    return { ...credential, expires: Date.now() + 8 * 60 * 60_000 };
+  } } } });
+  const rejected = await profileAvailability(profile);
+  assert.deepEqual(rejected, { signedIn: true, twin: null, readiness: "reauthenticate", message: "Claude rejected the saved sign-in. Sign in again on this node." });
+  assert.deepEqual(readStoredCredential("anthropic", authPath), oldCredential, "a status check never deletes the saved sign-in");
+  await assert.rejects(localProfileCredential(profile), /Sign in to Claude status again on this node/);
+  failure = new Error("fixture-provider-timeout");
+  const unavailable = await profileAvailability(profile);
+  assert.equal("readiness" in unavailable && unavailable.readiness, "unverified");
+  assert.doesNotMatch(JSON.stringify(unavailable), /fixture-provider-timeout|invalid_grant/);
+  await assert.rejects(localProfileCredential(profile), /Could not verify Claude status/);
+  failure = undefined;
+  const ready = await profileAvailability(profile);
+  assert.equal("readiness" in ready && ready.readiness, "ready");
+  assert.ok(readStoredCredential("anthropic", authPath)!.expires > Date.now());
 });
 
 test("simultaneous Pi runtimes use their own profile callbacks during model authentication", async () => {

@@ -77,10 +77,11 @@ test("only a sign-in the provider refused counts as rejected, and a pool keeps t
   ]) {
     failure = `Anthropic token refresh request failed. details=${details}`;
     const error = await claudeProfileAccess(profile).then(() => assert.fail("must not refresh"), (thrown: Error) => thrown);
-    assert.equal(error.message, "Sign in to Rejected again on this node. No other account was used.");
+    // A sign-in that could not be checked is not reported as refused: the person is not told to sign in again.
+    assert.equal(error.message, rejected ? "Sign in to Rejected again on this node. No other account was used." : "Could not verify Rejected on this node. No other account was used.");
     assert.equal(profileSignInRejected(error), rejected, details);
     const pooled = classifyPoolAttemptFailure(classifyPoolAttemptFailure(error, false), false)!;
-    assert.equal(pooled.reason, "auth", "the next pool member is tried");
+    assert.equal(pooled.reason, rejected ? "auth" : "unavailable", "either way the next pool member is tried");
     assert.equal(profileSignInRejected(pooled), rejected, details);
   }
 });
