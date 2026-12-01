@@ -708,11 +708,11 @@ async function renderInstructions() {
   const request = ++instructionsRequest;
   const projectUrl = projectInstructionsUrl();
   elements.activityInstructionsStatus.textContent = "";
-  // A worktree removed under an open conversation (a cleaned-up run) answers 404: the status line
-  // below says so, without an error toast or report.
+  // A worktree removed under an open conversation (a cleaned-up run) answers 404, and a conversation
+  // whose machine is away answers 503: the status line below says so, without an error toast or report.
   const [global, project] = await Promise.allSettled([
     api("/api/instructions/global/content"),
-    projectUrl ? api(projectUrl, { quietStatuses: [404] }) : Promise.resolve(null),
+    projectUrl ? api(projectUrl, { quietStatuses: [404, 503] }) : Promise.resolve(null),
   ]);
   if (request !== instructionsRequest) return;
   const rows = [];

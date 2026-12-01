@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.9 — 2026-12-01
+
+- **No error when a conversation's machine is away:** the conversation details panel reads the project's AGENTS.md from the machine the conversation runs on. When that machine was off or unreachable, the read answered "The conversation's machine did not answer; try again when it is back", which showed an error and sent an error report each time the conversation opened. The panel now just says it could not read all instructions, as it already did for a removed worktree.
+
 ## 2.354.8 — 2026-12-01
 
 - **A Guardian block is a warning, not an error report:** when Guardian stopped a message or an action (a rule matched, or no Jev or Laya was available to check it), the page showed it as an error and sent an error report. It is now shown as a warning with the same text and sends no report. Guardian still blocks exactly as before.
