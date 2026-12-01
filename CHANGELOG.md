@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.354.7 — 2026-12-01
+
+- **Shorter freezes when other machines send changes:** received changes were saved one at a time, each waiting for the disk while the app answered nothing, so a batch of 100 could freeze it for over a second. A batch is now saved in one step.
+- **A freeze is reported:** when the app stops responding for 5 seconds or more, it now reports that as a backend error, to the error webhook and ntfy topic set up for errors.
+
 ## 2.354.6 — 2026-12-01
 
 - **No error for a deleted project’s recent conversations:** opening Recent conversations or the conversation switcher asks each listed project for its conversations, to show fresh times and status. A recent conversation whose project was deleted made that request fail with "Project not found", which showed an error and sent an error report each time. The row now just keeps its stored time and shows no status.

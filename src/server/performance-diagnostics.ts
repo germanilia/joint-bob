@@ -17,9 +17,11 @@ export interface ProfileOptions {
   seconds?: number; cooldownMs?: number; warmupMs?: number;
 }
 
-export function createPerformanceDiagnostics(directory: string, options: { slowMs?: number; intervalMs?: number; maxBytes?: number; waitingMs?: number; totalsMs?: number; profile?: ProfileOptions } = {}) {
+export function createPerformanceDiagnostics(directory: string, options: { slowMs?: number; intervalMs?: number; maxBytes?: number; waitingMs?: number; totalsMs?: number; stallMs?: number; profile?: ProfileOptions } = {}) {
   const slowMs = options.slowMs ?? 500;
   const waitingMs = options.waitingMs ?? 10_000;
+  // Other writers give up on the database after 5 s, and every page waiting on this server has stalled as long.
+  const stallMs = options.stallMs ?? 5_000;
   const maxBytes = options.maxBytes ?? 5 * 1024 * 1024;
   const filename = path.join(directory, "performance.jsonl");
   let writes = Promise.resolve();
@@ -29,6 +31,7 @@ export function createPerformanceDiagnostics(directory: string, options: { slowM
   let sequence = 0;
   let activeRequests = 0;
   let timer: NodeJS.Timeout | undefined;
+  let stallTimer: NodeJS.Timeout | undefined;
   const delay = monitorEventLoopDelay({ resolution: 20 });
   /* Slow events alone cannot say what a change saved: a route that became fast simply stops
      appearing. Every request and stage is therefore also counted, and the sums are written
@@ -101,6 +104,23 @@ export function createPerformanceDiagnostics(directory: string, options: { slowM
       if (entry.totalMs >= TOTAL_FLOOR_MS) log(entry.event, { ...entry.labels, count: entry.count, totalMs: Math.round(entry.totalMs), maxMs: Math.round(entry.maxMs), intervalMs });
     }
     totals.clear(); totalsSince = now;
+  }
+
+  /* Its own heartbeat, because the runtime line's delay histogram can lose a freeze that ends as it
+     is read. console.error is what reaches the configured error destinations; they send a repeat of
+     one summary once per window. */
+  function watchForStalls(): NodeJS.Timeout {
+    const beatMs = Math.min(500, stallMs / 3);
+    let last = performance.now(), cpu = process.cpuUsage();
+    return setInterval(() => {
+      const now = performance.now(), used = process.cpuUsage(cpu), frozenMs = Math.round(now - last - beatMs);
+      if (frozenMs >= stallMs) {
+        const cpuPercent = Math.round((used.user + used.system) / ((now - last) * 10));
+        log("stall", { frozenMs, cpuPercent });
+        console.error(`The app stopped responding for several seconds\nFrozen for ${frozenMs} ms (processor ${cpuPercent}%); low processor use means it was waiting, such as on the disk or the database. See ${filename} around this time.`);
+      }
+      last = now; cpu = process.cpuUsage();
+    }, beatMs).unref();
   }
 
   function log(event: string, fields: Fields): void {
@@ -212,10 +232,12 @@ export function createPerformanceDiagnostics(directory: string, options: { slowM
       void considerProfile(now, loop.utilization).catch(() => undefined);
     }, options.intervalMs ?? 10_000);
     timer.unref();
+    stallTimer = watchForStalls();
   }
 
   async function stop(): Promise<void> {
     clearInterval(timer); timer = undefined; delay.disable();
+    clearInterval(stallTimer);
     await writes;
   }
   return { middleware, measure, trace, record, sampleWorker, start, stop, flush: () => writes };
