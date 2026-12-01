@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.354.3 — 2026-12-01
+
+- **Tasks stay quiet for a project that left this machine:** when the open conversation's project was deleted or no longer shared, the Tasks panel's check every few seconds answered "Conversation not found" and each one showed an error and sent an error report. The panel now just says the tasks are unavailable.
+- **Webhook runs clean up their worktree after the chat has started:** a webhook that timed out while its chat connection was still setting up could remove the worktree under it and leave a draft pointing at a half-deleted folder. Cleanup now waits for the chat setup to finish or be cancelled.
+
 ## 2.354.2 — 2026-12-01
 
 - **Bob's scheduled reports wake once:** the timer behind a scheduled report could fire a moment before the report was due, find nothing to run and wake again. It now runs the report on that first wake.
