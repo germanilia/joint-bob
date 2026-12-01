@@ -69,7 +69,8 @@ test("a conversation this machine may run still asks for its summary", () => {
 });
 
 // A cleaned-up run removes its worktree while the conversation is still open; the instructions
-// read then answers 404 "Worktree is not available on this node". The panel says so itself.
+// read then answers 404 "Worktree is not available on this node", or 503 when the conversation's
+// machine is away. The panel says so itself.
 test("a removed worktree's instructions read is handled in the panel, without an error report", async () => {
   const reads: { path: string; options?: { quietStatuses?: number[] } }[] = [];
   const opened = panel(null, async (path, options) => {
@@ -80,7 +81,7 @@ test("a removed worktree's instructions read is handled in the panel, without an
   opened.activityReady({ summaryPolicy: { updates: "manual" }, digest: null });
   await new Promise((resolve) => setImmediate(resolve));
   const project = reads.find((read) => read.path === "/api/projects/p1/instructions/content?worktreeId=w1");
-  assert.deepEqual(Array.from(project!.options!.quietStatuses!), [404]);
+  assert.deepEqual(Array.from(project!.options!.quietStatuses!), [404, 503], "a machine that is away answers 503");
   assert.equal(reads.find((read) => read.path === "/api/instructions/global/content")?.options, undefined, "a failed global read still reports");
   assert.equal(opened.elements.activityInstructionsStatus.textContent, "Could not read all instructions");
 });
