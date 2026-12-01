@@ -414,7 +414,9 @@ async function refresh() {
   refreshPending = token;
   const capturedGeneration = generation;
   try {
-    const result = await api(`/api/background-tasks?projectId=${encodeURIComponent(capturedScope.projectId)}&conversationId=${encodeURIComponent(capturedScope.conversationId)}`, { signal: controller.signal });
+    // A 404 means the open conversation's project is no longer on this machine (deleted or unshared):
+    // the summary says so, and this background poll does not toast or report it.
+    const result = await api(`/api/background-tasks?projectId=${encodeURIComponent(capturedScope.projectId)}&conversationId=${encodeURIComponent(capturedScope.conversationId)}`, { signal: controller.signal, quietStatuses: [404] });
     if (capturedGeneration !== generation || refreshPending !== token) return;
     nodes = new Map((result.nodes || []).map((node) => [node.nodeId, node]));
     for (const node of nodes.values()) {

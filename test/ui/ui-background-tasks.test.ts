@@ -106,6 +106,20 @@ test("unexpected task-request aborts remain visible instead of looking like inte
   assert.match(await summary.textContent() || "", /GET \/api\/background-tasks.*interrupted/);
 });
 
+test("a conversation whose project left this machine shows tasks unavailable without an error report", { timeout: 120_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  const reports: string[] = [];
+  await page.route("**/api/client-errors", async (route) => { reports.push(route.request().postData() || ""); await route.fulfill({ json: {} }); });
+  await loginAndOpenShortOne(page, environment, node);
+  await page.route("**/api/background-tasks?**", (route) => route.fulfill({ status: 404, json: { error: "Conversation not found" } }));
+  await (await reach(page, "background-tasks-open")).click();
+  const summary = page.locator("#backgroundTasksSummary");
+  await summary.getByText("Conversation not found", { exact: false }).waitFor();
+  assert.match(await summary.textContent() || "", /^Tasks unavailable: .*Conversation not found/);
+  assert.equal(await page.locator(".toast", { hasText: "Conversation not found" }).count(), 0);
+  assert.deepEqual(reports, []);
+});
+
 test("task scope clears while another session is connecting", { timeout: 180_000 }, async (t) => {
   const { page, environment, node } = await nativeUiFixture(t);
   const diagnostics = attachDiagnostics(page);
