@@ -35,7 +35,7 @@ import { attachBrowserViewer } from "./browser.js";
 import { broadcastToProject, send } from "./realtime.js";
 import { socketSecretAccountIdsSchema } from "./schemas.js";
 import { type ForeignConversationOwner, openConversationOwnership } from "./sessions-helpers.js";
-import { socketAccounts, watchClients, webSocketServer } from "./state.js";
+import { localPromptStartups, socketAccounts, watchClients, webSocketServer } from "./state.js";
 import { measureOperation, traceOperation } from "./performance-diagnostics.js";
 import { projectAdditionalPaths } from "./session-scope.js";
 import { relayPeerOf, relayTransportOf } from "../relay/stream.js";
@@ -115,16 +115,24 @@ onPhonePolicyChanged((allowed) => {
 // A connection must never take the node down: a peer can hand this node malformed task
 // or session data, so any unexpected failure closes that socket and is logged.
 webSocketServer.on("connection", (socket, request) => {
-  traceOperation("chat.connect", () => handleConnection(socket, request)).catch((error) => {
+  const url = new URL(request.url ?? "/", "http://localhost");
+  const authorization = request.headers.authorization ?? "";
+  const tracked = url.searchParams.get("trackPromptStartup") === "1";
+  const startup = tracked ? localPromptStartups.get(authorization) : undefined;
+  if (tracked && !startup) { socket.close(1008, "Prompt startup is no longer pending"); return; }
+  const opening = traceOperation("chat.connect", () => handleConnection(socket, request, url)).catch((error) => {
     console.error("WebSocket connection failed", error);
     socket.close(1011, "Connection failed");
   });
+  if (startup) {
+    localPromptStartups.delete(authorization);
+    startup.connection = { socket, opening };
+  }
 });
 
-async function handleConnection(socket: WebSocket, request: IncomingMessage): Promise<void> {
+async function handleConnection(socket: WebSocket, request: IncomingMessage, url: URL): Promise<void> {
   const host = request.headers.host;
-  const authorization = typeof request.headers.authorization === "string" ? request.headers.authorization : "";
-  const url = new URL(request.url ?? "/", `http://${host || "localhost"}`);
+  const authorization = request.headers.authorization ?? "";
   const browserMode = url.searchParams.get("mode");
   let signedPeer:string|undefined;
   if(authorization){
@@ -455,7 +463,9 @@ async function handleBrowserConnection(socket: WebSocket, request: IncomingMessa
     console.warn("Worktree conversation index unavailable", error);
     return new Map<string, ProjectWorktree>();
   })).get(`${sessionRequest.engine}:${ownershipSessionId}`);
+  if (socket.readyState !== WebSocket.OPEN) return;
   const requested = refreshSessionsAfterReady && worktreeIdParam ? await getProjectWorktree(project.id, worktreeIdParam) : undefined;
+  if (socket.readyState !== WebSocket.OPEN) return;
   if (refreshSessionsAfterReady && worktreeIdParam && !requested && !known) {
     socket.close(1008, "Worktree is not synchronized on this node");
     return;
@@ -479,7 +489,9 @@ async function handleBrowserConnection(socket: WebSocket, request: IncomingMessa
         socket.close(1013, "Files of this worktree are still arriving from another machine; open it again in a moment");
         return;
       }
+      if (socket.readyState !== WebSocket.OPEN) return;
       await provisionWorktree(project.path, worktree.path);
+      if (socket.readyState !== WebSocket.OPEN) return;
       if (!known) await markWorktreeConversation(project.id, worktree.id, sessionRequest.engine, ownershipSessionId);
     }
   }
@@ -499,11 +511,13 @@ async function handleBrowserConnection(socket: WebSocket, request: IncomingMessa
       throw error;
     }
   }
+  if (socket.readyState !== WebSocket.OPEN) return;
   // File sync delivers a worktree's own metadata behind every smaller file in it; the record tells other nodes now.
   if (worktree && !peerReadOnly) {
     await setConversationWorktree(project.id, sessionRequest.engine, ownershipSessionId, { id: worktree.id, name: worktree.name, color: worktree.color }, local.id)
       .catch((error) => console.warn("Could not record the conversation's worktree", error));
   }
+  if (socket.readyState !== WebSocket.OPEN) return;
   const conversationReadOnly = peerReadOnly || sessionReadOnly;
   // The page says why it can't write: a refused runner is this node's setting, not a read-only transcript.
   const readOnlyReason: ReadOnlyReason | null = sessionReadOnly ? "transcript" : peerReadOnly ? "runnerAccess" : null;
