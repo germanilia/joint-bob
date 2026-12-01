@@ -647,13 +647,6 @@ dialog:not(#settingsDialog) .settings-section-head { display: none; }
   #settingsForm .settings-panel label:not(.checkbox-row) > .searchable-select > .searchable-select-trigger { display: block; width: 100% !important; max-width: 100% !important; }
 }
 
-/* Cluster: the section card is narrower than the old Settings dialog, so beside a 400 px inspector the map's pane fell
-   under the 640 px it needs and a 1440 px window drew the machines as a list. The inspector takes 340 px here, which
-   leaves the map its room whenever the two sit side by side. */
-@container cluster (min-width: 1000px) {
-  #settingsForm .cluster-layout { grid-template-columns: minmax(0, 1fr) minmax(300px, 340px); }
-}
-
 /* ---------- restyle 2026-11-19: one column, real group cards, a compact head ---------- */
 
 /* A section's content is one centred column, so a label and its control stay together on a wide screen. */
