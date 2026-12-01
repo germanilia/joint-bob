@@ -127,6 +127,25 @@ if(args[0]==='acp'&&args[1]==='--login'){
   await first.getByTestId("provider-profile-status").filter({ hasText: "Sign in on this node or on a twin." }).waitFor();
   assert.equal(await first.locator(".profile-pill").innerText(), "Not signed in");
   assert.equal(await first.getByTestId("provider-profile-signout").isVisible(), false);
+  // A provider's dropdown question keeps the chosen answer while the waiting sign-in is polled.
+  const firstId = (await (await page.request.get(`${node.url}/api/provider-profiles`)).json()).profiles.find((item: { label: string }) => item.label === "Account 1").id;
+  const question = { state: "waiting", message: "Starting sign-in on this node", prompt: { type: "select", message: "Select login method:", options: [{ id: "browser", label: "Browser login (default)" }, { id: "code", label: "Copy code login (headless)" }] } };
+  let loginAnswer: unknown;
+  await page.route(`**/api/provider-profiles/${firstId}/login`, async (route) => {
+    if (route.request().method() === "PUT") { loginAnswer = route.request().postDataJSON(); await route.fulfill({ json: {} }); return; }
+    await route.fulfill({ json: { login: loginAnswer ? { state: "cancelled", message: "Sign-in cancelled" } : question } });
+  });
+  const loginPoll = () => page.waitForResponse((response) => response.url().endsWith(`/${firstId}/login`) && response.request().method() === "GET");
+  await first.getByTestId("provider-profile-signin").click();
+  await first.getByTestId("provider-profile-login-answer").click();
+  await loginPoll();
+  await page.getByTestId("select-search-option").filter({ hasText: "Copy code login" }).click();
+  await loginPoll(); await loginPoll();
+  assert.equal(await first.getByTestId("provider-profile-login-answer").inputValue(), "code", "polling keeps the chosen login method");
+  await first.getByTestId("provider-profile-login-continue").click();
+  await first.getByTestId("provider-profile-login").filter({ hasText: "Sign-in cancelled" }).waitFor();
+  assert.deepEqual(loginAnswer, { answer: "code" });
+  await page.unroute(`**/api/provider-profiles/${firstId}/login`);
   await page.getByTestId("provider-profile-provider-claude").click();
   assert.equal(await page.getByTestId("provider-profile-row").count(), 0, "each provider tab lists only its own profiles");
   assert.match(await page.getByTestId("provider-profile-list").innerText(), /No Claude profiles yet/);
