@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.5 — 2026-12-01
+
+- **A taken worktree name no longer shows an error when a conversation starts:** a new conversation's worktree is named after it and numbered from the page's list of worktrees. When that list missed one with the same name, the page already picked the next free number, but it still showed and reported "A worktree with this name already exists". The retry is now silent.
+
 ## 2.354.4 — 2026-12-01
 
 - **Recent conversations from a project that left this machine:** opening one from the recents list or the conversation switcher switched the page to the missing project, and from then on every refresh showed and reported "Project not found". The page now stays where it was and says the project is not available on this machine; the entry stays in recents for machines that still have it.
