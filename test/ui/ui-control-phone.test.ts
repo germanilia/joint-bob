@@ -41,6 +41,43 @@ async function sideways(page: Page) {
   });
 }
 
+test("Bob's phone shortcuts open Automations, Scheduled and Done without clipping the selected chip", { timeout: 90_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.route(/\/api\/control-center\/board(?:\?|$)/, (route) => route.fulfill({ json: {
+    projects: [{ id: "p1", name: "Sample project" }],
+    cards: [card({})],
+    earlier: [
+      card({ conversationId: "scheduled", title: "Scheduled fixture", scheduled: true, turnRunning: false }),
+      card({ conversationId: "done", title: "Done fixture", done: true, turnRunning: false }),
+    ],
+  } }));
+  await signIn(page, node, environment);
+  await page.getByTestId("phone-tab-bob").click();
+
+  const running = page.getByTestId("control-phone-chip-running");
+  await running.click();
+  const paddingAboveChip = await running.evaluate(async (chip) => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return chip.getBoundingClientRect().top - chip.parentElement!.getBoundingClientRect().top;
+  });
+  assert.ok(paddingAboveChip >= 2, "the selected chip's 2px ring fits above the button");
+
+  await page.getByTestId("control-phone-automations").click();
+  await page.getByTestId("automations-list").waitFor({ state: "visible" });
+  await page.getByTestId("control-phone-view-back").click();
+  assert.equal(await page.getByTestId("control-phone-sheet").isVisible(), false);
+
+  for (const [id, title] of [["scheduled", "Scheduled"], ["done", "Done"]]) {
+    await page.getByTestId(`control-phone-${id}`).click();
+    await page.getByTestId("workspace-group-page").waitFor({ state: "visible" });
+    assert.equal(await page.getByTestId("workspace-group-title").textContent(), title);
+    await page.getByTestId("workspace-group-list").getByText(`${title} fixture`, { exact: true }).waitFor();
+    await page.getByTestId("workspace-group-close").click();
+    assert.equal(await page.getByTestId("phone-tab-bob").getAttribute("aria-current"), "page");
+  }
+});
+
 test("on a phone the control center is Bob's chat, with chips, an agents sheet and approvals", { timeout: 240_000 }, async (t) => {
   const { page, environment, node } = await nativeUiFixture(t);
   const errors: string[] = [];

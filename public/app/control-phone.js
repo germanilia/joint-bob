@@ -5,6 +5,7 @@ import { currentControlView, showControlView } from "./control-views.js";
 import { elements } from "./elements.js";
 import { setMobileView } from "./layout.js";
 import { toast } from "./shell.js";
+import { openGroupPage } from "./workspace.js";
 
 /**
  * The control center on a phone is Bob's chat. The board and its tabs are not drawn as columns there; this module adds what
@@ -65,6 +66,18 @@ strip.dataset.testid = "control-phone-strip";
 strip.setAttribute("role", "group");
 strip.setAttribute("aria-label", "Agents");
 head.after(strip);
+
+const shortcuts = element("div", "phone-control-shortcuts");
+shortcuts.setAttribute("role", "group");
+shortcuts.setAttribute("aria-label", "Bob views");
+for (const [id, label, show] of [
+  ["automations", "Automations", () => showControlView("automations")],
+  ["scheduled", "Scheduled", () => openGroupPage("scheduled")],
+  ["done", "Done", () => openGroupPage("done")],
+]) {
+  shortcuts.append(button(label, "phone-chip", `control-phone-${id}`, () => { closeSheet(); show(); }));
+}
+strip.after(shortcuts);
 
 const agentChip = button("Bob's agent", "phone-chip phone-agent", "control-phone-agent", () => elements.controlChatSettingsButton.click());
 agentChip.title = "Bob's agent, model and settings";

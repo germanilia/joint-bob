@@ -1,5 +1,5 @@
 /* Control center: phone. Bob's chat fills the screen; the board and its tabs are not shown as columns (public/app/control-phone.js adds the strip, the sheet and the way back). Nothing here applies above 1023px. */
-.phone-back, .phone-strip, .phone-agent, .phone-sheet, .phone-view-bar { display: none; }
+.phone-back, .phone-strip, .phone-control-shortcuts, .phone-agent, .phone-sheet, .phone-view-bar { display: none; }
 .phone-waiting[hidden] { display: none; }
 .app-menu-panel .phone-waiting { position: static; display: inline-grid; margin-left: 8px; vertical-align: middle; }
 .focus-more .phone-waiting { top: 3px; right: 3px; min-width: 18px; height: 18px; border: 0; font-size: 10px; }

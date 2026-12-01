@@ -350,11 +350,13 @@
   body.focus-ui .control-chat-head > :is(.phone-back, #controlChatMonitor, #controlChatSettingsButton, #controlChatSide, .team-phone-entry) { display: none; }
   body.focus-ui .control-chat-head > div > b { font: 400 24px/1.15 var(--serif); color: var(--heading); }
   body.focus-ui .control-chat-head > div > small { font-size: 13px; }
-  body.focus-ui #controlCenterPanel .phone-strip { flex-wrap: nowrap; overflow-x: auto; gap: 8px; padding: 0 16px 8px; scrollbar-width: none; }
+  body.focus-ui #controlCenterPanel .phone-strip { flex: none; flex-wrap: nowrap; overflow-x: auto; gap: 8px; padding: 3px 16px 8px; scrollbar-width: none; }
   body.focus-ui #controlCenterPanel .phone-strip::-webkit-scrollbar, body.focus-ui #controlChatFilters::-webkit-scrollbar { display: none; }
   body.focus-ui #controlCenterPanel .phone-strip > * { flex: none; }
   body.focus-ui #controlCenterPanel .phone-strip > [data-testid="control-phone-chip-dashboards"] { display: none; }
   body.focus-ui #controlCenterPanel .phone-strip:not(:has(> :not([data-testid="control-phone-chip-dashboards"]))) { display: none; }
+  body.focus-ui #controlCenterPanel .phone-control-shortcuts { display: flex; flex: none; flex-wrap: wrap; gap: 6px; padding: 6px 12px; }
+  body.focus-ui #controlCenterPanel .phone-control-shortcuts .phone-chip { flex: 1 0 auto; justify-content: center; }
   /* The filters wrap: the project picker takes the first line, the chips follow, and nothing is cut at the edge. */
   body.focus-ui #controlChatFilters { flex-wrap: wrap; gap: 8px; overflow: visible; padding: 4px 16px 10px; border: 0; }
   body.focus-ui #controlChatFilters > * { flex: none; }
@@ -369,7 +371,7 @@
   body.focus-ui .control-chat-form { flex: none; padding: 8px 12px 10px; border-top: 1px solid var(--line); background: var(--panel); }
 
   /* Bob's settings: their own screen over the chat, above the tabs, with a way back. */
-  body.focus-ui #controlChat:has(> #controlChatSettings:not([hidden])) > :is(.control-chat-head, .phone-strip, .control-chat-paused, #controlChatFilters, #controlChatMessages, #controlChatForm) { display: none; }
+  body.focus-ui #controlChat:has(> #controlChatSettings:not([hidden])) > :is(.control-chat-head, .phone-strip, .phone-control-shortcuts, .control-chat-paused, #controlChatFilters, #controlChatMessages, #controlChatForm) { display: none; }
   body.focus-ui #controlChatSettings:not([hidden]) {
     position: static; display: flex; flex: 1 1 auto; flex-direction: column; gap: 0; min-height: 0; max-height: none; overflow-y: auto;
     padding: 0 0 24px; border: 0; background: var(--bg); overscroll-behavior: contain;
