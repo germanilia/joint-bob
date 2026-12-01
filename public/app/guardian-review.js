@@ -91,7 +91,8 @@ document.addEventListener("guardian-event", (event) => {
   const payload = event.detail;
   if (payload.type === "guardianReviews") show(payload.reviews || []);
   if (payload.type === "guardianWarning") toast(`Guardian warning: ${payload.message}`, 8000, 'warning');
-  if (payload.type === "guardianBlocked") toast.error(payload.message);
+  // A block is Guardian doing its job (a rule, or no model to ask), not an app fault: no error report.
+  if (payload.type === "guardianBlocked") toast(payload.message, 8000, 'warning');
 });
 
 async function reviewBackgroundRun(target) {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.8 — 2026-12-01
+
+- **A Guardian block is a warning, not an error report:** when Guardian stopped a message or an action (a rule matched, or no Jev or Laya was available to check it), the page showed it as an error and sent an error report. It is now shown as a warning with the same text and sends no report. Guardian still blocks exactly as before.
+
 ## 2.354.7 — 2026-12-01
 
 - **Shorter freezes when other machines send changes:** received changes were saved one at a time, each waiting for the disk while the app answered nothing, so a batch of 100 could freeze it for over a second. A batch is now saved in one step.

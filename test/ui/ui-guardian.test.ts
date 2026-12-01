@@ -240,3 +240,21 @@ test("a review on a new Claude conversation's first turn shows its card until it
     await rm(root, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
   }
 });
+
+test("a Guardian block shows as a warning and sends no error report", { timeout: 120_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  const reports: string[] = [];
+  page.on("request", (request) => { if (new URL(request.url()).pathname === "/api/client-errors") reports.push(request.postData() ?? ""); });
+  await page.goto(node.url);
+  await page.getByTestId("login-username-input").fill(environment.username);
+  await page.getByTestId("login-password-input").fill(environment.password);
+  await page.getByTestId("login-submit-button").click();
+  await page.waitForFunction(() => !document.body.classList.contains("booting"));
+  const message = "Guardian could not check this content (the user's message), so it was blocked. This machine: Jev unavailable: no key";
+  await page.evaluate((text) => document.dispatchEvent(new CustomEvent("guardian-event", { detail: { type: "guardianBlocked", message: text } })), message);
+  const notice = page.locator(".toast", { hasText: message });
+  await notice.waitFor();
+  assert.equal(await notice.getAttribute("data-severity"), "warning", "a block is Guardian working, not an app error");
+  assert.equal(await notice.locator(".toast-report").count(), 0);
+  assert.deepEqual(reports.filter((body) => body.includes("Guardian")), []);
+});
