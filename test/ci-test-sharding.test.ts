@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
@@ -32,4 +34,16 @@ test("test sharding rejects incomplete and out-of-range settings", () => {
     assert.notEqual(result.status, 0, `accepted shard index ${index} of ${count}`);
     assert.match(result.stderr, /TEST_SHARD_INDEX and TEST_SHARD_COUNT/);
   }
+});
+
+test("a test file that leaves something open still ends the run", (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "jb-ci-open-handle-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, "open-handle.test.mjs");
+  writeFileSync(file, 'import test from "node:test";\ntest("leaves a timer running", () => { setInterval(() => {}, 1000); });\n');
+  const env = { ...process.env };
+  for (const key of ["NODE_TEST_CONTEXT", "TEST_SHARD_INDEX", "TEST_SHARD_COUNT"]) delete env[key];
+  const result = spawnSync(process.execPath, [runner, file], { encoding: "utf8", env, timeout: 60_000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^ok 1 - leaves a timer running$/m);
 });
