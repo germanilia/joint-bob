@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.4 — 2026-12-01
+
+- **Recent conversations from a project that left this machine:** opening one from the recents list or the conversation switcher switched the page to the missing project, and from then on every refresh showed and reported "Project not found". The page now stays where it was and says the project is not available on this machine; the entry stays in recents for machines that still have it.
+
 ## 2.354.3 — 2026-12-01
 
 - **Tasks stay quiet for a project that left this machine:** when the open conversation's project was deleted or no longer shared, the Tasks panel's check every few seconds answered "Conversation not found" and each one showed an error and sent an error report. The panel now just says the tasks are unavailable.
