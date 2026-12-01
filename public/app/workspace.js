@@ -32,6 +32,7 @@ import { chooseSnooze, snoozedWords, wakeCard } from "./control-snooze.js";
 import { refreshSystemStrip, systemStrip } from "./inbox-system.js";
 import { openInboxReply } from "./inbox-reply.js";
 import { openRowMenu } from "./row-menu.js";
+import { markSessionReviewed } from "./reviews.js";
 import { elements } from "./elements.js";
 import { currentMobileView, setMobileView } from "./layout.js";
 import { startGlobalConversation } from "./new-session.js";
@@ -709,8 +710,11 @@ function openCardMenu(card, anchor) {
       items.push({ label: action.label, icon: action.icon, testid: `inbox-row-${action.id}`, title: action.title, onSelect: () => Promise.resolve(action.run(card, anchor)).catch((error) => toast.error(error.message)) });
     }
   }
-  // What the project's own conversation list offers (done, rename, fork, move to another project, notifications…): each opens the conversation first.
+  // Reviewing from the Inbox doesn't open the conversation.
   if (!card.othersMachine && !card.readOnly) {
+    if (card.column === "review" && card.path && card.updatedAt) {
+      items.push({ label: "Mark reviewed", icon: "check", testid: "inbox-row-mark-reviewed", onSelect: () => markSessionReviewed(card.projectId, card).catch((error) => toast.error(error.message)) });
+    }
     for (const action of SESSION_ACTIONS) {
       if (action.when && !action.when(card)) continue;
       items.push({ label: action.label(card), icon: action.icon, testid: `inbox-row-${action.id}`, title: action.title, danger: action.danger, onSelect: () => (action.id === "delete" ? deleteFromRow(card) : openSessionAction(card, action.id, openConversation).then(refreshAfterChange)).catch((error) => toast.error(error.message)) });

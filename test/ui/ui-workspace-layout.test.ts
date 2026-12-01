@@ -60,7 +60,10 @@ before(async () => {
   await page.getByTestId("login-submit-button").click();
   await page.locator("#loginDialog[open]").waitFor({ state: "detached" });
   await baseline;
+  // Start with a fresh listing after editing fixture transcripts, without relying on filesystem watch timing.
+  await stopDevNode(server);
   for (const [name, seconds] of [["short-one", 1], ["canvas-picker-readability", 2], ["terraform-state-locking", 3], ["thread-based-agent-builder", 4], ["flow-runner-tool-evaluation", 5]] as const) await answerAgain(name, seconds);
+  server = await startDevNode(environment, node);
   await page.reload({ waitUntil: "domcontentloaded" });
 }, { timeout: 120_000 });
 
@@ -135,15 +138,42 @@ test("a group shows the rows that fit and Show all lists every row, one long scr
   await page.setViewportSize({ width: 1440, height: 900 });
 });
 
-test("a row opens its conversation, and reading it takes it off To review", async () => {
-  const row = page.locator('[data-testid="workspace-group-review"] [data-testid="workspace-group-row"]:not(.sel)').first();
+test("Mark reviewed clears To review without closing or marking the conversation done", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const group = page.getByTestId("workspace-group-review");
+  const first = group.getByTestId("workspace-group-row").first();
+  const row = group.locator(`[data-key="${await first.getAttribute("data-key")}"]`);
   const title = await row.locator("b").innerText();
   const project = (await row.locator(".ws-row-line").innerText()).split(" · ")[0];
   await row.click();
-  await page.locator("#sessionTitle", { hasText: title }).waitFor();
+  const chatTitle = page.locator("#sessionTitle", { hasText: title });
+  await chatTitle.waitFor();
   assert.equal(await page.getByTestId("chat-project-name").innerText(), project);
-  // Reading it is reviewing it: it leaves To review (the open one is marked while it is still listed).
-  await page.waitForFunction((name) => ![...document.querySelectorAll('[data-testid="workspace-group-review"] .ws-row b')].some((cell) => cell.textContent === name && !cell.closest(".sel")), title);
+  assert.equal(await row.isVisible(), true, "opening the conversation does not review it");
+
+  await page.getByTestId("chat-more-button").click();
+  const reviewed = page.getByTestId("chat-mark-reviewed-button");
+  await reviewed.click();
+  await row.waitFor({ state: "detached" });
+  assert.equal(await chatTitle.isVisible(), true, "review leaves the chat open");
+  assert.equal(await page.getByTestId("conversation-feedback-submit").isVisible(), false, "review does not ask how to close the conversation");
+  assert.equal(await page.getByTestId("chat-done-button").getAttribute("aria-label"), "Mark done");
+  const earlier = page.getByTestId("workspace-group-earlier").getByTestId("workspace-group-row");
+  await earlier.filter({ hasText: title }).waitFor();
+});
+
+test("the Inbox row menu can mark a conversation reviewed without opening it", async () => {
+  const group = page.getByTestId("workspace-group-review");
+  const first = group.locator('[data-testid="workspace-group-row"]:not(.sel)').first();
+  const row = group.locator(`[data-key="${await first.getAttribute("data-key")}"]`);
+  const activeTitle = await page.locator("#sessionTitle").innerText();
+  await row.hover();
+  await row.getByTestId("inbox-row-menu").click();
+  const reviewed = page.getByTestId("inbox-row-mark-reviewed");
+  assert.equal(await reviewed.isVisible(), true, "the Inbox offers Mark reviewed");
+  await reviewed.click();
+  await row.waitFor({ state: "detached" });
+  assert.equal(await page.locator("#sessionTitle").innerText(), activeTitle);
 });
 
 test("the conversation header: title, project and state on one line, Listen, Mark done and ⋯ beside them, four chips under it", async () => {

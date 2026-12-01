@@ -24,7 +24,7 @@ function renderReviewCounts() {
 }
 
 /**
- * Marking a conversation done is its review (session-list.js): opening one to read it leaves it waiting. The inbox
+ * Marking a conversation reviewed or done clears its review. Opening one to read it leaves it waiting. The inbox
  * snapshot answers for this project once another one is open, so it drops the row too, and a scan begun before the
  * server stored the mark must not bring it back.
  */
@@ -33,6 +33,23 @@ export function dropPendingReview(projectId, sessionPath) {
   state.pendingReviews = state.pendingReviews
     .map((group) => group.projectId === projectId ? { ...group, sessions: group.sessions.filter((entry) => entry.path !== sessionPath) } : group)
     .filter((group) => group.sessions.length > 0);
+}
+
+export async function markSessionReviewed(projectId, { path, updatedAt }) {
+  await api(`/api/projects/${encodeURIComponent(projectId)}/sessions/reviewed`, {
+    method: "PUT",
+    body: JSON.stringify({ sessionPath: path, updatedAt }),
+  });
+  dropPendingReview(projectId, path);
+  if (state.activeProjectId === projectId) {
+    await refreshSessionsQuietly();
+    if (state.activeProjectId === projectId && state.activeSessionPath === path
+      && state.sessions.some((session) => session.path === path && session.reviewState === "reviewed")) {
+      state.reviewHighlightAfter = null;
+      for (const bubble of elements.messages.querySelectorAll(".pending-review")) bubble.classList.remove("pending-review");
+    }
+  }
+  await refreshPendingReviews();
 }
 
 /** The same rule the server's inbox uses: without `updatedAt` there is no watermark to mark. */
@@ -272,7 +289,7 @@ function renderTakeoverProgress(pending) {
 
 /**
  * `keepView` opens it without showing it: the startup restore leaves the person in the view they were in, the control center too.
- * Opening it does not review it: it waits for review until it is marked done.
+ * Opening it does not review it: it waits until it is marked reviewed or done.
  * `timed`: the caller started timing the open at the click (open-timing.js); otherwise it is timed from here.
  */
 export async function openListedSession(session, { keepView = false, timed = false } = {}) {

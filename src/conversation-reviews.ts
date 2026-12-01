@@ -5,6 +5,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { openNodeDatabase } from "./node-database.js";
 import type { ConversationEngine } from "./conversation-ownership.js";
 import { enqueueReplicationEvent, ensureReplicationSchema, resolveProjectAlias, type ReplicationEvent } from "./replication.js";
+import { sessionListingChanged } from "./session-listing-revisions.js";
 import { isHarnessId } from "./types.js";
 
 export type ConversationReviewState = "running" | "needs_review" | "reviewed";
@@ -312,6 +313,7 @@ export function markConversationsReviewed(
     db.exec("ROLLBACK");
     throw error;
   }
+  sessionListingChanged(projectId);
 }
 
 function validReviewWatermark(value: string): boolean {
