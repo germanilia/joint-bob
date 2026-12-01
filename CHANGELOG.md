@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.6 — 2026-12-01
+
+- **No error for a deleted project’s recent conversations:** opening Recent conversations or the conversation switcher asks each listed project for its conversations, to show fresh times and status. A recent conversation whose project was deleted made that request fail with "Project not found", which showed an error and sent an error report each time. The row now just keeps its stored time and shows no status.
+
 ## 2.354.5 — 2026-12-01
 
 - **A taken worktree name no longer shows an error when a conversation starts:** a new conversation's worktree is named after it and numbered from the page's list of worktrees. When that list missed one with the same name, the page already picked the next free number, but it still showed and reported "A worktree with this name already exists". The retry is now silent.
