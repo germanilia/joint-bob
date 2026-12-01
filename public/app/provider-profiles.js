@@ -495,6 +495,7 @@ function profileCard(profile) {
 /** One box per sign-in: the provider's question, or its link and code, with Continue and Cancel in one row. */
 function showLogin(profile, container, state, settled) {
   clearTimeout(loginTimer);
+  container.dataset.shownLogin = JSON.stringify(state);
   // Once the provider asks a question, "Starting sign-in" is no longer true; the question says what to do.
   container.replaceChildren(...(state.prompt ? [] : [el("p", { text: state.message })]));
   if (state.url) {
@@ -524,7 +525,10 @@ function showLogin(profile, container, state, settled) {
   container.append(actions);
   // A card on another tab keeps polling; a card replaced by a rebuild stops.
   // Device-code sign-ins can finish within seconds, so the link and code must show quickly.
-  loginTimer = setTimeout(() => { if (sections.profiles.contains(container) && !root.closest("[hidden]")) void refreshLogin(profile, container, settled).catch((error) => { container.textContent = error.message; }); }, 1000);
+  pollLogin(profile, container, settled, 1000);
+}
+function pollLogin(profile, container, settled, delay) {
+  loginTimer = setTimeout(() => { if (sections.profiles.contains(container) && !root.closest("[hidden]")) void refreshLogin(profile, container, settled).catch((error) => { container.textContent = error.message; }); }, delay);
 }
 async function refreshLogin(profile, container, settled) {
   // A poll that started before Continue was clicked must not bring back the answered question.
@@ -533,9 +537,9 @@ async function refreshLogin(profile, container, settled) {
   if (poll !== loginPolls) return;
   // Do not rebuild a focused authorization-code input while the user is typing.
   const input = container.querySelector('[data-testid="provider-profile-login-answer"]');
-  if (login.state === "waiting" && login.prompt && input === document.activeElement) {
-    loginTimer = setTimeout(() => void refreshLogin(profile, container, settled).catch((error) => toast.error(error.message)), 2000); return;
-  }
+  if (login.state === "waiting" && login.prompt && input === document.activeElement) { pollLogin(profile, container, settled, 2000); return; }
+  // Redrawing an unchanged question would reset the answer chosen in its dropdown to the first option.
+  if (login.state === "waiting" && container.dataset.shownLogin === JSON.stringify(login)) { pollLogin(profile, container, settled, 1000); return; }
   showLogin(profile, container, login, settled);
 }
 
