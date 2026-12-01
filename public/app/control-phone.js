@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { briefStatus, cardActionList } from "./control-cards.js";
+import { briefStatus, cardActionList, questionOf } from "./control-cards.js";
 import { openConversation, refreshControlCenter } from "./control-center.js";
 import { currentControlView, showControlView } from "./control-views.js";
 import { elements } from "./elements.js";
@@ -161,7 +161,7 @@ function decide({ card, review }, decision, buttons) {
 /** What each kind of row says under its title. */
 function detail({ group, card, review }) {
   if (group === "ok") return `${card.projectName} · ${review.subject}`;
-  if (group === "you") return `${card.projectName} · ${card.autoRespondStop.reason || card.autoRespondStop.kind}`;
+  if (group === "you") return `${card.projectName} · ${questionOf(card)}`;
   if (group === "running") return `${card.projectName} · ${briefStatus(card.summary) ?? "Working…"}${card.autoRespondActive ? " · auto respond" : ""}`;
   return `${card.projectName} · ${briefStatus(card.summary) ?? "Finished. Open it to review."}`;
 }

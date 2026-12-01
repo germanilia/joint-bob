@@ -55,3 +55,12 @@ export function briefStatus(summary) {
   const sentence = text.match(/^.+?[.!?](?=\s|$)/)?.[0] ?? text;
   return sentence.length > BRIEF_CHARACTERS ? `${sentence.slice(0, BRIEF_CHARACTERS).replace(/\s+\S*$/, "")}…` : sentence;
 }
+
+/** What the conversation waits on, in its own words: the step to allow, why auto respond stopped, what Bob found. */
+export function questionOf(card) {
+  const [review] = card.pendingReviews ?? [];
+  if (review) return [review.title, review.subject].filter(Boolean).join(": ");
+  if (card.autoRespondStop) return card.autoRespondStop.reason || card.autoRespondStop.kind;
+  if (card.reviewCheck?.needsYou && card.reviewCheck.reason) return card.reviewCheck.reason;
+  return briefStatus(card.summary) ?? "It stopped and waits for you.";
+}

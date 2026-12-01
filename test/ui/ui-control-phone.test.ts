@@ -81,7 +81,7 @@ test("on a phone the control center is Bob's chat, with chips, an agents sheet a
         card({ conversationId: 'c4', sessionId: 'c4', title: 'Community Plus billing', summary: 'Reading the Stripe webhook handler' }),
         card({ conversationId: 'c5', sessionId: 'c5', title: 'Review counter fixed', column: 'review', turnRunning: false, summary: 'Fixed and tested' }),
         ...window.__extra,
-      ].filter((entry) => entry.column !== 'needs-you' || entry.pendingReviews.length || entry.autoRespondStop),
+      ].filter((entry) => entry.column !== 'needs-you' || entry.pendingReviews.length || entry.autoRespondStop || entry.reviewCheck?.needsYou),
     });
     window.fetch = async (...args) => {
       const path = new URL(String(args[0]), location.href).pathname;
@@ -240,6 +240,18 @@ test("on a phone the control center is Bob's chat, with chips, an agents sheet a
   await page.evaluate("window.dispatchEvent(new CustomEvent('control-center-changed'))");
   await page.waitForTimeout(400);
   assert.ok(Math.abs((await list.evaluate((element) => element.scrollTop)) - place) < 4, "a refresh keeps the place in the list");
+  await page.getByTestId("control-phone-sheet-close").click();
+  await page.getByTestId("control-phone-sheet").waitFor({ state: "hidden" });
+
+  // Bob's check can put a conversation under Needs you without auto respond stopping: its row says what Bob found.
+  await page.evaluate(`(() => {
+    window.__extra = [window.__card({ conversationId: 'c6', sessionId: 'c6', title: 'Pick the deploy region', column: 'needs-you', turnRunning: false, reviewCheck: { verdict: 'needs-user', reason: 'It asks which region to deploy to', by: 'Bob', pushes: 0, pushPending: false, needsYou: true, checkedAt: '2026-11-05T10:00:00Z' } })];
+    window.dispatchEvent(new CustomEvent('control-center-changed'));
+  })()`);
+  await page.waitForFunction(() => document.querySelector('[data-testid="control-phone-chip-you"]')?.getAttribute("data-count") === "2");
+  await page.getByTestId("control-phone-chip-you").click();
+  await page.locator('[data-key="p1:c6"]').waitFor({ state: "visible" });
+  assert.match(await page.locator('[data-key="p1:c6"]').innerText(), /It asks which region to deploy to/);
   await page.getByTestId("control-phone-sheet-close").click();
   await page.getByTestId("control-phone-sheet").waitFor({ state: "hidden" });
 
