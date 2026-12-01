@@ -7,7 +7,7 @@ import { cancelQueuedPrompt } from "../prompt-queue.js";
 import { runtimeSocketHeaders } from "./runtime-peers.js";
 import { encodeAuthor, type MessageAuthor } from "../message-authors.js";
 import { findHarnessSession, harnessSessionBusy } from "./harness-sessions.js";
-import { server } from "./state.js";
+import { localPromptStartups, server, type LocalPromptStartup } from "./state.js";
 import type { HarnessId } from "../types.js";
 
 interface ReadyStatus { model: { provider: string; id: string }; thinkingLevel: string }
@@ -44,7 +44,7 @@ export interface ConversationPromptOptions {
 
 /** Queues a prompt in a local conversation through this node's own chat socket, as a browser would. */
 /** This node's own chat socket for a local conversation, signed as the node, as a browser's would be. */
-async function localChatSocket(options: Pick<ConversationPromptOptions, "projectId" | "engine" | "sessionId" | "label" | "worktreeId" | "author" | "automationProfile" | "bypassGuardian">): Promise<{ url: URL; headers: Record<string, string> }> {
+async function localChatSocket(options: Pick<ConversationPromptOptions, "projectId" | "engine" | "sessionId" | "label" | "worktreeId" | "author" | "automationProfile" | "bypassGuardian">): Promise<{ url: URL; headers: { Authorization: string } }> {
   const address = server.address();
   if (!address || typeof address === "string") throw new Error(`${options.label} executor server is not listening`);
   const url = new URL(`ws://127.0.0.1:${address.port}/ws`);
@@ -55,6 +55,7 @@ async function localChatSocket(options: Pick<ConversationPromptOptions, "project
     ? { accountId: actor.accountId, username: actor.username, email: actor.email ?? null, homeNodeId: actor.homeNodeId }
     : undefined);
   const parameters: Record<string, string> = { projectId: options.projectId, sessionId: options.sessionId, sessionPath: `draft:${options.engine}:${options.sessionId}`, nodeSession: "1", ...(options.worktreeId ? { worktreeId: options.worktreeId } : {}), ...(author ? { author: encodeAuthor(author) } : {}) };
+  if (options.worktreeId) parameters.trackPromptStartup = "1";
   if (options.bypassGuardian) parameters.bypassGuardian = "1";
   if (options.automationProfile) parameters.automationProfile = JSON.stringify(options.automationProfile);
   for (const [key, value] of Object.entries(parameters)) url.searchParams.set(key, value);
@@ -147,6 +148,8 @@ export async function queueConversationPrompt(options: ConversationPromptOptions
   const { url, headers } = await localChatSocket(options);
   const record = await getConversationRecord(options.projectId, options.engine, options.sessionId);
   const queueKey = `${options.projectId}:${record?.conversationId ?? options.sessionId}`;
+  const startup: LocalPromptStartup | undefined = options.worktreeId ? {} : undefined;
+  if (startup) localPromptStartups.set(headers.Authorization, startup);
   await new Promise<void>((resolve, reject) => {
     const socket = new WebSocket(url, { headers });
     let queueId: string | undefined;
@@ -163,6 +166,7 @@ export async function queueConversationPrompt(options: ConversationPromptOptions
     socket.on("error", finish);
     socket.on("close", (_code, reason) => finish(new Error(`${label} connection closed before completion: ${reason}`)));
     socket.on("message", raw => {
+      if (settled) return;
       const event = JSON.parse(raw.toString());
       if (event.type === "ready") {
         if (event.ownership || event.readOnly) { finish(new Error(`${label} conversation is not writable on this node`)); return; }
@@ -187,5 +191,15 @@ export async function queueConversationPrompt(options: ConversationPromptOptions
       if (event.type === "queuedPromptCancelled" && event.queueId === queueId) finish(new Error(`${label} prompt was cancelled`));
       if ((event.type === "promptFailed" && event.queueId === queueId || event.type === "error" && event.nonFatal !== true) && !(options.scheduledAutoRespond && queueId)) finish(new Error(event.error));
     });
+  }).finally(() => {
+    if (startup) localPromptStartups.delete(headers.Authorization);
+  }).catch(async error => {
+    if (startup?.connection) {
+      // Closing the client does not stop the server's async setup. Close its side now and let
+      // it finish any in-flight writes before the caller can delete the worktree.
+      startup.connection.socket.close();
+      await startup.connection.opening;
+    }
+    throw error;
   });
 }

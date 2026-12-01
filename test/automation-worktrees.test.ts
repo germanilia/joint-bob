@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { promises as fs } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -17,7 +18,8 @@ import { withAutomationWorktree } from "../src/server/automation-worktree.js";
 import { cronStore } from "../src/cron.js";
 import { deleteProjectWorktree, listProjectWorktrees, markWorktreeConversation } from "../src/project-worktrees.js";
 import { dispatchCronTasks } from "../src/server/cron.js";
-import { flags, server } from "../src/server/state.js";
+import { queueConversationPrompt } from "../src/server/conversation-prompt.js";
+import { flags, server, webSocketServer } from "../src/server/state.js";
 import { acceptWebhookCall, webhookDeliveryPending } from "../src/server/webhooks.js";
 import { addProject } from "../src/store.js";
 import { createWebhook, webhookInputSchema } from "../src/webhooks.js";
@@ -53,6 +55,61 @@ test("a completed automation never deletes a worktree still used by a background
     supervisor.close();
     for (const tree of await listProjectWorktrees(project.id)) await deleteProjectWorktree(project.id, tree.id);
   }
+});
+
+test("a timed-out automation waits for chat setup before deleting its worktree", { timeout: 15_000 }, async context => {
+  await import("../src/server/chat-socket.js");
+  const root = await mkdtemp(path.join(os.tmpdir(), "jb-automation-timeout-"));
+  const project = await addProject("Slow automation", path.join(root, "project"), { writeInstructions: false });
+  const sessionId = randomUUID();
+  await ensureConversationRecord(project.id, "pi", sessionId, (await getClusterNode()).id);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const enteringMarker = Promise.withResolvers<void>();
+  const continueMarker = Promise.withResolvers<void>();
+  const realAccess = fs.access;
+  context.mock.method(fs, "access", async (file, mode) => {
+    if (String(file).endsWith(`pi--${sessionId}.json`)) {
+      enteringMarker.resolve();
+      await continueMarker.promise;
+    }
+    return realAccess(file, mode);
+  });
+  const realTimeout = setTimeout;
+  let expireStartup: (() => void) | undefined;
+  context.mock.method(globalThis, "setTimeout", (callback, delay, ...args) => {
+    if (delay === 30_000) expireStartup ??= () => callback(...args);
+    return realTimeout(callback, delay, ...args);
+  });
+  const connection = once(webSocketServer, "connection");
+  let folder: string;
+  let promptSettled = false;
+  const done = assert.rejects(withAutomationWorktree({ projectId: project.id, name: "Slow automation", runInWorktree: true }, randomUUID(), worktree => {
+    folder = worktree!.path;
+    return queueConversationPrompt({ projectId: project.id, engine: "pi", sessionId, worktreeId: worktree!.id,
+      message: "Do not start", requestId: randomUUID(), label: "Webhook", until: "completed" }).finally(() => { promptSettled = true; });
+  }), /Webhook conversation did not start within 30 seconds/);
+  try {
+    const [socket] = await Promise.race([connection, done.then(() => assert.fail("automation failed before connecting"))]);
+    await Promise.race([enteringMarker.promise, done.then(() => assert.fail("automation failed before writing its marker"))]);
+    const closed = once(socket, "close");
+    assert.ok(expireStartup);
+    expireStartup();
+    await closed;
+    assert.equal(promptSettled, false, "the caller must not start cleanup while the socket can still write");
+    await access(folder!);
+  } finally {
+    continueMarker.resolve();
+    try {
+      await done;
+    } finally {
+      for (const socket of webSocketServer.clients) socket.terminate();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+  await assert.rejects(access(folder!), { code: "ENOENT" });
+  const record = await getConversationRecord(project.id, "pi", sessionId);
+  assert.ok(record && !record.worktree, "the failed draft must not reference the removed worktree");
 });
 
 for (const cleanupAfterRun of [false, true]) {

@@ -122,6 +122,9 @@ export const server = createServer((request, response) => {
 server.on("listening", performanceDiagnostics.start);
 server.on("close", () => { void performanceDiagnostics.stop(); });
 export const webSocketServer = new WebSocketServer({ noServer: true });
+/** One-use signed loopback requests. The caller can wait for setup to stop before removing its worktree. */
+export interface LocalPromptStartup { connection?: { socket: WebSocket; opening: Promise<void> } }
+export const localPromptStartups = new Map<string, LocalPromptStartup>();
 server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
   for (const handle of upgradeHandlers) if (handle(request, socket, head)) return;
   if (new URL(request.url ?? "/", "http://localhost").pathname !== "/ws") {
