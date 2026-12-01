@@ -90,5 +90,8 @@
     "@types/ws": "^8.18.2",
     "tsx": "^4.23.15",
     "typescript": "^5.7.2"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2"
   }
 }
