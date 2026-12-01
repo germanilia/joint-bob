@@ -92,6 +92,19 @@ function logEnvelope(db: DatabaseSync, clusterId: string, envelope: RelayEnvelop
     .run(clusterId, envelope.event.id, JSON.stringify(envelope.event), envelope.signature, from);
 }
 
+/** One commit for a whole received batch: each commit waits for the disk with the event loop
+    blocked and the write lock taken, which made a batch of 100 hold both for over a second. */
+function logEnvelopes(db: DatabaseSync, clusterId: string, envelopes: RelayEnvelope[], from: string): void {
+  db.exec("SAVEPOINT relay_log_batch");
+  try {
+    for (const envelope of envelopes) logEnvelope(db, clusterId, envelope, from);
+    db.exec("RELEASE relay_log_batch");
+  } catch (error) {
+    db.exec("ROLLBACK TO relay_log_batch; RELEASE relay_log_batch");
+    throw error;
+  }
+}
+
 function queueForCluster(db: DatabaseSync, local: string, clusterId: string, event: ReplicationEvent, now: string): void {
   if (conversationEventPrivacy(db, event)) return;
   logEnvelope(db, clusterId, { event, signature: signClusterMessage(db, local, "replication-event", canonical(event)) }, local);
@@ -311,7 +324,7 @@ export function acceptEnvelopes(db: DatabaseSync, local: string, clusterId: stri
 
 async function applyBatch(db: DatabaseSync, clusterId: string, from: string, envelopes: RelayEnvelope[]): Promise<string[]> {
   const received = await receiveReplicationBatch({ events: envelopes.map((envelope) => envelope.event) });
-  for (const envelope of envelopes) logEnvelope(db, clusterId, envelope, from);
+  logEnvelopes(db, clusterId, envelopes, from);
   const applied = envelopes.filter((envelope) => received.includes(envelope.event.id)).map((envelope) => envelope.event);
   await removeTranscriptsDeletedBy(applied);
   broadcastReplicationInvalidations(applied);

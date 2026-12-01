@@ -57,6 +57,23 @@ test("diagnostics rotate bounded logs and preserve operation errors", async (t) 
   }
 });
 
+test("a frozen event loop is reported through console.error, a responsive one is not", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "jb-perf-stall-"));
+  const diagnostics = createPerformanceDiagnostics(root, { intervalMs: 50, stallMs: 300 });
+  const reported = t.mock.method(console, "error", () => undefined);
+  t.after(async () => { await diagnostics.stop(); await rm(root, { recursive: true, force: true }); });
+  diagnostics.start();
+  await pause(200);
+  assert.equal(reported.mock.callCount(), 0);
+  const frozen = performance.now();
+  while (performance.now() - frozen < 600) { /* hold the event loop */ }
+  await pause(300);
+  assert.equal(reported.mock.callCount(), 1);
+  const [summary, detail] = String(reported.mock.calls[0].arguments[0]).split("\n");
+  assert.equal(summary, "The app stopped responding for several seconds");
+  assert.match(detail, /^Frozen for \d+ ms \(processor \d+%/);
+});
+
 test("runtime diagnostics include event-loop, CPU and memory and stop cleanly", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "jb-perf-runtime-"));
   const diagnostics = createPerformanceDiagnostics(root, { intervalMs: 10 });
