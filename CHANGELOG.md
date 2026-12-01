@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.12 — 2026-12-01
+
+- **The phone's agents sheet opens again when something needs you:** on a phone, tapping a chip in Bob's chat failed with "Cannot read properties of null (reading 'reason')" and sent an error report whenever a conversation was under Needs you because Bob's check found it waits for you, or because a queued message waits to start. The sheet assumed only a stopped auto respond puts a conversation there. Its row now says why it waits the same way the home page does.
+
 ## 2.354.11 — 2026-12-01
 
 - **Removing a worktree no longer rescans every worktree:** deleting a large worktree sent file sync more change events than it follows one by one, so it walked the project's whole worktrees folder twice. The app now tells file sync before it removes the folder, and only that folder is checked.

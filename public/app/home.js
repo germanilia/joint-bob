@@ -8,7 +8,7 @@
 // Spec: docs/superpowers/specs/2026-11-10-ui-redo-paper-design.md; mock: mocks/ui-redo "Desktop · Home". Styles: home.css.
 
 import { api } from "./api.js";
-import { briefStatus, cardActionList } from "./control-cards.js";
+import { briefStatus, cardActionList, questionOf } from "./control-cards.js";
 import { decideReview, markDone, openConversation, pushOn } from "./control-center.js";
 import { takeControl } from "./control-lease.js";
 import { chooseSnooze } from "./control-snooze.js";
@@ -61,15 +61,6 @@ export function sinceLabel(value, now = Date.now()) {
   if (minutes < 60) return `${minutes} min`;
   const hours = Math.round(minutes / 60);
   return hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} d`;
-}
-
-/** What the conversation waits on, in its own words: the step to allow, why auto respond stopped, what Bob found. */
-export function questionOf(card) {
-  const [review] = card.pendingReviews ?? [];
-  if (review) return [review.title, review.subject].filter(Boolean).join(": ");
-  if (card.autoRespondStop) return card.autoRespondStop.reason || card.autoRespondStop.kind;
-  if (card.reviewCheck?.needsYou && card.reviewCheck.reason) return card.reviewCheck.reason;
-  return briefStatus(card.summary) ?? "It stopped and waits for you.";
 }
 
 function liveLine(card) {
