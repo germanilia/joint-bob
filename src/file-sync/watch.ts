@@ -128,6 +128,7 @@ export class ShareWatcher {
   private readonly directories = new Map<string, { watcher: FSWatcher; ino: number }>();
   private dirty = new Map<string, "change" | "rename">();
   private listings = new Set<string>();
+  private readonly muted = new Set<string>();
   private perDirectory = new Map<string, number>();
   private events = 0;
   private firstAt = 0;
@@ -183,9 +184,25 @@ export class ShareWatcher {
     return `The folder watcher failed (${code})`;
   }
 
+  /**
+   * A folder the app is removing itself: nothing below it is watched or counted until unmute. Its
+   * thousands of delete events would otherwise degrade the share, which walks all of it twice.
+   */
+  mute(key: string): void {
+    this.muted.add(key);
+    this.unwatchDirectory(key);
+  }
+
+  unmute(key: string): void { this.muted.delete(key); }
+
+  private isMuted(key: string): boolean {
+    for (const prefix of this.muted) if (isSameOrInside(key, prefix)) return true;
+    return false;
+  }
+
   /** Directory mode: watch `key` before it is listed. Idempotent; a replaced directory (new inode) is watched again. */
   watchDirectory(key: string, fsRelative: string, ino: number): void {
-    if (this.mode !== "directories" || this.stateValue !== "watching") return;
+    if (this.mode !== "directories" || this.stateValue !== "watching" || this.isMuted(key)) return;
     const existing = this.directories.get(key);
     if (existing && existing.ino === ino) return;
     existing?.watcher.close();
@@ -227,7 +244,7 @@ export class ShareWatcher {
     const spelled = path.sep === "/" ? relative : relative.split(path.sep).join("/");
     let key: string;
     try { key = normalizeRelativePath(spelled); } catch { return; }
-    if (this.options.ignored(key)) return;
+    if (this.isMuted(key) || this.options.ignored(key)) return;
     if (this.options.suppression.matches(this.options.key, key, () => {
       try { return lstatSync(this.abs(spelled)); } catch (error) { if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return null; throw error; }
     })) return;

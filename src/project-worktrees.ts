@@ -7,7 +7,7 @@ import { conversationPrivacy } from "./conversation-privacy.js";
 import { syncConversationWorktrees } from "./conversation-records.js";
 import { managedHomePaths } from "./managed-home.js";
 import { applyMergeTransaction, recordMergeTransaction, rollbackMergeTransaction, type MergeOp } from "./merge-journal.js";
-import { useWorktreeFiles, worktreeFilesChanged, worktreeHasPendingFiles } from "./file-sync/facade.js";
+import { useWorktreeFiles, worktreeFilesChanged, worktreeFolderRemoving, worktreeHasPendingFiles } from "./file-sync/facade.js";
 import { getSettings } from "./settings.js";
 import { promisify } from "node:util";
 import { execFile, spawn } from "./subprocess.js";
@@ -606,10 +606,12 @@ export async function deleteProjectWorktree(projectId: string, worktreeId: strin
   const paths = options.preserveSessionPaths === false ? [] : (await worktreeSessionPaths(projectId, root)).filter(directory => path.basename(directory) === worktreeId);
   await writeAtomic(retired, `${JSON.stringify(paths)}\n`, projectRoot);
   worktreeFilesChanged(projectId, retired);
-  const metadata = path.resolve(metadataFile(worktree));
-  if (metadata.startsWith(`${worktree}${path.sep}`)) await fs.rm(metadata, { force: true });
-  await fs.rm(worktree, { recursive: true, force: true });
-  worktreeFilesChanged(projectId, worktree);
+  const removed = await worktreeFolderRemoving(projectId, worktree);
+  try {
+    const metadata = path.resolve(metadataFile(worktree));
+    if (metadata.startsWith(`${worktree}${path.sep}`)) await fs.rm(metadata, { force: true });
+    await fs.rm(worktree, { recursive: true, force: true });
+  } finally { removed(); }
   await carryToConversationRecords(projectId, worktreeId, null);
 }
 

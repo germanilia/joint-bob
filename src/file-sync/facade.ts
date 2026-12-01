@@ -33,7 +33,7 @@ export function unavailableProjectStatus(message = "This project is not shared w
 
 /** The engine's main-thread answers the facade uses (index.ts); tests stand one in with useFacadeEngineForTests. */
 export type EngineApi = Pick<typeof import("./index.js"),
-  "fileSyncProjectViews" | "fileSyncPeerFacts" | "fileSyncRescanProject" | "fileSyncScanPaths"
+  "fileSyncProjectViews" | "fileSyncPeerFacts" | "fileSyncRescanProject" | "fileSyncScanPaths" | "fileSyncRemoving"
   | "fileSyncPrioritize" | "fileSyncPulledSinceStart" | "fileSyncPendingFiles">;
 
 let engineModule: Promise<EngineApi> | undefined;
@@ -218,6 +218,17 @@ export function worktreeFilesChanged(projectId: string, changed?: string): void 
   void projectFilesEngine(projectId).then(async (engine) => {
     if (engine !== "none") (await engineApi()).fileSyncScanPaths(projectId, "worktrees", changed ? [changed] : []);
   }).catch((error) => console.warn("Worktree folder rescan failed", error));
+}
+
+/**
+ * The app is about to remove `folder` under the project's worktree folder. Await this before removing
+ * it, and call the answer afterwards, whether or not the removal worked.
+ */
+export async function worktreeFolderRemoving(projectId: string, folder: string): Promise<() => void> {
+  try {
+    if (await projectFilesEngine(projectId) !== "none") return await (await engineApi()).fileSyncRemoving(projectId, "worktrees", folder);
+  } catch (error) { console.warn("Could not tell file sync about a worktree removal", error); }
+  return () => {};
 }
 
 /** How long a worktree whose files are still arriving goes first in the engine's queue. */

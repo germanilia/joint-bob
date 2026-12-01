@@ -186,6 +186,8 @@ export const opSchemas = {
   configure: configureSchema,
   scan: z.object({ share: z.string(), scope: scanScopeSchema, reason: z.string() }),
   flush: z.object({ share: z.string(), subtree: z.string().optional() }),
+  /** The app removes the folder `path` of the share itself: sent with `done: false` before, and `done: true` once it is gone or failed. */
+  removal: z.object({ share: z.string(), path: z.string().min(1), done: z.boolean() }),
   prioritize: z.object({ share: z.string(), prefix: z.string().optional(), untilMs: z.number() }),
   peerPresence: z.object({ peer: z.string(), present: z.boolean(), origins: z.array(z.string()).optional() }),
   announce: z.object({ slept: z.boolean() }),
@@ -226,6 +228,7 @@ export interface OpResults {
   configure: { origins: string[] };
   scan: ScanResult;
   flush: ScanResult;
+  removal: Record<string, never>;
   prioritize: Record<string, never>;
   peerPresence: Record<string, never>;
   announce: Record<string, never>;

@@ -8,7 +8,7 @@ import { conversationLeaseRunning } from "../conversation-runtime.js";
 import { sessionDoneOverrides } from "../names.js";
 import { hasVerifiedIntegration, retireVerifiedWorktree, worktreeIntegrationPending } from "../worktree-integration.js";
 import { listProjectWorktrees, projectWorktreeRoot, WORKTREE_ID, worktreeConversationIndex } from "../project-worktrees.js";
-import { worktreeFilesChanged, worktreeSweepRefusal } from "../file-sync/facade.js";
+import { worktreeFolderRemoving, worktreeSweepRefusal } from "../file-sync/facade.js";
 import { listProjects } from "../store.js";
 import { isHarnessId, type ProjectRecord } from "../types.js";
 import { findHarnessSession, harnessSessionBusy, harnessSessions } from "./harness-sessions.js";
@@ -134,8 +134,9 @@ async function removeDeadWorktreeFolders(project: ProjectRecord): Promise<void> 
     // and file changes inside it are the delete arriving, not work.
     if (await lstat(path.join(root, ".retired", `${entry.name}.json`)).then(() => true, () => false)) {
       if (sessionOpenIn(folder)) continue;
-      await rm(folder, { recursive: true, force: true });
-      worktreeFilesChanged(project.id, folder);
+      const removed = await worktreeFolderRemoving(project.id, folder);
+      try { await rm(folder, { recursive: true, force: true }); }
+      finally { removed(); }
       continue;
     }
   }

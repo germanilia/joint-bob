@@ -834,6 +834,27 @@ export function fileSyncScanPaths(projectId: string, kind: ShareKind, paths: rea
     .then(() => settled("fileSync:scanPaths"), (error) => warnOnChange("fileSync:scanPaths", `File sync could not pick up changed files: ${messageOf(error)}`));
 }
 
+const REMOVAL_START_TIMEOUT_MS = 5_000;
+
+/**
+ * Tells the worker the app is about to remove the folder `target`, so its watcher does not take the
+ * removal for a flood of changes. Call the answer once the folder is gone, or the removal failed: it
+ * records what is gone. A worker that does not answer never holds the removal back.
+ */
+export async function fileSyncRemoving(projectId: string, kind: ShareKind, target: string): Promise<() => void> {
+  const current = engine;
+  if (!current || current.bridge.state !== "running" || current.sent === undefined) return () => {};
+  const [spec] = reportedShares(current, projectId, [kind]);
+  if (!spec) return () => {};
+  const relative = path.relative(path.resolve(spec.root), path.resolve(target)).split(path.sep).join("/");
+  if (!relative || relative.startsWith("..")) return () => {};
+  const tell = (done: boolean, options?: { timeoutMs: number }) => neutral(() => current.bridge.call("removal", { share: spec.key, path: relative, done }, options))
+    .then(() => settled("fileSync:removal"), (error) => warnOnChange("fileSync:removal", `File sync could not follow a folder removal: ${messageOf(error)}`));
+  await tell(false, { timeoutMs: REMOVAL_START_TIMEOUT_MS });
+  // Sent even after a start that timed out: the worker still runs it, and the folder must not stay unwatched.
+  return () => { void tell(true); };
+}
+
 const PENDING_TIMEOUT_MS = 2_000;
 
 /**

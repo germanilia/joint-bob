@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.11 — 2026-12-01
+
+- **Removing a worktree no longer rescans every worktree:** deleting a large worktree sent file sync more change events than it follows one by one, so it walked the project's whole worktrees folder twice. The app now tells file sync before it removes the folder, and only that folder is checked.
+
 ## 2.354.10 — 2026-12-01
 
 - **Shorter freezes during background upkeep:** the periodic cleanup of synced history now works in smaller steps, large transcripts are read for usage totals a piece at a time, and several records that can be rebuilt are no longer saved by waiting for the disk each time.

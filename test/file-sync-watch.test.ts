@@ -350,6 +350,59 @@ test("writes inside ignored folders start no scan", async (t) => {
   assert.equal(scans(live.events), before, "an event under node_modules reached the scanner");
 });
 
+/** A share whose watcher gives up after 50 events, holding a 200-file worktree. */
+async function crowdedCore(t: TestContext): Promise<Live & { worktree: string; fullScans(since: number): number }> {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "jb-fs-removal-"));
+  const root = path.join(dir, "root");
+  const worktree = path.join(root, "wt");
+  mkdirSync(path.join(worktree, "src"), { recursive: true });
+  writeFileSync(path.join(root, "first.txt"), "first");
+  for (let index = 0; index < 200; index++) writeFileSync(path.join(worktree, "src", `${index}.txt`), String(index));
+  const events: CoreEvent[] = [];
+  const core = createWorkerCore({ nodeId: "node-a", dataDir: path.join(dir, "data"), clock: systemClock, random: Math.random, watch: true, watcher: { shareLimit: 50, burstResumeMs: 200 }, emit: (event) => events.push(event) });
+  const close = async () => { await core.close(); };
+  t.after(async () => { await close(); rmSync(dir, { recursive: true, force: true }); });
+  await core.call("configure", {
+    enabled: true, hostId: "host", peers: [], records: { settings: [] },
+    shares: [{ key: "project:p1", projectId: "p1", kind: "project", root, phase: "shadow", rules: {}, peers: [] }],
+  });
+  await waitFor(events, (status) => status.liveFiles === 201 && status.state === "idle", 10_000);
+  const fullScans = (since: number) => events.slice(since).filter((event) => event.event === "metric" && event.operation === "fileSync.scan" && event.fields?.scope === "full").length;
+  return { root, worktree, events, close, core, fullScans };
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("a folder the app removes is recorded without degrading the watcher or walking the share", async (t) => {
+  const live = await crowdedCore(t);
+  const since = live.events.length;
+  await live.core.call("removal", { share: "project:p1", path: "wt", done: false });
+  rmSync(live.worktree, { recursive: true, force: true });
+  await live.core.call("removal", { share: "project:p1", path: "wt", done: true });
+  await waitFor(live.events, (status) => status.liveFiles === 1 && status.state === "idle", 10_000);
+  await pause(1500);
+  assert.equal(live.events.slice(since).some((event) => event.event === "shareState" && event.status.watch === "degraded"), false, "the removal was counted as a flood");
+  assert.equal(live.fullScans(since), 0);
+
+  // The same name again is watched as before.
+  mkdirSync(live.worktree);
+  writeFileSync(path.join(live.worktree, "again.txt"), "again");
+  await waitFor(live.events, (status) => status.liveFiles === 2, 8000);
+});
+
+test("a removal that left the folder behind walks the share and watches the folder again", async (t) => {
+  const live = await crowdedCore(t);
+  const since = live.events.length;
+  await live.core.call("removal", { share: "project:p1", path: "wt", done: false });
+  rmSync(path.join(live.worktree, "src", "0.txt"));
+  await live.core.call("removal", { share: "project:p1", path: "wt", done: true });
+  await waitFor(live.events, (status) => status.liveFiles === 200 && status.state === "idle", 10_000);
+  await pause(1500);
+  assert.equal(live.fullScans(since), 1);
+  writeFileSync(path.join(live.worktree, "src", "later.txt"), "later");
+  await waitFor(live.events, (status) => status.liveFiles === 201, 8000);
+});
+
 test("a core whose watchers were never closed lets the process exit", { timeout: 60_000 }, async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "jb-fs-exit-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

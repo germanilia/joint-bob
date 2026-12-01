@@ -1,4 +1,4 @@
-import { lstatSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { Applier, type ApplyShare } from "./apply.js";
@@ -331,6 +331,7 @@ class Core implements WorkerCore {
       case "configure": return this.configure(args as ConfigureArgs);
       case "scan": return this.scan(args.share, args.scope, args.reason);
       case "flush": return this.flush(args.share, args.subtree);
+      case "removal": return this.removal(args.share, args.path, args.done);
       case "status": return this.status(args.shares);
       case "errors": return this.errors(args.share, args.offset, args.limit);
       case "confirmReplacedRoot": return this.afterScan(this.runtime(args.share), await this.runtime(args.share).scanner.confirmReplacedRoot());
@@ -597,6 +598,20 @@ class Core implements WorkerCore {
     // Other full scans leave them blocked: a block that flips back to pending at every walk would never read as settled.
     if (scope === "full" && reason === "manual" && !result.error) this.need.retryBlocked(key);
     return result;
+  }
+
+  /** A folder the app removes itself: unwatched while it goes, then recorded by a scan of that path alone. */
+  private async removal(key: string, folder: string, done: boolean): Promise<Record<string, never>> {
+    const runtime = this.runtime(key);
+    if (!done) { runtime.watcher?.mute(folder); return {}; }
+    try { await this.scan(key, { paths: [folder] }, "app"); }
+    finally { runtime.watcher?.unmute(folder); }
+    // Still there: the removal failed, and what is left lost its watches.
+    if (existsSync(path.join(runtime.scanner.context.root, folder))) {
+      runtime.scanner.requireFullScan();
+      this.enqueue(runtime, { full: true, reason: "app" });
+    }
+    return {};
   }
 
   private syncNeed(key: string): void {

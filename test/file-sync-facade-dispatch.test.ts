@@ -60,6 +60,7 @@ function standIn(): Stand {
     fileSyncPeerFacts: async (peers) => ({ local: "laptop", peers: new Map([...peers].map((peer) => [peer, stand.facts[peer] ?? { name: peer === PEER ? "homeserver" : peer, present: true, protocol: FILE_SYNC_PROTOCOL, enabled: true }])) }),
     fileSyncRescanProject: async (projectId) => { stand.calls.rescan.push(projectId); return stand.rescan ?? []; },
     fileSyncScanPaths: (projectId, kind, paths) => { stand.calls.scan.push({ projectId, kind, paths: [...paths] }); },
+    fileSyncRemoving: async () => () => {},
     fileSyncPrioritize: (projectId, kind, prefix) => { stand.calls.prioritize.push({ projectId, kind, prefix }); },
     fileSyncPulledSinceStart: (key, peer) => stand.pulled.has(`${key}\n${peer}`),
     fileSyncPendingFiles: async (projectId, kind, prefix, availablePeers) => {
