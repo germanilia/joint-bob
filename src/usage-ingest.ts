@@ -1,9 +1,9 @@
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import path from "node:path";
 import { getClusterNode } from "./cluster.js";
 import { mapWithConcurrency } from "./concurrency.js";
 import type { ConversationRecord } from "./conversation-records.js";
-import { parseJsonlSkippingDamage } from "./jsonl.js";
+import { readJsonlSkippingDamage } from "./jsonl.js";
 import type { ProjectRecord, SessionSummary } from "./types.js";
 import { normalizeUsageRecords } from "./usage-import.js";
 import { saveUsageEvents, saveUsageIngestFingerprint, upsertUsageInventory, usageIngestFingerprint } from "./usage-ledger.js";
@@ -59,13 +59,12 @@ async function importSession(project: ProjectRecord, session: SessionSummary, co
     if (cached) fingerprints.set(key, cached);
     if (cached?.fingerprint === fingerprint) return cached.status;
     if (!forcedRefreshes && cached?.importedAt && Date.now() - cached.importedAt < USAGE_REIMPORT_INTERVAL_MS) return cached.status;
-    let contents: string;
-    try { contents = await readFile(file, "utf8"); }
+    let records: unknown[];
+    try { records = await readJsonlSkippingDamage(file); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return "missing";
       throw error;
     }
-    const records = parseJsonlSkippingDamage(contents, file);
     const { usageModelPricing } = await import("./pi-service.js");
     const events = normalizeUsageRecords(session.harnessId, session.id, records, {
       projectId: project.id, conversationId, createdAt: session.createdAt || project.createdAt,

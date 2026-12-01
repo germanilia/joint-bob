@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.10 — 2026-12-01
+
+- **Shorter freezes during background upkeep:** the periodic cleanup of synced history now works in smaller steps, large transcripts are read for usage totals a piece at a time, and several records that can be rebuilt are no longer saved by waiting for the disk each time.
+
 ## 2.354.9 — 2026-12-01
 
 - **No error when a conversation's machine is away:** the conversation details panel reads the project's AGENTS.md from the machine the conversation runs on. When that machine was off or unreachable, the read answered "The conversation's machine did not answer; try again when it is back", which showed an error and sent an error report each time the conversation opened. The panel now just says it could not read all instructions, as it already did for a removed worktree.

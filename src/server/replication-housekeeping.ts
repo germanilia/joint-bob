@@ -38,6 +38,9 @@ const HUB_QUEUE_DAYS = 1;
 const LOCK_RETRIES = 5, LOCK_RETRY_MS = 1_000;
 /** Rows handled per transaction. node:sqlite is synchronous, so a page holds the event loop. */
 const PAGE = 500;
+/** The repeated-recents walk reads whole payloads from all over the file: 500 cold rows held the
+    event loop for most of a second. Other steps keep PAGE, so they take the write lock less often. */
+const RECENTS_PAGE = 100;
 /** Expressions the relay log's expiry index is built on; queries must repeat them exactly. */
 const RELAY_TYPE = "json_extract(event,'$.entityType')";
 const RELAY_CREATED = "json_extract(event,'$.createdAt')";
@@ -124,25 +127,25 @@ function dropRepeatedRecents(db: DatabaseSync, result: HousekeepingResult): { ou
     outbox: () => {
       const rows = db.prepare(`SELECT rowid, event_id, entity_key, origin_node_id, created_at, payload FROM replication_outbox WHERE entity_type='user.recent'
         AND (created_at, rowid)>(?, ?) AND rowid<(SELECT max(rowid) FROM replication_outbox) ORDER BY created_at, rowid LIMIT ?`)
-        .all(...outboxAfter, PAGE) as unknown as Array<{ rowid: number; event_id: string; entity_key: string; origin_node_id: string; created_at: string; payload: string }>;
+        .all(...outboxAfter, RECENTS_PAGE) as unknown as Array<{ rowid: number; event_id: string; entity_key: string; origin_node_id: string; created_at: string; payload: string }>;
       for (const row of rows) {
         const payload = JSON.parse(row.payload) as RecentEventPayload;
         offer(`outbox\n${row.entity_key}\n${row.origin_node_id}\n${JSON.stringify(payload.recent)}`, payload, () => removeOutboxEvent(db, row.event_id));
       }
       if (rows.length) outboxAfter = [rows[rows.length - 1].created_at, rows[rows.length - 1].rowid];
-      return rows.length === PAGE;
+      return rows.length === RECENTS_PAGE;
     },
     relay: () => {
       // Spelled out rather than a row value, which SQLite cannot turn into a range on this expression index.
       const rows = db.prepare(`SELECT seq, cluster_id, event_id, ${RELAY_CREATED} created_at, event FROM cluster_v2_relay_log WHERE ${RELAY_TYPE}='user.recent'
         AND ${RELAY_CREATED}>=? AND (${RELAY_CREATED}>? OR seq>?) ORDER BY ${RELAY_CREATED}, seq LIMIT ?`)
-        .all(relayAfter[0], relayAfter[0], relayAfter[1], PAGE) as unknown as Array<{ seq: number; cluster_id: string; event_id: string; created_at: string; event: string }>;
+        .all(relayAfter[0], relayAfter[0], relayAfter[1], RECENTS_PAGE) as unknown as Array<{ seq: number; cluster_id: string; event_id: string; created_at: string; event: string }>;
       for (const row of rows) {
         const event = JSON.parse(row.event) as { entityKey: string; originNodeId: string; payload: RecentEventPayload };
         offer(`relay\n${row.cluster_id}\n${event.entityKey}\n${event.originNodeId}\n${JSON.stringify(event.payload.recent)}`, event.payload, () => removeRelayEvent(db, row.cluster_id, row.event_id));
       }
       if (rows.length) relayAfter = [rows[rows.length - 1].created_at, rows[rows.length - 1].seq];
-      return rows.length === PAGE;
+      return rows.length === RECENTS_PAGE;
     },
   };
 }

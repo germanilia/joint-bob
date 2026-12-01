@@ -29,6 +29,27 @@ export async function* jsonlLineSlices(file: string, sliceBytes = SLICE_BYTES): 
   }
 }
 
+/**
+ * Every record of a transcript, for usage totals, parsed a slice at a time so a large file does not
+ * hold the process. Damaged lines are skipped, and said once per file; a last line that does not
+ * parse may still be being written, so it is skipped quietly.
+ */
+export async function readJsonlSkippingDamage(file: string): Promise<unknown[]> {
+  const records: unknown[] = [];
+  const keep = (record: unknown): void => { if (record !== undefined) records.push(record); };
+  let last = "";
+  for await (const lines of jsonlLineSlices(file)) for (const line of lines) {
+    if (!line.trim()) continue;
+    if (last) keep(parseJsonlLineSkippingDamage(last, file));
+    last = line;
+  }
+  if (last) {
+    try { keep(JSON.parse(last)); }
+    catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+  }
+  return records;
+}
+
 /** Append-only transcripts can end mid-record while an agent writes. Completed
  * lines must parse; a valid last record is also accepted without a newline. */
 export function parseCompletedJsonl(contents: string): unknown[] {

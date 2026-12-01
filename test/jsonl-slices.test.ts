@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { jsonlLineSlices } from "../src/jsonl.js";
+import { jsonlLineSlices, readJsonlSkippingDamage } from "../src/jsonl.js";
 
 async function linesOf(file: string, sliceBytes?: number): Promise<{ lines: string[]; slices: number }> {
   const lines: string[] = [];
@@ -87,4 +87,14 @@ test("opening a Claude conversation survives a damaged line", async () => {
     if (previousDataDir === undefined) delete process.env.PI_WEB_DATA_DIR; else process.env.PI_WEB_DATA_DIR = previousDataDir;
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("records are read in slices, skipping a damaged line and a half-written last one", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "jb-jsonl-records-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, "session.jsonl");
+  await writeFile(file, '{"a":1}\n{"broken\n\n{"a":2}\n{"a":');
+  const warned = t.mock.method(console, "warn", () => undefined);
+  assert.deepEqual(await readJsonlSkippingDamage(file), [{ a: 1 }, { a: 2 }]);
+  assert.equal(warned.mock.callCount(), 1);
 });
