@@ -466,6 +466,7 @@ export const elements = {
   chatMoreMenu: document.querySelector("#chatMoreMenu"),
   chatSessionMenuButton: document.querySelector("#chatSessionMenuButton"),
   chatDoneButton: document.querySelector("#chatDoneButton"),
+  chatMarkReviewedButton: document.querySelector("#chatMarkReviewedButton"),
   chatDeleteButton: document.querySelector("#chatDeleteButton"),
   chatNodeSelect: document.querySelector("#chatNodeSelect"),
   chatHarnessSelect: document.querySelector("#chatHarnessSelect"),

@@ -263,9 +263,9 @@ export async function decideReview(card, review, decision) {
   await refreshControlCenter();
 }
 
-// Reviewing a finished conversation is reading it: opening it marks it reviewed, and it leaves the review lane.
+// Opening a conversation leaves it waiting until the person marks it reviewed or done.
 registerCardAction({
-  id: "review", label: "Review", style: "primary", order: 1, title: "Open it to read what it did; it waits for review until you mark it done",
+  id: "review", label: "Review", style: "primary", order: 1, title: "Open it to read what it did; it waits until you mark it reviewed or done",
   visible: (card) => card.column === "review", run: (card) => openConversation(card),
 });
 /** A new conversation from the board: the quick note form, started at once, in the project the board is focused on. */

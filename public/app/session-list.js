@@ -14,7 +14,7 @@ import { keepListScroll } from "./list-scroll.js";
 import { drawChunked } from "./long-scroll.js";
 import { renderProjects } from "./project-list.js";
 import { syncRecentSessionActivity } from "./recents.js";
-import { dropPendingReview, openListedSession, reviewableSessions } from "./reviews.js";
+import { dropPendingReview, markSessionReviewed, openListedSession, reviewableSessions } from "./reviews.js";
 import { conversationBudgetTarget, openBudgetDialog } from "./budget-dialog.js";
 import { openRowMenu, pinButton, refreshRowMenuAnchor } from "./row-menu.js";
 import { openSecretScope } from "./secrets.js";
@@ -400,6 +400,10 @@ function runnerRefusesThisMachine(session, sessionActive) {
   return Boolean(node && !node.local && node.online && node.runner === false);
 }
 
+function canMarkReviewed(session) {
+  return Boolean(session?.reviewState === "needs_review" && session.updatedAt && !session.readOnly);
+}
+
 /** Every other row action lives in the overflow menu, so the row itself stays one tap target. */
 function sessionMenuItems(session, sessionActive) {
   const name = shortSessionTitle(session);
@@ -436,6 +440,12 @@ function sessionMenuItems(session, sessionActive) {
       title: "Move this conversation to another project, or copy it there",
       onSelect: () => transferSessionFromRow(session, sessionActive).catch((error) => toast.error(error.message)),
     },
+    ...(canMarkReviewed(session) ? [{
+      label: "Mark reviewed",
+      icon: "check",
+      testid: "session-mark-reviewed-button",
+      onSelect: () => markSessionReviewed(state.activeProjectId, session).catch((error) => toast.error(error.message)),
+    }] : []),
     {
       label: session.doneAt ? "Mark not done" : "Mark done",
       icon: "check",
@@ -548,6 +558,13 @@ elements.chatDoneButton.addEventListener("click", () => {
   toggleSessionDone(session).catch((error) => toast.error(error.message));
 });
 
+elements.chatMarkReviewedButton.addEventListener("click", () => {
+  const session = activeChatSession();
+  if (!canMarkReviewed(session)) return;
+  elements.chatMoreMenu.open = false;
+  markSessionReviewed(state.activeProjectId, session).catch((error) => toast.error(error.message));
+});
+
 elements.chatDeleteButton.addEventListener("click", () => {
   const session = activeChatSession();
   if (!session) { toast("Open a conversation first"); return; }
@@ -565,6 +582,7 @@ function syncChatDoneButton() {
     ? `${label} — put it back in the active list`
     : `${label} — hide it from the list until you ask for done conversations`;
   elements.chatDoneButton.disabled = !session;
+  elements.chatMarkReviewedButton.hidden = !canMarkReviewed(session);
   elements.chatDeleteButton.disabled = !session;
   elements.chatDeleteButton.hidden = Boolean(session && (session.readOnly === true || runnerRefusesThisMachine(session, true)));
 }

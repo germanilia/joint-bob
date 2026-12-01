@@ -671,6 +671,7 @@
   body:not(.focus-ui) .ws-head-actions #pinConversationButton { order: 17; }
   body:not(.focus-ui) .ws-head-actions [data-testid="chat-personal-assistant-button"] { order: 18; }
   body:not(.focus-ui) .ws-head-actions #installAppButton { order: 19; }
+  body:not(.focus-ui) .ws-head-actions #chatMarkReviewedButton { order: 11; }
   body:not(.focus-ui) .ws-head-actions .chat-more-rule { order: 90; }
   body:not(.focus-ui) .ws-head-actions #chatDeleteButton { order: 91; }
 
