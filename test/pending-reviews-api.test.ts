@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { claudeProjectDir } from "../src/session-paths.js";
+import type { SessionSummary } from "../src/types.js";
 
 interface TestNode {
   root: string;
@@ -101,10 +102,18 @@ test("the pending reviews endpoint groups conversations needing review across pr
     const pending = async () => {
       const response = await fetch(`${node.baseUrl}/api/reviews/pending`, { headers: { Cookie: cookie } });
       assert.equal(response.status, 200);
-      const body = await response.json() as { projects: Array<{ projectId: string; projectName: string; sessions: Array<{ path: string; title: string; updatedAt: string; agentLabel: string }> }> };
+      const body = await response.json() as { projects: Array<{ projectId: string; projectName: string; sessions: Array<{ path: string; updatedAt: string; webhookHistory?: SessionSummary["webhookHistory"] }> }> };
       return body.projects;
     };
     assert.deepEqual(await pending(), []);
+
+    const { ensureConversationRecord, setWebhookConversationHistory } = await import("../src/conversation-records.js");
+    const { clusterV2Database } = await import("../src/cluster-v2-store.js");
+    const { getClusterNode } = await import("../src/cluster.js");
+    const owner = await getClusterNode();
+    const sessionId = path.basename(fixture.sessionFile, ".jsonl");
+    await ensureConversationRecord(fixture.projectId, "claude", sessionId, owner.id);
+    setWebhookConversationHistory(await clusterV2Database(), fixture.projectId, sessionId, "review-webhook", false, owner.id);
 
     const finished = { type: "assistant", cwd: fixture.projectPath, message: { role: "assistant", content: [{ type: "text", text: "done" }] } };
     await writeFile(fixture.sessionFile, `${JSON.stringify(opening)}\n${JSON.stringify(finished)}\n`);
@@ -126,9 +135,8 @@ test("the pending reviews endpoint groups conversations needing review across pr
     assert.equal(groups[0].projectName, "Review inbox");
     assert.equal(groups[0].sessions.length, 1);
     assert.ok(groups[0].sessions[0].updatedAt, "Pending entries must carry a review watermark");
+    assert.equal(groups[0].sessions[0].webhookHistory?.webhookId, "review-webhook", "the sidebar needs webhook metadata to hide automation runs consistently");
 
-    const { getClusterNode } = await import("../src/cluster.js");
-    const owner = await getClusterNode();
     const listed = await fetch(`${node.baseUrl}/api/projects/${fixture.projectId}/sessions`, { headers: { Cookie: cookie } });
     const { sessions } = await listed.json() as { sessions: Array<{ id: string; path: string }> };
     const target = sessions.find((session) => session.path === groups[0].sessions[0].path)!;

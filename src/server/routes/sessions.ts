@@ -881,6 +881,7 @@ app.get("/api/reviews/pending", async (_request, response, next) => {
             agentLabel: session.agentLabel,
             updatedAt: session.updatedAt,
             cronTaskId: session.cronTaskId,
+            webhookHistory: session.webhookHistory,
             doneAt: session.doneAt,
           })),
       };
@@ -914,6 +915,7 @@ app.get("/api/running", async (_request, response, next) => {
           turnRunning: session.turnRunning,
           backgroundRunning: session.backgroundRunning,
           cronTaskId: session.cronTaskId,
+          webhookHistory: session.webhookHistory,
           doneAt: session.doneAt,
           running: true,
         })),
