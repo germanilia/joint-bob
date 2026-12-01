@@ -133,14 +133,15 @@ export function syncRecentSessionActivity() {
 /**
  * The dialog lists every project, but only the active one's conversations are in memory,
  * so opening it asks each other project for its own list. A recents entry can outlive its
- * project, and that failed request just leaves the entry's stored time alone.
+ * project, and that failed request (a 404, neither toasted nor reported) just leaves the entry's
+ * stored time alone.
  */
 async function refreshRecentSessionActivity() {
   const projectIds = [...new Set(state.recentSessions.map((entry) => entry.projectId))];
   const listed = await Promise.all(projectIds.map(async (projectId) => {
     if (projectId === state.activeProjectId) return [projectId, state.sessions];
     try {
-      const body = await api(`/api/projects/${encodeURIComponent(projectId)}/sessions`);
+      const body = await api(`/api/projects/${encodeURIComponent(projectId)}/sessions`, { quietStatuses: [404] });
       return [projectId, body.sessions];
     } catch {
       return [projectId, null];

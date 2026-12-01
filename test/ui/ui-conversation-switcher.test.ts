@@ -149,6 +149,46 @@ test("a recent conversation in another project gets its status when listed", asy
   }
 });
 
+test("a recent conversation whose project was deleted is listed without an error toast or report", async () => {
+  // A recents row outlives a deleted project, so its project answers 404 "Project not found";
+  // the switcher and the recents dialog expect that, and it reached the error reports (2.354.2).
+  const projectId = "deletedProj";
+  const endpoint = `/api/projects/${projectId}/sessions`;
+  const reports: string[] = [];
+  await page.route("**/api/client-errors", async (route) => { reports.push(route.request().postData() || ""); await route.fulfill({ json: {} }); });
+  await page.evaluate(async (projectId) => {
+    const { state } = await import("/app/state.js");
+    state.recentSessions.push({ projectId, sessionPath: "claude:gone.jsonl", title: "Deleted project conversation", openedAt: new Date().toISOString() });
+  }, projectId);
+  const settle = () => page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+  try {
+    const switcherAsked = page.waitForResponse((response) => new URL(response.url()).pathname === endpoint);
+    await holdChord();
+    await page.keyboard.press(cycleKey);
+    assert.equal((await switcherAsked).status(), 404, "the deleted project is not found");
+    await rows().filter({ hasText: "Deleted project conversation" }).waitFor();
+    await settle();
+    await page.keyboard.press("Escape");
+    await letGoOfChord();
+
+    const dialogAsked = page.waitForResponse((response) => new URL(response.url()).pathname === endpoint);
+    await page.evaluate(async () => (await import("/app/recents.js")).openRecentSessions());
+    assert.equal((await dialogAsked).status(), 404);
+    await settle();
+    // The switcher stays off while any dialog is open, and the later cases need it.
+    await page.getByTestId("recent-sessions-dialog").evaluate((dialog) => (dialog as HTMLDialogElement).close());
+
+    assert.equal(await page.locator(".toast-message", { hasText: "Project not found" }).count(), 0, "no error toast");
+    assert.deepEqual(reports, [], "no error report");
+  } finally {
+    await page.unroute("**/api/client-errors");
+    await page.evaluate(async (projectId) => {
+      const { state } = await import("/app/state.js");
+      state.recentSessions = state.recentSessions.filter((entry) => entry.projectId !== projectId);
+    }, projectId);
+  }
+});
+
 test("a digit opens its row at once, even while the chord is still held", async () => {
   await holdChord();
   await page.keyboard.press(cycleKey);

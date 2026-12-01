@@ -47,7 +47,7 @@ export function pressSwitcherKey(event) {
       const current = session;
       for (const projectId of new Set(entries.map((entry) => entry.projectId))) {
         if (projectId === state.activeProjectId) continue;
-        api(`/api/projects/${encodeURIComponent(projectId)}/sessions`).then(({ sessions }) => {
+        api(`/api/projects/${encodeURIComponent(projectId)}/sessions`, { quietStatuses: [404] }).then(({ sessions }) => {
           if (session !== current) return;
           current.sessionsByProject.set(projectId, sessions);
           render();
