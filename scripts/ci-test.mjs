@@ -9,6 +9,9 @@ delete process.env.TYPESAFE_AI_API_KEY;
 const CONCURRENCY = Number(process.env.TEST_CONCURRENCY || 4);
 // More failing files than this is a real breakage, not a flaky test; rerunning them only delays the report.
 const MAX_RERUN_FILES = 8;
+// A hung test must fail by name while the job still has time, not run into the job's own limit
+// with no clue which one it was. The longest single test takes under three minutes on CI.
+const TEST_TIMEOUT_MS = 600_000;
 
 function shardSettings() {
   const index = process.env.TEST_SHARD_INDEX;
@@ -32,7 +35,9 @@ function runTests(files, concurrency) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [
       "--import", "./test/setup.mjs", "--import", "tsx", "--test",
-      `--test-concurrency=${concurrency}`, "--test-reporter=tap", ...files,
+      `--test-concurrency=${concurrency}`, "--test-reporter=tap",
+      // Force exit ends a file whose tests are done but that left a server or timer open.
+      `--test-timeout=${TEST_TIMEOUT_MS}`, "--test-force-exit", ...files,
     ], { stdio: ["ignore", "pipe", "inherit"] });
     let output = "";
     child.stdout.on("data", (chunk) => { output += chunk; process.stdout.write(chunk); });
