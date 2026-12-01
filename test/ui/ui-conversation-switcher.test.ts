@@ -184,3 +184,33 @@ test("a mouse click on a row opens it while the chord is held", async () => {
   assert.equal(await overlayOpen(), false, "the click closes the list");
   await letGoOfChord();
 });
+
+test("opening a recent conversation whose project is gone leaves the page where it was", async () => {
+  // Selecting the missing project left the page on it, and every later refresh failed with
+  // "Project not found" and reported it (sessions, worktrees; 2.354.2).
+  const projectId = "goneProject";
+  const asked: string[] = [];
+  const reports: string[] = [];
+  const watchProject = (request: { url(): string }) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith(`/api/projects/${projectId}`)) asked.push(pathname);
+  };
+  page.on("request", watchProject);
+  await page.route("**/api/client-errors", async (route) => { reports.push(route.request().postData() || ""); await route.fulfill({ json: {} }); });
+  const before = await page.evaluate(async () => (await import("/app/state.js")).state.activeProjectId);
+  try {
+    await page.evaluate(async (projectId) => {
+      const { openRecentSession } = await import("/app/recents.js");
+      await openRecentSession({ projectId, sessionPath: "claude:gone.jsonl", title: "Gone project conversation", openedAt: new Date().toISOString() });
+    }, projectId);
+    await page.locator(".toast-message", { hasText: "project is not available on this machine" }).waitFor();
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 500)));
+    assert.equal(await page.evaluate(async () => (await import("/app/state.js")).state.activeProjectId), before, "the open project stays");
+    assert.deepEqual(asked, [`/api/projects/${projectId}`], "only the project itself is looked up");
+    assert.equal(await page.locator(".toast-message", { hasText: "Project not found" }).count(), 0, "no error toast");
+    assert.deepEqual(reports, [], "no error report");
+  } finally {
+    page.off("request", watchProject);
+    await page.unroute("**/api/client-errors");
+  }
+});

@@ -177,12 +177,37 @@ function forgetRecentSession(entry) {
 }
 
 /**
+ * The project a recents entry opens in, or null when this machine does not have it (deleted, or no
+ * longer shared with it). An unlisted id may still be an older id of a merged project, so the
+ * server decides.
+ */
+async function recentEntryProjectId(entry) {
+  if (state.projects.some((project) => project.id === entry.projectId)) return entry.projectId;
+  try {
+    const { project } = await api(`/api/projects/${encodeURIComponent(entry.projectId)}`, { quietStatuses: [404] });
+    return project.id;
+  } catch (error) {
+    if (error.status === 404) return null;
+    throw error;
+  }
+}
+
+/**
  * The recents list can outlive the conversation or the project it points at, so a stale
- * entry is dropped on the click that discovers it rather than checked up front.
+ * entry is dropped on the click that discovers it rather than checked up front. An entry whose
+ * project is not on this machine stays: recents follow the person to machines that may still have it.
+ * Selecting a missing project would leave the page on it, failing every refresh (2.354.2).
  */
 export async function openRecentSession(entry) {
   elements.recentSessionsDialog.close();
-  if (state.activeProjectId !== entry.projectId) await selectProject(entry.projectId);
+  if (state.activeProjectId !== entry.projectId) {
+    const projectId = await recentEntryProjectId(entry);
+    if (!projectId) {
+      toast("That conversation's project is not available on this machine");
+      return;
+    }
+    if (state.activeProjectId !== projectId) await selectProject(projectId);
+  }
   const session = state.sessions.find((candidate) => sessionMatchesRecent(candidate, entry));
   if (!session) {
     forgetRecentSession(entry);
