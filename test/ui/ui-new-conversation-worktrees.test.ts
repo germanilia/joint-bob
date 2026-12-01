@@ -80,3 +80,24 @@ test("typing starts right away while the default worktree is being created", { t
     assert.equal(await page.getByTestId("chat-message-input").inputValue(), "First draft continued");
   } finally { finishWorktree(); }
 });
+
+test("a worktree name taken behind the page's back is renumbered without an error report", { timeout: 90_000 }, async t => {
+  const { page, project } = await openWizard(t);
+  const reports: string[] = [];
+  await page.route("**/api/client-errors", async route => { reports.push(route.request().postData() || ""); await route.fulfill({ json: {} }); });
+  const names: string[] = [];
+  await page.route(`**/api/projects/${project.id}/worktrees`, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    names.push(JSON.parse(route.request().postData() || "{}").name);
+    // The page's worktree list missed one holding this name, as when another machine created it.
+    if (names.length === 1) return route.fulfill({ status: 409, json: { error: "A worktree with this name already exists" } });
+    return route.continue();
+  });
+  await page.getByTestId("new-session-next-button").click();
+  await page.getByTestId("new-session-next-button").click();
+  await page.getByTestId("new-session-name-start-button").click();
+  await page.getByText("Ready for your first message", { exact: true }).waitFor();
+  assert.equal(names.length, 2, "the taken name is retried once");
+  assert.equal(await page.locator(".toast", { hasText: "already exists" }).count(), 0);
+  assert.deepEqual(reports, []);
+});

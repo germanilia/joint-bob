@@ -87,7 +87,8 @@ export async function createConversationWorktree(projectId, title) {
   let name = numberedName(base, state.worktrees);
   for (let attempt = 1; ; attempt += 1) {
     try {
-      const { worktree } = await api(worktreesUrl(projectId), { method: "POST", body: JSON.stringify({ id, name, color: nextColor() }) });
+      // A taken name (409) is handled below by renumbering, so it is neither shown nor reported.
+      const { worktree } = await api(worktreesUrl(projectId), { method: "POST", body: JSON.stringify({ id, name, color: nextColor() }), quietStatuses: [409] });
       await loadWorktrees();
       return worktree;
     } catch (error) {
