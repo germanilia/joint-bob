@@ -110,6 +110,21 @@ export function toggleSelected(card) {
   selectionChanged();
 }
 
+/** Clears every choice of the toolbars: all projects, machines, statuses, labels and worktrees, the default Earlier range, automations shown. */
+export function resetInboxFilters() {
+  projects = new Set();
+  try { localStorage.setItem(PROJECTS_KEY, "[]"); } catch { /* private mode: the choice lasts the page */ }
+  sources = new Set();
+  statuses = new Set();
+  labels = new Set();
+  worktrees = new Set();
+  range = RANGES[0];
+  try { localStorage.setItem(RANGE_KEY, range.id); } catch { /* private mode: the choice lasts the page */ }
+  hideAutomations = false;
+  try { localStorage.setItem(AUTOMATIONS_KEY, "0"); } catch { /* private mode: the choice lasts the page */ }
+  emitView();
+}
+
 /** Applies status, project and source choices. Show all skips the phone's Earlier range. */
 export function filterInbox(groupId, cards, allEarlier = false) {
   const mixedStatus = groupId === "pinned" || groupId === "starred";
@@ -290,17 +305,7 @@ export function createInboxToolbar({ id, allCards, visibleCards, afterChange, re
     sheetHead.className = "inbox-sheet-head";
     const sheetTitle = document.createElement("strong");
     sheetTitle.textContent = "Filter inbox";
-    const resetButton = button("inbox-sheet-reset", `${id}-reset`, "Reset", () => {
-      chooseProjects(new Set());
-      sources = new Set();
-      statuses = new Set();
-      labels = new Set();
-      worktrees = new Set();
-      range = RANGES[0];
-      try { localStorage.setItem(RANGE_KEY, range.id); } catch { /* private mode */ }
-      setAutomationsHidden(false);
-      emitView();
-    });
+    const resetButton = button("inbox-sheet-reset", `${id}-reset`, "Reset", resetInboxFilters);
     sheetHead.append(sheetTitle, resetButton);
     const doneButton = button("primary inbox-sheet-done", `${id}-done`, "Done", closeSheet);
     filters.append(grab, sheetHead, projectSelect.root, sourceSelect.root, statusSelect.root, labelSelect.root, worktreeSelect.root, createAutomationToggle(`${id}-automations`), rangeSelect, doneButton);
@@ -381,7 +386,7 @@ export function createInboxToolbar({ id, allCards, visibleCards, afterChange, re
     worktreeSelect.setValues(worktrees);
     statusSelect.setValues(statuses);
     rangeSelect.value = range.id;
-    const narrowing = [projects.size, sources.size, statuses.size, labels.size, worktrees.size, range !== RANGES[0]].filter(Boolean).length;
+    const narrowing = [projects.size, sources.size, statuses.size, labels.size, worktrees.size, range !== RANGES[0], hideAutomations].filter(Boolean).length;
     filterButton.textContent = narrowing ? `Filter · ${narrowing}` : "Filter";
     filterButton.classList.toggle("narrowing", narrowing > 0);
     filterButton.setAttribute("aria-expanded", String(!filters.hidden));

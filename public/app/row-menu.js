@@ -11,7 +11,7 @@ export function openRowMenu(anchor, items, anchorSelector = null) {
   const menu = elements.rowMenu;
   state.rowMenuAnchor = anchor;
   state.rowMenuAnchorSelector = anchorSelector;
-  menu.replaceChildren(...items.map((item) => {
+  const entryFor = (item) => {
     const entry = document.createElement("button");
     entry.type = "button";
     entry.className = item.danger ? "danger" : "";
@@ -26,12 +26,23 @@ export function openRowMenu(anchor, items, anchorSelector = null) {
       item.onSelect();
     });
     return entry;
-  }));
+  };
+  // An item with `pairNext` shares its row with the item after it (Mark reviewed beside Mark done): the row is split in two.
+  const rows = [];
+  for (let index = 0; index < items.length; index += 1) {
+    if (!items[index].pairNext || index + 1 >= items.length) { rows.push(entryFor(items[index])); continue; }
+    const pair = document.createElement("div");
+    pair.className = "row-menu-pair";
+    pair.append(entryFor(items[index]), entryFor(items[index + 1]));
+    rows.push(pair);
+    index += 1;
+  }
+  menu.replaceChildren(...rows);
   // togglePopover, not showPopover: a menu can now survive a background refresh,
   // so the same button may be clicked again while it is still open.
   menu.togglePopover(true);
   placeRowMenu(anchor);
-  menu.querySelector("button:not(:disabled)")?.focus();
+  menu.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
 }
 
 /**

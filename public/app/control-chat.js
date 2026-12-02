@@ -50,9 +50,16 @@ function sourceOf(message) {
   return { label, detail: rest.join(" · ") || null };
 }
 
-/** Whether a message is part of the conversation with Bob: what the person wrote and every answer to it. The rest are background updates. */
+/** The phone has no room beside the chat for a column of updates (control-phone.js): its Bob page is one timeline. */
+const phoneChat = matchMedia("(max-width: 1023px)");
+phoneChat.addEventListener("change", () => { drawnMessages = ""; renderMessages(); });
+
+/**
+ * Whether a message is part of the conversation with Bob: what the person wrote and every answer to it. The rest are background
+ * updates, beside the chat on a wide screen; on the phone they are messages from Bob in the timeline, with their buttons.
+ */
 function inChat(message) {
-  if (message.role === "user") return true;
+  if (phoneChat.matches || message.role === "user") return true;
   const { label } = sourceOf(message);
   return label === "Bob" || ANSWERING_SOURCES.has(label) || label.startsWith("You chose ");
 }

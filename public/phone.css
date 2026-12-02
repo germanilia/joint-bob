@@ -81,7 +81,7 @@
   body.focus-ui.view-projects.ws-column-inbox .inbox-tools.phone-only[hidden] { display: none; }
   body.focus-ui.view-projects.ws-column-inbox .inbox-tools.phone-only { padding: 0 16px 4px; gap: 2px; margin: 0; }
   .inbox-tools.folded { gap: 2px; }
-  body.focus-ui .ws-mode { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 0; padding: 0; border-radius: 0; background: transparent; border-bottom: 1px solid var(--line); }
+  body.focus-ui .ws-mode { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; margin: 0; padding: 0; border-radius: 0; background: transparent; border-bottom: 1px solid var(--line); }
   body.focus-ui .ws-mode button { min-height: 44px; padding: 0 8px; border-radius: 0; background: transparent; box-shadow: none; color: var(--muted); font: 550 14px var(--sans); }
   body.focus-ui .ws-mode button[aria-pressed="true"] { background: transparent; color: var(--heading); font-weight: 650; box-shadow: inset 0 -2px 0 var(--accent); }
   .inbox-tools-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0; }
@@ -132,6 +132,16 @@
   body.focus-ui .ws-groups .ws-group + .ws-group { margin-top: 8px; }
   body.focus-ui .ws-lab { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 42px; padding: 10px 2px 4px; color: var(--heading); font: 400 17px/1.2 var(--serif); }
   body.focus-ui .ws-lab i { color: var(--muted); font: 500 13px/1 var(--sans); font-style: normal; }
+  /* Filters hide part of what needs you, runs or waits for review: say so, and clear them in one tap. */
+  body.focus-ui .ws-filter-note { display: flex; align-items: center; gap: 12px; margin: 4px 0 8px; padding: 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 12%, var(--field)); color: var(--text); font: 500 14px/1.35 var(--sans); }
+  body.focus-ui .ws-filter-note span { flex: 1 1 auto; min-width: 0; }
+  body.focus-ui .ws-filter-note button { flex: none; min-height: 44px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--btn-bg); box-shadow: none; color: var(--btn-fg); font: 600 14px var(--sans); }
+  /* A group's heading folds it away: the whole name is the button, with its chevron after the count. */
+  body.focus-ui .ws-lab .ws-section-toggle { flex: 1 1 auto; justify-content: flex-start; gap: 8px; min-height: 44px; margin-left: -4px; padding: 0 4px; border-radius: 10px; color: inherit; font: inherit; white-space: nowrap; }
+  body.focus-ui .ws-lab .ws-section-toggle::before { display: none; }
+  body.focus-ui .ws-lab .ws-section-toggle:hover > span { text-decoration: none; }
+  body.focus-ui .ws-lab .ws-section-toggle::after { margin: -3px 0 0 auto; color: var(--muted); }
+  body.focus-ui .ws-lab .ws-section-toggle[aria-expanded="false"]::after { margin-top: 0; }
   body.focus-ui .ws-show-all { min-height: 40px; margin-left: auto; padding: 0 8px; border: 0; border-radius: 12px; background: transparent; box-shadow: none; color: var(--accent); font: 600 14px var(--sans); }
   body.focus-ui .ws-empty { box-sizing: border-box; height: 30px; margin: 0; padding: 4px 2px 0; color: var(--muted); font-size: 14px; }
   body.focus-ui .ws-row {
@@ -288,6 +298,11 @@
 
   /* Mark done stays at the bottom of the sheet. */
   .focus-dock { display: grid; flex: none; padding-top: 10px; }
+  /* Mark reviewed and Mark done split the row. */
+  .focus-dock { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .focus-dock > :not(#focusMarkDone, #focusMarkReviewed) { grid-column: 1 / -1; }
+  .focus-controls .focus-dock #focusMarkReviewed { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; padding: 0 12px; border: 0; border-radius: 14px; background: var(--field); color: var(--text); font: 600 16px var(--sans); }
+  .focus-controls .focus-dock #focusMarkReviewed:disabled { opacity: 0.45; }
   .focus-controls .focus-dock #focusMarkDone { justify-content: center; min-height: 52px; border-radius: 14px; background: var(--btn-bg); color: var(--btn-fg); font-size: 16px; font-weight: 650; }
   .focus-controls .focus-dock #focusMarkDone svg { color: currentColor; }
   .focus-dock .focus-state, .focus-more .focus-state { display: none; }
@@ -414,6 +429,37 @@
   body.focus-ui #controlChatMessages .control-via { font-size: 13px; line-height: 1.4; }
   body.focus-ui #controlChatMessages [data-testid="control-chat-about"] { display: inline-flex; align-items: center; min-height: 44px; font: 400 18px/1.25 var(--serif); }
 
+  /* ---------- Teams: the same Paper page as Bob's, a tab of its own ---------- */
+  /* The title is Teams (control-phone.js); Teams is a tab, so the head has no Back, and the team picker is one pill under it. */
+  body.focus-ui.team-context-active .phone-view-bar { padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 0; border-bottom: 0; background: var(--panel); }
+  body.focus-ui.team-context-active .phone-view-bar > button { display: none; }
+  body.focus-ui.team-context-active .phone-view-bar > b { font: 400 24px/1.15 var(--serif); color: var(--heading); }
+  body.focus-ui .team-phone-context { padding: 8px 16px 4px; background: var(--panel); font-size: 0; }
+  body.focus-ui .team-phone-context select { min-height: 44px; padding: 0 36px 0 16px; border-radius: 22px; font-size: 15px; }
+  /* The sections of a team are a quiet row of tabs; the way back to Personal Bob is Bob's own tab below. */
+  body.focus-ui .team-workspace-tabs { gap: 2px; padding: 0 10px; background: var(--panel); scrollbar-width: none; }
+  body.focus-ui .team-workspace-tabs::-webkit-scrollbar { display: none; }
+  body.focus-ui .team-ws-tab { min-height: 44px; padding: 0 10px; border-radius: 0; font: 500 13.5px/1.2 var(--sans); }
+  body.focus-ui .team-ws-tab.active { color: var(--heading); font-weight: 650; }
+  body.focus-ui .team-back-btn { display: none; }
+  /* The team's members: one quiet row that opens. */
+  body.focus-ui .team-side { max-height: none; padding: 10px 16px 0; border-bottom: 0; }
+  body.focus-ui .team-side-summary { align-items: center; min-height: 44px; padding: 0 14px; border-radius: 14px; background: var(--field); font: 600 14px/1.2 var(--sans); color: var(--heading); }
+  body.focus-ui .team-side[open] > .team-side-summary { border-radius: 14px 14px 0 0; }
+  body.focus-ui .team-side-body { margin-top: 0; padding: 4px 14px 8px; border-radius: 0 0 14px 14px; background: var(--field); }
+  /* The conversation: messages from the team over the composer, as in Bob's chat. */
+  body.focus-ui .team-thread { padding: 12px 16px; gap: 16px; font-size: 15px; }
+  body.focus-ui .team-thread > :first-child { margin-top: auto; }
+  body.focus-ui .team-msg-who { font-size: 13px; }
+  body.focus-ui .team-turn-actions { flex-wrap: wrap; gap: 8px; }
+  body.focus-ui .team-turn-link { min-height: 44px; padding: 0 16px; border-radius: 12px; background: var(--field); color: var(--text); font: 600 14px var(--sans); text-decoration: none; }
+  body.focus-ui .team-work-form { padding: 8px 12px 10px; border-top: 0; background: var(--panel); }
+  body.focus-ui .team-send-row { align-items: center; gap: 2px; padding: 3px 4px 3px 14px; border-radius: 26px; background: var(--panel); box-shadow: 0 0 0 1px var(--line-strong); }
+  body.focus-ui .team-send-row:focus-within { box-shadow: 0 0 0 1.5px var(--accent); }
+  body.focus-ui .team-send-row textarea { flex: 1 1 auto; min-height: 44px; padding: 12px 6px; border: 0; border-radius: 0; background: transparent; box-shadow: none; font-size: 16px; }
+  body.focus-ui .team-send-row .primary { flex: none; display: grid; place-items: center; width: 44px; min-height: 44px; height: 44px; padding: 0; border-radius: 50%; border-color: transparent; background: var(--btn-bg); color: var(--btn-fg); font-size: 0; }
+  body.focus-ui .team-send-row .primary::before { content: ""; width: 22px; height: 22px; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 19V5m-6 6 6-6 6 6'/%3E%3C/svg%3E") center / contain no-repeat; }
+
   /* ---------- dialogs on the phone: a sheet from the bottom, or a page ---------- */
   /* Every dialog is a sheet from the bottom edge, as tall as its content up to the screen; the long ones (a dashboard,
      Git review, a diff, files, issues, tasks, costs, search, a task, a note, a secret) are pages that fill the screen.
@@ -450,6 +496,13 @@
   body.focus-ui #activityPanel :is(button, summary, [role="tab"]) { min-width: 44px; min-height: 44px; }
   body.focus-ui #activityPanel :is(.activity-instructions-name, .activity-instructions-preview, #activitySummaryText, .activity-stat-label) { font-size: 13px; }
   body.focus-ui .session-menu button, body.focus-ui .row-menu button { min-height: 48px; font-size: 15px; }
+  /* A row's menu is a sheet from the bottom edge, as tall as its rows up to the screen, and scrolls beyond that. */
+  body.focus-ui .row-menu:popover-open {
+    inset: auto 0 0 0 !important; width: 100%; max-height: 80dvh; padding: 12px 12px calc(14px + env(safe-area-inset-bottom, 0px)); border: 0; border-radius: 28px 28px 0 0;
+    box-shadow: 0 -20px 50px rgba(0, 0, 0, 0.22);
+  }
+  body.focus-ui .row-menu::backdrop { background: color-mix(in srgb, var(--ink) 32%, transparent); }
+  body.focus-ui .row-menu-pair button { font-size: 14.5px; }
   body.focus-ui .messages :is(.connection-note, .assistant-attribution, [data-testid="conversation-started-at"]) { font-size: 11.5px; }
   body.focus-ui .messages .message-time { white-space: nowrap; }
   /* The copy button stays small beside a message; its touch area is 44 px. */

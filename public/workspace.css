@@ -576,8 +576,8 @@
   body:not(.focus-ui) #chatPanel > .chat-topbar { container: chathead / inline-size; }
   @container chathead (max-width: 620px) {
     #chatPanel .chat-project-name { display: none !important; }
-    #chatHeadActions #chatDoneButton { width: 34px !important; padding: 0 !important; justify-content: center; }
-    #chatHeadActions #chatDoneButton .chat-action-label { display: none !important; }
+    #chatHeadActions :is(#chatDoneButton, #chatMarkReviewedButton) { width: 34px !important; padding: 0 !important; justify-content: center; }
+    #chatHeadActions :is(#chatDoneButton, #chatMarkReviewedButton) .chat-action-label { display: none !important; }
     #chatHeadActions #activityOverviewButton { width: 34px !important; padding: 0 !important; justify-content: center; }
     #chatHeadActions #activityOverviewButton > span { display: none !important; }
   }
@@ -624,9 +624,9 @@
   body:not(.focus-ui) .ws-head-actions #abortButton:disabled { display: none; }
   body:not(.focus-ui) .ws-head-actions #abortButton svg { width: 15px; height: 15px; }
   body:not(.focus-ui) .ws-head-actions .ws-label { display: inline; }
-  body:not(.focus-ui) .ws-head-actions #chatDoneButton { display: inline-flex; width: auto; gap: 6px; padding: 0 12px; border-radius: 10px; background: transparent; box-shadow: inset 0 0 0 1px var(--line); font-size: 13.5px; font-weight: 600; }
-  body:not(.focus-ui) .ws-head-actions #chatDoneButton .chat-action-label { display: inline; }
-  body:not(.focus-ui) .ws-head-actions #chatDoneButton svg { width: 16px; height: 16px; }
+  body:not(.focus-ui) .ws-head-actions :is(#chatDoneButton, #chatMarkReviewedButton) { display: inline-flex; width: auto; gap: 6px; padding: 0 12px; border-radius: 10px; background: transparent; box-shadow: inset 0 0 0 1px var(--line); font-size: 13.5px; font-weight: 600; }
+  body:not(.focus-ui) .ws-head-actions :is(#chatDoneButton, #chatMarkReviewedButton) .chat-action-label { display: inline; }
+  body:not(.focus-ui) .ws-head-actions :is(#chatDoneButton, #chatMarkReviewedButton) svg { width: 16px; height: 16px; }
   body:not(.focus-ui) .ws-head-actions #activityToggleButton { display: inline-grid; place-items: center; width: 34px; min-width: 34px; padding: 0; border-radius: 10px; background: transparent; box-shadow: none; color: var(--muted); }
   body:not(.focus-ui) .ws-head-actions #activityToggleButton .background-tasks-label { display: none; }
   body:not(.focus-ui) .ws-head-actions #activityToggleButton.active { background: var(--paper-raised); color: var(--text); }
@@ -671,7 +671,6 @@
   body:not(.focus-ui) .ws-head-actions #pinConversationButton { order: 17; }
   body:not(.focus-ui) .ws-head-actions [data-testid="chat-personal-assistant-button"] { order: 18; }
   body:not(.focus-ui) .ws-head-actions #installAppButton { order: 19; }
-  body:not(.focus-ui) .ws-head-actions #chatMarkReviewedButton { order: 11; }
   body:not(.focus-ui) .ws-head-actions .chat-more-rule { order: 90; }
   body:not(.focus-ui) .ws-head-actions #chatDeleteButton { order: 91; }
 
@@ -1037,8 +1036,8 @@
     :root { --ws-side-width: 232px; --ws-gap: 10px; }
     body:not(.focus-ui) #chatPanel > .chat-topbar { padding: 18px 16px 0 20px; }
     body:not(.focus-ui) #chatPanel .chat-project-name { display: none; }
-    body:not(.focus-ui) .ws-head-actions #chatDoneButton .chat-action-label { display: none; }
-    body:not(.focus-ui) .ws-head-actions #chatDoneButton { width: 34px; padding: 0; justify-content: center; }
+    body:not(.focus-ui) .ws-head-actions :is(#chatDoneButton, #chatMarkReviewedButton) .chat-action-label { display: none; }
+    body:not(.focus-ui) .ws-head-actions :is(#chatDoneButton, #chatMarkReviewedButton) { width: 34px; padding: 0; justify-content: center; }
     body:not(.focus-ui) .ws-head-actions #activityOverviewButton > span { display: none; }
     body:not(.focus-ui) .ws-head-actions #activityOverviewButton { width: 34px; padding: 0; justify-content: center; }
     body:not(.focus-ui) .ws-group-page { padding: 22px 20px 14px; }
