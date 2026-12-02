@@ -63,6 +63,15 @@ test('access cards in the team chat leave the member with one working key and a 
   await sendKey('Mail key again', 'synthetic-good');
   assert.deepEqual((await connections()).attachedSecrets.map((secret: any) => secret.label), ['Mail key again'], 'the second key took the place of the first');
 
+  // An unfilled sign-in form is a warning: an error toast would also send an error report.
+  await page.evaluate(async id => { await (await import('/app/control-team-modals.js' as string)).openMemberConnectionsModal(id, 'mail'); }, teamId);
+  await page.getByTestId('team-conn-tab-browser').click();
+  await page.getByTestId('team-login-start').click();
+  const unfilled = page.locator('.toast').filter({ hasText: 'Pick a preset or enter a session name and URL.' });
+  await unfilled.waitFor();
+  assert.equal(await unfilled.getAttribute('data-severity'), 'warning');
+  await page.getByTestId('team-modal-close').click();
+
   const loginId = ask({ kind: 'browser_login', label: 'Synthetic inbox', url: site });
   const dialog = page.getByTestId('team-inline-browser-modal');
   await page.getByTestId(`team-access-grant-${loginId}`).click();
@@ -81,5 +90,21 @@ test('access cards in the team chat leave the member with one working key and a 
   const granted = (await api<any>(node, auth, 'GET', `/assistant-teams/${teamId}/access-requests`)).body.requests.find((item: any) => item.id === loginId);
   const login = (await connections()).logins.find((item: any) => item.profileId === granted.resourceId);
   assert.equal(login?.state, 'idle', `the signed-in browser is closed, so the member's work can open the login: ${JSON.stringify(login)}`);
+
+  // Deleting the member's own conversation drops its grants while the login stays attached.
+  const base = `/assistant-teams/${teamId}/members/mail/logins`;
+  const dropGrants = () => {
+    const db = openNodeDatabase(path.join(node.dataDir, 'node.db'));
+    db.exec('PRAGMA busy_timeout=5000');
+    assert.ok(db.prepare("DELETE FROM browser_profile_grants WHERE profileId=? AND scope='conversation'").run(granted.resourceId).changes);
+    db.close();
+  };
+  dropGrants();
+  const opened = await api<any>(node, auth, 'POST', `${base}/${granted.resourceId}/open`, {});
+  assert.equal(opened.status, 200, JSON.stringify(opened.body));
+  await api(node, auth, 'POST', `${base}/${granted.resourceId}/signed-in`, {});
+  dropGrants();
+  const again = await api<any>(node, auth, 'POST', base, { label: 'Synthetic inbox', url: site });
+  assert.equal(again.status, 201, JSON.stringify(again.body));
   assert.deepEqual(problems, []);
 });

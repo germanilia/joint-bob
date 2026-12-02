@@ -373,7 +373,7 @@ function renderBrowserTab(parent, base, data, role, reload) {
     form.append(submit);
     form.addEventListener('submit', async event => {
       event.preventDefault();
-      if (!label.value.trim() || !url.value.trim()) { toast.error('Pick a preset or enter a session name and URL.'); return; }
+      if (!label.value.trim() || !url.value.trim()) { toast('Pick a preset or enter a session name and URL.', 5000, 'warning'); return; }
       submit.disabled = true;
       submit.textContent = `Starting live browser on ${data.host.name}…`;
       try {

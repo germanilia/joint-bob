@@ -1,9 +1,13 @@
 # Changelog
 
-## 2.354.20 — 2026-12-02
+## 2.354.21 — 2026-12-02
 
 - **Team execution details still open after updates disconnect.** The buttons keep the team they were drawn for instead of relying on disconnected live state.
 - **Reading saved preferences no longer needs SQLite's writer lock.** The control center board no longer fails when this lookup runs while another process is writing.
+
+## 2.354.20 — 2026-12-02
+
+- **A team member's saved login opens again:** when the hourly clean-up had deleted a member's own conversation, "Open Live Login" and signing in again under the same name failed with "Browser profile is not granted to this conversation". Opening a login that is attached to the member now gives the member's conversation access to it again.
 
 ## 2.354.19 — 2026-12-02
 

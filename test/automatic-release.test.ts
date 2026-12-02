@@ -65,7 +65,15 @@ async function fixture(t: TestContext, release: Record<string, unknown> | null =
 
 test("main pushes run tests even when the version is already published", async () => {
   const workflow = parse(await readFile(".github/workflows/release.yml", "utf8"));
-  assert.equal(workflow.jobs.test.if, "github.ref == 'refs/heads/main' || needs.version.outputs.publish == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'");
+  assert.match(workflow.jobs.test.if, /github\.ref == 'refs\/heads\/main' \|\| needs\.version\.outputs\.publish == 'true'/);
+});
+
+test("pull requests run the Release test matrix without publishing", async () => {
+  const workflow = parse(await readFile(".github/workflows/release.yml", "utf8"));
+  assert.deepEqual(workflow.on.pull_request.branches, ["main"]);
+  assert.equal(workflow.jobs.version.if, "github.event_name != 'pull_request'");
+  assert.match(workflow.jobs.test.if, /^!cancelled\(\) && \(github\.event_name == 'pull_request' \|\|/);
+  assert.match(workflow.jobs.release.if, /github\.event_name != 'pull_request'/);
 });
 
 test("CI shards fast main checks and reserves full seeds for nightly and publishable runs", async () => {
@@ -80,7 +88,7 @@ test("CI shards fast main checks and reserves full seeds for nightly and publish
   assert.equal(testJob.steps.find((step: { name?: string }) => step.name === "Run fast test suite").env.FILE_SYNC_SEEDS, 40);
   assert.equal(testJob.steps.find((step: { name?: string }) => step.name === "Run fast test suite").if, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.version.outputs.publish != 'true'");
   assert.equal(testJob.steps.find((step: { name?: string }) => step.name === "Run full test suite").if, "github.event_name != 'push' || github.ref != 'refs/heads/main' || needs.version.outputs.publish == 'true'");
-  assert.equal(workflow.jobs.release.if, "github.event_name != 'schedule'");
+  assert.match(workflow.jobs.release.if, /github\.event_name != 'schedule'/);
 });
 
 test("a main push prepares the package version for automatic publication", async (t) => {
