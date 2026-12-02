@@ -120,6 +120,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
         try {
           const created = await api(`/api/assistant-teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(req.targetRole)}/logins`, {
             method: 'POST',
+            quietStatuses: [409],
             body: { label: req.label, url: req.url },
           });
           openInlineBrowserLogin(created.session, {
@@ -134,6 +135,10 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
               toast(`Persistent login "${req.label}" saved for /${req.targetRole}`);
             },
           });
+        } catch (err) {
+          // A name another saved login has is the person's to settle: a warning, not a reported error.
+          if (err.status !== 409) throw err;
+          toast(err.cause.message, 8000, 'warning');
         } finally { signBtn.disabled = false; }
       }));
       signBtn.className = 'primary compact';

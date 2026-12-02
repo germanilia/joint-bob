@@ -386,6 +386,10 @@ export function registerAssistantTeamUxRoutes(): void {
     const { team, profile } = await resolveTeamMemberProfile(teamId, role);
     assertMemberEditable(auth, team, profile);
     const input = newLoginSchema.parse(request.body);
+    const named = (await browserRuntime().profiles(team.projectId)).find(item => item.label === input.label);
+    if (named && !(await assistantLoginProfileIds(profile.id)).includes(named.id)) {
+      throw new TeamError(`This team already has a saved login named "${input.label}". Choose another name, or attach the saved login.`, 409);
+    }
     const local = await getClusterNode();
     // Asking to sign in again under the same name reopens the member's own login rather than failing on the name.
     const own = (await assistantLoginProfileIds(profile.id)).find(id => browserRuntime().profileOrNull(id)?.label === input.label);

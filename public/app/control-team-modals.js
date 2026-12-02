@@ -377,10 +377,13 @@ function renderBrowserTab(parent, base, data, role, reload) {
       submit.disabled = true;
       submit.textContent = `Starting live browser on ${data.host.name}…`;
       try {
-        const started = await api(`${base}/logins`, { method: 'POST', body: { label: label.value.trim(), url: url.value.trim() } });
+        const started = await api(`${base}/logins`, { method: 'POST', quietStatuses: [409], body: { label: label.value.trim(), url: url.value.trim() } });
         openInlineBrowserLogin(started.session, { teamId, profileId: started.login.profileId, role, label: label.value.trim(), hostName: data.host.name, onDone: reload });
-      } catch (err) { toast.error(err.message); }
-      finally {
+      } catch (err) {
+        // A name another saved login has is the person's to change: a warning, not a reported error.
+        if (err.status === 409) toast(err.cause.message, 8000, 'warning');
+        else toast.error(err.message);
+      } finally {
         submit.disabled = false;
         submit.textContent = `Open Live Browser to Sign In →`;
       }

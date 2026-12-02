@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.23 — 2026-12-02
+
+- **A login name already used in a team is a warning:** signing a member in under a name another login of the team has failed as a server error and sent an error report. It now says to choose another name or attach the saved login.
+
 ## 2.354.22 — 2026-12-02
 
 - **Team execution details still open after updates disconnect.** The buttons keep the team they were drawn for instead of relying on disconnected live state.
