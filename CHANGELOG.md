@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.14 — 2026-12-02
+
+- **Releases publish again:** a new advisory on `minimatch` (used by Pi) failed the dependency audit that gates every release, so 2.354.13 was not published. Its fixes ship in this release. `minimatch` is now pinned to the patched version.
+
 ## 2.354.13 — 2026-12-02
 
 - **Phone Inbox:** each group (Needs you, Running, To review…) folds away with a tap on its heading, and an Automations tab opens the automations. When filters hide conversations that need you, run or wait for review, a note says how many and "Show all" clears every filter; the Filter button now counts hidden automations too.

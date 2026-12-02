@@ -1,6 +1,6 @@
 {
   "name": "joint-bob",
-  "version": "2.354.13",
+  "version": "2.354.14",
   "description": "Private multi-node workspace for Pi and Claude coding agents",
   "private": false,
   "license": "MIT",
@@ -92,6 +92,7 @@
     "typescript": "^5.7.2"
   },
   "overrides": {
-    "cross-spawn": "^7.1.2"
+    "cross-spawn": "^7.1.2",
+    "minimatch": "^11.0.10"
   }
 }
