@@ -90,5 +90,21 @@ test('access cards in the team chat leave the member with one working key and a 
   const granted = (await api<any>(node, auth, 'GET', `/assistant-teams/${teamId}/access-requests`)).body.requests.find((item: any) => item.id === loginId);
   const login = (await connections()).logins.find((item: any) => item.profileId === granted.resourceId);
   assert.equal(login?.state, 'idle', `the signed-in browser is closed, so the member's work can open the login: ${JSON.stringify(login)}`);
+
+  // Deleting the member's own conversation drops its grants while the login stays attached.
+  const base = `/assistant-teams/${teamId}/members/mail/logins`;
+  const dropGrants = () => {
+    const db = openNodeDatabase(path.join(node.dataDir, 'node.db'));
+    db.exec('PRAGMA busy_timeout=5000');
+    assert.ok(db.prepare("DELETE FROM browser_profile_grants WHERE profileId=? AND scope='conversation'").run(granted.resourceId).changes);
+    db.close();
+  };
+  dropGrants();
+  const opened = await api<any>(node, auth, 'POST', `${base}/${granted.resourceId}/open`, {});
+  assert.equal(opened.status, 200, JSON.stringify(opened.body));
+  await api(node, auth, 'POST', `${base}/${granted.resourceId}/signed-in`, {});
+  dropGrants();
+  const again = await api<any>(node, auth, 'POST', base, { label: 'Synthetic inbox', url: site });
+  assert.equal(again.status, 201, JSON.stringify(again.body));
   assert.deepEqual(problems, []);
 });

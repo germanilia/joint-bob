@@ -7,6 +7,7 @@ import { teamAssignmentDestination } from '../src/assistant-teams/runtime.js';
 import { listTeamAgents } from '../src/assistant-teams/store.js';
 import { BrowserStore } from '../src/browser-store.js';
 import { getPersonalAssistantById, personalAssistantDatabase } from '../src/personal-assistants.js';
+import { grantMemberOwnConversation } from '../src/server/routes/assistant-team-ux.js';
 import { fixture } from './assistant-team-fixture.js';
 import { getTeam, saveTeamSettings } from '../src/assistant-teams/store.js';
 import {
@@ -198,5 +199,16 @@ test('a member can open its logins in a new conversation before its first turn t
   await routeTeamAssignment(assignment.id, { kind: 'new' });
   const { destination } = await teamAssignmentDestination((await getTeamAssignment(assignment.id))!);
   assert.ok(store.profileGrants(login.id).some(grant => grant.scope === 'conversation' && grant.conversationId === destination.sessionId), 'the login is attached before the turn runs');
+  store.close();
+});
+
+test('opening an attached login restores the grant lost with the member\'s own conversation', async () => {
+  const { f, profile, store, login } = await memberWithLogin();
+  const access = { nodeId: f.team.hostNodeId, projectId: f.team.projectId, conversationId: profile.sessionId, workspaceId: null };
+  await grantMemberOwnConversation(profile, f.team.projectId, login.id);
+  store.dropConversationGrants(f.team.projectId, profile.sessionId);
+  assert.equal(store.profileUsable(login.id, access), false, 'deleting the conversation drops the grant');
+  await grantMemberOwnConversation(profile, f.team.projectId, login.id);
+  assert.equal(store.profileUsable(login.id, access), true);
   store.close();
 });
