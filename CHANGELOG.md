@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.26 — 2026-12-02
+
+- **A team stays usable after its updates disconnect:** choosing another member, saving roles and saving team settings failed, because the page forgot the team it was still showing.
+
 ## 2.354.25 — 2026-12-02
 
 - **A busy machine no longer reports a dropped stop request as broken:** when the app froze between connecting to its background process and sending a request, the late send failed with "write EPIPE". It was still an error report when it broke before the request's own time limit, such as 14 of 15 seconds for stopping a task. It is now logged as a warning once the connection has been silent for 5 seconds, when that process drops it. A refused connection, or one broken sooner, is still reported.

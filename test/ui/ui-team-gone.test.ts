@@ -106,3 +106,42 @@ test('a team on another machine is called gone only once its cluster could be as
   await page.waitForFunction(() => !document.querySelector('.toast-error'));
   await assertGoneInPlace(page, 'remote-team', before);
 });
+
+// The view stays on screen when its updates drop, so what it offers has to keep working.
+test('a member can be picked and roles saved after the team updates disconnected', { timeout: 400_000 }, async t => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  page.setDefaultTimeout(60_000);
+  const auth = await signIn(environment, node);
+  const cluster = await api<any>(node, auth, 'POST', '/clusters', { name: 'Dropped updates' });
+  const created = await api<any>(node, auth, 'POST', '/assistant-teams', { clusterId: cluster.body.snapshot.body.clusterId });
+  const teamId = created.body.team.id;
+  const chief = await api<any>(node, auth, 'POST', `/assistant-teams/${teamId}/chief`, { mode: 'create', name: 'Chief', role: 'chief' });
+  assert.equal(chief.status, 200, JSON.stringify(chief.body));
+  await page.addInitScript((url: string) => {
+    window.EventSource = new Proxy(window.EventSource, {
+      construct(Target, [input, options]) {
+        const stream = new Target(input, options);
+        if (stream.url.endsWith(url)) window.addEventListener('test-drop-team-updates', () => stream.dispatchEvent(new Event('error')), { once: true });
+        return stream;
+      },
+    });
+  }, `/api/assistant-teams/${teamId}/events`);
+  await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
+  await page.goto(`${node.url}/?team=${teamId}&tab=assistants`);
+  await page.getByTestId('team-member-connect-chief').waitFor();
+  // The view draws its panels in parallel; drop the stream only once they are all there.
+  await page.getByTestId('team-error').waitFor({ state: 'attached' });
+  await page.getByTestId('team-members-save').waitFor({ state: 'attached' });
+  const errors: string[] = [];
+  page.on('pageerror', (error: Error) => errors.push(error.message));
+  await page.evaluate(() => window.dispatchEvent(new Event('test-drop-team-updates')));
+  assert.match(await page.getByTestId('team-error').textContent() ?? '', /Team updates disconnected/);
+
+  await page.getByTestId('team-member-select-chief').click();
+  await page.getByTestId('team-member-connect-chief').waitFor({ timeout: 10_000 });
+  await page.locator('.team-roster-manage summary').click();
+  const saved = page.waitForResponse((response: any) => response.url().endsWith(`/api/assistant-teams/${teamId}/members`) && response.request().method() === 'PUT');
+  await page.getByTestId('team-members-save').click();
+  assert.equal((await saved).status(), 200);
+  assert.deepEqual(errors, []);
+});

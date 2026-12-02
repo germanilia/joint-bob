@@ -923,7 +923,8 @@ select.addEventListener('change', () => {
   connection.onmessage = () => { if (stream === connection) refresh(false).catch(fail); };
   connection.onerror = () => {
     if (stream !== connection) return;
-    ++generation; team = undefined; stream = undefined;
+    // The view stays on screen with its buttons, so the team it shows stays too.
+    ++generation; stream = undefined;
     error.textContent = 'Team updates disconnected. Reselect the team to reconnect.';
     connection.close();
     // Deleting a team ends its stream too. A server that does not answer leaves the message above.
