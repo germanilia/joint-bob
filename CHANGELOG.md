@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.27 — 2026-12-02
+
+- **Running agents no longer lock the database while the disk is busy:** every agent shell command records that it is still running, and each record held the database while the disk confirmed it. With many agents working at once the app could wait past its limit, freeze for several seconds and fail requests with "database is locked". Those records no longer wait for the disk.
+
 ## 2.354.26 — 2026-12-02
 
 - **A team stays usable after its updates disconnect:** choosing another member, saving roles and saving team settings failed, because the page forgot the team it was still showing.

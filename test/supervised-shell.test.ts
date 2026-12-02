@@ -4,7 +4,7 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promise
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { runSupervisedShell } from "../scripts/supervised-shell.mjs";
+import { openShellRegistry, runSupervisedShell } from "../scripts/supervised-shell.mjs";
 import { startSupervisor } from "../scripts/joint-bob-supervisor.mjs";
 import { mintTaskToken, readSupervisorControl, requestSupervisor } from "../scripts/supervisor-client.mjs";
 import { readBackgroundTasks, readImplicitShellTasks } from "../src/background-tasks.js";
@@ -46,6 +46,13 @@ async function wrapper(f: Awaited<ReturnType<typeof fixture>>, command: string, 
   const code = await new Promise<number | null>((resolve) => child.once("close", resolve));
   return { code, stdout, stderr };
 }
+
+test("shell bookkeeping does not hold the node database's write lock while it waits for the disk", async () => {
+  const state = await temporaryState();
+  const db = openShellRegistry(state);
+  try { assert.deepEqual({ ...db.prepare("PRAGMA synchronous").get() }, { synchronous: 1 }); }
+  finally { db.close(); await rm(path.dirname(state), { recursive: true, force: true }); }
+});
 
 test("actual shell wrapper returns short failures and keeps them out of Tasks", async () => {
   const f = await fixture();
