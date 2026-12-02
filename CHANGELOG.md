@@ -1,8 +1,13 @@
 # Changelog
 
-## 2.354.23 — 2026-12-02
+## 2.354.24 — 2026-12-02
 
 - **Running agents no longer lock the database while the disk is busy:** every agent shell command records that it is still running, and each record held the database while the disk confirmed it. With many agents working at once the app could wait past its limit, freeze for several seconds and fail requests with "database is locked". Those records no longer wait for the disk.
+
+## 2.354.23 — 2026-12-02
+
+- **A login name already used in a team is a warning:** signing a member in under a name another login of the team has failed as a server error and sent an error report. It now says to choose another name or attach the saved login.
+- **A busy machine no longer reports its worktree clean-up as broken:** when the app was frozen and the relay or proxy answered "HTTP 502" in its place, the background check for finished worktrees, and other housekeeping requests, showed an error and sent an error report. Such a request now counts as a dropped connection.
 
 ## 2.354.22 — 2026-12-02
 

@@ -54,7 +54,8 @@ function requestFailure(error, path, options, status) {
 }
 
 // A read that got no answer at all (a laptop waking, a changed network) is asked again before anyone
-// hears of it. Writes are never repeated: they may have reached the server.
+// hears of it. Writes are never repeated: they may have reached the server. A background write the
+// app did not answer counts as a dropped connection.
 const RETRY_DELAYS_MS = [1_000, 3_000, 8_000];
 
 // The relay or a reverse proxy answers 502/503 in plain text or HTML when it cannot reach the app,
@@ -70,7 +71,7 @@ async function fetchWithRetry(path, init) {
   for (let attempt = 0; ; attempt += 1) {
     try {
       const response = await fetch(path, init);
-      if (!read || !appNotAnsweringYet(response)) return response;
+      if (!(read || init.background) || !appNotAnsweringYet(response)) return response;
       await response.body?.cancel();
       throw new TypeError(`The app did not answer yet (HTTP ${response.status})`);
     } catch (error) {

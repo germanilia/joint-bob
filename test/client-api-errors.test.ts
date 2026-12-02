@@ -233,6 +233,13 @@ test("a dropped background write logs locally without raising a notice, while HT
   assert.equal(aborted.logs.length, 1);
   assert.deepEqual(aborted.alerts, []);
 
+  let proxied = 0;
+  const proxyDown = client(async () => { proxied++; return new Response("The machine did not answer through the relay.", { status: 502, headers: { "Content-Type": "text/plain; charset=utf-8" } }); });
+  await assert.rejects(proxyDown.api("/api/projects/p1/worktrees/cleanup", { method: "POST", background: true }), /No response was received/);
+  assert.equal(proxied, 1, "a background write is never sent again");
+  assert.equal(proxyDown.logs.length, 1);
+  assert.deepEqual(proxyDown.alerts, []);
+
   const serverError = client(async () => Response.json({ error: "Disk full" }, { status: 500 }));
   await assert.rejects(serverError.api("/api/preferences", { method: "PUT", background: true }), /Disk full/);
   assert.equal(serverError.alerts.length, 1);
