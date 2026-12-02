@@ -1040,7 +1040,8 @@ function queuedEditor(bubble, queueId, footer, edit) {
   });
   save.addEventListener("click", () => {
     const message = input.value.trim();
-    if (!message) { toast.error("Queued message cannot be empty"); return; }
+    // A message that is only attachments has no text to edit, and may stay that way.
+    if (!message && bubble.dataset.queuedEditableText !== "") { toast.error("Queued message cannot be empty"); return; }
     const attached = (kind) => added.filter((attachment) => attachment.kind === kind).map(({ name, mimeType, data }) => ({ name, mimeType, data }));
     sendQueuedPromptAction({ type: "editQueuedPrompt", queueId, message, queueSettings: settings.value(), queueRevision: Number(bubble.dataset.queueRevision), images: attached("image"), files: attached("file") });
   });
