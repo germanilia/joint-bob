@@ -42,7 +42,7 @@ export async function prepareConversationAllocation(connection: HarnessChatConne
   if (!projectIds.includes(connection.project.id)) return null;
   const prepared = await prepareAllocation(store, { ownerId, projectId: connection.project.id, conversationId: connection.conversationId, attemptId: `${queued.id}:${queued.revision}`,
     projectIds, harness: connection.engine, scaffold, current: connection.shared.session.settings(), pinned,
-    capabilities: queued.images.length ? ["vision"] : [], text: (queued.messageText ?? queued.promptText).slice(0, 12000) }, {
+    capabilities: queued.images.length ? ["vision"] : [], text: (queued.messageText || queued.promptText).slice(0, 12000) }, {
     assess: async input => {
       const recovery = queued.requestId ? store.recovery(ownerId, queued.requestId) : null;
       return recovery?.execution ? recovery.execution.assessment : assessAllocationTask(input);

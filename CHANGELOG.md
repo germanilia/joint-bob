@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.354.17 — 2026-12-02
+
+- **A message can be only an image or a file:** sending an attachment with no text was refused with "Prompt cannot be empty", and the composer had already cleared the attachment. The message is now sent. While it waits in the queue, its model can be changed without adding text.
+- **Scheduled automations with a worktree ignore an unused conversation choice:** a schedule that runs each time in its own worktree no longer fails because of a conversation target it does not use.
+
 ## 2.354.16 — 2026-12-02
 
 - **Taking over a conversation works after a relay reconnects:** when background sync was what noticed that a relay connection had dropped, the new connection was treated as background work, and so was every request that arrived over it. Taking ownership of a conversation then failed with "Cluster peer is unreachable" as soon as any other machine of the project was switched off. Requests over a reopened relay connection are ordinary requests again.

@@ -160,6 +160,18 @@ test("websocket chat routes Kiro prompts through the generic harness runtime", a
     first.socket.send(JSON.stringify({ type: "cancelQueuedPrompt", queueId: cancelled.id, queueRevision: cancelled.revision + 1 }));
     await waitFor(first.messages, () => first.messages.some((message) => message.type === "queuedPromptCancelled" && message.queueId === cancelled.id));
     await assert.rejects(readFile(picture.path), { code: "ENOENT" });
+    // A message may be only attachments, and saving it without text keeps it that way.
+    const pictureRequest = randomUUID();
+    first.socket.send(JSON.stringify({ type: "prompt", message: "", requestId: pictureRequest, images: [{ name: "alone.png", mimeType: "image/png", data: Buffer.from("png").toString("base64") }] }));
+    await waitFor(first.messages, () => first.messages.some((message) => message.type === "userMessage" && message.requestId === pictureRequest));
+    const pictureOnly = first.messages.find((message) => message.type === "userMessage" && message.requestId === pictureRequest)!;
+    assert.equal(pictureOnly.text, "Attached: alone.png");
+    assert.equal(pictureOnly.editableText, "");
+    first.socket.send(JSON.stringify({ type: "editQueuedPrompt", queueId: pictureOnly.queueId, queueRevision: pictureOnly.revision, message: "" }));
+    await waitFor(first.messages, () => first.messages.some((message) => message.type === "queuedPromptEdited" && message.queueId === pictureOnly.queueId));
+    assert.equal(first.messages.find((message) => message.type === "queuedPromptEdited" && message.queueId === pictureOnly.queueId)!.text, "Attached: alone.png");
+    first.socket.send(JSON.stringify({ type: "cancelQueuedPrompt", queueId: pictureOnly.queueId, queueRevision: Number(pictureOnly.revision) + 1 }));
+    await waitFor(first.messages, () => first.messages.some((message) => message.type === "queuedPromptCancelled" && message.queueId === pictureOnly.queueId));
     first.socket.send(JSON.stringify({ type: "forceStartQueuedPrompt", queueId: editable.id, queueRevision: editable.revision + 1 }));
     await waitFor(first.messages, () => first.messages.some((message) => message.type === "textDelta" && message.text === "revised"));
     await writeFile(releasePath, "release");

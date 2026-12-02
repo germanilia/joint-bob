@@ -624,7 +624,7 @@ async function removeAttachments(connection: HarnessChatConnection, attachmentPa
 }
 
 async function enqueue(connection: HarnessChatConnection, message: string, images: Array<{ name: string; mimeType: string; data: string }>, files: Array<{ name: string; mimeType: string; data: string }>, requestId?: string, settings?: QueuedSettings | null, scheduledAutoRespond?: AutoRespondConfig): Promise<void> {
-  if (!message.trim()) throw new Error("Prompt cannot be empty");
+  if (!message.trim() && !images.length && !files.length) throw new Error("Prompt cannot be empty");
   await writable(connection);
   // Automated delivery must not undo a person's Stop.
   if (!scheduledAutoRespond && !connection.automationProfile && !isScheduledPromptText(message)) await resumePromptQueue(connection);
@@ -669,7 +669,7 @@ function routingClassifierInput(connection: HarnessChatConnection, queued: Queue
   const messages = connection.shared.session.messages
     .filter((message) => (message.role === "user" || message.role === "assistant") && message.text.trim())
     .map((message) => ({ role: message.role, text: message.text.trim() }));
-  messages.push({ role: "user", text: (queued.messageText ?? queued.promptText).trim() });
+  messages.push({ role: "user", text: (queued.messageText || queued.promptText).trim() });
   return messages.slice(-messageLimit).map((message) => `${message.role === "user" ? "User" : "Assistant"}:\n${message.text}`).join("\n\n");
 }
 
@@ -1671,7 +1671,7 @@ async function applyQueueCommand(connection: HarnessChatConnection, message: Ret
     const queued = listQueuedPrompts(queueKey(connection)).find(({ id }) => id === message.queueId);
     // A "starting" prompt no dispatch here owns was cut off by a restart; editing it is how the person settles it.
     if (!queued || startingIds.has(queued.id)) throw queuedPromptChanged(connection);
-    if (!message.message.trim()) throw new Error("Queued prompt cannot be empty");
+    if (!message.message.trim() && !queued.attachmentPaths.length) throw new Error("Queued prompt cannot be empty");
     if (message.queueSettings) await (await getHarnessRuntime(selectedHarness(message.queueSettings))).validateSettings(runtimeSettings(message.queueSettings));
     const added = message.images?.length || message.files?.length ? await editedPromptWithNewAttachments(connection, queued, message.message, message.images ?? [], message.files ?? []) : null;
     const edited = added ?? editedPrompt(queued, message.message);
