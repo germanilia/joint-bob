@@ -95,14 +95,11 @@ export async function queuedCronPrompt(task: CronTask, run: CronRun, sessionId: 
 }
 
 export async function executeCronRun(task: CronTask, run: CronRun): Promise<void> {
-  let destination = task.sessionId ? { sessionId: task.sessionId, engine: task.engine } : undefined;
+  let destination = !task.runInWorktree && task.sessionId ? { sessionId: task.sessionId, engine: task.engine } : undefined;
   try {
     await runWithAutomationProfile(task, () => withAutomationWorktree(task, run.id, async worktree => {
       // Isolation never moves or reuses a pinned conversation in the shared project.
-      if (worktree) {
-        task = { ...task, sessionId: null };
-        destination = undefined;
-      }
+      if (worktree) task = { ...task, sessionId: null };
       if (task.assistantId) {
         if (!task.creatorAccountId) throw new Error("Assistant scheduled task has no creator account");
         const resourceContext = await automationResourceContext(task.id);

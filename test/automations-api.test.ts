@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { openNodeDatabase } from "../src/node-database.js";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode } from "./dev-nodes.js";
 
 const schedule = { frequency: "daily", hour: 9, minute: 15, weekday: 1, timezone: "UTC" };
@@ -96,6 +98,42 @@ test("one automation is created, run, switched between a schedule and a webhook,
     const after = await api<{ automations: Item[] }>(node, session, "GET", "/automations");
     assert.ok(!after.body.automations.some(item => item.id === doomed));
     assert.ok(after.body.automations.some(item => item.id === id));
+  } finally {
+    if (child) await stopDevNode(child);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a schedule that runs in fresh worktrees can be paused and resumed without its old conversation", { timeout: 180_000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "automation-toggle-"));
+  let child: Awaited<ReturnType<typeof startDevNode>> | undefined;
+  try {
+    const environment = await seedDevEnvironment(root, 1);
+    const node = environment.nodes[0];
+    child = await startDevNode(environment, node);
+    const session = await signIn(environment, node);
+    const project = { projectId: node.projects[0].id, engine: "claude" };
+    const input = { name: "Daily briefing", target: { ...project, kind: "project" }, trigger: "schedule", schedule, context: "Summarize", runInWorktree: true };
+    const created = await api<{ automation: Item }>(node, session, "POST", "/automations", input);
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const { id } = created.body.automation;
+    const sessionId = randomUUID();
+    const db = openNodeDatabase(path.join(node.dataDir, "node.db"));
+    try {
+      // Simulate an existing schedule whose original conversation no longer opens.
+      db.prepare("UPDATE webhooks SET target_kind='conversation', session_id=? WHERE id=?").run(sessionId, id);
+      for (const enabled of [false, true]) {
+        const toggled = await api<{ row: { enabled: boolean } }>(node, session, "PUT", `/control-center/automations/schedule/${id}/enabled`, { enabled });
+        assert.equal(toggled.status, 200, JSON.stringify(toggled.body));
+        assert.equal(toggled.body.row.enabled, enabled);
+        const saved = db.prepare("SELECT enabled, session_id FROM webhooks WHERE id=?").get(id);
+        assert.equal(saved?.enabled, Number(enabled));
+        assert.equal(saved?.session_id, sessionId);
+      }
+      assert.equal(db.prepare("SELECT 1 FROM conversation_records WHERE session_id=?").get(sessionId), undefined, "saving never recreates the unused conversation");
+    } finally { db.close(); }
+    const reuse = await api(node, session, "PUT", `/automations/${id}`, { ...input, runInWorktree: false, target: { ...project, kind: "conversation", sessionId } });
+    assert.equal(reuse.status, 404, JSON.stringify(reuse.body));
   } finally {
     if (child) await stopDevNode(child);
     await rm(root, { recursive: true, force: true });
