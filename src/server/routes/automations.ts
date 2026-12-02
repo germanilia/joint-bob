@@ -83,7 +83,8 @@ async function checkTarget(input: WebhookInput): Promise<void> {
     const models = await listHarnessModels(selectedEngine as HarnessId);
     if (!models.some(model => model.provider === selectedModel.provider && model.id === selectedModel.modelId)) throw new WebhookError(400, "Selected model is unavailable on this machine");
   }
-  if (input.target.kind !== "conversation") return;
+  // A fresh worktree starts a new conversation; the saved target is only used outside that mode.
+  if (input.target.kind !== "conversation" || input.trigger === "schedule" && input.runInWorktree) return;
   const { sessionId, engine } = input.target;
   const found = (await listProjectSessionsWithReviewState(project, "", "")).find((session) => session.id === sessionId && session.harnessId === engine);
   if (!found || found.readOnly || found.doneAt) throw new WebhookError(404, "Conversation not found on this machine");
@@ -215,14 +216,14 @@ async function checkSchedule(input: WebhookInput, ownerNodeId: string): Promise<
     const runtime = await getHarnessRuntime(input.autoRespond.harnessId as HarnessId);
     await runtime.validateSettings({ provider: input.autoRespond.provider, modelId: input.autoRespond.modelId, reasoning: input.autoRespond.thinkingLevel });
   }
-  if (input.target.kind === "conversation") await cronConversationReady(input.target.projectId, input.target.sessionId, input.target.engine);
+  if (input.target.kind === "conversation" && !input.runInWorktree) await cronConversationReady(input.target.projectId, input.target.sessionId, input.target.engine);
   return { engine };
 }
 
 /** What follows a save: a pinned conversation learns it belongs to a schedule, and every open window refreshes. */
 async function savedAutomation(db: Awaited<ReturnType<typeof clusterV2Database>>, hook: Webhook): Promise<void> {
   const projectId = hook.target.projectId;
-  if (hook.trigger === "schedule" && hook.target.kind === "conversation") {
+  if (hook.trigger === "schedule" && hook.target.kind === "conversation" && !hook.runInWorktree) {
     const local = await getClusterNode();
     await ensureConversationRecord(projectId, hook.target.engine, hook.target.sessionId, local.id);
     await markCronConversation(projectId, hook.target.engine, hook.target.sessionId, hook.id, local.id);

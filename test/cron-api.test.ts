@@ -177,7 +177,7 @@ test("cron API routes to execution owner, persists, runs fresh project conversat
     const unscheduled = (await listSessions(b, authBInitial)).filter(session => session.harnessId === "pi").slice(0, 2);
     assert.equal(unscheduled.length, 2);
     assert.ok(unscheduled.every(session => session.cronTaskId === undefined));
-    const pausedInput = { ...input, target: conversationTarget(projectId, unscheduled[0].id, "pi"), enabled: false };
+    const pausedInput = { ...input, target: conversationTarget(projectId, unscheduled[0].id, "pi"), runInWorktree: false, enabled: false };
     const pausedCreated = await createAutomation(a, auth, pausedInput, b.nodeId);
     assert.equal(pausedCreated.status, 201, JSON.stringify(pausedCreated.body));
     assert.equal(pausedCreated.body.automation.lastRun, null);
