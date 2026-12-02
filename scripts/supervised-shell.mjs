@@ -31,7 +31,10 @@ function stateDirectory(value) {
 function registry(dataDirectory) {
   const db = openNodeDatabase(path.join(dataDirectory, "node.db"));
   try {
-    db.exec(`PRAGMA busy_timeout=5000; ${TABLE}`);
+    // Every agent shell writes here, and renews its lease every few seconds while it runs. A commit that
+    // waits for the disk holds the write lock while it waits, so on a busy disk the app could not write.
+    // These rows only matter while the shell runs, so a power cut may lose the last of them.
+    db.exec(`PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL; ${TABLE}`);
     return db;
   } catch (error) {
     db.close();
