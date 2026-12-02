@@ -6,6 +6,8 @@ on:
       - main
     tags:
       - "v*"
+  pull_request:
+    branches: [main]
   workflow_dispatch:
   schedule:
     - cron: "0 6 * * *"
@@ -15,6 +17,7 @@ permissions:
 
 jobs:
   version:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -39,7 +42,9 @@ jobs:
 
   test:
     needs: version
-    if: github.ref == 'refs/heads/main' || needs.version.outputs.publish == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    if: >-
+      !cancelled() && (github.event_name == 'pull_request' || (needs.version.result == 'success' &&
+      (github.ref == 'refs/heads/main' || needs.version.outputs.publish == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')))
     name: test (${{ matrix.shard }}/4)
     strategy:
       fail-fast: false
@@ -85,7 +90,7 @@ jobs:
 
   release:
     needs: [version, test]
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

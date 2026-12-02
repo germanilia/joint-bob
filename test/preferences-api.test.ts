@@ -57,6 +57,16 @@ test("preferences store the keymap, ignore the removed canvas layout and map a s
     assert.deepEqual((await savedTerminalDock.json() as { terminalDock: unknown }).terminalDock, terminalDock);
     const readTerminalDock = await fetch(`${node.baseUrl}/api/preferences`, { headers: { Cookie: cookie } });
     assert.deepEqual((await readTerminalDock.json() as { terminalDock: unknown }).terminalDock, terminalDock);
+    // A lookup for an existing account must remain a read even with another writer in WAL mode.
+    const { getUserPreferences } = await import("../src/preferences.js");
+    const writer = openNodeDatabase(path.join(root, "node.db"));
+    try {
+      const { user_id } = writer.prepare("SELECT user_id FROM user_preferences").get() as { user_id: string };
+      writer.exec("BEGIN IMMEDIATE");
+      assert.deepEqual(getUserPreferences(user_id).terminalDock, terminalDock);
+    } finally {
+      writer.close();
+    }
     const invalidTerminalDock = await fetch(`${node.baseUrl}/api/preferences`, {
       method: "PUT", headers, body: JSON.stringify({ terminalDock: { ...terminalDock, verticalSize: 179 } }),
     });

@@ -335,7 +335,7 @@ function memberWorkGroups(role) {
   return { active, past };
 }
 
-async function renderMembersWorkspace(url, agents, readiness) {
+async function renderMembersWorkspace(teamId, url, agents, readiness) {
   const mine = generation;
   const { assistants } = await api(`${url}/available-assistants`);
   if (!current(mine, url)) return;
@@ -364,11 +364,11 @@ async function renderMembersWorkspace(url, agents, readiness) {
       ? `Working: ${clip(active[0].part.prompt || active[0].req.text, 64)}`
       : `Idle · ${past.length} past task${past.length === 1 ? '' : 's'} · ${row.readiness.length ? 'needs attention' : 'ready'}`;
     btn.append(top, makeNode('small', active.length ? 'team-working-line' : 'team-muted', statusText));
-    btn.addEventListener('click', () => { selectedMemberRole = row.role; drawMemberDetail(detail, url, rows, readiness); for (const el of rail.querySelectorAll('.team-member-item')) el.classList.toggle('selected', el === btn); });
+    btn.addEventListener('click', () => { selectedMemberRole = row.role; drawMemberDetail(detail, teamId, rows, readiness); for (const el of rail.querySelectorAll('.team-member-item')) el.classList.toggle('selected', el === btn); });
     rail.append(btn);
   }
 
-  drawMemberDetail(detail, url, rows, readiness);
+  drawMemberDetail(detail, teamId, rows, readiness);
   split.append(rail, detail);
   panels.assistants.append(split);
 
@@ -408,7 +408,7 @@ async function renderMembersWorkspace(url, agents, readiness) {
   panels.assistants.append(rosterDetails);
 }
 
-function drawMemberDetail(container, url, rows, readiness) {
+function drawMemberDetail(container, teamId, rows, readiness) {
   container.replaceChildren();
   const member = rows.find(r => r.role === selectedMemberRole);
   if (!member) { container.append(makeNode('p', 'team-muted', 'No members in this team yet. Ask Chief in Team Chat to set up the team.')); return; }
@@ -443,12 +443,12 @@ function drawMemberDetail(container, url, rows, readiness) {
       top.append(makeNode('span', `team-pill state-${part.state}`, part.state.replaceAll('_', ' ')), makeNode('code', 'team-short-id', `#${req.shortId}`));
       const actions = makeNode('div', 'team-row-actions');
       if (part.id) {
-        const inspect = makeButton('Inspect live execution →', `team-member-inspect-${part.id}`, () => void openExecutionDetailModal(team.id, part.id, { openConversation }));
+        const inspect = makeButton('Inspect live execution →', `team-member-inspect-${part.id}`, () => void openExecutionDetailModal(teamId, part.id, { openConversation }));
         inspect.className = 'primary compact';
         actions.append(inspect);
       }
       const stopBtn = makeButton('Stop', `team-member-stop-${req.shortId}`, async () => {
-        await api(`/api/team-hub/${encodeURIComponent(team.id)}/cancel`, { method: 'POST', body: { ref: req.shortId } });
+        await api(`/api/team-hub/${encodeURIComponent(teamId)}/cancel`, { method: 'POST', body: { ref: req.shortId } });
         await work?.refresh();
       });
       stopBtn.className = 'ghost compact';
@@ -467,7 +467,7 @@ function drawMemberDetail(container, url, rows, readiness) {
   const connInfo = makeNode('div', '');
   connInfo.append(makeNode('strong', '', 'Secrets, MCP Servers, Skills & Live Browser Logins'), makeNode('p', 'team-muted', (member.profile?.uses ?? []).join(' · ') || 'No services connected yet'));
   const connBtn = makeButton('Connect / Configure', `team-member-connect-${member.role}`, () => {
-    void openMemberConnectionsModal(team.id, member.role, { onSaved: () => void refresh(true) });
+    void openMemberConnectionsModal(teamId, member.role, { onSaved: () => void refresh(true) });
   });
   connBtn.className = 'primary compact';
   connBox.append(connInfo, connBtn);
@@ -487,7 +487,7 @@ function drawMemberDetail(container, url, rows, readiness) {
       meta.append(makeNode('code', 'team-short-id', `#${req.shortId}`), makeNode('span', `team-pill state-${part.state}`, part.state), ...(part.delegated ? [makeNode('span', 'team-muted', 'from Chief')] : []));
       top.append(meta);
       if (part.id) {
-        const inspect = makeButton('Inspect execution →', `team-member-past-inspect-${part.id}`, () => void openExecutionDetailModal(team.id, part.id, { openConversation }));
+        const inspect = makeButton('Inspect execution →', `team-member-past-inspect-${part.id}`, () => void openExecutionDetailModal(teamId, part.id, { openConversation }));
         inspect.className = 'ghost compact';
         top.append(inspect);
       }
@@ -840,7 +840,7 @@ async function refresh(force = false) {
   }
   updateLiveBadges();
   await Promise.all([
-    renderMembersWorkspace(url, agents, readiness),
+    renderMembersWorkspace(teamId, url, agents, readiness),
     renderMemoryWorkspace(url, agents),
     renderSettingsWorkspace(url, readiness),
   ]);
@@ -908,7 +908,7 @@ select.addEventListener('change', () => {
         const detail = panels.assistants.querySelector('.team-detail');
         if (detail && !document.querySelector('.team-modal-dialog[open]')) {
           const rows = latestAgents.agents.map(a => ({ role: a.role, assistantId: a.assistantId, profile: a.profile, readiness: a.readiness, coordinator: a.coordinator }));
-          drawMemberDetail(detail, base(), rows, { host: { name: hubTeams.get(team.id)?.hostName ?? 'Host' } });
+          drawMemberDetail(detail, teamId, rows, { host: { name: hubTeams.get(teamId)?.hostName ?? 'Host' } });
         }
       }
     },
