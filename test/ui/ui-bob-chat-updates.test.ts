@@ -48,9 +48,10 @@ test("Bob keeps background notices out of the chat and answers, whoever wrote th
     assert.equal(await chat.locator('[data-id="organize"]').count(), 1, "an Organize answer to the person is in the chat");
     assert.equal(await updates.locator('[data-id="organize"]').count(), 0);
     await page.setViewportSize({ width: 390, height: 844 });
-    const drawer = page.getByTestId("control-chat-updates");
-    await drawer.locator("summary").click();
-    assert.equal(await drawer.getAttribute("open"), null, "phone updates collapse without hiding the chat");
+    // The phone has no room beside the chat: a background notice is a message from Bob in the timeline, with its buttons.
+    await chat.locator('[data-id="background"]').waitFor({ state: "visible" });
+    assert.equal(await updates.locator('[data-id="background"]').count(), 0);
+    assert.equal(await page.getByTestId("control-chat-updates").isVisible(), false, "no drawer of updates is left on the phone");
     assert.equal(await chat.locator('[data-id="answer"]').isVisible(), true);
   } finally {
     await browser.close();

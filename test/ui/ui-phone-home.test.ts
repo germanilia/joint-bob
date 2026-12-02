@@ -110,6 +110,48 @@ test("Home greets by the time of day, counts what waits and shows the three grou
   assert.deepEqual(await phoneProblems(), []);
 });
 
+test("a group's heading folds it away on a tap, and the Automations tab opens the automations", async () => {
+  const rows = page.locator('[data-testid="workspace-group-review"] [data-testid="workspace-group-row"]');
+  await rows.first().waitFor();
+  const toggle = page.getByTestId("workspace-group-toggle-review");
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  assert.ok((await toggle.boundingBox())!.height >= 43.5, "the heading is a 44 px target");
+  await toggle.tap();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="workspace-group-review"] [data-testid="workspace-group-row"]').length === 0);
+  assert.equal(await page.getByTestId("workspace-group-toggle-review").getAttribute("aria-expanded"), "false");
+  assert.ok(await page.getByTestId("workspace-group-count-review").isVisible(), "a folded group still says how many it holds");
+  await page.getByTestId("workspace-group-toggle-review").tap();
+  await rows.first().waitFor();
+  await page.getByTestId("phone-mode-automations").tap();
+  await page.getByTestId("control-phone-view-title").filter({ hasText: "Automations" }).waitFor();
+  await page.getByTestId("phone-tab-inbox").tap();
+  await page.getByTestId("phone-home").waitFor();
+});
+
+test("filters that hide what needs you are named on Home, and Show all clears them", async () => {
+  const hiddenProject = { id: "p-hidden", name: "Other project" };
+  const card = (id: string, projectId: string, projectName: string) => ({
+    projectId, projectName, conversationId: id, sessionId: id, path: `/${id}`, title: `Conversation ${id}`, column: "needs-you", agentId: "claude", agentLabel: "Claude", agentModel: null,
+    executionNodeId: null, updatedAt: new Date().toISOString(), turnRunning: false, backgroundRunning: false, summary: null, autoRespondActive: false, startedBy: "you", pendingReviews: [], autoRespondStop: null,
+  });
+  const board = { projects: [{ id: "p-shown", name: "Shown project" }, hiddenProject], cards: [card("one", "p-shown", "Shown project"), card("two", hiddenProject.id, hiddenProject.name), card("three", hiddenProject.id, hiddenProject.name)] };
+  const pattern = "**/api/control-center/board*";
+  await page.route(pattern, (route) => route.fulfill({ json: board }));
+  try {
+    await page.evaluate(() => localStorage.setItem("joint-bob-inbox-projects", JSON.stringify(["p-shown"])));
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.getByTestId("workspace-filter-note").waitFor();
+    assert.match(await page.getByTestId("workspace-filter-note").innerText(), /hide 2 conversations/);
+    assert.match(await page.getByTestId("inboxHome-filter").innerText(), /Filter · 1/);
+    await page.getByTestId("workspace-filter-note-show-all").tap();
+    await page.getByTestId("workspace-filter-note").waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => localStorage.getItem("joint-bob-inbox-projects")), "[]");
+  } finally {
+    await page.unroute(pattern);
+    await page.reload({ waitUntil: "domcontentloaded" });
+  }
+});
+
 test("New offers the desktop's New menu, and search opens the workspace search", async () => {
   await page.getByTestId("phone-new-button").tap();
   await page.getByTestId("workspace-new-menu").waitFor();
@@ -162,13 +204,16 @@ test("a conversation opened on Home goes back to Home, and its details sheet hol
   await page.keyboard.press("Escape");
   await page.getByTestId("focus-controls-button").tap();
   await page.locator("#focusControls").waitFor();
-  for (const id of ["focus-activity", "focus-files", "focus-git", "focus-tasks", "focus-harness", "focus-model", "focus-effort", "focus-node", "focus-auto-respond", "focus-notify", "focus-mark-done", "focus-add-secret",
+  for (const id of ["focus-activity", "focus-files", "focus-git", "focus-tasks", "focus-harness", "focus-model", "focus-effort", "focus-node", "focus-auto-respond", "focus-notify", "focus-mark-reviewed", "focus-mark-done", "focus-add-secret",
     "focus-tool-chat-open-terminal-button", "focus-tool-chat-open-browser-button", "focus-tool-chat-rename-button", "focus-tool-chat-share-button", "focus-tool-chat-automations-button", "focus-tool-chat-more-dashboard-button", "focus-tool-chat-session-menu-button",
     "focus-new-conversation", "focus-new-note", "focus-recents", "focus-running", "focus-reviews", "focus-projects", "focus-conversations", "focus-control-center", "focus-usage-open", "focus-settings"]) {
     assert.equal(await page.getByTestId(id).count(), 1, `${id} is in the details sheet`);
   }
   assert.equal(await page.getByTestId("focus-notify").getAttribute("role"), "switch");
   assert.equal(await page.getByTestId("focus-mark-done").isVisible(), true, "Mark done stays in sight at the foot of the sheet");
+  // Mark reviewed and Mark done split one row.
+  const [reviewedBox, doneBox] = await Promise.all([page.getByTestId("focus-mark-reviewed").boundingBox(), page.getByTestId("focus-mark-done").boundingBox()]);
+  assert.ok(reviewedBox && doneBox && Math.abs(reviewedBox.y - doneBox.y) < 2 && reviewedBox.x + reviewedBox.width <= doneBox.x + 1, "Mark reviewed sits beside Mark done");
   await page.getByTestId("focus-close").tap();
   await page.locator("#focusControls").waitFor({ state: "hidden" });
   assert.deepEqual(await phoneProblems(), []);

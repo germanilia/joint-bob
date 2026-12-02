@@ -151,8 +151,9 @@ test("Mark reviewed clears To review without closing or marking the conversation
   assert.equal(await page.getByTestId("chat-project-name").innerText(), project);
   assert.equal(await row.isVisible(), true, "opening the conversation does not review it");
 
-  await page.getByTestId("chat-more-button").click();
   const reviewed = page.getByTestId("chat-mark-reviewed-button");
+  const [reviewedBox, doneBox] = await Promise.all([reviewed.boundingBox(), page.getByTestId("chat-done-button").boundingBox()]);
+  assert.ok(reviewedBox && doneBox && Math.abs(reviewedBox.y - doneBox.y) < 4 && reviewedBox.x < doneBox.x, "Mark reviewed is right beside Mark done in the header");
   await reviewed.click();
   await row.waitFor({ state: "detached" });
   assert.equal(await chatTitle.isVisible(), true, "review leaves the chat open");
@@ -171,6 +172,9 @@ test("the Inbox row menu can mark a conversation reviewed without opening it", a
   await row.getByTestId("inbox-row-menu").click();
   const reviewed = page.getByTestId("inbox-row-mark-reviewed");
   assert.equal(await reviewed.isVisible(), true, "the Inbox offers Mark reviewed");
+  const done = page.getByTestId("inbox-row-done");
+  const [reviewedBox, doneBox] = await Promise.all([reviewed.boundingBox(), done.boundingBox()]);
+  assert.ok(reviewedBox && doneBox && Math.abs(reviewedBox.y - doneBox.y) < 2, "Mark reviewed shares its row with Mark done");
   await reviewed.click();
   await row.waitFor({ state: "detached" });
   assert.equal(await page.locator("#sessionTitle").innerText(), activeTitle);

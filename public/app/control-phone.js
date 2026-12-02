@@ -275,11 +275,17 @@ viewTitle.dataset.testid = "control-phone-view-title";
 viewBar.append(button("‹ Bob", "ghost compact", "control-phone-view-back", () => showControlView("live")), viewTitle);
 document.querySelector("#controlViews").prepend(viewBar);
 
+let viewId = "live";
+// A team's pages are the Teams tab: they are called Teams, not by the control center tab they borrow.
+function syncViewTitle() {
+  viewTitle.textContent = document.body.classList.contains("team-context-active") ? "Teams" : document.querySelector(`#controlTabs [data-view="${viewId}"]`)?.firstChild.textContent ?? "";
+}
 window.addEventListener("control-view-changed", (event) => {
-  const { id } = event.detail;
-  document.body.classList.toggle("control-phone-view", id !== "live");
-  viewTitle.textContent = document.querySelector(`#controlTabs [data-view="${id}"]`)?.firstChild.textContent ?? "";
+  viewId = event.detail.id;
+  document.body.classList.toggle("control-phone-view", viewId !== "live");
+  syncViewTitle();
 });
+window.addEventListener("team-context-changed", syncViewTitle);
 // Asking Bob for something from a tab (a dashboard, for example) writes into the message box; show the chat the words went to.
 elements.controlChatInput.addEventListener("focusin", () => {
   if (narrow.matches && currentControlView() !== "live") showControlView("live");

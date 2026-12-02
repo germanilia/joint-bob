@@ -26,7 +26,7 @@ let position = null;
 // Toolbar actions the details sheet already offers on its own (the four panels, the two switches, Mark done and the
 // places); "This conversation" lists every other one.
 const TOOLS_SHOWN_ELSEWHERE = new Set([
-  "autoRespondPill", "chatRecentSessionsButton", "chatRunningConversationsButton", "activityToggleButton", "autoRespondButton", "chatDoneButton",
+  "autoRespondPill", "chatRecentSessionsButton", "chatRunningConversationsButton", "activityToggleButton", "autoRespondButton", "chatDoneButton", "chatMarkReviewedButton",
   "chatFilesButton", "chatGitButton", "backgroundTasksButton", "notifyButton",
 ]);
 
@@ -41,7 +41,7 @@ document.querySelector("#focusMore").append(controlCenterTile);
 
 // Each action button lives in exactly one container, chosen by the view. Captured before any move.
 const actionButtons = Object.fromEntries([
-  "focusMarkDone", "focusAddSecret", "focusAutoRespond", "focusNotify", "focusActivity", "focusFiles", "focusGit", "focusTasks", "focusTools",
+  "focusMarkReviewed", "focusMarkDone", "focusAddSecret", "focusAutoRespond", "focusNotify", "focusActivity", "focusFiles", "focusGit", "focusTasks", "focusTools",
   "focusNewConversation", "focusNewNote", "focusRecents", "focusRunning", "focusReviews", "focusProjects", "focusConversations", "focusControl",
   "focusAutomations", "focusCosts", "focusSettings",
 ].map(id => [id, document.getElementById(id)]));
@@ -51,7 +51,7 @@ const PLACES = ["focusNewConversation", "focusNewNote", "focusConversations", "f
 const chatPlacement = {
   "#focusPanels": ["focusActivity", "focusFiles", "focusGit", "focusTasks"],
   "#focusSwitches": ["focusAutoRespond", "focusNotify"],
-  "#focusDock": ["focusMarkDone"],
+  "#focusDock": ["focusMarkReviewed", "focusMarkDone"],
   "#focusMore": PLACES,
 };
 const viewPlacement = { "#focusPanels": [], "#focusSwitches": [], "#focusDock": [], "#focusMore": PLACES };
@@ -265,6 +265,7 @@ export function syncQuickActionLabels() {
   // Chat-only buttons are detached outside a chat, so they are reached through actionButtons, not the document.
   actionButtons.focusMarkDone.querySelector("#focusMarkDoneLabel").textContent = elements.chatDoneButton.querySelector(".chat-action-label").textContent;
   actionButtons.focusMarkDone.disabled = elements.chatDoneButton.disabled;
+  actionButtons.focusMarkReviewed.disabled = elements.chatMarkReviewedButton.disabled;
   syncSwitches();
   for (const [picker, source] of [[chips.harness, harnessPicker], [chips.model, modelPicker], [chips.node, nodePicker]]) {
     picker.setOptions(source === modelPicker ? modelOptions() : source === harnessPicker ? selectOptions(elements.chatHarnessSelect)
@@ -354,6 +355,7 @@ export function initializeFocusUi({ openSettings, startConversation, createNote,
   document.querySelector("#conversationSearchCreateButton").onclick = start;
   decorateControls();
   actionButtons.focusMarkDone.onclick = () => { showMenu(false); elements.chatDoneButton.click(); };
+  actionButtons.focusMarkReviewed.onclick = () => { showMenu(false); elements.chatMarkReviewedButton.click(); };
   actionButtons.focusAddSecret.onclick = () => { showMenu(false); openConversationSecretPicker().catch(error => toast.error(error.message)); };
   actionButtons.focusAutoRespond.onclick = () => { showMenu(false); elements.autoRespondButton.click(); };
   actionButtons.focusActivity.onclick = () => { showMenu(false); elements.activityToggleButton.click(); };

@@ -440,12 +440,16 @@ function sessionMenuItems(session, sessionActive) {
       title: "Move this conversation to another project, or copy it there",
       onSelect: () => transferSessionFromRow(session, sessionActive).catch((error) => toast.error(error.message)),
     },
-    ...(canMarkReviewed(session) ? [{
+    // Mark reviewed shares its row with Mark done; it is always offered, and greyed when nothing waits for review.
+    {
       label: "Mark reviewed",
       icon: "check",
       testid: "session-mark-reviewed-button",
+      title: canMarkReviewed(session) ? "Clear the review requirement without closing this conversation" : "Nothing waits for review",
+      disabled: !canMarkReviewed(session),
+      pairNext: true,
       onSelect: () => markSessionReviewed(state.activeProjectId, session).catch((error) => toast.error(error.message)),
-    }] : []),
+    },
     {
       label: session.doneAt ? "Mark not done" : "Mark done",
       icon: "check",
@@ -582,7 +586,8 @@ function syncChatDoneButton() {
     ? `${label} — put it back in the active list`
     : `${label} — hide it from the list until you ask for done conversations`;
   elements.chatDoneButton.disabled = !session;
-  elements.chatMarkReviewedButton.hidden = !canMarkReviewed(session);
+  elements.chatMarkReviewedButton.disabled = !canMarkReviewed(session);
+  elements.chatMarkReviewedButton.title = canMarkReviewed(session) ? "Clear the review requirement without closing this conversation" : "Nothing waits for review";
   elements.chatDeleteButton.disabled = !session;
   elements.chatDeleteButton.hidden = Boolean(session && (session.readOnly === true || runnerRefusesThisMachine(session, true)));
 }

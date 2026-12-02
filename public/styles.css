@@ -3333,7 +3333,15 @@ html:is([data-motion="playful"], [data-motion="calm"]) .toast.toast-leaving { an
   background: var(--surface);
   box-shadow: var(--shadow);
   color: var(--text);
+  /* A long menu scrolls inside the window instead of running off its edges. */
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
+/* Two actions that belong together (Mark reviewed, Mark done) split one row. */
+.row-menu-pair { display: flex; gap: 4px; }
+.row-menu-pair button { flex: 1 1 0; min-width: 0; padding-inline: 10px; gap: 8px; }
+.row-menu-pair button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-menu button {
   display: flex;
   align-items: center;

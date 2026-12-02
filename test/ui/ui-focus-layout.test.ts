@@ -75,7 +75,7 @@ for (const theme of ["light", "dark"]) test(`focus mobile headers and shared FAB
   assert.ok(sheet && Math.round(sheet.y + sheet.height) === 844 && sheet.width === 390, `the details rise as a sheet from the bottom: ${JSON.stringify(sheet)}`);
   assert.equal(await page.getByTestId("focus-tools").count(), 0, "Tools is not a submenu any more");
   assert.equal(await page.locator("#chatToolbar").isVisible(), false, "the sheet lists the tools, not the toolbar");
-  for (const id of ["focus-activity", "focus-files", "focus-git", "focus-tasks", "focus-model", "focus-harness", "focus-effort", "focus-node", "focus-auto-respond", "focus-notify", "focus-mark-done"]) {
+  for (const id of ["focus-activity", "focus-files", "focus-git", "focus-tasks", "focus-model", "focus-harness", "focus-effort", "focus-node", "focus-auto-respond", "focus-notify", "focus-mark-reviewed", "focus-mark-done"]) {
     assert.equal(await page.getByTestId(id).count(), 1, `${id} is in the details sheet`);
   }
   for (const id of ["chat-open-browser-button", "chat-share-button", "chat-more-dashboard-button", "chat-rename-button", "chat-automations-button", "chat-open-terminal-button"]) {

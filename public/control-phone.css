@@ -51,6 +51,8 @@
   /* Messages: approvals and questions are calm Paper cards in the timeline, with buttons a thumb can hit. */
   .control-chat-messages { padding: 10px max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px)); font-size: 14.5px; }
   .control-entry { min-width: 0; }
+  /* A short timeline sits at the bottom, over the composer, as in any chat; a long one scrolls from its top. */
+  .control-chat-messages > :first-child { margin-top: auto; }
   .control-msg { max-width: 94%; }
   .control-action { min-height: 36px; padding: 0 14px; border-radius: 999px; font-size: 13.5px; }
   .control-actions { gap: 8px; }

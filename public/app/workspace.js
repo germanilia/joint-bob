@@ -36,7 +36,7 @@ import { markSessionReviewed } from "./reviews.js";
 import { elements } from "./elements.js";
 import { currentMobileView, setMobileView } from "./layout.js";
 import { startGlobalConversation } from "./new-session.js";
-import { createAutomationToggle, shownCard, createInboxToolbar, createProjectFilter, filterInbox, inChosenProjects, inboxFilterKey, inboxMode, inboxSignature, isSelected, isSelecting, onInboxView, setInboxMode, sourceName, toggleSelected } from "./inbox-filters.js";
+import { createAutomationToggle, shownCard, createInboxToolbar, createProjectFilter, filterInbox, inChosenProjects, inboxFilterKey, inboxMode, inboxSignature, isSelected, isSelecting, onInboxView, resetInboxFilters, setInboxMode, sourceName, toggleSelected } from "./inbox-filters.js";
 import { drawChunked } from "./long-scroll.js";
 import { openQuickNote } from "./quick-notes.js";
 import { openSpotlight } from "./spotlight.js";
@@ -77,10 +77,11 @@ function restoreAll() {
 }
 
 const PLACEMENTS = [
-  // The header's first line: Podcast playback (Listen), Stop, Mark done, the details toggle and the ⋯ menu.
+  // The header's first line: Podcast playback (Listen), Stop, Mark reviewed and Mark done side by side, the details toggle and the ⋯ menu.
   // Files (#chatFilesButton) stays inside the ⋯ menu under Open instead of the details panel.
   ["activityOverviewButton", "chatHeadActions"],
   ["abortButton", "chatHeadActions"],
+  ["chatMarkReviewedButton", "chatHeadActions"],
   ["chatDoneButton", "chatHeadActions"],
   ["activityToggleButton", "chatHeadActions"],
   ["chatMoreMenu", "chatHeadActions"],
@@ -712,9 +713,9 @@ function openCardMenu(card, anchor) {
   }
   // Reviewing from the Inbox doesn't open the conversation.
   if (!card.othersMachine && !card.readOnly) {
-    if (card.column === "review" && card.path && card.updatedAt) {
-      items.push({ label: "Mark reviewed", icon: "check", testid: "inbox-row-mark-reviewed", onSelect: () => markSessionReviewed(card.projectId, card).catch((error) => toast.error(error.message)) });
-    }
+    // Mark reviewed shares its row with Mark done (the first of SESSION_ACTIONS); it is greyed when nothing waits for review.
+    const reviewable = card.column === "review" && Boolean(card.path && card.updatedAt);
+    items.push({ label: "Mark reviewed", icon: "check", testid: "inbox-row-mark-reviewed", title: reviewable ? "Clear the review requirement without closing this conversation" : "Nothing waits for review", disabled: !reviewable, pairNext: true, onSelect: () => markSessionReviewed(card.projectId, card).catch((error) => toast.error(error.message)) });
     for (const action of SESSION_ACTIONS) {
       if (action.when && !action.when(card)) continue;
       items.push({ label: action.label(card), icon: action.icon, testid: `inbox-row-${action.id}`, title: action.title, danger: action.danger, onSelect: () => (action.id === "delete" ? deleteFromRow(card) : openSessionAction(card, action.id, openConversation).then(refreshAfterChange)).catch((error) => toast.error(error.message)) });
@@ -765,8 +766,15 @@ function makeModeBar(testid) {
 const modeBar = makeModeBar("workspace-mode");
 // The phone's Home has its own, in the toolbar above its list.
 const phoneModeBar = makeModeBar("phone-mode");
+// Automations is a place, not a way to group the list: its tab opens the view, like the desktop's Automations button.
+const phoneAutomationsTab = document.createElement("button");
+phoneAutomationsTab.type = "button";
+phoneAutomationsTab.textContent = "Automations";
+phoneAutomationsTab.dataset.testid = "phone-mode-automations";
+phoneAutomationsTab.addEventListener("click", () => byId("workspaceAutomationsButton").click());
+phoneModeBar.append(phoneAutomationsTab);
 function syncModeBar() {
-  for (const bar of [modeBar, phoneModeBar]) for (const choice of bar.children) choice.setAttribute("aria-pressed", String(choice.dataset.mode === inboxMode()));
+  for (const bar of [modeBar, phoneModeBar]) for (const choice of bar.querySelectorAll("[data-mode]")) choice.setAttribute("aria-pressed", String(choice.dataset.mode === inboxMode()));
 }
 syncModeBar();
 
@@ -865,29 +873,27 @@ export function useNeedCards(render) {
   renderGroups();
 }
 
-function sectionHeading(id, title, count, collapsed, phone) {
+/** A group's heading is a button that folds the group away; the choice is kept in this browser, on the phone and the desktop. */
+function sectionHeading(id, title, count, collapsed) {
   const label = document.createElement("div");
   label.className = "ws-lab ws-state-heading";
   const name = document.createElement("span");
   name.textContent = title;
-  if (phone) label.append(name, count);
-  else {
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.className = "ws-section-toggle";
-    toggle.dataset.testid = `workspace-group-toggle-${id}`;
-    toggle.setAttribute("aria-expanded", String(!collapsed));
-    toggle.append(name, count);
-    toggle.addEventListener("click", () => {
-      const hadFocus = document.activeElement === toggle;
-      if (collapsed) collapsedGroups.delete(id);
-      else collapsedGroups.add(id);
-      try { localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify([...collapsedGroups])); } catch { /* the choice lasts the page */ }
-      renderGroups();
-      if (hadFocus) groupsHost.querySelector(`[data-testid="${toggle.dataset.testid}"]`)?.focus({ preventScroll: true });
-    });
-    label.append(toggle);
-  }
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "ws-section-toggle";
+  toggle.dataset.testid = `workspace-group-toggle-${id}`;
+  toggle.setAttribute("aria-expanded", String(!collapsed));
+  toggle.append(name, count);
+  toggle.addEventListener("click", () => {
+    const hadFocus = document.activeElement === toggle;
+    if (collapsed) collapsedGroups.delete(id);
+    else collapsedGroups.add(id);
+    try { localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify([...collapsedGroups])); } catch { /* the choice lasts the page */ }
+    renderGroups();
+    if (hadFocus) groupsHost.querySelector(`[data-testid="${toggle.dataset.testid}"]`)?.focus({ preventScroll: true });
+  });
+  label.append(toggle);
   return label;
 }
 
@@ -898,9 +904,9 @@ function prependPinned(pins, chunked) {
   section.dataset.group = "pinned";
   section.dataset.testid = "workspace-group-pinned";
   const phone = phoneHomeShown();
-  const collapsed = !phone && collapsedGroups.has("pinned");
+  const collapsed = collapsedGroups.has("pinned");
   const count = Object.assign(document.createElement("i"), { textContent: String(pins.length) });
-  const label = sectionHeading("pinned", "Pinned", count, collapsed, phone);
+  const label = sectionHeading("pinned", "Pinned", count, collapsed);
   if (!phone) label.append(showAllButton("pinned", "Pinned", pins.length));
   section.append(label);
   groupsHost.prepend(section);
@@ -944,6 +950,9 @@ function renderGroups(refit = true) {
     const list = groupCards[index].filter(unpinned);
     return phone ? filterInbox(group.id, list) : inChosenProjects(list);
   });
+  // What needs the person or runs is never to be lost behind a filter set long ago: the phone says how many are out of sight and clears the filters in one tap.
+  const liveGroups = ["needs-you", "running", "review"];
+  const hiddenLive = !phone ? 0 : GROUPS.reduce((sum, group, index) => sum + (liveGroups.includes(group.id) ? groupCards[index].filter(unpinned).length - visibleGroups[index].length : 0), 0);
   const listIn = (index) => nestRows(visibleGroups[index]);
   const counts = visibleGroups.map((list) => list.length);
   const sample = groupsHost.querySelector(".ws-row");
@@ -982,7 +991,7 @@ function renderGroups(refit = true) {
   if (!phone) GROUPS.forEach((group, index) => { shown[index] = collapsedGroups.has(group.id) ? 0 : Math.min(counts[index], COLUMN_ROWS); });
   // Nothing that is drawn changed (a refresh found the same board): the rows, and a deck being swiped, stay as they are.
   const fullCounts = GROUPS.map((group, index) => (phone ? filterInbox(group.id, groupCards[index]) : inChosenProjects(groupCards[index])).length);
-  const signature = JSON.stringify([loaded, phone, cardsHere, groupsHost.clientWidth, counts, fullCounts, cardsIn(SNOOZED.id).length, inboxSignature(), phone ? [] : [...collapsedGroups], pins.map(rowSignature), GROUPS.map((_, index) => listIn(index).slice(0, shown[index]).map(rowSignature)), teamFolders().map((folder) => [folder.id, folder.cards.length, folder.cards.map((card) => card.column).join()])]);
+  const signature = JSON.stringify([loaded, phone, cardsHere, groupsHost.clientWidth, counts, fullCounts, cardsIn(SNOOZED.id).length, inboxSignature(), hiddenLive, [...collapsedGroups], pins.map(rowSignature), GROUPS.map((_, index) => listIn(index).slice(0, shown[index]).map(rowSignature)), teamFolders().map((folder) => [folder.id, folder.cards.length, folder.cards.map((card) => card.column).join()])]);
   if (groupsHost.childElementCount && groupsHost.dataset.signature === signature) { syncInboxNote(); return; }
   groupsHost.dataset.signature = signature;
   const scroll = groupsHost.scrollTop;
@@ -996,8 +1005,8 @@ function renderGroups(refit = true) {
     count.dataset.testid = `workspace-group-count-${group.id}`;
     const total = groupCards[index].filter(unpinned).length;
     count.textContent = !loaded ? "…" : total === counts[index] ? String(counts[index]) : `${counts[index]} of ${total}`;
-    const collapsed = !phone && collapsedGroups.has(group.id);
-    const label = sectionHeading(group.id, group.title, count, collapsed, phone);
+    const collapsed = collapsedGroups.has(group.id);
+    const label = sectionHeading(group.id, group.title, count, collapsed);
     const snoozed = group.id === "needs-you" ? cardsIn(SNOOZED.id).length : 0;
     if (snoozed) {
       const link = document.createElement("button");
@@ -1063,6 +1072,7 @@ function renderGroups(refit = true) {
   }
   const pinnedRows = [];
   prependPinned(pins, pinnedRows);
+  if (hiddenLive) groupsHost.prepend(filterNote(hiddenLive));
   drawChunked(groupsHost, [...pinnedRows, ...chunked], { key: phoneHomeShown() ? "phone-home" : "inbox-state" });
   groupsHost.scrollTop = scroll;
   // The first render measures a row; a different height deals again once.
@@ -1072,6 +1082,21 @@ function renderGroups(refit = true) {
   if (refit && ((measured && Math.abs(measured.getBoundingClientRect().height + 2 - rowHeight) > 1)
     || (measuredCard && Math.abs(measuredCard.getBoundingClientRect().height + 8 - cardHeight) > 1))) renderGroups(false);
   syncInboxNote();
+}
+
+function filterNote(hidden) {
+  const note = document.createElement("div");
+  note.className = "ws-filter-note";
+  note.dataset.testid = "workspace-filter-note";
+  const text = document.createElement("span");
+  text.textContent = `Your filters hide ${hidden} conversation${hidden === 1 ? "" : "s"} that need${hidden === 1 ? "s" : ""} you, run or wait for review.`;
+  const all = document.createElement("button");
+  all.type = "button";
+  all.dataset.testid = "workspace-filter-note-show-all";
+  all.textContent = "Show all";
+  all.addEventListener("click", resetInboxFilters);
+  note.append(text, all);
+  return note;
 }
 
 /** The column by project or by folder: every conversation of the chosen projects, a filed one out of Scheduled, Earlier and Done as in the state groups. */

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.354.13 — 2026-12-02
+
+- **Phone Inbox:** each group (Needs you, Running, To review…) folds away with a tap on its heading, and an Automations tab opens the automations. When filters hide conversations that need you, run or wait for review, a note says how many and "Show all" clears every filter; the Filter button now counts hidden automations too.
+- **Bob on the phone:** background notices are messages from Bob in the one timeline, with their buttons, instead of a drawer that left half the screen empty.
+- **Teams on the phone:** the Teams tab has its own title, one team picker, quiet tabs, proper buttons and a composer like Bob's.
+- **Mark reviewed beside Mark done:** in the Inbox row menu, the conversation menu, the phone conversation sheet and the desktop header the two share one row. Mark reviewed is always shown and greyed out when nothing waits for review. A row's menu on the phone is a scrolling sheet and no longer runs off the screen.
+
 ## 2.354.12 — 2026-12-01
 
 - **The phone's agents sheet opens again when something needs you:** on a phone, tapping a chip in Bob's chat failed with "Cannot read properties of null (reading 'reason')" and sent an error report whenever a conversation was under Needs you because Bob's check found it waits for you, or because a queued message waits to start. The sheet assumed only a stopped auto respond puts a conversation there. Its row now says why it waits the same way the home page does.
