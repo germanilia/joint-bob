@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.15 — 2026-12-02
+
+- **Changing the model while the agent works is a warning:** picking a model, reasoning level or tools during a running turn, or while its background tasks still run after the answer, was refused with "Cannot change settings while Claude is working" as an error and sent an error report. The refusal is now a warning that says what to wait for, and nothing is reported.
+
 ## 2.354.14 — 2026-12-02
 
 - **Releases publish again:** a new advisory on `minimatch` (used by Pi) failed the dependency audit that gates every release, so 2.354.13 was not published. Its fixes ship in this release. `minimatch` is now pinned to the patched version.

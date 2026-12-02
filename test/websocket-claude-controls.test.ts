@@ -144,6 +144,26 @@ test("Claude tool and compact commands work over the chat WebSocket", async () =
       assert.deepEqual(errors, [{ type: "error", error: "Wait for the current turn to finish before compacting", warning: true }]);
       assert.ok(!logged.some((args) => String(args[0]).startsWith("Chat command failed")), `Logged: ${JSON.stringify(logged)}`);
 
+      // A model, reasoning or tool change while Claude works is refused the same way, and works once the turn ends.
+      const holds = path.join(root, "holds");
+      await mkdir(holds);
+      process.env.JOINT_BOB_TEST_ENGINE_HOLD_DIR = holds;
+      const heldStart = messages.length;
+      const refusals = () => messages.slice(heldStart).filter((message) => message.type === "error");
+      socket.send(JSON.stringify({ type: "compact", message: "held" }));
+      await waitFor(messages, () => messages.slice(heldStart).some((message) => message.type === "userMessage" && message.text === "/compact held"));
+      const changes = [{ type: "setModel", provider: "claude", modelId: "sonnet" }, { type: "setThinking", level: "low" }, { type: "setTools", toolNames: ["Read"] }];
+      for (const change of changes) socket.send(JSON.stringify(change));
+      await waitFor(messages, () => refusals().length === changes.length);
+      assert.deepEqual(refusals(), changes.map(() => ({ type: "error", error: "Wait for the current turn and its background tasks to finish, or stop them, before changing settings", warning: true })));
+      assert.ok(!logged.some((args) => String(args[0]).startsWith("Chat command failed")), `Logged: ${JSON.stringify(logged)}`);
+      await writeFile(path.join(holds, "claude.release"), "");
+      await waitFor(messages, () => messages.slice(heldStart).some((message) => message.type === "agent_end"));
+      const changedStart = messages.length;
+      socket.send(JSON.stringify({ type: "setThinking", level: "low" }));
+      await waitFor(messages, () => messages.slice(changedStart).some((message) => message.type === "status" && (message.status as { thinkingLevel: string }).thinkingLevel === "low"));
+      assert.equal(refusals().length, changes.length);
+
       // Another person's queued message in a shared conversation stays theirs: deleting it is refused as a warning, not a fault.
       const { enqueuePrompt, listQueuedPrompts, setPromptQueuePaused } = await import("../src/prompt-queue.js");
       const ready = messages.find((message) => message.type === "ready") as { conversationId: string };
@@ -160,6 +180,7 @@ test("Claude tool and compact commands work over the chat WebSocket", async () =
       assert.deepEqual(listQueuedPrompts(queueKey).map(({ id }) => id), [theirs.id], "their message stays queued");
       assert.ok(!logged.some((args) => String(args[0]).startsWith("Chat command failed")), `Logged: ${JSON.stringify(logged)}`);
     } finally {
+      delete process.env.JOINT_BOB_TEST_ENGINE_HOLD_DIR;
       console.error = consoleError;
     }
   } finally {
