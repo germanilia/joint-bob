@@ -1521,7 +1521,7 @@ async function controls(connection: HarnessChatConnection, message: ReturnType<t
     await stopConversation(connection);
     return true;
   }
-  if (message.type === "setTools") { if (!message.toolNames) throw new Error("Tools are required"); await connection.shared.session.setTools(message.toolNames); recordQueueSettings(queueKey(connection), currentSettings(connection)); send(connection.socket, { type: "tools", tools: connection.shared.session.tools(), supported: true }); sendHarnessStatus(connection.shared); return true; }
+  if (message.type === "setTools") { if (!message.toolNames) throw new Error("Tools are required"); assertSettingsChangeable(connection); await connection.shared.session.setTools(message.toolNames); recordQueueSettings(queueKey(connection), currentSettings(connection)); send(connection.socket, { type: "tools", tools: connection.shared.session.tools(), supported: true }); sendHarnessStatus(connection.shared); return true; }
   if (message.type === "setModel") {
     if (message.modelId === "bob-auto") {
       if (!activeRoutingConfig(routingConfigDatabase(), conversationOwner(connection))) throw new Error("Prompt routing is not active on this node");
@@ -1568,13 +1568,19 @@ async function controls(connection: HarnessChatConnection, message: ReturnType<t
   return false;
 }
 
+/** A running harness process keeps the settings it started with, also while it only waits on background tasks after its answer. */
+function assertSettingsChangeable(connection: HarnessChatConnection): void {
+  if (connection.shared.session.isBusy()) throw new ConversationBusyError("Wait for the current turn and its background tasks to finish, or stop them, before changing settings");
+}
+
 /**
  * A model or reasoning pick reads the subscriptions of the person whose turns use it, as the model list does.
  * A socket relayed from another node carries that person only as its author, so without this a pool's
  * model would be looked up in this machine's own sign-ins.
  */
-function configureAsPerson(connection: HarnessChatConnection, settings: HarnessModelSettings): Promise<void> {
-  return withPromptProfile(connection, connection, () => connection.shared.session.configure(settings));
+async function configureAsPerson(connection: HarnessChatConnection, settings: HarnessModelSettings): Promise<void> {
+  assertSettingsChangeable(connection);
+  await withPromptProfile(connection, connection, () => connection.shared.session.configure(settings));
 }
 
 async function queueCommand(connection: HarnessChatConnection, message: ReturnType<typeof socketMessageSchema.parse>): Promise<void> {
