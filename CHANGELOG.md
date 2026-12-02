@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.21 — 2026-12-02
+
+- **A busy machine no longer reports its task probe as broken:** when the app froze between connecting to its background process and asking it for its status, that process dropped the silent connection and the late question failed with "write EPIPE" as an error report. Like the same probe timing out, it is now logged as a warning. A refused connection, or one broken in time, is still reported.
+
 ## 2.354.20 — 2026-12-02
 
 - **A team member's saved login opens again:** when the hourly clean-up had deleted a member's own conversation, "Open Live Login" and signing in again under the same name failed with "Browser profile is not granted to this conversation". Opening a login that is attached to the member now gives the member's conversation access to it again.

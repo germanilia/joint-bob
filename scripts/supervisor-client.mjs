@@ -91,8 +91,11 @@ export function requestSupervisor(socketPath, token, body, timeoutMs = 15000) {
     request.setTimeout(timeoutMs, () => { timedOut = true; request.destroy(new Error("Supervisor request timed out")); });
     request.on("error", error => {
       // A timeout is a warning for the same reason as a slow response: a blocked event loop here
-      // fires the timer before the supervisor's reply is read. A refused or broken socket is an error.
-      const log = timedOut ? console.warn : console.error;
+      // fires the timer before the supervisor's reply is read. When the block falls between connecting
+      // and sending, the supervisor drops the silent connection, and the late write finds it closed.
+      // A refused socket, or one broken within the time limit, is an error.
+      const droppedLate = (error.code === "EPIPE" || error.code === "ECONNRESET") && Date.now() - startedAt >= timeoutMs;
+      const log = timedOut || droppedLate ? console.warn : console.error;
       log(`[supervisor-client] ${action} failed after ${Date.now() - startedAt}ms on a ${reusedSocket ? "reused" : "fresh"} socket: ${error.message}`);
       reject(new Error(`Supervisor request failed: ${error.message}`));
     });
