@@ -28,7 +28,7 @@ import { listRuntimePeers } from "../runtime-peers.js";
 import { listProjectAutomations, signedAutomationFetch } from "../automation-peers.js";
 import { cronInputOf, cronInputSchema, cronStore, type CronRun } from "../../cron.js";
 import {
-  createAutomation, deleteWebhook, getWebhook, listWebhooks, regenerateWebhookSecret, TELEGRAM_SENDER_FIELDS, updateAutomation, webhookDeliveries, webhookInputSchema, WebhookError,
+  createAutomation, deleteWebhook, disableAutomation, getWebhook, listWebhooks, onlyTurnsOff, regenerateWebhookSecret, TELEGRAM_SENDER_FIELDS, updateAutomation, webhookDeliveries, webhookInputSchema, WebhookError,
   type Webhook, type WebhookDelivery, type WebhookInput,
 } from "../../webhooks.js";
 import { Feature, requireFeature, sendError } from "../http-auth.js";
@@ -343,6 +343,17 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
       if (command.action === "delete") return { ok: true };
       if (!hook) throw new WebhookError(404, "Webhook not found");
       return { automation: automationItem(db, hook), secret: null, bases: [] };
+    }
+  }
+  if (command.action === "update") {
+    const saved = getWebhook(db, command.id);
+    // What it runs in may be done or gone, or its model or secrets removed: none of that may keep it running.
+    if (saved && onlyTurnsOff(saved, command.input)) {
+      disableAutomation(db, command.id);
+      if (command.edit) recordWaitingEdit(db, command.edit);
+      broadcastToProject(saved.target.projectId, { type: "automationsChanged" });
+      pushToTwins(db);
+      return { automation: automationItem(db, getWebhook(db, command.id)!), secret: null, bases: [] };
     }
   }
   if (command.action === "create" || command.action === "update") {

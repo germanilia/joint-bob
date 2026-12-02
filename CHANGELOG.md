@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.354.18 — 2026-12-02
+
+- **An automation can always be turned off:** turning one off was refused when its conversation was done or gone, or its agent, model or secrets were missing, so it kept running. Those are now checked only when it is turned on or changed. When turning it on is refused, the reason is a normal refusal instead of a server error.
+- **Releases publish again:** a review test still expected a schedule that runs in fresh worktrees to claim its unused conversation, so 2.354.17 was not published. Its fixes ship in this release.
+
 ## 2.354.17 — 2026-12-02
 
 - **A message can be only an image or a file:** sending an attachment with no text was refused with "Prompt cannot be empty", and the composer had already cleared the attachment. The message is now sent. While it waits in the queue, its model can be changed without adding text.

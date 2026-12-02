@@ -4,6 +4,7 @@ import type { AuthSession } from "../../auth.js";
 import { AutomationError, chooseTwinChange, createReport, deleteAutomation, listAutomations, reportChangeSchema, reportInputSchema, setAutomationEnabled, updateReport } from "../control-center-automations.js";
 import "../control-center-automation-chat.js";
 import { sendReportNow, startBobReports } from "../control-center-reports.js";
+import { WebhookError } from "../../webhooks.js";
 import { sendError } from "../http-auth.js";
 import { app, server } from "../state.js";
 
@@ -17,6 +18,7 @@ function route(work: (request: Request, response: Response) => Promise<void>) {
   return async (request: Request, response: Response, next: NextFunction): Promise<void> => {
     try { await work(request, response); } catch (error) {
       if (error instanceof AutomationError) { sendError(response, error.status, error.message); return; }
+      if (error instanceof WebhookError) { sendError(response, error.statusCode, error.message); return; }
       // A refused value is not echoed back: it may be an id the person has no right to know.
       if (error instanceof z.ZodError) { sendError(response, 400, "Invalid automation request"); return; }
       next(error);

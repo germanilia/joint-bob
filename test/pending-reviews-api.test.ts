@@ -144,7 +144,7 @@ test("the pending reviews endpoint groups conversations needing review across pr
     const input = {
       trigger: "schedule", name: "Quiet report", context: "Report",
       target: { kind: "conversation", projectId: fixture.projectId, sessionId: target.id, engine: "claude" }, enabled: false, markForReview: true,
-      hideFromHistory: true,
+      hideFromHistory: true, runInWorktree: false,
       schedule: { frequency: "hourly", hour: 9, minute: 0, weekday: 1, timezone: "UTC" },
     };
     const created = await fetch(`${node.baseUrl}/api/automations?nodeId=${owner.id}`, {

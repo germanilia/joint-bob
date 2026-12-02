@@ -10,6 +10,7 @@
 // hash is of a random value that was never shown to anyone.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { webhookTitleTemplateSchema } from "./webhook-title.js";
 import { automationTagAssignmentSchema } from "./automation-tags.js";
@@ -379,6 +380,12 @@ export function regenerateWebhookSecret(db: DatabaseSync, id: string): { webhook
   const result = db.prepare("UPDATE webhooks SET secret_hash=?,updated_at=? WHERE id=? AND trigger_kind='webhook'").run(hashWebhookSecret(secret), new Date().toISOString(), id);
   if (!result.changes) throw new WebhookError(404, "Webhook not found");
   return { webhook: getWebhook(db, id)!, secret };
+}
+
+/** Whether a save does nothing but turn the automation off. */
+export function onlyTurnsOff(saved: Webhook, input: WebhookInput): boolean {
+  const { enabled, creatorAccountId: _creator, ...settings } = { providerProfileId: null, providerPoolId: null, ...input };
+  return saved.enabled && !enabled && Object.entries(settings).every(([name, value]) => isDeepStrictEqual(value ?? null, saved[name as keyof Webhook] ?? null));
 }
 
 /** Turns an automation off, whichever its trigger. */

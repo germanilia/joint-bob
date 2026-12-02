@@ -152,6 +152,41 @@ test("the automations list, toggle, edit and delete run through the existing sch
   }
 });
 
+test("an automation whose conversation was marked done is still turned off, and a refusal to turn it on keeps its status", { timeout: 180_000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "control-automations-done-"));
+  let child: ChildProcess | undefined;
+  try {
+    const environment = await seedDevEnvironment(root, 1);
+    const node = environment.nodes[0];
+    const project = node.projects[0];
+    const directory = path.join(root, "stubs");
+    await mkdir(directory, { recursive: true });
+    child = await startNode(environment, node, directory);
+    const auth = await signIn(environment, node);
+    const pinned = (await api<{ sessions: Array<{ id: string; harnessId: string }> }>(node, auth, "GET", `/projects/${project.id}/sessions`)).body.sessions[0];
+    const body = { ...scheduled(project.id, "Daily briefing", "Summarize"), runInWorktree: false, target: { kind: "conversation", projectId: project.id, sessionId: pinned.id, engine: pinned.harnessId } };
+    const created = await api<{ automation: AutomationItem }>(node, auth, "POST", "/automations", body);
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const id = created.body.automation.id;
+    assert.equal((await api(node, auth, "PUT", `/projects/${project.id}/sessions/done`, { sessionId: pinned.id, engine: pinned.harnessId, done: true })).status, 200);
+
+    const toggle = (enabled: boolean) => api<{ error?: string }>(node, auth, "PUT", `${BASE}/schedule/${id}/enabled`, { enabled });
+    const saved = async () => (await automations(node, auth))[0];
+    const renamed = await api(node, auth, "PUT", `/automations/${id}`, { ...body, name: "Renamed", enabled: false });
+    assert.equal(renamed.status, 404, "any other change is still checked");
+    assert.deepEqual([(await saved()).name, (await saved()).enabled], ["Daily briefing", true]);
+    const off = await toggle(false);
+    assert.equal(off.status, 200, JSON.stringify(off.body));
+    assert.equal((await saved()).enabled, false);
+    const on = await toggle(true);
+    assert.deepEqual([on.status, on.body.error], [404, "Conversation not found on this machine"]);
+    assert.equal((await saved()).enabled, false);
+  } finally {
+    if (child) await stopDevNode(child);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 async function messages(node: SeededNode, auth: SignedIn): Promise<BobMessage[]> {
   return (await api<Timeline>(node, auth, "GET", "/control-center/bob/messages")).body.messages;
 }
