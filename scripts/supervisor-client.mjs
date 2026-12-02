@@ -66,6 +66,8 @@ export function mintTaskToken(dataDirectory, identity) {
   } finally { database.close(); }
   return token;
 }
+/** The supervisor drops a connection that has not sent its request by then (its requestTimeout). */
+const SILENT_CONNECTION_MS = 5000;
 export function requestSupervisor(socketPath, token, body, timeoutMs = 15000) {
   if (typeof socketPath !== "string" || !path.isAbsolute(socketPath) || Buffer.byteLength(socketPath) > 100) return Promise.reject(new Error("Invalid supervisor socket path"));
   return new Promise((resolve, reject) => {
@@ -92,11 +94,14 @@ export function requestSupervisor(socketPath, token, body, timeoutMs = 15000) {
     request.on("error", error => {
       // A timeout is a warning for the same reason as a slow response: a blocked event loop here
       // fires the timer before the supervisor's reply is read. When the block falls between connecting
-      // and sending, the supervisor drops the silent connection, and the late write finds it closed.
-      // A refused socket, or one broken within the time limit, is an error.
-      const droppedLate = (error.code === "EPIPE" || error.code === "ECONNRESET") && Date.now() - startedAt >= timeoutMs;
+      // and sending, the supervisor drops the silent connection, and the late write finds it closed
+      // (EPIPE), which can be before this request's own time limit.
+      // A refused socket, or one broken sooner, is an error.
+      const elapsedMs = Date.now() - startedAt;
+      const droppedLate = (error.code === "EPIPE" && elapsedMs >= Math.min(timeoutMs, SILENT_CONNECTION_MS))
+        || (error.code === "ECONNRESET" && elapsedMs >= timeoutMs);
       const log = timedOut || droppedLate ? console.warn : console.error;
-      log(`[supervisor-client] ${action} failed after ${Date.now() - startedAt}ms on a ${reusedSocket ? "reused" : "fresh"} socket: ${error.message}`);
+      log(`[supervisor-client] ${action} failed after ${elapsedMs}ms on a ${reusedSocket ? "reused" : "fresh"} socket: ${error.message}`);
       reject(new Error(`Supervisor request failed: ${error.message}`));
     });
     request.end(JSON.stringify(body));
