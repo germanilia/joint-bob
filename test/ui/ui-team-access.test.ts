@@ -80,6 +80,23 @@ test('access cards in the team chat leave the member with one working key and a 
   await dialog.waitFor({ state: 'detached' });
   await page.waitForTimeout(1000);
   assert.equal(await requestState(loginId), 'pending', 'closing the popup is not a sign-in');
+  // The member's connections start and reopen a login without an access card.
+  await page.evaluate(async id => { await (await import('/app/control-team-modals.js' as string)).openMemberConnectionsModal(id, 'mail'); }, teamId);
+  const panel = page.getByTestId('team-connections-modal');
+  await panel.getByTestId('team-conn-tab-browser').click();
+  await panel.getByTestId('team-login-label').fill('Second inbox');
+  await panel.getByTestId('team-login-url').fill(site);
+  await panel.getByTestId('team-login-start').click();
+  await dialog.waitFor();
+  await dialog.getByTestId('team-browser-done').click();
+  await dialog.waitFor({ state: 'detached' });
+  const second = (await connections()).logins.find((item: any) => item.label === 'Second inbox');
+  assert.equal(second?.state, 'idle');
+  await panel.getByTestId(`team-login-open-${second.profileId}`).click();
+  await dialog.waitFor();
+  await dialog.getByTestId('team-browser-done').click();
+  await dialog.waitFor({ state: 'detached' });
+  await panel.getByTestId('team-modal-close').click();
 
   await page.getByTestId(`team-access-grant-${loginId}`).click();
   await dialog.waitFor();

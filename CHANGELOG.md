@@ -1,8 +1,12 @@
 # Changelog
 
-## 2.354.24 — 2026-12-02
+## 2.354.25 — 2026-12-02
 
 - **Running agents no longer lock the database while the disk is busy:** every agent shell command records that it is still running, and each record held the database while the disk confirmed it. With many agents working at once the app could wait past its limit, freeze for several seconds and fail requests with "database is locked". Those records no longer wait for the disk.
+
+## 2.354.24 — 2026-12-02
+
+- **A team member's connections can sign in again:** starting a browser login there, or opening a saved one, failed with "Can't find variable: teamId" after the browser had already started, so the sign-in window never appeared.
 
 ## 2.354.23 — 2026-12-02
 
