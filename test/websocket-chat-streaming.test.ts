@@ -119,7 +119,7 @@ test("Claude WebSocket streams before finalization and executes queued prompts o
     assert.ok(firstDelta >= 0 && firstDelta < firstEnd);
     assert.ok(messages.some((message) => message.type === "userMessage" && message.text === "second" && message.queued === true));
     assert.ok(messages.some((message) => message.type === "queueUpdate" && Number(message.pending) >= 2));
-    assert.ok(messages.some((message) => message.type === "error" && String(message.error).includes("while Claude is working")));
+    assert.ok(messages.some((message) => message.type === "error" && String(message.error).includes("before changing settings")));
 
     socket.send(JSON.stringify({ type: "prompt", message: "third" }));
     await waitFor(messages, () => messages.some((message) => message.type === "textDelta" && message.text === "third"));
