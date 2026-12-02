@@ -445,20 +445,21 @@ function preferencesFromRow(row: PreferenceRow): UserPreferences {
   };
 }
 
-function currentPreferences(userId: string): UserPreferences {
-  const row = preferencesDatabase().prepare(`
+export function getUserPreferences(userId: string): UserPreferences {
+  const select = preferencesDatabase().prepare(`
     SELECT theme, notifications_enabled, completion_sound, terminal_dock, install_dismissed, mobile_view,
       active_project_id, active_session_path, active_session_id, active_node_id, legacy_migrated,
       pinned_project_ids, pinned_session_paths, focus_ui_enabled, projects_panel_collapsed, chats_panel_collapsed,
       last_seen_version, canvas_keymap, conversation_last_read, project_conversation_visibility, control_center, git_reviewer
     FROM user_preferences WHERE user_id = ?
-  `).get(userId) as unknown as PreferenceRow;
-  return preferencesFromRow(row);
-}
-
-export function getUserPreferences(userId: string): UserPreferences {
-  ensurePreferences(userId);
-  return currentPreferences(userId);
+  `);
+  let row = select.get(userId);
+  // Even an INSERT that does nothing takes SQLite's writer lock.
+  if (!row) {
+    ensurePreferences(userId);
+    row = select.get(userId);
+  }
+  return preferencesFromRow(row as unknown as PreferenceRow);
 }
 
 /** The pre-sync recents column, read once to seed the replicated recents table. */
@@ -527,7 +528,7 @@ export function updateUserPreferences(userId: string, partial: Partial<UserPrefe
       db.prepare(`UPDATE user_preferences SET ${columns.join(", ")}, updated_at = ? WHERE user_id = ?`)
         .run(...values, new Date().toISOString(), userId);
     }
-    const preferences = currentPreferences(userId);
+    const preferences = getUserPreferences(userId);
     db.exec("COMMIT");
     return preferences;
   } catch (error) {

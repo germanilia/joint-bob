@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.354.20 — 2026-12-02
+
+- **Team execution details still open after updates disconnect.** The buttons keep the team they were drawn for instead of relying on disconnected live state.
+- **Reading saved preferences no longer needs SQLite's writer lock.** The control center board no longer fails when this lookup runs while another process is writing.
+
 ## 2.354.19 — 2026-12-02
 
 - **Assistants keep their keys.** The hourly clean-up no longer deletes the conversation of an assistant or a team member that has no messages yet. Deleting it also removed the keys attached to that assistant and stopped its open sign-in browsers.
