@@ -613,11 +613,11 @@ async function startBrowser(operation: Extract<BrowserOperation, { operation: "s
       // peer, scoped to this conversation and then unscoped.
       if (nodeId === (await getClusterNode()).id && !browserRuntime().profileOrNull(operation.args.profileId)) requireCompleteDiscovery(listed);
       if (!nodeId) {
-        requireCompleteDiscovery(listed);
+        // A profile lives on exactly one machine, so finding it settles the route even
+        // while unrelated machines are offline; only a miss needs the full picture.
         if (browserRuntime().profileOrNull(operation.args.profileId)) nodeId = (await getClusterNode()).id;
         else {
-          // A profile lives on exactly one machine, so finding it settles the route even
-          // while unrelated machines are offline; only a miss needs the full picture.
+          requireCompleteDiscovery(listed);
           const scoped = await discoverBrowserProfiles(scope, actor);
           let holder = scoped.profiles.find(profile => profile.id === operation.args.profileId);
           if (!holder) {

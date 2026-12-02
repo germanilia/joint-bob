@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.354.19 — 2026-12-02
+
+- **Assistants keep their keys.** The hourly clean-up no longer deletes the conversation of an assistant or a team member that has no messages yet. Deleting it also removed the keys attached to that assistant and stopped its open sign-in browsers.
+- **Team sign-ins reach the member:** a member now has its saved logins from the first message of a new conversation, and "I'm signed in" closes the sign-in browser so the member can use it. Closing the popup any other way no longer counts as signed in, and signing in again under the same name reopens that login.
+- **A key sent again replaces the earlier one:** a new key given through a team's access card takes the earlier card's place for the same variable names, so it is loaded automatically. The earlier key stays in Secrets.
+- **Offline machines no longer block saved logins:** an agent can open a login stored on this machine while another machine of the cluster is offline.
+
 ## 2.354.18 — 2026-12-02
 
 - **An automation can always be turned off:** turning one off was refused when its conversation was done or gone, or its agent, model or secrets were missing, so it kept running. Those are now checked only when it is turned on or changed. When turning it on is refused, the reason is a normal refusal instead of a server error.

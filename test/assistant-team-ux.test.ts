@@ -1,5 +1,12 @@
 import test from 'node:test';
+import { getTeamAssignment } from '../src/assistant-teams/store.js';
+import { routeTeamAssignment } from '../src/assistant-teams/assignments.js';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { teamAssignmentDestination } from '../src/assistant-teams/runtime.js';
+import { listTeamAgents } from '../src/assistant-teams/store.js';
+import { BrowserStore } from '../src/browser-store.js';
+import { getPersonalAssistantById, personalAssistantDatabase } from '../src/personal-assistants.js';
 import { fixture } from './assistant-team-fixture.js';
 import { getTeam, saveTeamSettings } from '../src/assistant-teams/store.js';
 import {
@@ -173,4 +180,23 @@ test('team_request_access creates, deduplicates, guards roles, and resolves inli
   const granted = await resolveTeamAccessRequest(f.team.id, loginReq.id, 'granted', f.member.accountId, { resourceId: 'prof-123' });
   assert.equal(granted.state, 'granted');
   assert.equal(granted.resourceId, 'prof-123');
+});
+
+async function memberWithLogin() {
+  const f = await fixture();
+  const [assignment] = await acceptTeamAssignment(f.member, await f.message('/qa check WhatsApp'), ['qa'], null);
+  const agent = (await listTeamAgents(f.team.id)).find(item => item.role === 'qa')!;
+  const profile = (await getPersonalAssistantById(agent.assistantId))!;
+  const store = new BrowserStore();
+  const login = store.createProfile(f.team.projectId, `Synthetic login ${randomUUID()}`, true);
+  (await personalAssistantDatabase()).prepare('INSERT INTO personal_assistant_logins (assistant_id, profile_id, created_at) VALUES (?,?,?)').run(profile.id, login.id, new Date().toISOString());
+  return { f, assignment, profile, store, login };
+}
+
+test('a member can open its logins in a new conversation before its first turn there', async () => {
+  const { assignment, store, login } = await memberWithLogin();
+  await routeTeamAssignment(assignment.id, { kind: 'new' });
+  const { destination } = await teamAssignmentDestination((await getTeamAssignment(assignment.id))!);
+  assert.ok(store.profileGrants(login.id).some(grant => grant.scope === 'conversation' && grant.conversationId === destination.sessionId), 'the login is attached before the turn runs');
+  store.close();
 });

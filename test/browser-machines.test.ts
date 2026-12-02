@@ -277,6 +277,20 @@ test("human explicit owner profile attachment works while an unrelated peer is o
   } finally {servers[1]=await startDevNode(env,b,{JOINT_BOB_BROWSER_EXECUTABLE:`/missing/browser-${b.key}`});}
 });
 
+test("an agent opens a login stored on this machine without naming it while another machine is offline", async () => {
+  const [a,b]=env.nodes;
+  const conversation=randomUUID();
+  const profile=await childCode(0,`import { BrowserStore } from './src/browser-store.ts';const s=new BrowserStore();const p=s.createProfile(${JSON.stringify(a.projects[0].id)},'Login stored here');s.grantProfileAccess(p.id,{scope:'project',projectId:p.projectId});console.log(JSON.stringify(p));s.close();`);
+  await stopDevNode(servers[1]);
+  try {
+    const started=await agent(0,{operation:"start",profileId:profile.id},"pi",conversation);
+    assert.equal(started.status,409,JSON.stringify(started.body));
+    assert.match(started.body.error,new RegExp(`browser-${a.key}`),"The start reaches this machine's browser");
+    const idle=await agent(0,{operation:"command",profileId:profile.id,command:{action:"snapshot"}},"pi",conversation);
+    assert.doesNotMatch(JSON.stringify(idle.body),/discovery incomplete/i,"A stored-here login with no browser open is not blamed on the offline machine");
+  } finally {servers[1]=await startDevNode(env,b,{JOINT_BOB_BROWSER_EXECUTABLE:`/missing/browser-${b.key}`});}
+});
+
 test("offline discovery is explicit, rejects guesses, and preferences converge after restart", async () => {
   const [a,b]=env.nodes;
   const before=await agent(0,{operation:"status"});

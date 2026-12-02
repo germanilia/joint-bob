@@ -123,11 +123,13 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
             body: { label: req.label, url: req.url },
           });
           openInlineBrowserLogin(created.session, {
+            teamId,
+            profileId: created.login.profileId,
             role: req.targetRole,
             label: req.label,
             hostName,
-            onDone: async () => {
-              await resolveAccess(req.id, 'granted', { resourceId: created.login?.id });
+            onSignedIn: async () => {
+              await resolveAccess(req.id, 'granted', { resourceId: created.login.profileId });
               recentlyGrantedNote = `Browser login granted for /${req.targetRole}: ${req.label}`;
               toast(`Persistent login "${req.label}" saved for /${req.targetRole}`);
             },

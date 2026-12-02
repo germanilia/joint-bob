@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { EMPTY_CONVERSATION_GRACE_MS, UNOWNED_EMPTY_CONVERSATION_GRACE_MS, retentionReason, type RetentionContext } from "../src/conversation-retention.js";
 import type { SessionSummary } from "../src/types.js";
+import { createSourceTables, fillRow } from "./source-schema.js";
 import { openNodeDatabase } from "../src/node-database.js";
 
 const DAY = 86_400_000;
@@ -100,6 +101,18 @@ test("the sweep deletes this node's expired and empty conversations and keeps th
   const freshDraft = await draft(60_000);
   const peerDraft = await draft(2 * EMPTY_CONVERSATION_GRACE_MS, randomUUID(), false);
   const unclaimedDraft = await draft(2 * EMPTY_CONVERSATION_GRACE_MS, local.id, false);
+  // A team member's own conversation never gets a message: its keys and sign-ins live on it.
+  const assistantDraft = await draft(2 * EMPTY_CONVERSATION_GRACE_MS), topicDraft = await draft(2 * EMPTY_CONVERSATION_GRACE_MS), teamDraft = await draft(2 * EMPTY_CONVERSATION_GRACE_MS);
+  const assistantOld = await transcript(45);
+  await ensureConversationRecord(project.id, "claude", assistantOld.id, local.id);
+  const unchecked = openNodeDatabase(path.join(root, "node.db"), { enableForeignKeyConstraints: false });
+  unchecked.exec("PRAGMA busy_timeout = 5000");
+  await createSourceTables(unchecked, ["personal_assistants", "personal_assistant_topics", "assistant_team_conversations"]);
+  fillRow(unchecked, "personal_assistants", { session_id: assistantDraft });
+  fillRow(unchecked, "personal_assistant_topics", { session_id: topicDraft });
+  fillRow(unchecked, "assistant_team_conversations", { conversation_id: teamDraft });
+  fillRow(unchecked, "assistant_team_conversations", { conversation_id: assistantOld.id });
+  unchecked.close();
   db.close();
 
   const { clearHarnessSessionCache } = await import("../src/harnesses.js");
@@ -116,6 +129,10 @@ test("the sweep deletes this node's expired and empty conversations and keeps th
   const remaining = new Set((await listConversationRecords(project.id)).map((record) => record.sessionId));
   assert.ok(remaining.has(freshDraft), "a just-opened conversation is kept");
   assert.ok(remaining.has(peerDraft), "a draft another node created is left to that node");
+  assert.ok(remaining.has(assistantDraft), "an assistant's own conversation is kept though it never got a message");
+  assert.ok(remaining.has(topicDraft), "an assistant's topic is kept though it never got a message");
+  assert.ok(remaining.has(teamDraft), "a team conversation is kept though it never got a message");
+  assert.equal(await exists(assistantOld.file), true, "an assistant's conversation is kept however old");
 
   settings.updateSettings({ ...settings.getSettings(), conversationRetentionDays: 60 });
   assert.equal(settings.getSettings().conversationRetentionDays, 60);

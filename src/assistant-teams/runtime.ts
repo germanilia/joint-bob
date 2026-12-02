@@ -141,6 +141,8 @@ export async function teamAssignmentDestination(assignment: TeamAssignment) {
   await ensureConversationRecord(row.projectId, row.engine, row.sessionId, team.hostNodeId);
   await addPersonalAssistantTopic(profile.accountId, profile.id, { projectId: row.projectId, engine: row.engine, sessionId: row.sessionId, source: false });
   await syncAssistantSecretsToConversation(profile, row.engine, row.sessionId);
+  const { syncAssistantLoginGrants } = await import('../server/routes/assistant-resources.js');
+  await syncAssistantLoginGrants(profile.id, profile.accountId);
   return { ...validated, destination: { engine: row.engine, sessionId: row.sessionId } };
 }
 export async function runTeamTurn(input: { assignment: TeamAssignment; message: string }): Promise<{ text: string; conversationId: string }> {

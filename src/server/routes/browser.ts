@@ -174,7 +174,7 @@ app.post("/api/browser/agent",route(async (request,response)=>{
     response.json({...listed,unavailableNodes:describeUnavailableNodes(listed.unavailableNodes),nodes:status.nodes,config:status.config,preference:await browserPreferences(identity),startsOn:await browserStartTarget(identity)});return;
   }
   if(!body.profileId) requireCompleteDiscovery(conversationDiscovery(listed,identity));
-  else if(!listed.sessions.some(session=>session.profileId===body.profileId)) requireCompleteDiscovery(listed);
+  else if(!listed.sessions.some(session=>session.profileId===body.profileId) && !browserRuntime().profileOrNull(body.profileId)) requireCompleteDiscovery(listed);
   const ending=body.operation==="command" && body.command.action==="close";
   const sessions=listed.sessions.filter(session=>(session.state==="running" || (ending && session.restoreOnRestart)) && (!body.profileId || session.profileId===body.profileId));
   if(sessions.length>1) throw new BrowserRequestError(409,"Multiple browser profiles are running. Specify --profile ID.");

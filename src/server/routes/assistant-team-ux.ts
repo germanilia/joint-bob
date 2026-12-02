@@ -23,7 +23,7 @@ import {
   readTeamNodeCatalog,
 } from '../../assistant-teams/proposals.js';
 import { decideTeamAutomationRequest, listTeamAutomations } from '../../assistant-teams/automations.js';
-import { getTeamAccessRequest, listTeamAccessRequests, resolveTeamAccessRequest } from '../../assistant-teams/access-requests.js';
+import { getTeamAccessRequest, listTeamAccessRequests, resolveTeamAccessRequest, type TeamAccessRequest } from '../../assistant-teams/access-requests.js';
 import { announceTeamChange, getTeam, listTeamAgents, saveTeamMembers, TEAM_ROLE_PATTERN, TeamError } from '../../assistant-teams/store.js';
 import { WebhookResourceError } from '../../webhook-resources.js';
 import { announceAssistantChanges } from '../../assistant-collaboration/twin-sync.js';
@@ -67,6 +67,20 @@ function assertMemberEditable(session: AuthSession, team: Awaited<ReturnType<typ
   if (profile.accountId !== session.accountId && team.executorAccountId !== session.accountId) {
     throw new TeamError('Only this assistant\'s owner or team host can edit its connections', 403);
   }
+}
+
+/** Two keys with the same variable names are never loaded automatically, so a new one given through a card takes the
+    earlier card's place. The earlier key is only detached from the member; it stays in Secrets. */
+async function detachReplacedSecrets(auth: AuthSession, request: TeamAccessRequest, secretId: string): Promise<void> {
+  const names = (item: TeamAccessRequest) => [...(item.variableNames ?? [])].sort().join(',');
+  const replaced = (await listTeamAccessRequests(request.teamId, 100)).filter(item => item.kind === 'secret' && item.state === 'granted'
+    && item.targetRole === request.targetRole && names(item) === names(request) && item.resourceId && item.resourceId !== secretId);
+  if (!replaced.length) return;
+  const { team, profile } = await resolveTeamMemberProfile(request.teamId, request.targetRole);
+  assertMemberEditable(auth, team, profile);
+  for (const item of replaced) await attachOrDetachAssistantSecret(profile, item.resourceId!, 'detach');
+  await invalidateAssistantLiveSessions(profile, false, true);
+  announceAssistantChanges();
 }
 
 async function humanActor(session: AuthSession): Promise<BrowserActor> {
@@ -367,9 +381,11 @@ export function registerAssistantTeamUxRoutes(): void {
     assertMemberEditable(auth, team, profile);
     const input = newLoginSchema.parse(request.body);
     const local = await getClusterNode();
+    // Asking to sign in again under the same name reopens the member's own login rather than failing on the name.
+    const own = (await assistantLoginProfileIds(profile.id)).find(id => browserRuntime().profileOrNull(id)?.label === input.label);
     const started = await browserOperation({
       operation: 'start',
-      args: { projectId: team.projectId, engine: profile.engine, conversationId: profile.sessionId, appNodeId: local.id, url: input.url, profileName: input.label },
+      args: { projectId: team.projectId, engine: profile.engine, conversationId: profile.sessionId, appNodeId: local.id, url: input.url, ...(own ? { profileId: own } : { profileName: input.label }) },
     }, await humanActor(auth), local.id) as { session: BrowserSessionView };
     const profileId = started.session.profileId;
     if (!profileId) throw new TeamError('Browser started without a saved profile', 500);
@@ -413,6 +429,23 @@ export function registerAssistantTeamUxRoutes(): void {
       login: await loginState(profileId, profile),
       session: { id: started.session.id, nodeId: local.id, projectId: team.projectId, engine: profile.engine, conversationId: profile.sessionId, appNodeId: local.id },
     };
+  }));
+
+  // The person finished signing in: close the sign-in browser, so the member's work can open the saved login.
+  app.post('/api/assistant-teams/:id/members/:role/logins/:profileId/signed-in', teamRoute(async (request, response) => {
+    const auth = authSession(response);
+    const teamId = teamIdSchema.parse(request.params.id);
+    const role = roleSchema.parse(request.params.role);
+    const profileId = z.string().uuid().parse(request.params.profileId);
+    await requireTeamMember(auth, teamId);
+    const { team, profile } = await resolveTeamMemberProfile(teamId, role);
+    assertMemberEditable(auth, team, profile);
+    if (!(await assistantLoginProfileIds(profile.id)).includes(profileId)) throw new TeamError('Login not found', 404);
+    const runtime = browserRuntime();
+    // Only the sign-in browser, which runs in the member's own conversation; work using the login elsewhere is left alone.
+    if (runtime.profileHolder(profileId)?.conversationId === profile.sessionId) await runtime.closeProfileSessions(profileId);
+    announceTeamChange(teamId);
+    return { login: await loginState(profileId, profile) };
   }));
 
   // Attach an existing saved browser profile to this team member.
@@ -522,6 +555,9 @@ export function registerAssistantTeamUxRoutes(): void {
           announceAssistantChanges();
         }
       }
+    }
+    if (body.decision === 'granted' && existing.state === 'pending' && existing.kind === 'secret' && body.resourceId) {
+      await detachReplacedSecrets(auth, existing, body.resourceId);
     }
     const resolved = await resolveTeamAccessRequest(teamId, requestId, body.decision, member.accountId, { resourceId: body.resourceId, note: body.note });
     return { request: resolved };

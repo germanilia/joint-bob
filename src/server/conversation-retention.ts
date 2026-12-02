@@ -234,7 +234,7 @@ interface Plan {
 }
 
 /** Today's reach: what the project's list shows, by the rule in conversation-retention.ts. */
-async function listedCandidates(project: ProjectRecord, plan: Plan, pinned: Set<string>): Promise<void> {
+async function listedCandidates(project: ProjectRecord, plan: Plan, pinned: Set<string>, assistants: Set<string>): Promise<void> {
   const records = new Map((await listConversationRecords(project.id)).map((record) => [`${record.engine}:${record.sessionId}`, record]));
   const temporary = await listByTheWaySessionIds(project.id);
   const sessions = await listHarnessSessions({ ...project, additionalPaths: await projectAdditionalPaths(project.id) });
@@ -257,6 +257,7 @@ async function listedCandidates(project: ProjectRecord, plan: Plan, pinned: Set<
     const segments: ConversationSegment[] = session.segments?.length
       ? session.segments.map((segment) => ({ engine: segment.engine, sessionId: segment.sessionId }))
       : [{ engine: session.harnessId, sessionId: session.id }];
+    if ([session.conversationId ?? session.id, ...segments.map((segment) => segment.sessionId)].some((name) => assistants.has(name))) continue;
     // A record is empty only when no transcript of the conversation exists anywhere under the harness
     // folders. One that lies in a folder the project does not list is shown as a draft, and is not empty.
     if (reason === "empty" && segments.some((segment) => hasTranscript(files, segment))) continue;
@@ -384,7 +385,7 @@ async function buildPlan(now: number, given: RetentionSwitches): Promise<Plan> {
   const { conversationRetentionDays } = getSettings();
   const plan: Plan = { now, cutoff: now - conversationRetentionDays * DAY_MS, retentionDays: conversationRetentionDays, localId: local.id, switches, readings: new Readings(), candidates: [], kept: {} };
   const pinned = new Set([...pinnedConversationKeys(), ...starredConversationKeys(), ...allPinnedSessionPaths()]);
-  const assistants = switches.full ? assistantConversations() : new Set<string>();
+  const assistants = assistantConversations();
   const targets = switches.full ? automationTargets() : new Set<string>();
   const editable: ProjectRecord[] = [];
   for (const project of await listProjects()) {
@@ -392,7 +393,7 @@ async function buildPlan(now: number, given: RetentionSwitches): Promise<Plan> {
     editable.push(project);
     try {
       if (switches.full) await recordedCandidates(project, plan, pinned, assistants, targets);
-      else await listedCandidates(project, plan, pinned);
+      else await listedCandidates(project, plan, pinned, assistants);
     } catch (error) { console.warn(`Could not read the conversations of ${project.name} for the retention sweep`, error); }
     await tick();
   }
@@ -424,7 +425,9 @@ async function mayDeleteNow(candidate: Candidate, plan: Plan, files: FilesByHarn
     const owner = await getConversationOwnership(segment.engine, segment.sessionId);
     if (owner && (owner.ownerNodeId !== plan.localId || owner.status !== "owned")) return false;
   }
-  if (names.some((name) => active.has(name)) || pendingRecovery(names)) return false;
+  // Asked again here: a team can take a conversation on after the plan was made.
+  const assistants = assistantConversations();
+  if (names.some((name) => active.has(name) || assistants.has(name)) || pendingRecovery(names)) return false;
   const queued = listQueuedPrompts(`${project.id}:${candidate.conversationId}`);
   // An empty conversation with a prompt waiting is about to start. An old one keeps a prompt that was queued since the cutoff.
   if (candidate.category === "empty" ? queued.length > 0 : queued.some((prompt) => !(Date.parse(prompt.createdAt) <= plan.cutoff))) return false;

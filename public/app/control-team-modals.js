@@ -35,7 +35,7 @@ function openLiveBrowserUrl(session) {
   window.open(`/?${params.toString()}`, '_blank', 'noopener');
 }
 
-export function openInlineBrowserLogin(session, { role, label, hostName, onDone }) {
+export function openInlineBrowserLogin(session, { teamId, profileId, role, label, hostName, onSignedIn, onDone }) {
   if (!session?.id || !session?.nodeId) return;
   const { dialog, body } = createDialog(
     'team-browser-login-dialog',
@@ -48,7 +48,17 @@ export function openInlineBrowserLogin(session, { role, label, hostName, onDone 
   const actions = makeNode('div', 'team-row-actions');
   const popout = makeButton('Open in new tab ↗', 'team-browser-popout', () => openLiveBrowserUrl(session));
   popout.className = 'ghost compact team-wizard-secondary-btn';
-  const doneBtn = makeButton(`I'm signed in — Save for /${role}`, 'team-browser-done', () => dialog.close());
+  const doneBtn = makeButton(`I'm signed in — Save for /${role}`, 'team-browser-done', async () => {
+    doneBtn.disabled = true;
+    try {
+      await api(`/api/assistant-teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(role)}/logins/${encodeURIComponent(profileId)}/signed-in`, { method: 'POST', body: {} });
+      await onSignedIn?.();
+      dialog.close();
+    } catch (err) {
+      toast.error(err.message);
+      doneBtn.disabled = false;
+    }
+  });
   doneBtn.className = 'primary compact';
   actions.append(popout, doneBtn);
   bar.append(note, actions);
@@ -305,7 +315,7 @@ function renderBrowserTab(parent, base, data, role, reload) {
         openBtn.disabled = true;
         try {
           const res = await api(`${base}/logins/${encodeURIComponent(login.profileId)}/open`, { method: 'POST', body: {} });
-          openInlineBrowserLogin(res.session, { role, label: login.label, hostName: data.host.name, onDone: reload });
+          openInlineBrowserLogin(res.session, { teamId, profileId: login.profileId, role, label: login.label, hostName: data.host.name, onDone: reload });
         } catch (err) { toast.error(err.message); }
         finally { openBtn.disabled = false; }
       });
@@ -368,7 +378,7 @@ function renderBrowserTab(parent, base, data, role, reload) {
       submit.textContent = `Starting live browser on ${data.host.name}…`;
       try {
         const started = await api(`${base}/logins`, { method: 'POST', body: { label: label.value.trim(), url: url.value.trim() } });
-        openInlineBrowserLogin(started.session, { role, label: label.value.trim(), hostName: data.host.name, onDone: reload });
+        openInlineBrowserLogin(started.session, { teamId, profileId: started.login.profileId, role, label: label.value.trim(), hostName: data.host.name, onDone: reload });
       } catch (err) { toast.error(err.message); }
       finally {
         submit.disabled = false;
