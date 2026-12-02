@@ -27,6 +27,7 @@ import { RelayChannelError, RelayStream } from "./stream.js";
 import { PollClient, relayPollUrl, type FrameSocket } from "./poll.js";
 import { createMembership, deleteMembership, lastPeerRoutes, listMemberships, membership, membershipByOrigin, recordPeerRoute, recordRelayTransportEvent, updateMembership, type RelayMembership } from "./store.js";
 import { receiveRelayPolicy } from "./resource-policy.js";
+import { outsideBackground } from "../peer-presence.js";
 import { recordRelaySharingHeartbeat } from "../cluster-sharing-policy.js";
 import { reconcileOwnedResourceTopology } from "../cluster-sharing.js";
 
@@ -159,7 +160,10 @@ class RelayConnection {
     this.ws = undefined;
   }
 
-  private connect(): void {
+  /** Background sync may be what found the old link dead; the requests arriving over the new one are not its own (peer-presence.ts). */
+  private connect(): void { outsideBackground(() => this.openLink()); }
+
+  private openLink(): void {
     const current = this.membership;
     if (!current || this.stopped) return;
     const ws: FrameSocket = this.usePoll

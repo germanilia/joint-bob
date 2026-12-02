@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.16 — 2026-12-02
+
+- **Taking over a conversation works after a relay reconnects:** when background sync was what noticed that a relay connection had dropped, the new connection was treated as background work, and so was every request that arrived over it. Taking ownership of a conversation then failed with "Cluster peer is unreachable" as soon as any other machine of the project was switched off. Requests over a reopened relay connection are ordinary requests again.
+
 ## 2.354.15 — 2026-12-02
 
 - **Changing the model while the agent works is a warning:** picking a model, reasoning level or tools during a running turn, or while its background tasks still run after the answer, was refused with "Cannot change settings while Claude is working" as an error and sent an error report. The refusal is now a warning that says what to wait for, and nothing is reported.
