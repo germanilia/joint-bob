@@ -18,6 +18,7 @@ import { createRelayToken, ensureRelaySchema, lastPeerRoutes, listMemberships, l
 import { ChannelHub } from "../src/relay/hub.js";
 import { RelayStream, relayPeerOf } from "../src/relay/stream.js";
 import { peerFetch, peerWebSocket, setRelayTransport } from "../src/relay/transport.js";
+import { beforePeerRequest, inBackground, markPeerUnreachable, PeerUnreachableError } from "../src/peer-presence.js";
 import { WebSocketServer } from "ws";
 import { ensurePeerEndpointSchema } from "../src/cluster-peer-endpoints.js";
 import { clusterPublicKeyFingerprint } from "../src/cluster-identity.js";
@@ -116,6 +117,15 @@ async function machine(name: string, known: () => string[], overrides: Partial<C
         response.end();
       };
       write();
+      return;
+    }
+    if (request.url === "/ask-away-peer") {
+      // Whether this request may reach a peer that stopped answering: only background sync may not.
+      const away = randomUUID();
+      markPeerUnreachable(away);
+      let refused = false;
+      try { beforePeerRequest(away); } catch (error) { refused = error instanceof PeerUnreachableError; }
+      response.end(JSON.stringify({ refused }));
       return;
     }
     let body = "";
@@ -521,6 +531,29 @@ test("a machine that cannot use WebSockets connects by long-polling and still re
   setRelayTransport(b.runtime);
   const inbound = await peerFetch(`${virtualRelayUrl(polled.nodeId)}/to-poll`, { method: "POST", body: "pushed-to-poller" });
   assert.equal((await inbound.json() as { echo: string; from: string }).echo, "pushed-to-poller");
+});
+
+// Background sync that found the relay gone reconnected inside its own context, and every request
+// that later arrived over that connection, a person's takeover included, was then refused peers as background sync.
+test("a relay connection that background sync found dead and reopened still takes ordinary requests", async () => {
+  const client = await machine("background-reconnect", () => [b.nodeId], { preferPoll: true, reconnectScale: 0.01 });
+  client.runtime.addWithToken(token("background-reconnect"));
+  await eventually(() => assert.equal(listMemberships(client.db)[0]?.status, "admitted"));
+  pin(client, b);
+  pin(b, client);
+  client.runtime.refreshWatch();
+  await eventually(() => assert.ok(client.runtime.hasRoute(b.nodeId)));
+  const id = listMemberships(client.db)[0].id;
+  const connection = (client.runtime as any).connections.get(id);
+  const dropped = connection.ws;
+  dropped.request = () => Promise.reject(new Error("Relay poll failed (HTTP 502)"));
+  inBackground(() => client.runtime.refreshWatch());
+  await eventually(() => assert.ok(connection.ws && connection.ws !== dropped && connection.connected));
+  b.runtime.ensureWatched(client.nodeId);
+  await eventually(() => assert.ok(b.runtime.hasRoute(client.nodeId)));
+  setRelayTransport(b.runtime);
+  const answer = await peerFetch(`${virtualRelayUrl(client.nodeId)}/ask-away-peer`, { method: "POST", body: "{}" });
+  assert.deepEqual(await answer.json(), { refused: false });
 });
 
 test("polling retries WebSocket and returns only after in-flight channels finish", async () => {
