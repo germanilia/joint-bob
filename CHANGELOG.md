@@ -1,8 +1,12 @@
 # Changelog
 
-## 2.354.25 — 2026-12-02
+## 2.354.26 — 2026-12-02
 
 - **Running agents no longer lock the database while the disk is busy:** every agent shell command records that it is still running, and each record held the database while the disk confirmed it. With many agents working at once the app could wait past its limit, freeze for several seconds and fail requests with "database is locked". Those records no longer wait for the disk.
+
+## 2.354.25 — 2026-12-02
+
+- **A busy machine no longer reports a dropped stop request as broken:** when the app froze between connecting to its background process and sending a request, the late send failed with "write EPIPE". It was still an error report when it broke before the request's own time limit, such as 14 of 15 seconds for stopping a task. It is now logged as a warning once the connection has been silent for 5 seconds, when that process drops it. A refused connection, or one broken sooner, is still reported.
 
 ## 2.354.24 — 2026-12-02
 

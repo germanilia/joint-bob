@@ -143,6 +143,29 @@ test("a request dropped by the supervisor after its time limit logs a warning; a
   }
 });
 
+test("a request the supervisor dropped while the app was frozen logs a warning before its own time limit", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "jbc-"));
+  const socketPath = path.join(root, "dropping.sock");
+  const dropping = spawn(process.execPath, ["-e", "require('node:net').createServer(socket => socket.destroy()).listen(process.argv[1], () => console.log('ready'))", socketPath], { stdio: ["ignore", "pipe", "inherit"] });
+  const warn = t.mock.method(console, "warn", () => {});
+  const error = t.mock.method(console, "error", () => {});
+  try {
+    await new Promise<void>(resolve => dropping.stdout!.once("data", () => resolve()));
+    const client = await import("../scripts/supervisor-client.mjs");
+    // From a timer, as the maintenance watcher sends it: the loop then handles the socket before the
+    // expired timers, so the late write is seen rather than the HTTP agent's own 5 s socket timeout.
+    await new Promise(resolve => setTimeout(resolve, 1));
+    const late = client.requestSupervisor(socketPath, "x", { action: "stop" }, 60_000);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5_500);
+    await assert.rejects(late, /Supervisor request failed: write EPIPE/);
+    assert.equal(error.mock.callCount(), 0);
+    assert.match(String(warn.mock.calls[0]!.arguments[0]), /stop failed after \d+ms on a fresh socket: write EPIPE/);
+  } finally {
+    await stop(dropping);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("unavailable discovery and CLI validation do not create supervisor state", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "jbc-"));
   try {
