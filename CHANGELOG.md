@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.24 — 2026-12-02
+
+- **A team member's connections can sign in again:** starting a browser login there, or opening a saved one, failed with "Can't find variable: teamId" after the browser had already started, so the sign-in window never appeared.
+
 ## 2.354.23 — 2026-12-02
 
 - **A login name already used in a team is a warning:** signing a member in under a name another login of the team has failed as a server error and sent an error report. It now says to choose another name or attach the saved login.

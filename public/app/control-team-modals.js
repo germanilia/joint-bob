@@ -210,7 +210,7 @@ export async function openMemberConnectionsModal(teamId, role, { onSaved } = {})
       } else if (activeMethod === 'mcp') {
         renderMcpTab(content, base, data, reload);
       } else {
-        renderBrowserTab(content, base, data, role, reload);
+        renderBrowserTab(content, base, data, teamId, role, reload);
       }
     };
 
@@ -300,7 +300,7 @@ function renderSecretsTab(parent, base, data, reload) {
   }
 }
 
-function renderBrowserTab(parent, base, data, role, reload) {
+function renderBrowserTab(parent, base, data, teamId, role, reload) {
   const section = makeNode('div', 'team-conn-section');
   section.append(makeNode('h3', '', `Saved browser sessions pinned to /${role} on ${data.host.name}`));
   if (!data.logins.length) {
