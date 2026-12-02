@@ -1,9 +1,13 @@
 # Changelog
 
-## 2.354.21 — 2026-12-02
+## 2.354.22 — 2026-12-02
 
 - **Team execution details still open after updates disconnect.** The buttons keep the team they were drawn for instead of relying on disconnected live state.
 - **Reading saved preferences no longer needs SQLite's writer lock.** The control center board no longer fails when this lookup runs while another process is writing.
+
+## 2.354.21 — 2026-12-02
+
+- **A busy machine no longer reports its task probe as broken:** when the app froze between connecting to its background process and asking it for its status, that process dropped the silent connection and the late question failed with "write EPIPE" as an error report. Like the same probe timing out, it is now logged as a warning. A refused connection, or one broken in time, is still reported.
 
 ## 2.354.20 — 2026-12-02
 
