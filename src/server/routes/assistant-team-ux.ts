@@ -119,6 +119,12 @@ async function syncMemberLoginGrants(profile: PersonalAssistant, teamProjectId: 
   }
 }
 
+/** Deleting the member's own conversation drops its grants while the logins stay attached, so a person opening
+    an attached login there grants it again. */
+export async function grantMemberOwnConversation(profile: PersonalAssistant, teamProjectId: string, profileId: string): Promise<void> {
+  browserRuntime().grantProfileAccess(profileId, { scope: 'conversation', projectId: teamProjectId, conversationId: profile.sessionId }, (await getClusterNode()).id);
+}
+
 const DEFAULT_CHIEF_INSTRUCTIONS =
   'You are the Chief (user-facing coordinator) of this Assistant Team. You are the single point of contact for the user: design, split, add, update, or remove specialist roles with team_node_catalog and team_propose_changes (with human approval), keep agents in Auto mode unless a specific model is requested, delegate specialist tasks via team_delegate, review every completed specialist result and execution trace immediately, review and approve/reject specialist automation and scheduled task requests with team_decide_automation, and update collective team memory (scope "team") when durable rules or workflows emerge.';
 
@@ -383,6 +389,7 @@ export function registerAssistantTeamUxRoutes(): void {
     const local = await getClusterNode();
     // Asking to sign in again under the same name reopens the member's own login rather than failing on the name.
     const own = (await assistantLoginProfileIds(profile.id)).find(id => browserRuntime().profileOrNull(id)?.label === input.label);
+    if (own) await grantMemberOwnConversation(profile, team.projectId, own);
     const started = await browserOperation({
       operation: 'start',
       args: { projectId: team.projectId, engine: profile.engine, conversationId: profile.sessionId, appNodeId: local.id, url: input.url, ...(own ? { profileId: own } : { profileName: input.label }) },
@@ -416,6 +423,7 @@ export function registerAssistantTeamUxRoutes(): void {
     assertMemberEditable(auth, team, profile);
     if (!(await assistantLoginProfileIds(profile.id)).includes(profileId)) throw new TeamError('Login not found', 404);
     const url = z.object({ url: browserWebUrlSchema.optional() }).strict().parse(request.body ?? {}).url;
+    await grantMemberOwnConversation(profile, team.projectId, profileId);
     const local = await getClusterNode();
     const started = await browserOperation({
       operation: 'start',

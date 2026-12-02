@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.20 — 2026-12-02
+
+- **A team member's saved login opens again:** when the hourly clean-up had deleted a member's own conversation, "Open Live Login" and signing in again under the same name failed with "Browser profile is not granted to this conversation". Opening a login that is attached to the member now gives the member's conversation access to it again.
+
 ## 2.354.19 — 2026-12-02
 
 - **Assistants keep their keys.** The hourly clean-up no longer deletes the conversation of an assistant or a team member that has no messages yet. Deleting it also removed the keys attached to that assistant and stopped its open sign-in browsers.
