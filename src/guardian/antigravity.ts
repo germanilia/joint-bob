@@ -1,4 +1,5 @@
 import { checkGuardian, guardianStartProblem, type GuardianIdentity } from "./check.js";
+import { GuardianRefusal } from "./reviews.js";
 import { guardianGroups } from "./settings.js";
 import { toolCategory } from "./rules.js";
 
@@ -10,9 +11,9 @@ export async function antigravityChecksTools(): Promise<boolean> {
 
 export async function guardAntigravityPrompt(identity: GuardianIdentity, text: string): Promise<string> {
   const problem = await guardianStartProblem("antigravity", identity.projectId, identity.conversationId);
-  if (problem) throw new Error(problem);
+  if (problem) throw new GuardianRefusal(problem);
   const verdict = await checkGuardian(identity, { kind: "outgoing", source: "the user's message", text });
-  if (verdict.action === "block") throw new Error(verdict.reason);
+  if (verdict.action === "block") throw new GuardianRefusal(verdict.reason);
   return verdict.action === "replace" && verdict.text !== undefined ? verdict.text : text;
 }
 

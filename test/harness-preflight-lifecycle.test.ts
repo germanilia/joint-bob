@@ -5,6 +5,7 @@ import test from "node:test";
 import type WebSocket from "ws";
 import { getClusterNode } from "../src/cluster.js";
 import { ensureConversationRecord } from "../src/conversation-records.js";
+import { GuardianRefusal } from "../src/guardian/reviews.js";
 import { getHarnessRuntime } from "../src/harnesses.js";
 import { kiroSessionFilePath } from "../src/harnesses/kiro/storage.js";
 import type { HarnessEvent, HarnessSession } from "../src/harnesses/runtime.js";
@@ -118,6 +119,24 @@ test("a sign-in the provider refused is a warning for the page, not a logged fau
       await handleHarnessChatMessage(fixture.connection, Buffer.from(JSON.stringify({ type: "setSafeguards", safeguardsEnabled: true })));
       for (let turn = 0; turn < 200 && !fixture.events.some((event) => event.type === "error"); turn++) await new Promise((resolve) => setTimeout(resolve, 10));
       assert.deepEqual(fixture.events.filter((event) => event.type === "error"), [{ type: "error", error: rejected.message, warning: true }]);
+      assert.equal(logged.length, 0);
+      assert.deepEqual(listQueuedPrompts(`${fixture.project.id}:${fixture.id}`).map((prompt) => prompt.messageText), ["hello"]);
+    } finally { cleanup(fixture); }
+  }
+});
+
+test("a message Guardian withheld is a warning for the page, not a logged fault, and stays queued", async (context) => {
+  const logged: unknown[][] = [];
+  context.mock.method(console, "error", (...args: unknown[]) => { logged.push(args); });
+  const refusal = new GuardianRefusal("Guardian could not check this content (the user's message), so it was blocked. This machine: Jev unavailable: no key");
+  for (const failure of [refusal, new PoolAttemptFailure("quota", false, refusal.message, { cause: refusal })]) {
+    const fixture = await setup(context, Promise.resolve(), () => {});
+    context.mock.method(fixture.shared.session, "prompt", async () => { throw failure; });
+    try {
+      await handleHarnessChatMessage(fixture.connection, Buffer.from(JSON.stringify({ type: "setSafeguards", safeguardsEnabled: true })));
+      for (let turn = 0; turn < 200 && !fixture.events.some((event) => event.type === "error"); turn++) await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.deepEqual(fixture.events.filter((event) => event.type === "error"), [{ type: "error", error: refusal.message, warning: true }]);
+      assert.equal(fixture.events.find((event) => event.type === "promptFailed")?.error, refusal.message, "the reason stays on the queued message");
       assert.equal(logged.length, 0);
       assert.deepEqual(listQueuedPrompts(`${fixture.project.id}:${fixture.id}`).map((prompt) => prompt.messageText), ["hello"]);
     } finally { cleanup(fixture); }
