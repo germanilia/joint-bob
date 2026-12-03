@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.39 — 2026-12-03
+
+- **Only a restarting sign-in machine is waited for:** a refusal from Claude or OpenAI that happened to contain the words "This node is starting" would have been taken for a restart and the request repeated. It now passes through at once.
+
 ## 2.354.38 — 2026-12-03
 
 - **Skills in a worktree show after "/":** a conversation in a worktree listed the project folder's skills and commands instead of its own folder's. The list and the Skills dialog now read the folder the conversation runs in.
