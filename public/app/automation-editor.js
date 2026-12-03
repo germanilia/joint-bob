@@ -425,7 +425,9 @@ export async function openAutomationEditor({ item = null, projectId = null, node
     label: "Transfer", armedLabel: "Transfer now?", testid: "automation-transfer-confirm", className: "primary compact",
     onConfirm: () => run(async () => {
       const chosen = state.options.owners.find((owner) => owner.id === destination.value);
-      const { automation, secret, bases } = await api(url("/transfer"), { method: "POST", body: JSON.stringify({ nodeId: chosen.id }) });
+      // A run still going (423) is a reason to wait, not an error: it is said here, without an error report.
+      const { automation, secret, bases } = await api(url("/transfer"), { method: "POST", body: JSON.stringify({ nodeId: chosen.id }), quietStatuses: [423] })
+        .catch((error) => { throw error.status === 423 ? error.cause : error; });
       state.nodeId = ownerKey(chosen);
       state.item = automation;
       transfer.hidden = true;

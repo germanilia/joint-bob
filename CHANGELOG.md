@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.356.10 — 2026-12-03
+
+- **An automation can be moved to another machine again after a restart:** a call whose run was cut off when its machine restarted stays recorded as running, and one such record was enough to refuse every later transfer with "Wait for active runs to finish before transferring". Only a run that is really going now holds a transfer.
+- **Transferring an automation during a run no longer raises an error:** the editor says to wait for the run, without an error message or an error report. When the automation itself handles error reports, that report used to start another run, which refused the next try as well.
+
 ## 2.356.9 — 2026-12-03
 
 - **Workspace cleanup stays calm while a workspace is still being copied:** the hourly cleanup asks the other machines about their copy of a workspace. A machine that did not have all of its files yet, or had private files in it, answered with an error and an error report. It now gives the reason, and the cleanup shows it and keeps the workspace.

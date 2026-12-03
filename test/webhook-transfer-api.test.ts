@@ -29,9 +29,13 @@ test("webhook transfer preserves settings, resources, memory and calls on the ch
     try {
       database.exec("PRAGMA busy_timeout=5000");
       createAutomationExecution(database, { id: runId, sourceKind: "webhook", sourceId: id, sourceName: "Move me", workspaceId: null, projectId: a.projects[0].id, ownerNodeId: a.nodeId, engine: "claude", requestId: runId, sessionId: null, tags: [], status: "running", error: null, acceptedAt: new Date().toISOString(), startedAt: null, finishedAt: null });
-      assert.equal((await api(a, auth, "POST", `${url}/transfer`, { nodeId: b.nodeId })).status, 409, "running webhook cannot move");
+      // Its responder is on, as for a run picked up after a restart.
+      const responder = { harnessId: "claude", provider: "claude", modelId: "test", thinkingLevel: "default", instructions: "Review", stopInstructions: "", maxResponses: 2, useTools: false, sourceRequestId: runId };
+      database.prepare("INSERT INTO conversation_auto_responders(project_id,conversation_id,status,config,responses,revision,updated_at) VALUES(?,?,'active',?,0,1,?)").run(a.projects[0].id, runId, JSON.stringify(responder), new Date().toISOString());
+      assert.equal((await api(a, auth, "POST", `${url}/transfer`, { nodeId: b.nodeId })).status, 423, "running webhook cannot move");
       assert.equal(database.prepare("SELECT enabled FROM webhooks WHERE id=?").get(id)!.enabled, 1, "rejected transfer leaves source enabled");
-      database.prepare("DELETE FROM automation_executions WHERE id=?").run(runId);
+      // The run's record stays open, as for a run that stopped with the node: it does not hold the transfer below.
+      database.prepare("DELETE FROM conversation_auto_responders WHERE conversation_id=?").run(runId);
     } finally { database.close(); }
     const resource = await api(a, auth, "POST", `${url}/resources`, { kind: "file", name: "rules.txt", description: "Rules", data: Buffer.from("keep me").toString("base64") });
     assert.equal(resource.status, 201);

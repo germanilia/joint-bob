@@ -35,10 +35,10 @@ export function automationRunOf(db: DatabaseSync, requestId: string): Pick<Autom
   return db.prepare("SELECT status, session_id sessionId, error FROM automation_executions WHERE request_id=?").get(requestId) as Pick<AutomationExecution, "status" | "sessionId" | "error"> | undefined;
 }
 
-/** True while a webhook's run has not been recorded as ended. */
-export function isOpenWebhookRun(db: DatabaseSync, requestId: string): boolean {
+/** True while a webhook's run has not been recorded as ended. With a source, only when that webhook's. */
+export function isOpenWebhookRun(db: DatabaseSync, requestId: string, sourceId: string | null = null): boolean {
   ensureAutomationExecutionSchema(db);
-  return Boolean(db.prepare("SELECT 1 FROM automation_executions WHERE request_id=? AND source_kind='webhook' AND status IN ('queued','running')").get(requestId));
+  return Boolean(db.prepare("SELECT 1 FROM automation_executions WHERE request_id=? AND source_kind='webhook' AND source_id=COALESCE(?,source_id) AND status IN ('queued','running')").get(requestId, sourceId));
 }
 
 /** The runs webhooks started since a time, to match calls stored before their run was kept with them. */
