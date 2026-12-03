@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.356.12 — 2026-12-03
+
+- **Workspace cleanup explains a copy it cannot compare:** some files, such as build output and private files, are never sent to other machines, although a workspace's saved baseline lists them. A machine without them answered the hourly cleanup with an error and an error report each time. It now gives the reason, and the cleanup shows it and keeps the workspace, as before. The same holds for a workspace with a file too large to save, or of a kind that cannot be saved.
+
 ## 2.356.11 — 2026-12-03
 
 - **A slow workspace creation no longer loses files:** copying a large project on a busy machine can outlast the browser's connection, and the browser then asks again. The second request started a second copy into the same folder, and the one that failed deleted files under the other, which ended in "ENOTEMPTY: directory not empty" or in a workspace with most of its files missing. The repeated request now waits for the copy already running.

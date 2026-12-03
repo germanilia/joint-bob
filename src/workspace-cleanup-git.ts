@@ -18,12 +18,12 @@ const generated = new Set<string>(worktreeHeavyDirectories.filter(dir => ['node_
 const linked = new Set<string>(worktreeLinkedDirectories);
 type SnapshotFile = { mode: '100644' | '100755' | '120000'; bytes: Buffer };
 type Change = { file: string; before?: SnapshotFile; after?: SnapshotFile };
-/** The workspace holds private or unsupported files a Git stash would not save. */
-export class ExcludedFilesError extends Error {}
+/** This copy cannot be compared or saved whole: private or unsupported files, or baseline files that file sync never brought here. */
+export class UnverifiedWorkspaceError extends Error {}
 export type WorkspaceChanges = { base: string | null; fingerprint: string; entries: Change[]; updatedAt: number };
 
 function safePath(root: string, file: string): string {
-  if (file.split('/').some(part => !part || ['.', '..', '.git'].includes(part.toLowerCase())) || file.includes('\\')) throw new Error('Unsupported workspace path');
+  if (file.split('/').some(part => !part || ['.', '..', '.git'].includes(part.toLowerCase())) || file.includes('\\')) throw new UnverifiedWorkspaceError('Unsupported workspace path');
   return path.join(root, ...file.split('/'));
 }
 
@@ -31,7 +31,7 @@ async function snapshotFile(file: string): Promise<SnapshotFile | undefined> {
   const stat = await fs.lstat(file).catch(error => { if (error.code !== 'ENOENT') throw error; });
   if (!stat) return undefined;
   if (stat.isSymbolicLink()) return { mode: '120000', bytes: await fs.readlink(file, { encoding: 'buffer' }) };
-  if (!stat.isFile() || stat.size > 60 * 1024 * 1024) throw new Error('Workspace file exceeds the supported recovery size or type');
+  if (!stat.isFile() || stat.size > 60 * 1024 * 1024) throw new UnverifiedWorkspaceError('Workspace file exceeds the supported recovery size or type');
   return { mode: stat.mode & 0o111 ? '100755' : '100644', bytes: await fs.readFile(file) };
 }
 
@@ -41,9 +41,9 @@ export async function inspectWorkspaceChanges(project: ProjectRecord, workspace:
   const entries: Change[] = [];
   let updatedAt = 0;
   const readBefore = async (file: string, before: NonNullable<ReturnType<typeof remaining.get>>): Promise<SnapshotFile> => {
-    if ('symlink' in before) throw new Error('An original workspace link cannot be verified');
+    if ('symlink' in before) throw new UnverifiedWorkspaceError('An original workspace link cannot be verified');
     const saved = await snapshotFile(safePath(path.join(workspace.path, TICKET_BASELINE_DIR), file));
-    if (!saved || saved.mode === '120000' || sha(saved.bytes) !== before.sha256) throw new Error('Workspace baseline data could not be verified');
+    if (!saved || saved.mode === '120000' || sha(saved.bytes) !== before.sha256) throw new UnverifiedWorkspaceError('Workspace baseline data could not be verified');
     return { mode: before.mode & 0o111 ? '100755' : '100644', bytes: saved.bytes };
   };
   const visit = async (dir: string, prefix = ''): Promise<void> => {
@@ -60,7 +60,7 @@ export async function inspectWorkspaceChanges(project: ProjectRecord, workspace:
       if (!copyAllowed(workspace.path, full)) {
         const original = await snapshotFile(safePath(project.path, file));
         if (original?.mode === after.mode && original.bytes.equals(after.bytes)) continue;
-        throw new ExcludedFilesError('Workspace contains excluded files not verified as copies of project files');
+        throw new UnverifiedWorkspaceError('Workspace contains excluded files not verified as copies of project files');
       }
       const before = remaining.get(file);
       remaining.delete(file);
