@@ -60,6 +60,7 @@ const runtimeLeaseSchema = z.object({
   ownershipEpoch: z.number().int().positive(),
   runId: z.string().min(1).max(200),
   backgroundRunning: z.boolean().optional().default(false),
+  waitActive: z.boolean().optional(),
   updatedAt: z.string().datetime(),
   expiresAt: z.string().datetime(),
 });

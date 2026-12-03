@@ -12,6 +12,7 @@ import { supervisorRequest } from "../../scripts/supervisor-client.mjs";
 import { localBackgroundTaskOperation, TaskRequestError } from "./background-tasks.js";
 import { drainHarnessPromptQueue, harnessChatConnections } from "./harness-chat.js";
 import { harnessSessions, sendHarnessStatus } from "./harness-sessions.js";
+import { broadcastToProject } from "./realtime.js";
 import { runtimeSocketHeaders } from "./runtime-peers.js";
 import { flags, server } from "./state.js";
 import { relayTaskControl, taskLaunchSchema } from "./task-relay.js";
@@ -30,6 +31,7 @@ async function destination({ projectId, conversationId }: BackgroundTaskAgentIde
 }
 
 function publishWait({ projectId, conversationId }: BackgroundTaskAgentIdentity): void {
+  broadcastToProject(projectId, { type: "sessionsChanged", conversationId });
   for (const shared of harnessSessions.values()) {
     if (shared.projectId === projectId && shared.conversationId === conversationId) sendHarnessStatus(shared);
   }

@@ -152,6 +152,9 @@ test("runtime leases preserve background work as a distinct live state", async (
     const later = new Date(now.getTime() + 1_000);
     assert.deepEqual(runtime.applyRuntimeLeaseSnapshot(db, "node-b", later.toISOString(), [lease({ updatedAt: later.toISOString(), expiresAt: new Date(later.getTime() + 15_000).toISOString() })], later), ["pi\nsession-a"]);
     assert.deepEqual(runtime.conversationLeaseState("pi", "session-a", later), { running: true, backgroundRunning: false });
+    const waiting = new Date(later.getTime() + 1000);
+    runtime.applyRuntimeLeaseSnapshot(db, "node-b", waiting.toISOString(), [lease({ backgroundRunning: true, waitActive: true, updatedAt: waiting.toISOString() })], waiting);
+    assert.deepEqual(runtime.conversationLeaseState("pi", "session-a", waiting), { running: true, backgroundRunning: true, waitActive: true });
     return Promise.resolve();
   });
 });

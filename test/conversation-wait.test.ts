@@ -57,6 +57,12 @@ test("explicit wait delivers one headless result, reports timeout, and can be ca
     const timeout = await wait("Timeout fixture", 1, "setInterval(()=>{},1000)");
     await until(turns, logs => logs.some(text => text.includes(timeout) && text.includes("timed out")));
     const cancelled = await wait("Cancel fixture", 30, "setInterval(()=>{},1000)");
+    const summary = async () => {
+      const listing = await api<{ sessions: Array<{ id: string; turnRunning: boolean; reviewState: string }> }>(f.node, person, "GET", `/projects/${project.id}/sessions`);
+      return listing.body.sessions.find(row => row.id === target.id)!;
+    };
+    assert.equal((await summary()).reviewState, "running", "the pipeline wait is unfinished work, not a request for review");
+    assert.equal((await summary()).turnRunning, false, "waiting does not make the model busy");
     const chat = openChat(f.node.url, person.cookie, project.id, target.id);
     try {
       await waitFor(chat.messages, () => chat.messages.some(frame => frame.type === "ready"));
@@ -86,8 +92,10 @@ test("explicit wait delivers one headless result, reports timeout, and can be ca
       try {
         const statusIs = (status: string) => view.messages.some(frame => (frame.status as { wait?: { id: string; status: string } } | undefined)?.wait?.id === queued && (frame.status as { wait: { status: string } }).wait.status === status);
         await waitFor(view.messages, () => statusIs("queued"));
+        assert.equal((await summary()).reviewState, "running", "the result still awaits delivery");
         view.socket.send(JSON.stringify({ type: "cancelWait", waitId: queued }));
         await waitFor(view.messages, () => statusIs("cancelled"));
+        assert.notEqual((await summary()).reviewState, "running", "cancel releases the review hold");
       } finally { view.socket.close(); }
       assert.equal(db.prepare("SELECT id FROM queued_prompts WHERE id=?").get(queued), undefined);
     } finally { db.close(); }
