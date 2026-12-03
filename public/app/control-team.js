@@ -301,9 +301,9 @@ async function loadTeams(force = false, { fresh = force } = {}) {
     const creatable = clusters.filter(cluster => !teams.some(item => item.clusterId === cluster.id) && !unreachable.includes(cluster.id));
     newTeamButtons.replaceChildren(...creatable.map(cluster => button(`+ New team (${cluster.name})`, 'team-new', () => startNewTeam(cluster.id))));
     syncMobile();
-  })();
-  teamsLoadPromise = run.finally(() => { if (teamsLoadPromise === run) teamsLoadPromise = null; });
-  return teamsLoadPromise;
+  })().finally(() => { if (teamsLoadPromise === run) teamsLoadPromise = null; });
+  teamsLoadPromise = run;
+  return run;
 }
 
 function updateLiveBadges() {
@@ -951,4 +951,4 @@ window.addEventListener('exit-team-context', () => exitTeamContext());
 window.addEventListener('pagehide', () => { ++generation; stream?.close(); stream = undefined; });
 window.addEventListener('control-center-activated', () => loadTeams().catch(fail));
 document.querySelector('#openControlCenterButton')?.addEventListener('click', () => loadTeams().catch(fail));
-void loadTeams().catch(() => undefined);
+window.addEventListener('app-signed-in', () => loadTeams().catch(() => undefined));

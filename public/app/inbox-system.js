@@ -6,6 +6,7 @@
 
 import { loadSystem, systemList, systemPanel } from "./control-system.js";
 import { toast } from "./shell.js";
+import { state } from "./state.js";
 
 /** How often the messages are read again while the page is in view. */
 const EVERY_MS = 60_000;
@@ -71,6 +72,8 @@ function checkAgain() {
 
 /** Reads the messages again (`force` skips the half-minute freshness) and redraws the lines. */
 export function refreshSystemStrip(force = false) {
+  // Signed out (or not yet signed in): the read would only 401.
+  if (!state.authenticated) return Promise.resolve();
   return loadSystem({ force }).then(drawStrip).catch((error) => console.warn("Could not read the system messages", error));
 }
 

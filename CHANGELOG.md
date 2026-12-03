@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Teams appear after signing in:** a page opened while signed out asked for the team list at once, kept that refusal, and then showed "Unauthorized" with an empty team list until it was reloaded. The list is now read after sign-in, and a read that failed is tried again. The signed-out page also no longer asks for system messages every minute.
+
 ## 2.355.4 — 2026-12-03
 
 - **A team conversation opens from another machine:** opening a Pi team member's conversation on a machine other than the team's failed with "No API key for …", because the open did not look at the subscription pool the team runs on. It now uses the pool of the assistant's owner, as the team's own turns do.
