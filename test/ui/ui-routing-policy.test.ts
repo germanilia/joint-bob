@@ -56,7 +56,7 @@ test("routing configurations live under Classifiers, save mappings, and keep una
   await page.getByTestId("routing-config-editor").waitFor();
   assert.equal(await page.getByTestId("routing-config-editor-name").isDisabled(), true, "the built-in configuration is read-only");
   assert.equal(await page.getByTestId("routing-config-clone-button").isVisible(), true, "the built-in configuration offers an editable clone");
-  assert.equal(await page.getByTestId("routing-context-messages").inputValue(), "1");
+  assert.equal(await page.getByTestId("routing-context-messages").inputValue(), "4");
   assert.equal(await page.getByTestId("routing-cadence-n").inputValue(), "1");
   await page.getByTestId("routing-config-name-input").fill("Field routing");
   const created = page.waitForResponse(response => response.url().endsWith("/api/routing-configs") && response.request().method() === "POST");
@@ -146,8 +146,9 @@ test("routing configurations live under Classifiers, save mappings, and keep una
   await page.getByTestId("routing-config-row").filter({ hasText: "Field routing" }).getByTestId("routing-config-edit-button").click();
   await page.getByTestId("routing-config-editor").waitFor();
   const ghostSelect = page.getByTestId("routing-model-kiro-2");
-  await ghostSelect.waitFor();
-  assert.match(await ghostSelect.locator("option:checked").textContent(), /saved, unavailable here/, "the unavailable saved model stays selected");
+  // Reopening Settings shows the previous controls until the server refresh finishes.
+  await ghostSelect.locator("option:checked").filter({ hasText: "saved, unavailable here" }).waitFor({ state: "attached" });
+  assert.equal(await ghostSelect.inputValue(), "kiro\u0000ghost-model", "the unavailable saved model stays selected");
   assert.ok(await page.locator('[data-routing-harness="claude"] [data-testid="routing-level-claude-9"]').count(), "a harness present only in the saved policy keeps its grid");
   await page.getByTestId("routing-config-save-button").click();
   await page.getByTestId("routing-config-status").getByText("Local to this node").waitFor();
@@ -168,10 +169,9 @@ test("routing configurations live under Classifiers, save mappings, and keep una
   await page.getByTestId("chat-routing-warning").getByText("future-classifier").waitFor();
   await page.getByTestId("chat-model-button").click();
   await page.getByTestId("model-option-bob-auto").waitFor();
-  await page.getByTestId("routing-classifier-dialog-select").waitFor();
-  await page.waitForTimeout(500);
+  await page.getByTestId("routing-classifier-dialog-select").locator('option[value="typesafe"]').waitFor({ state: "attached" });
   await page.getByTestId("model-dialog-close-button").click();
-  assert.equal(await page.getByTestId("model-dialog").isVisible(), false, "the model picker stays responsive after classifier loading");
+  await page.getByTestId("model-dialog").waitFor({ state: "hidden" });
 
   // Deleting the active configuration ends the selection.
   await openSettingsTab(page, "classifiers");

@@ -72,6 +72,8 @@ function fixture(overrides: Record<string, any> = {}) {
     attachAutoReplies: async (_p: any, _c: any, history: any[]) => history,
     listTurnFailures: () => [], withTurnFailures: (history: any[]) => history,
     harnessSessionBusy: () => shared.turnInFlight > 0 || backgroundBusy,
+    harnessStatus: (s: typeof shared) => s.session.status(),
+    conversationWaitActive: () => false, conversationWaitView: () => undefined,
     getConversationGoal: async () => {
       if (holdMetadata && !metadataHeld) { metadataHeld = true; metadataRead.release(); await metadataRelease.promise; }
       return undefined;
@@ -302,7 +304,10 @@ test("deleting a prompt that has just started is a warning for the page, not a l
   await f.startEntered.promise;
   const logged: unknown[][] = [];
   const consoleError = console.error;
-  console.error = (...args: unknown[]) => { logged.push(args); };
+  console.error = (...args: unknown[]) => {
+    if (typeof args[0] === "string" && args[0].startsWith("Chat command failed in ")) logged.push(args);
+    else consoleError(...args);
+  };
   try {
     await f.exports.attachHarnessChat(f.options);
     // The page still showed the prompt as queued when the person tapped Delete.

@@ -104,7 +104,7 @@ function fixture(selection: Selection, failure?: string) {
       return selection === "pool" ? { kind: "pool", pool } : undefined;
     },
     poolCandidates: () => profiles, automationFallbackPool: () => undefined, projectProviderProfile: async () => ({ label: selectedProfile() }),
-    getAutoRespond: async () => undefined, findHarnessSession: () => shared,
+    conversationWaitActive: () => false, getAutoRespond: async () => undefined, findHarnessSession: () => shared,
     teamQueuedTurn: async () => undefined, teamConversation: async () => undefined,
     getSettings: () => ({ digestAttachments: false, conversationDefaults: { claude: { provider: "claude", modelId: "opus", thinkingLevel: "high" } } }), markHarnessInput: () => {},
     activeRoutingConfig: () => null, routingConfigDatabase: () => ({}), readQueueSettings: () => null,
