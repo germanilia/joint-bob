@@ -526,9 +526,33 @@ function normalizeId(value: unknown): string {
   return value;
 }
 
-export async function createProjectWorktree(project: ProjectRecord, input: { id?: unknown; name: unknown; color?: unknown; createdBy?: WorktreeCreator; gitEnvironment?: NodeJS.ProcessEnv; localMain?: boolean; originMain?: boolean; restore?: { beforeBaseline(staging: string): Promise<void>; afterBaseline(staging: string): Promise<void> } }, root = worktreeRoot()): Promise<ProjectWorktree> {
-  const name = normalizeName(input.name);
+interface CreateWorktreeInput {
+  id?: unknown;
+  name: unknown;
+  color?: unknown;
+  createdBy?: WorktreeCreator;
+  gitEnvironment?: NodeJS.ProcessEnv;
+  localMain?: boolean;
+  originMain?: boolean;
+  restore?: { beforeBaseline(staging: string): Promise<void>; afterBaseline(staging: string): Promise<void> };
+}
+
+/** Worktrees being created, by folder. A repeated request (the answer to the first was lost) joins the running attempt:
+    two attempts would fill one staging folder, and the one that failed would delete files under the other. */
+const creating = new Map<string, Promise<ProjectWorktree>>();
+
+export async function createProjectWorktree(project: ProjectRecord, input: CreateWorktreeInput, root = worktreeRoot()): Promise<ProjectWorktree> {
   const id = normalizeId(input.id);
+  const worktree = expectedWorktreePath(project.id, id, root);
+  const running = creating.get(worktree);
+  if (running) return running;
+  const attempt = createWorktreeFolder(project, id, input, root).finally(() => creating.delete(worktree));
+  creating.set(worktree, attempt);
+  return attempt;
+}
+
+async function createWorktreeFolder(project: ProjectRecord, id: string, input: CreateWorktreeInput, root: string): Promise<ProjectWorktree> {
+  const name = normalizeName(input.name);
   const existing = await listProjectWorktrees(project.id, root);
   // A caller-supplied id makes a retry after a lost response safe: the first attempt's worktree is returned as-is.
   const replayed = existing.find((worktree) => worktree.id === id);

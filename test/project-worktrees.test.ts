@@ -103,6 +103,35 @@ test("a worktree copies only code and text and lists with its name and color", a
   }
 });
 
+test("a repeated create request joins the one still copying", async () => {
+  const { root, worktrees, project } = await fixture();
+  try {
+    const id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    let copied!: () => void;
+    let release!: () => void;
+    const copying = new Promise<void>((resolve) => { copied = resolve; });
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const first = createProjectWorktree(project, { id, name: "Slow", restore: { beforeBaseline: async () => { copied(); await held; }, afterBaseline: async () => undefined } }, worktrees);
+    await copying;
+    // The browser lost the first answer and asks again with the same id while the files are being copied.
+    const repeated = createProjectWorktree(project, { id, name: "Slow" }, worktrees);
+    const early = await Promise.race([repeated.then(() => "created", (error: Error) => error.message), new Promise((resolve) => setTimeout(resolve, 500, "waiting"))]);
+    release();
+    assert.equal(early, "waiting");
+    const [worktree, joined] = await Promise.all([first, repeated]);
+    assert.equal(joined.path, worktree.path);
+    for (const file of ["src/index.ts", "src/keep.ts", "README.md"]) assert.ok(await exists(path.join(worktree.path, file)), `${file} should be copied`);
+    assert.equal((await listProjectWorktrees(project.id, worktrees)).length, 1);
+    // A failed attempt is forgotten: the same request can be made again.
+    const failing = { beforeBaseline: async () => { throw new Error("copy failed"); }, afterBaseline: async () => undefined };
+    const other = "aaaaaaaa-bbbb-4ccc-8ddd-ffffffffffff";
+    await assert.rejects(createProjectWorktree(project, { id: other, name: "Again", restore: failing }, worktrees), /copy failed/);
+    assert.equal((await createProjectWorktree(project, { id: other, name: "Again" }, worktrees)).id, other);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("worktree conversations are found by marker and every node's recorded path", async () => {
   const { root, worktrees, project } = await fixture();
   try {
