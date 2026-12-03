@@ -14,12 +14,13 @@ import { listDiscoveredHarnesses } from "../harnesses/registry.js";
 import { backgroundAgent } from "../background-agent.js";
 import { ensureSessionTitle } from "../names.js";
 import { bindWebhookTitle, automationTitleInstruction } from "../webhook-title.js";
+import { getPersonalAssistant } from "../personal-assistants.js";
 import { getProjectLock } from "../project-locks.js";
 import { getProject } from "../store.js";
 import { recordTurnFailure } from "../turn-failures.js";
 import { isHarnessId } from "../types.js";
 import {
-  MAX_PAYLOAD_CHARS, PAYLOAD_FILE_NAME, disableAutomation, getWebhook, recordWebhookDelivery, WebhookError, webhookMessage, type Webhook, type WebhookAttachment, type WebhookCall,
+  MAX_PAYLOAD_CHARS, PAYLOAD_FILE_NAME, disableAutomation, getWebhook, recordWebhookDelivery, WebhookError, webhookMessage, type Webhook, type WebhookAttachment, type WebhookCall, type WebhookInput,
 } from "../webhooks.js";
 import { persistTaskAttachments } from "./chat.js";
 import { markSilentWebhookRequest } from "./scheduled-review.js";
@@ -44,6 +45,13 @@ const SOCKET_ATTACHMENT_BYTES = 4 * 1024 * 1024;
 export function defaultAutomationEngine(): string {
   if (!listDiscoveredHarnesses().some((candidate) => candidate.runtime)) throw new WebhookError(503, "No harness is available on this machine");
   return backgroundAgent().harnessId;
+}
+
+/** The harness a scheduled automation is saved with: its assistant's own, the one its target names, or the background agent. */
+export async function scheduleEngine(input: Pick<WebhookInput, "target" | "creatorAccountId">): Promise<string> {
+  if (input.target.kind !== "assistant") return input.target.engine ?? defaultAutomationEngine();
+  const assistant = input.creatorAccountId ? await getPersonalAssistant(input.creatorAccountId, input.target.assistantId) : undefined;
+  return assistant?.executionSettings?.harnessId ?? defaultAutomationEngine();
 }
 
 /**

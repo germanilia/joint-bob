@@ -158,3 +158,16 @@ test("scheduled and webhook automations of one machine are listed together, and 
     assert.equal(listWebhooks(db).length, 1, "deleting a task leaves the webhook");
   } finally { db.close(); }
 });
+
+test("a schedule without a harness is refused when saved, because the scheduler could not read it back", async () => {
+  const { createAutomation, updateAutomation, webhookInputSchema } = await import("../src/webhooks.js");
+  const db = new DatabaseSync(":memory:");
+  try {
+    const base = { name: "Briefing", target: { kind: "assistant", projectId: "project", assistantId: randomUUID() }, context: "Brief me", runInWorktree: false };
+    const scheduled = webhookInputSchema.parse({ ...base, trigger: "schedule", schedule });
+    assert.throws(() => createAutomation(db, scheduled, { ownerNodeId: randomUUID() }), /needs an agent to run on/);
+    const { webhook } = createAutomation(db, webhookInputSchema.parse(base));
+    assert.throws(() => updateAutomation(db, webhook.id, scheduled, { ownerNodeId: randomUUID() }), /needs an agent to run on/);
+    assert.equal(createAutomation(db, scheduled, { ownerNodeId: randomUUID(), engine: "claude" }).webhook.trigger, "schedule");
+  } finally { db.close(); }
+});

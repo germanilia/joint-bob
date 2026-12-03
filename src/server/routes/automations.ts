@@ -35,7 +35,7 @@ import { Feature, requireFeature, sendError } from "../http-auth.js";
 import { hasFeature } from "../../features.js";
 import { listProjectSessionsWithReviewState } from "../sessions-helpers.js";
 import { app, flags } from "../state.js";
-import { acceptWebhookCall, defaultAutomationEngine, webhookDeliveryPending } from "../webhooks.js";
+import { acceptWebhookCall, defaultAutomationEngine, scheduleEngine, webhookDeliveryPending } from "../webhooks.js";
 import { cronConversationReady } from "../cron.js";
 import { broadcastToProject } from "../realtime.js";
 import { exportWebhookTransfer, installWebhookTransfer, removeTransferredWebhook, webhookTransferSchema } from "../../webhook-transfer.js";
@@ -208,8 +208,7 @@ export const automationItem = (db: Awaited<ReturnType<typeof clusterV2Database>>
 
 /** A scheduled automation runs the way a scheduled task always did, so it is held to the same checks before it is saved. */
 async function checkSchedule(input: WebhookInput, ownerNodeId: string): Promise<{ engine: string }> {
-  const assistant = input.target.kind === "assistant" && input.creatorAccountId ? await getPersonalAssistant(input.creatorAccountId, input.target.assistantId) : undefined;
-  const engine = assistant?.executionSettings?.harnessId ?? (input.target.kind === "assistant" ? undefined : input.target.engine) ?? defaultAutomationEngine();
+  const engine = await scheduleEngine(input);
   cronInputSchema.parse(cronInputOf(input, ownerNodeId, engine));
   if (input.autoRespond) {
     if (!input.creatorAccountId) throw new WebhookError(400, "Sign in to configure auto reply");
@@ -333,7 +332,7 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
     const local = await getClusterNode();
     const workspace = automationWorkspaceIdentity(db, local.id, project.type ?? "personal");
     validateAutomationTagAssignments(db, workspace.workspaceId, input.tags, workspace.ownerNodeId);
-    const installed = await installWebhookTransfer(db, command.bundle, local.id);
+    const installed = await installWebhookTransfer(db, command.bundle, local.id, input.trigger === "schedule" ? await scheduleEngine(input) : undefined);
     pushToTwins(db);
     return { automation: automationItem(db, installed.webhook), secret: installed.secret, bases: installed.secret ? await urlBases() : [] };
   }

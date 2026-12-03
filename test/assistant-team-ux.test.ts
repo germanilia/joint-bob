@@ -18,6 +18,8 @@ import {
   revertTeamMemory,
   writeTeamMemory,
 } from '../src/assistant-teams/memory.js';
+import { decideTeamAutomationRequest, teamAutomationDatabase } from '../src/assistant-teams/automations.js';
+import { cronStore } from '../src/cron.js';
 import { TEAM_AUTOMATION_MEMBER_TOOLS, TEAM_MEMORY_TOOLS } from '../src/assistant-teams/tools.js';
 import { acceptTeamAssignment } from '../src/assistant-teams/assignments.js';
 import { readAssignmentExecutionDetail } from '../src/assistant-teams/proposals.js';
@@ -211,4 +213,19 @@ test('opening an attached login restores the grant lost with the member\'s own c
   await grantMemberOwnConversation(profile, f.team.projectId, login.id);
   assert.equal(store.profileUsable(login.id, access), true);
   store.close();
+});
+
+test('a schedule the Chief approves names a harness, so the machine\'s scheduler can still read every schedule', async () => {
+  const f = await fixture();
+  const target = (await listTeamAgents(f.team.id))[0];
+  const id = randomUUID();
+  const request = { id, teamId: f.team.id, assignmentId: randomUUID(), rootId: randomUUID(), requestedByRole: target.role, targetRole: target.role, name: 'Morning briefing', trigger: 'schedule',
+    instructions: 'Deliver the briefing', schedule: { frequency: 'daily', hour: 9, minute: 0, weekday: 0, timezone: 'UTC' }, scheduleSummary: null, rationale: 'Asked for daily', enabled: true, pauseOnFailure: false, secretAccountIds: [], state: 'pending_chief', createdAt: new Date().toISOString() };
+  (await teamAutomationDatabase()).prepare('INSERT INTO assistant_team_automation_requests (id, team_id, assignment_id, root_id, requested_by_role, state, record) VALUES (?,?,?,?,?,?,?)')
+    .run(id, f.team.id, request.assignmentId, request.rootId, request.requestedByRole, request.state, JSON.stringify(request));
+  const decided = await decideTeamAutomationRequest(f.team.id, id, 'approve', { kind: 'chief', role: target.role });
+  assert.equal(decided.state, 'approved', decided.error);
+  const task = cronStore().list().find(entry => entry.id === decided.automationId);
+  assert.equal(task?.assistantId, target.assistantId);
+  assert.ok(task?.engine);
 });
