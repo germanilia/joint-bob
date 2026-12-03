@@ -5,7 +5,7 @@ import { brandIcon, menuIcon } from "./icons.js";
 import { confirmAction, toast } from "./shell.js";
 
 const PROVIDERS = [
-  { id: "claude", name: "Claude", via: "Claude subscription", brand: "claude", note: "Claude subscriptions. Sign in once on this node; tokens refresh automatically." },
+  { id: "claude", name: "Claude", via: "Claude subscription", brand: "claude", note: "Claude subscriptions. Check status to verify the sign-in on this node." },
   { id: "openai-codex", name: "ChatGPT", via: "ChatGPT subscription via Pi", brand: "openai", note: "ChatGPT subscriptions, used through Pi." },
   { id: "pi", name: "Pi", via: "Multiple providers · API keys and OAuth", brand: "pi", note: "API keys and OAuth sign-ins for any provider Pi supports. Connect them under Manage providers." },
   { id: "kiro", name: "Kiro", via: "AWS IAM Identity Center", brand: "kiro", note: "AWS IAM Identity Center accounts for Kiro. Their sign-ins stay on this node, and they cannot join pools or be shared." },
@@ -33,6 +33,7 @@ let conversationDefaultProvider = "claude";
 let simulationModelChoice = "configured-default";
 const simulationUnavailable = new Map();
 const profileStatuses = new Map();
+const claudeReadinessNotices = new Map();
 /** Which tab is open, which provider each provider tab bar shows, and what the Pools tab shows. */
 let view = "profiles";
 /** Empty until the first load picks the first provider that has profiles. */
@@ -110,7 +111,8 @@ export async function loadProviderProfiles() {
   ]);
   profiles = body.profiles; pools = poolBody.pools; selections = body.selections; projects = projectBody.projects; workspaces = workspaceBody.workspaces; relayRules = relayRuleBody.rules; scopeClusters = scopeClusterBody.clusters;
   conversationDefaultProvider = settingsBody.conversationDefaults.pi.provider;
-  for (const id of profileStatuses.keys()) if (!profiles.some((profile) => profile.id === id)) profileStatuses.delete(id);
+  profileStatuses.clear();
+  claudeReadinessNotices.clear();
   if (!profileProvider) profileProvider = assignmentProvider = (PROVIDERS.find(({ id }) => profiles.some((profile) => profile.provider === id)) ?? PROVIDERS[0]).id;
   render();
   prefetchStatuses();
@@ -127,11 +129,29 @@ function prefetchStatuses() {
   }
 }
 async function fetchStatus(profile) {
-  const body = await api(`/api/provider-profiles/${profile.id}/status`);
-  profileStatuses.set(profile.id, body);
-  for (const item of sections.pools.querySelectorAll(`[data-pool-status-id="${CSS.escape(profile.id)}"]`)) item.textContent = statusOf(body).label;
-  return body;
+  const before = claudeReadinessNotices.get(profile.id);
+  const body = await api(`/api/provider-profiles/${profile.id}/status`, { method: profile.provider === "claude" ? "POST" : "GET" });
+  const notice = claudeReadinessNotices.get(profile.id);
+  const current = body.signedIn && notice && notice !== before ? { ...body, ...notice } : body;
+  rememberStatus(profile.id, current);
+  return current;
 }
+function rememberStatus(profileId, body) {
+  profileStatuses.set(profileId, body);
+  const status = statusOf(body);
+  for (const item of sections.pools.querySelectorAll(`[data-pool-status-id="${CSS.escape(profileId)}"]`)) {
+    item.textContent = status.label;
+    item.title = status.detail;
+  }
+}
+document.addEventListener("claude-profile-readiness", ({ detail: { profileId, readiness, message } }) => {
+  if (profileNamed(profileId)?.provider !== "claude") return;
+  claudeReadinessNotices.set(profileId, { readiness, message });
+  const body = { ...profileStatuses.get(profileId), provider: "claude", readiness, message };
+  rememberStatus(profileId, body);
+  const card = sections.profiles.querySelector(`[data-profile-id="${CSS.escape(profileId)}"]`);
+  if (card) showStatus(card.querySelector('[data-testid="provider-profile-status"]'), statusOf(body));
+});
 function loadModelCatalog() {
   if (modelCatalogLoad) return modelCatalogLoad;
   modelCatalogLoad = Promise.all(POOL_HARNESSES.map(async ({ id, name }) => {
@@ -423,10 +443,15 @@ function statusOf(body) {
   if (body.login?.state === "waiting") return { kind: "pending", label: "Sign-in in progress", detail: body.login.message };
   // A Pi profile has no Sign in button; its providers are connected under Manage providers.
   if (body.provider === "pi") return { kind: body.signedIn ? "ok" : "warn", label: body.signedIn ? "Providers configured" : "No providers configured", detail: body.signedIn ? body.message : "Connect one under Manage providers." };
+  if (body.readiness === "ready") return { kind: "ok", label: "Ready on this node", detail: body.message };
+  if (body.readiness === "reauthenticate") return { kind: "warn", label: "Sign in again", detail: "Claude couldn’t renew this login. Sign out of this profile, then sign back in." };
+  if (body.readiness === "unverified") return { kind: "warn", label: "Unable to verify", detail: body.message };
+  if (body.signedIn && body.provider === "claude") return { kind: "warn", label: "Sign-in not verified", detail: "A sign-in is saved on this node." };
   if (body.signedIn) return { kind: "ok", label: "Signed in on this node", detail: body.provider === "antigravity" ? "This profile's Google sign-in is stored on this node." : "Tokens refresh automatically here." };
   // Twins never borrow a Kiro sign-in, so only this node can sign it in.
   if (body.provider === "kiro" && body.message.startsWith("Sign in on this node")) return { kind: "warn", label: "Not signed in", detail: "Kiro sign-ins stay on this node." };
   if (body.provider === "antigravity" && body.message.startsWith("Sign in on this node")) return { kind: "warn", label: "Not signed in", detail: "Each Google sign-in stays in this profile on this node." };
+  if (body.twin && body.provider === "claude") return { kind: "twin", label: `Sign-in saved on ${body.twin}`, detail: "Check the profile on that machine to verify its sign-in." };
   if (body.twin) return { kind: "twin", label: `Using the sign-in on ${body.twin}`, detail: `Turns here stop while ${body.twin} is offline. Sign in here too so this machine works on its own.` };
   if (body.message.startsWith("Sign in on this node")) return { kind: "warn", label: "Not signed in", detail: `Sign in on this node or on a twin.${body.message.slice("Sign in on this node".length)}` };
   return { kind: "error", label: "Sign-in unavailable", detail: body.message };

@@ -1,4 +1,5 @@
 import { checkGuardian, guardianStartProblem, type GuardianIdentity } from "./check.js";
+import { GuardianRefusal } from "./reviews.js";
 import { toolCategory, type ToolCategory } from "./rules.js";
 import { guardianGroups } from "./settings.js";
 
@@ -12,9 +13,9 @@ export async function kiroChecksTools(projectId?: string): Promise<boolean> {
 /** The prompt Kiro may send, after Guardian; throws when Guardian withholds it. */
 export async function guardKiroPrompt(identity: GuardianIdentity, text: string): Promise<string> {
   const problem = await guardianStartProblem("kiro", identity.projectId, identity.conversationId);
-  if (problem) throw new Error(problem);
+  if (problem) throw new GuardianRefusal(problem);
   const verdict = await checkGuardian(identity, { kind: "outgoing", source: "the user's message", text });
-  if (verdict.action === "block") throw new Error(verdict.reason);
+  if (verdict.action === "block") throw new GuardianRefusal(verdict.reason);
   return verdict.action === "replace" && verdict.text !== undefined ? verdict.text : text;
 }
 

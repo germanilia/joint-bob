@@ -5,10 +5,13 @@ import test from "node:test";
 import type WebSocket from "ws";
 import { getClusterNode } from "../src/cluster.js";
 import { ensureConversationRecord } from "../src/conversation-records.js";
+import { GuardianRefusal } from "../src/guardian/reviews.js";
 import { getHarnessRuntime } from "../src/harnesses.js";
 import { kiroSessionFilePath } from "../src/harnesses/kiro/storage.js";
 import type { HarnessEvent, HarnessSession } from "../src/harnesses/runtime.js";
 import { cancelQueuedPrompt, enqueuePrompt, listQueuedPrompts } from "../src/prompt-queue.js";
+import { PoolAttemptFailure } from "../src/provider-profiles/pool-execution.js";
+import { ProfileSignInRejected } from "../src/provider-profiles/service.js";
 import { addProject } from "../src/store.js";
 import { attachHarnessClient, detachHarnessClient, disposeHarnessSession, harnessSessionKey, harnessSessions, openHarnessSession, refreshHarnessTranscripts } from "../src/server/harness-sessions.js";
 import { drainHarnessPromptQueue, handleHarnessChatMessage, harnessChatConnections, type HarnessChatConnection } from "../src/server/harness-chat.js";
@@ -83,6 +86,61 @@ test("Stop during preflight prevents a late start and leaves the queue intact", 
     assert.equal(fixture.shared.turnInFlight, 0);
     assert.deepEqual(listQueuedPrompts(`${fixture.project.id}:${fixture.id}`).map(prompt => prompt.messageText), ["hello"]);
   } finally { gate.resolve(); cleanup(fixture); }
+});
+
+test("a relay out of reach is a warning for the page, not a logged fault, and keeps the message queued", async (context) => {
+  const logged: unknown[][] = [];
+  context.mock.method(console, "error", (...args: unknown[]) => { logged.push(args); });
+  for (const { cause, warning } of [{ cause: new TypeError("fetch failed"), warning: true }, { cause: new Error("Cluster membership is missing"), warning: false }]) {
+    const failure = new PoolAttemptFailure("unavailable", false, "The relay holding claude has not answered for 5 minutes", { cause });
+    const preflight = Promise.reject(new PoolAttemptFailure("unavailable", false, failure.message, { cause: failure }));
+    preflight.catch(() => {});
+    const fixture = await setup(context, preflight, () => {});
+    try {
+      logged.length = 0;
+      await handleHarnessChatMessage(fixture.connection, Buffer.from(JSON.stringify({ type: "setSafeguards", safeguardsEnabled: true })));
+      for (let turn = 0; turn < 200 && !fixture.events.some((event) => event.type === "error"); turn++) await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.deepEqual(fixture.events.filter((event) => event.type === "error"), [{ type: "error", error: failure.message, ...(warning ? { warning } : {}) }]);
+      assert.equal(logged.length, warning ? 0 : 1, "only another cause reaches the error reports");
+      assert.deepEqual(listQueuedPrompts(`${fixture.project.id}:${fixture.id}`).map((prompt) => prompt.messageText), ["hello"]);
+    } finally { cleanup(fixture); }
+  }
+});
+
+test("a sign-in the provider refused is a warning for the page, not a logged fault, and keeps the message queued", async (context) => {
+  const logged: unknown[][] = [];
+  context.mock.method(console, "error", (...args: unknown[]) => { logged.push(args); });
+  const rejected = new ProfileSignInRejected("Sign in to work again on this node. No other account was used.");
+  for (const failure of [rejected, new PoolAttemptFailure("auth", false, rejected.message, { cause: rejected })]) {
+    const preflight = Promise.reject(failure);
+    preflight.catch(() => {});
+    const fixture = await setup(context, preflight, () => {});
+    try {
+      await handleHarnessChatMessage(fixture.connection, Buffer.from(JSON.stringify({ type: "setSafeguards", safeguardsEnabled: true })));
+      for (let turn = 0; turn < 200 && !fixture.events.some((event) => event.type === "error"); turn++) await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.deepEqual(fixture.events.filter((event) => event.type === "error"), [{ type: "error", error: rejected.message, warning: true }]);
+      assert.equal(logged.length, 0);
+      assert.deepEqual(listQueuedPrompts(`${fixture.project.id}:${fixture.id}`).map((prompt) => prompt.messageText), ["hello"]);
+    } finally { cleanup(fixture); }
+  }
+});
+
+test("a message Guardian withheld is a warning for the page, not a logged fault, and stays queued", async (context) => {
+  const logged: unknown[][] = [];
+  context.mock.method(console, "error", (...args: unknown[]) => { logged.push(args); });
+  const refusal = new GuardianRefusal("Guardian could not check this content (the user's message), so it was blocked. This machine: Jev unavailable: no key");
+  for (const failure of [refusal, new PoolAttemptFailure("quota", false, refusal.message, { cause: refusal })]) {
+    const fixture = await setup(context, Promise.resolve(), () => {});
+    context.mock.method(fixture.shared.session, "prompt", async () => { throw failure; });
+    try {
+      await handleHarnessChatMessage(fixture.connection, Buffer.from(JSON.stringify({ type: "setSafeguards", safeguardsEnabled: true })));
+      for (let turn = 0; turn < 200 && !fixture.events.some((event) => event.type === "error"); turn++) await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.deepEqual(fixture.events.filter((event) => event.type === "error"), [{ type: "error", error: refusal.message, warning: true }]);
+      assert.equal(fixture.events.find((event) => event.type === "promptFailed")?.error, refusal.message, "the reason stays on the queued message");
+      assert.equal(logged.length, 0);
+      assert.deepEqual(listQueuedPrompts(`${fixture.project.id}:${fixture.id}`).map((prompt) => prompt.messageText), ["hello"]);
+    } finally { cleanup(fixture); }
+  }
 });
 
 test("preflight pins a shared session against transcript refresh", async (context) => {

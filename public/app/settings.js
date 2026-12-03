@@ -18,6 +18,7 @@ import { loadUpdatesPanel } from "./updates.js";
 import { elements } from "./elements.js";
 import { loadNtfyServicesPanel } from "./ntfy.js";
 import { loadErrorReportingSettings } from "./error-reporting-settings.js";
+import { loadErrorPublicationSettings } from "./error-publication-settings.js";
 import { loadStorySettings } from "./story-settings.js";
 import { loadMfaSettings } from "./mfa.js";
 import { loadRoutingConfigs, saveDirtyRoutingConfig } from "./routing-configs.js";
@@ -154,7 +155,7 @@ function selectSettingsTab(requested) {
   if (name === "browser") void loadBrowserProfileDirectory();
   if (name === "relay") void loadRelayServing();
   if (name === "automation-tags") void loadAutomationTags();
-  if (name === "notifications") { void loadNtfyServicesPanel(); void loadErrorReportingSettings(); }
+  if (name === "notifications") { void loadNtfyServicesPanel(); void loadErrorReportingSettings(); void loadErrorPublicationSettings(); }
   if (name === "learning") void loadLearning(() => selectSettingsTab("classifiers"));
   if (name === "classifiers") void loadRoutingConfigs().catch((error) => { elements.routingConfigStatus.textContent = error.message; });
   if (name === "guardian" || name === "classifiers") void loadGuardianSettings().catch((error) => toast.error(error.message));

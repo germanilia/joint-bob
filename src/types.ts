@@ -185,6 +185,7 @@ export interface ChatMessage {
   toolTarget?: ToolTarget;
   /** Present on tool roles that failed, so a reload shows the same failed bubble. */
   isError?: boolean;
+  turnFailure?: { id: string; engine: HarnessId; sessionId: string };
   /** Recorded tool runtime. Absent for legacy transcripts that only stored completion. */
   durationMs?: number;
   /** ISO time the harness recorded for this message; absent when the transcript line carried none. */

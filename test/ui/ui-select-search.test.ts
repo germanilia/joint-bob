@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { nativeUiFixture } from "./native-ui-fixture.js";
@@ -95,6 +97,17 @@ test("the message box suggests commands loosely and project files after @", { ti
   await command.waitFor();
   assert.match(await command.innerText(), /\/compact/);
   assert.ok(await command.locator("mark").count() > 0);
+
+  // A skill put in the project folder while the conversation is open is there the next time "/" is typed.
+  const folder = await page.evaluate(async () => {
+    const { projects } = await (await fetch("/api/projects")).json() as { projects: Array<{ name: string; path: string }> };
+    return projects.find((project) => project.name === "Internal Assistant")!.path;
+  });
+  await mkdir(path.join(folder, ".agents/skills/folder-added"), { recursive: true });
+  await writeFile(path.join(folder, ".agents/skills/folder-added/SKILL.md"), "---\nname: folder-added\ndescription: Added to the folder\n---\nDo it.\n");
+  await input.fill("");
+  await input.pressSequentially("/folder-add");
+  await page.getByTestId("chat-command-autocomplete-option").filter({ hasText: "folder-added" }).waitFor({ timeout: 10_000 });
 
   await input.fill("");
   await input.pressSequentially("look at @cfg");

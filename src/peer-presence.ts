@@ -25,6 +25,9 @@ const PROBE_MS = 10_000;
 /** Failures in a row before a peer's absence is worth a line in the log. */
 const AWAY_AFTER = 3;
 
+/** What a node answers peers until its startup reconciliation is done (server/routes/core.ts); nothing was started for the request. */
+export const PEER_STARTING = "This node is starting";
+
 interface Failure { count: number; failedAt: number; retryAt: number; probedAt: number; contactedAt: number; logged: boolean }
 const failures = new Map<string, Failure>();
 /** When each peer last answered a request, whichever it was. */

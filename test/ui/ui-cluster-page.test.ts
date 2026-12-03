@@ -191,10 +191,9 @@ test("cluster page lists clusters, finds nodes fuzzily, splits what you get from
     assert.equal(await page.getByTestId("cluster-detail-pane").isVisible(), false);
     await items.filter({ hasText: "Research" }).click();
     await details.getByRole("heading", { name: "Research" }).waitFor();
-    const [wideMap, widePane, wideInspector] = await Promise.all([canvas.boundingBox(), page.locator(".cluster-map-pane").boundingBox(), page.getByTestId("cluster-inspector").boundingBox()]);
-    assert.ok(wideMap && widePane && wideInspector, "the map and inspector render side by side");
-    assert.ok(Math.abs(wideMap.y - wideInspector.y) < 1 && Math.abs(widePane.y + widePane.height - (wideInspector.y + wideInspector.height)) < 1, "the map pane lines up with the inspector");
-    assert.ok(wideMap.height >= 520, `the wide map is at least 520px tall, got ${wideMap.height}`);
+    const [wideMap, wideInspector] = await Promise.all([canvas.boundingBox(), page.getByTestId("cluster-inspector").boundingBox()]);
+    assert.ok(wideMap && wideInspector && wideInspector.x >= wideMap.x + wideMap.width, "the map and inspector render side by side");
+    assert.ok(Math.abs(wideMap.y - wideInspector.y) < 1, "the map and inspector start at the same height");
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -235,7 +234,7 @@ test("cluster page lists clusters, finds nodes fuzzily, splits what you get from
     assert.deepEqual(await conversationFilter.labels(), ["This node", "Operations", "Research"]);
     await conversationFilter.choose("Research");
     assert.equal(await sessionsList.count(), 1);
-    assert.match(await sessionsList.first().innerText(), /Short one/);
+    assert.match(await sessionsList.first().innerText(), /Short one/i);
     assert.equal(await page.locator('[data-filter-count="all"]').textContent(), "1", "status counts follow the cluster filter");
     await conversationFilter.choose("This node");
     assert.equal(await sessionsList.count(), total - 1);

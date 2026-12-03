@@ -15,7 +15,7 @@ import { assertProviderProfileDeletable, createProviderProfile, deleteProviderPr
 import { createSubscriptionPool, deleteSubscriptionPool, getSubscriptionPool, listSubscriptionPools, setSubscriptionPoolChoice, updateSubscriptionPool, type SubscriptionPool } from "../../provider-profiles/pools.js";
 import { clusterPoolGranted, setClusterPoolGrant, poolProfileProviderSchema, applyClusterSubscriptionPoolEvent, assignedClusterPoolsForOwner, clusterPoolProfileAuthorized, getClusterSubscriptionPool, parseClusterSubscriptionPoolAssignment, setClusterSubscriptionPool, type ClusterSubscriptionPoolManifest } from "../../provider-profiles/pool-sharing.js";
 import { authorizeClusterPoolUse } from "../../provider-profiles/pool-authorization.js";
-import { localProfileCredential, logoutProfile, profileAvailability, profileLoginState, startProfileLogin } from "../../provider-profiles/service.js";
+import { localProfileCredential, logoutProfile, onClaudeReadiness, profileAvailability, profileLoginState, startProfileLogin } from "../../provider-profiles/service.js";
 import { borrowTwinCredential, TWIN_PROFILE_TOKEN_PATH } from "../../provider-profiles/twin-login.js";
 import { forwardToProvider, isModelRoute, isProxiedProvider, RELAY_PROXY_PATH, RelayRouteRefused, relayProxyRequestSchema, streamAnswer } from "../../provider-profiles/relay-proxy.js";
 import { profileLogins } from "../../provider-profiles/login.js";
@@ -24,6 +24,7 @@ import { antigravityLogins } from "../../harnesses/antigravity/login.js";
 import { piProfileProviders, startPiProfileLogin, removePiProfileProvider } from "../../provider-profiles/pi-credentials.js";
 import { profileBusy } from "../../provider-profiles/execution.js";
 import { sendError } from "../http-auth.js";
+import { announceToAllClients } from "../realtime.js";
 import { app } from "../state.js";
 import { assignPoolAtManager, clearPoolAtManager } from "./cluster-v2.js";
 
@@ -148,9 +149,16 @@ app.delete("/api/provider-profiles/:id/providers/:providerId", route(async (requ
   await removePiProfileProvider(selected, z.string().min(1).max(200).parse(request.params.providerId));
   response.json({ ok: true });
 }));
+onClaudeReadiness((profile, status) => announceToAllClients({ type: "claudeProfileReadiness", profileId: profile.id, ...status }, profile.owner));
+
 app.get("/api/provider-profiles/:id/status", route(async (request, response) => {
   const selected = profile(request, response);
-  response.json({ ...await profileAvailability(selected), provider: selected.provider, login: loginStatus(selected) ?? null });
+  response.json({ ...await profileAvailability(selected, false), provider: selected.provider, login: loginStatus(selected) ?? null });
+}));
+app.post("/api/provider-profiles/:id/status", route(async (request, response) => {
+  const selected = profile(request, response);
+  const login = loginStatus(selected) ?? null;
+  response.json({ ...await profileAvailability(selected, login?.state !== "waiting"), provider: selected.provider, login });
 }));
 app.get("/api/provider-profiles/:id/login", route((request, response) => {
   const selected = profile(request, response);

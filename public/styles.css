@@ -1611,6 +1611,8 @@ select.chat-toolbar-control {
 .message-content.md .table-scroll { margin: 0 0 11px; overflow-x: auto; }
 .message-content.md table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .message-content.md th, .message-content.md td { padding: 6px 10px; border: 1px solid var(--line); text-align: start; vertical-align: top; }
+/* Cells break only between words while the table fits: "anywhere" let a narrow column shrink to two letters a line. */
+.message-content.md :is(th, td) { overflow-wrap: break-word; }
 .message-content.md th { background: var(--field); font-weight: 600; }
 
 .message.user {
@@ -1666,6 +1668,17 @@ select.chat-toolbar-control {
 .queued-editor button:first-of-type { grid-column: 2; }
 .message.error { align-self: flex-start; max-width: 100%; border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); background: color-mix(in srgb, var(--danger) 8%, var(--panel)); color: var(--danger); }
 .message.error .message-content { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.turn-error-actions { display: flex; margin-top: 8px; }
+.error-publish-card { width: min(560px, calc(100vw - 24px)); }
+.error-publish-preview { display: grid; gap: 6px; padding: 14px 16px; border-radius: var(--radius-ctl); background: var(--field); border-inline-start: 3px solid var(--danger); overflow-wrap: anywhere; }
+.error-publish-preview p, .error-publish-card .settings-hint { margin: 0; }
+.error-publish-preview a { color: var(--accent); justify-self: start; }
+.error-settings-heading, .error-settings-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.error-settings-actions { justify-content: flex-end; }
+.error-destination-editor, .error-destination-editor > div:not(.error-settings-actions) { display: grid; gap: 8px; }
+.error-destinations.settings-list { display: grid; gap: 0; }
+.error-destinations.settings-list > li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.error-destinations.settings-list > li:last-child { border-bottom: 0; }
 .message.assistant { align-self: flex-start; width: 100%; max-width: 100%; padding: 12px 15px; border-color: var(--line); background: var(--panel); }
 /* A sibling of the bubble, not a child, so the control sits outside the card.
    The .messages column already supplies 10px of gap, hence the negative margin. */
@@ -3739,8 +3752,7 @@ body.file-view { overflow: auto; }
 .cluster-search input { border-color: var(--line); }
 .cluster-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; min-width: 0; }
 @container cluster (min-width: 1000px) {
-  .cluster-layout { grid-template-columns: minmax(0, 1fr) minmax(340px, 400px); align-items: stretch; }
-  .cluster-map-pane { grid-template-rows: minmax(0, 1fr) auto; }
+  .cluster-layout { grid-template-columns: minmax(640px, 1fr) minmax(340px, 1fr); }
 }
 .cluster-map-pane { container: cluster-map / inline-size; display: grid; gap: 8px; min-width: 0; }
 .cluster-map { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 8px; min-width: 0; }
@@ -3767,9 +3779,11 @@ body.file-view { overflow: auto; }
 .cluster-map-pager { display: flex; align-items: center; gap: 8px; margin-left: auto; color: var(--muted); font-size: 12px; }
 .cluster-map-pager[hidden] { display: none; }
 @container cluster-map (min-width: 640px) {
-  .cluster-map { display: block; height: 100%; min-height: clamp(520px, 72cqi, 680px); overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-card); background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--accent) 7%, var(--surface)), var(--panel) 72%); }
+  .cluster-map { display: block; height: clamp(520px, 72cqi, 680px); overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-card); background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--accent) 7%, var(--surface)), var(--panel) 72%); }
+  /* This machine and up to two neighbours don't need the height of the full map. */
+  .cluster-map:not(:has(> .cluster-map-node:nth-of-type(4))) { height: 360px; }
   .cluster-map-wires { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
-  .cluster-map-node { position: absolute; top: var(--y); left: var(--x); width: 184px; transform: translate(-50%, -50%); }
+  .cluster-map-node { position: absolute; top: var(--y); left: var(--x); width: min(184px, 26cqi); transform: translate(-50%, -50%); }
   .cluster-map .cluster-item-top strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
   .cluster-map .cluster-item-counts { font-size: 11px; }
   .cluster-map-local, .cluster-map-twin { width: auto; max-width: 168px; border-radius: 999px; }

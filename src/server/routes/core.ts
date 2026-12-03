@@ -12,6 +12,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { z } from "zod";
 import { authenticate, authenticationStatus, AuthError, type AuthSession, type MfaLoginChallenge, beginMfaSetup, cancelMfaSetup, changePassword, setOwnEmail, clearSessionCookieValue, completeMfaLogin, beginGatewayMfaSetup, confirmGatewayMfaSetup, confirmMfaSetup, createAdministrator, listLoginSessions, manageMfa, mfaStatus, revokeSession, revokeUserSession, sessionCookieNameFor, sessionCookieValue, sessionForId } from "../../auth.js";
 import { appVersion } from "../../changelog.js";
+import { PEER_STARTING } from "../../peer-presence.js";
 import { captureClusterRawBody, clusterBodyParserError, rejectEncodedClusterBody, requestCookie, requireCsrf, requireHttpAuth, securityHeaders, sendError } from "../http-auth.js";
 import { emailSchema, loginSchema, passwordChangeSchema, setupSchema } from "../schemas.js";
 import { apiRateLimiter, app, clusterWorkAllowed, codemirrorDir, flags, publicDir } from "../state.js";
@@ -74,7 +75,7 @@ app.use(express.static(publicDir));
 // so a new release failed its health check and was rolled back. Peers retry on their own.
 app.use("/api/cluster", (_request, response, next) => {
   if (clusterWorkAllowed()) { next(); return; }
-  response.set("Retry-After", "5").status(503).json({ error: "This node is starting" });
+  response.set("Retry-After", "5").status(503).json({ error: PEER_STARTING });
 });
 app.use("/api/cluster/v2", rejectEncodedClusterBody);
 app.use(express.json({ limit: "56mb", verify: captureClusterRawBody }));

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { nativeUiFixture } from "./native-ui-fixture.js";
-import { backToList, dismissAddress, editorReady, editorTab } from "./automation-editor-driver.js";
+import { backToList, dismissAddress, editorReady, editorTab, signInToApp } from "./automation-editor-driver.js";
 
 const BASE = "/api/control-center/automations";
 
@@ -200,6 +200,34 @@ test("the Automations tab lists every scheduled task, webhook and Bob report, fi
   await editorReady(page);
   assert.equal(await page.getByTestId("automation-setup-name").inputValue(), "Log check");
   assert.equal(await page.getByTestId("automation-editor-kind").textContent(), "⏱ schedule");
+});
+
+test("the automation editor explains when no project is available and can retry", { timeout: 120_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await signInToApp(page, node.url, environment.username, environment.password);
+  await page.getByTestId("workspace-automations-button").click();
+
+  const projects = "**/api/automations/projects";
+  await page.route(projects, (route) => route.fulfill({ json: { projects: [] } }));
+  const ownerRequests: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/automations/owners") ownerRequests.push(url.search);
+  });
+
+  await page.getByTestId("automations-new-automation").click();
+  const editor = page.getByTestId("automation-editor");
+  await editor.getByTestId("automation-load-retry").waitFor();
+  assert.deepEqual(ownerRequests, [], "no owner lookup without a project");
+  assert.match(await editor.getByRole("status").innerText(), /No projects are available.*Create or share a project/i);
+  assert.equal(await editor.getByTestId("automation-save").count(), 0);
+  await backToList(page);
+  await page.getByTestId("automations-new-automation").click();
+  await editor.getByTestId("automation-load-retry").waitFor();
+  await page.unroute(projects);
+  await editor.getByTestId("automation-load-retry").click();
+  await editorReady(page);
+  assert.ok(node.projects.some(({ id }) => `?projectId=${encodeURIComponent(id)}` === ownerRequests.at(-1)));
 });
 
 test("machines that could not be read are one line with their names, and the full messages under Details", { timeout: 120_000 }, async (t) => {

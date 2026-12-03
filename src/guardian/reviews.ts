@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { teamAssistantForConversation } from '../assistant-resources.js';
 import type { TeamMember } from '../assistant-teams/access.js';
+import { PoolAttemptFailure } from '../provider-profiles/pool-execution.js';
 import { save, settingsDatabase, value } from '../settings-store.js';
 
 /** A review nobody answers blocks the action: scheduled runs and webhooks never wait forever. */
@@ -29,6 +30,16 @@ export type ReviewDecision = "allow" | "allow-always" | "block";
 
 export function guardianActionAllowed(key: string): boolean {
   return value(`guardian.allowed.${key}`) === 'true';
+}
+
+/** Guardian withheld the person's message, so its turn never started. */
+export class GuardianRefusal extends Error {}
+
+/** Whether a turn failed because Guardian withheld its message. A correct refusal; it is not a fault. */
+export function guardianRefused(error: unknown): boolean {
+  let cause = error;
+  while (cause instanceof PoolAttemptFailure) cause = cause.cause;
+  return cause instanceof GuardianRefusal;
 }
 
 /** What the chat server pushes to a conversation's viewers: its open reviews changed, or Guardian blocked something on its own. */

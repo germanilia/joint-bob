@@ -5,12 +5,14 @@ import { createServer, type Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
+import { guardAntigravityPrompt } from "../src/guardian/antigravity.js";
 import { guardianHookEnvironment, guardianHookScript } from "../src/guardian/agent-token.js";
 import { prepareClaudeGuardian } from "../src/guardian/claude.js";
-import { kiroPermission } from "../src/guardian/kiro.js";
+import { guardKiroPrompt, kiroPermission } from "../src/guardian/kiro.js";
 import { clearGuardianModelCache } from "../src/guardian/model.js";
+import { GuardianRefusal } from "../src/guardian/reviews.js";
 import { DEFAULT_GUARDIAN_SETTINGS } from "../src/guardian/rules.js";
-import { updateGuardianSettings } from "../src/guardian/settings.js";
+import { getGuardianSettings, updateGuardianSettings } from "../src/guardian/settings.js";
 import { claudeResourceIsolationArgs } from "../src/harnesses/claude/resources.js";
 import { addProject } from "../src/store.js";
 
@@ -94,4 +96,19 @@ test("Kiro's permission request is answered with Guardian's decision", async () 
   assert.deepEqual(rejected, { outcome: { outcome: "selected", optionId: "no" } });
   const allowed = await kiroPermission(identity, { toolCall: { toolCallId: "2", title: "Shell", kind: "execute" }, options }, { toolName: "execute_bash", rawInput: { command: "ls" } });
   assert.deepEqual(allowed, { outcome: { outcome: "selected", optionId: "once" } });
+});
+
+test("a message Guardian withholds is refused as a Guardian refusal by every agent that throws it", async () => {
+  clearGuardianModelCache();
+  const saved = getGuardianSettings();
+  updateGuardianSettings({ ...DEFAULT_GUARDIAN_SETTINGS, enabled: true, model: "laya-remote", layaUrl: "http://127.0.0.1:9" });
+  const identity = { projectId, conversationId: "withheld", cwd, canReplaceTool: false };
+  const refused = (error: unknown) => error instanceof GuardianRefusal && /Guardian could not check this content/.test(error.message);
+  try {
+    await assert.rejects(prepareClaudeGuardian(projectId, "withheld", cwd, "hello"), refused);
+    await assert.rejects(guardKiroPrompt({ ...identity, harness: "kiro" }, "hello"), refused);
+    await assert.rejects(guardAntigravityPrompt({ ...identity, harness: "antigravity" }, "hello"), refused);
+  } finally {
+    updateGuardianSettings(saved);
+  }
 });

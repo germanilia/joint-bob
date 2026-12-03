@@ -7,7 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import { getClusterNode } from "../cluster.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
-import { isPeerUnreachable, onPeerReturned } from "../peer-presence.js";
+import { isPeerUnreachable, onPeerReturned, PEER_STARTING, PeerUnreachableError } from "../peer-presence.js";
 import type { PoolProfileContext } from "./context.js";
 import { PoolAttemptFailure } from "./pool-execution.js";
 import type { ProviderProfile } from "./store.js";
@@ -122,7 +122,7 @@ async function sendToRelay(context: PoolProfileContext, request: RelayProxiedReq
 }
 
 /**
- * A relay that does not answer is waited for: requests back off from one second to thirty and go
+ * A relay that does not answer, or answers that it is still starting, is waited for: requests back off from one second to thirty and go
  * again at once when the relay answers anything else, for up to five minutes. A service update
  * restarts the relay in a minute or two; a turn used to fail on the first ten-second timeout
  * (Mac, 2026-11-18: "The relay holding claude cannot be reached" right after an update).
@@ -182,13 +182,19 @@ function untilRetry(relay: string, ms: number, signal: AbortSignal): Promise<voi
   });
 }
 
-/** `sendToRelay`, retried while the relay cannot be reached (see `timing`). `attemptMs` limits each try. */
+/** Whether the relay refused because it is restarting. A provider's own 503 is the turn's answer and is passed on. */
+async function isStarting(answer: Response): Promise<boolean> {
+  return answer.status === 503 && (await answer.clone().text()) === JSON.stringify({ error: PEER_STARTING });
+}
+
+/** `sendToRelay`, retried while the relay cannot be reached or is starting (see `timing`). `attemptMs` limits each try. */
 async function relayAnswer(context: PoolProfileContext, request: RelayProxiedRequest | undefined, signal: AbortSignal, attemptMs?: number): Promise<Response> {
   const relay = context.poolOwnerNodeId!;
   watchReturns();
   for (let attempt = 0; ; attempt += 1) {
     try {
       const answer = await sendToRelay(context, request, attemptMs ? AbortSignal.any([signal, AbortSignal.timeout(attemptMs)]) : signal);
+      if (await isStarting(answer)) throw new PeerUnreachableError(relay, PEER_STARTING);
       if (outages.delete(relay)) console.log(`The relay holding ${context.label} answers again`);
       return answer;
     } catch (error) {
@@ -213,6 +219,13 @@ function relayUnreachable(context: PoolProfileContext, label: string): string {
   return minutes >= 1
     ? `The relay holding ${label} has not answered for ${minutes} minute${minutes === 1 ? "" : "s"}`
     : `The relay holding ${label} cannot be reached`;
+}
+
+/** Whether a turn failed because the relay gave no answer within the wait: this machine's or the relay's connection, not a fault. */
+export function relayGaveNoAnswer(error: unknown): boolean {
+  let cause = error;
+  while (cause instanceof PoolAttemptFailure) cause = cause.cause;
+  return cause !== error && isPeerUnreachable(cause);
 }
 
 async function readBody(request: http.IncomingMessage): Promise<Buffer | undefined> {

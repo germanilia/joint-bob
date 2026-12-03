@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { chmod, mkdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { ModelRuntime, readStoredCredential, getAgentDir } from "../pi-sdk.js";
@@ -9,6 +10,7 @@ import { adminAccountId } from "../ownership.js";
 import { getProject } from "../store.js";
 import { LEARNING_AGENT_SCOPE } from "../internal-sessions.js";
 import { profileLogins } from "./login.js";
+import { PoolAttemptFailure } from "./pool-execution.js";
 import { claudeOAuthIdentity } from "./claude-identity.js";
 import { prepareClaudeProfile, readLegacyClaudeCredential, removeLegacyClaudeCredential } from "./claude.js";
 import { withProfileAuthority } from "./broker.js";
@@ -203,12 +205,40 @@ export async function claudeProfileAccess(profile: ProviderProfile): Promise<{ a
   return { accessToken: credential.access, ...(typeof credential.proxyBaseUrl === "string" ? { baseUrl: credential.proxyBaseUrl } : {}) };
 }
 
+/** The provider refused a profile's stored sign-in: only signing in again helps. */
+export class ProfileSignInRejected extends Error {}
+
+/** Whether a turn failed because the provider refused the profile's sign-in. The person signs in again; it is not a fault. */
+export function profileSignInRejected(error: unknown): boolean {
+  let cause = error;
+  while (cause instanceof PoolAttemptFailure) cause = cause.cause;
+  return cause instanceof ProfileSignInRejected;
+}
+
+type ClaudeReadiness = "ready" | "reauthenticate" | "unverified";
+const claudeReadiness = new EventEmitter();
+const claudeReadinessMessages: Record<ClaudeReadiness, string> = {
+  ready: "This node has a Claude token ready for the next turn.",
+  reauthenticate: "Claude rejected the saved sign-in. Sign in again on this node.",
+  unverified: "Could not verify this Claude sign-in. Check status again before signing out.",
+};
+export function onClaudeReadiness(listener: (profile: ProviderProfile, status: { readiness: ClaudeReadiness; message: string }) => void): void {
+  claudeReadiness.on("changed", listener);
+}
+
+function claudeRefreshRejected(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (/\binvalid_grant\b/i.test(cause.message)) return true;
+  }
+  return false;
+}
+
 /**
  * This node's own sign-in, refreshed under its lock to last as long as a turn needs (see
  * turnTokenValidityMs), or undefined when the user never signed in here (or signed out).
  * Twins borrow from this.
  */
-export async function localProfileCredential(profile: ProviderProfile): Promise<ProfileOAuthCredential | undefined> {
+export async function localProfileCredential(profile: ProviderProfile, announce = true): Promise<ProfileOAuthCredential | undefined> {
   if (profile.provider === "kiro" || profile.provider === "antigravity") throw new Error(`${profile.provider === "kiro" ? "Kiro" : "Antigravity"} profiles are standalone; their credentials never leave this node`);
   if (profile.provider === "pi") throw new Error("Pi profile credentials stay on this node; OAuth token borrowing is unavailable");
   const message = `Sign in to ${profile.label} again on this node. No other account was used.`;
@@ -216,17 +246,35 @@ export async function localProfileCredential(profile: ProviderProfile): Promise<
   const refresh = async () => {
     if (readStoredCredential(providerId, openAIAuthPath(profile))?.type !== "oauth") return undefined;
     try {
-      await (await profileModelRuntime(profile)).getAuth(providerId, { minOAuthValidityMs: turnTokenValidityMs(profile), env: {} });
+      const auth = await (await profileModelRuntime(profile)).getAuth(providerId, { minOAuthValidityMs: turnTokenValidityMs(profile), env: {} });
       const fresh = readStoredCredential(providerId, openAIAuthPath(profile));
-      if (fresh?.type !== "oauth" || !fresh.access || fresh.expires < Date.now() + MIN_TOKEN_VALIDITY_MS) throw new Error(message);
+      if (!auth || fresh?.type !== "oauth" || !fresh.access || fresh.expires < Date.now() + MIN_TOKEN_VALIDITY_MS) throw new Error("No usable token after refresh");
       return fresh;
-    } catch { throw new Error(message); }
+    } catch (error) {
+      // The provider's answer may quote the sign-in: only this code is read from it, and none of it is passed on.
+      const rejected = claudeRefreshRejected(error);
+      if (profile.provider === "openai-codex") throw rejected ? new ProfileSignInRejected(message) : new Error(message);
+      throw new PoolAttemptFailure(rejected ? "auth" : "unavailable", false, message, rejected ? { cause: new ProfileSignInRejected(message) } : undefined);
+    }
   };
   if (profile.provider === "openai-codex") return refresh();
-  return withProfileAuthority(openAIAuthPath(profile), async () => {
-    try { await migrateClaudeProfile(profile); } catch { throw new Error(message); }
-    return refresh();
-  });
+  const notify = (readiness: ClaudeReadiness) => {
+    if (announce) claudeReadiness.emit("changed", profile, { readiness, message: claudeReadinessMessages[readiness] });
+  };
+  let credential: ProfileOAuthCredential | undefined;
+  try {
+    credential = await withProfileAuthority(openAIAuthPath(profile), async () => {
+      await migrateClaudeProfile(profile);
+      return refresh();
+    });
+  } catch (error) {
+    const rejected = error instanceof PoolAttemptFailure && error.reason === "auth";
+    notify(rejected ? "reauthenticate" : "unverified");
+    if (rejected) throw error;
+    throw new PoolAttemptFailure("unavailable", false, `Could not verify ${profile.label} on this node. No other account was used.`);
+  }
+  if (credential) notify("ready");
+  return credential;
 }
 type ProfileOAuthCredential = Extract<ProfileCredential, { type: "oauth" }>;
 
@@ -294,8 +342,16 @@ export async function refreshedProfileCredential(profile: ProviderProfile): Prom
 }
 
 /** Where a turn on this node would get the profile's token: here, from a twin, or nowhere. */
-export async function profileAvailability(profile: ProviderProfile): Promise<{ signedIn: boolean; twin: string | null; message: string }> {
-  const local = await profileLoginState(profile);
+export async function profileAvailability(profile: ProviderProfile, verifyClaude = true): Promise<{ signedIn: boolean; twin: string | null; message: string; readiness?: ClaudeReadiness }> {
+  let local = await profileLoginState(profile);
+  if (profile.provider === "claude" && local.signedIn) {
+    if (!verifyClaude) return { ...local, twin: null, readiness: "unverified", message: "A sign-in is saved. Check status to verify it." };
+    const readiness = await localProfileCredential(profile, false)
+      .then((credential) => credential ? "ready" as const : undefined)
+      .catch((error: unknown) => error instanceof PoolAttemptFailure && error.reason === "auth" ? "reauthenticate" as const : "unverified" as const);
+    if (readiness) return { signedIn: true, twin: null, readiness, message: claudeReadinessMessages[readiness] };
+    local = { signedIn: false, message: "Sign in on this node" };
+  }
   if (profile.provider === "pi" || profile.provider === "kiro" || profile.provider === "antigravity") return { ...local, twin: null };
   if (local.signedIn || local.message !== "Sign in on this node") return { ...local, twin: null };
   const { holder, unchecked } = await twinLoginHolder(profile);

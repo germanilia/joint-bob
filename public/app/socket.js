@@ -633,7 +633,7 @@ export function handleSocketPayload(payload, scrollOnReady = false) {
   if (payload.type === "promptFailed") {
     state.turnConnection = null;
     markQueuedMessageFailed(payload.queueId, payload.error);
-    appendErrorMessage(payload.error);
+    appendErrorMessage(payload.error, true, payload.turnFailure);
     if (/Budget reached/.test(String(payload.error))) refreshBudgetNotice();
     return;
   }
@@ -788,7 +788,7 @@ export function handleSocketPayload(payload, scrollOnReady = false) {
       state.toolsLoading = false;
       renderToolsDialog();
     }
-    // A command refused because a turn is running, the model is not available, or the queued message is another person's, is expected: a warning, not an error report.
+    // A command refused because a turn is running, the model is not available, the queued message is another person's, or Guardian withheld the message, is expected, and so is a relay out of reach or a sign-in the provider refused: a warning, not an error report.
     if (payload.warning) { toast(payload.error, 5_000, "warning"); return; }
     void reconcileTranscriptConflict(payload.error, {
       projectId: state.activeProjectId, engine: state.engine, sessionId: state.activeSessionId,
@@ -842,6 +842,7 @@ const INVALIDATION_HANDLERS = {
   recentsChanged: () => loadRecentSessions().catch((error) => console.warn(error)),
   worktreesChanged: () => loadWorktrees().catch((error) => console.warn(error)),
   profileChanged: () => reloadTravellingPreferences().catch((error) => console.warn(error)),
+  claudeProfileReadiness: (payload) => document.dispatchEvent(new CustomEvent("claude-profile-readiness", { detail: payload })),
 };
 
 /** Runs the loader for an invalidation notice; false when the payload is not one. */

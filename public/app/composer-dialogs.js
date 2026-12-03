@@ -11,6 +11,7 @@ import { brandIcon } from "./icons.js";
 import { normalizedQuery } from "./layout.js";
 import { toast } from "./shell.js";
 import { state } from "./state.js";
+import { activeChatSession } from "./terminal.js";
 
 // Opus is pinned to the explicit Opus 5 id so the CLI's "opus" alias cannot
 // drift to an older release.
@@ -197,11 +198,18 @@ function renderSkillsDialog() {
 
 let skillRequestGeneration = 0;
 let pendingSkillScope;
-const skillContext = () => ({ projectId: state.activeConversationProjectId || state.activeProjectId, conversationId: state.activeConversationId || state.activeSessionId || undefined });
+// A conversation in a worktree runs there, so that folder's own skills are the ones it has. A new
+// conversation has no session yet: its chosen worktree counts, unless that one is still to be created.
+function conversationWorktreeId() {
+  const session = activeChatSession();
+  if (session) return session.worktree?.id;
+  return state.newSessionWorktreeId && state.newSessionWorktreeId !== "new" ? state.newSessionWorktreeId : undefined;
+}
+const skillContext = () => ({ projectId: state.activeConversationProjectId || state.activeProjectId, conversationId: state.activeConversationId || state.activeSessionId || undefined, worktreeId: conversationWorktreeId() });
 
 export async function loadSkills(force = false) {
   const context = skillContext();
-  const { projectId, conversationId } = context;
+  const { projectId, conversationId, worktreeId } = context;
   const scope = JSON.stringify(context);
   if (!projectId) {
     skillRequestGeneration++;
@@ -221,6 +229,7 @@ export async function loadSkills(force = false) {
   try {
     const params = new URLSearchParams();
     if (conversationId) params.set("conversationId", conversationId);
+    if (worktreeId) params.set("worktreeId", worktreeId);
     const body = await api(`/api/projects/${encodeURIComponent(projectId)}/skills?${params}`);
     if (request !== skillRequestGeneration || JSON.stringify(skillContext()) !== scope) return;
     state.skills = body.skills;
@@ -382,17 +391,18 @@ function commandSourceKey() {
 
 let commandRequestGeneration = 0;
 let pendingCommandKey;
-async function loadCommands() {
-  const { projectId, conversationId } = skillContext();
+async function loadCommands(force = false) {
+  const { projectId, conversationId, worktreeId } = skillContext();
   const harness = state.engine;
   const key = commandSourceKey();
-  if (!projectId || pendingCommandKey === key || state.commandsKey === key) return;
+  if (!projectId || pendingCommandKey === key || (!force && state.commandsKey === key)) return;
   const request = ++commandRequestGeneration;
   pendingCommandKey = key;
   state.commandsLoading = true;
   try {
     const params = new URLSearchParams({ harness });
     if (conversationId) params.set("conversationId", conversationId);
+    if (worktreeId) params.set("worktreeId", worktreeId);
     const body = await api(`/api/projects/${encodeURIComponent(projectId)}/commands?${params}`);
     if (request !== commandRequestGeneration || commandSourceKey() !== key) return;
     state.commands = body.commands;
@@ -524,9 +534,15 @@ function fileRows(reference) {
     }));
 }
 
+let slashQueryOpen = false;
 export function renderCommandAutocomplete() {
   if (elements.messageInput.disabled) { hideCommandAutocomplete(); return; }
   const query = slashCommandQuery();
+  // Each time "/" opens the list it is read again, so a skill just added to the folder appears; the
+  // list already loaded shows until the new one arrives.
+  const opening = query !== null && !slashQueryOpen;
+  slashQueryOpen = query !== null;
+  if (opening && state.commandsKey === commandSourceKey()) void loadCommands(true);
   const reference = query === null ? fileReferenceQuery() : null;
   const rows = query !== null ? commandRows(query) : reference ? fileRows(reference) : [];
   state.commandSuggestions = rows.map((row) => row.suggestion);

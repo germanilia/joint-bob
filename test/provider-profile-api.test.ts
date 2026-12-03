@@ -82,6 +82,7 @@ test("node-local profile API validates scopes, protects secrets, and refuses sel
     const memberAutomation = await api<{ profiles: Array<{ id: string }> }>(node, member, "GET", "/provider-profiles/available?usage=automation");
     assert.equal(memberAutomation.body.profiles.some((item) => item.id === id), true);
     assert.equal((await api(node, member, "GET", `/provider-profiles/${id}/status`)).status, 404);
+    assert.equal((await api(node, member, "POST", `/provider-profiles/${id}/status`)).status, 404, "sharing for automation does not allow another user to check or renew the sign-in");
     assert.equal((await api(node, member, "PUT", `/provider-profiles/${id}/sharing`, { shared: false })).status, 404);
     assert.equal((await api(node, session, "PUT", "/provider-profiles/selection", { provider: "openai-codex", scope: "default", scopeId: "", profileId: id })).status, 200, "its owner may still choose it for their own turns");
     assert.equal((await api(node, session, "PUT", `/provider-profiles/${id}/sharing`, { shared: false })).status, 200);

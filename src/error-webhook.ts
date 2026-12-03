@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { registerLogSecrets } from "../scripts/log-masking.mjs";
+import { maskLogText, registerLogSecrets } from "../scripts/log-masking.mjs";
 import { z } from "zod";
 import { save, settingsDatabase, value } from "./settings-store.js";
 
@@ -13,6 +13,11 @@ const updateSchema = z.object({ enabled: z.boolean(), url: z.string().trim().max
 export class ErrorWebhookSettingsError extends Error {}
 
 let defaultUrl: URL | null = null;
+
+export function maskDiagnostic(text: string): string {
+  return maskLogText(text).replace(/\/hooks\/[^\s"'<>?#)]+/gi, "/hooks/***")
+    .replace(/(https?:\/\/[^\s"'<>?#)]+)[?#][^\s"'<>)]*/gi, "$1");
+}
 
 /** Read once at startup. Agent and shell subprocesses must not inherit a capability URL. */
 export function loadErrorWebhookDefault(): void {
