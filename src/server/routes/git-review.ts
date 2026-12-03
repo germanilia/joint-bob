@@ -5,6 +5,7 @@ import { discoverGitRepositories, resolveGitRepository } from "../../project-git
 import { z } from "zod";
 import type { Request, Response } from "express";
 import { type ClusterPeer, getClusterNode } from "../../cluster.js";
+import { isPeerUnreachable } from "../peer-availability.js";
 import { getRuntimePeer, runtimeFetch } from "../runtime-peers.js";
 import {
   gitCommitDetail,
@@ -87,8 +88,13 @@ async function proxyGitJson(response: Response, peer: ClusterPeer, clusterRoute:
     method: request?.method ?? "GET",
     headers: { ...(request ? { "Content-Type": "application/json" } : {}), ...(request && wantsStream(request) ? { Accept: NDJSON } : {}) },
     ...(request ? { body: JSON.stringify(request.body) } : {}),
-    // A review turn can take minutes; the ask route needs a longer ceiling than reads.
-    signal: AbortSignal.timeout(request ? 6 * 60_000 : 30_000),
+    // A review turn can take minutes, so agent work needs a longer ceiling than reads. Finding a
+    // conversation's files is agent work too, though it is a GET.
+    signal: AbortSignal.timeout(request || clusterRoute === "/api/cluster/git/scope" ? 6 * 60_000 : 30_000),
+  }).catch((error: unknown) => {
+    // A peer that is away is a 503 the person can act on, not a 500 "fetch failed" or "TimeoutError".
+    if (isPeerUnreachable(error)) throw new GitReviewError(503, "The machine that holds this project did not answer");
+    throw error;
   });
   const contentType = routed.headers.get("content-type");
   if (contentType) response.setHeader("Content-Type", contentType);

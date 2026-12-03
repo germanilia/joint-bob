@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.356.1 — 2026-12-03
+
+- **A conversation's changed files are found on another machine:** the agent on the machine that holds the project works out which files a conversation changed, but a page on another machine gave up after 30 seconds with "The operation was aborted due to timeout". It now waits as long as it does for any other agent answer. A machine that does not answer a Git request is also said plainly instead of as an unhandled error.
+
 ## 2.356.0 — 2026-12-03
 
 - **Choose Full Auto or lock an agent:** a new conversation starts on Full Auto, which compares models across the subscriptions you are signed in to. Pick an agent to keep automatic model and effort selection inside it; a model you pick yourself stays pinned.
