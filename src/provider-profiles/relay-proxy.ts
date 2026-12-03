@@ -184,7 +184,7 @@ function untilRetry(relay: string, ms: number, signal: AbortSignal): Promise<voi
 
 /** Whether the relay refused because it is restarting. A provider's own 503 is the turn's answer and is passed on. */
 async function isStarting(answer: Response): Promise<boolean> {
-  return answer.status === 503 && (await answer.clone().text()).includes(PEER_STARTING);
+  return answer.status === 503 && (await answer.clone().text()) === JSON.stringify({ error: PEER_STARTING });
 }
 
 /** `sendToRelay`, retried while the relay cannot be reached or is starting (see `timing`). `attemptMs` limits each try. */
