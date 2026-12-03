@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.35 — 2026-12-03
+
+- **Attaching a saved login to a team member checks access:** only a login that the member's conversation can already use on this machine can be attached.
+
 ## 2.354.34 — 2026-12-03
 
 - **A refused sign-in is a warning:** when the provider no longer accepted a profile's saved sign-in, the message "Sign in to … again on this node" also sent an error report. It now shows a warning, and the message still stays queued until you sign in again. A sign-in that could not be renewed for any other reason is still reported.
