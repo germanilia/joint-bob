@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.356.6 — 2026-12-03
+
+- **Two busy machines no longer show each other as offline every few seconds:** a machine that answered again after a single failed request restarted the whole catch-up with it (sign-ins, skills, queued deliveries, quick notes, assistants, automations). On two loaded machines that load caused the next failure, and the pair went on dropping and returning thousands of times a day. The catch-up now starts at most once every two minutes for one machine, with one more at the end of that time for what later returns owed.
+- **A request that fails while the machine answers others does not mark it away:** this already held for a request that ran out of time. It now also holds for one that lost its connection.
+- **One unreadable scheduled task no longer stops the others:** a stored task with an engine the machine does not have made every pass of the scheduler fail and kept it from starting after a restart. That task is now skipped and reported once.
+
 ## 2.356.5 — 2026-12-03
 
 - **A link that drops while Git sorts a conversation's files no longer raises an error:** finding which files a conversation changed takes the agent a while, so a short outage of the project's machine often cut it off. The Git tab then shows every change, as it already did, and Git review says the machine did not answer, both without an error message or an error report.

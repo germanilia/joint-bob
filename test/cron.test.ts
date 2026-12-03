@@ -355,3 +355,19 @@ test("like a meeting in a calendar: once on a day, monthly on a date, from a fir
     assert.equal(store.get(task.id)?.nextRun, NO_MORE_RUNS);
   } finally { db.close(); }
 });
+
+
+// Two tasks stored without an engine stopped every scheduled task on a machine on 2026-12-03.
+test("a stored task this machine cannot read is skipped, and the others still list", async () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const { CronStore } = await import("../src/cron.js");
+    const store = new CronStore(db);
+    const good = store.create(input());
+    const broken = store.create({ ...input(), name: "No engine" });
+    db.prepare("UPDATE webhooks SET engine = NULL WHERE id = ?").run(broken.id);
+    assert.deepEqual(store.list().map(task => task.id), [good.id]);
+    assert.deepEqual(store.list("project").map(task => task.name), ["Report"]);
+    assert.throws(() => store.get(broken.id), "asking for that one task still says what is wrong with it");
+  } finally { db.close(); }
+});

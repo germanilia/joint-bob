@@ -24,6 +24,12 @@ const MAX_BACKOFF_MS = 15 * 60_000;
 const PROBE_MS = 10_000;
 /** Failures in a row before a peer's absence is worth a line in the log. */
 const AWAY_AFTER = 3;
+/**
+ * The catch-up a returning peer starts runs at most this often for one peer. Two busy machines
+ * fail and answer each other every few seconds; each answer used to start the whole catch-up
+ * again (thousands of times a day on 2026-12-03), and that load caused the next failure.
+ */
+const RETURN_CATCH_UP_MS = 2 * 60_000;
 
 /** What a node answers peers until its startup reconciliation is done (server/routes/core.ts); nothing was started for the request. */
 export const PEER_STARTING = "This node is starting";
@@ -34,6 +40,34 @@ const failures = new Map<string, Failure>();
 const answeredAt = new Map<string, number>();
 const skippable = new AsyncLocalStorage<true>();
 const returnListeners = new Set<(peerId: string) => void>();
+/** When each peer's return last started a catch-up, and the one catch-up held back since. */
+const caughtUpAt = new Map<string, number>();
+const heldReturns = new Map<string, NodeJS.Timeout>();
+let returnCatchUpMs = RETURN_CATCH_UP_MS;
+
+/** For tests: how often one peer's return may start a catch-up. */
+export function setReturnCatchUpInterval(ms = RETURN_CATCH_UP_MS): void { returnCatchUpMs = ms; }
+
+function startCatchUp(peerId: string): void {
+  caughtUpAt.set(peerId, Date.now());
+  for (const listener of returnListeners) {
+    try { listener(peerId); } catch (error) { console.warn("Resuming sync with a returned peer failed", error); }
+  }
+}
+
+/** Starts the catch-up now, or once when the interval since the last one ends if the peer is still there then. */
+function peerReturned(peerId: string): void {
+  const wait = (caughtUpAt.get(peerId) ?? -Infinity) + returnCatchUpMs - Date.now();
+  if (wait <= 0) { startCatchUp(peerId); return; }
+  if (heldReturns.has(peerId)) return;
+  const timer = setTimeout(() => {
+    heldReturns.delete(peerId);
+    // A peer that left again starts its catch-up when it next answers: the interval has passed by then.
+    if (!failures.has(peerId)) startCatchUp(peerId);
+  }, wait);
+  timer.unref?.();
+  heldReturns.set(peerId, timer);
+}
 
 /** Runs a read that has a fallback answer: inside it, a peer known to be down fails at once. */
 export function whilePeerOptional<T>(read: () => Promise<T>): Promise<T> { return skippable.run(true, read); }
@@ -83,9 +117,7 @@ export function markPeerReachable(peerId: string): void {
   if (!previous) return;
   failures.delete(peerId);
   if (previous.logged) console.log(`Peer ${peerId} is answering again. Background sync to it has resumed.`);
-  for (const listener of returnListeners) {
-    try { listener(peerId); } catch (error) { console.warn("Resuming sync with a returned peer failed", error); }
-  }
+  peerReturned(peerId);
 }
 
 /** A request from this peer arrived: if it was away, it is asked again without waiting out the backoff. */
@@ -115,8 +147,9 @@ export function beforePeerRequest(peerId: string): void {
 /**
  * For the transport: records how a request that was sent ended. `startedAt` is when it was sent.
  *
- * A request that ran out of time says the peer is gone only when the peer answered nothing else
- * meanwhile. One slow route used to count as an absence: the skill list took over ten seconds on a
+ * A request that failed says the peer is gone only when the peer answered nothing else
+ * meanwhile: on a busy machine one request times out or loses its connection while others are
+ * answered. One slow route used to count as an absence: the skill list took over ten seconds on a
  * busy machine (2026-11-10), each such request marked the peer away, the next replication answer a
  * second later marked it back, and every return started the whole catch-up again (credentials,
  * queued deliveries, quick notes, assistants, and the skill list itself, which timed out again).
@@ -125,9 +158,15 @@ export function beforePeerRequest(peerId: string): void {
 export function afterPeerRequest(peerId: string, error?: unknown, startedAt?: number): void {
   if (error === undefined) { answeredAt.set(peerId, Date.now()); markPeerReachable(peerId); return; }
   if (!isPeerUnreachable(error)) return;
-  if (error instanceof Error && error.name === "TimeoutError" && startedAt !== undefined && (answeredAt.get(peerId) ?? -1) >= startedAt) return;
+  if (startedAt !== undefined && (answeredAt.get(peerId) ?? -1) >= startedAt) return;
   markPeerUnreachable(peerId);
 }
 
 /** Forgets what is known, for instance after this machine slept: its own view is then stale. */
-export function resetPeerAvailability(): void { failures.clear(); answeredAt.clear(); }
+export function resetPeerAvailability(): void {
+  failures.clear();
+  answeredAt.clear();
+  caughtUpAt.clear();
+  for (const timer of heldReturns.values()) clearTimeout(timer);
+  heldReturns.clear();
+}
