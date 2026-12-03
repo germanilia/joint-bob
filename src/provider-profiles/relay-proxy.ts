@@ -215,6 +215,13 @@ function relayUnreachable(context: PoolProfileContext, label: string): string {
     : `The relay holding ${label} cannot be reached`;
 }
 
+/** Whether a turn failed because the relay gave no answer within the wait: this machine's or the relay's connection, not a fault. */
+export function relayGaveNoAnswer(error: unknown): boolean {
+  let cause = error;
+  while (cause instanceof PoolAttemptFailure) cause = cause.cause;
+  return cause !== error && isPeerUnreachable(cause);
+}
+
 async function readBody(request: http.IncomingMessage): Promise<Buffer | undefined> {
   const chunks: Buffer[] = [];
   let size = 0;

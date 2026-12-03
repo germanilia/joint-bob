@@ -26,7 +26,7 @@ import { automationFallbackPool, getSubscriptionPool, poolCandidates, resolveSub
 import { projectProviderProfile } from "../provider-profiles/service.js";
 import { withPoolProfile, type PoolProfileContext } from "../provider-profiles/context.js";
 import { classifyPoolAttemptFailure, memberModelLadder, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts } from "../provider-profiles/pool-execution.js";
-import { relayWaitsEndOn } from "../provider-profiles/relay-proxy.js";
+import { relayGaveNoAnswer, relayWaitsEndOn } from "../provider-profiles/relay-proxy.js";
 import type { ProfileProvider } from "../provider-profiles/store.js";
 import { getConversationRecord, ensureConversationRecord, listConversationSegments } from "../conversation-records.js";
 import type { UsageDifficulty } from "../usage-types.js";
@@ -1236,7 +1236,7 @@ async function drainLoop(connection: HarnessChatConnection): Promise<void> {
       // A force start cancels the compaction and owns the queue now; its cancellation is not a failure.
       if (pausedDrains.has(queueKey(connection)) || promptQueuePaused(queueKey(connection))) return;
       logChatFailure("Automatic compaction", connection, error);
-      publish(connection, { type: "error", nonFatal: true, error: `Automatic compaction failed: ${chatErrorMessage(error)}` });
+      publish(connection, { ...chatErrorFrame(error), nonFatal: true, error: `Automatic compaction failed: ${chatErrorMessage(error)}` });
     }
     if (promptQueuePaused(queueKey(connection))) return;
     const next = listQueuedPrompts(queueKey(connection)).find(prompt => !responder || !deferredAutoPrompt(prompt, responder));
@@ -1771,9 +1771,18 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
   throw new Error(`Unknown chat command: ${message.type}`);
 }
 
-/** Ownership conflicts, busy or unavailable-model refusals, another person's queued prompt and malformed commands are answers to the client, not server faults. */
+/** A correct refusal, or a relay out of reach: the page shows a warning and nothing is reported. */
+function expectedChatFailure(error: unknown): boolean {
+  return error instanceof ConversationBusyError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || relayGaveNoAnswer(error);
+}
+
+function chatErrorFrame(error: unknown): { type: "error"; error: string; warning?: true } {
+  return { type: "error", error: chatErrorMessage(error), ...(expectedChatFailure(error) ? { warning: true } : {}) };
+}
+
+/** Besides expected failures, ownership conflicts and malformed commands are answers to the client, not server faults. */
 function logChatFailure(context: string, connection: HarnessChatConnection, error: unknown): void {
-  if (error instanceof ConversationOwnershipError || error instanceof ConversationBusyError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || (error instanceof Error && error.name === "ZodError")) return;
+  if (expectedChatFailure(error) || error instanceof ConversationOwnershipError || (error instanceof Error && error.name === "ZodError")) return;
   console.error(`${context} failed in ${connection.engine}:${connection.shared.session.id}`, error);
 }
 
@@ -1781,7 +1790,7 @@ function promptQueueFailed(connection: HarnessChatConnection): (error: unknown) 
   return (error) => {
     if (pausedDrains.has(queueKey(connection))) return;
     logChatFailure("Prompt queue", connection, error);
-    publish(connection, { type: "error", error: chatErrorMessage(error) });
+    publish(connection, chatErrorFrame(error));
   };
 }
 
@@ -1878,12 +1887,12 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
   }
   options.socket.on("message", (raw) => void handleHarnessChatMessage(connection, raw as Buffer).catch(async (error) => {
     logChatFailure("Chat command", connection, error);
-    send(options.socket, { type: "error", error: chatErrorMessage(error), ...(error instanceof ConversationBusyError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError ? { warning: true } : {}) });
+    send(options.socket, chatErrorFrame(error));
     if (error instanceof ConversationOwnershipError) send(options.socket, { type: "ownership", ownership: await describeConversationOwner(error.ownership, local.id) });
     sendHarnessStatus(connection.shared, options.socket);
   }));
   if (options.autoStartPrompt && !shared.session.messages.length && !listQueuedPrompts(queueKey(connection)).length) {
     await serializeMutation(connection, () => enqueue(connection, options.autoStartPrompt!, [], []));
   }
-  if (!options.ownership && !options.readOnly) void drainHarnessPromptQueue(connection).catch((error) => { logChatFailure("Prompt queue", connection, error); send(options.socket, { type: "error", error: chatErrorMessage(error) }); });
+  if (!options.ownership && !options.readOnly) void drainHarnessPromptQueue(connection).catch((error) => { logChatFailure("Prompt queue", connection, error); send(options.socket, chatErrorFrame(error)); });
 }

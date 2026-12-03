@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.32 — 2026-12-03
+
+- **A sign-in machine out of reach is a warning:** when a machine was offline or the relay holding its sign-in did not answer for five minutes, the message that was waiting sent an error report. It now shows a warning. The message still stays queued with the reason on it. Any other failure is still reported.
+
 ## 2.354.31 — 2026-12-03
 
 - **One ring on the team's reply box:** focusing "Message your team" on the phone drew a second, square ring around the text field inside the rounded composer. The composer's own ring remains the only focus mark.

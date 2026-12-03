@@ -54,7 +54,7 @@ function fixture(selection: "cluster" | "conversation" | "none", failure?: Error
     getSettings: () => ({ autoCompactThreshold: 70 }), markHarnessInput: () => {},
     compactHarnessSession: async (_shared: unknown, compact: () => Promise<void>) => compact(),
     sendHarnessStatus: () => { statuses.push(shared.turnInFlight > 0); }, broadcastToProject: () => {},
-    promptQueuePaused: () => false, relayWaitsEndOn: (_stop: AbortSignal, work: () => unknown) => work(),
+    promptQueuePaused: () => false, relayGaveNoAnswer: () => false, relayWaitsEndOn: (_stop: AbortSignal, work: () => unknown) => work(),
     listQueuedPrompts: () => { queueReads++; return queue; }, claimQueuedPrompt: () => queue.shift(),
     getProjectLock: async () => undefined,
     requireLocalConversationOwner: async () => {}, listConversationSegments: async () => [],
