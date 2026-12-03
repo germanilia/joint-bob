@@ -176,6 +176,55 @@ function describeMemberProxy(): void {
     } finally { undo(); restore(); await back?.close(); }
   });
 
+  test("a relay that answers that it is still starting is waited for, before a turn and inside one", async () => {
+    const { profile, context } = member("claude");
+    const restore = relayOutageTimingForTests({ firstRetryMs: 50, maxRetryMs: 50 });
+    let refusals = 0;
+    const starting = await serve((seen, response) => {
+      if (refusals > 0) { refusals -= 1; response.writeHead(503, { "content-type": "application/json", "retry-after": "5" }).end(JSON.stringify({ error: "This node is starting" })); return; }
+      answerAsRelay(seen, response);
+    });
+    const undo = await pointRelayAt(starting.url);
+    try {
+      refusals = 2;
+      const credential = await relayProxyCredential(profile, context);
+      assert.equal(starting.seen.length, 3, "the check was repeated until the relay was ready");
+      refusals = 2;
+      const answer = await fetch(`${credential.proxyBaseUrl}/v1/messages`, { method: "POST", body: "{}",
+        headers: { authorization: `Bearer ${credential.access}`, "content-type": "application/json" } });
+      assert.equal(answer.status, 200, "the harness never saw the relay starting");
+      assert.equal(await answer.text(), "event: message_start\n\nevent: message_stop\n\n");
+      assert.equal(starting.seen.length, 6);
+    } finally { undo(); restore(); await starting.close(); }
+  });
+
+  test("a relay still starting after the whole wait fails the turn as a relay that gave no answer", async () => {
+    const { profile, context } = member("claude");
+    const restore = relayOutageTimingForTests({ waitMs: 200, firstRetryMs: 50, maxRetryMs: 50 });
+    const starting = await serve((_seen, response) => { response.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({ error: "This node is starting" })); });
+    const undo = await pointRelayAt(starting.url);
+    try {
+      await assert.rejects(relayProxyCredential(profile, context),
+        (error: unknown) => error instanceof PoolAttemptFailure && error.reason === "unavailable" && !error.started && relayGaveNoAnswer(classifyPoolAttemptFailure(error, false)));
+      assert.ok(starting.seen.length > 1, "it was asked again first");
+    } finally { undo(); restore(); await starting.close(); }
+  });
+
+  test("a provider's own 503 is the turn's answer and is not repeated", async () => {
+    const { profile, context } = member("claude");
+    const credential = await relayProxyCredential(profile, context);
+    const busy = await serve((_seen, response) => response.writeHead(503, { "content-type": "application/json", "retry-after": "5" }).end(JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } })));
+    const undo = await pointRelayAt(busy.url);
+    try {
+      const answer = await fetch(`${credential.proxyBaseUrl}/v1/messages`, { method: "POST", body: "{}",
+        headers: { authorization: `Bearer ${credential.access}`, "content-type": "application/json" } });
+      assert.equal(answer.status, 503);
+      assert.equal(answer.headers.get("retry-after"), "5");
+      assert.match(await answer.text(), /Overloaded/);
+      assert.equal(busy.seen.length, 1);
+    } finally { undo(); await busy.close(); }
+  });
+
   test("Stop ends a wait for the relay, and the pool does not move on to the next member", async () => {
     const { profile, context } = member("claude");
     const restore = relayOutageTimingForTests({ firstRetryMs: 10_000 });
