@@ -978,6 +978,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
   let allocationCompleted = false;
   let allocationCost: number | null = null;
   let pool: TurnSubscriptionPool | undefined;
+  let completed = false;
   try {
     if (allocationOwner) await assertAllocationRecovery(connection, queued, allocationOwner, readRoutingState(queueKey(connection)).mode === "manual");
     const teamTurn = await teamQueuedTurn(connection.project.id, connection.conversationId, queued.requestId, queued.author?.accountId, queued.automationProfile?.accountId, queued.messageText);
@@ -1091,7 +1092,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       if (!claimed) throw new Error("Harness did not start the queued prompt");
       if (finishSilentReview) await finishSilentReview();
       outcome = "completed";
-      if (!queued.systemEventId) publish(connection, { type: "promptCompleted", queueId: queued.id });
+      completed = true;
     } catch (error) {
       // An automatic completion may have crossed the harness start boundary even
       // when transport failed before onStarted, so it is retired, never replayed.
@@ -1149,6 +1150,9 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
     shared.waitIdentity = undefined;
     connection.shared.scheduledTurn = false;
     sendHarnessStatus(connection.shared);
+    // Announced only once the turn has fully ended: a scheduled run removes its worktree on this
+    // event and refuses while the session still counts as busy.
+    if (completed && !queued.systemEventId) publish(connection, { type: "promptCompleted", queueId: queued.id });
     if (allocation && allocationOwner) {
       releaseAllocationAttempt(allocation.attempt);
       const unsafe = connection.shared.session.messages.slice(allocationMessageStart).some(message => message.isError);

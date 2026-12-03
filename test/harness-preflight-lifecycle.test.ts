@@ -161,6 +161,20 @@ test("preflight pins a shared session against transcript refresh", async (contex
   } finally { gate.resolve(); cleanup(fixture); }
 });
 
+test("promptCompleted is announced only after the turn has fully ended", async (context) => {
+  const fixture = await setup(context, Promise.resolve(), () => {});
+  try {
+    let busyAtCompletion: boolean | undefined;
+    const send = fixture.socket.send.bind(fixture.socket);
+    fixture.socket.send = ((value: string) => {
+      if ((JSON.parse(value) as { type?: string }).type === "promptCompleted") busyAtCompletion = fixture.shared.turnInFlight > 0;
+      send(value);
+    }) as WebSocket["send"];
+    await drainHarnessPromptQueue(fixture.connection);
+    assert.equal(busyAtCompletion, false);
+  } finally { cleanup(fixture); }
+});
+
 test("a transcript the open itself rewrites is not an outside change; one changed later still is", async (context) => {
   const id = crypto.randomUUID();
   const project = await addProject(`rewrite-${id}`, path.join(process.env.HOME!, `project-${id}`), { writeInstructions: false });
