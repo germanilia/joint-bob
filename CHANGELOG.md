@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.31 — 2026-12-03
+
+- **One ring on the team's reply box:** focusing "Message your team" on the phone drew a second, square ring around the text field inside the rounded composer. The composer's own ring remains the only focus mark.
+
 ## 2.354.30 — 2026-12-03
 
 - **The Chief can answer "what is the status?":** it was refused when reading work it had handed out for an earlier message of the same conversation ("Assignment outside running root").
