@@ -6,7 +6,7 @@ import { WebSocketServer } from "ws";
 import { getClusterNode } from "../src/cluster.js";
 import { ensureConversationRecord } from "../src/conversation-records.js";
 import { cronStore } from "../src/cron.js";
-import { dispatchCronTasks, executeCronRun, queuedCronPrompt } from "../src/server/cron.js";
+import { dispatchCronTasks, executeCronRun, queuedCronPrompt, repairScheduleEngines } from "../src/server/cron.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -65,6 +65,18 @@ test("a scheduler tick with nothing due never waits on a database another writer
     flags.startupReady = previousReady;
     cronStore().delete(task.id);
   }
+});
+
+test("a schedule saved without a harness is repaired at startup, so it stops blocking the others", async () => {
+  const node = await getClusterNode();
+  const task = cronStore().create({ projectId: "project", name: "Briefing", prompt: "Brief", engine: "claude", assistantId: randomUUID(), creatorAccountId: "creator", sessionId: null, ownerNodeId: node.id, enabled: false, runInWorktree: false, schedule: { frequency: "daily", hour: 9, minute: 0, weekday: 0, timezone: "UTC" } });
+  const db = new DatabaseSync(path.join(resolveDataDirectory(), "node.db"));
+  try {
+    db.prepare("UPDATE webhooks SET engine=NULL WHERE id=?").run(task.id);
+    assert.throws(() => cronStore().list(), /Harness is not registered on this node/);
+    await repairScheduleEngines();
+    assert.ok(cronStore().list().some(entry => entry.id === task.id && entry.engine));
+  } finally { db.close(); cronStore().delete(task.id); }
 });
 
 const responderConfig = { harnessId: "pi", provider: "test", modelId: "reviewer", thinkingLevel: "high" as const, instructions: "Drive until verified", stopInstructions: "All checks pass", maxResponses: 7, useTools: true };

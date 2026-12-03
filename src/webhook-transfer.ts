@@ -60,7 +60,7 @@ export async function exportWebhookTransfer(db: DatabaseSync, id: string): Promi
 }
 
 /** Installs paused. The source must be removed before the destination can be enabled. */
-export async function installWebhookTransfer(db: DatabaseSync, bundle: WebhookTransfer, ownerNodeId: string) {
+export async function installWebhookTransfer(db: DatabaseSync, bundle: WebhookTransfer, ownerNodeId: string, engine?: string) {
   if (getWebhook(db, bundle.id)) throw new WebhookError(409, "Webhook already exists on the destination; inspect both machines before retrying");
   ensureTables(db, bundle.id);
   cronStore();
@@ -85,7 +85,7 @@ export async function installWebhookTransfer(db: DatabaseSync, bundle: WebhookTr
     }
     db.exec("BEGIN IMMEDIATE");
     try {
-      const created = createAutomation(db, { ...bundle.input, enabled: false }, { ownerNodeId });
+      const created = createAutomation(db, { ...bundle.input, enabled: false }, { ownerNodeId, engine });
       db.prepare("UPDATE webhooks SET id=?,created_at=?,last_received_at=?,received_count=? WHERE id=?").run(bundle.id, bundle.createdAt, bundle.lastReceivedAt, bundle.receivedCount, created.webhook.id);
       for (const run of bundle.runs) db.prepare("INSERT INTO cron_runs (id,task_id,due_at,status,error,session_id,finished_at,tags) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status = excluded.status, error = excluded.error, session_id = excluded.session_id, finished_at = excluded.finished_at, tags = excluded.tags").run(run.id, bundle.id, run.dueAt, run.status, run.error, run.sessionId, run.finishedAt, JSON.stringify(run.tags));
       for (const table of bundle.tables) for (const row of table.rows) {

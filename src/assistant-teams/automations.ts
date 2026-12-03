@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { asNode } from '../account-context.js';
+import { backgroundAgent } from '../background-agent.js';
 import { getClusterNode } from '../cluster.js';
 import { clusterV2Database } from '../cluster-v2-store.js';
 import { getPersonalAssistantById, type PersonalAssistant } from '../personal-assistants.js';
@@ -122,8 +123,9 @@ async function instantiateTeamAutomation(teamId: string, req: TeamAutomationRequ
     runInWorktree: false,
     preserveFiles: false,
   });
+  const engine = req.trigger === 'schedule' ? profile.executionSettings?.harnessId ?? backgroundAgent().harnessId : undefined;
   const db = await clusterV2Database();
-  const created = await asNode(() => createAutomation(db, parsed, { ownerNodeId: local.id }));
+  const created = await asNode(() => createAutomation(db, parsed, { ownerNodeId: local.id, engine }));
   broadcastToProject(profile.projectId, { type: 'automationsChanged' });
   if (profile.projectId !== team.projectId) broadcastToProject(team.projectId, { type: 'automationsChanged' });
   return created;

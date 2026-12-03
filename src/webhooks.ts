@@ -320,6 +320,11 @@ function inputColumns(input: WebhookInput): Record<string, string | number | nul
   };
 }
 
+/** A schedule saved without a harness cannot be read back, which stops every scheduled automation on the machine. */
+function assertScheduleEngine(input: WebhookInput, columns: { engine?: unknown }): void {
+  if (input.trigger === "schedule" && !columns.engine) throw new WebhookError(400, "A scheduled automation needs an agent to run on");
+}
+
 /** A hash nobody holds the secret for, so no address can match a scheduled automation. */
 const unreachableSecretHash = (): string => hashWebhookSecret(newWebhookSecret());
 
@@ -334,6 +339,7 @@ export function createAutomation(db: DatabaseSync, input: WebhookInput, options:
   const at = new Date().toISOString();
   const columns = { id, ...inputColumns(input), ...(options.engine ? { engine: options.engine } : {}), secret_hash: secret ? hashWebhookSecret(secret) : unreachableSecretHash(), created_at: at, updated_at: at,
     next_run: input.schedule ? nextCronRun(input.schedule, options.now ?? Date.now()) : null, owner_node_id: options.ownerNodeId ?? null };
+  assertScheduleEngine(input, columns);
   const names = Object.keys(columns);
   db.prepare(`INSERT INTO webhooks(${names.join(",")}) VALUES(${names.map(() => "?").join(",")})`).run(...Object.values(columns));
   return { webhook: getWebhook(db, id)!, secret };
@@ -363,6 +369,7 @@ export function updateAutomation(db: DatabaseSync, id: string, input: WebhookInp
     const unchanged = old.trigger === "schedule" && JSON.stringify(old.schedule) === JSON.stringify(input.schedule) && old.enabled === input.enabled;
     columns.next_run = unchanged ? old.nextRun : nextCronRun(input.schedule!, options.now ?? Date.now());
   }
+  assertScheduleEngine(input, columns);
   const names = Object.keys(columns);
   db.prepare(`UPDATE webhooks SET ${names.map(name => `${name}=?`).join(",")} WHERE id=?`).run(...Object.values(columns), id);
   return { webhook: getWebhook(db, id)!, secret };

@@ -20,6 +20,8 @@ import { automationTitleInstruction, bindWebhookTitle } from "../webhook-title.j
 import { getProjectLock } from "../project-locks.js";
 import { cancelQueuedPrompt, listQueuedPrompts } from "../prompt-queue.js";
 import { getProject } from "../store.js";
+import { scheduleEngine } from "./webhooks.js";
+import { ensureWebhookSchema, getWebhook } from "../webhooks.js";
 import { takeLocalSessionOwnership } from "./routes/sessions.js";
 import { listProjectSessionsWithReviewState } from "./sessions-helpers.js";
 import { flags } from "./state.js";
@@ -165,7 +167,16 @@ export async function dispatchCronTasks(now = Date.now()): Promise<void> {
     if (run) void executeCronRun(task, run).catch(error => console.error("Scheduled run persistence failed", error));
   }
 }
+/** Schedules a team approved used to be saved without a harness. Each gets the one it would be saved with now. */
+export async function repairScheduleEngines(): Promise<void> {
+  const db = await clusterV2Database();
+  ensureWebhookSchema(db);
+  for (const { id } of db.prepare("SELECT id FROM webhooks WHERE trigger_kind='schedule' AND engine IS NULL").all() as Array<{ id: string }>) {
+    db.prepare("UPDATE webhooks SET engine=? WHERE id=?").run(await scheduleEngine(getWebhook(db, id)!), id);
+  }
+}
 export async function startCronScheduler(): Promise<void> {
+  await repairScheduleEngines();
   const continuing = new Set<string>();
   for (const task of cronStore().list()) {
     if (!cronStore().active(task.id) || !task.lastRun?.sessionId) continue;
