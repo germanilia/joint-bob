@@ -852,7 +852,8 @@ async function loadStatus() {
   }
   const gen = store.generation;
   try {
-    const next = await api(gitUrl("status"));
+    // 400: the project is not a Git repository. The panel says so in place.
+    const next = await api(gitUrl("status"), { quietStatuses: [400] });
     if (gen !== store.generation) return;
     store.status = next;
     store.statusError = "";
@@ -870,7 +871,8 @@ async function loadScope() {
   if (!conversationId || !currentTarget().projectId) return;
   const gen = store.generation;
   try {
-    const scope = await api(gitUrl("scope", { conversationId }));
+    // 413: too many pending paths to tell which belong to this conversation.
+    const scope = await api(gitUrl("scope", { conversationId }), { quietStatuses: [413] });
     if (gen !== store.generation) return;
     store.scopePaths = Array.isArray(scope.paths) ? scope.paths : [];
     if (store.scopePaths.length) store.fileScope = "chat";
@@ -920,7 +922,7 @@ async function loadHistory() {
   if (!currentTarget().projectId) return;
   const gen = store.generation;
   try {
-    const body = await api(gitUrl("history", { limit: 40 }));
+    const body = await api(gitUrl("history", { limit: 40 }), { quietStatuses: [400] });
     if (gen !== store.generation) return;
     store.commits = body.commits || [];
     store.commitsError = "";
