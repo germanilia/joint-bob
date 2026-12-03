@@ -21,6 +21,13 @@ test("internal task turns are hidden until the next ordinary user turn", () => {
   assert.deepEqual(input, snapshot, "input must not be mutated");
 });
 
+test("a wait result hides its internal input but keeps the agent's continuation visible", () => {
+  const person = message("user", "Check the release");
+  const result = message("user", internalTaskPrompt(randomUUID(), "Exit code: 0", true));
+  const reply = message("assistant", "The release passed");
+  assert.deepEqual(visibleTaskMessages([person, result, reply]), [person, reply]);
+});
+
 test("only the exact reserved UUID marker is internal", () => {
   const id = randomUUID();
   assert.equal(isInternalTaskPrompt(internalTaskPrompt(id, "body")), true);

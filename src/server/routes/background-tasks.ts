@@ -11,6 +11,7 @@ import {
 import { sendError } from "../http-auth.js";
 import { app } from "../state.js";
 import { relayTaskControl } from "../task-relay.js";
+import { startConversationWait, waitLaunchSchema } from "../conversation-waits.js";
 
 function route(handler: (request: Request, response: Response) => Promise<void>) {
   return (request: Request, response: Response, _next: NextFunction) => {
@@ -45,6 +46,7 @@ const query = z.object({
 }).strict().refine((value) => Boolean(value.beforeStartedAt) === Boolean(value.beforeId), "Incomplete cursor");
 
 const agentBody = z.discriminatedUnion("action", [
+  waitLaunchSchema,
   z.object({ nodeId: z.string().uuid().optional(), action: z.literal("list") }).strict(),
   z.object({ nodeId: z.string().uuid(), action: z.literal("get"), id: z.string().uuid() }).strict(),
   z.object({ nodeId: z.string().uuid(), action: z.literal("output"), id: z.string().uuid(), offset: z.number().int().nonnegative().safe().optional(), limit: z.number().int().min(1).max(65536).optional() }).strict(),
@@ -78,6 +80,10 @@ app.post("/api/background-tasks/agent", route(async (request, response) => {
   const identity = response.locals.taskAgent as { projectId: string; conversationId: string } | undefined;
   if (!identity || response.locals.authSession || response.locals.machineAuth) throw new TaskRequestError(401, "Task agent authentication required");
   const body = agentBody.parse(request.body);
+  if (body.action === "wait") {
+    response.json(await startConversationWait(identity, response.locals.taskAgentToken as string, body));
+    return;
+  }
   const { nodeId, ...operation } = body;
   const command = backgroundTaskCommandSchema.parse({ ...operation, projectId: identity.projectId, conversationId: identity.conversationId });
   response.json(await (nodeId ? routeBackgroundTaskOperation(nodeId, command) : localBackgroundTaskOperation(command)));

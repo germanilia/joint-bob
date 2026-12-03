@@ -6,6 +6,7 @@ import { runInRuntime } from "../account-runtime.js";
 import { bindToRuntime, runtimeForProject } from "../project-runtime.js";
 import { BACKGROUND_WORK_INACTIVITY_TIMEOUT_MS, COMPACTION_INACTIVITY_TIMEOUT_MS, TURN_INACTIVITY_TIMEOUT_MS, conversationInactive } from "../conversation-watchdog.js";
 import { conversationWorkActive } from "../conversation-work.js";
+import { conversationWaitView, type WaitIdentity } from "../conversation-waits.js";
 import { getHarness, getHarnessRuntime, refreshHarnessSessions } from "../harnesses.js";
 import type { HarnessEvent, HarnessOpenOptions, HarnessSession } from "../harnesses/runtime.js";
 import type { ChatMessage, HarnessId, SessionStatus } from "../types.js";
@@ -18,6 +19,7 @@ export interface TurnConnectionView { pool?: { name: string; nodeName?: string; 
 export interface SharedHarnessSession {
   engine: HarnessId; projectId: string; conversationId: string; cwd: string; session: HarnessSession;
   clients: Set<WebSocket>; turnInFlight: number; lastLocalEventAt: number; lastActivityAt: number; internalTurn?: boolean;
+  waitIdentity?: WaitIdentity;
   liveEvents: HarnessEvent[]; idleTimer: NodeJS.Timeout | null; unsubscribe: () => void; watchdogStopping?: boolean;
   /** The sign-in the running turn uses, so a page that opens mid-turn shows it on the reply. */
   turnConnection?: TurnConnectionView | null;
@@ -269,14 +271,14 @@ export function attachHarnessClient(shared: SharedHarnessSession, socket: WebSoc
   clearIdle(shared); shared.clients.add(socket);
 }
 export function detachHarnessClient(shared: SharedHarnessSession, socket: WebSocket): void { shared.clients.delete(socket); scheduleIdle(shared); }
-function withBackgroundWork(shared: SharedHarnessSession): SessionStatus {
-  const status = shared.session.status();
-  return { ...status, backgroundRunning: Boolean(status.backgroundRunning || conversationWorkActive(shared.engine, shared.session.id)) };
+export function harnessStatus(shared: SharedHarnessSession) {
+  const status: SessionStatus = shared.session.status();
+  return { ...status, backgroundRunning: Boolean(status.backgroundRunning || conversationWorkActive(shared.engine, shared.session.id)), wait: conversationWaitView(shared.projectId, shared.conversationId) };
 }
 
 export function sendHarnessStatus(shared: SharedHarnessSession, socket?: WebSocket): void {
   const clients = socket ? [socket] : shared.clients;
-  for (const client of clients) send(client, { type: "status", status: withBackgroundWork(shared) });
+  for (const client of clients) send(client, { type: "status", status: harnessStatus(shared) });
   if (!shared.clients.size) scheduleIdle(shared);
 }
 

@@ -11,13 +11,14 @@ import { getConversationRecord } from "../conversation-records.js";
 import { refreshSecretAgentEnvironment, secretAgentIdentity } from "../secret-agent.js";
 
 const id = z.string().uuid();
+export const taskLaunchSchema = z.object({
+  id, name: z.string().min(1).max(1024),
+  executable: z.string().min(1).max(4096), args: z.array(z.string().max(65536)).max(256),
+  cwd: z.string().min(1).max(4096).refine((value) => path.isAbsolute(value)),
+  env: z.record(z.string(), z.string().max(65536)),
+}).strict();
 const relayBody = z.discriminatedUnion("action", [
-  z.object({
-    action: z.literal("start"), id, name: z.string().min(1).max(1024),
-    executable: z.string().min(1).max(4096), args: z.array(z.string().max(65536)).max(256),
-    cwd: z.string().min(1).max(4096).refine((value) => path.isAbsolute(value)),
-    env: z.record(z.string(), z.string().max(65536)),
-  }).strict(),
+  taskLaunchSchema.extend({ action: z.literal("start"), waitDeadline: z.number().int().safe().optional() }),
   z.object({ action: z.literal("task"), id }).strict(),
   z.object({ action: z.literal("output"), id, offset: z.number().int().nonnegative().safe(), limit: z.number().int().min(1).max(65536) }).strict(),
   z.object({ action: z.literal("stop"), id }).strict(),

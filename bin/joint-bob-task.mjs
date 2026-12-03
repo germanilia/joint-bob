@@ -12,18 +12,20 @@ function integer(value, name, maximum) {
   if (!Number.isSafeInteger(number) || number > maximum) throw new Error(`Invalid ${name}`);
   return number;
 }
-function parseStart(args) {
-  let taskId, name, index = 0;
+function parseStart(args, waiting) {
+  let taskId, name, timeoutSeconds, index = 0;
   while (args[index] !== "--") {
     if (index >= args.length) throw new Error("start requires -- executable [args...]");
     const flag = args[index++], value = args[index++];
     if (flag === "--id" && taskId === undefined) taskId = id(value);
     else if (flag === "--name" && name === undefined && value !== undefined && value.length <= 1024 && !value.includes("\0")) name = value;
+    else if (waiting && flag === "--timeout" && timeoutSeconds === undefined) timeoutSeconds = integer(value, "timeout", 86400);
     else throw new Error("Invalid start options");
   }
   const command = args.slice(index + 1);
   if (!command.length || !command[0]) throw new Error("start requires -- executable [args...]");
-  return { taskId: taskId ?? randomUUID(), name: name ?? command[0], executable: command[0], args: command.slice(1) };
+  if (waiting && (!timeoutSeconds || !name?.trim())) throw new Error("wait requires --name and --timeout in seconds (1–86400)");
+  return { taskId: taskId ?? randomUUID(), name: name ?? command[0], executable: command[0], args: command.slice(1), ...(waiting ? { timeoutSeconds } : {}) };
 }
 function extractNode(args) {
   const separator = args.indexOf("--");
@@ -43,9 +45,9 @@ export function parseArguments(argv) {
   const extracted = extractNode(rawArgs);
   const args = extracted.args;
   const nodeId = extracted.nodeId;
-  if (verb === "start") {
+  if (verb === "start" || verb === "wait") {
     if (nodeId) throw new Error("Remote task starts are not supported");
-    return { verb, ...parseStart(args) };
+    return { verb, ...parseStart(args, verb === "wait") };
   }
   if (verb === "status" && args.length <= 1) return { verb, taskId: args.length ? id(args[0]) : undefined, nodeId };
   if (verb === "stop" && args.length === 1) return { verb, taskId: id(args[0]), nodeId };
@@ -59,7 +61,7 @@ export function parseArguments(argv) {
     }
     return { verb, taskId, offset, limit, nodeId };
   }
-  throw new Error("Usage: joint-bob-task <start|status|output|stop>");
+  throw new Error("Usage: joint-bob-task <start|wait|status|output|stop>");
 }
 function taskEnvironment() {
   const env = {};
@@ -80,7 +82,10 @@ export function taskApi(value) {
 async function remoteRequest(command, token) {
   const url = taskApi(process.env.JOINT_BOB_TASK_API);
   const action = command.verb === "status" ? (command.taskId ? "get" : "list") : command.verb;
-  const body = { nodeId: command.nodeId, action };
+  const body = command.verb === "wait" ? {
+    action, name: command.name, executable: command.executable, args: command.args,
+    cwd: realpathSync(process.cwd()), env: taskEnvironment(), timeoutSeconds: command.timeoutSeconds,
+  } : { nodeId: command.nodeId, action };
   if (command.taskId) body.id = command.taskId;
   if (command.verb === "output") { body.offset = command.offset; body.limit = command.limit; }
   let response;
@@ -103,7 +108,7 @@ async function main() {
   const command = parseArguments(process.argv.slice(2));
   // An agent under a person's OS account has no socket; the server relays for it.
   const local = process.env.JOINT_BOB_TASK_SOCKET || process.env.JOINT_BOB_TASK_RELAY, token = process.env.JOINT_BOB_TASK_TOKEN;
-  const useRemote = Boolean(command.nodeId || (command.verb === "status" && !command.taskId && process.env.JOINT_BOB_TASK_API));
+  const useRemote = Boolean(command.verb === "wait" || command.nodeId || (command.verb === "status" && !command.taskId && process.env.JOINT_BOB_TASK_API));
   if (!token || (!useRemote && !local)) throw new Error("Background tasks require the Joint Bob supervisor");
   let body;
   if (command.verb === "start") body = { action: "start", id: command.taskId, name: command.name, executable: command.executable, args: command.args, cwd: realpathSync(process.cwd()), env: taskEnvironment() };
@@ -116,6 +121,7 @@ async function main() {
     else process.stdout.write(`${JSON.stringify(result)}\n`);
   } catch (error) {
     if (command.verb === "start") throw new Error(`Task start ${command.taskId} may be uncertain; query status or retry the same id. ${error.message}`);
+    if (command.verb === "wait") throw new Error(`Wait ${command.taskId} was not confirmed; check the conversation before retrying. ${error.message}`);
     throw error;
   }
 }

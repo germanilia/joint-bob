@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { SystemOneQuestion } from "../classifiers/typesafe.js";
 import { classifyGoalResponse } from "../conversation-goals.js";
+import { isWaitResultPrompt } from "../background-task-messages.js";
 import { stripScheduledPromptMarker } from "../scheduled-prompt.js";
 
 /**
@@ -123,7 +124,7 @@ export function isBobPrompt(text: string): boolean {
  * settled long ago; judging the last answer against it pushes finished work on.
  */
 export function latestRequest(messages: ReadonlyArray<{ role: string; text?: string }>): string {
-  const asked = messages.filter((message) => message.role === "user" && message.text?.trim());
+  const asked = messages.filter((message) => message.role === "user" && message.text?.trim() && !isWaitResultPrompt(message.text));
   const text = [...asked].reverse().find((message) => !message.text!.startsWith(PUSH_PREFIX))?.text ?? asked.at(-1)?.text ?? "";
   return stripScheduledPromptMarker(text);
 }

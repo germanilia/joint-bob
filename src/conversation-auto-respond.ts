@@ -7,6 +7,7 @@ import { z } from "zod";
 import { resolveDataDirectory } from "./data-directory.js";
 import { messageAuthorSchema, type MessageAuthor } from "./message-author-schema.js";
 import { authorTextHash } from "./message-authors.js";
+import { isWaitResultPrompt } from "./background-task-messages.js";
 import { poolMemberCompatible } from "./provider-profiles/pool-sharing.js";
 import { getSubscriptionPool, poolCandidates } from "./provider-profiles/pools.js";
 import { accessibleProviderProfile } from "./provider-profiles/store.js";
@@ -251,7 +252,7 @@ export interface AutoRespondTurn { role: "user" | "assistant" | "runtime"; text:
 export function autoRespondInput(messages: ChatMessage[]): { turns: AutoRespondTurn[]; key: string } | undefined {
   const turns: AutoRespondTurn[] = messages
     .filter((message) => (message.role === "user" || message.role === "assistant") && Boolean(message.text.trim()))
-    .map((message) => ({ role: message.source === "runtime" ? "runtime" : message.role as "user" | "assistant", text: message.text }));
+    .map((message) => ({ role: message.source === "runtime" || (message.role === "user" && isWaitResultPrompt(message.text)) ? "runtime" : message.role as "user" | "assistant", text: message.text }));
   if ([...turns].reverse().find((turn) => turn.role !== "runtime")?.role !== "assistant") return undefined;
   const last = turns.at(-1)!;
   // Keep existing assistant keys stable; each later runtime event is new evidence.

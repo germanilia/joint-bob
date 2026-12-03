@@ -477,6 +477,7 @@ export const socketMessageSchema = z.object({
   type: z.string().max(40),
   message: z.string().max(100_000).optional(),
   queueId: z.string().uuid().optional(),
+  waitId: z.string().uuid().optional(),
   requestId: z.string().uuid().optional(),
   queueRevision: z.number().int().positive().optional(),
   queueItems: z.array(z.object({ id: z.string().uuid(), revision: z.number().int().positive() }).strict()).min(2).max(100).optional(),

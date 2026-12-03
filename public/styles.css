@@ -1964,6 +1964,9 @@ textarea.activity-rule-text { min-height: 54px; }
 .conversation-lock button { flex: 0 0 auto; }
 .composer { display: grid; gap: 6px; padding: 8px 12px 14px; background: var(--header); }
 .composer.dragging { outline: 2px dashed var(--accent); outline-offset: -4px; }
+.conversation-wait { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 8px; color: var(--muted); font-size: 12px; }
+.conversation-wait span { min-width: 0; overflow-wrap: anywhere; }
+.conversation-wait button { flex-shrink: 0; }
 .saved-command-row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(200px, 2fr) auto auto; gap: 8px; align-items: start; margin: 8px 0; }
 .saved-command-row > * { min-width: 0; }
 .command-received-row { display: grid; gap: 6px; padding: 12px 0; }

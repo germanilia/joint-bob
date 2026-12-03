@@ -82,6 +82,7 @@ import "./server/routes/secrets.js";
 import "./server/routes/ec2-nodes.js";
 import "./server/routes/browser.js";
 import "./server/routes/background-tasks.js";
+import { scheduleWaits } from "./server/conversation-waits.js";
 import "./server/routes/projects.js";
 import "./server/routes/resources.js";
 import "./server/routes/quick-notes.js";
@@ -265,6 +266,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     };
     // The periodic passes run as background sync: they send nothing to a peer that is away (peer-presence.ts).
     initializeStartupReadiness()
+      .then(scheduleWaits)
       .then(() => inBackground(runClusterWork))
       .then(() => recoverPendingUpdateRuns())
       // A returning node pulls the dashboards it missed while away; afterwards change notices keep it current.
