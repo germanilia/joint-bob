@@ -12,6 +12,7 @@ import { sessionDoneOverrides, setSessionDone } from "../src/names.js";
 import { createProjectWorktree, markWorktreeConversation, projectWorktreeRoot, recordWorktreePullRequest } from "../src/project-worktrees.js";
 import { cleanupDoneWorktrees, sweepWorktrees } from "../src/server/worktree-cleanup.js";
 import { addProject } from "../src/store.js";
+import { TICKET_BASELINE_DIR } from "../src/task-workspaces.js";
 import { workspaceCleanupCheck as checkWorkspace } from "../src/server/workspace-cleanup.js";
 
 async function fixture(context: test.TestContext, verified = true) {
@@ -232,6 +233,16 @@ test("cleanup protects running work and recent file activity", async (context) =
   const recent = new Date(now + 10 * 86_400_000);
   await utimes(path.join(worktree.path, "index.ts"), recent, recent);
   assert.equal((await checkWorkspace(project, worktree)).reason !== undefined, true);
+});
+
+test("a copy that cannot be compared is a reason to keep the workspace, not an error", async (context) => {
+  const { project, worktree } = await fixture(context, false);
+  const now = Date.now() + 11 * 24 * 60 * 60 * 1000;
+  await writeFile(path.join(worktree.path, ".env"), "private");
+  assert.equal((await checkWorkspace(project, worktree, now)).reason, "Workspace contains excluded files not verified as copies of project files");
+  await rm(path.join(worktree.path, ".env"));
+  await rm(path.join(worktree.path, TICKET_BASELINE_DIR), { recursive: true });
+  assert.equal((await checkWorkspace(project, worktree, now)).reason, "Worktree baseline changed; its changes cannot be determined");
 });
 
 test("the periodic sweep keeps a worktree with an undone or running conversation", async (context) => {

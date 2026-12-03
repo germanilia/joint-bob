@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.356.9 — 2026-12-03
+
+- **Workspace cleanup stays calm while a workspace is still being copied:** the hourly cleanup asks the other machines about their copy of a workspace. A machine that did not have all of its files yet, or had private files in it, answered with an error and an error report. It now gives the reason, and the cleanup shows it and keeps the workspace.
+
 ## 2.356.8 — 2026-12-03
 
 - **A machine that drops while sending a file no longer stops this one:** opening or downloading a file held by another machine, or a request about your own project made from a machine you signed in to, could exit the whole node with "Error: aborted" when the other machine's connection closed partway. The transfer is now just cut off, and the file can be opened again. A conversation copy being fetched from another machine is protected the same way.
