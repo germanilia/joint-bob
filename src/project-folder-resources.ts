@@ -42,6 +42,17 @@ export function projectFolderResources(cwd: string): ProjectFolderResources {
   };
 }
 
+/** Changes when a skill or prompt is added to, removed from or edited in the project folder. Claude and Kiro
+    read the folder again for every turn; Pi keeps its session, so it compares this before each message. */
+export function projectFolderResourceState(cwd: string): string {
+  const { skills, prompts } = projectFolderResources(cwd);
+  const state = (file: string) => { try { return `${file}:${statSync(file).mtimeMs}`; } catch { return `${file}:gone`; } };
+  return [
+    ...skills.flatMap((root) => readdirSync(root).sort().map((name) => state(path.join(root, name, "SKILL.md")))),
+    ...prompts.flatMap((root) => readdirSync(root).sort().map((name) => state(path.join(root, name)))),
+  ].join("\n");
+}
+
 /** Adds the project folder's skills and prompts ahead of the configured project paths, which win a name clash.
     Without strict isolation the harnesses still discover these themselves, so nothing is added. */
 export function withProjectFolderResources<T extends ScopedResourcePaths>(configured: T, cwd: string | undefined): T {

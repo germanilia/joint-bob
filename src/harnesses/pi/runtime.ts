@@ -8,6 +8,7 @@ import { listRunningPiSessions } from "../../pi-runtime.js";
 import * as service from "../../pi-service.js";
 import { rewindPiTranscript } from "../../pi-session-core.js";
 import { poolProfileContext } from "../../provider-profiles/context.js";
+import { projectFolderResourceState } from "../../project-folder-resources.js";
 import type { ChatMessage, ModelSummary } from "../../types.js";
 import type {
   HarnessEvent,
@@ -48,6 +49,7 @@ export class PiSession implements HarnessSession {
   private readonly listeners = new Set<Listener>();
   private unsubscribeNative: () => void = () => {};
   private stoppingForUpdate = false;
+  private folderResources: string;
   /**
    * A model picked while the conversation runs on a subscription pool. Outside a member's attempt no profile is
    * signed in to switch with, so the session keeps its model and reports this one; the next attempt switches.
@@ -58,6 +60,7 @@ export class PiSession implements HarnessSession {
 
   constructor(private readonly options: HarnessOpenOptions, handle: PiHandle) {
     this.handle = handle;
+    this.folderResources = projectFolderResourceState(options.cwd);
     this.subscribeNative();
   }
 
@@ -141,7 +144,11 @@ export class PiSession implements HarnessSession {
     await this.applyPoolPick();
     let started = false;
     await service.promptIdlePiSession(this.handle, async () => {
-      if (teamAssistantForConversation(this.options.projectId, this.options.conversationId ?? this.id)) await service.reloadPiSkills(this.handle);
+      // A skill put in the working folder since the last message is loaded before this one.
+      const folderResources = projectFolderResourceState(this.options.cwd);
+      const folderChanged = folderResources !== this.folderResources;
+      if (folderChanged || teamAssistantForConversation(this.options.projectId, this.options.conversationId ?? this.id)) await service.reloadPiSkills(this.handle);
+      this.folderResources = folderResources;
       const send = async () => {
       await input.beforeStart?.();
       const previousLastMessage = this.handle.session.messages.at(-1);
