@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.34 — 2026-12-03
+
+- **A refused sign-in is a warning:** when the provider no longer accepted a profile's saved sign-in, the message "Sign in to … again on this node" also sent an error report. It now shows a warning, and the message still stays queued until you sign in again. A sign-in that could not be renewed for any other reason is still reported.
+
 ## 2.354.33 — 2026-12-03
 
 - **The conversation uses the window's width:** on a wide window the thread stayed in a 760 px column with empty space on both sides. The column is now 1100 px, and text runs its full width beside the tables.
