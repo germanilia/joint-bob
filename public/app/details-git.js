@@ -852,8 +852,8 @@ async function loadStatus() {
   }
   const gen = store.generation;
   try {
-    // 400: the project is not a Git repository. The panel says so in place.
-    const next = await api(gitUrl("status"), { quietStatuses: [400] });
+    // 400: the project is not a Git repository. 503: the machine that holds it is away. The panel says so in place.
+    const next = await api(gitUrl("status"), { quietStatuses: [400, 503] });
     if (gen !== store.generation) return;
     store.status = next;
     store.statusError = "";
@@ -922,7 +922,7 @@ async function loadHistory() {
   if (!currentTarget().projectId) return;
   const gen = store.generation;
   try {
-    const body = await api(gitUrl("history", { limit: 40 }), { quietStatuses: [400] });
+    const body = await api(gitUrl("history", { limit: 40 }), { quietStatuses: [400, 503] });
     if (gen !== store.generation) return;
     store.commits = body.commits || [];
     store.commitsError = "";
