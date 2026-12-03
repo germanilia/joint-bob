@@ -8,7 +8,7 @@ import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import { actingAccount } from "../../account-context.js";
 import type { AuthSession } from "../../auth.js";
-import { DEFAULT_AUTO_RESPOND_INSTRUCTIONS, DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, validateAutoRespondProfile } from "../../conversation-auto-respond.js";
+import { DEFAULT_AUTO_RESPOND_INSTRUCTIONS, DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, listActiveAutoResponders, validateAutoRespondProfile } from "../../conversation-auto-respond.js";
 import { listSubscriptionPools, poolCandidates, getSubscriptionPool } from "../../provider-profiles/pools.js";
 import { validateAutomationAssignment } from "../automation-profile.js";
 import { accessibleProviderProfile, listAccessibleProviderProfiles } from "../../provider-profiles/store.js";
@@ -39,7 +39,7 @@ import { acceptWebhookCall, defaultAutomationEngine, scheduleEngine, webhookDeli
 import { cronConversationReady } from "../cron.js";
 import { broadcastToProject } from "../realtime.js";
 import { exportWebhookTransfer, installWebhookTransfer, removeTransferredWebhook, webhookTransferSchema } from "../../webhook-transfer.js";
-import { ensureAutomationExecutionSchema } from "../../automation-executions.js";
+import { isOpenWebhookRun } from "../../automation-executions.js";
 import { updateWebhookHistory } from "../webhook-history.js";
 import { getPersonalAssistant } from "../../personal-assistants.js";
 import { snapshotWebhookResources, listWebhookResources, saveWebhookResource, removeWebhookResource, revertWebhookResource, WebhookResourceError } from "../../webhook-resources.js";
@@ -412,9 +412,11 @@ async function transferAutomation(command: Extract<Command, { action: "transfer"
   const hook = getWebhook(db, command.id);
   if (!hook) throw new WebhookError(404, "Webhook not found");
   if (!(await listRuntimePeers(hook.target.projectId)).some(peer => peer.id === command.nodeId)) throw new WebhookError(403, "Choose a machine sharing this webhook's project");
-  ensureAutomationExecutionSchema(db);
-  const sourceKind = hook.trigger === "schedule" ? "scheduled" : "webhook";
-  if (transferring.has(hook.id) || webhookDeliveryPending(hook.id) || cronStore().active(hook.id) || db.prepare("SELECT 1 FROM automation_executions WHERE source_kind=? AND source_id=? AND status IN ('queued','running') LIMIT 1").get(sourceKind, hook.id)) throw new WebhookError(409, "Wait for active runs to finish before transferring");
+  const responders = await listActiveAutoResponders();
+  // A webhook run this process delivers is pending. One from before a restart still works only while its responder is on;
+  // the record of any other such run stays open although it stopped with the node.
+  const running = webhookDeliveryPending(hook.id) || cronStore().active(hook.id) || responders.some(state => state.sourceRequestId && isOpenWebhookRun(db, state.sourceRequestId, hook.id));
+  if (transferring.has(hook.id) || running) throw new WebhookError(423, "Wait for active runs to finish before transferring");
   transferring.add(hook.id);
   // Fail closed on any uncertain remote result. Never restore the source automatically.
   db.prepare("UPDATE webhooks SET enabled=0 WHERE id=?").run(hook.id);

@@ -80,6 +80,11 @@ test("webhooks and schedules expose creation machines and transfer controls", { 
     await chooseMachine(b.nodeId);
     assert.equal(await page.getByTestId("automation-machine").inputValue(), b.nodeId);
     await saveAutomation(page);
+    // A run still going is said in place, without an error notice, and the transfer can be tried again.
+    await page.route(/\/transfer(\?|$)/, route => route.fulfill({ status: 423, json: { error: "Wait for active runs to finish before transferring" } }), { times: 1 });
+    await transferTo();
+    await page.waitForFunction(() => document.querySelector('[data-testid="automation-status"]')?.textContent === "Wait for active runs to finish before transferring");
+    assert.equal(await page.locator(".toast-error").count(), 0);
     await transferTo();
     await page.waitForFunction(() => /Moved to/.test(document.querySelector('[data-testid="automation-status"]')?.textContent ?? ""));
     assert.equal(await page.getByTestId("automation-address").count(), 0, "a schedule has no address");
