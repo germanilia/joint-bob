@@ -730,17 +730,19 @@
   body:not(.focus-ui) .ws-chat-meta .ws-chat-cost[hidden] { display: none; }
 
   /* The thread and the message box sit in a centred column, as in the mock. */
-  body:not(.focus-ui) #chatPanel .messages { padding-block: 8px 16px; padding-inline: max(28px, calc((100% - 760px) / 2)); }
-  body:not(.focus-ui) #chatPanel > .command-strip { justify-content: flex-start; gap: 4px; padding: 6px max(22px, calc((100% - 780px) / 2)) 0; border: 0; background: transparent; }
+  body:not(.focus-ui) #chatPanel .messages { padding-block: 8px 16px; padding-inline: max(28px, calc((100% - 1100px) / 2)); }
+  /* Prose runs the width of the column, so a reply and its tables share one right edge. */
+  body:not(.focus-ui) #chatPanel .messages { --measure: none; }
+  body:not(.focus-ui) #chatPanel > .command-strip { justify-content: flex-start; gap: 4px; padding: 6px max(22px, calc((100% - 1120px) / 2)) 0; border: 0; background: transparent; }
   body:not(.focus-ui) #chatPanel > .command-strip button { min-height: 26px; height: 26px; padding: 0 10px; border: 0; background: transparent; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font: 600 12px/26px var(--sans); }
   body:not(.focus-ui) #chatPanel > .command-strip button:hover { color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
-  body:not(.focus-ui) #chatPanel > .composer { padding: 6px max(22px, calc((100% - 780px) / 2)) 20px; border: 0; background: transparent; }
+  body:not(.focus-ui) #chatPanel > .composer { padding: 6px max(22px, calc((100% - 1120px) / 2)) 20px; border: 0; background: transparent; }
   body:not(.focus-ui) #chatPanel .composer-row { max-width: none; }
   /* The / and @ suggestions float over the end of the thread. In the flow they took up to 320 px from the transcript on
      the first key and gave it back on the next, so the conversation jumped while typing. */
   body:not(.focus-ui) #chatPanel > .composer { position: relative; }
   body:not(.focus-ui) #chatPanel > .composer > .command-autocomplete {
-    position: absolute; z-index: 8; bottom: 100%; left: max(22px, calc((100% - 780px) / 2)); right: max(22px, calc((100% - 780px) / 2));
+    position: absolute; z-index: 8; bottom: 100%; left: max(22px, calc((100% - 1120px) / 2)); right: max(22px, calc((100% - 1120px) / 2));
     width: auto; max-width: none; max-height: min(320px, 42dvh); margin: 0; border: 0; border-radius: 14px; box-shadow: 0 0 0 1px var(--line), var(--shadow);
   }
 
