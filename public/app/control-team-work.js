@@ -58,6 +58,8 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   const thread = makeNode('div', 'team-thread');
   const list = makeNode('div', 'team-work-list'); list.dataset.testid = 'team-work-requests';
   const sending = makeNode('div', 'team-turn'); sending.hidden = true;
+  const away = makeNode('p', 'team-muted', `${hostName} is not answering. The chat updates when it is back.`);
+  away.dataset.testid = 'team-host-away'; away.setAttribute('role', 'status'); away.hidden = true;
   const proposalsList = makeNode('div', 'team-work-proposals'); proposalsList.dataset.testid = 'team-work-proposals';
   const accessList = makeNode('div', 'team-work-access'); accessList.dataset.testid = 'team-work-access';
   const automationsList = makeNode('div', 'team-work-automations'); automationsList.dataset.testid = 'team-work-automations';
@@ -377,8 +379,8 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
 
   const refresh = async () => {
     if (!isCurrent()) { stop(); return; }
-    // A 404 may mean the team is gone, which is said once in place rather than toasted on every poll.
-    const quiet = { quietStatuses: [404] };
+    // A 404 may mean the team is gone, and another machine's 503 that it is away: said once in place rather than toasted on every poll.
+    const quiet = { quietStatuses: isLocal ? [404] : [404, 503] };
     let loaded;
     try {
       loaded = await Promise.all([
@@ -389,8 +391,11 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       ]);
     } catch (error) {
       if (error.status === 404 && (!isCurrent() || await noticeIfGone())) return;
-      throw error;
+      if (isLocal || ![404, 503].includes(error.status)) throw error;
+      away.hidden = false;
+      return;
     }
+    away.hidden = true;
     const [{ requests }, proposalsRes, automationsRes, accessRes] = loaded;
     if (!isCurrent()) return;
     lastRequests = requests ?? [];
@@ -584,7 +589,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   const replyTo = makeNode('div', 'team-reply-to'); replyTo.hidden = true;
   const sendRow = makeNode('div', 'team-send-row');
   sendRow.append(text, sendBtn);
-  form.append(replyTo, target, sendRow);
+  form.append(away, replyTo, target, sendRow);
   thread.append(list, sending, proposalsList, accessList, automationsList);
   const column = makeNode('div', 'team-thread-column');
   column.append(thread, form);

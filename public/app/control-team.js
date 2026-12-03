@@ -885,7 +885,7 @@ select.addEventListener('change', () => {
     for (const member of remote.members) ul.append(makeNode('li', '', `/${member.role}${member.coordinator ? ' (Chief)' : ''}${member.name ? ` — ${member.name}` : ''}${member.ready ? '' : ' · not ready'}`));
     intro.append(ul, deleteButton(remote.id, remote.name || remote.clusterName));
     panels.assistants.append(intro);
-    work = createTeamWork(remote.id, remote.members, { teamName: () => hubTeams.get(remote.id)?.name, isCurrent: () => mine === generation, fail, noticeIfGone: () => noticeIfGone(remote.id, remote.clusterId), isLocal: false, openConversation });
+    work = createTeamWork(remote.id, remote.members, { teamName: () => hubTeams.get(remote.id)?.name, isCurrent: () => mine === generation, fail, noticeIfGone: () => noticeIfGone(remote.id, remote.clusterId), isLocal: false, hostName: remote.hostName, openConversation });
     panels.live.append(work.node);
     switchTeamTab('live');
     return;

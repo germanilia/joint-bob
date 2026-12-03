@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import test from 'node:test';
 import { api, signIn } from './dev-nodes.js';
 import { startTeamHubFixture } from './team-hub-fixture.js';
@@ -120,4 +121,27 @@ test('a team is deleted from another machine with its project, and not while its
     const workspaces = (await api<any>(host, hostAuth, 'GET', '/workspaces')).body;
     assert.doesNotMatch(JSON.stringify(workspaces), /"Team [0-9a-f-]+"/, 'the team workspace is removed on the host');
   } finally { release(); await stop(); }
+});
+
+// The open chat polls while its host restarts: away and still starting are one thing, a 503 the page says in place.
+test('a host that is away or still starting answers the member machine with 503', { timeout: 180_000 }, async () => {
+  const { host, member, memberAuth, team, down, stop } = await startTeamHubFixture();
+  const starting = createServer((_request, response) => {
+    response.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '5' }).end(JSON.stringify({ error: 'This node is starting' }));
+  });
+  try {
+    assert.equal((await api<any>(member, memberAuth, 'GET', '/team-hub?fresh=1')).body.teams[0]?.id, team.id);
+    await down('host');
+    const away = await api<any>(member, memberAuth, 'GET', `/team-hub/${team.id}/proposals`);
+    assert.equal(away.status, 503, JSON.stringify(away.body));
+    assert.match(away.body.error, /did not answer/);
+
+    await new Promise<void>(resolve => starting.listen(host.port, '127.0.0.1', resolve));
+    const waiting = await api<any>(member, memberAuth, 'GET', `/team-hub/${team.id}/proposals`);
+    assert.equal(waiting.status, 503, JSON.stringify(waiting.body));
+    assert.equal(waiting.body.error, 'The machine that hosts the team is starting');
+  } finally {
+    await new Promise(resolve => starting.close(resolve));
+    await stop();
+  }
 });

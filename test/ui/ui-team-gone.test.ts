@@ -84,26 +84,36 @@ test('a team on another machine is called gone only once its cluster could be as
   const remote = { id: 'remote-team', clusterId, clusterName: 'Contigos', hostNodeId: 'ec2-node', hostName: 'Contigos EC2', local: false, coordinatorRole: 'lead',
     members: [{ role: 'lead', name: 'Bob', coordinator: true, ready: true, uses: [] }] };
   let hub: { teams: unknown[]; unreachable: string[] } = { teams: [remote], unreachable: [] };
-  let deleted = false;
-  const answer = (route: any, ok: object) => route.fulfill(deleted ? { status: 404, json: { error: 'No such team among your clusters' } } : { json: ok });
+  let failure: { status: number; json: { error: string } } | undefined;
+  const answer = (route: any, ok: object) => route.fulfill(failure ?? { json: ok });
   await page.route(/\/api\/team-hub(\?fresh=1)?$/, (route: any) => route.fulfill({ json: hub }));
   await page.route('**/api/team-hub/remote-team/requests', (route: any) => answer(route, { requests: [] }));
   await page.route('**/api/team-hub/remote-team/proposals', (route: any) => answer(route, { proposals: [] }));
-  await openTeams(page, environment, node);
-  await page.getByTestId('team-sidebar-item-remote-team').click();
-  await page.getByText(/No requests yet/).waitFor();
+  await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
+  await page.goto(`${node.url}/?team=remote-team&tab=live`);
+  await page.getByText(/Bob is joining/).waitFor();
   const before = await screen(page);
 
-  // Its host cannot be reached: the 404 proves nothing, so the failure shows as before and polling goes on.
-  hub = { teams: [], unreachable: [clusterId] };
-  deleted = true;
-  await page.locator('.toast-error').first().waitFor();
-  assert.equal(await page.getByTestId('team-gone').isVisible(), false, 'not called gone while unconfirmed');
+  const errorToasts = () => page.locator('.toast-error').allInnerTexts();
+  const polledTwice = async () => {
+    for (let i = 0; i < 2; i++) await page.waitForResponse((response: any) => response.url().endsWith('/api/team-hub/remote-team/requests'));
+  };
+
+  // Its host is restarting, then cannot be reached: the 404 proves nothing. Both are said in place, with no error, and polling goes on.
+  for (const [status, error] of [[503, 'The machine that hosts the team is starting'], [404, 'No such team among your clusters']] as const) {
+    if (status === 404) hub = { teams: [], unreachable: [clusterId] };
+    failure = { status, json: { error } };
+    await page.getByTestId('team-host-away').waitFor({ state: 'visible' });
+    await polledTwice();
+    assert.match(await page.getByTestId('team-host-away').innerText(), /Contigos EC2 is not answering/);
+    assert.equal(await page.getByTestId('team-gone').isVisible(), false, 'not called gone while unconfirmed');
+    assert.deepEqual(await errorToasts(), [], `no error toast for ${status}`);
+    failure = undefined;
+    await page.getByTestId('team-host-away').waitFor({ state: 'hidden' });
+  }
 
   hub = { teams: [], unreachable: [] };
-  await page.getByTestId('team-gone').waitFor({ state: 'visible' });
-  for (const close of await page.getByTestId('toast-close-button').all()) await close.click();
-  await page.waitForFunction(() => !document.querySelector('.toast-error'));
+  failure = { status: 404, json: { error: 'No such team among your clusters' } };
   await assertGoneInPlace(page, 'remote-team', before);
 });
 
