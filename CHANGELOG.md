@@ -1,10 +1,13 @@
 # Changelog
 
+## 2.356.7 — 2026-12-03
+
+- **The scheduler stops on an unreadable task again:** 2.356.6 made the scheduler skip a stored task it could not read. That release was never published: the skip hid the fault that the existing startup repair of schedules saved without a harness reports and fixes, so it is taken out.
+
 ## 2.356.6 — 2026-12-03
 
 - **Two busy machines no longer show each other as offline every few seconds:** a machine that answered again after a single failed request restarted the whole catch-up with it (sign-ins, skills, queued deliveries, quick notes, assistants, automations). On two loaded machines that load caused the next failure, and the pair went on dropping and returning thousands of times a day. The catch-up now starts at most once every two minutes for one machine, with one more at the end of that time for what later returns owed.
 - **A request that fails while the machine answers others does not mark it away:** this already held for a request that ran out of time. It now also holds for one that lost its connection.
-- **One unreadable scheduled task no longer stops the others:** a stored task with an engine the machine does not have made every pass of the scheduler fail and kept it from starting after a restart. That task is now skipped and reported once.
 
 ## 2.356.5 — 2026-12-03
 

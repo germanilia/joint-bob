@@ -102,9 +102,6 @@ function taskInput(row: Row): CronInput {
   });
 }
 
-/** Stored tasks already reported as unreadable, so the scheduler's passes do not repeat the report. */
-const unreadable = new Set<string>();
-
 /** The scheduled automations. They share the `webhooks` table with webhook automations, told apart by `trigger_kind`. */
 export class CronStore {
   constructor(private readonly db: DatabaseSync) {
@@ -120,15 +117,7 @@ export class CronStore {
   }
   list(projectId?: string): CronTask[] {
     const rows = (projectId === undefined ? this.db.prepare("SELECT id FROM webhooks WHERE trigger_kind = 'schedule'").all() : this.db.prepare("SELECT id FROM webhooks WHERE trigger_kind = 'schedule' AND project_id = ?").all(projectId)) as { id: string }[];
-    // One stored row this version cannot read (an engine it does not have) must not stop every other task:
-    // on 2026-12-03 two such rows kept a machine's whole scheduler from starting.
-    return rows.flatMap((row) => {
-      try { return [this.get(row.id)!]; }
-      catch (error) {
-        if (!unreadable.has(row.id)) { unreadable.add(row.id); console.warn(`Scheduled task ${row.id} cannot be read on this machine and is skipped`, error); }
-        return [];
-      }
-    });
+    return rows.map(row => this.get(row.id)!);
   }
   history(id: string, limit = 100): CronRun[] {
     return (this.db.prepare("SELECT id, task_id AS taskId, due_at AS dueAt, status, error, session_id AS sessionId, finished_at AS finishedAt, tags FROM cron_runs WHERE task_id = ? ORDER BY due_at DESC LIMIT ?").all(id, limit) as Array<Omit<CronRun, "tags"> & { tags: string }>).map(run => ({ ...run, tags: JSON.parse(run.tags) }));
