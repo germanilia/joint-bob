@@ -4,6 +4,7 @@ import os from "node:os";
 import { claudeConfigPath } from "../../claude-service.js";
 import { getSettings } from "../../settings.js";
 import { execFile } from "../../subprocess.js";
+import { selectedClaudeEnvironment } from "../../provider-profiles/execution.js";
 import type { HarnessModel } from "../runtime.js";
 
 export const effortIds = ["default", "low", "medium", "high", "xhigh", "max"];
@@ -58,7 +59,7 @@ async function queryClaudeModels(executable: string): Promise<ClaudeModel[]> {
     // Never in the shared temp folder: the CLI reads settings from where it starts. Under strict
     // isolation it reads none and starts no MCP server, like a turn.
     const isolation = getSettings().strictResourceIsolation ? ["--setting-sources", "", "--strict-mcp-config"] : [];
-    const launch = runtimeExec(executable, ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", ...isolation], { ...process.env, ...(configPath ? { CLAUDE_CONFIG_DIR: configPath } : {}), ...claudeSubscriptionEnvironment() });
+    const launch = runtimeExec(executable, ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", ...isolation], selectedClaudeEnvironment({ ...process.env, ...(configPath ? { CLAUDE_CONFIG_DIR: configPath } : {}), ...claudeSubscriptionEnvironment() }));
     const child = execFile(
       launch.command,
       launch.args,
@@ -77,6 +78,11 @@ async function queryClaudeModels(executable: string): Promise<ClaudeModel[]> {
     return reported.map(({ resolved: _resolved, ...model }) => model);
   }
   throw new Error("Claude did not answer the initialize request");
+}
+
+/** The selected sign-in's live catalogue. Never offer guessed models to automatic routing. */
+export function claudeSubscriptionModels(): Promise<ClaudeModel[]> {
+  return queryClaudeModels(getSettings().runtimes.claude.executable || "claude");
 }
 
 /** The installed CLI's model catalogue, refreshed every few minutes so new releases appear without an app update. */

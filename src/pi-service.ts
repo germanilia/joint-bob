@@ -289,6 +289,8 @@ function preferredModel(available: readonly AvailableModel[]): AvailableModel | 
     configuredPreferredModel() ??
     available.find((model) => model.provider === "openai-codex" && model.id === "gpt-6-sol") ??
     available.find((model) => model.provider === "openai-codex" && model.id === "gpt-6-luna") ??
+    available.find((model) => model.provider === "zai" && model.id === "glm-5.5") ??
+    available.find((model) => model.provider === "zai" && model.id === "glm-5.4") ??
     available.find((model) => model.provider === "google" && model.id === "gemini-3.1-pro-preview") ??
     available.find((model) => model.provider === "google" && model.id === "gemini-2.5-pro") ??
     available.find((model) => !isDeprecatedDefault(model)) ??
@@ -306,6 +308,22 @@ export async function piProfileModelKeys(profile: import("./provider-profiles/st
       ? modelRuntime.getModels(provider).map((model) => `${provider}/${model.id}`) : []);
   }
   return new Set((await availablePiProfileModels(profile)).map(({ provider, id }) => `${provider}/${id}`));
+}
+
+/** The app profile's subscription models; API-only credentials never enter Bob Auto's pool. */
+export async function piProfileSubscriptionModels(profile: import("./provider-profiles/store.js").ProviderProfile, provider: string) {
+  await ensurePiProviderCatalog();
+  if (profile.provider === "pi") {
+    const { profileModelRuntime } = await import("./provider-profiles/service.js");
+    const credentials = await (await profileModelRuntime(profile)).listCredentials();
+    if (!credentials.some((entry) => entry.providerId === provider && (provider === "zai" || entry.type === "oauth"))) return [];
+    return (await availablePiProfileModels(profile, provider)).filter((model) => model.provider === provider
+      && (provider !== "zai" || model.baseUrl === "https://api.z.ai/api/coding/paas/v4"))
+      .map((model) => ({ ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model) }));
+  }
+  const keys = await piProfileModelKeys(profile);
+  return modelRuntime.getModels(provider).filter((model) => keys.has(`${provider}/${model.id}`))
+    .map((model) => ({ ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model) }));
 }
 
 async function availablePiProfileModels(profile: import("./provider-profiles/store.js").ProviderProfile, provider?: string) {

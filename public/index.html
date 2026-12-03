@@ -2060,7 +2060,7 @@
         </section>
 
         <section class="settings-panel" id="settingsPanel-classifiers" role="tabpanel" aria-labelledby="settingsTab-classifiers" tabindex="0" hidden>
-          <p>Named routing configurations choose the model and reasoning for each prompt by difficulty. Each node keeps its own configurations, picks the active one independently, and can share one with the eligible nodes of its clusters. The classifier's API key comes from the matching variable on an attached secret account.</p>
+          <p>Joint Bob default compares models across the subscriptions available on the machine running the conversation. Named configurations can set a fixed model order for each agent. Each node chooses its active configuration and can share named configurations with eligible cluster nodes.</p>
           <div class="guardian-settings" id="guardianModels" data-admin-only></div>
           <fieldset class="phase-settings">
             <legend>Active configuration</legend>

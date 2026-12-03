@@ -148,7 +148,7 @@ function fillEditor(config) {
   elements.routingConfigStatus.textContent = config.warning
     ? config.warning
     : config.builtIn
-      ? "Built in and read-only. Clone it to create an editable copy."
+      ? "Bob Auto compares models across the subscriptions available to this conversation on its execution machine. It keeps the current agent and model on close calls. The per-agent mappings below are starting values for editable copies."
       : editable
         ? config.shared ? "Shared with this node's clusters. Owned here; edits redistribute to eligible nodes." : "Local to this node. Share it to distribute it to the eligible nodes of your clusters."
         : `Shared by ${ownerLabel(config)}. Only the originating node can change or delete it.`;

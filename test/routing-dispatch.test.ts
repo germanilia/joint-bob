@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -62,6 +62,39 @@ let sockets: WebSocket[] = [];
 let projectId = "";
 let secretAccountId = "";
 
+async function installClaudeFixture(executable: string) {
+  await writeFile(executable, `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+const signedIn = fs.existsSync(${JSON.stringify(path.join(root, "claude-signed-in"))});
+if (args[0] === "--version") { console.log("2.1.0 (Claude Code)"); process.exit(0); }
+if (args[0] === "auth") { console.log(JSON.stringify({ loggedIn: signedIn, subscriptionType: signedIn ? "max" : null })); process.exit(signedIn ? 0 : 1); }
+let input = "";
+process.stdin.on("data", chunk => input += chunk);
+process.stdin.on("end", () => {
+  if (!signedIn) process.exit(1);
+  const send = value => console.log(JSON.stringify(value));
+  if (input.includes('"request_id":"models"')) {
+    send({ type: "control_response", response: { request_id: "models", response: { models: [{ value: "opus", displayName: "Fixture Opus", supportsEffort: true, supportedEffortLevels: ["high", "xhigh", "max"] }] } } });
+    return;
+  }
+  fs.appendFileSync(${JSON.stringify(path.join(root, "claude-prompts"))}, input);
+  const sessionId = args[args.indexOf(args.includes("--resume") ? "--resume" : "--session-id") + 1];
+  const directory = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, ".claude"), "projects", process.cwd().replace(/[^a-zA-Z0-9-]/g, "-"));
+  fs.mkdirSync(directory, { recursive: true });
+  const record = (type, message) => fs.appendFileSync(path.join(directory, sessionId + ".jsonl"), JSON.stringify({ type, sessionId, cwd: process.cwd(), timestamp: new Date().toISOString(), message }) + "\\n");
+  record("user", { role: "user", content: input });
+  const message = { role: "assistant", content: [{ type: "text", text: "Claude done." }] };
+  record("assistant", message);
+  send({ type: "system", subtype: "init", session_id: sessionId });
+  send({ type: "assistant", message });
+  send({ type: "result", subtype: "success", session_id: sessionId, result: "Claude done.", is_error: false });
+});
+`);
+  await chmod(executable, 0o700);
+}
+
 async function waitForRows<T>(read: () => T[], minimum = 2): Promise<T[]> {
   for (let attempt = 0; attempt < 50; attempt += 1) {
     const rows = read();
@@ -118,6 +151,11 @@ before(async () => {
   save.run("kiro.executable", executable, now);
   save.run("kiro.configPath", configPath, now);
   save.run("kiro.sessionPath", sessionPath, now);
+  const claude = path.join(environment.home, "bin", "claude-fixture");
+  await installClaudeFixture(claude);
+  await mkdir(path.join(environment.home, ".claude"), { recursive: true });
+  save.run("claude.executable", claude, now);
+  save.run("claude.configPath", path.join(environment.home, ".claude"), now);
   db.close();
   server = await startDevNode(environment, node, { JOINT_BOB_TYPESAFE_ENDPOINT: `http://127.0.0.1:${classifierPort}/v1/systemone` });
   session = await signIn(environment, node);
@@ -426,4 +464,41 @@ test("the System AI switch turns off only the Joint Bob default", { timeout: 120
   await completed(chat.messages, 2);
   assert.equal(routingEvents(chat.messages).length, 1, "a named configuration is unaffected by the switch");
   await api(node, session, "PUT", "/system-ai", { system: { ...current.body.system, routing: { enabled: true, shareWithRelay: false } } });
+});
+
+test("Bob Auto switches between signed-in agents only for a clear gain and passes prior context", { timeout: 120_000 }, async () => {
+  const selected = await api(node, session, "PUT", "/routing-configs/selection", { configId: "00000000-0000-4000-8000-000000000001" });
+  assert.equal(selected.status, 200);
+  const chat = openChat(node.url, session.cookie, projectId, "kiro:new");
+  sockets.push(chat.socket);
+  await waitFor(chat.messages, () => chat.messages.some((message) => message.type === "ready" && message.engine === "kiro"));
+  const send = (message: string) => chat.socket.send(JSON.stringify({ type: "prompt", message, requestId: randomUUID() }));
+
+  answer = { level: 8, confidence: 0.9 };
+  send("Remember the project marker apple-orchard.");
+  await completed(chat.messages, 1);
+  assert.ok(!chat.messages.some((message) => message.type === "engineChanged"), "signed-out Claude is not a candidate");
+
+  await writeFile(path.join(root, "claude-signed-in"), "fixture");
+  answer = { level: 4, confidence: 0.9 };
+  send("Keep going on the same task.");
+  await completed(chat.messages, 2);
+  assert.ok(!chat.messages.some((message) => message.type === "engineChanged"), "a slight gain is not enough to switch agents");
+
+  answer = { level: 8, confidence: 0.9 };
+  send("Now handle the difficult step.");
+  await completed(chat.messages, 3);
+  const change = chat.messages.find((message) => message.type === "engineChanged");
+  assert.equal(change?.engine, "claude");
+  assert.equal(change?.conversationId, chat.messages.find((message) => message.type === "ready")?.conversationId);
+  assert.equal(routingEvents(chat.messages).at(-1)?.modelId, "opus");
+  const handedOff = await readFile(path.join(root, "claude-prompts"), "utf8");
+  assert.match(handedOff, /apple-orchard/);
+  assert.match(handedOff, /Now handle the difficult step/);
+
+  answer = { level: 4, confidence: 0.05 };
+  send("Continue without changing models.");
+  await completed(chat.messages, 4);
+  assert.equal(routingEvents(chat.messages).at(-1)?.skipped, "low confidence");
+  assert.equal(routingEvents(chat.messages).at(-1)?.fallback, undefined);
 });
