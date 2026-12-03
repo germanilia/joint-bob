@@ -49,7 +49,7 @@ function fixture(selection: "cluster" | "conversation" | "none", failure?: Error
     clusterOfAssistantsProject: () => undefined, memberClusterSubscriptionPools: () => [], poolMemberCompatible: (engine: string, provider: string) => engine === "claude" ? provider === "claude" : engine === "pi", resolveClusterSubscriptionPools: () => selection === "cluster" ? [{ poolId: "pool", poolOwnerNodeId: "node", clusterId: "cluster", manifest: pool }] : [],
     resolveSubscriptionChoice: (accountId: string) => { lookups.push(accountId); return selection === "conversation" ? { kind: "pool", pool } : undefined; },
     poolCandidates: () => profiles,
-    getAutoRespond: async () => undefined, getConversationGoal: async () => { goalReads++; return undefined; },
+    conversationWaitActive: () => false, getAutoRespond: async () => undefined, getConversationGoal: async () => { goalReads++; return undefined; },
     findHarnessSession: () => shared, harnessTurnBusy: () => false, harnessSessionBusy: () => false,
     getSettings: () => ({ autoCompactThreshold: 70 }), markHarnessInput: () => {},
     compactHarnessSession: async (_shared: unknown, compact: () => Promise<void>) => compact(),

@@ -22,14 +22,21 @@ function requiredString(value: unknown, label: string): string {
 
 export async function kiroModels(): Promise<HarnessModel[]> {
   if (!getSettings().kiroEnabled) return [];
-  return kiroSubscriptionModels().catch((error: unknown) => {
+  let stdout: string;
+  try { stdout = await queryKiroCatalogue(); }
+  catch (error) {
     console.warn("Kiro model discovery unavailable", { code: (error as NodeJS.ErrnoException).code });
     return [{ provider: "kiro", id: "default", label: "Kiro default", thinkingLevels: kiroThinkingLevels }];
-  });
+  }
+  return parseKiroCatalogue(stdout);
 }
 
 export async function kiroSubscriptionModels(profile?: ProviderProfile): Promise<HarnessModel[]> {
   if (!getSettings().kiroEnabled) return [];
+  return parseKiroCatalogue(await queryKiroCatalogue(profile));
+}
+
+async function queryKiroCatalogue(profile?: ProviderProfile): Promise<string> {
   const settings = configuredRuntime("kiro", getSettings().runtimes.kiro);
   const env = { ...process.env, KIRO_HOME: settings.configPath, KIRO_NO_AUTO_UPDATE: "1" };
   const run = async (args: string[]) => {
@@ -39,6 +46,10 @@ export async function kiroSubscriptionModels(profile?: ProviderProfile): Promise
   };
   await run(["whoami"]);
   const { stdout } = await run(["chat", "--no-interactive", "--list-models", "--format", "json"]);
+  return stdout;
+}
+
+function parseKiroCatalogue(stdout: string): HarnessModel[] {
   const catalogue = object(JSON.parse(stdout), "model catalogue");
   if (!Array.isArray(catalogue.models)) throw new Error("Invalid Kiro ACP model catalogue");
   return catalogue.models.map((value) => {
