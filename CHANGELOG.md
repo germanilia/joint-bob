@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.356.3 — 2026-12-03
+
+- **The Git tab and Git review stay calm while the project's machine is away:** they already showed that the machine did not answer, but also raised an error message and an error report. The reason is now shown in place only, and the changes appear when the machine answers the next refresh.
+
 ## 2.356.2 — 2026-12-03
 
 - **A team chat shows the same feed wherever you open it:** on the machine that hosts the team, the chat stopped updating for good once its live updates dropped, which a phone does whenever the app is put away or the network changes, so old approval cards stayed on screen. It now keeps updating and follows the live updates again. Access requests and automation requests, shown only on the host before, appear on the cluster's other machines too; automation requests can be decided there, and access requests are answered on the host.

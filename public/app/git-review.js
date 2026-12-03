@@ -41,7 +41,8 @@ const git = {
 };
 
 // Expected refusals the dialog says in its status line, without a toast or an error report.
-const NOT_A_REPOSITORY = 400;
+// 400: the project is not a Git repository. 503: the machine that holds it is away.
+const SAID_IN_PLACE = [400, 503];
 const TOO_MANY_PATHS = 413;
 
 function gitApiUrl(route, params = {}) {
@@ -177,7 +178,7 @@ async function loadChanges() {
   const version = git.viewRequest;
   setStatus("Loading changes…");
   try {
-    const status = await api(gitApiUrl("status"), { quietStatuses: [NOT_A_REPOSITORY] });
+    const status = await api(gitApiUrl("status"), { quietStatuses: SAID_IN_PLACE });
     if (version !== git.viewRequest || !elements.gitReviewDialog.open || git.tab !== "changes") return;
     git.status = status;
     elements.gitReviewBranch.textContent = `${status.branch}${status.upstream ? ` → ${status.upstream}` : ""}${status.ahead ? ` ↑${status.ahead}` : ""}${status.behind ? ` ↓${status.behind}` : ""}`;
@@ -189,8 +190,8 @@ async function loadChanges() {
     setStatus(status.clean ? "Working tree clean" : git.scopePaths === null && git.conversationId ? "Conversation file list unavailable. Refresh or include other pending changes." : "");
   } catch (error) {
     if (version !== git.viewRequest) return;
-    setStatus(error.status === NOT_A_REPOSITORY ? error.cause.message : error.message);
-    if (error.status !== NOT_A_REPOSITORY) toast.error(error.message);
+    setStatus(SAID_IN_PLACE.includes(error.status) ? error.cause.message : error.message);
+    if (!SAID_IN_PLACE.includes(error.status)) toast.error(error.message);
   }
 }
 
@@ -350,14 +351,14 @@ async function loadHistory() {
   const version = git.viewRequest;
   setStatus("Loading history…");
   try {
-    const body = await api(gitApiUrl("history", { limit: 50 }), { quietStatuses: [NOT_A_REPOSITORY] });
+    const body = await api(gitApiUrl("history", { limit: 50 }), { quietStatuses: SAID_IN_PLACE });
     if (version !== git.viewRequest || !elements.gitReviewDialog.open || git.tab !== "history") return;
     git.commits = body.commits;
     renderCommitList(body.commits);
     setStatus(body.commits.length ? "" : "No commits.");
   } catch (error) {
-    setStatus(error.status === NOT_A_REPOSITORY ? error.cause.message : error.message);
-    if (error.status !== NOT_A_REPOSITORY) toast.error(error.message);
+    setStatus(SAID_IN_PLACE.includes(error.status) ? error.cause.message : error.message);
+    if (!SAID_IN_PLACE.includes(error.status)) toast.error(error.message);
   }
 }
 
@@ -720,7 +721,7 @@ async function ensureStatus() {
   if (!git.ready) throw new Error("Select an available repository first");
   const version = git.viewRequest;
   if (!git.status) {
-    const status = await api(gitApiUrl("status"), { quietStatuses: [NOT_A_REPOSITORY] });
+    const status = await api(gitApiUrl("status"), { quietStatuses: SAID_IN_PLACE });
     if (version !== git.viewRequest) return;
     git.status = status;
     elements.gitReviewBranch.textContent = `${status.branch}${status.upstream ? ` → ${status.upstream}` : ""}${status.ahead ? ` ↑${status.ahead}` : ""}${status.behind ? ` ↓${status.behind}` : ""}`;
