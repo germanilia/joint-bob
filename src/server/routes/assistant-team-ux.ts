@@ -469,6 +469,10 @@ export function registerAssistantTeamUxRoutes(): void {
     const { team, profile } = await resolveTeamMemberProfile(teamId, role);
     assertMemberEditable(auth, team, profile);
     const { profileId } = z.object({ profileId: z.string().uuid() }).strict().parse(request.body);
+    const local = await getClusterNode();
+    // Attaching grants the profile to the member, so only one its conversation can already reach may be named.
+    const listed = await browserOperation({ operation: 'profiles', args: { projectId: team.projectId, conversationId: profile.sessionId } }, await humanActor(auth), local.id) as { profiles: Array<{ id: string }> };
+    if (!listed.profiles.some(item => item.id === profileId)) throw new TeamError("This login isn't available to this member's conversation on this machine", 404);
     const db = await personalAssistantDatabase();
     db.prepare('INSERT OR IGNORE INTO personal_assistant_logins (assistant_id, profile_id, created_at) VALUES (?,?,?)').run(profile.id, profileId, new Date().toISOString());
     await syncMemberLoginGrants(profile, team.projectId);
