@@ -1611,6 +1611,8 @@ select.chat-toolbar-control {
 .message-content.md .table-scroll { margin: 0 0 11px; overflow-x: auto; }
 .message-content.md table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .message-content.md th, .message-content.md td { padding: 6px 10px; border: 1px solid var(--line); text-align: start; vertical-align: top; }
+/* Cells break only between words while the table fits: "anywhere" let a narrow column shrink to two letters a line. */
+.message-content.md :is(th, td) { overflow-wrap: break-word; }
 .message-content.md th { background: var(--field); font-weight: 600; }
 
 .message.user {
