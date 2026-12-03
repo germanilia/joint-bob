@@ -808,6 +808,22 @@ async function noticeIfGone(teamId, remoteClusterId) {
   return true;
 }
 
+/**
+ * Follows the changes of a team hosted here. A phone put away, a network change or a restarting server drops the
+ * stream: the chat keeps polling meanwhile, and the stream is opened again until the person leaves the team or
+ * the poll finds it deleted.
+ */
+function followTeam(teamId, here) {
+  const connection = new EventSource(`/api/assistant-teams/${encodeURIComponent(teamId)}/events`);
+  stream = connection;
+  connection.onmessage = () => { if (stream === connection) refresh(false).catch(fail); };
+  connection.onerror = () => {
+    // The browser reconnects a lost connection itself; one the server refused stays closed.
+    if (stream !== connection || connection.readyState !== EventSource.CLOSED) return;
+    setTimeout(() => { if (here === generation && stream === connection) followTeam(teamId, here); }, 5_000);
+  };
+}
+
 async function refresh(force = false) {
   const mine = generation;
   if (!force && (memoryDirty || editingSettings || document.querySelector('.team-modal-dialog[open]'))) return;
@@ -921,18 +937,7 @@ select.addEventListener('change', () => {
   panels.live.append(work.node);
   switchTeamTab('live');
 
-  const connection = new EventSource(`${base()}/events`);
-  stream = connection;
-  connection.onmessage = () => { if (stream === connection) refresh(false).catch(fail); };
-  connection.onerror = () => {
-    if (stream !== connection) return;
-    // The view stays on screen with its buttons, so the team it shows stays too.
-    ++generation; stream = undefined;
-    error.textContent = 'Team updates disconnected. Reselect the team to reconnect.';
-    connection.close();
-    // Deleting a team ends its stream too. A server that does not answer leaves the message above.
-    noticeIfGone(teamId).catch(fail);
-  };
+  followTeam(teamId, here);
   refresh(true).catch(error => {
     // A spinner left turning would say the screen is still coming.
     for (const panel of [panels.assistants, panels.memory, settingsWorkspacePanel]) {
@@ -949,6 +954,8 @@ window.addEventListener('open-team-workspace', async event => {
 });
 window.addEventListener('exit-team-context', () => exitTeamContext());
 window.addEventListener('pagehide', () => { ++generation; stream?.close(); stream = undefined; });
+// A page brought back as it was left, as Back does, opens its team again: nothing in it is being followed any more.
+window.addEventListener('pageshow', event => { if (event.persisted && select.value) select.dispatchEvent(new Event('change')); });
 window.addEventListener('control-center-activated', () => loadTeams().catch(fail));
 document.querySelector('#openControlCenterButton')?.addEventListener('click', () => loadTeams().catch(fail));
 window.addEventListener('app-signed-in', () => loadTeams().catch(() => undefined));

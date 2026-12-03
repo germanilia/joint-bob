@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.356.2 — 2026-12-03
+
+- **A team chat shows the same feed wherever you open it:** on the machine that hosts the team, the chat stopped updating for good once its live updates dropped, which a phone does whenever the app is put away or the network changes, so old approval cards stayed on screen. It now keeps updating and follows the live updates again. Access requests and automation requests, shown only on the host before, appear on the cluster's other machines too; automation requests can be decided there, and access requests are answered on the host.
+- **Team members give browser logins back:** a member's browser stayed open for up to two hours after its task ended, so a later task answered that the login was "open in another conversation". The browser now closes when the task ends, and the saved login stays signed in. It stays open while you watch or drive it, or while it waits for you to sign in. A task no longer takes a login from another task that is still running, and the member's own other conversations no longer show as blocking it.
+- **A team member works on several tasks at once:** up to three, each in a different team conversation. Before, one long task held up everything else asked of that member. Tasks that need the same browser login still take turns.
+
 ## 2.356.1 — 2026-12-03
 
 - **A conversation's changed files are found on another machine:** the agent on the machine that holds the project works out which files a conversation changed, but a page on another machine gave up after 30 seconds with "The operation was aborted due to timeout". It now waits as long as it does for any other agent answer. A machine that does not answer a Git request is also said plainly instead of as an unhandled error.

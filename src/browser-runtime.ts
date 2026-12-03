@@ -236,6 +236,34 @@ export class BrowserRuntime {
     await Promise.all(this.recoveries.values());
   }
 
+  /** Conversations with a team task under way: their browsers are not up for grabs. */
+  private readonly runningTurns = new Set<string>();
+
+  /** Runs a team member's task, then closes the browsers its conversation holds, so the next task can
+      use those logins. One a person is watching, driving or asked to sign in to stays open. */
+  async holdForTurn<T>(projectId: string, conversationId: string, turn: () => Promise<T>): Promise<T> {
+    const key = `${projectId}\n${conversationId}`;
+    this.runningTurns.add(key);
+    try { return await turn(); }
+    finally {
+      this.runningTurns.delete(key);
+      // The task's own outcome stands; a browser that would not close is left to the idle timeout.
+      await this.releaseTurnBrowsers(projectId, conversationId)
+        .catch(error => console.error("Failed to close the browser of a finished task", { projectId, conversationId, error: message(error) }));
+    }
+  }
+
+  private async releaseTurnBrowsers(projectId: string, conversationId: string): Promise<void> {
+    void this.ready();
+    for (const row of this.store.list({ projectId, conversationId })) {
+      if (!row.profileId || (row.state !== "running" && !row.restoreOnRestart)) continue;
+      await this.recoveries.get(row.id);
+      const live = this.sessions.get(row.id);
+      const forPerson = this.store.loginRequest(row.id) !== null || (live ? live.human !== null || live.viewers.size > 0 : this.store.recoveryHuman(row.id) !== null);
+      if (!forPerson) await this.closeProfileSessions(row.profileId);
+    }
+  }
+
   /** accessNodeId is the machine the caller authenticated as; it defaults to the conversation's app node. */
   async create(input: BrowserStart, credentialOrigins: string[] = [], options: { accessNodeId?: string } = {}): Promise<BrowserSessionView> {
     const start = browserStartSchema.parse(input);
@@ -256,7 +284,7 @@ export class BrowserRuntime {
   }
 
   /** Topics of one assistant share its browser logins one at a time. While another topic is
-      using the profile — a command running, a person watching or signing in, a restore in
+      using the profile — its task still running, a command running, a person watching or signing in, a restore in
       progress, or activity in the last minute — this start waits; once that browser is idle
       it is closed and this topic takes over. Only a topic granted the profile ever waits. */
   private async takeTurnWithSiblingTopic(start: BrowserStart, accessNodeId: string, deadline: number): Promise<void> {
@@ -266,7 +294,8 @@ export class BrowserRuntime {
       if (!holder || holder.projectId !== start.projectId || holder.conversationId === start.conversationId
         || !sameAssistantTopics(start.projectId, holder.conversationId, start.conversationId)) return;
       const live = this.sessions.get(holder.id);
-      const busy = this.recoveries.has(holder.id) || this.store.loginRequest(holder.id) !== null || (live && (live.restoring || live.human !== null || live.activeOperations > 0
+      const busy = this.runningTurns.has(`${holder.projectId}\n${holder.conversationId}`)
+        || this.recoveries.has(holder.id) || this.store.loginRequest(holder.id) !== null || (live && (live.restoring || live.human !== null || live.activeOperations > 0
         || live.viewers.size > 0 || live.lastActivityAt > Date.now() - 60_000));
       if (!busy) { await this.closeProfileSessions(start.profileId!); return; }
       if (Date.now() > deadline) throw new Error("Another topic of this assistant is using this browser login. Try again when it finishes.");

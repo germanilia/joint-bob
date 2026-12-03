@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { api, signIn } from './dev-nodes.js';
@@ -63,6 +64,18 @@ test('a cluster member steers a team hosted on another machine: sees it, sends i
     // The host's own people steer it through the same hub, with nothing remote in between.
     const own = await api<any>(host, hostAuth, 'GET', '/team-hub?fresh=1');
     assert.equal(own.body.teams.find((entry: any) => entry.id === team.id)?.local, true);
+    // The chat shows the same cards on both machines: access and automation requests are read and decided from either.
+    for (const [node, auth] of [[member, memberAuth], [host, hostAuth]] as const) {
+      const access = await api<any>(node, auth, 'GET', `/team-hub/${team.id}/access-requests`);
+      assert.equal(access.status, 200, JSON.stringify(access.body));
+      assert.deepEqual(access.body, { requests: [] });
+      const automations = await api<any>(node, auth, 'GET', `/team-hub/${team.id}/automations`);
+      assert.equal(automations.status, 200, JSON.stringify(automations.body));
+      assert.deepEqual([automations.body.automations, automations.body.requests], [[], []]);
+      const unknown = await api<any>(node, auth, 'POST', `/team-hub/${team.id}/automations/requests/${randomUUID()}/decide`, { decision: 'approve' });
+      assert.equal(unknown.status, 404, JSON.stringify(unknown.body));
+      assert.match(unknown.body.error, /Unknown team automation request/);
+    }
   } finally { await stop(); }
 });
 

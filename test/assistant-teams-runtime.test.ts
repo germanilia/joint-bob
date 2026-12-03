@@ -82,6 +82,8 @@ test('picked members with free roles keep their own settings; assignment and mac
 test('real team HTTP to queue to synthetic provider: subject continuity, isolation and receipts', { timeout: 120_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'team-queue-'));
   const requests: any[] = [];
+  let finishHeld!: () => void;
+  const held = new Promise<void>(resolve => { finishHeld = resolve; });
   const provider = createServer(async (req, res) => {
     let body = ''; for await (const part of req) body += part;
     const input = JSON.parse(body);
@@ -96,6 +98,7 @@ test('real team HTTP to queue to synthetic provider: subject continuity, isolati
     const request = requests.at(-1);
     const serialized = JSON.stringify(request.messages);
     const lastUser = JSON.stringify([...request.messages].reverse().find((m: any) => m.role === 'user')?.content ?? '');
+    if (String(lastUser).includes('HELD_LONG_TASK')) await held;
     if (serialized.includes('LIVE_BOB_DELEGATION') && !String(lastUser).includes('stored INTERNAL ONLY child results') && !request.messages.some((m: any) => m.role === 'tool')) {
       if (!request.tools?.some((t: any) => t.function.name === 'mcp__joint_bob__team_delegate')) {
         res.write(chunk({ role: 'assistant', content: `MISSING_TEAM_TOOLS:${JSON.stringify(request.tools?.map((t: any) => t.function.name))}` }, null)); res.write(chunk({}, 'stop')); res.end('data: [DONE]\n\n'); return;
@@ -170,6 +173,19 @@ test('real team HTTP to queue to synthetic provider: subject continuity, isolati
     assert.match(serialized, /OWN_QA_INSTRUCTIONS/, 'a member brings its own instructions');
     assert.doesNotMatch(serialized, /PRIVATE_SKILL_MUST_NOT_LEAK|PRIVATE_INSTRUCTIONS_MUST_NOT_LEAK/, 'machine skills outside the app still stay out');
     assert.ok(qaRequests.every(request => !(request.tools ?? []).some((tool: any) => /bash|terminal/.test(tool.function?.name))), "the member's own terminal policy applies");
+    // One member works on several conversations at once; inside one conversation the order holds.
+    const long = api<any>(node, auth, 'POST', endpoint, { subjectId: 'long', requestId: randomUUID(), message: 'HELD_LONG_TASK' });
+    const heldBy = Date.now() + 20_000;
+    while (!requests.some(r => JSON.stringify(r.messages).includes('HELD_LONG_TASK'))) {
+      assert.ok(Date.now() < heldBy, 'the long task reached the model');
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    const quick = await api<any>(node, auth, 'POST', endpoint, { subjectId: 'quick', requestId: randomUUID(), message: 'Quick question meanwhile' });
+    assert.equal(quick.status, 200, `another conversation does not wait for the long task: ${JSON.stringify(quick.body)}`);
+    const behind = await api<any>(node, auth, 'POST', endpoint, { subjectId: 'long', requestId: randomUUID(), message: 'Next in the same conversation' });
+    assert.equal(behind.status, 409, 'the same conversation runs one task at a time');
+    finishHeld();
+    assert.equal((await long).status, 200);
     // Actual Bob Pi tools -> durable child -> stored-result continuation, without an in-memory wait tool.
     const bobRequest = randomUUID();
     const delegated = await api<any>(node, auth, 'POST', `/assistant-teams/${team.id}/agents/bob/turn`, { subjectId: 'delegated', requestId: bobRequest, message: 'LIVE_BOB_DELEGATION' });

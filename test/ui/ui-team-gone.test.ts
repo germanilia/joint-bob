@@ -145,7 +145,6 @@ test('a member can be picked and roles saved after the team updates disconnected
   const errors: string[] = [];
   page.on('pageerror', (error: Error) => errors.push(error.message));
   await page.evaluate(() => window.dispatchEvent(new Event('test-drop-team-updates')));
-  assert.match(await page.getByTestId('team-error').textContent() ?? '', /Team updates disconnected/);
 
   await page.getByTestId('team-member-select-chief').click();
   await page.getByTestId('team-member-connect-chief').waitFor({ timeout: 10_000 });

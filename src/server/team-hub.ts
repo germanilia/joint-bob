@@ -5,6 +5,8 @@ import { requireClusterMember, type ClusterMember } from '../assistant-teams/acc
 import { TeamError } from '../assistant-teams/store.js';
 import type { TeamRequestView } from '../assistant-teams/assignments.js';
 import type { TeamProposal } from '../assistant-teams/proposals.js';
+import type { TeamAccessRequest } from '../assistant-teams/access-requests.js';
+import type { listTeamAutomations, TeamAutomationRequest } from '../assistant-teams/automations.js';
 import { signedMachinePost } from './machine-post.js';
 import { operate, type Operation } from './routes/assistant-teams.js';
 import { peers } from './saved-commands.js';
@@ -149,6 +151,19 @@ export async function hubDecideProposal(session: AuthSession, teamId: string, pr
   const result = await call<{ proposal: TeamProposal }>(member, team.hostNodeId, 'decide_proposal', { teamId, proposalId, decision });
   held.clear();
   return result;
+}
+/** What else waits in the chat for a person: access a member asked for, and automations it proposed. */
+export async function hubAccessRequests(session: AuthSession, teamId: string): Promise<TeamAccessRequest[]> {
+  const { team, member } = await teamFor(session, teamId);
+  return (await call<{ requests: TeamAccessRequest[] }>(member, team.hostNodeId, 'access_requests', { teamId })).requests;
+}
+export async function hubAutomations(session: AuthSession, teamId: string): Promise<Awaited<ReturnType<typeof listTeamAutomations>>> {
+  const { team, member } = await teamFor(session, teamId);
+  return call(member, team.hostNodeId, 'automations', { teamId });
+}
+export async function hubDecideAutomation(session: AuthSession, teamId: string, requestId: string, decision: 'approve' | 'reject'): Promise<{ request: TeamAutomationRequest }> {
+  const { team, member } = await teamFor(session, teamId);
+  return call(member, team.hostNodeId, 'decide_automation', { teamId, requestId, decision });
 }
 /** Deletes a team on its host. Everyone's cached overview is dropped, so no picker keeps offering it. */
 export async function hubDelete(session: AuthSession, teamId: string): Promise<{ deleted: string }> {

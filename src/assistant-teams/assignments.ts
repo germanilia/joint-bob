@@ -279,8 +279,10 @@ export async function delegateTeamAssignment(parentId:string,role:TeamRole,messa
  wakeTeamWork(parent.teamId);return child;
 }
 const executing=new Set<string>();
-/** Members with a turn under way, as `teamId:role`: the next turn for them starts when it ends. */
-const busyMembers=new Set<string>();
+/** The conversations each member has a turn under way in, by `teamId:role`. */
+const memberTurns=new Map<string,Set<string>>();
+/** A member works on a few conversations at once; inside one conversation its turns keep their order. */
+const MEMBER_TURN_LIMIT=3;
 /** Capability listing may occur while a real dispatcher is opening Pi, just before promptStarted. */
 export function teamDispatchActive(assignmentId:string):boolean {return executing.has(assignmentId);}
 async function complete(a:TeamAssignment,text:string,conversationId:string) {
@@ -323,10 +325,11 @@ async function requeueRetry(assignmentId:string):Promise<void> {
  transaction(db,()=>{saveAssignment(db,a);saveWork(db,w);});
  wakeTeamWork(a.teamId);
 }
-/** False when the member was busy and nothing was started: only a turn that ran wakes the queue again. */
+/** False when nothing was started, because the conversation is taken or the member is at its limit: only a turn that ran wakes the queue again. */
 async function dispatch(a:TeamAssignment):Promise<boolean> {
- const member=`${a.teamId}:${a.role}`;
- if(executing.has(a.id)||busyMembers.has(member))return false;executing.add(a.id);busyMembers.add(member);
+ const member=`${a.teamId}:${a.role}`,turns=memberTurns.get(member)??new Set<string>(),conversation=a.subjectId??a.id;
+ if(executing.has(a.id)||turns.has(conversation)||turns.size>=MEMBER_TURN_LIMIT)return false;
+ executing.add(a.id);memberTurns.set(member,turns.add(conversation));
  try {
   const db=await assignmentDatabase(),w=work(db,a.id);if(!w||w.phase!=='queued'||!a.subjectId)return true;
   try {await requireTeamExecution(a.teamId,a.requestedBy);}catch{a.state='cancelled';w.phase='held';w.reason='membership_removed_before_dispatch';transaction(db,()=>{saveAssignment(db,a);saveWork(db,w);});return true;}
@@ -348,7 +351,7 @@ async function dispatch(a:TeamAssignment):Promise<boolean> {
    await deliverTeamOutbox(a.teamId);
   }
   throw error;
- }finally{executing.delete(a.id);busyMembers.delete(member);}
+ }finally{executing.delete(a.id);turns.delete(conversation);}
  return true;
 }
 /**
@@ -520,7 +523,7 @@ async function recoverTeamWorkOnce(teamId:string):Promise<void> {
   const behindRetry=all.some((o,index)=>index<position&&o.subjectId===a.subjectId&&o.role===a.role&&work(db,o.id)?.reason==='provider_busy');
   if(a.state==='queued'&&a.subjectId&&work(db,a.id)?.phase==='queued'&&!behindRetry) {
    // Do not wait here: Bob may be running while his child is queued. Completion wakes the durable ledger.
-   // The member's next waiting message starts once this one ends, however it ends.
+   // What waits for this one starts once it ends, however it ends.
    void dispatch(a).catch(()=>true).then(ran=>{if(ran)wakeTeamWork(teamId);});
   }else await publishTeamResult(a.id);
  }

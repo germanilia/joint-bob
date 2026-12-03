@@ -17,6 +17,7 @@ import { enqueueSystemPrompt } from "../prompt-queue.js";
 import { getProject, listProjects, listWorkspaces } from "../store.js";
 import { clusterPeerMayAccessProject } from "./cluster-helpers.js";
 import { broadcastToProject, wakeQueuedConversations } from "./realtime.js";
+import { sameAssistantTopics } from "../assistant-resources.js";
 import { isPeerUnreachable } from "./peer-availability.js";
 import { peerSnapshot, staleSnapshotReason } from "./peer-snapshots.js";
 import { peerWebSocket } from "../relay/transport.js";
@@ -375,7 +376,10 @@ export async function localBrowserOperation(input: BrowserOperation, actor: Brow
   const profileState = (profileId: string, projectId: string, conversationId?: string) => {
     const holder = service.profileHolder(profileId);
     if (!holder) return "idle" as const;
-    return holder.projectId === projectId && holder.conversationId === conversationId ? "open-here" as const : "in-use" as const;
+    if (holder.projectId === projectId && holder.conversationId === conversationId) return "open-here" as const;
+    // Another topic of the same assistant is no obstacle: starting the browser waits for its turn.
+    const sibling = conversationId && holder.projectId === projectId && sameAssistantTopics(projectId, holder.conversationId, conversationId);
+    return sibling ? "idle" as const : "in-use" as const;
   };
   switch (operation.operation) {
     case "start": {

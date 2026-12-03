@@ -36,6 +36,7 @@ const profileSchema = z.object({
 import { addRoutingScopeTopic, personalAssistantDatabase, routingScopeTopicIds } from "../../personal-assistants.js";
 import { removeAssistantCapabilities } from "../../assistant-capabilities.js";
 import { disconnectTelegram } from "../telegram.js";
+import { browserRuntime } from "../browser.js";
 
 /** What the person wrote, without the instructions and context added to the agent's copy of a turn. */
 function withoutAssistantContext(text: string): string {
@@ -242,7 +243,9 @@ async function executeAssistantTurn(accountId: string, entry: AssistantEntry, se
   return (await getPersonalAssistantTurn(accountId, entry.id, input.requestId))!;
 }
 async function processAssistantTurn(accountId: string, entry: AssistantEntry, session: AuthSession, input: z.infer<typeof turnSchema>, origin: TurnOrigin, options?: AssistantAutomationTurnOptions): Promise<Awaited<ReturnType<typeof getPersonalAssistantTurn>> & {}> {
-  return serializeAssistantTurn(entry.id, async () => {
+  // A team member works on several conversations at once; each conversation, like a personal assistant, one turn at a time.
+  const queue = options?.team ? `${entry.id}:${options.team.assignment.subjectId}` : entry.id;
+  return serializeAssistantTurn(queue, async () => {
     if (options?.team) await validateTeamAssignment(options.team.assignment);
     const repeated = await getPersonalAssistantTurn(accountId, entry.id, input.requestId);
     if (repeated) {
@@ -262,7 +265,8 @@ async function processAssistantTurn(accountId: string, entry: AssistantEntry, se
       const project = await asNode(() => getProject(team.projectId));
       if (!project) throw new Error('Team project unavailable');
       const initiator: AuthSession = { ...session, accountId: member.accountId, username: member.username, email: null, homeNodeId: member.homeNodeId };
-      return executeAssistantTurn(accountId, profile, initiator, input, { ...destination, message: input.message, isNew: false }, project, 'assistant', { label: options.label, origin: 'assistant', team: options.team, automationProfile: { accountId, profileId: null } });
+      return browserRuntime().holdForTurn(project.id, destination.sessionId, () =>
+        executeAssistantTurn(accountId, profile, initiator, input, { ...destination, message: input.message, isNew: false }, project, 'assistant', { label: options.label, origin: 'assistant', team: options.team, automationProfile: { accountId, profileId: null } }));
     }
     if (await teamConversation(entry.projectId, entry.sessionId)) throw new Error('Team assistant requires a team assignment');
     const context = await assistantRoutingContext(accountId, entry, session, true);

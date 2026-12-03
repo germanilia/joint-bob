@@ -58,7 +58,6 @@ test('past work can still be inspected after the team update stream disconnects'
   const inspect = page.getByRole('button', { name: 'Inspect execution →', exact: true });
   await inspect.waitFor({ timeout: 30_000 });
   await page.evaluate(() => window.dispatchEvent(new Event('test-disconnect-team-updates')));
-  assert.match(await page.getByTestId('team-error').textContent() ?? '', /Team updates disconnected/);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   const traceLoaded = page.waitForResponse(response => {

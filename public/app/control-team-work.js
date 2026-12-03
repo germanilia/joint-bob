@@ -104,6 +104,11 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     const head = makeNode('div', 'team-row-head');
     head.append(makeNode('strong', '', `${KIND_TITLES[req.kind] || req.kind}: ${req.label}`), makeNode('span', 'team-muted', `for ${nameOf(req.targetRole)}${left}`));
     item.append(head, makeNode('p', '', req.why));
+    // The request shows wherever the chat is open; secrets, sign-ins and connections are added on the team's own machine.
+    if (!isLocal) {
+      item.append(makeNode('p', 'team-muted', `Answer this on ${hostName}, where the team keeps its secrets and sign-ins.`));
+      return item;
+    }
     item.append(makeNode('p', 'team-muted', 'What you type here never goes into the chat. Change or remove it later under Members.'));
 
     const actions = makeNode('div', 'team-row-actions');
@@ -236,7 +241,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   }
 
   const decideAutomation = (requestId, decision) => run(async () => {
-    await api(`/api/assistant-teams/${encodeURIComponent(teamId)}/automations/requests/${encodeURIComponent(requestId)}/decide`, { method: 'POST', body: { decision } });
+    await api(`/api/team-hub/${encodeURIComponent(teamId)}/automations/requests/${encodeURIComponent(requestId)}/decide`, { method: 'POST', body: { decision } });
     await refresh();
   });
 
@@ -386,8 +391,8 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       loaded = await Promise.all([
         api(`/api/team-hub/${encodeURIComponent(teamId)}/requests`, quiet),
         api(`/api/team-hub/${encodeURIComponent(teamId)}/proposals`, quiet).catch(() => ({ proposals: [] })),
-        isLocal ? api(`/api/assistant-teams/${encodeURIComponent(teamId)}/automations`, quiet).catch(() => ({ automations: [], requests: [] })) : Promise.resolve({ automations: [], requests: [] }),
-        isLocal ? api(`/api/assistant-teams/${encodeURIComponent(teamId)}/access-requests`, quiet).catch(() => ({ requests: [] })) : Promise.resolve({ requests: [] }),
+        api(`/api/team-hub/${encodeURIComponent(teamId)}/automations`, quiet).catch(() => ({ automations: [], requests: [] })),
+        api(`/api/team-hub/${encodeURIComponent(teamId)}/access-requests`, quiet).catch(() => ({ requests: [] })),
       ]);
     } catch (error) {
       if (error.status === 404 && (!isCurrent() || await noticeIfGone())) return;
@@ -452,16 +457,19 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   }
 
   /** Who was asked, how it stands, and since when, so slow work can be told from stuck work. */
-  function delegatedLine(part) {
+  function delegatedLine(view, part) {
     const line = makeNode('p', 'team-muted team-turn-delegated', `Asked ${nameOf(part.role)} · ${part.state.replaceAll('_', ' ')}`);
     if (part.state === 'running' && part.startedAt) line.append(' · since ', timeNode(part.startedAt), ' · ', elapsedNode(part.startedAt));
-    else if (part.state === 'queued' && memberBusy(part.role)) line.append(' · waiting for its earlier task');
+    else if (part.state === 'queued' && memberBusy(view, part.role)) line.append(' · waiting for its earlier task');
     else if (part.state !== 'queued' && part.startedAt && part.finishedAt) line.append(' · ', timeNode(part.finishedAt), ` · took ${duration(part.startedAt, part.finishedAt)}`);
     return line;
   }
 
-  /** A member runs one task at a time, whichever request it came from. */
-  const memberBusy = role => lastRequests.some(view => view.assignments.some(part => part.role === role && part.state === 'running'));
+  /** A member runs one task per conversation, and three at once (MEMBER_TURN_LIMIT on the server). */
+  const memberBusy = (view, role) => {
+    const running = lastRequests.flatMap(other => other.assignments.filter(part => part.role === role && part.state === 'running').map(() => other.subject?.id));
+    return running.length >= 3 || running.includes(view.subject?.id);
+  };
 
   /** Asked when the team could not tell which conversation a message is for. */
   function whichConversation(part) {
@@ -516,7 +524,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       item.append(whichConversation(publisher), turnActions(view, null));
       return item;
     }
-    for (const part of view.assignments.filter(entry => entry.delegated)) item.append(delegatedLine(part));
+    for (const part of view.assignments.filter(entry => entry.delegated)) item.append(delegatedLine(view, part));
     if (publisher?.result) {
       const reply = bubble(who, 'team-msg-reply');
       if (publisher.finishedAt) reply.firstChild.append(' · ', timeNode(publisher.finishedAt, 'team-msg-time'));

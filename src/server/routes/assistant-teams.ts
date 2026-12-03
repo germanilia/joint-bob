@@ -11,6 +11,8 @@ import { requireClusterMember, requirePeerClusterMember, requireTeamMember, team
 import { createTeam, deleteTeam, getTeam, getTeamAssignment, listTeamAgents, listTeams, prepareTeamProject, resolveTeamExecutor, saveTeamSettings, announceTeamChange, onTeamChange, teamDatabase, TeamError } from '../../assistant-teams/store.js';
 import { runBrowserTeamAssignment, confirmTeamInquiry, wakeTeamWork, resolveTeamApproval, teamWorkStatus, routeTeamAssignment, listTeamRequests, startTeamRequest, cancelTeamRequest, retryTeamRequest } from '../../assistant-teams/assignments.js';
 import { decideTeamProposal, listAssistantAttachedSecrets, listTeamProposals } from '../../assistant-teams/proposals.js';
+import { listTeamAccessRequests } from '../../assistant-teams/access-requests.js';
+import { decideTeamAutomationRequest, listTeamAutomations } from '../../assistant-teams/automations.js';
 import { teamAgentReadiness } from '../../assistant-teams/runtime.js';
 import { assistantLoginProfileIds, getPersonalAssistantById, listPersonalAssistants, personalAssistantDatabase, type PersonalAssistant } from '../../personal-assistants.js';
 import { listWebhookSkills } from '../../webhook-skills.js';
@@ -47,6 +49,9 @@ const operations = {
   retry: z.object({ teamId: id, ref: z.string().max(64).nullable() }).strict(),
   proposals: z.object({ teamId: id, limit: z.number().int().min(1).max(200).optional() }).strict(),
   decide_proposal: z.object({ teamId: id, proposalId: z.string().uuid(), decision: z.enum(['approve', 'reject']) }).strict(),
+  access_requests: z.object({ teamId: id }).strict(),
+  automations: z.object({ teamId: id }).strict(),
+  decide_automation: z.object({ teamId: id, requestId: z.string().uuid(), decision: z.enum(['approve', 'reject']) }).strict(),
   delete: z.object({ teamId: id }).strict(),
 };
 export type Operation = keyof typeof operations;
@@ -105,6 +110,12 @@ export async function operate(member: ClusterMember, operation: Operation, body:
   if (operation === 'decide_proposal') {
     const parsed = operations.decide_proposal.parse(input);
     return { proposal: await decideTeamProposal(actor, parsed.proposalId, parsed.decision), snapshotRevision };
+  }
+  if (operation === 'access_requests') return { requests: await listTeamAccessRequests(target.teamId, 30), snapshotRevision };
+  if (operation === 'automations') return { ...await listTeamAutomations(target.teamId, 50), snapshotRevision };
+  if (operation === 'decide_automation') {
+    const parsed = operations.decide_automation.parse(input);
+    return { request: await decideTeamAutomationRequest(parsed.teamId, parsed.requestId, parsed.decision, { kind: 'human', accountId: actor.accountId }), snapshotRevision };
   }
   const update = operations.settings.parse(input);
   const updatedTeam = await saveTeamSettings(actor, update.settings, update.expectedRevision, update.name);

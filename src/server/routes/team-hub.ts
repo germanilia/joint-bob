@@ -3,7 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import type { AuthSession } from '../../auth.js';
 import { TeamError } from '../../assistant-teams/store.js';
-import { hubAssign, hubRoute, hubCancel, hubDecideProposal, hubDelete, hubOverview, hubProposals, hubRequests, hubRetry } from '../team-hub.js';
+import { hubAccessRequests, hubAssign, hubAutomations, hubRoute, hubCancel, hubDecideAutomation, hubDecideProposal, hubDelete, hubOverview, hubProposals, hubRequests, hubRetry } from '../team-hub.js';
 import { app } from '../state.js';
 
 // The app's view of the teams of the person's clusters, wherever they run: see ../team-hub.ts.
@@ -43,5 +43,11 @@ app.get('/api/team-hub/:teamId/proposals', route(async (request, session) => ({ 
 app.post('/api/team-hub/:teamId/proposals/:proposalId/decide', route(async (request, session) => {
   const body = z.object({ decision: z.enum(['approve', 'reject']) }).strict().parse(request.body);
   return hubDecideProposal(session, teamId.parse(request.params.teamId), z.string().uuid().parse(request.params.proposalId), body.decision);
+}));
+app.get('/api/team-hub/:teamId/access-requests', route(async (request, session) => ({ requests: await hubAccessRequests(session, teamId.parse(request.params.teamId)) })));
+app.get('/api/team-hub/:teamId/automations', route(async (request, session) => hubAutomations(session, teamId.parse(request.params.teamId))));
+app.post('/api/team-hub/:teamId/automations/requests/:requestId/decide', route(async (request, session) => {
+  const body = z.object({ decision: z.enum(['approve', 'reject']) }).strict().parse(request.body);
+  return hubDecideAutomation(session, teamId.parse(request.params.teamId), z.string().uuid().parse(request.params.requestId), body.decision);
 }));
 app.delete('/api/team-hub/:teamId', route(async (request, session) => hubDelete(session, teamId.parse(request.params.teamId))));
