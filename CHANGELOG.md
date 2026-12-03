@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.356.0 — 2026-12-03
+
+- **Choose Full Auto or lock an agent:** a new conversation starts on Full Auto, which compares models across the subscriptions you are signed in to. Pick an agent to keep automatic model and effort selection inside it; a model you pick yourself stays pinned.
+- **The Git tab and Git review stay calm without a repository:** on a project that is not a Git repository they showed the reason in place and also raised an error message and an error report, again on every refresh of the tab. The reason is now shown in place only, and so is a conversation with too many pending files to sort.
+
 ## 2.355.5 — 2026-12-03
 
 - **Scheduled runs no longer fail at cleanup:** a run with "Clean up after run" finished its work and was then marked failed with "Automation worktree … still has active work; it was retained", because the end of the turn was announced a moment before the conversation counted as idle. The announcement now follows, so the worktree is removed and the run succeeds.

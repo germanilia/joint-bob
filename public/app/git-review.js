@@ -40,6 +40,10 @@ const git = {
   storyLoad: null,
 };
 
+// Expected refusals the dialog says in its status line, without a toast or an error report.
+const NOT_A_REPOSITORY = 400;
+const TOO_MANY_PATHS = 413;
+
 function gitApiUrl(route, params = {}) {
   return projectGitUrl(git.target, route, params);
 }
@@ -173,7 +177,7 @@ async function loadChanges() {
   const version = git.viewRequest;
   setStatus("Loading changes…");
   try {
-    const status = await api(gitApiUrl("status"));
+    const status = await api(gitApiUrl("status"), { quietStatuses: [NOT_A_REPOSITORY] });
     if (version !== git.viewRequest || !elements.gitReviewDialog.open || git.tab !== "changes") return;
     git.status = status;
     elements.gitReviewBranch.textContent = `${status.branch}${status.upstream ? ` → ${status.upstream}` : ""}${status.ahead ? ` ↑${status.ahead}` : ""}${status.behind ? ` ↓${status.behind}` : ""}`;
@@ -185,8 +189,8 @@ async function loadChanges() {
     setStatus(status.clean ? "Working tree clean" : git.scopePaths === null && git.conversationId ? "Conversation file list unavailable. Refresh or include other pending changes." : "");
   } catch (error) {
     if (version !== git.viewRequest) return;
-    setStatus(error.message);
-    toast.error(error.message);
+    setStatus(error.status === NOT_A_REPOSITORY ? error.cause.message : error.message);
+    if (error.status !== NOT_A_REPOSITORY) toast.error(error.message);
   }
 }
 
@@ -233,7 +237,7 @@ async function loadConversationScope(refresh = false) {
   setStatus("Asking the coding agent which pending files it changed…");
   showLoading(elements.gitReviewList, "Asking the coding agent which files it changed…");
   try {
-    const scope = await api(gitApiUrl("scope", { conversationId: git.conversationId, refresh: refresh ? "1" : undefined }));
+    const scope = await api(gitApiUrl("scope", { conversationId: git.conversationId, refresh: refresh ? "1" : undefined }), { quietStatuses: [TOO_MANY_PATHS] });
     if (request !== git.scopeRequest || !elements.gitReviewDialog.open) return;
     git.scopePaths = scope.paths;
     git.lastHarness = scope.lastHarness;
@@ -245,7 +249,7 @@ async function loadConversationScope(refresh = false) {
   } catch (error) {
     git.scopePaths = null;
     git.scopeError = error.message;
-    setStatus(`Could not identify conversation files: ${error.message}`);
+    setStatus(`Could not identify conversation files: ${error.status === TOO_MANY_PATHS ? error.cause.message : error.message}`);
   }
 }
 
@@ -346,12 +350,15 @@ async function loadHistory() {
   const version = git.viewRequest;
   setStatus("Loading history…");
   try {
-    const body = await api(gitApiUrl("history", { limit: 50 }));
+    const body = await api(gitApiUrl("history", { limit: 50 }), { quietStatuses: [NOT_A_REPOSITORY] });
     if (version !== git.viewRequest || !elements.gitReviewDialog.open || git.tab !== "history") return;
     git.commits = body.commits;
     renderCommitList(body.commits);
     setStatus(body.commits.length ? "" : "No commits.");
-  } catch (error) { setStatus(error.message); toast.error(error.message); }
+  } catch (error) {
+    setStatus(error.status === NOT_A_REPOSITORY ? error.cause.message : error.message);
+    if (error.status !== NOT_A_REPOSITORY) toast.error(error.message);
+  }
 }
 
 function renderCommitList(commits) {
@@ -713,7 +720,7 @@ async function ensureStatus() {
   if (!git.ready) throw new Error("Select an available repository first");
   const version = git.viewRequest;
   if (!git.status) {
-    const status = await api(gitApiUrl("status"));
+    const status = await api(gitApiUrl("status"), { quietStatuses: [NOT_A_REPOSITORY] });
     if (version !== git.viewRequest) return;
     git.status = status;
     elements.gitReviewBranch.textContent = `${status.branch}${status.upstream ? ` → ${status.upstream}` : ""}${status.ahead ? ` ↑${status.ahead}` : ""}${status.behind ? ` ↓${status.behind}` : ""}`;
