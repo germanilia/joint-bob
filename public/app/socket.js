@@ -204,6 +204,7 @@ function websocketUrl(sessionPath) {
   else if (state.newSessionWorktreeId === "") url.searchParams.set("worktree", "project");
   else if (state.newSessionWorktreeId) url.searchParams.set("worktreeId", state.newSessionWorktreeId);
   if (state.newSessionSecretAccountIds.length) url.searchParams.set("secretAccountIds", state.newSessionSecretAccountIds.join(","));
+  if (state.newSessionRoutingScope) url.searchParams.set("routingScope", state.newSessionRoutingScope);
   return url.toString();
 }
 
@@ -221,6 +222,7 @@ export function openSession(sessionPath, title = "New conversation", preserveCha
   if (sessionPath && !state.harnesses.some(({ newSessionPath }) => newSessionPath === sessionPath)) {
     state.newSessionSecretAccountIds = [];
     state.newSessionWorktreeId = null;
+    state.newSessionRoutingScope = null;
   }
   // Timers belong to the conversation being left. The ready payload restores
   // persisted totals and any turn still running in the conversation being opened.
@@ -281,6 +283,7 @@ export function openSession(sessionPath, title = "New conversation", preserveCha
     state.pendingSessionColor = pending.color;
     state.activeNodeId = pending.nodeId;
     state.newSessionSecretAccountIds = pending.secretIds;
+    state.newSessionRoutingScope = pending.routingScope;
     if (!pending.worktree) {
       setStatus("Creating worktree…", false, true);
       if (!preserveChat) {
@@ -406,6 +409,7 @@ export function handleSocketPayload(payload, scrollOnReady = false) {
     if (openingDraft && !pendingWorktree && scrollOnReady) elements.messageInput.focus({ preventScroll: true });
     state.activeSessionId = payload.sessionId || state.activeSessionId;
     state.activeConversationId = payload.conversationId || payload.sessionId || null;
+    state.newSessionRoutingScope = null;
     state.activeConversationProjectId = payload.project?.id || state.activeProjectId;
     refreshBudgetNotice();
     activityReady(payload);
@@ -625,7 +629,7 @@ export function handleSocketPayload(payload, scrollOnReady = false) {
     return;
   }
   if (payload.type === "routingMode") {
-    updateRoutingMode({ active: payload.active !== false, mode: payload.mode === "manual" ? "manual" : "auto", ...(payload.classifierId ? { classifierId: payload.classifierId } : {}), ...(payload.editable !== undefined ? { editable: payload.editable } : {}), warning: payload.warning || "" });
+    updateRoutingMode({ active: payload.active !== false, mode: payload.mode === "manual" ? "manual" : "auto", scope: payload.scope, ...(payload.classifierId ? { classifierId: payload.classifierId } : {}), ...(payload.editable !== undefined ? { editable: payload.editable } : {}), warning: payload.warning || "" });
     return;
   }
   // The harness refused to start this prompt (quota, auth, crash). It stays

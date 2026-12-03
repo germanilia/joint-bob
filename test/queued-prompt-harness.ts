@@ -144,8 +144,9 @@ export function stopServer(server: Server | undefined): Promise<void> {
   return new Promise<void>((resolve) => server.close(() => resolve()));
 }
 
-export function openChat(baseUrl: string, cookie: string, projectId: string, sessionPath: string): { socket: WebSocket; messages: Array<Record<string, unknown>> } {
+export function openChat(baseUrl: string, cookie: string, projectId: string, sessionPath: string, params: Record<string, string> = {}): { socket: WebSocket; messages: Array<Record<string, unknown>> } {
   const wsUrl = new URL(`/ws?projectId=${projectId}&sessionPath=${encodeURIComponent(sessionPath)}`, baseUrl);
+  for (const [key, value] of Object.entries(params)) wsUrl.searchParams.set(key, value);
   wsUrl.protocol = "ws:";
   const socket = new WebSocket(wsUrl, { origin: baseUrl, headers: { Cookie: cookie } });
   const messages: Array<Record<string, unknown>> = [];

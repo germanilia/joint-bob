@@ -64,6 +64,7 @@ function fixture(overrides: Record<string, any> = {}) {
     detachHarnessClient: (s: any, client: any) => s.clients.delete(client),
     measureOperation: (_: string, action: () => any) => action(),
     readQueueSettings: () => null,
+    readRoutingState: () => ({ mode: "auto", scope: null }),
     conversationTranscriptPayload: async (_p: any, _e: any, _s: any, _l: any, history: any[]) => { historyReads++; return { messages: structuredClone([...priorMessages, ...history]), segments }; },
     historyBeforeLiveTurn: (history: any[]) => shared.liveEvents.length && shared.turnStartedAt ? history.filter(m => m.role === "user") : history,
     buildHandoffContext: () => "prior segment context",

@@ -1,3 +1,5 @@
+export const FULL_AUTO = "full-auto";
+
 export function harnessIdFromPath(harnesses, sessionPath) {
   const path = String(sessionPath || "");
   const draft = /^draft:([^:]+):/.exec(path);

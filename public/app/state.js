@@ -72,6 +72,7 @@ export const state = {
   worktreeFilters: new Set(),
   // Accounts picked in the new-conversation dialog; the server persists them once the engine reports an id.
   newSessionSecretAccountIds: [],
+  newSessionRoutingScope: null,
   pendingSessionTitle: null,
   pendingSessionColor: null,
   pendingQuickNoteConversion: null,

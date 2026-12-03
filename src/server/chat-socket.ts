@@ -255,6 +255,11 @@ async function handleBrowserConnection(socket: WebSocket, request: IncomingMessa
     trackRuntimeSocket(socket,signedPeer,project.id);
   }
   const rawSessionPathFromUrl = url.searchParams.get("sessionPath");
+  const routingScope = url.searchParams.get("routingScope");
+  if (routingScope !== null && ((routingScope !== "all" && routingScope !== "harness") || !isNewSessionPath(rawSessionPathFromUrl))) {
+    socket.close(1008, "Invalid new conversation routing scope");
+    return;
+  }
   const suppliedSessionId = url.searchParams.get("sessionId");
   const requestedSessionId = suppliedSessionId ?? null;
   const worktreeIdParam = url.searchParams.get("worktreeId");
@@ -530,6 +535,7 @@ async function handleBrowserConnection(socket: WebSocket, request: IncomingMessa
     const automationProfile = rawAutomationProfile ? queuedAutomationProfileSchema.parse({ ...JSON.parse(rawAutomationProfile), nodeId: local.id }) : undefined;
     await attachHarnessChat({
       bypassGuardian,
+      routingScope: routingScope ?? undefined,
       automationProfile,
       controlOnly: signedPeer === local.id && url.searchParams.get("nodeSession") === "1",
       socket, project, cwd, engine: sessionRequest.engine,

@@ -52,6 +52,7 @@ export function ensurePromptQueueSchema(db: DatabaseSync): void {
   if (routingColumns.some((column) => column.name === "queue_key") && !routingColumns.some((column) => column.name === "mode")) db.exec("ALTER TABLE conversation_routing_state ADD COLUMN mode TEXT NOT NULL DEFAULT 'auto'");
   if (routingColumns.some((column) => column.name === "queue_key") && !routingColumns.some((column) => column.name === "config_id")) db.exec("ALTER TABLE conversation_routing_state ADD COLUMN config_id TEXT");
   if (routingColumns.some((column) => column.name === "queue_key") && !routingColumns.some((column) => column.name === "config_revision")) db.exec("ALTER TABLE conversation_routing_state ADD COLUMN config_revision INTEGER");
+  if (routingColumns.some((column) => column.name === "queue_key") && !routingColumns.some((column) => column.name === "scope")) db.exec("ALTER TABLE conversation_routing_state ADD COLUMN scope TEXT");
 }
 
 function queueDatabase(): DatabaseSync {
@@ -529,36 +530,43 @@ export function acknowledgeSystemPrompt(queueKey: string, id: string): boolean {
     return true;
   });
 }
-export interface ConversationRoutingState { promptCount: number; lastEvalOrdinal: number | null; mode: "auto" | "manual"; /** The configuration the last evaluation ran under, so a configuration switch re-evaluates. Node-local: never replicated. */ configId: string | null; configRevision: number | null }
+export const routingScopeSchema = z.enum(["harness", "all"]);
+export type RoutingScope = z.infer<typeof routingScopeSchema>;
+export interface ConversationRoutingState { promptCount: number; lastEvalOrdinal: number | null; mode: "auto" | "manual"; scope: RoutingScope | null; /** The configuration the last evaluation ran under, so a configuration switch re-evaluates. Node-local: never replicated. */ configId: string | null; configRevision: number | null }
+
+const initialRoutingState: ConversationRoutingState = { promptCount: 0, lastEvalOrdinal: null, mode: "auto", scope: null, configId: null, configRevision: null };
 
 const routingStateEventSchema = z.object({
   projectId: z.string().min(1), conversationId: z.string().min(1),
   promptCount: z.number().int().min(0), lastEvalOrdinal: z.number().int().min(1).nullable(),
   mode: z.enum(["auto", "manual"]).default("auto"),
+  scope: routingScopeSchema.optional(),
   updatedAt: z.string().min(1), originNodeId: z.string().min(1),
 }).strict();
 
 function readRoutingStateRow(db: DatabaseSync, key: string): (ConversationRoutingState & { updatedAt: string; originNodeId: string }) | undefined {
-  const row = db.prepare("SELECT prompt_count, last_eval_ordinal, mode, config_id, config_revision, updated_at, origin_node_id FROM conversation_routing_state WHERE queue_key = ?").get(key) as { prompt_count: number; last_eval_ordinal: number | null; mode: string; config_id: string | null; config_revision: number | null; updated_at: string; origin_node_id: string } | undefined;
-  return row ? { promptCount: row.prompt_count, lastEvalOrdinal: row.last_eval_ordinal, mode: row.mode === "manual" ? "manual" : "auto", configId: row.config_id, configRevision: row.config_revision, updatedAt: row.updated_at, originNodeId: row.origin_node_id } : undefined;
+  const row = db.prepare("SELECT prompt_count, last_eval_ordinal, mode, scope, config_id, config_revision, updated_at, origin_node_id FROM conversation_routing_state WHERE queue_key = ?").get(key) as { prompt_count: number; last_eval_ordinal: number | null; mode: "auto" | "manual"; scope: RoutingScope | null; config_id: string | null; config_revision: number | null; updated_at: string; origin_node_id: string } | undefined;
+  return row ? { promptCount: row.prompt_count, lastEvalOrdinal: row.last_eval_ordinal, mode: row.mode, scope: row.scope, configId: row.config_id, configRevision: row.config_revision, updatedAt: row.updated_at, originNodeId: row.origin_node_id } : undefined;
 }
 
 export function readRoutingState(queueKey: string): ConversationRoutingState {
   const row = readRoutingStateRow(queueDatabase(), logicalQueueKey(queueKey));
-  return { promptCount: row?.promptCount ?? 0, lastEvalOrdinal: row?.lastEvalOrdinal ?? null, mode: row?.mode ?? "auto", configId: row?.configId ?? null, configRevision: row?.configRevision ?? null };
+  if (!row) return { ...initialRoutingState };
+  const { updatedAt: _updatedAt, originNodeId: _originNodeId, ...state } = row;
+  return state;
 }
 
 function writeRoutingState(db: DatabaseSync, key: string, state: ConversationRoutingState, updatedAt?: string): void {
   const stamp = updatedAt ?? new Date().toISOString();
   // config_id/config_revision are node-local columns: they steer this node's next
   // evaluation but never join the replicated payload, so older peers stay compatible.
-  db.prepare(`INSERT INTO conversation_routing_state(queue_key,prompt_count,last_eval_ordinal,mode,config_id,config_revision,updated_at,origin_node_id) VALUES (?,?,?,?,?,?,?,?)
-    ON CONFLICT(queue_key) DO UPDATE SET prompt_count=excluded.prompt_count, last_eval_ordinal=excluded.last_eval_ordinal, mode=excluded.mode, config_id=excluded.config_id, config_revision=excluded.config_revision, updated_at=excluded.updated_at, origin_node_id=excluded.origin_node_id`)
-    .run(key, state.promptCount, state.lastEvalOrdinal, state.mode, state.configId, state.configRevision, stamp, origin(db));
+  db.prepare(`INSERT INTO conversation_routing_state(queue_key,prompt_count,last_eval_ordinal,mode,scope,config_id,config_revision,updated_at,origin_node_id) VALUES (?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(queue_key) DO UPDATE SET prompt_count=excluded.prompt_count, last_eval_ordinal=excluded.last_eval_ordinal, mode=excluded.mode, scope=excluded.scope, config_id=excluded.config_id, config_revision=excluded.config_revision, updated_at=excluded.updated_at, origin_node_id=excluded.origin_node_id`)
+    .run(key, state.promptCount, state.lastEvalOrdinal, state.mode, state.scope, state.configId, state.configRevision, stamp, origin(db));
   const separator = key.indexOf(":");
   enqueueReplicationEvent(db, {
     originNodeId: origin(db), entityType: "conversation.routing", entityKey: key, operation: "upsert",
-    payload: { projectId: key.slice(0, separator), conversationId: key.slice(separator + 1), promptCount: state.promptCount, lastEvalOrdinal: state.lastEvalOrdinal, mode: state.mode, updatedAt: stamp, originNodeId: origin(db) },
+    payload: { projectId: key.slice(0, separator), conversationId: key.slice(separator + 1), promptCount: state.promptCount, lastEvalOrdinal: state.lastEvalOrdinal, mode: state.mode, ...(state.scope ? { scope: state.scope } : {}), updatedAt: stamp, originNodeId: origin(db) },
   });
 }
 
@@ -567,9 +575,9 @@ export function bumpRoutingPromptCount(queueKey: string): number {
   const db = queueDatabase();
   const key = logicalQueueKey(queueKey);
   return transaction(db, () => {
-    const current = readRoutingStateRow(db, key);
-    const ordinal = (current?.promptCount ?? 0) + 1;
-    writeRoutingState(db, key, { promptCount: ordinal, lastEvalOrdinal: current?.lastEvalOrdinal ?? null, mode: current?.mode ?? "auto", configId: current?.configId ?? null, configRevision: current?.configRevision ?? null });
+    const current = readRoutingStateRow(db, key) ?? initialRoutingState;
+    const ordinal = current.promptCount + 1;
+    writeRoutingState(db, key, { ...current, promptCount: ordinal });
     return ordinal;
   });
 }
@@ -582,19 +590,28 @@ export function recordRoutingEval(queueKey: string, ordinal: number, config?: { 
   const db = queueDatabase();
   const key = logicalQueueKey(queueKey);
   transaction(db, () => {
-    const current = readRoutingStateRow(db, key);
-    writeRoutingState(db, key, { promptCount: Math.max(current?.promptCount ?? 0, ordinal), lastEvalOrdinal: Math.max(current?.lastEvalOrdinal ?? 0, ordinal), mode: current?.mode ?? "auto", configId: config?.id ?? current?.configId ?? null, configRevision: config?.revision ?? current?.configRevision ?? null });
+    const current = readRoutingStateRow(db, key) ?? initialRoutingState;
+    writeRoutingState(db, key, { ...current, promptCount: Math.max(current.promptCount, ordinal), lastEvalOrdinal: Math.max(current.lastEvalOrdinal ?? 0, ordinal), configId: config?.id ?? current.configId, configRevision: config?.revision ?? current.configRevision });
   });
 }
 
-/** Switches a conversation between classifier-driven (auto) and hand-picked (manual) models. */
-export function setRoutingMode(queueKey: string, mode: "auto" | "manual"): void {
+/** Reopening the same draft never overrides a later explicit model or scope choice. */
+export function initializeRoutingScope(queueKey: string, scope: RoutingScope): void {
   const db = queueDatabase();
   const key = logicalQueueKey(queueKey);
   transaction(db, () => {
-    const current = readRoutingStateRow(db, key);
-    if ((current?.mode ?? "auto") === mode) return;
-    writeRoutingState(db, key, { promptCount: current?.promptCount ?? 0, lastEvalOrdinal: current?.lastEvalOrdinal ?? null, mode, configId: current?.configId ?? null, configRevision: current?.configRevision ?? null });
+    if (!readRoutingStateRow(db, key)) writeRoutingState(db, key, { ...initialRoutingState, scope });
+  });
+}
+
+export function setRoutingMode(queueKey: string, mode: "auto" | "manual", scope?: RoutingScope): void {
+  const db = queueDatabase();
+  const key = logicalQueueKey(queueKey);
+  transaction(db, () => {
+    const current = readRoutingStateRow(db, key) ?? initialRoutingState;
+    const nextScope = scope ?? current.scope;
+    if (current.mode === mode && current.scope === nextScope) return;
+    writeRoutingState(db, key, { ...current, mode, scope: nextScope, ...(mode === "auto" ? { lastEvalOrdinal: null } : {}) });
   });
 }
 
@@ -606,7 +623,7 @@ export function applyConversationRoutingEvent(db: DatabaseSync, event: Replicati
   const key = `${resolveProjectAlias(db, payload.projectId)}:${payload.conversationId}`;
   const current = readRoutingStateRow(db, key);
   if (current && `${payload.updatedAt}\n${payload.originNodeId}` <= `${current.updatedAt}\n${current.originNodeId}`) return;
-  db.prepare(`INSERT INTO conversation_routing_state(queue_key,prompt_count,last_eval_ordinal,mode,updated_at,origin_node_id) VALUES (?,?,?,?,?,?)
-    ON CONFLICT(queue_key) DO UPDATE SET prompt_count=excluded.prompt_count, last_eval_ordinal=excluded.last_eval_ordinal, mode=excluded.mode, updated_at=excluded.updated_at, origin_node_id=excluded.origin_node_id`)
-    .run(key, payload.promptCount, payload.lastEvalOrdinal, payload.mode, payload.updatedAt, payload.originNodeId);
+  db.prepare(`INSERT INTO conversation_routing_state(queue_key,prompt_count,last_eval_ordinal,mode,scope,updated_at,origin_node_id) VALUES (?,?,?,?,?,?,?)
+    ON CONFLICT(queue_key) DO UPDATE SET prompt_count=excluded.prompt_count, last_eval_ordinal=excluded.last_eval_ordinal, mode=excluded.mode, scope=excluded.scope, updated_at=excluded.updated_at, origin_node_id=excluded.origin_node_id`)
+    .run(key, payload.promptCount, payload.lastEvalOrdinal, payload.mode, payload.scope ?? null, payload.updatedAt, payload.originNodeId);
 }

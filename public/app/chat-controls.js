@@ -1,5 +1,5 @@
 import { api, savePreferencesInBackground } from "./api.js";
-import { harnessLabel } from "../harness-metadata.js";
+import { FULL_AUTO, harnessLabel } from "../harness-metadata.js";
 import { isNodeAdmin } from "./node-admin.js";
 import { syncBackgroundTasks } from "./background-tasks.js";
 import { syncBrowserButton } from "./browser.js";
@@ -125,6 +125,10 @@ function syncSelectOptions(select, options) {
   select.dataset.optionsSignature = signature;
 }
 
+function selectedHarnessOption() {
+  return state.routing?.scope === "all" ? FULL_AUTO : state.engine;
+}
+
 export function renderChatSessionControls() {
   renderWorktreeIndicator();
   syncBrowserButton();
@@ -138,8 +142,8 @@ export function renderChatSessionControls() {
   elements.chatNodeSelect.value = state.activeNodeId || "";
   elements.chatNodeSelect.disabled = !state.activeProjectId || !state.sessionNodes.length || conversationIsReadOnly();
 
-  syncSelectOptions(elements.chatHarnessSelect, state.harnesses.filter(({ runtimeConfigured }) => runtimeConfigured).map((harness) => ({ value: harness.id, label: harness.label, disabled: !harness.ready })));
-  elements.chatHarnessSelect.value = state.engine;
+  syncSelectOptions(elements.chatHarnessSelect, [{ value: FULL_AUTO, label: "Full Auto" }, ...state.harnesses.filter(({ runtimeConfigured }) => runtimeConfigured).map((harness) => ({ value: harness.id, label: harness.label, disabled: !harness.ready }))]);
+  elements.chatHarnessSelect.value = selectedHarnessOption();
   elements.chatHarnessSelect.disabled = !state.activeProjectId || !state.harnesses.length || conversationIsReadOnly();
 
   // Conversations are picked in the conversations panel; the toolbar no longer duplicates it.
@@ -161,7 +165,6 @@ export function renderChatSessionControls() {
 }
 
 export function syncEngineUI() {
-  elements.chatHarnessSelect.value = state.engine;
   renderChatSessionControls();
   renderReasoningOptions();
   syncModelButton();
@@ -197,6 +200,8 @@ export function updateRoutingMode(routing) {
   const warning = state.routing?.warning || "";
   elements.routingWarning.textContent = warning;
   elements.routingWarning.hidden = !warning;
+  elements.chatHarnessSelect.value = selectedHarnessOption();
+  syncQuickActionLabels();
   renderReasoningOptions();
   syncModelButton();
 }
@@ -317,12 +322,12 @@ elements.chatNodeSelect.addEventListener("change", async () => {
   openSession(state.activeSessionPath, elements.sessionTitle.textContent || "Conversation", false);
 });
 elements.chatHarnessSelect.addEventListener("change", () => {
-  const harness = state.harnesses.find((candidate) => candidate.id === elements.chatHarnessSelect.value);
-  if (!harness || harness.id === state.engine) return;
-  // A harness switch continues this logical conversation. Keep its identity until
-  // the server confirms the new segment; a rejected switch must not become a draft.
-  elements.chatHarnessSelect.value = state.engine;
-  if (!sendSocket({ type: "setEngine", engine: harness.id })) {
+  const selection = elements.chatHarnessSelect.value;
+  if (selection === selectedHarnessOption()) return;
+  // Show the saved choice until the node acknowledges the scope change or harness switch.
+  elements.chatHarnessSelect.value = selectedHarnessOption();
+  const command = selection === FULL_AUTO ? { type: "setRoutingScope", scope: "all" } : { type: "setEngine", engine: selection };
+  if (!sendSocket(command)) {
     toast.error("Conversation is not connected yet");
   }
 });

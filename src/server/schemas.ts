@@ -2,7 +2,7 @@ import path from "node:path";
 import { closeoutFeedbackSchema } from "../conversation-closeout.js";
 import { autoRespondConfigSchema, systemControlRequestSchema } from "../conversation-auto-respond.js";
 import { conversationDefaultsSchema } from "../harnesses/defaults.js";
-import { queuedSettingsSchema } from "../prompt-queue.js";
+import { queuedSettingsSchema, routingScopeSchema } from "../prompt-queue.js";
 import { z } from "zod";
 import { canonicalShortcutKeyToken } from "../shortcut-keys.js";
 import { listHarnesses } from "../harnesses.js";
@@ -488,6 +488,7 @@ export const socketMessageSchema = z.object({
   modelId: z.string().max(200).optional(),
   level: z.enum(["default", "off", "minimal", "low", "medium", "high", "xhigh", "max"]).optional(),
   engine: registeredHarnessIdSchema.optional(),
+  scope: routingScopeSchema.optional(),
   effort: z.enum(["default", "low", "medium", "high", "xhigh", "max"]).optional(),
   images: z.array(imageAttachmentSchema).max(4).optional(),
   files: z.array(fileAttachmentSchema).max(6).optional(),
