@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.354.33 — 2026-12-03
+
+- **The conversation uses the window's width:** on a wide window the thread stayed in a 760 px column with empty space on both sides. The column is now 1100 px, and text runs its full width beside the tables.
+- **Table columns keep whole words:** a narrow first column in a reply's table broke its words two letters a line. Cells now break only between words.
+
 ## 2.354.32 — 2026-12-03
 
 - **A sign-in machine out of reach is a warning:** when a machine was offline or the relay holding its sign-in did not answer for five minutes, the message that was waiting sent an error report. It now shows a warning. The message still stays queued with the reason on it. Any other failure is still reported.
