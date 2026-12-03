@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.37 — 2026-12-03
+
+- **A team's machine that is restarting is said in place:** while the machine hosting a team restarted or was away, the open team chat on another machine showed an error and sent an error report on every check. The chat now says the machine is not answering and updates when it is back. Other failures are still reported.
+
 ## 2.354.36 — 2026-12-03
 
 - **A turn waits for a restarting sign-in machine:** a message sent while the machine holding the group's sign-in was restarting failed at once with "Could not use claude through the relay: This node is starting". The turn now waits for that machine to be ready, as it already did when the machine did not answer at all.
