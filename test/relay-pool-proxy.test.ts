@@ -225,6 +225,24 @@ function describeMemberProxy(): void {
     } finally { undo(); await busy.close(); }
   });
 
+  test("a provider's 503 that quotes the startup text is passed through without a retry", async () => {
+    const { profile, context } = member("claude");
+    const credential = await relayProxyCredential(profile, context);
+    // A short wait: a mistaken retry fails here instead of holding the test for minutes.
+    const restore = relayOutageTimingForTests({ waitMs: 300, firstRetryMs: 50, maxRetryMs: 50 });
+    const body = JSON.stringify({ type: "error", error: { type: "api_error", message: "This node is starting" } });
+    const busy = await serve((_seen, response) => response.writeHead(503, { "content-type": "application/json", "retry-after": "5" }).end(body));
+    const undo = await pointRelayAt(busy.url);
+    try {
+      const answer = await fetch(`${credential.proxyBaseUrl}/v1/messages`, { method: "POST", body: "{}",
+        headers: { authorization: `Bearer ${credential.access}`, "content-type": "application/json" } });
+      assert.equal(answer.status, 503);
+      assert.equal(answer.headers.get("retry-after"), "5");
+      assert.equal(await answer.text(), body);
+      assert.equal(busy.seen.length, 1);
+    } finally { undo(); restore(); await busy.close(); }
+  });
+
   test("Stop ends a wait for the relay, and the pool does not move on to the next member", async () => {
     const { profile, context } = member("claude");
     const restore = relayOutageTimingForTests({ firstRetryMs: 10_000 });
