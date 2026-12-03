@@ -4,8 +4,9 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { cleanupDue, nextWorkspaceCleanup } from '../src/server/workspace-cleanup.js';
+import { cleanupDue, nextWorkspaceCleanup, workspaceCleanupCheck } from '../src/server/workspace-cleanup.js';
 import { createProjectWorktree } from '../src/project-worktrees.js';
+import { TICKET_BASELINE_DIR } from '../src/task-workspaces.js';
 import { inspectWorkspaceChanges, saveWorkspaceStash, restoreWorkspaceStash } from '../src/workspace-cleanup-git.js';
 import { addProject } from '../src/store.js';
 
@@ -48,4 +49,20 @@ test('cleanup stash restores binary, symlink, deletes and executable mode withou
   assert.equal(await fs.readlink(path.join(restored.path, 'pointer')), 'payload.png');
   await assert.rejects(fs.access(path.join(restored.path, 'delete.txt')), { code: 'ENOENT' });
   assert.ok((await fs.stat(path.join(restored.path, 'script'))).mode & 0o111);
+});
+
+test('cleanup keeps a copy that never received a file its baseline lists, and says so', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'workspace-cleanup-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const source = path.join(dir, 'project');
+  await fs.mkdir(source);
+  await fs.writeFile(path.join(source, 'index.ts'), 'export {};');
+  await fs.writeFile(path.join(source, 'unsynced'), 'only on the creating machine');
+  const project = await addProject('Unsynced fixture', source, { writeInstructions: false });
+  const workspace = await createProjectWorktree(project, { name: 'Unsynced' }, path.join(dir, 'worktrees'));
+  // File sync ignores some files, such as build output: another machine has neither the file nor its baseline copy.
+  await fs.unlink(path.join(workspace.path, 'unsynced'));
+  await fs.unlink(path.join(workspace.path, TICKET_BASELINE_DIR, 'unsynced'));
+  const check = await workspaceCleanupCheck(project, workspace, Date.now() + 24 * hour);
+  assert.deepEqual(check, { reason: 'Workspace baseline data could not be verified' });
 });

@@ -16,7 +16,7 @@ import { listProjects } from '../store.js';
 import { terminalOpenIn } from '../terminal-session.js';
 import { isHarnessId, type ProjectRecord } from '../types.js';
 import { worktreeIntegrationPending } from '../worktree-integration.js';
-import { ExcludedFilesError, inspectWorkspaceChanges, saveWorkspaceStash, type WorkspaceChanges } from '../workspace-cleanup-git.js';
+import { inspectWorkspaceChanges, saveWorkspaceStash, UnverifiedWorkspaceError, type WorkspaceChanges } from '../workspace-cleanup-git.js';
 import { findHarnessSession, harnessSessionBusy, harnessSessions } from './harness-sessions.js';
 import { assertProjectEditable } from './projects.js';
 import { broadcastToProject } from './realtime.js';
@@ -67,7 +67,7 @@ export async function workspaceCleanupCheck(project: ProjectRecord, tree: Projec
   try { changes = await inspectWorkspaceChanges(project, tree); }
   catch (error) {
     // This copy cannot be compared now (its files are still arriving, for example): keep the workspace, here and on the machine asking.
-    if (error instanceof ProjectWorktreeError || error instanceof ExcludedFilesError) return { reason: error.message };
+    if (error instanceof ProjectWorktreeError || error instanceof UnverifiedWorkspaceError) return { reason: error.message };
     throw error;
   }
   if (active() || !cleanupDue(changes.updatedAt, members.size > 0, now)) return { reason: 'Recent workspace activity' };
