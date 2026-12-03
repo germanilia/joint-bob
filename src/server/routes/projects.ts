@@ -3,7 +3,9 @@ import { privateConversationVisible } from "../../conversation-privacy.js";
 import { isTrustedTwin } from "../../cluster-sharing-policy.js";
 import { clusterV2Database } from "../../cluster-v2-store.js";
 import { NotFoundError } from "../../not-found.js";
+import { existsSync } from "node:fs";
 import path from "node:path";
+import { expectedWorktreePath, WORKTREE_ID } from "../../project-worktrees.js";
 import { assertProjectFolderAllowed, projectHomeFor, withProjectRuntime } from "../../project-runtime.js";
 import { liveHomeCatalog, projectHiddenFromOtherNodes, setProjectHiddenFromOtherNodes } from "../live-link.js";
 import { actorOwns } from "../../ownership.js";
@@ -432,6 +434,15 @@ app.get("/api/projects/:projectId/session-nodes", async (request, response, next
   }
 });
 
+/** The folder the conversation's agent runs in, whose own skills and commands it loads: its worktree
+    while that is on this node, otherwise the project folder. */
+function conversationFolder(project: { id: string; path: string }, worktreeQuery: unknown): string {
+  const worktreeId = z.string().regex(WORKTREE_ID).optional().parse(worktreeQuery);
+  if (!worktreeId) return project.path;
+  const worktree = expectedWorktreePath(project.id, worktreeId);
+  return existsSync(worktree) ? worktree : project.path;
+}
+
 app.get("/api/projects/:projectId/skills", async (request, response, next) => {
   try {
     const project = await getProject(request.params.projectId);
@@ -441,7 +452,7 @@ app.get("/api/projects/:projectId/skills", async (request, response, next) => {
     }
     const conversationId = z.string().min(1).max(300).optional().parse(request.query.conversationId);
     const configured = getScopedResourcePaths(project.id, conversationId);
-    response.json({ skills: await listSkills(project.path, { ...defaultSkillRoots(), skillScope: { projectId: project.id, conversationId }, global: configured.global.skills, project: configured.project.skills }) });
+    response.json({ skills: await listSkills(conversationFolder(project, request.query.worktreeId), { ...defaultSkillRoots(), skillScope: { projectId: project.id, conversationId }, global: configured.global.skills, project: configured.project.skills }) });
   } catch (error) {
     next(error);
   }
@@ -456,7 +467,7 @@ app.get("/api/projects/:projectId/commands", async (request, response, next) => 
     }
     const harness = registeredHarnessIdSchema.parse(request.query.harness);
     const conversationId = z.string().min(1).max(300).optional().parse(request.query.conversationId);
-    response.json({ commands: await listHarnessCommands(project.path, harness, { resourcePaths: getScopedResourcePaths(project.id, conversationId) }) });
+    response.json({ commands: await listHarnessCommands(conversationFolder(project, request.query.worktreeId), harness, { resourcePaths: getScopedResourcePaths(project.id, conversationId) }) });
   } catch (error) {
     next(error);
   }
