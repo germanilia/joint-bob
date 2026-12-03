@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.355.4 — 2026-12-03
+
+- **A team conversation opens from another machine:** opening a Pi team member's conversation on a machine other than the team's failed with "No API key for …", because the open did not look at the subscription pool the team runs on. It now uses the pool of the assistant's owner, as the team's own turns do.
+
 ## 2.355.3 — 2026-12-03
 
 - **A schedule a team approves no longer stops every other schedule:** it was saved without the agent it runs on, and the machine then failed to read its whole list of schedules, so none ran. Team schedules now name their agent, one saved without it is repaired when the machine starts, and saving a schedule without an agent is refused.
