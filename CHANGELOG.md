@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.40 — 2026-12-03
+
+- **A message Guardian holds back is a warning:** when Guardian stopped a message to Claude, Kiro or Antigravity, such as on a machine with no Jev or Laya to check it, the page showed the block as a warning and also sent an error report. It now shows only the warning. Guardian still blocks exactly as before, and the message stays queued with the reason on it. Any other failure is still reported.
+
 ## 2.354.39 — 2026-12-03
 
 - **Only a restarting sign-in machine is waited for:** a refusal from Claude or OpenAI that happened to contain the words "This node is starting" would have been taken for a restart and the request repeated. It now passes through at once.
