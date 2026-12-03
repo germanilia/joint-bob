@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.354.38 — 2026-12-03
+
+- **Skills in a worktree show after "/":** a conversation in a worktree listed the project folder's skills and commands instead of its own folder's. The list and the Skills dialog now read the folder the conversation runs in.
+- **A skill added to the folder shows the next time "/" is typed:** the list was read once per conversation, so a skill added to the working folder afterwards never appeared.
+- **Pi loads skills added to the working folder:** an open Pi conversation kept the skills it started with until `/reload`. It now reloads before a message when the folder's skills or commands changed.
+- **Automations explain a missing project:** with no project available, the automation editor said how to add or share one and offered Retry.
+- **Claude sign-in status says what was found:** Settings showed whether the saved Claude sign-in is ready, was refused, or could not be checked. A sign-in that could not be checked no longer asks the person to sign in again.
+- **The cluster map is compact:** a cluster of up to three machines drew a shorter map, and the map kept its room beside the inspector.
+
 ## 2.354.37 — 2026-12-03
 
 - **A team's machine that is restarting is said in place:** while the machine hosting a team restarted or was away, the open team chat on another machine showed an error and sent an error report on every check. The chat now says the machine is not answering and updates when it is back. Other failures are still reported.
