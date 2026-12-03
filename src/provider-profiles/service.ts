@@ -12,6 +12,7 @@ import { profileLogins } from "./login.js";
 import { claudeOAuthIdentity } from "./claude-identity.js";
 import { prepareClaudeProfile, readLegacyClaudeCredential, removeLegacyClaudeCredential } from "./claude.js";
 import { withProfileAuthority } from "./broker.js";
+import { PoolAttemptFailure } from "./pool-execution.js";
 import { borrowTwinCredential, MIN_TOKEN_VALIDITY_MS, turnTokenValidityMs, twinLoginHolder, type BorrowedCredential } from "./twin-login.js";
 import { relayProxyCredential } from "./relay-proxy.js";
 import { accessibleProviderProfile, listProviderProfiles, machineSignInChosen, providerProfile, resolveProviderProfile, localProviderProfile, subscriptionOwner, type ProfileProvider, type ProfileScope, type ProviderProfile } from "./store.js";
@@ -203,6 +204,16 @@ export async function claudeProfileAccess(profile: ProviderProfile): Promise<{ a
   return { accessToken: credential.access, ...(typeof credential.proxyBaseUrl === "string" ? { baseUrl: credential.proxyBaseUrl } : {}) };
 }
 
+/** The provider refused a profile's stored sign-in: only signing in again helps. */
+export class ProfileSignInRejected extends Error {}
+
+/** Whether a turn failed because the provider refused the profile's sign-in. The person signs in again; it is not a fault. */
+export function profileSignInRejected(error: unknown): boolean {
+  let cause = error;
+  while (cause instanceof PoolAttemptFailure) cause = cause.cause;
+  return cause instanceof ProfileSignInRejected;
+}
+
 /**
  * This node's own sign-in, refreshed under its lock to last as long as a turn needs (see
  * turnTokenValidityMs), or undefined when the user never signed in here (or signed out).
@@ -220,7 +231,11 @@ export async function localProfileCredential(profile: ProviderProfile): Promise<
       const fresh = readStoredCredential(providerId, openAIAuthPath(profile));
       if (fresh?.type !== "oauth" || !fresh.access || fresh.expires < Date.now() + MIN_TOKEN_VALIDITY_MS) throw new Error(message);
       return fresh;
-    } catch { throw new Error(message); }
+    } catch (error) {
+      // The provider's answer may quote the sign-in: only this code is read from it, and none of it is passed on.
+      if (error instanceof Error && error.message.includes("invalid_grant")) throw new ProfileSignInRejected(message);
+      throw new Error(message);
+    }
   };
   if (profile.provider === "openai-codex") return refresh();
   return withProfileAuthority(openAIAuthPath(profile), async () => {
