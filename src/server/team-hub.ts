@@ -36,6 +36,8 @@ async function call<T>(member: ClusterMember, hostNodeId: string, operation: Ope
     throw new TeamError(`The machine that hosts the team did not answer: ${error instanceof Error ? error.message : String(error)}`, 503);
   });
   const text = await response.text();
+  // A machine that is still starting asks to be called again: it is as good as away, not a refusal.
+  if (response.status === 503 && response.headers.has('retry-after')) throw new TeamError('The machine that hosts the team is starting', 503);
   const parsed = text ? JSON.parse(text) as { error?: string } : {};
   if (!response.ok) throw new TeamError(parsed.error ?? `The machine that hosts the team refused it (${response.status})`, response.status >= 500 ? 502 : response.status);
   return parsed as T;
