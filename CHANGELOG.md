@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 2.355.5 — 2026-12-03
 
+- **Scheduled runs no longer fail at cleanup:** a run with "Clean up after run" finished its work and was then marked failed with "Automation worktree … still has active work; it was retained", because the end of the turn was announced a moment before the conversation counted as idle. The announcement now follows, so the worktree is removed and the run succeeds.
+- **Workspace cleanup is on for every node:** the hourly cleanup (idle workspaces are removed, unmerged edits are saved in Git first) was opt-in and never ran on nodes where nobody ticked the box. It is now on unless someone switches it off in Settings → Workspace cleanup.
 - **Teams appear after signing in:** a page opened while signed out asked for the team list at once, kept that refusal, and then showed "Unauthorized" with an empty team list until it was reloaded. The list is now read after sign-in, and a read that failed is tried again. The signed-out page also no longer asks for system messages every minute.
 
 ## 2.355.4 — 2026-12-03
