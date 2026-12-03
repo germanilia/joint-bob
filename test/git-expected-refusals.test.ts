@@ -74,7 +74,15 @@ test("the Git tab shows every change when there are too many paths to sort, with
   const tab = await openTab({ status: { clean: true, staged: [], unstaged: [], untracked: [] } }, { scope: { status: 413, message: "Too many pending paths to identify safely" } });
   await tab.refreshDetailsGit();
   await tab.settled();
-  assert.deepEqual(tab.quiet("scope"), [413]);
+  assert.deepEqual(tab.quiet("scope"), [413, 503]);
+  assert.equal(tab.shown("detailsGitStatus"), "Clean");
+});
+
+test("the Git tab shows every change when the machine goes away while it sorts them, without an error report", async () => {
+  const tab = await openTab({ status: { clean: true, staged: [], unstaged: [], untracked: [] } }, { scope: { status: 503, message: "The machine that holds this project did not answer" } });
+  await tab.refreshDetailsGit();
+  await tab.settled();
+  assert.ok(tab.quiet("scope").includes(503));
   assert.equal(tab.shown("detailsGitStatus"), "Clean");
 });
 
@@ -86,7 +94,7 @@ test("the Git dialog says the same refusals in its status line only", async () =
   const elements = { gitReviewDialog: { open: true }, gitReviewBranch: element(), gitReviewList: element() };
   let status = "";
   let refusal: Refusal = { status: 400, message: "Project is not a Git repository" };
-  const dialog = runInNewContext(`${source.match(/^const (?:SAID_IN_PLACE|TOO_MANY_PATHS) = .*$/gm)!.join("\n")}\n${loaders}\n({ loadChanges, ensureStatus, loadHistory, loadConversationScope })`, {
+  const dialog = runInNewContext(`${source.match(/^const (?:SAID_IN_PLACE|SCOPE_SAID_IN_PLACE) = .*$/gm)!.join("\n")}\n${loaders}\n({ loadChanges, ensureStatus, loadHistory, loadConversationScope })`, {
     git: { viewRequest: 1, scopeRequest: 0, ready: true, status: null, scopePaths: null, conversationId: "c1" }, elements,
     gitApiUrl: (route: string) => route, setStatus: (message: string) => { status = message; }, showLoading: () => {},
     toast: { error: (message: string) => toasts.push(message) },
@@ -103,10 +111,12 @@ test("the Git dialog says the same refusals in its status line only", async () =
   refusal = { status: 400, message: "Project is not a Git repository" };
   await assert.rejects(dialog.ensureStatus(), /not a Git repository/);
   assert.deepEqual(Array.from(reads.pop()!.options!.quietStatuses!), [400, 503]);
-  refusal = { status: 413, message: "Too many pending paths to identify safely" };
-  await dialog.loadConversationScope();
-  assert.equal(status, "Could not identify conversation files: Too many pending paths to identify safely");
-  assert.deepEqual(Array.from(reads.pop()!.options!.quietStatuses!), [413]);
+  for (const expected of [{ status: 413, message: "Too many pending paths to identify safely" }, { status: 503, message: "The machine that holds this project did not answer" }]) {
+    refusal = expected;
+    await dialog.loadConversationScope();
+    assert.equal(status, `Could not identify conversation files: ${expected.message}`);
+    assert.deepEqual(Array.from(reads.pop()!.options!.quietStatuses!), [413, 503]);
+  }
   assert.deepEqual(toasts, []);
   refusal = { status: 500, message: "git command failed" };
   await dialog.loadChanges();

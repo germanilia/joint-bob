@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.356.5 — 2026-12-03
+
+- **A link that drops while Git sorts a conversation's files no longer raises an error:** finding which files a conversation changed takes the agent a while, so a short outage of the project's machine often cut it off. The Git tab then shows every change, as it already did, and Git review says the machine did not answer, both without an error message or an error report.
+
 ## 2.356.4 — 2026-12-03
 
 - **A busy machine returns from long-polling to WebSocket:** a machine that fell back to long-polling on a relay tested WebSocket again only at a moment with no request in flight. A machine with steady sync and open conversations never had one, so it stayed on long-polling for hours and its peers saw it drop in and out. The test now waits for a quiet moment for one more interval at most, then goes ahead.

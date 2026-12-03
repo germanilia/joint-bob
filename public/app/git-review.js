@@ -43,7 +43,8 @@ const git = {
 // Expected refusals the dialog says in its status line, without a toast or an error report.
 // 400: the project is not a Git repository. 503: the machine that holds it is away.
 const SAID_IN_PLACE = [400, 503];
-const TOO_MANY_PATHS = 413;
+// 413: too many pending paths to tell which belong to the conversation.
+const SCOPE_SAID_IN_PLACE = [413, 503];
 
 function gitApiUrl(route, params = {}) {
   return projectGitUrl(git.target, route, params);
@@ -238,7 +239,7 @@ async function loadConversationScope(refresh = false) {
   setStatus("Asking the coding agent which pending files it changed…");
   showLoading(elements.gitReviewList, "Asking the coding agent which files it changed…");
   try {
-    const scope = await api(gitApiUrl("scope", { conversationId: git.conversationId, refresh: refresh ? "1" : undefined }), { quietStatuses: [TOO_MANY_PATHS] });
+    const scope = await api(gitApiUrl("scope", { conversationId: git.conversationId, refresh: refresh ? "1" : undefined }), { quietStatuses: SCOPE_SAID_IN_PLACE });
     if (request !== git.scopeRequest || !elements.gitReviewDialog.open) return;
     git.scopePaths = scope.paths;
     git.lastHarness = scope.lastHarness;
@@ -250,7 +251,7 @@ async function loadConversationScope(refresh = false) {
   } catch (error) {
     git.scopePaths = null;
     git.scopeError = error.message;
-    setStatus(`Could not identify conversation files: ${error.status === TOO_MANY_PATHS ? error.cause.message : error.message}`);
+    setStatus(`Could not identify conversation files: ${SCOPE_SAID_IN_PLACE.includes(error.status) ? error.cause.message : error.message}`);
   }
 }
 

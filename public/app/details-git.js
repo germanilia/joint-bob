@@ -871,8 +871,8 @@ async function loadScope() {
   if (!conversationId || !currentTarget().projectId) return;
   const gen = store.generation;
   try {
-    // 413: too many pending paths to tell which belong to this conversation.
-    const scope = await api(gitUrl("scope", { conversationId }), { quietStatuses: [413] });
+    // 413: too many pending paths to tell which belong to this conversation. 503: the machine that holds the project is away.
+    const scope = await api(gitUrl("scope", { conversationId }), { quietStatuses: [413, 503] });
     if (gen !== store.generation) return;
     store.scopePaths = Array.isArray(scope.paths) ? scope.paths : [];
     if (store.scopePaths.length) store.fileScope = "chat";
