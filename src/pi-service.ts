@@ -732,7 +732,7 @@ export async function nodePiCredentialList(): Promise<Array<{ providerId: string
  * Team work runs as the picked assistant's owner, so the owner's MCP servers, sign-ins and
  * credentials load exactly as in the assistant's own conversations.
  */
-function asTeamMember<T>(projectId: string, conversationId: string, work: () => T): T {
+function asTeamMember<T>(projectId: string, conversationId: string | undefined, work: () => T): T {
   const assistantId = teamAssistantForConversation(projectId, conversationId);
   if (!assistantId || actingAccount()) return work();
   const owner = (settingsDatabase().prepare('SELECT account_id accountId FROM personal_assistants WHERE id=?').get(assistantId) as { accountId: string } | undefined)?.accountId;
@@ -826,7 +826,8 @@ export async function createPiSession(options: PiSessionOptions): Promise<PiSess
     return profiles.profileAccessCredential(selected);
   };
   hooks.modelProfileIsolated = async () => true;
-  hooks.modelFromPool = () => profiles.piTurnsOnPool(options.projectId, conversationId);
+  // A page on another machine opens a team conversation without an account; its turns run on the assistant owner's pool.
+  hooks.modelFromPool = async () => asTeamMember(options.projectId, conversationId, () => profiles.piTurnsOnPool(options.projectId, conversationId));
   hooks.modelCredentialList = async () => {
     if (selected?.provider === "pi") return (await (await profiles.profileModelRuntime(selected)).listCredentials()).map(({ providerId, type }) => ({ providerId, type }));
     const entries = await nodePiCredentialList() as Array<{ providerId: string; type: "oauth" | "api_key" }>;
