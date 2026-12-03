@@ -85,7 +85,7 @@ export function buildBoard(projects: BoardProject[], sources: BoardSources, now 
     for (const session of project.sessions) {
       const running = Boolean(session.running);
       // Background tasks left after the answer keep it alive but not working: it waits for the person like any finished turn.
-      const working = Boolean(session.turnRunning);
+      const working = Boolean(session.turnRunning || session.waitActive);
       const conversationId = session.conversationId ?? session.id;
       const pendingReviews = sources.pendingReviews(project.projectId, conversationId);
       const needsReview = session.reviewState === "needs_review";

@@ -56,7 +56,15 @@ export function registerWait(wait: ConversationWait): boolean {
 
 export function conversationWaitActive(projectId: string, conversationId: string): boolean {
   const wait = conversationWait(projectId, conversationId);
-  return wait?.status === "launching" || wait?.status === "waiting" || wait?.status === "queued" && systemPromptState(key(wait), wait.id) === "pending";
+  return wait !== undefined && waitIsActive(wait);
+}
+
+function waitIsActive(wait: ConversationWait): boolean {
+  return wait.status === "launching" || wait.status === "waiting" || wait.status === "queued" && systemPromptState(key(wait), wait.id) === "pending";
+}
+
+export function activeWaitConversationIds(): Set<string> {
+  return new Set(unresolvedWaits().filter(waitIsActive).map(wait => wait.conversationId));
 }
 
 export function conversationWaitView(projectId: string, conversationId: string): { id: string; label: string; deadline: number; status: "waiting" | "queued" | "cancelled" } | null {

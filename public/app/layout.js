@@ -200,7 +200,7 @@ export function normalizedQuery(value) {
 
 export function sessionDisplayState(session) {
   if (session.guardianPending) return "attention";
-  if (session.turnRunning || (!session.backgroundRunning && (session.running || session.reviewState === "running"))) return "active";
+  if (session.waitActive || session.turnRunning || (!session.backgroundRunning && (session.running || session.reviewState === "running"))) return "active";
   // A finished turn waits for the person even while its background tasks run on.
   if (session.reviewState === "needs_review") return "review";
   if (session.backgroundRunning) return "background";

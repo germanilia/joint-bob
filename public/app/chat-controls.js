@@ -220,7 +220,7 @@ export function syncTurnBusy() {
   }
   const armed = conversationWait && conversationWait.status !== "cancelled";
   const activity = state.harnessBusy ? `${harnessLabel(state.harnesses, state.engine)} is working` : deciding ? "Auto respond is deciding" : "";
-  setStatus(activity || (armed ? "Waiting on command" : state.backgroundRunning ? "Background tasks running" : "Connected"), true, false, turnBusy, !turnBusy && Boolean(armed || state.backgroundRunning));
+  setStatus(activity || (armed ? "Running" : state.backgroundRunning ? "Background tasks running" : "Connected"), true, false, turnBusy || armed, !turnBusy && !armed && state.backgroundRunning);
 }
 
 export function updateStatus(status) {

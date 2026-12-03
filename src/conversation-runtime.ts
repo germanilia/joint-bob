@@ -21,6 +21,8 @@ export interface RuntimeLeaseInput {
   runId: string;
   /** True when the lease represents background work rather than a model turn. */
   backgroundRunning?: boolean;
+  /** Background work whose result resumes the conversation. */
+  waitActive?: boolean;
   updatedAt: string;
   expiresAt: string;
 }
@@ -90,11 +92,15 @@ export function conversationRuntimeDatabase(): DatabaseSync {
   return runtimeDatabase();
 }
 
+// The persisted background kind is 0 for a turn, 1 for detached work, 2 for a resumable wait.
+const WAIT_BACKGROUND = 2;
+
 function rowToLease(row: LeaseRow): RuntimeLeaseInput {
   return {
     engine: row.engine, sessionId: row.session_id, ownerNodeId: row.owner_node_id,
     ownershipEpoch: row.ownership_epoch, runId: row.run_id,
     ...(row.background_running ? { backgroundRunning: true } : {}),
+    ...(row.background_running === WAIT_BACKGROUND ? { waitActive: true } : {}),
     updatedAt: row.updated_at, expiresAt: row.expires_at,
   };
 }
@@ -165,9 +171,10 @@ export function applyRuntimeLeaseSnapshot(db: DatabaseSync, nodeId: string, gene
       const storedRow = select.get(lease.engine, lease.sessionId) as unknown as LeaseRow | undefined;
       const stored = storedRow ? rowToLease(storedRow) : undefined;
       const wasRunning = Boolean(stored && leaseLive(stored, now));
-      const changedKind = wasRunning && Boolean(stored?.backgroundRunning) !== Boolean(lease.backgroundRunning);
+      const backgroundKind = lease.waitActive ? WAIT_BACKGROUND : lease.backgroundRunning ? 1 : 0;
+      const changedKind = wasRunning && storedRow!.background_running !== backgroundKind;
       if (stored && staleIncoming(lease, stored)) continue;
-      insert.run(lease.engine, lease.sessionId, lease.ownerNodeId, lease.ownershipEpoch, lease.runId, lease.backgroundRunning ? 1 : 0, lease.updatedAt, lease.expiresAt);
+      insert.run(lease.engine, lease.sessionId, lease.ownerNodeId, lease.ownershipEpoch, lease.runId, backgroundKind, lease.updatedAt, lease.expiresAt);
       if (!wasRunning || changedKind) changed.push(key);
     }
     db.prepare(`INSERT INTO runtime_snapshot_progress (node_id, generated_at) VALUES (?, ?)
@@ -216,9 +223,9 @@ export function releaseEndedRun(engine: ConversationEngine, sessionId: string): 
 }
 
 /** Current remote activity for a conversation; expired leases never count. */
-export function conversationLeaseState(engine: ConversationEngine, sessionId: string, now = new Date()): { running: boolean; backgroundRunning: boolean } {
+export function conversationLeaseState(engine: ConversationEngine, sessionId: string, now = new Date()): { running: boolean; backgroundRunning: boolean; waitActive?: boolean } {
   const row = runtimeDatabase().prepare("SELECT engine, session_id, owner_node_id, ownership_epoch, run_id, background_running, updated_at, expires_at FROM conversation_runtime_leases WHERE engine = ? AND session_id = ?").get(engine, sessionId) as unknown as LeaseRow | undefined;
-  if (row && leaseLive(rowToLease(row), now)) return { running: true, backgroundRunning: Boolean(row.background_running) };
+  if (row && leaseLive(rowToLease(row), now)) return { running: true, backgroundRunning: Boolean(row.background_running), ...(row.background_running === WAIT_BACKGROUND ? { waitActive: true } : {}) };
   const hold = endedRunHolds.get(`${engine}\n${sessionId}`);
   if (hold && hold.until > now.getTime()) return { running: true, backgroundRunning: hold.backgroundRunning };
   return { running: false, backgroundRunning: false };
@@ -234,7 +241,7 @@ export function conversationOfKey(key: string): { engine: string; sessionId: str
     by the clock and nothing announces it, so a listing kept for reuse compares this. */
 export function leasedConversationKeys(now = new Date()): string[] {
   const rows = runtimeDatabase().prepare("SELECT engine, session_id, owner_node_id, ownership_epoch, run_id, background_running, updated_at, expires_at FROM conversation_runtime_leases").all() as unknown as LeaseRow[];
-  const leased = rows.filter((row) => leaseLive(rowToLease(row), now)).map((row) => `${row.engine}\n${row.session_id}\n${row.background_running ? 1 : 0}`);
+  const leased = rows.filter((row) => leaseLive(rowToLease(row), now)).map((row) => `${row.engine}\n${row.session_id}\n${row.background_running}`);
   const held = [...endedRunHolds].filter(([, hold]) => hold.until > now.getTime()).map(([key, hold]) => `${key}\n${hold.backgroundRunning ? 1 : 0}\nheld`);
   return [...leased, ...held].sort();
 }

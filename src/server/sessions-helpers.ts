@@ -1,3 +1,4 @@
+import { activeWaitConversationIds } from "../conversation-waits.js";
 import { allPendingGuardianReviews } from "../guardian/reviews.js";
 import { listQueuedPrompts, queuedPromptCandidates } from "../prompt-queue.js";
 import { listTurnFailures } from "../turn-failures.js";
@@ -133,6 +134,7 @@ export async function listProjectSessionsWithReviewState(project: ProjectRecord,
     const waitingForGuardian = new Set(allPendingGuardianReviews().filter((review) => review.projectId === project.id).map((review) => review.conversationId));
     // Several queries per conversation on every listing: only the conversations that can have queued prompts are asked.
     const mayHaveQueue = queuedPromptCandidates(project.id);
+    const waiting = activeWaitConversationIds();
     const listedSessions = applyConversationWork(sessions.map((session) => {
       const shared = findHarnessSession(project.id, session.harnessId, session.id);
       const queued = !mayHaveQueue(session.conversationId ?? session.id) ? [] : listQueuedPrompts(`${project.id}:${session.conversationId ?? session.id}`).filter((prompt) => !prompt.systemEventId);
@@ -144,7 +146,8 @@ export async function listProjectSessionsWithReviewState(project: ProjectRecord,
       const lease = conversationLeaseState(session.harnessId, session.id);
       // A turn that has answered but whose process waits on its own background tasks is background, not working.
       const answeredBusy = Boolean(shared && harnessTurnBusy(shared) && !harnessTurnWorking(shared));
-      const backgroundRunning = answeredBusy || work.some((entry) => agentWorkActive(entry.summary)) || lease.backgroundRunning || backgroundTaskConversations.has(session.conversationId ?? session.id);
+      const waitActive = waiting.has(session.conversationId ?? session.id) || lease.waitActive === true;
+      const backgroundRunning = waitActive || answeredBusy || work.some((entry) => agentWorkActive(entry.summary)) || lease.backgroundRunning || backgroundTaskConversations.has(session.conversationId ?? session.id);
       const turnRunning = Boolean(shared && harnessTurnWorking(shared) || externalRunning.get(session.harnessId)?.has(session.id) || lease.running && !lease.backgroundRunning);
       return {
         ...session,
@@ -155,6 +158,7 @@ export async function listProjectSessionsWithReviewState(project: ProjectRecord,
         ...(agentModel ? { agentModel } : {}),
         agentRuns: work.length ? work.map((entry) => entry.summary).sort((left, right) => left.runId.localeCompare(right.runId)) : undefined,
         turnRunning,
+        waitActive,
         guardianPending: waitingForGuardian.has(session.conversationId ?? session.id),
         backgroundRunning,
         running: turnRunning || backgroundRunning,
@@ -164,7 +168,7 @@ export async function listProjectSessionsWithReviewState(project: ProjectRecord,
     }));
     // Internal snapshots do not belong to a viewer and must not create review records.
     const reviewDetails = userId ? syncConversationReviewDetails(userId, username, project.id, listedSessions.filter((session) => !session.readOnly)
-      .map((session) => ({ ...session, running: Boolean(session.turnRunning) }))) : new Map();
+      .map((session) => ({ ...session, running: Boolean(session.turnRunning || session.waitActive) }))) : new Map();
     return { listedSessions, reviewDetails };
   });
   const ownership = await measureOperation("sessions.ownership", () => Promise.all(listedSessions.map((session) => getConversationOwnership(session.harnessId, session.id))));

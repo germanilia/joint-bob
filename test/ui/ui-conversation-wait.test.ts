@@ -39,6 +39,8 @@ test("Cancel wait inside the conversation keeps chat available and cancels the l
       await cancel.waitFor();
       assert.match(await page.getByTestId("chat-wait-status").textContent() ?? "", /Waiting for PR checks/);
       assert.equal(await page.locator("#messageInput").isEnabled(), true);
+      await page.waitForFunction(() => document.querySelector("#connectionStatus.working")?.textContent === "Running"
+        && document.querySelector<HTMLButtonElement>("#chatMarkReviewedButton")?.disabled);
       await cancel.click();
       await cancel.waitFor({ state: "hidden" });
       assert.match(await page.getByTestId("chat-wait-status").textContent() ?? "", /Wait cancelled: PR checks/);

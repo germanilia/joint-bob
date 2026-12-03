@@ -1,4 +1,5 @@
 import { failStaleConversationWork, listUnfinishedConversationWork, refreshConversationWork, takeChangedConversationWork } from "../conversation-work.js";
+import { activeWaitConversationIds } from "../conversation-waits.js";
 import { reconcileAgentResources } from "../agent-resources.js";
 import { consolidateAgentInstructions } from "../instruction-migration.js";
 import { getClusterNode } from "../cluster.js";
@@ -168,18 +169,24 @@ export async function buildRuntimeLeaseSnapshot(localNodeId: string): Promise<Ru
   // A supervised command outlives the turn that started it, so the conversation it
   // belongs to keeps advertising background work until the command ends. The task
   // identity names the logical conversation; the lease names the segment facing it.
-  for (const identity of readActiveBackgroundTaskIdentities(resolveDataDirectory())) {
-    const conversationId = backgroundTaskConversationId(identity);
+  const waiting = activeWaitConversationIds();
+  const conversations = new Set([...readActiveBackgroundTaskIdentities(resolveDataDirectory())].map(backgroundTaskConversationId));
+  for (const conversationId of new Set([...waiting, ...conversations])) {
     if (!conversationId) continue;
     const segment = await latestConversationSegment(conversationId);
     if (!segment) continue;
     const key = `${segment.engine}\n${segment.sessionId}`;
-    if (entries.has(key)) continue;
+    const waitActive = waiting.has(conversationId);
+    const existing = entries.get(key);
+    if (existing) {
+      if (existing.backgroundRunning && waitActive) existing.waitActive = true;
+      continue;
+    }
     const ownershipEpoch = await epochFor(segment.engine, segment.sessionId);
     if (ownershipEpoch === null) continue;
     entries.set(key, {
       engine: segment.engine, sessionId: segment.sessionId, ownerNodeId: localNodeId,
-      ownershipEpoch, runId: conversationId, backgroundRunning: true, updatedAt, expiresAt,
+      ownershipEpoch, runId: conversationId, backgroundRunning: true, waitActive, updatedAt, expiresAt,
     });
   }
   for (const adapter of listHarnesses()) {
@@ -237,7 +244,7 @@ export async function pushRuntimeLeaseSnapshots(): Promise<void> {
     const local = await getClusterNode();
     const leases = await buildRuntimeLeaseSnapshot(local.id);
     const signature = JSON.stringify(leases
-      .map(({ engine, sessionId, runId, ownershipEpoch, backgroundRunning }) => [engine, sessionId, runId, ownershipEpoch, Boolean(backgroundRunning)])
+      .map(({ engine, sessionId, runId, ownershipEpoch, backgroundRunning, waitActive }) => [engine, sessionId, runId, ownershipEpoch, Boolean(backgroundRunning), Boolean(waitActive)])
       .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))));
     if (signature !== localRuntimeLeaseSignature) {
       // Only the conversations that started, stopped or changed kind concern their projects' lists.
