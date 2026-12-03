@@ -4,8 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { createProviderProfile } from "../src/provider-profiles/store.js";
-import { claudeProfileAccess, logoutProfile, openAIAuthPath, profileLoginState, profileModelRuntime } from "../src/provider-profiles/service.js";
+import { claudeProfileAccess, logoutProfile, openAIAuthPath, profileLoginState, profileModelRuntime, profileSignInRejected } from "../src/provider-profiles/service.js";
 import { prepareClaudeExecution, prepareClaudeProfile, profileDirectory } from "../src/provider-profiles/claude.js";
+import { classifyPoolAttemptFailure } from "../src/provider-profiles/pool-execution.js";
 import { getClusterNode } from "../src/cluster.js";
 
 // Profile writes are stamped with this node's identity for twin sync.
@@ -62,6 +63,26 @@ test("revoked Claude refresh fails closed without leaking provider errors", asyn
     assert.doesNotMatch(error.message, /private-refresh-response/);
     return true;
   });
+});
+
+test("only a sign-in the provider refused counts as rejected, and a pool keeps that", async () => {
+  const profile = createProviderProfile("broker-rejected", { label: "Rejected", provider: "claude" });
+  await canonical(profile, { anthropic: { ...credential(), expires: 1 } });
+  const runtime = await profileModelRuntime(profile), provider = runtime.getProvider("anthropic")!;
+  let failure = "";
+  runtime.registerNativeProvider({ ...provider, auth: { ...provider.auth, oauth: { ...provider.auth!.oauth!, refresh: async () => { throw new Error(failure); } } } });
+  for (const { details, rejected } of [
+    { details: 'HTTP request failed. status=400; body={"error":"invalid_grant","error_description":"private-refresh-response"}', rejected: true },
+    { details: "TypeError: fetch failed", rejected: false },
+  ]) {
+    failure = `Anthropic token refresh request failed. details=${details}`;
+    const error = await claudeProfileAccess(profile).then(() => assert.fail("must not refresh"), (thrown: Error) => thrown);
+    assert.equal(error.message, "Sign in to Rejected again on this node. No other account was used.");
+    assert.equal(profileSignInRejected(error), rejected, details);
+    const pooled = classifyPoolAttemptFailure(classifyPoolAttemptFailure(error, false), false)!;
+    assert.equal(pooled.reason, "auth", "the next pool member is tried");
+    assert.equal(profileSignInRejected(pooled), rejected, details);
+  }
 });
 
 test("foreign runtime receives access only and keeps tools and config in its own runtime", async () => {
