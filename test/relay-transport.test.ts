@@ -557,22 +557,54 @@ test("a relay connection that background sync found dead and reopened still take
 });
 
 test("polling retries WebSocket and returns only after in-flight channels finish", async () => {
-  const client = await machine("poll-recovery", () => [b.nodeId], { preferPoll: true, websocketRetryMs: 75 });
+  const client = await machine("poll-recovery", () => [b.nodeId], { preferPoll: true, websocketRetryMs: 600 });
   client.runtime.addWithToken(token("poll-recovery"));
   await eventually(() => assert.equal(listMemberships(client.db)[0]?.status, "admitted"));
   client.runtime.refreshWatch();
   await eventually(() => assert.equal(client.runtime.hasRoute(b.nodeId), true));
   pin(client, b);
   const id = listMemberships(client.db)[0].id;
-  // A held HTTP request prevents the transport switch, even when the retry is due.
+  // A held HTTP request delays the transport switch once the retry is due.
   const stream = client.runtime.openStream(b.nodeId, "peer");
   await new Promise<void>((resolve) => stream.once("relay-ready", resolve));
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await new Promise((resolve) => setTimeout(resolve, 900));
   assert.equal((client.runtime as any).connections.get(id).ws.constructor.name, "PollClient");
   stream.destroy();
   await eventually(() => assert.equal((client.runtime as any).connections.get(id).ws?.constructor.name, "WebSocket"));
   await eventually(() => assert.ok(listRelayTransportEvents(client.db, id).some((entry) => entry.transport === "websocket" && entry.event === "connected")));
   assert.ok(listRelayTransportEvents(client.db, id).some((entry) => entry.event === "retry"));
+});
+
+test("a machine that always has requests in flight still returns from polling to WebSocket", async () => {
+  const client = await machine("poll-busy", () => [b.nodeId], { preferPoll: true, websocketRetryMs: 150 });
+  client.runtime.addWithToken(token("poll-busy"));
+  await eventually(() => assert.equal(listMemberships(client.db)[0]?.status, "admitted"));
+  client.runtime.refreshWatch();
+  await eventually(() => assert.equal(client.runtime.hasRoute(b.nodeId), true));
+  pin(client, b);
+  const id = listMemberships(client.db)[0].id;
+  // This channel never closes, as on a machine whose sync and open conversations always hold some.
+  const stream = client.runtime.openStream(b.nodeId, "peer");
+  stream.on("error", () => {});
+  try {
+    await new Promise<void>((resolve) => stream.once("relay-ready", resolve));
+    await eventually(() => assert.equal((client.runtime as any).connections.get(id).ws?.constructor.name, "WebSocket"));
+    await eventually(() => assert.ok(listRelayTransportEvents(client.db, id).some((entry) => entry.transport === "websocket" && entry.event === "connected")));
+    assert.ok(listRelayTransportEvents(client.db, id).some((entry) => entry.event === "retry" && entry.detail.endsWith("with requests in flight")));
+  } finally { stream.destroy(); client.runtime.stop(); }
+});
+
+test("a machine with no network keeps its transport instead of moving to long-polling", async () => {
+  // As right after waking: the relay's name does not resolve, which says nothing about WebSockets.
+  const offline = await machine("no-network", () => [], { reconnectScale: 0.002 });
+  try {
+    const membership = offline.runtime.addWithToken(`https://relay-unresolvable.invalid/enroll#${relay.fingerprint}.${"a".repeat(43)}`);
+    const events = () => listRelayTransportEvents(offline.db, membership.id);
+    await eventually(() => assert.ok(events().filter((entry) => entry.event === "closed").length >= 4), 20_000);
+    assert.ok(events().some((entry) => /ENOTFOUND|EAI_AGAIN/.test(entry.detail)), JSON.stringify(events()[0]));
+    assert.deepEqual(events().filter((entry) => entry.event === "fallback"), []);
+    assert.ok(events().every((entry) => entry.transport === "websocket"));
+  } finally { offline.runtime.stop(); }
 });
 
 test("failed WebSocket re-probe restores polling and tries again later", async () => {

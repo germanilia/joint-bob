@@ -51,6 +51,10 @@ export function localAddressSignature(interfaces: NodeJS.Dict<os.NetworkInterfac
   return found.sort().join(",");
 }
 const WEBSOCKET_RETRY_MS = 5 * 60_000;
+/** While requests are in flight, a due WebSocket test looks for a quiet moment this often. */
+const WEBSOCKET_RETRY_BUSY_CHECK_MS = 2_000;
+/** Failures that mean this machine has no network at all: long-polling would fail the same way. */
+const NO_NETWORK = /\b(ENETUNREACH|ENETDOWN|ENOTFOUND|EAI_AGAIN)\b/;
 /** How long a new channel waits for a relay to report its peer online. */
 const ROUTE_WAIT_MS = 5_000;
 /** The relay pings every 30 s and a long-poll answers within 25 s; silence this long means the link is dead. */
@@ -172,6 +176,7 @@ class RelayConnection {
     this.ws = ws;
     let opened = false;
     let failure = "";
+    let noNetwork = false;
     const transport = this.usePoll ? "poll" : "websocket";
     let lastHeard = Date.now();
     let silent = false;
@@ -229,6 +234,8 @@ class RelayConnection {
             this.usePoll = true;
             this.record("poll", "fallback", "WebSocket retry failed");
           }
+        } else if (!opened && noNetwork) {
+          // No network, as right after waking: nothing was learned about WebSockets here, so keep the transport.
         } else if (!opened && ++this.failedToOpen >= 2) {
           this.usePoll = !this.usePoll;
           this.failedToOpen = 0;
@@ -249,6 +256,7 @@ class RelayConnection {
     ws.on("error", (error: Error) => {
       if (ws !== this.ws) return;
       failure = transportError(error);
+      noNetwork = NO_NETWORK.test(`${(error as NodeJS.ErrnoException).code ?? ""} ${failure}`);
       updateMembership(this.runtime.db, this.id, { lastError: failure });
       this.record(transport, "error", failure);
     });
@@ -373,19 +381,27 @@ class RelayConnection {
     if (event === "error" || event === "closed" || event === "fallback" || event === "refused") console.warn(`Relay ${this.id} ${transport} ${event}: ${safe}`);
   }
 
-  private scheduleWebSocketRetry(): void {
+  /**
+   * `busySince` is when a due test first found requests in flight. A busy machine always has some,
+   * so the test waits for a quiet moment only for one more retry interval, then goes ahead:
+   * the interrupted requests are retried, while staying on long-polling slows every one of them.
+   */
+  private scheduleWebSocketRetry(busySince = 0): void {
     if (this.websocketRetry || this.stopped || !this.usePoll || !this.connected) return;
+    const interval = (this.runtime.handlers.websocketRetryMs ?? WEBSOCKET_RETRY_MS) * (this.silentFallback ? SILENT_WEBSOCKET_RETRY_FACTOR : 1);
     this.websocketRetry = setTimeout(() => {
       this.websocketRetry = undefined;
       if (this.stopped || !this.usePoll || !this.connected) return;
       // One relay session per machine: switching transports disconnects the old session.
-      // Wait for active channels rather than interrupting an in-flight request.
-      if (this.hub?.openChannels) { this.scheduleWebSocketRetry(); return; }
+      // Prefer a moment with no active channels over interrupting an in-flight request.
+      const busy = (this.hub?.openChannels ?? 0) > 0;
+      const waited = busySince ? Date.now() - busySince : 0;
+      if (busy && waited < interval) { this.scheduleWebSocketRetry(busySince || Date.now()); return; }
       this.retryingWebSocket = true;
       this.usePoll = false;
-      this.record("websocket", "retry", "Testing WebSocket after polling fallback");
+      this.record("websocket", "retry", busy ? "Testing WebSocket after polling fallback, with requests in flight" : "Testing WebSocket after polling fallback");
       this.ws?.close(1000, "Testing WebSocket");
-    }, (this.runtime.handlers.websocketRetryMs ?? WEBSOCKET_RETRY_MS) * (this.silentFallback ? SILENT_WEBSOCKET_RETRY_FACTOR : 1));
+    }, busySince ? Math.min(WEBSOCKET_RETRY_BUSY_CHECK_MS, interval / 10) : interval);
     this.websocketRetry.unref();
   }
 

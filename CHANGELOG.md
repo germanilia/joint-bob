@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.356.4 — 2026-12-03
+
+- **A busy machine returns from long-polling to WebSocket:** a machine that fell back to long-polling on a relay tested WebSocket again only at a moment with no request in flight. A machine with steady sync and open conversations never had one, so it stayed on long-polling for hours and its peers saw it drop in and out. The test now waits for a quiet moment for one more interval at most, then goes ahead.
+- **Waking without a network no longer moves a machine to long-polling:** the first relay attempts after a wake failed because the network was not up yet, and that was read as WebSockets being blocked. Failures that mean there is no network at all now leave the transport as it was.
+
 ## 2.356.3 — 2026-12-03
 
 - **The Git tab and Git review stay calm while the project's machine is away:** they already showed that the machine did not answer, but also raised an error message and an error report. The reason is now shown in place only, and the changes appear when the machine answers the next refresh.
