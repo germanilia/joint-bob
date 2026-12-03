@@ -15,6 +15,14 @@ import { openSession } from "./socket.js";
 import { shared, state } from "./state.js";
 import { activeChatSession } from "./terminal.js";
 
+const waitNotice = document.getElementById("conversationWait");
+const waitText = document.getElementById("conversationWaitText");
+const cancelWaitButton = document.getElementById("cancelConversationWait");
+let conversationWait = null;
+cancelWaitButton.addEventListener("click", () => {
+  if (conversationWait && sendSocket({ type: "cancelWait", waitId: conversationWait.id })) cancelWaitButton.disabled = true;
+});
+
 function conversationIsReadOnly() {
   return state.conversationReadOnly;
 }
@@ -23,6 +31,7 @@ export function setComposerEnabled(enabled) {
   // Ownership and read-only conversations both fence writes, regardless of socket health.
   const allowed = enabled && !state.conversationLock && !conversationIsReadOnly();
   const auto = state.routing?.active && state.routing.mode === "auto";
+  if (!allowed) waitNotice.hidden = true;
   elements.messageInput.disabled = !allowed;
   // No conversation is open before the first socket connects, so there is no harness to name yet.
   // Pi runs any provider's model, so naming Pi would mislead; Claude and Kiro each run their own.
@@ -204,7 +213,9 @@ export function syncTurnBusy() {
     setStatus("Attention required · Guardian is waiting for your decision", true);
     return;
   }
-  setStatus(state.harnessBusy ? `${harnessLabel(state.harnesses, state.engine)} is working` : deciding ? "Auto respond is deciding" : state.backgroundRunning ? "Waiting for you · background tasks running" : "Connected", true, false, turnBusy, !turnBusy && state.backgroundRunning);
+  const armed = conversationWait && conversationWait.status !== "cancelled";
+  const activity = state.harnessBusy ? `${harnessLabel(state.harnesses, state.engine)} is working` : deciding ? "Auto respond is deciding" : "";
+  setStatus(activity || (armed ? "Waiting on command" : state.backgroundRunning ? "Background tasks running" : "Connected"), true, false, turnBusy, !turnBusy && Boolean(armed || state.backgroundRunning));
 }
 
 export function updateStatus(status) {
@@ -212,6 +223,15 @@ export function updateStatus(status) {
   if (!status.isStreaming) clearThinkingBubble();
   state.harnessBusy = Boolean(status.isStreaming || status.isBashRunning || status.isCompacting || status.isRetrying);
   state.backgroundRunning = Boolean(status.backgroundRunning);
+  conversationWait = status.wait ?? null;
+  waitNotice.hidden = !conversationWait;
+  cancelWaitButton.hidden = !conversationWait || conversationWait.status === "cancelled" || conversationIsReadOnly() || Boolean(state.conversationLock);
+  cancelWaitButton.disabled = false;
+  if (conversationWait) {
+    const { label, deadline, status: waitStatus } = conversationWait;
+    const until = new Date(deadline).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    waitText.textContent = waitStatus === "cancelled" ? `Wait cancelled: ${label}` : waitStatus === "queued" ? `Result ready: ${label}` : `Waiting for ${label} · until ${until}`;
+  }
   syncTurnBusy();
   if (status.sessionName) syncChatTitleFromSessions(status.sessionName);
   state.activeModelKey = status.model ? `${status.model.provider}/${status.model.id}` : "";

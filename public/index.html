@@ -661,6 +661,10 @@
           </div>
         </div>
         <form class="composer" id="composer">
+          <div class="conversation-wait" id="conversationWait" hidden>
+            <span id="conversationWaitText" role="status" data-testid="chat-wait-status"></span>
+            <button class="ghost compact" id="cancelConversationWait" type="button" data-testid="chat-cancel-wait">Cancel wait</button>
+          </div>
           <div class="attachment-list" id="attachmentList" aria-live="polite"></div>
           <div class="command-autocomplete" id="commandAutocomplete" role="listbox" aria-label="Commands" data-testid="chat-command-autocomplete" hidden></div>
           <div class="composer-row" data-shortcut-hint="focusInput">

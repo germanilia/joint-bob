@@ -11,6 +11,7 @@ import { teamQueuedTurn, teamConversation } from '../assistant-teams/runtime.js'
 import { revokeBrowserAgentTokens } from "../browser-agent.js";
 import { attachMessageAuthors, authoredPromptText, recordMessageAuthor, type MessageAuthor } from "../message-authors.js";
 import { internalTaskPrompt } from "../background-task-messages.js";
+import { conversationWaitActive, conversationWaitView } from "../conversation-waits.js";
 import { JOINT_BOB_AGENT_TOOL_NAMES, promptEnded, promptStarted } from "../assistant-collaboration/bridge-tools.js";
 import { stat, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -72,7 +73,7 @@ import { cancelGuardianReviews, decideGuardianReview, guardianRefused, onGuardia
 import { isInternalSession } from "../internal-sessions.js";
 import { conversationLiveModel, requestDigestQuietly, summaryPolicyNow, summaryPolicyView } from "./conversation-digest-runner.js";
 import { storedDigest } from "../conversation-digest.js";
-import { attachHarnessClient, compactHarnessSession, detachHarnessClient, disposeHarnessSession, findHarnessSession, harnessSessionBusy, harnessTurnBusy, historyBeforeLiveTurn, markHarnessInput, openHarnessSession, sendHarnessStatus, type SharedHarnessSession, type TurnConnectionView } from "./harness-sessions.js";
+import { attachHarnessClient, compactHarnessSession, detachHarnessClient, disposeHarnessSession, findHarnessSession, harnessSessionBusy, harnessStatus, harnessTurnBusy, historyBeforeLiveTurn, markHarnessInput, openHarnessSession, sendHarnessStatus, type SharedHarnessSession, type TurnConnectionView } from "./harness-sessions.js";
 
 export interface HarnessChatConnection {
   bypassGuardian?: boolean;
@@ -866,7 +867,8 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
   await ensureCurrentSession(connection);
   const shared = connection.shared;
   const previousInternalTurn = shared.internalTurn;
-  shared.internalTurn = Boolean(queued.systemEventId);
+  shared.internalTurn = Boolean(queued.systemEventId && !queued.waitResult);
+  shared.waitIdentity = { author: queued.author ?? connection.author, automationProfile: queued.automationProfile };
   shared.turnInFlight += 1;
   shared.turnAccountId = queued.automationProfile?.accountId ?? actingAccount()?.accountId ?? null;
   markHarnessInput(shared);
@@ -962,7 +964,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       const text = `${assistantContext ? `${assistantContext}${toolPolicy}\n\n` : ""}${connection.handoffContext ?? ""}${authored}`;
       const finishSilentReview = queued.requestId && (isScheduledPromptText(queued.promptText) || isSilentWebhookRequest(queued.requestId))
         ? await silentScheduledReview(connection.project, connection.engine, connection.shared.session.id, queued.requestId) : undefined;
-      const promptInput = { text: queued.systemEventId ? internalTaskPrompt(queued.systemEventId, text) : text, images: attachments.images, beforeStart: async () => { if (allocationOwner) await assertAllocationRecovery(connection, queued, allocationOwner, readRoutingState(queueKey(connection)).mode === "manual", true); if (teamTurn) await teamQueuedTurn(connection.project.id, connection.conversationId, queued.requestId, queued.author?.accountId, queued.automationProfile?.accountId, queued.messageText); await beforeHarnessStart(connection); promptSent = true; }, onStarted: () => {
+      const promptInput = { text: queued.systemEventId ? internalTaskPrompt(queued.systemEventId, text, queued.waitResult) : text, images: attachments.images, beforeStart: async () => { if (allocationOwner) await assertAllocationRecovery(connection, queued, allocationOwner, readRoutingState(queueKey(connection)).mode === "manual", true); if (teamTurn) await teamQueuedTurn(connection.project.id, connection.conversationId, queued.requestId, queued.author?.accountId, queued.automationProfile?.accountId, queued.messageText); await beforeHarnessStart(connection); promptSent = true; }, onStarted: () => {
         armAutoCompactAfterPrompt(connection.shared.session);
         if (claimed) return;
         claimed = claimQueuedPrompt(queued.id, currentSettings(connection));
@@ -1044,6 +1046,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
     connection.shared.turnInFlight -= 1;
     if (!connection.shared.turnInFlight) { connection.shared.turnConnection = null; connection.shared.turnAccountId = null; }
     shared.internalTurn = previousInternalTurn;
+    shared.waitIdentity = undefined;
     connection.shared.scheduledTurn = false;
     sendHarnessStatus(connection.shared);
     if (allocation && allocationOwner) {
@@ -1328,6 +1331,7 @@ async function drainLoop(connection: HarnessChatConnection): Promise<void> {
       }
       continue;
     }
+    if (conversationWaitActive(connection.project.id, connection.conversationId)) return;
     if (await runGoalTurn(connection)) continue;
     if (!await runAutoResponse(connection)) {
       const responder = await getAutoRespond(connection.project.id, connection.conversationId);
@@ -1515,6 +1519,8 @@ async function stopConversationExecution(connection: HarnessChatConnection): Pro
     try { await connection.shared.session.cancel("You stopped the turn"); }
     catch (error) { if (!/not running/i.test(chatErrorMessage(error))) throw error; }
   };
+  const wait = conversationWaitView(connection.project.id, connection.conversationId);
+  if (wait && wait.status !== "cancelled") await (await import("./conversation-waits.js")).cancelConversationWait({ projectId: connection.project.id, conversationId: connection.conversationId }, wait.id);
   const { stopConversationBackgroundTasks } = await import("./background-tasks.js");
   const [, tasksStopped] = await Promise.all([cancel(), stopConversationBackgroundTasks(connection.conversationId)]);
   if (!tasksStopped) throw new Error("Could not stop all conversation tasks. The queue remains paused; check Tasks.");
@@ -1569,6 +1575,11 @@ async function controls(connection: HarnessChatConnection, message: ReturnType<t
     return true;
   }
   await writable(connection);
+  if (message.type === "cancelWait") {
+    if (!message.waitId) throw new Error("Wait id is required");
+    await (await import("./conversation-waits.js")).cancelConversationWait({ projectId: connection.project.id, conversationId: connection.conversationId }, message.waitId);
+    return true;
+  }
   if (message.type === "restart") { await restartHarnessSession(connection); return true; }
   if (message.type === "setEngine") { if (!message.engine) throw new Error("Engine is required"); await switchHarness(connection, message.engine); return true; }
   if (message.type === "guardianDecision") {
@@ -1897,7 +1908,7 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
     }
     armSystemControlDeadline(connection, await getAutoRespond(options.project.id, conversationId));
     if (options.socket.readyState !== WebSocket.OPEN) return;
-    send(options.socket, { type: "ready", engine: options.engine, sessionId: shared.session.id, conversationId, messages: [], status: shared.session.status(), ownership: options.ownership, readOnly: options.readOnly });
+    send(options.socket, { type: "ready", engine: options.engine, sessionId: shared.session.id, conversationId, messages: [], status: harnessStatus(shared), ownership: options.ownership, readOnly: options.readOnly });
     refreshHarnessPromptQueue(connection);
   } else for (;;) {
     const inputs = inputState();
@@ -1937,7 +1948,7 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
     if (options.socket.readyState !== WebSocket.OPEN) return;
     if (inputs !== inputState() || liveTurn !== shared.liveEvents) continue;
     if (!shared.session.messages.length && transcript.segments.length > 1 && !connection.handoffContext) connection.handoffContext = buildHandoffContext(transcript.messages);
-    send(options.socket, { type: "ready", project: options.project, engine: options.engine, sessionId: shared.session.id, sessionFile: shared.session.file ?? null, messages: browserMessages, status: shared.session.status(), ownership: options.ownership, executionNodeId: local.id, executionNodeName: local.name, readOnly: options.readOnly, readOnlyReason: options.readOnly ? options.readOnlyReason ?? null : null, conversationId, conversationStartedAt, turnStartedAt: shared.turnStartedAt ?? null, turnConnection: shared.turnInFlight ? shared.turnConnection ?? null : null, scheduled, scheduledTurn: scheduled && shared.scheduledTurn, bobGoal: goal ?? null, autoRespond: autoRespond ?? null, autoRespondDecision: autoDecisionView(connection), autoRespondDefaults: { instructions: DEFAULT_AUTO_RESPOND_INSTRUCTIONS, stopInstructions: DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, maxResponses: 10 }, routing: routing ?? { active: false, mode: routingMode }, conversationCommands, diagnostics, digest: storedDigest(options.project.id, conversationId) ?? null, summaryPolicy: summaryPolicyView(summaryPolicy), guardianReviews: pendingGuardianReviews(options.project.id, conversationId), ...(transcript.segments.length > 1 ? { segments: transcript.segments } : {}) });
+    send(options.socket, { type: "ready", project: options.project, engine: options.engine, sessionId: shared.session.id, sessionFile: shared.session.file ?? null, messages: browserMessages, status: harnessStatus(shared), ownership: options.ownership, executionNodeId: local.id, executionNodeName: local.name, readOnly: options.readOnly, readOnlyReason: options.readOnly ? options.readOnlyReason ?? null : null, conversationId, conversationStartedAt, turnStartedAt: shared.turnStartedAt ?? null, turnConnection: shared.turnInFlight ? shared.turnConnection ?? null : null, scheduled, scheduledTurn: scheduled && shared.scheduledTurn, bobGoal: goal ?? null, autoRespond: autoRespond ?? null, autoRespondDecision: autoDecisionView(connection), autoRespondDefaults: { instructions: DEFAULT_AUTO_RESPOND_INSTRUCTIONS, stopInstructions: DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, maxResponses: 10 }, routing: routing ?? { active: false, mode: routingMode }, conversationCommands, diagnostics, digest: storedDigest(options.project.id, conversationId) ?? null, summaryPolicy: summaryPolicyView(summaryPolicy), guardianReviews: pendingGuardianReviews(options.project.id, conversationId), ...(transcript.segments.length > 1 ? { segments: transcript.segments } : {}) });
     for (const event of shared.liveEvents) send(options.socket, event);
     refreshHarnessPromptQueue(connection);
     // A summary that fell behind while nobody had this open catches up now; one is first written after the next answer.

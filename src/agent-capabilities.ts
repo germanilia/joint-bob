@@ -65,7 +65,10 @@ Start is always local and should be used explicitly only for work expected to ou
 
 Task logs may contain sensitive output. Never print credentials. If the task socket or token is absent or unavailable, report unsupported node mode for background tasks; do not fall back to harness background execution.
 
-The Tasks panel is a view only: a task that finishes never wakes the conversation and never queues a follow-up turn. If a result from an explicitly started job matters, read it with the output command in a later turn or ask the user to check the Tasks panel.`;
+Ordinary tasks are view-only: their completion never wakes the conversation. To resume automatically when an external condition is ready, use:
+node "$JOINT_BOB_TASK_CLI" wait --name LABEL --timeout SECONDS -- command args
+
+Use a command that blocks until the condition resolves (for example, gh pr checks 242 --watch). Set a timeout from 1 to 86400 seconds. Once the tool confirms status "waiting", you may end the turn. Joint Bob resumes this conversation with the result on exit, failure or timeout, and the person can cancel the wait in chat. Only one wait can be armed at a time. Do not say you are waiting or promise to resume unless you have a confirmed wait or are still awaiting a foreground tool call. Do not poll after arming a wait. Cancellation does not rerun or cancel external work.`;
 
 function taskEnvironment(identity: AgentCapabilityIdentity): NodeJS.ProcessEnv {
   const dataDirectory = resolveDataDirectory();

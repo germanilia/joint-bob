@@ -15,6 +15,7 @@ import {
   verdictOf, writeReviewCheck, type ReviewCheck, type ReviewVerdict,
 } from "../control-center/review-check.js";
 import { getAutoRespond } from "../conversation-auto-respond.js";
+import { conversationWaitActive } from "../conversation-waits.js";
 import type { CloseoutFeedback } from "../conversation-closeout.js";
 import { NotFoundError } from "../not-found.js";
 import { storedDigest } from "../conversation-digest.js";
@@ -161,6 +162,7 @@ async function check(shared: SharedHarnessSession, actor: ActingAccount, turnEnd
   const done = await sessionDoneOverrides();
   if (done[shared.conversationId] || done[shared.session.id]) return skip(shared, "it was marked done");
   // Something else is moving it, or the person is in it: nothing to judge.
+  if (conversationWaitActive(shared.projectId, shared.conversationId)) return skip(shared, "the conversation registered a wait");
   if (listQueuedPrompts(`${shared.projectId}:${shared.conversationId}`).length) return skip(shared, "a queued message was about to run");
   if (isLeased(shared.projectId, shared.conversationId)) return skip(shared, "someone had taken control of it");
   // Auto respond answers for the agent; when it stopped on this turn, it already brought the conversation to the person.

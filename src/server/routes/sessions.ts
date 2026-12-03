@@ -40,6 +40,7 @@ import { broadcastToAllClients, broadcastToProject, scheduleReviewNotifications,
 import { disposeHarnessSession, findHarnessSession, harnessSessionBusy, harnessTurnBusy } from "../harness-sessions.js";
 import { ownershipSchema, registeredHarnessIdSchema, routedSessionTakeOwnershipSchema, sessionDeleteSchema, sessionNtfySchema, sessionRecoverySchema, sessionReviewedSchema, sessionReviewNotificationsSchema, sessionsReviewedSchema, sessionTakeOwnershipSchema } from "../schemas.js";
 import { stopConversationBackgroundTasks } from "../background-tasks.js";
+import { conversationWaitActive } from "../../conversation-waits.js";
 import { ConversationTransferError, listProjectSessionsWithReviewState, listReviewScopeSessions, requireLocalConversationOwner, noteUnannouncedRunChanges, sharedProjectSessions } from "../sessions-helpers.js";
 import { app } from "../state.js";
 import { projectListingRevision } from "../../session-listing-revisions.js";
@@ -489,7 +490,9 @@ app.post(["/api/cluster/sessions/queue-transfer", "/api/cluster/v2/runtime/sessi
     if (!current || current.ownerNodeId !== local.id || !["owned", "transferring", "conflict"].includes(current.status)) throw new Error("Queue transfer requires its current owner");
     if (current.status === "transferring" && current.transferToNodeId !== destination) throw new Error("Conversation is transferring to another node");
     const record = await getConversationRecord(project.id, payload.engine, payload.sessionId);
-    const key = `${project.id}:${record?.conversationId ?? payload.sessionId}`;
+    const conversationId = record?.conversationId ?? payload.sessionId;
+    if (conversationWaitActive(project.id, conversationId)) throw new Error("Cancel the conversation's wait before transferring it to another node");
+    const key = `${project.id}:${conversationId}`;
     const transferSession = async () => (await listProjectSessionsWithReviewState(project, "", "")).find(session => session.id === payload.sessionId);
     let listedSession = await transferSession();
     if (promptQueueIsDraining(key) || listedSession?.turnRunning) throw new Error("Wait for the current queue dispatch to finish before transferring");
@@ -503,7 +506,7 @@ app.post(["/api/cluster/sessions/queue-transfer", "/api/cluster/v2/runtime/sessi
     const fenced = { ...current, status: "transferring" as const, transferToNodeId: destination };
     const result = await compareAndSetConversationOwnership(current, fenced, local.id);
     if (!result.accepted) throw new Error("Conversation owner changed during queue transfer");
-    if (promptQueueIsDraining(key)) {
+    if (promptQueueIsDraining(key) || conversationWaitActive(project.id, conversationId)) {
       await compareAndSetConversationOwnership(fenced, { ...fenced, epoch: fenced.epoch + 1, status: "owned", transferToNodeId: null }, local.id);
       throw new Error("Queue dispatch is settling; retry transfer");
     }

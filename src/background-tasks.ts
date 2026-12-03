@@ -149,13 +149,13 @@ export function readBackgroundTasks(
   }
 }
 
-export function readPersistedBackgroundTask(dataDirectory: string, id: string): (BackgroundTask & { identity: string }) | undefined {
+export function readPersistedBackgroundTask(dataDirectory: string, id: string): (BackgroundTask & { identity: string; error: string | null }) | undefined {
   const db = open(dataDirectory);
   if (!db) return undefined;
   try {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='supervisor_tasks'").get()) return undefined;
-    const value = db.prepare("SELECT id,name,status,pid,started_at,ended_at,exit_code,signal,identity FROM supervisor_tasks WHERE id=?").get(id) as unknown as (Row & { identity: string }) | undefined;
-    return value ? { ...task(value), identity: value.identity } : undefined;
+    const value = db.prepare("SELECT id,name,status,pid,started_at,ended_at,exit_code,signal,identity,error FROM supervisor_tasks WHERE id=?").get(id) as unknown as (Row & { identity: string; error: string | null }) | undefined;
+    return value ? { ...task(value), identity: value.identity, error: value.error } : undefined;
   } finally { db.close(); }
 }
 

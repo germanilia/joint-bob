@@ -22,6 +22,7 @@ export type QueuedSettings = z.infer<typeof queuedSettingsSchema>;
 export const queuedAutomationProfileSchema = z.object({ accountId: z.string().min(1), profileId: z.string().min(1).nullable(), poolId: z.string().uuid().nullable().optional(), nodeId: z.string().min(1) }).strict();
 const promptSchema = z.object({
   bypassGuardian: z.boolean().optional(),
+  waitResult: z.boolean().optional(),
   automationProfile: queuedAutomationProfileSchema.optional(),
   scheduledAutoRespond: z.lazy(() => autoRespondConfigSchema).optional(),
   id: z.string().uuid(), requestId: z.string().uuid().optional(), systemEventId: z.string().uuid().optional(), dispatchState: z.enum(["pending", "starting"]).default("pending"), promptText: z.string(), displayText: z.string(),
@@ -138,7 +139,7 @@ export function enqueuePrompt(queueKey: string, promptText: string, displayText:
   return { ...prompt, createdAt };
 }
 
-export function enqueueSystemPrompt(queueKey: string, id: string, text: string): "queued" | "consumed" {
+export function enqueueSystemPrompt(queueKey: string, id: string, text: string, wait?: Pick<QueuedPrompt, "author" | "automationProfile">): "queued" | "consumed" {
   const db = queueDatabase();
   const key = logicalQueueKey(queueKey);
   return transaction(db, () => {
@@ -148,7 +149,7 @@ export function enqueueSystemPrompt(queueKey: string, id: string, text: string):
     if (found && found.queue_key !== key) throw new Error("System prompt id belongs to a different queue");
     if (tombstone) return "consumed";
     if (existing) return "queued";
-    const prompt = promptSchema.parse({ id, requestId: id, systemEventId: id, dispatchState: "pending", promptText: text, displayText: text, messageText: null, promptSuffix: null, displaySuffix: null, attachmentPaths: [], images: [], settings: null, revision: 1 });
+    const prompt = promptSchema.parse({ ...wait, ...(wait ? { waitResult: true } : {}), id, requestId: id, systemEventId: id, dispatchState: "pending", promptText: text, displayText: text, messageText: null, promptSuffix: null, displaySuffix: null, attachmentPaths: [], images: [], settings: null, revision: 1 });
     const row: Row = { id, queue_key: key, prompt: JSON.stringify(prompt), created_at: new Date().toISOString(), sequence: nextSequence(db, key), revision: 1, origin_node_id: origin(db) };
     insert(db, row);
     publish(db, row, prompt);

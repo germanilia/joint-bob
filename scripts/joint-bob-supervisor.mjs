@@ -259,6 +259,7 @@ class Runtime {
     if (this.owned.get(id)?.child !== child) return;
     const owned = this.owned.get(id);
     clearTimeout(owned.stopTimer);
+    clearTimeout(owned.waitTimer);
     owned.limited?.dispose();
     this.owned.delete(id);
     const status = owned.stopRequested ? "stopped" : (result.error || result.code !== 0 || result.signal ? "failed" : "completed");
@@ -284,6 +285,8 @@ class Runtime {
   async startTask(body) {
     const task = { id: validId(body.id), identity: text(body.identity, "identity", 1024), name: text(body.name, "name", 1024, true), executable: text(body.executable, "executable"), args: strings(body.args, "args"), cwd: directory(body.cwd) };
     const env = environment(body.env);
+    const deadline = body.waitDeadline;
+    if (deadline !== undefined && (!Number.isSafeInteger(deadline) || deadline > Date.now() + 86_400_000)) throw new InputError("Invalid wait deadline");
     const inFlight = this.starting.get(task.id);
     if (inFlight) {
       if (!sameTask(inFlight.task, task)) throw new InputError("Task id conflicts with existing task", 409);
@@ -291,12 +294,12 @@ class Runtime {
     }
     const prior = this.store.getTask(task.id);
     if (prior) { if (!sameTask(prior, task)) throw new InputError("Task id conflicts with existing task", 409); return prior; }
-    const operation = this.launchTask(task, env);
+    const operation = this.launchTask(task, env, deadline);
     this.starting.set(task.id, { task, operation });
     operation.then(() => this.starting.delete(task.id), () => this.starting.delete(task.id));
     return operation;
   }
-  async launchTask(task, env) {
+  async launchTask(task, env, deadline) {
     this.store.reserveTask(task);
     const logPath = path.join(path.dirname(this.socketPath), "background-tasks", `${task.id}.log`);
     let fd;
@@ -328,6 +331,11 @@ class Runtime {
         },
       });
       this.owned.set(task.id, owned);
+      if (deadline !== undefined) owned.waitTimer = setTimeout(() => {
+        if (owned.stopRequested) return;
+        owned.stopReason = "Conversation wait timed out";
+        this.stopTask(task.id);
+      }, Math.max(0, deadline - Date.now())).unref();
       launched.child.on("message", message => {
         if (message.type === "exited") this.finishTask(task.id, launched.child, { code: message.code, signal: message.signal, error: message.error });
       });

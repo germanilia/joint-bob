@@ -21,7 +21,7 @@ function fixture(deferred: boolean) {
     harnessTurnBusy: () => false, listQueuedPrompts: () => queue,
     autoCompactBetweenTurns: async () => {}, getSettings: () => ({ autoCompactThreshold: null }),
     dispatch: async (_connection: unknown, prompt: { id: string }) => { dispatched.push(prompt.id); queue.shift(); },
-    runGoalTurn: async () => false,
+    conversationWaitActive: () => false, runGoalTurn: async () => false,
     runAutoResponse: async () => {
       decisions++;
       assert.ok(decisions <= 2, "a deferred scheduled prompt must not spin the drain");
