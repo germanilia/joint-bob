@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.355.3 — 2026-12-03
+
+- **A schedule a team approves no longer stops every other schedule:** it was saved without the agent it runs on, and the machine then failed to read its whole list of schedules, so none ran. Team schedules now name their agent, one saved without it is repaired when the machine starts, and saving a schedule without an agent is refused.
+
 ## 2.355.2 — 2026-12-03
 
 - **A pool no longer swaps a routed model for a costlier one:** when automatic routing picked a model from a provider that no member of the subscription pool holds, the pool switched to its first member before the turn started, and could run that account's first listed model. Routing now tries the models whose provider a pool member holds before the others.
