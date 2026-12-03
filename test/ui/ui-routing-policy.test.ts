@@ -31,8 +31,37 @@ test("the built-in routing configuration explains cross-agent routing and contin
   const builtIn = page.getByTestId("routing-config-row").filter({ hasText: "Joint Bob default" });
   await builtIn.getByTestId("routing-config-edit-button").click();
   const details = await page.getByTestId("routing-config-status").textContent();
-  assert.match(details ?? "", /compares models across the subscriptions available to this conversation/);
+  assert.match(details ?? "", /Full Auto compares models across the subscriptions available/);
+  assert.match(details ?? "", /Pick an agent to keep Bob Auto within it/);
   assert.match(details ?? "", /keeps the current agent and model on close calls/);
+});
+
+test("new conversations default to Full Auto and the harness picker can lock the agent", { timeout: 120_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await signIn(page, node.url, environment.username, environment.password);
+  await page.getByTestId("workspace-new-button").click();
+  await page.getByTestId("workspace-new-conversation").click();
+  const agent = page.getByTestId("new-session-harness-select");
+  await agent.waitFor();
+  assert.equal(await agent.inputValue(), "full-auto");
+  await page.locator('#newSessionNodeSelect option:not([disabled])').first().waitFor({ state: "attached" });
+  await page.getByTestId("new-session-name-start-button").click();
+  const picker = page.getByTestId("chat-harness-select");
+  await page.waitForFunction(() => (document.querySelector('#chatHarnessSelect') as HTMLSelectElement).value === "full-auto");
+  const { engine, id } = await page.evaluate(async () => {
+    const { state } = await import("/app/state.js");
+    return { engine: state.engine, id: state.activeConversationId };
+  });
+  await picker.selectOption(engine);
+  await page.waitForFunction(() => {
+    const picker = document.querySelector('#chatHarnessSelect') as HTMLSelectElement;
+    return picker.value !== "full-auto";
+  });
+  const saved = await page.evaluate(async () => {
+    const { state } = await import("/app/state.js");
+    return { id: state.activeConversationId, mode: state.routing.mode, scope: state.routing.scope };
+  });
+  assert.deepEqual(saved, { id, mode: "auto", scope: "harness" });
 });
 
 test("routing configurations live under Classifiers, save mappings, and keep unavailable saved models", { timeout: 240_000 }, async (t) => {

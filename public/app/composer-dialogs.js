@@ -625,11 +625,11 @@ function renderModelDialog() {
   if (state.routing?.active) {
     const autoActive = state.routing.mode === "auto";
     const autoRow = modelOptionButton({
-      key: "bob-auto", label: "Bob auto", active: autoActive,
+      key: "bob-auto", label: state.routing.scope === "all" ? "Bob Auto · Full Auto" : `Bob Auto · ${descriptor.label}`, active: autoActive,
       onSelect: () => { if (!sendSocket({ type: "setModel", modelId: "bob-auto" })) toast.error("Not connected"); },
     });
     autoRow.dataset.testid = "model-option-bob-auto";
-    autoRow.title = "The difficulty classifier picks the model and reasoning for each prompt";
+    autoRow.title = state.routing.scope === "all" ? "Bob can pick a different agent and model when it is clearly better" : `Bob picks a model and reasoning level within ${descriptor.label}`;
     elements.modelDialogList.append(autoRow);
     // Under Bob auto, the scoring model itself is selectable here too. Changing the
     // choice edits this node's active configuration, so it is owner-gated.

@@ -466,12 +466,14 @@ test("the System AI switch turns off only the Joint Bob default", { timeout: 120
   await api(node, session, "PUT", "/system-ai", { system: { ...current.body.system, routing: { enabled: true, shareWithRelay: false } } });
 });
 
-test("Bob Auto switches between signed-in agents only for a clear gain and passes prior context", { timeout: 120_000 }, async () => {
-  const selected = await api(node, session, "PUT", "/routing-configs/selection", { configId: "00000000-0000-4000-8000-000000000001" });
+test("Full Auto starts cross-agent, an explicit harness locks routing, and Full Auto can be restored", { timeout: 120_000 }, async () => {
+  const selected = await api(node, session, "PUT", "/routing-configs/selection", { configId: "" });
   assert.equal(selected.status, 200);
-  const chat = openChat(node.url, session.cookie, projectId, "kiro:new");
+  const chat = openChat(node.url, session.cookie, projectId, "kiro:new", { routingScope: "all" });
   sockets.push(chat.socket);
   await waitFor(chat.messages, () => chat.messages.some((message) => message.type === "ready" && message.engine === "kiro"));
+  const ready = chat.messages.find((message) => message.type === "ready");
+  assert.equal((ready?.routing as { scope?: string })?.scope, "all");
   const send = (message: string) => chat.socket.send(JSON.stringify({ type: "prompt", message, requestId: randomUUID() }));
 
   answer = { level: 8, confidence: 0.9 };
@@ -480,14 +482,29 @@ test("Bob Auto switches between signed-in agents only for a clear gain and passe
   assert.ok(!chat.messages.some((message) => message.type === "engineChanged"), "signed-out Claude is not a candidate");
 
   await writeFile(path.join(root, "claude-signed-in"), "fixture");
+  chat.socket.send(JSON.stringify({ type: "setEngine", engine: "kiro" }));
+  await waitFor(chat.messages, () => chat.messages.some(message => message.type === "routingMode" && message.scope === "harness" && message.mode === "auto"));
+  // An old draft connection can reconnect while its original URL still asks for Full Auto.
+  const reopened = openChat(node.url, session.cookie, projectId, "kiro:new", { sessionId: String(ready?.sessionId), routingScope: "all" });
+  sockets.push(reopened.socket);
+  await waitFor(reopened.messages, () => reopened.messages.some(message => message.type === "ready"));
+  assert.equal((reopened.messages.find(message => message.type === "ready")?.routing as { scope?: string })?.scope, "harness");
+  reopened.socket.close();
+  send("Do the difficult task using Kiro only.");
+  await completed(chat.messages, 2);
+  assert.equal(routingEvents(chat.messages).at(-1)?.mapped, true, "the locked harness still chooses its model automatically");
+  assert.ok(!chat.messages.some(message => message.type === "engineChanged"), "an explicit harness stays locked despite a much better model elsewhere");
+
+  chat.socket.send(JSON.stringify({ type: "setRoutingScope", scope: "all" }));
+  await waitFor(chat.messages, () => chat.messages.some(message => message.type === "routingMode" && message.scope === "all" && message.mode === "auto"));
   answer = { level: 4, confidence: 0.9 };
   send("Keep going on the same task.");
-  await completed(chat.messages, 2);
+  await completed(chat.messages, 3);
   assert.ok(!chat.messages.some((message) => message.type === "engineChanged"), "a slight gain is not enough to switch agents");
 
   answer = { level: 8, confidence: 0.9 };
   send("Now handle the difficult step.");
-  await completed(chat.messages, 3);
+  await completed(chat.messages, 4);
   const change = chat.messages.find((message) => message.type === "engineChanged");
   assert.equal(change?.engine, "claude");
   assert.equal(change?.conversationId, chat.messages.find((message) => message.type === "ready")?.conversationId);
@@ -498,7 +515,7 @@ test("Bob Auto switches between signed-in agents only for a clear gain and passe
 
   answer = { level: 4, confidence: 0.05 };
   send("Continue without changing models.");
-  await completed(chat.messages, 4);
+  await completed(chat.messages, 5);
   assert.equal(routingEvents(chat.messages).at(-1)?.skipped, "low confidence");
   assert.equal(routingEvents(chat.messages).at(-1)?.fallback, undefined);
 });

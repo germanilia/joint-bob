@@ -148,7 +148,7 @@ function fillEditor(config) {
   elements.routingConfigStatus.textContent = config.warning
     ? config.warning
     : config.builtIn
-      ? "Bob Auto compares models across the subscriptions available to this conversation on its execution machine. It keeps the current agent and model on close calls. The per-agent mappings below are starting values for editable copies."
+      ? "Full Auto compares models across the subscriptions available on the execution machine. Pick an agent to keep Bob Auto within it. Bob keeps the current agent and model on close calls. The mappings below are starting values for editable copies."
       : editable
         ? config.shared ? "Shared with this node's clusters. Owned here; edits redistribute to eligible nodes." : "Local to this node. Share it to distribute it to the eligible nodes of your clusters."
         : `Shared by ${ownerLabel(config)}. Only the originating node can change or delete it.`;

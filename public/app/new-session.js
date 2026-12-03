@@ -1,4 +1,4 @@
-import { harnessIdFromPath, harnessOption } from "../harness-metadata.js";
+import { FULL_AUTO, harnessIdFromPath, harnessOption } from "../harness-metadata.js";
 import { api, savePreferencesInBackground } from "./api.js";
 import { classificationPicker } from "./classification.js";
 import { loadHarnesses } from "./chat-controls.js";
@@ -168,7 +168,7 @@ export function addOptimisticSession(sessionId, sessionPath, title, color, class
 }
 
 /** A conversation is named up front so the list shows the user's own label from the first turn. */
-async function openNewSessionNameDialog(sessionPath, defaultTitle, global = false, referenceDraft = null) {
+async function openNewSessionNameDialog(sessionPath, defaultTitle, global = false, referenceDraft = null, fullAuto = false) {
   const projectId = state.activeProjectId;
   const [settings] = await Promise.all([
     api("/api/settings"),
@@ -178,14 +178,14 @@ async function openNewSessionNameDialog(sessionPath, defaultTitle, global = fals
   classification.reset(settings.conversationLabels, null, settings.conversationLabelIcons);
   newWorktreeByDefault = settings.newConversationWorktree === true;
   worktreeChosen = preselectedWorktreeId !== null;
-  state.newSessionDraft = { sessionPath, defaultTitle, projectId: projectId || state.projects[0]?.id, referenceDraft };
+  state.newSessionDraft = { sessionPath, defaultTitle, projectId: projectId || state.projects[0]?.id, referenceDraft, fullAuto };
   // "Conversation…" is "any project", so it always offers the picker; the agent buttons keep it to focus-ui.
   projectPicker.setOptions(state.projects.map((project) => ({ value: project.id, label: project.name })));
   projectPicker.setValue(state.newSessionDraft.projectId || "");
   projectPicker.disabled = false;
   document.querySelector("#newSessionHarnessLabel").hidden = !global;
-  harnessSelect.replaceChildren(...state.harnesses.filter(harness => harness.runtimeConfigured).map(harnessOption));
-  harnessSelect.value = state.harnesses.find(harness => harness.newSessionPath === sessionPath)?.id || "";
+  harnessSelect.replaceChildren(new Option("Full Auto", FULL_AUTO), ...state.harnesses.filter(harness => harness.runtimeConfigured).map(harnessOption));
+  harnessSelect.value = fullAuto ? FULL_AUTO : harnessIdFromPath(state.harnesses, sessionPath);
   elements.newSessionNameInput.value = "";
   visibilitySelect.value = "public";
   newSessionNodes = [];
@@ -245,15 +245,20 @@ visibilitySelect.addEventListener("change", () => {
   renderNewSessionSecrets();
 });
 
-/** The name dialog with a project picker. `harnessId` asks for that agent; without it, the one last used. */
+function startingHarness(selection) {
+  const ready = state.harnesses.filter(harness => harness.ready);
+  const harness = selection === FULL_AUTO ? ready.find(harness => harness.id === state.engine) ?? ready[0] : ready.find(harness => harness.id === selection);
+  if (!harness) throw new Error(selection === FULL_AUTO ? "No agent is installed and signed in on this node" : "That agent is not installed and signed in on this node");
+  return harness;
+}
+
+/** With no explicit agent, let the router pick both the agent and its model. */
 export async function startGlobalConversation(harnessId = null) {
   if (!state.projects.length) throw new Error("Create a project first");
   if (!state.harnesses.length) await loadHarnesses();
-  const available = state.harnesses.filter(harness => harness.ready);
-  if (typeof harnessId === "string" && !available.some(harness => harness.id === harnessId)) throw new Error("That agent is not installed and signed in on this node");
-  const harness = available.find(harness => harness.id === (typeof harnessId === "string" ? harnessId : state.engine)) || available[0];
-  if (!harness) throw new Error("No agent is installed and signed in on this node");
-  await openNewSessionNameDialog(harness.newSessionPath, `New ${harness.label} conversation`, true);
+  const selection = typeof harnessId === "string" ? harnessId : FULL_AUTO;
+  const harness = startingHarness(selection);
+  await openNewSessionNameDialog(harness.newSessionPath, selection === FULL_AUTO ? "New conversation" : `New ${harness.label} conversation`, true, null, selection === FULL_AUTO);
 }
 
 projectPicker.onChange((projectId) => {
@@ -263,10 +268,12 @@ projectPicker.onChange((projectId) => {
   loadNewSessionNodes().catch(error => toast.error(error.message));
 });
 harnessSelect.addEventListener("change", () => {
-  const harness = state.harnesses.find(item => item.id === harnessSelect.value);
-  if (!harness || !state.newSessionDraft) return;
+  if (!state.newSessionDraft) return;
+  const fullAuto = harnessSelect.value === FULL_AUTO;
+  const harness = startingHarness(harnessSelect.value);
+  state.newSessionDraft.fullAuto = fullAuto;
   state.newSessionDraft.sessionPath = harness.newSessionPath;
-  state.newSessionDraft.defaultTitle = `New ${harness.label} conversation`;
+  state.newSessionDraft.defaultTitle = fullAuto ? "New conversation" : `New ${harness.label} conversation`;
 });
 const HARNESS_SHORTCUTS = { pi: "newPiChat", claude: "newClaudeChat", kiro: "newKiroChat" };
 
@@ -278,11 +285,10 @@ export async function startConversationInProject(projectId) {
 
 export async function startNewHarnessConversation(harnessId, references = null) {
   if (!state.harnesses.length) await loadHarnesses();
-  const harness = state.harnesses.find((candidate) => candidate.id === harnessId && candidate.runtimeConfigured);
-  if (!harness) throw new Error(`Harness ${harnessId} is unavailable`);
-  if (!harness.ready) throw new Error(harness.unavailableReason);
-  const title = references?.title ?? (references ? `Review ${references.count} reference${references.count === 1 ? "" : "s"}` : `New ${harness.label} conversation`);
-  return openNewSessionNameDialog(harness.newSessionPath, title, false, references?.draft);
+  const fullAuto = harnessId === FULL_AUTO;
+  const harness = startingHarness(harnessId);
+  const title = references?.title ?? (references ? `Review ${references.count} reference${references.count === 1 ? "" : "s"}` : fullAuto ? "New conversation" : `New ${harness.label} conversation`);
+  return openNewSessionNameDialog(harness.newSessionPath, title, false, references?.draft, fullAuto);
 }
 
 export async function startConversationWithReferences(draft, count) {
@@ -328,6 +334,7 @@ function newMenuButton(harnesses) {
   button.setAttribute("aria-label", "More ways to start");
   button.dataset.testid = "new-chat-menu-button";
   button.addEventListener("click", () => openRowMenu(button, [
+    { label: "Full Auto", icon: "plus", testid: "new-chat-menu-full-auto", disabled: !state.activeProjectId || !state.sessionNodes.length || !harnesses.some(harness => harness.ready), onSelect: () => startNewHarnessConversation(FULL_AUTO).catch(error => toast.error(error.message)) },
     ...harnesses.map((harness) => ({
       label: `New ${harness.label} conversation`, icon: "plus", testid: `new-chat-menu-${harness.id}`,
       disabled: !state.activeProjectId || !state.sessionNodes.length || !harness.ready, title: harness.ready ? "" : harness.unavailableReason,
@@ -353,7 +360,10 @@ async function chooseNewSessionHarness(references = null) {
     eyebrow: "New conversation",
     title: "Choose an agent",
     confirmLabel: "Continue",
-    options: harnesses.map((harness) => ({ value: harness.id, label: harness.label, icon: brandIcon(harness.id, `choice-option-icon ${harness.id}`), disabled: !harness.ready, hint: harness.ready ? "" : harness.unavailableReason })),
+    options: [
+      { value: FULL_AUTO, label: "Full Auto", disabled: !harnesses.some(harness => harness.ready), hint: "Bob picks the agent and model from your available subscriptions." },
+      ...harnesses.map((harness) => ({ value: harness.id, label: harness.label, icon: brandIcon(harness.id, `choice-option-icon ${harness.id}`), disabled: !harness.ready, hint: harness.ready ? "Bob Auto stays with this agent." : harness.unavailableReason })),
+    ],
   });
   if (!harnessId) return false;
   return startNewHarnessConversation(harnessId, references);
@@ -408,6 +418,7 @@ elements.newSessionNameForm.addEventListener("submit", async (event) => {
   try {
     if (classification.needsOther()) showWizardStep(2);
     const label = classification.value();
+    const routingScope = draft.fullAuto ? "all" : "harness";
     const sessionId = crypto.randomUUID();
     const projectId = draft.projectId;
     const privateConversation = visibilitySelect.value === "private";
@@ -429,7 +440,7 @@ elements.newSessionNameForm.addEventListener("submit", async (event) => {
     if (worktreeId === NEW_WORKTREE && node.local && !privateConversation) {
       const pending = {
         projectId, sessionPath: draft.sessionPath, title: title || draft.defaultTitle, color,
-        nodeId: node.id, secretIds, prompts: [], worktree: null, error: null,
+        nodeId: node.id, secretIds, routingScope, prompts: [], worktree: null, error: null,
       };
       state.pendingWorktreeSessions.set(sessionId, pending);
       pending.ready = createConversationWorktree(projectId, pending.title).then(
@@ -439,6 +450,7 @@ elements.newSessionNameForm.addEventListener("submit", async (event) => {
       worktreeId = null;
     }
     state.newSessionSecretAccountIds = secretIds;
+    state.newSessionRoutingScope = routingScope;
     state.newSessionWorktreeId = worktreeId ?? "";
     state.activeNodeId = node.id;
     if (state.preferencesLoaded) savePreferencesInBackground({ activeNodeId: node.id });

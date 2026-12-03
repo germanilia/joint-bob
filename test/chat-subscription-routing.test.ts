@@ -108,7 +108,7 @@ function fixture(selection: Selection, failure?: string) {
     teamQueuedTurn: async () => undefined, teamConversation: async () => undefined,
     getSettings: () => ({ digestAttachments: false, conversationDefaults: { claude: { provider: "claude", modelId: "opus", thinkingLevel: "high" } } }), markHarnessInput: () => {},
     activeRoutingConfig: () => null, routingConfigDatabase: () => ({}), readQueueSettings: () => null,
-    readRoutingState: () => ({ mode: "auto" }), assertAllocationRecovery: async () => {},
+    readRoutingState: () => ({ mode: "auto", scope: null }), setRoutingMode: () => {}, assertAllocationRecovery: async () => {},
     prepareConversationAllocation: async (_connection: unknown, _queued: unknown, ownerId: string) => {
       assert.equal(ownerId, queued.automationProfile?.accountId ?? actingAccount()?.accountId, "allocation follows the paying actor, not the project owner");
       return null;

@@ -38,7 +38,7 @@ import { prepareConversationAllocation, completeAllocationAttempt, modelAllocati
 import { systemAiSettings } from "../system-ai-config.js";
 import { automaticRoutingModelAllowed, rankAutomaticModels, readRoutingDefaults, routingCandidateListed, routingEvalDue, subscriptionFirst, type RoutingCandidate } from "../routing-policy.js";
 import { nativeSubscriptionModels } from "./subscription-model-catalog.js";
-import { activeRoutingConfig, DEFAULT_ROUTING_CONFIG_ID, routingConfigDatabase, routingConfigWarning, type StoredRoutingConfig } from "../routing-configs.js";
+import { activeRoutingConfig, defaultRoutingConfig, DEFAULT_ROUTING_CONFIG_ID, routingConfigDatabase, routingConfigWarning, type StoredRoutingConfig } from "../routing-configs.js";
 import { applySystemControlDefault, enableSystemControl, type ConversationModel } from "./system-control.js";
 import { blockConversationGoal, cancelConversationGoal, getConversationGoal, goalPrompt, goalStatusMessage, parseBobGoalCommand, recordConversationGoalResponse, startConversationGoal, type ConversationGoal } from "../conversation-goals.js";
 import { attachAutoReplies, recordAutoReply, DEFAULT_AUTO_RESPOND_INSTRUCTIONS, DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, autoRespondInput, autoRespondConfigSchema, autoRespondMessage, disableAutoRespond, enableAutoRespond, getAutoRespond, parseAutoRespondDecision, recordAutoResponse, resetAutoRespondCount, responderPrompt, retryAutoRespond, stopAutoRespond, type AutoRespondConfig, type AutoRespondState, type AutoRespondStopKind, type AutoRespondTurn } from "../conversation-auto-respond.js";
@@ -53,7 +53,7 @@ import { conversationScopeId, genericSecretEnvironment, getScopeSecretAccounts }
 import { getProjectLock } from "../project-locks.js";
 import { catchUpGitHead } from "../git-catch-up.js";
 import { getSettings } from "../settings.js";
-import { promptQueuePaused, setPromptQueuePaused, assertQueuedPromptEditor, QueuedPromptEditorError, takesOverQueuedPrompt, beginQueuedPrompt, bumpRoutingPromptCount, cancelQueuedPrompt, claimQueuedPrompt, editQueuedPrompt, enqueuePrompt, listQueuedPrompts, mergeQueuedPrompts, prioritizeQueuedPrompt, queuedSettingsSchema, readQueueSettings, readRoutingState, recordQueueSettings, recordRoutingEval, resetQueuedPromptAttempt, setRoutingMode, swapQueuedPrompts, type QueuedPrompt, type QueuedSettings } from "../prompt-queue.js";
+import { promptQueuePaused, setPromptQueuePaused, assertQueuedPromptEditor, QueuedPromptEditorError, takesOverQueuedPrompt, beginQueuedPrompt, bumpRoutingPromptCount, cancelQueuedPrompt, claimQueuedPrompt, editQueuedPrompt, enqueuePrompt, initializeRoutingScope, listQueuedPrompts, mergeQueuedPrompts, prioritizeQueuedPrompt, queuedSettingsSchema, readQueueSettings, readRoutingState, recordQueueSettings, recordRoutingEval, resetQueuedPromptAttempt, setRoutingMode, swapQueuedPrompts, type QueuedPrompt, type QueuedSettings, type RoutingScope } from "../prompt-queue.js";
 import { queuedAttachments } from "../queued-attachments.js";
 import { describeImage } from "../attachment-digest.js";
 import { listTurnFailures, recordTurnFailure, withTurnFailures } from "../turn-failures.js";
@@ -93,6 +93,7 @@ export type ReadOnlyReason = "transcript" | "runnerAccess";
 
 export interface AttachOptions {
   bypassGuardian?: boolean;
+  routingScope?: RoutingScope;
   /** Signed local automation/controller socket: no browser history or display metadata. */
   controlOnly?: boolean;
   automationProfile?: QueuedPrompt["automationProfile"];
@@ -702,10 +703,10 @@ async function applyRoutedSettings(connection: HarnessChatConnection, settings: 
 
 type AutomaticModel = HarnessModel & { harness: HarnessId; pool?: TurnSubscriptionPool };
 
-async function automaticModelPool(connection: HarnessChatConnection, queued: QueuedPrompt): Promise<AutomaticModel[]> {
+async function automaticModelPool(connection: HarnessChatConnection, queued: QueuedPrompt, scope: RoutingScope | null): Promise<AutomaticModel[]> {
   const local = await getClusterNode();
   const mandatory = resolveClusterSubscriptionPools(await clusterV2Database(), local.id, connection.project.id);
-  const groups = await Promise.all(listHarnesses().filter((adapter) => adapter.runtime && adapter.models).map(async ({ id, configuration }) => {
+  const groups = await Promise.all(listHarnesses().filter((adapter) => adapter.runtime && adapter.models && (scope === "all" || adapter.id === connection.engine)).map(async ({ id, configuration }) => {
     const providers = id === "pi" ? [...new Set(["zai", "openai-codex", "anthropic", ...await listHarnessModels(id).then(models => models.map(model => model.provider), (error: unknown) => {
       console.warn("Pi provider catalogue unavailable", error instanceof Error ? error.name : "unknown error");
       return [];
@@ -794,13 +795,13 @@ async function routePromptByDifficulty(connection: HarnessChatConnection, queued
   // Team agents default to Auto mode (executionSettings === null). When a specific model is pinned,
   // queued.settings carries it and the manual check below skips difficulty routing automatically.
   if (queued.systemEventId) return result("internal");
+  const key = queueKey(connection);
+  const state = readRoutingState(key);
   let policy: StoredRoutingConfig | null = null;
-  try { policy = activeRoutingConfig(routingConfigDatabase(), conversationOwner(connection)); }
+  try { policy = routingConfigForConversation(connection, state.scope); }
   catch (error) { console.warn("Routing configuration resolution failed", error instanceof Error ? error.message.slice(0, 200) : "unknown error"); }
   if (!policy || policy.id === DEFAULT_ROUTING_CONFIG_ID && !systemAiSettings().routing.enabled) return result("disabled");
-  const key = queueKey(connection);
   const ordinal = bumpRoutingPromptCount(key);
-  const state = readRoutingState(key);
   // A configuration switch or an owner edit takes effect on the next user turn even
   // when the previous configuration had already consumed its evaluation point.
   const staleConfig = state.lastEvalOrdinal !== null && (state.configId !== policy.id || state.configRevision !== policy.revision);
@@ -819,7 +820,7 @@ async function routePromptByDifficulty(connection: HarnessChatConnection, queued
     return result(status, { ...configured, reason, ...extra, level: status === "classified" ? level ?? null : null, confidence: confidence ?? null });
   };
   const harnessPolicy = policy.policy.harnesses[connection.engine];
-  const automatic = policy.id === DEFAULT_ROUTING_CONFIG_ID;
+  const automatic = state.scope === "all" || policy.id === DEFAULT_ROUTING_CONFIG_ID;
   if (automatic && routing.pinned) return result("manual", configured);
   routing.automatic = automatic;
   const defaults = automatic ? readRoutingDefaults() : null;
@@ -856,7 +857,7 @@ async function routePromptByDifficulty(connection: HarnessChatConnection, queued
     return skip(reason, status, unsure ? classification.level : undefined, classification.confidence, { ...decided, reason });
   }
   if (defaults) {
-    const models = await automaticModelPool(connection, queued);
+    const models = await automaticModelPool(connection, queued, state.scope);
     const routed = await applyAutomaticModel(connection, models, classification.level, defaults);
     if (!routed) return skip("no candidate available", "unavailable", undefined, classification.confidence, decided);
     routing.pool = routed.pool;
@@ -1510,12 +1511,18 @@ async function switchHarness(connection: HarnessChatConnection, engine: HarnessI
 /** The routing state clients need to render the pickers: whether the classifier
     drives this conversation here, which classifier won, and whether this node's own
     configuration may be edited from the model dialog. */
-async function routingClientState(connection: HarnessChatConnection, localNodeId: string): Promise<{ active: boolean; mode: "auto" | "manual"; classifierId?: string; configId?: string; editable?: boolean; warning?: string } | null> {
-  const config = activeRoutingConfig(routingConfigDatabase(), conversationOwner(connection));
-  if (!config) return null;
+function routingConfigForConversation(connection: HarnessChatConnection, scope: RoutingScope | null) {
+  return activeRoutingConfig(routingConfigDatabase(), conversationOwner(connection)) ?? (scope ? defaultRoutingConfig() : null);
+}
+
+async function routingClientState(connection: HarnessChatConnection, localNodeId: string): Promise<{ active: boolean; mode: "auto" | "manual"; scope: RoutingScope | null; classifierId?: string; configId?: string; editable?: boolean; warning?: string }> {
+  const { mode, scope } = readRoutingState(queueKey(connection));
+  const config = routingConfigForConversation(connection, scope);
+  if (!config) return { active: false, mode, scope };
   return {
-    active: true,
-    mode: readRoutingState(queueKey(connection)).mode,
+    active: config.id !== DEFAULT_ROUTING_CONFIG_ID || systemAiSettings().routing.enabled,
+    mode,
+    scope,
     classifierId: config.policy.classifierId,
     configId: config.id,
     editable: config.ownerNodeId === localNodeId,
@@ -1524,9 +1531,8 @@ async function routingClientState(connection: HarnessChatConnection, localNodeId
 }
 
 function publishRoutingMode(connection: HarnessChatConnection): void {
-  const mode = readRoutingState(queueKey(connection)).mode;
   void getClusterNode().then((local) => routingClientState(connection, local.id)).then((state) => {
-    publish(connection, { type: "routingMode", mode, active: state?.active ?? false, ...(state?.classifierId ? { classifierId: state.classifierId } : {}), ...(state?.configId ? { configId: state.configId } : {}), ...(state?.editable !== undefined ? { editable: state.editable } : {}), warning: state?.warning ?? "" });
+    publish(connection, { type: "routingMode", ...state, warning: state.warning ?? "" });
   });
 }
 
@@ -1538,7 +1544,6 @@ export function broadcastRoutingMode(): void {
 
 /** An explicit model or reasoning pick ends classifier control of the conversation. */
 function markRoutingManual(connection: HarnessChatConnection): void {
-  if (!activeRoutingConfig(routingConfigDatabase(), conversationOwner(connection))) return;
   if (readRoutingState(queueKey(connection)).mode === "manual") return;
   setRoutingMode(queueKey(connection), "manual");
   publishRoutingMode(connection);
@@ -1690,7 +1695,19 @@ async function controls(connection: HarnessChatConnection, message: ReturnType<t
     return true;
   }
   if (message.type === "restart") { await restartHarnessSession(connection); return true; }
-  if (message.type === "setEngine") { if (!message.engine) throw new Error("Engine is required"); await switchHarness(connection, message.engine); markRoutingManual(connection); return true; }
+  if (message.type === "setEngine" || message.type === "setRoutingScope") {
+    if (harnessSessionBusy(connection.shared) || harnessPromptQueueIsDraining(queueKey(connection))) throw new ConversationBusyError("Wait for the current turn to finish before changing routing scope");
+    if (message.type === "setEngine") {
+      if (!message.engine) throw new Error("Engine is required");
+      await switchHarness(connection, message.engine);
+      setRoutingMode(queueKey(connection), "auto", "harness");
+    } else {
+      if (message.scope !== "all") throw new Error("Full Auto scope is required");
+      setRoutingMode(queueKey(connection), "auto", "all");
+    }
+    publishRoutingMode(connection);
+    return true;
+  }
   if (message.type === "guardianDecision") {
     if (!message.reviewId || !message.decision) throw new Error("A review and a decision are required");
     if (!decideGuardianReview(connection.project.id, connection.conversationId, message.reviewId, message.decision)) throw new Error("This review is no longer open");
@@ -1703,7 +1720,8 @@ async function controls(connection: HarnessChatConnection, message: ReturnType<t
   if (message.type === "setTools") { if (!message.toolNames) throw new Error("Tools are required"); assertSettingsChangeable(connection); await connection.shared.session.setTools(message.toolNames); recordQueueSettings(queueKey(connection), currentSettings(connection)); send(connection.socket, { type: "tools", tools: connection.shared.session.tools(), supported: true }); sendHarnessStatus(connection.shared); return true; }
   if (message.type === "setModel") {
     if (message.modelId === "bob-auto") {
-      if (!activeRoutingConfig(routingConfigDatabase(), conversationOwner(connection))) throw new Error("Prompt routing is not active on this node");
+      const config = routingConfigForConversation(connection, readRoutingState(queueKey(connection)).scope);
+      if (!config || (config.id === DEFAULT_ROUTING_CONFIG_ID && !systemAiSettings().routing.enabled)) throw new Error("Prompt routing is not active on this node");
       setRoutingMode(queueKey(connection), "auto");
       publishRoutingMode(connection);
       sendHarnessStatus(connection.shared);
@@ -1984,6 +2002,7 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
   const connection: HarnessChatConnection = { bypassGuardian: options.bypassGuardian, automationProfile: options.automationProfile, socket: options.socket, project: options.project, cwd: options.cwd, engine: options.engine, shared, handoffContext: null, accountIds: options.accountIds, readOnly: options.readOnly, peerReadOnly: options.peerReadOnly, conversationId, author: options.author };
   const local = await getClusterNode();
   if (!record && !options.readOnly) record = await ensureConversationRecord(options.project.id, options.engine, options.sessionId, local.id, undefined, { conversationId, segmentIndex: 0 });
+  if (options.routingScope && !options.readOnly && !options.ownership) initializeRoutingScope(queueKey(connection), options.routingScope);
   const saved = readQueueSettings(queueKey(connection));
   if (saved && selectedHarness(saved) === options.engine && !harnessSessionBusy(shared)) {
     // Pool settings authenticate only inside a member attempt, never while opening history. Pi keeps a model
