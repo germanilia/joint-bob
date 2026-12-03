@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.355.1 — 2026-12-03
+
+- **Automation runs are pushed until their task is done:** a scheduled or webhook run that opens its own conversation and has no auto respond of its own is told to go on, up to 10 times, until the agent says the task is done. Work another run or a person already did counts as done. A run that still is not done fails as "Not completed" and leaves its automation on. A run whose message Guardian holds back, or whose budget is spent, fails at once instead of being pushed.
+- **A blocker is not the end of a run:** the agent is sent back to get past it before the run gives up, and auto respond on automation runs no longer stops for a timeout, a busy machine, a pending release or a merge conflict.
+- **Runs survive restarts and updates:** a run cut off by a restart is picked up again and told to inspect the current state first, and a resume after an update waits for a busy sign-in instead of giving up. Runs that had already stopped are left alone.
+- **Bob waits for busy conversations:** he stopped looking after about two minutes when background work was still running; he now keeps looking for six hours.
+
 ## 2.355.0 — 2026-12-03
 
 - **Publish an error where your team will see it:** review a conversation failure or a recent system error, choose a saved Teams, Slack, ntfy or HTTPS destination, and send the redacted summary. Existing automatic reporting is unchanged.

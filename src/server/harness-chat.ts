@@ -39,13 +39,14 @@ import { automaticRoutingModelAllowed, routingCandidateListed, routingEvalDue, s
 import { activeRoutingConfig, DEFAULT_ROUTING_CONFIG_ID, routingConfigDatabase, routingConfigWarning, type StoredRoutingConfig } from "../routing-configs.js";
 import { applySystemControlDefault, enableSystemControl, type ConversationModel } from "./system-control.js";
 import { blockConversationGoal, cancelConversationGoal, getConversationGoal, goalPrompt, goalStatusMessage, parseBobGoalCommand, recordConversationGoalResponse, startConversationGoal, type ConversationGoal } from "../conversation-goals.js";
-import { attachAutoReplies, recordAutoReply, DEFAULT_AUTO_RESPOND_INSTRUCTIONS, DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, autoRespondInput, autoRespondConfigSchema, autoRespondMessage, disableAutoRespond, enableAutoRespond, getAutoRespond, parseAutoRespondDecision, recordAutoResponse, resetAutoRespondCount, responderPrompt, retryAutoRespond, stopAutoRespond, type AutoRespondConfig, type AutoRespondState, type AutoRespondStopKind } from "../conversation-auto-respond.js";
+import { attachAutoReplies, recordAutoReply, DEFAULT_AUTO_RESPOND_INSTRUCTIONS, DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, autoRespondInput, autoRespondConfigSchema, autoRespondMessage, disableAutoRespond, enableAutoRespond, getAutoRespond, parseAutoRespondDecision, recordAutoResponse, resetAutoRespondCount, responderPrompt, retryAutoRespond, stopAutoRespond, type AutoRespondConfig, type AutoRespondState, type AutoRespondStopKind, type AutoRespondTurn } from "../conversation-auto-respond.js";
+import { automationRunInstruction, completionDecision, COMPLETION_CHECK_RETRIES } from "../automation-completion.js";
 import { AutoResponderStartupTimeoutError, runAutoResponder } from "./auto-respond-run.js";
 import { ConversationOwnershipError } from "../conversation-ownership.js";
 import { buildHandoffContext } from "../handoff-context.js";
 import { getHarness, getHarnessRuntime, harnessForProvider, listHarnesses, listHarnessModels, listHarnessSessions } from "../harnesses.js";
 import type { HarnessModelSettings, HarnessPrompt, HarnessSession } from "../harnesses/runtime.js";
-import { setSessionTitle } from "../names.js";
+import { sessionDoneOverrides, setSessionTitle } from "../names.js";
 import { conversationScopeId, genericSecretEnvironment, getScopeSecretAccounts } from "../secrets.js";
 import { getProjectLock } from "../project-locks.js";
 import { catchUpGitHead } from "../git-catch-up.js";
@@ -163,9 +164,17 @@ function armAutoRetry(connection: HarnessChatConnection, state: AutoRespondState
   autoRetryTimers.set(key, timer);
 }
 
+async function stopWithheldRun(connection: HarnessChatConnection, reason: string): Promise<void> {
+  const state = await getAutoRespond(connection.project.id, connection.conversationId);
+  if (state?.status === "active" && state.completionCheck) await stopAutoRespondFor(connection, "turn-failed", reason);
+}
+
 async function retryAutoResponse(connection: HarnessChatConnection, error: unknown): Promise<void> {
   const state = await retryAutoRespond(connection.project.id, connection.conversationId, chatErrorMessage(error));
   if (state?.status !== "active") return;
+  // An automation run must end: a spent budget, which no retry lifts, or a failure that outlasts the retries fails it.
+  const reason = chatErrorMessage(error);
+  if (state.completionCheck && (state.retry!.attempts > COMPLETION_CHECK_RETRIES || reason.includes("Budget reached:"))) return stopAutoRespondFor(connection, "turn-failed", reason);
   publishAutoRespond(connection, state);
   broadcastToProject(connection.project.id, { type: "sessionsChanged" });
   armAutoRetry(connection, state);
@@ -629,13 +638,14 @@ async function enqueue(connection: HarnessChatConnection, message: string, image
   // Automated delivery must not undo a person's Stop.
   if (!scheduledAutoRespond && !connection.automationProfile && !isScheduledPromptText(message)) await resumePromptQueue(connection);
   if (!scheduledAutoRespond) await resetAutoRespondCount(connection.project.id, connection.conversationId);
+  if (!scheduledAutoRespond && connection.author && !connection.automationProfile) await releaseCompletionCheck(connection);
   if (settings) await (await getHarnessRuntime(selectedHarness(settings))).validateSettings(runtimeSettings(settings));
   const cwd = attachmentCwd(connection);
   const saved = await persistTaskAttachments(cwd, images, files);
   const absolute = saved.map((attachment) => ({ ...attachment, path: path.resolve(cwd, attachment.path) }));
   const imageAttachments = absolute.filter((attachment) => attachment.kind === "image");
   const fileAttachments = absolute.filter((attachment) => attachment.kind === "file");
-  const promptText = promptTextWithAttachments(message, imageAttachments, fileAttachments);
+  const promptText = [promptTextWithAttachments(message, imageAttachments, fileAttachments), scheduledAutoRespond ? automationRunInstruction(scheduledAutoRespond) : ""].filter(Boolean).join("\n\n");
   const suffix = absolute.length ? `Attached: ${absolute.map(({ name }) => name).join(", ")}` : "";
   const displayText = [message.trim(), suffix].filter(Boolean).join("\n\n");
   const queued = enqueuePrompt(queueKey(connection), promptText, displayText, { bypassGuardian: connection.bypassGuardian, automationProfile: connection.automationProfile, scheduledAutoRespond, requestId, author: connection.author, messageText: message, promptSuffix: promptText.slice(message.trim().length).trim(), displaySuffix: suffix, attachmentPaths: absolute.map(({ path: file }) => file), images: imageAttachments.map(({ path: file, mimeType }) => ({ path: file, mimeType })), settings: settings === undefined ? null : settings });
@@ -867,8 +877,8 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       await writable(connection);
       const current = await getAutoRespond(connection.project.id, connection.conversationId);
       if (current?.sourcePromptId !== queued.id) {
-        const accountId = queued.automationProfile?.accountId;
-        if (!accountId) throw new Error("Scheduled auto responder creator is missing");
+        const accountId = queued.automationProfile?.accountId ?? null;
+        if (!accountId && !queued.scheduledAutoRespond.completionCheck) throw new Error("Scheduled auto responder creator is missing");
         publishAutoRespond(connection, await enableAutoRespond(connection.project.id, connection.conversationId, queued.scheduledAutoRespond, queued.author ?? null, accountId, queued.id, queued.requestId ?? null, queued.bypassGuardian === true));
       }
     }
@@ -983,6 +993,8 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
         const failure = recordTurnFailure(connection.engine, connection.shared.session.id, chatErrorMessage(error));
         if (!queued.systemEventId) publish(connection, { type: "promptFailed", queueId: queued.id, error: chatErrorMessage(error),
           turnFailure: { id: failure.id, engine: connection.engine, sessionId: connection.shared.session.id } });
+        // A message Guardian withheld ends an automation run: pushing the run on would be pushing past the block.
+        if (guardianRefused(error)) await stopWithheldRun(connection, chatErrorMessage(error));
         throw error;
       }
     } finally {
@@ -1106,6 +1118,48 @@ function deferredAutoPrompt(prompt: QueuedPrompt, state: AutoRespondState): bool
   return state.status === "active" && state.sourcePromptId !== null && Boolean(prompt.scheduledAutoRespond) && prompt.id !== state.sourcePromptId;
 }
 
+/** Writes the next user message in the person's place, unless one is already waiting. */
+async function queueAutoReply(connection: HarnessChatConnection, state: AutoRespondState, key: string, reply: string, reason: string): Promise<void> {
+  const projectId = connection.project.id;
+  if (listQueuedPrompts(queueKey(connection)).some(prompt => !deferredAutoPrompt(prompt, state))) return;
+  const automationProfile = connection.automationProfile ?? (state.creatorAccountId ? { accountId: state.creatorAccountId, profileId: null, nodeId: (await getClusterNode()).id } : undefined);
+  const queued = enqueuePrompt(queueKey(connection), reply, reply, { bypassGuardian: state.bypassGuardian, automationProfile, ...(state.enabledBy ? { author: state.enabledBy } : {}), messageText: reply, promptSuffix: "", displaySuffix: "", attachmentPaths: [], images: [], settings: null });
+  markHarnessInput(connection.shared);
+  await recordAutoReply(projectId, connection.conversationId, reply, state.modelId, reason);
+  publish(connection, { type: "userMessage", text: reply, timestamp: queued.createdAt, ...(queued.author ? { author: queued.author } : {}), queued: true, queueId: queued.id, revision: queued.revision, editableText: queued.messageText, settings: queued.settings, auto: { modelId: state.modelId, reason } });
+  refreshHarnessPromptQueue(connection);
+  publishAutoRespond(connection, await recordAutoResponse(projectId, connection.conversationId, state.revision, key));
+}
+
+async function turnOffAutoRespond(connection: HarnessChatConnection): Promise<void> {
+  publishAutoRespond(connection, await disableAutoRespond(connection.project.id, connection.conversationId));
+  broadcastToProject(connection.project.id, { type: "sessionsChanged" });
+}
+
+/** A person who writes into an automation run takes it over: its completion check steps aside. */
+async function releaseCompletionCheck(connection: HarnessChatConnection): Promise<void> {
+  const state = await getAutoRespond(connection.project.id, connection.conversationId);
+  if (state?.status === "active" && state.completionCheck) await turnOffAutoRespond(connection);
+}
+
+/** Pushes an automation run on until its agent says the task is done. No model call. Returns true when it pushed. */
+async function runCompletionCheck(connection: HarnessChatConnection, state: AutoRespondState, turns: AutoRespondTurn[], key: string): Promise<boolean> {
+  const done = await sessionDoneOverrides();
+  // A person who marked the conversation done closed the run: it is not pushed on.
+  if (done[connection.conversationId] || done[connection.shared.session.id]) {
+    await turnOffAutoRespond(connection);
+    return false;
+  }
+  const decision = completionDecision(turns, state.responses);
+  if (decision.decision === "push") {
+    await queueAutoReply(connection, state, key, decision.reply, decision.reason);
+    return true;
+  }
+  if (decision.decision === "give-up") await stopAutoRespondFor(connection, "limit", decision.reason);
+  else await turnOffAutoRespond(connection);
+  return false;
+}
+
 /** When the agent has stopped and auto respond is on, writes the next user message in its place. Returns true when it queued one. */
 async function runAutoResponse(connection: HarnessChatConnection): Promise<boolean> {
   const projectId = connection.project.id;
@@ -1130,6 +1184,7 @@ async function runAutoResponse(connection: HarnessChatConnection): Promise<boole
   if (!input) return false;
   const { turns, key } = input;
   if (key === state.answeredKey) return false;
+  if (state.completionCheck) return runCompletionCheck(connection, state, turns, key);
   if (state.maxResponses !== null && state.responses >= state.maxResponses) {
     await stopAutoRespondFor(connection, "limit", `Reached the limit of ${state.maxResponses} responses`);
     return false;
@@ -1148,14 +1203,13 @@ async function runAutoResponse(connection: HarnessChatConnection): Promise<boole
   try {
     let decision = null;
     for (let attempt = 0; attempt < 2 && !decision; attempt++) {
-      const output = await runAutoResponder({ projectId, conversationId: connection.conversationId, cwd: connection.cwd, accountIds: connection.accountIds, creatorAccountId: state.creatorAccountId, config: state, prompt: responderPrompt(state, turns, state.responses + 1), signal: controller.signal, onStep });
+      const output = await runAutoResponder({ projectId, conversationId: connection.conversationId, cwd: connection.cwd, accountIds: connection.accountIds, creatorAccountId: state.creatorAccountId, config: state, prompt: responderPrompt(state, turns, state.responses + 1, Boolean(state.sourceRequestId)), signal: controller.signal, onStep });
       decision = parseAutoRespondDecision(output);
     }
     if (controller.signal.aborted) throw new Error("aborted");
     if (!decision) {
       throw new Error("The responder did not give a usable decision");
     }
-    const automationProfile = connection.automationProfile ?? { accountId: state.creatorAccountId!, profileId: null, nodeId: (await getClusterNode()).id };
     const latest = await getAutoRespond(projectId, connection.conversationId);
     if (latest?.status !== "active" || latest.revision !== state.revision) return false;
     if (state.systemControl?.deadline && Date.parse(state.systemControl.deadline) <= Date.now()) {
@@ -1167,13 +1221,7 @@ async function runAutoResponse(connection: HarnessChatConnection): Promise<boole
       await stopAutoRespondFor(connection, "stop-instruction", decision.reason);
       return false;
     }
-    if (listQueuedPrompts(queueKey(connection)).some(prompt => !deferredAutoPrompt(prompt, state))) return true;
-    const queued = enqueuePrompt(queueKey(connection), decision.reply, decision.reply, { bypassGuardian: state.bypassGuardian, automationProfile, ...(state.enabledBy ? { author: state.enabledBy } : {}), messageText: decision.reply, promptSuffix: "", displaySuffix: "", attachmentPaths: [], images: [], settings: null });
-    markHarnessInput(shared);
-    await recordAutoReply(projectId, connection.conversationId, decision.reply, state.modelId, decision.reason);
-    publish(connection, { type: "userMessage", text: decision.reply, timestamp: queued.createdAt, ...(queued.author ? { author: queued.author } : {}), queued: true, queueId: queued.id, revision: queued.revision, editableText: queued.messageText, settings: queued.settings, auto: { modelId: state.modelId, reason: decision.reason } });
-    refreshHarnessPromptQueue(connection);
-    publishAutoRespond(connection, await recordAutoResponse(projectId, connection.conversationId, state.revision, key));
+    await queueAutoReply(connection, state, key, decision.reply, decision.reason);
     return true;
   } catch (error) {
     if (controller.signal.aborted) return controller.signal.reason !== "user-stop";

@@ -111,6 +111,7 @@ import { sweepWorktrees } from "./server/worktree-cleanup.js";
 import { scheduleWorkspaceCleanup } from "./server/workspace-cleanup.js";
 import { startCronScheduler } from "./server/cron.js";
 import { recoverAutoResponders } from "./server/auto-respond-recovery.js";
+import { recoverWebhookRuns } from "./server/automation-recovery.js";
 import { startConversationDigests } from "./server/conversation-digest-runner.js";
 import { startKnowledgeCleanupScheduler } from "./server/knowledge-cleanup.js";
 import { startConversationCloseoutScheduler } from "./server/conversation-closeout.js";
@@ -206,6 +207,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     void import('./server/team-notices.js').then(({ startTeamNotices }) => startTeamNotices()).catch(error => console.error('Team notices failed to start', error));
     void import('./server/team-follows.js').then(({ watchLocalTeamFollows }) => watchLocalTeamFollows()).catch(error => console.error('Team follows failed to start', error));
     void recoverAutoResponders().catch(error => console.error("Auto reply recovery failed", error));
+    void recoverWebhookRuns().catch(error => console.error("Webhook run recovery failed", error));
     void startCronScheduler().catch(error => console.error("Scheduled task recovery failed; scheduler not started", error));
     startConversationDigests();
     void startQuickNoteScheduler().catch(error => console.error("Quick note recovery failed; scheduler not started", error));

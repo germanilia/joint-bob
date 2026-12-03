@@ -206,7 +206,7 @@ test("a conversation that stops before its task is done is told to go on, one th
   }
 });
 
-test("Bob monitors webhook and scheduled automation runs and pushes unfinished ones on", { timeout: 180_000 }, async () => {
+test("Bob monitors webhook and scheduled automation turns in existing conversations and pushes unfinished ones on", { timeout: 180_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-review-check-auto-"));
   const verdictsByPrompt = new Map<string, number>();
   const server = createServer((request, response) => {
@@ -243,13 +243,16 @@ test("Bob monitors webhook and scheduled automation runs and pushes unfinished o
     const prompts = async () => (await readFile(path.join(root, "prompts.log"), "utf8").catch(() => "")).split("\n").filter(Boolean).map((line) => (JSON.parse(line) as { prompt: string }).prompt);
     const timeline = async () => (await api<{ messages: BobMessage[] }>(node, auth, "GET", "/control-center/bob/messages")).body.messages;
 
+    // Automation turns in an existing conversation have no completion check: Bob watches those.
+    const [first, second] = (await api<{ sessions: Array<{ id: string; harnessId: string }> }>(node, auth, "GET", `/projects/${project.id}/sessions`)).body.sessions
+      .filter((session) => session.harnessId === "pi");
+    const target = (session: { id: string; harnessId: string }) => ({ kind: "conversation", projectId: project.id, sessionId: session.id, engine: session.harnessId });
+    const bobPushes = async () => (await timeline()).filter((message) => /stopped before it was done, so I told it to go on \(1 of 3\)/.test(message.text)).length;
+    const continuations = async () => (await prompts()).filter((prompt) => prompt.startsWith("Continue with the task")).length;
+
     // 1. Webhook automation triggered over public POST /hooks/<secret> (no session cookie / actingAccount).
     const webhook = await api<{ automation: { id: string }; secret: string }>(node, auth, "POST", "/automations", {
-      name: "Prod log error",
-      target: { kind: "project", projectId: project.id, engine: "pi" },
-      context: "Fix the production log error and merge the PR",
-      trigger: "webhook",
-      runInWorktree: false,
+      name: "Prod log error", target: target(first), context: "Fix the production log error and merge the PR", trigger: "webhook", runInWorktree: false,
     });
     assert.equal(webhook.status, 201, JSON.stringify(webhook.body));
     const hookResponse = await fetch(`${node.url}/hooks/${webhook.body.secret}`, {
@@ -258,22 +261,18 @@ test("Bob monitors webhook and scheduled automation runs and pushes unfinished o
       body: JSON.stringify({ error: "hidden summary failed" }),
     });
     assert.equal(hookResponse.status, 202);
-    await eventually(async () => (await timeline()).find((message) => /"Prod log error" stopped before it was done, so I told it to go on \(1 of 3\)/.test(message.text)), "Bob pushed the unfinished webhook run");
-    await eventually(async () => (await prompts()).filter((prompt) => prompt.startsWith("Continue with the task")).length >= 1 || undefined, "webhook continuation prompt sent");
+    await eventually(async () => await bobPushes() >= 1 || undefined, "Bob pushed the unfinished webhook turn");
+    await eventually(async () => await continuations() >= 1 || undefined, "webhook continuation prompt sent");
 
     // 2. Scheduled automation triggered via run-now.
     const scheduled = await api<{ automation: { id: string } }>(node, auth, "POST", "/automations", {
-      name: "Nightly audit",
-      target: { kind: "project", projectId: project.id, engine: "pi" },
-      context: "Fix all failing checks from the nightly audit",
-      trigger: "schedule",
-      schedule: { frequency: "daily", hour: 9, minute: 0, weekday: 1, timezone: "UTC" },
-      runInWorktree: false,
+      name: "Nightly audit", target: target(second), context: "Fix all failing checks from the nightly audit", trigger: "schedule",
+      schedule: { frequency: "daily", hour: 9, minute: 0, weekday: 1, timezone: "UTC" }, runInWorktree: false,
     });
     assert.equal(scheduled.status, 201, JSON.stringify(scheduled.body));
     assert.equal((await api(node, auth, "POST", `/automations/${scheduled.body.automation.id}/run`)).status, 200);
-    await eventually(async () => (await timeline()).find((message) => /"Nightly audit" stopped before it was done, so I told it to go on \(1 of 3\)/.test(message.text)), "Bob pushed the unfinished scheduled run");
-    await eventually(async () => (await prompts()).filter((prompt) => prompt.startsWith("Continue with the task")).length >= 2 || undefined, "scheduled continuation prompt sent");
+    await eventually(async () => await bobPushes() >= 2 || undefined, "Bob pushed the unfinished scheduled turn");
+    await eventually(async () => await continuations() >= 2 || undefined, "scheduled continuation prompt sent");
   } finally {
     if (child) await stopDevNode(child);
     server.close();

@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { automationProfileContext, runWithAutomationProfile } from "./automation-profile.js";
 import { createAutomationExecution, transitionAutomationExecution } from "../automation-executions.js";
+import { AutomationIncompleteError, completionCheckConfig } from "../automation-completion.js";
 import { automationWorkspaceIdentity, automationWorkspaceKey, snapshotAutomationTags } from "../automation-tags.js";
 import path from "node:path";
 import { getClusterNode } from "../cluster.js";
@@ -137,7 +138,9 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
   let activeSessionId = webhook.target.kind === "conversation" ? webhook.target.sessionId : null;
   const prompt = {
     bypassGuardian: webhook.bypassGuardian,
-    automationProfile: automationProfileContext(webhook), worktreeId: worktree?.id, scheduledAutoRespond: webhook.autoRespond ?? undefined,
+    automationProfile: automationProfileContext(webhook), worktreeId: worktree?.id,
+    // A run that opens its own conversation and has no responder is still pushed until it is done.
+    scheduledAutoRespond: webhook.autoRespond ?? (webhook.target.kind === "project" && !call.telegram ? completionCheckConfig(engine) : undefined),
     message, images: placed.images, files: placed.files, requestId: call.requestId!, label: "Webhook", until: "completed" as const,
     onStarted: () => {
       call.started = true;
@@ -221,8 +224,8 @@ export function acceptWebhookCall(webhook: Webhook, call: WebhookCall): void {
         const database = await clusterV2Database();
         transitionAutomationExecution(database, call.requestId!, "failed", detail);
         if (!call.started) recordWebhookDelivery(database, webhook.id, "failed", detail);
-        // A used-up budget is not the automation's fault, so it stays on.
-        if (webhook.pauseOnFailure && !/Budget reached:/.test(detail)) disableAutomation(database, webhook.id);
+        // A used-up budget or an unfinished task is not a broken automation, so it stays on.
+        if (webhook.pauseOnFailure && !(error instanceof AutomationIncompleteError) && !/Budget reached:/.test(detail)) disableAutomation(database, webhook.id);
       } catch { /* history is best effort */ }
     }
   })().catch(error => console.error(`Webhook ${webhook.id} execution setup failed`, error)).finally(() => {
