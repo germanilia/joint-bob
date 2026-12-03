@@ -25,8 +25,17 @@ test("Git review reads reach a paired node through signed runtime routes", { tim
     await git(["remote", "add", "origin", "https://github.com/acme/private.git"]);
     const preload = path.join(root, "github-fetch.mjs");
     await writeFile(preload, `
-      const original = globalThis.fetch;
+      const original = globalThis.fetch, timeout = AbortSignal.timeout, ceilings = new WeakMap();
+      AbortSignal.timeout = (milliseconds) => {
+        const signal = timeout.call(AbortSignal, milliseconds);
+        ceilings.set(signal, milliseconds);
+        return signal;
+      };
       globalThis.fetch = async (input, init) => {
+        // Stands in for the owning node's agent turn and says how long the asking node would wait for it.
+        if (String(input).includes("/cluster/v2/runtime/git/scope?")) return Response.json({ paths: [], lastHarness: String(ceilings.get(init.signal)) });
+        // Stands in for an owning node that never answers.
+        if (String(input).includes("/cluster/v2/runtime/git/pushes?")) throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
         if (!String(input).startsWith("https://api.github.com/")) return original(input, init);
         if (new Headers(init?.headers).get("authorization") !== "Bearer synthetic-peer-token") return Response.json({}, { status: 404 });
         return Response.json(init?.method === "PATCH" ? { number: 42, state: "closed" } : { workflow_runs: [] });
@@ -58,6 +67,12 @@ test("Git review reads reach a paired node through signed runtime routes", { tim
       const response = await api(local, session, "GET", `/projects/${projectId}/git/${route}?nodeId=${peer.nodeId}`);
       assert.equal(response.status, 200, `${route}: ${JSON.stringify(response.body)}`);
     }
+    const scope = await api<{ lastHarness: string }>(local, session, "GET", `${base}/scope?${query}&conversationId=fixture`);
+    assert.equal(scope.status, 200, JSON.stringify(scope.body));
+    assert.equal(scope.body.lastHarness, String(6 * 60_000), "finding a conversation's files runs an agent turn, so it waits like one");
+    const away = await api<{ error: string }>(local, session, "GET", `${base}/pushes?${query}`);
+    assert.equal(away.status, 503, JSON.stringify(away.body));
+    assert.match(away.body.error, /did not answer/);
     const peerSession = await signIn(environment, peer);
     const saved = await api<{ account: { id: string } }>(peer, peerSession, "POST", "/secrets/accounts", { label: "Peer GitHub", provider: "github", variables: [{ name: "GH_TOKEN", kind: "value", value: "synthetic-peer-token" }] });
     assert.equal(saved.status, 201);
