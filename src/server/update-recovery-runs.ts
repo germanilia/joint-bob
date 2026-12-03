@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { getClusterNode } from "../cluster.js";
 import { getConversationRecord } from "../conversation-records.js";
 import { getHarnessRuntime } from "../harnesses.js";
@@ -12,6 +13,22 @@ import { openHarnessSession, sendHarnessStatus, type SharedHarnessSession } from
 import { broadcastToProject } from "./realtime.js";
 import { claimConversationLocally, requireLocalConversationOwner } from "./sessions-helpers.js";
 import { flags, updateContinuationPrompt } from "./state.js";
+
+/** Every interrupted turn resumes at once after an update, and they compete for the sign-in lock. These fail before the turn starts. */
+const SIGN_IN_BUSY = /Profile authority busy|auth status --json/;
+const SIGN_IN_RETRY_MS = [5_000, 15_000, 30_000, 60_000, 120_000];
+
+export async function retryWhileSignInBusy(step: () => Promise<void>, delays = SIGN_IN_RETRY_MS): Promise<void> {
+  for (const wait of delays) {
+    try { return await step(); }
+    catch (error) {
+      if (!(error instanceof Error) || !SIGN_IN_BUSY.test(error.message)) throw error;
+      console.warn(`Update recovery retries in ${wait / 1000} s: ${error.message}`);
+      await delay(wait);
+    }
+  }
+  await step();
+}
 
 async function recoverChat(record: UpdateRecoveryRecord): Promise<void> {
   const local = await getClusterNode();
@@ -54,7 +71,7 @@ async function resumeChat(record: UpdateRecoveryRecord, shared: SharedHarnessSes
   }
   const pool = await resolveRecoverySubscriptionPool(shared, workspaceId);
   if (!pool) {
-    await shared.session.preflight();
+    await retryWhileSignInBusy(() => shared.session.preflight());
     await announceRecoveryConnection(shared);
   }
   const initial = shared.session.settings();
@@ -64,10 +81,12 @@ async function resumeChat(record: UpdateRecoveryRecord, shared: SharedHarnessSes
       await requireLocalConversationOwner(shared.engine, record.sessionId);
       if (flags.updatePreparing) throw new Error("An update is being prepared");
     } };
-    if (!pool) await shared.session.prompt(input);
-    else await promptOnSubscriptionPool(shared.session, pool, initial,
-      (candidate) => resolvePoolModelSettings(shared.engine, candidate.provider, initial, undefined, pool.fallbackModels[candidate.provider]), input,
-      (candidate) => announceSharedConnection(shared, { pool: { name: pool.name, nodeName: pool.nodeName, clusterName: pool.clusterName }, profile: { label: candidate.label } }));
+    await retryWhileSignInBusy(async () => {
+      if (!pool) await shared.session.prompt(input);
+      else await promptOnSubscriptionPool(shared.session, pool, initial,
+        (candidate) => resolvePoolModelSettings(shared.engine, candidate.provider, initial, undefined, pool.fallbackModels[candidate.provider]), input,
+        (candidate) => announceSharedConnection(shared, { pool: { name: pool.name, nodeName: pool.nodeName, clusterName: pool.clusterName }, profile: { label: candidate.label } }));
+    });
   }
 }
 

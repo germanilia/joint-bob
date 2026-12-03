@@ -11,6 +11,11 @@ function enabled(): boolean {
   return process.env.NODE_ENV === "test" && Boolean(process.env.JOINT_BOB_TEST_ENGINE_LOG);
 }
 
+/** Like a real agent, the stand-in closes an automation run that asks for the completion line. */
+function stubAnswer(input: HarnessPrompt): string {
+  return input.text.includes("BOB_GOAL_COMPLETE when the task is done and verified") ? "stubbed response\nBOB_GOAL_COMPLETE" : "stubbed response";
+}
+
 async function waitForRelease(engine: string): Promise<void> {
   const holdDir = process.env.JOINT_BOB_TEST_ENGINE_HOLD_DIR;
   if (!holdDir) return;
@@ -42,7 +47,7 @@ async function appendPiTranscript(session: HarnessSession, options: HarnessOpenO
   const { provider, modelId } = session.settings();
   const records = [
     { type: "message", id: userId, parentId, timestamp, message: { role: "user", content: [{ type: "text", text: input.text }], timestamp: Date.now() } },
-    { type: "message", id: assistantId, parentId: userId, timestamp, message: { role: "assistant", provider, model: modelId, content: [{ type: "text", text: "stubbed response" }], timestamp: Date.now() } },
+    { type: "message", id: assistantId, parentId: userId, timestamp, message: { role: "assistant", provider, model: modelId, content: [{ type: "text", text: stubAnswer(input) }], timestamp: Date.now() } },
   ];
   await appendFile(file, JSON.stringify(records[0]) + "\n");
   const { simplifyMessages } = await import("../src/pi-service.js");
@@ -67,7 +72,7 @@ async function appendClaudeTranscript(session: HarnessSession, options: HarnessO
   await mkdir(path.dirname(nativeFile), { recursive: true });
   const timestamp = new Date().toISOString();
   const record = (type: string, message: unknown) => JSON.stringify({ type, sessionId: session.id, cwd: options.cwd, timestamp, message });
-  await appendFile(nativeFile, `${record("user", { role: "user", content: input.text })}\n${record("assistant", { role: "assistant", content: [{ type: "text", text: "stubbed response" }] })}\n`);
+  await appendFile(nativeFile, `${record("user", { role: "user", content: input.text })}\n${record("assistant", { role: "assistant", content: [{ type: "text", text: stubAnswer(input) }] })}\n`);
 }
 
 async function recordStubRun(engine: "pi" | "claude"): Promise<void> {
@@ -114,7 +119,7 @@ function wrapPiSession(session: HarnessSession, options: HarnessOpenOptions): Ha
       await recordStubRun("pi");
       completed.push(await transcript.finish());
       emit({ type: "sessionFile", sessionId: session.id, sessionFile: session.file });
-      emit({ type: "textDelta", text: process.env.JOINT_BOB_TEST_ENGINE_REPLY ?? "stubbed response" });
+      emit({ type: "textDelta", text: process.env.JOINT_BOB_TEST_ENGINE_REPLY ?? stubAnswer(input) });
     } finally {
       busy = false;
       emit({ type: "status", status: session.status() });
@@ -145,9 +150,9 @@ function wrapClaudeSession(session: HarnessSession, options: HarnessOpenOptions)
     if (streaming) claude.emit({ type: "textDelta", text: "stubbed" });
     await recordStubRun("claude");
     await appendClaudeTranscript(session, options, input);
-    claude.transcript.push({ id: `${session.id}:assistant:${claude.transcript.length}`, role: "assistant", text: "stubbed response" });
+    claude.transcript.push({ id: `${session.id}:assistant:${claude.transcript.length}`, role: "assistant", text: stubAnswer(input) });
     claude.emit({ type: "sessionFile", sessionId: session.id, sessionFile: session.file });
-    claude.emit({ type: "textDelta", text: streaming ? " response" : process.env.JOINT_BOB_TEST_ENGINE_REPLY ?? "stubbed response" });
+    claude.emit({ type: "textDelta", text: streaming ? " response" : process.env.JOINT_BOB_TEST_ENGINE_REPLY ?? stubAnswer(input) });
   };
   return session;
 }

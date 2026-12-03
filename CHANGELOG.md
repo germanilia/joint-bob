@@ -1,5 +1,61 @@
 # Changelog
 
+## 2.355.1 — 2026-12-03
+
+- **Automation runs are pushed until their task is done:** a scheduled or webhook run that opens its own conversation and has no auto respond of its own is told to go on, up to 10 times, until the agent says the task is done. Work another run or a person already did counts as done. A run that still is not done fails as "Not completed" and leaves its automation on. A run whose message Guardian holds back, or whose budget is spent, fails at once instead of being pushed.
+- **A blocker is not the end of a run:** the agent is sent back to get past it before the run gives up, and auto respond on automation runs no longer stops for a timeout, a busy machine, a pending release or a merge conflict.
+- **Runs survive restarts and updates:** a run cut off by a restart is picked up again and told to inspect the current state first, and a resume after an update waits for a busy sign-in instead of giving up. Runs that had already stopped are left alone.
+- **Bob waits for busy conversations:** he stopped looking after about two minutes when background work was still running; he now keeps looking for six hours.
+
+## 2.355.0 — 2026-12-03
+
+- **Publish an error where your team will see it:** review a conversation failure or a recent system error, choose a saved Teams, Slack, ntfy or HTTPS destination, and send the redacted summary. Existing automatic reporting is unchanged.
+## 2.354.40 — 2026-12-03
+
+- **A message Guardian holds back is a warning:** when Guardian stopped a message to Claude, Kiro or Antigravity, such as on a machine with no Jev or Laya to check it, the page showed the block as a warning and also sent an error report. It now shows only the warning. Guardian still blocks exactly as before, and the message stays queued with the reason on it. Any other failure is still reported.
+
+## 2.354.39 — 2026-12-03
+
+- **Only a restarting sign-in machine is waited for:** a refusal from Claude or OpenAI that happened to contain the words "This node is starting" would have been taken for a restart and the request repeated. It now passes through at once.
+
+## 2.354.38 — 2026-12-03
+
+- **Skills in a worktree show after "/":** a conversation in a worktree listed the project folder's skills and commands instead of its own folder's. The list and the Skills dialog now read the folder the conversation runs in.
+- **A skill added to the folder shows the next time "/" is typed:** the list was read once per conversation, so a skill added to the working folder afterwards never appeared.
+- **Pi loads skills added to the working folder:** an open Pi conversation kept the skills it started with until `/reload`. It now reloads before a message when the folder's skills or commands changed.
+- **Automations explain a missing project:** with no project available, the automation editor said how to add or share one and offered Retry.
+- **Claude sign-in status says what was found:** Settings showed whether the saved Claude sign-in is ready, was refused, or could not be checked. A sign-in that could not be checked no longer asks the person to sign in again.
+- **The cluster map is compact:** a cluster of up to three machines drew a shorter map, and the map kept its room beside the inspector.
+
+## 2.354.37 — 2026-12-03
+
+- **A team's machine that is restarting is said in place:** while the machine hosting a team restarted or was away, the open team chat on another machine showed an error and sent an error report on every check. The chat now says the machine is not answering and updates when it is back. Other failures are still reported.
+
+## 2.354.36 — 2026-12-03
+
+- **A turn waits for a restarting sign-in machine:** a message sent while the machine holding the group's sign-in was restarting failed at once with "Could not use claude through the relay: This node is starting". The turn now waits for that machine to be ready, as it already did when the machine did not answer at all.
+
+## 2.354.35 — 2026-12-03
+
+- **Attaching a saved login to a team member checks access:** only a login that the member's conversation can already use on this machine can be attached.
+
+## 2.354.34 — 2026-12-03
+
+- **A refused sign-in is a warning:** when the provider no longer accepted a profile's saved sign-in, the message "Sign in to … again on this node" also sent an error report. It now shows a warning, and the message still stays queued until you sign in again. A sign-in that could not be renewed for any other reason is still reported.
+
+## 2.354.33 — 2026-12-03
+
+- **The conversation uses the window's width:** on a wide window the thread stayed in a 760 px column with empty space on both sides. The column is now 1100 px, and text runs its full width beside the tables.
+- **Table columns keep whole words:** a narrow first column in a reply's table broke its words two letters a line. Cells now break only between words.
+
+## 2.354.32 — 2026-12-03
+
+- **A sign-in machine out of reach is a warning:** when a machine was offline or the relay holding its sign-in did not answer for five minutes, the message that was waiting sent an error report. It now shows a warning. The message still stays queued with the reason on it. Any other failure is still reported.
+
+## 2.354.31 — 2026-12-03
+
+- **One ring on the team's reply box:** focusing "Message your team" on the phone drew a second, square ring around the text field inside the rounded composer. The composer's own ring remains the only focus mark.
+
 ## 2.354.30 — 2026-12-03
 
 - **The Chief can answer "what is the status?":** it was refused when reading work it had handed out for an earlier message of the same conversation ("Assignment outside running root").

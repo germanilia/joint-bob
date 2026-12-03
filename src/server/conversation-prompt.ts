@@ -1,6 +1,7 @@
 import WebSocket from "ws";
 import { actingAccount } from "../account-context.js";
 import type { AutoRespondConfig } from "../conversation-auto-respond.js";
+import { automationRunError } from "../automation-completion.js";
 import { getClusterNode } from "../cluster.js";
 import { getConversationRecord } from "../conversation-records.js";
 import { cancelQueuedPrompt } from "../prompt-queue.js";
@@ -154,6 +155,10 @@ export async function queueConversationPrompt(options: ConversationPromptOptions
     const socket = new WebSocket(url, { headers });
     let queueId: string | undefined;
     let settled = false;
+    // A responder owns the run once it is on: turns end and fail while it carries on. A completion check
+    // counts from when it is seen on, so a prompt that fails before that still fails the run.
+    let checking = false;
+    const responding = () => Boolean(queueId && options.scheduledAutoRespond && (checking || !options.scheduledAutoRespond.completionCheck));
     const finish = (error?: Error) => {
       if (settled) return;
       settled = true; clearTimeout(timer); socket.close();
@@ -186,10 +191,17 @@ export async function queueConversationPrompt(options: ConversationPromptOptions
         options.onStarted?.();
         if (options.until === "started") finish();
       }
-      if (event.type === "promptCompleted" && event.queueId === queueId && !options.scheduledAutoRespond) { options.onCompleted?.(); finish(); }
-      if (options.scheduledAutoRespond && queueId && event.type === "autoRespond" && event.state?.sourcePromptId === queueId && event.state.status !== "active") { options.onCompleted?.(); finish(); }
+      if (event.type === "promptCompleted" && event.queueId === queueId && !responding()) { options.onCompleted?.(); finish(); }
+      if (options.scheduledAutoRespond && queueId && event.type === "autoRespond" && event.state?.sourcePromptId === queueId) {
+        if (event.state.status === "active") checking = true;
+        else {
+          const error = automationRunError(event.state);
+          if (!error) options.onCompleted?.();
+          finish(error ?? undefined);
+        }
+      }
       if (event.type === "queuedPromptCancelled" && event.queueId === queueId) finish(new Error(`${label} prompt was cancelled`));
-      if ((event.type === "promptFailed" && event.queueId === queueId || event.type === "error" && event.nonFatal !== true) && !(options.scheduledAutoRespond && queueId)) finish(new Error(event.error));
+      if ((event.type === "promptFailed" && event.queueId === queueId || event.type === "error" && event.nonFatal !== true) && !responding()) finish(new Error(event.error));
     });
   }).finally(() => {
     if (startup) localPromptStartups.delete(headers.Authorization);

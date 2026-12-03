@@ -44,7 +44,7 @@ export async function withAutomationWorktree<T>(source: { projectId: string; nam
   }
 }
 
-async function removeAutomationWorktree(worktree: ProjectWorktree): Promise<void> {
+export async function removeAutomationWorktree(worktree: ProjectWorktree): Promise<void> {
   // A verified merge can already have retired it. Never remove live agent or background work.
   if (!await getProjectWorktree(worktree.projectId, worktree.id)) return;
   const sessions = [...harnessSessions.values()].filter(session => session.cwd === worktree.path || session.cwd.startsWith(`${worktree.path}${path.sep}`));

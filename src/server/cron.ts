@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getAutoRespond } from "../conversation-auto-respond.js";
-import { observeAutoResponder } from "./auto-respond-recovery.js";
+import { followRecoveredRun } from "./automation-recovery.js";
+import { AutomationIncompleteError, completionCheckConfig } from "../automation-completion.js";
 import { automationProfileContext, runWithAutomationProfile } from "./automation-profile.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { getClusterNode } from "../cluster.js";
@@ -78,7 +79,8 @@ export async function queuedCronPrompt(task: CronTask, run: CronRun, sessionId: 
   await queueConversationPrompt({
     bypassGuardian: task.bypassGuardian,
     automationProfile: automationProfileContext(task),
-    scheduledAutoRespond: task.autoRespond ?? undefined,
+    // A run that opens its own conversation and has no responder is still pushed until it is done.
+    scheduledAutoRespond: task.autoRespond ?? (task.sessionId ? undefined : completionCheckConfig(task.engine)),
     projectId: task.projectId, engine: task.engine, sessionId, worktreeId, message: [scheduledPromptText(task.prompt), resourceContext, worktreeId ? automationWorktreeInstruction : "", task.cleanupAfterRun ? automationCleanupInstruction : "", titleInstruction].filter(Boolean).join("\n\n"), requestId: run.id, label: "Scheduled", until: "completed",
     // Model and reasoning ride along with the queued prompt instead of
     // configuring the live session here: unrelated scheduled tasks share a
@@ -138,8 +140,8 @@ export async function executeCronRun(task: CronTask, run: CronRun): Promise<void
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (destination) recordTurnFailure(destination.engine, destination.sessionId, message);
-    // A used-up budget is not the task's fault: the run is recorded, the task stays enabled.
-    if (error instanceof Error && /Budget reached:/.test(error.message)) { transitionAutomationExecution(await clusterV2Database(), run.id, "failed", error.message); cronStore().finish(run.id, "failed", error.message); return; }
+    // A used-up budget or an unfinished task is not a broken automation: the run is recorded, the task stays enabled.
+    if (error instanceof AutomationIncompleteError || error instanceof Error && /Budget reached:/.test(error.message)) { transitionAutomationExecution(await clusterV2Database(), run.id, "failed", error.message); cronStore().finish(run.id, "failed", error.message); return; }
     if (task.pauseOnFailure) {
       const { id, nextRun, lastRun, ...input } = cronStore().get(task.id)!;
       cronStore().update(id, { ...input, enabled: false });
@@ -170,12 +172,13 @@ export async function startCronScheduler(): Promise<void> {
     const record = await getConversationRecord(task.projectId, task.engine, task.lastRun.sessionId);
     const conversationId = record?.conversationId ?? task.lastRun.sessionId;
     const responder = await getAutoRespond(task.projectId, conversationId);
-    if (task.autoRespond && responder?.sourceRequestId === task.lastRun.id) {
+    if (responder?.sourceRequestId === task.lastRun.id) {
       continuing.add(task.id);
       const runId = task.lastRun.id;
-      void observeAutoResponder(responder).then(async () => {
-        cronStore().finish(runId, "succeeded", null);
-        transitionAutomationExecution(await clusterV2Database(), runId, "succeeded", null, task.lastRun!.sessionId!);
+      void followRecoveredRun(responder).then(async (error) => {
+        const status = error ? "failed" : "succeeded";
+        cronStore().finish(runId, status, error?.message ?? null);
+        transitionAutomationExecution(await clusterV2Database(), runId, status, error?.message ?? null, task.lastRun!.sessionId!);
       }).catch(error => console.error("Scheduled auto reply recovery failed", error));
       continue;
     }

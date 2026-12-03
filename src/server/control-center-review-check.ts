@@ -238,7 +238,8 @@ export async function resumeBobChecks(projectId: string, conversationId: string)
   if (previous?.by === TAKEN_OVER_BY) writeReviewCheck(db, { ...previous, by: "you", reason: "You handed it to Bob again." });
 }
 
-const BUSY_RETRIES = 5;
+/** Background work and long steps keep a conversation busy well past its answer: Bob goes on looking for six hours at his usual pace. */
+const BUSY_RETRIES = 6 * 60 * 3;
 /** Auto respond stops a moment after the turn it judged; a stop this close to the turn's end is about that turn. */
 const AUTO_RESPOND_SLACK_MS = 5_000;
 
@@ -263,7 +264,7 @@ function schedule(shared: SharedHarnessSession, turnAccountId: string | null, tu
       if (!owner) return skip(shared, "Bob has no account for the person this turn ran for");
       if (await check(shared, owner, turnEndedAt) !== "busy") return;
       if (attempt < BUSY_RETRIES) schedule(shared, turnAccountId, turnEndedAt, attempt + 1);
-      else skip(shared, `it was still busy (a turn or background work running) after ${BUSY_RETRIES + 1} looks`);
+      else skip(shared, "it was still busy (a turn or background work running) after six hours");
     })().catch((error) => {
       skip(shared, `the check failed: ${error instanceof Error ? error.message : String(error)}`);
       console.warn("Bob's review check failed", error instanceof Error ? error.message : error);

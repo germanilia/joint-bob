@@ -55,8 +55,10 @@ for (const pauseOnFailure of [false, true]) test(`scheduler restart ${pauseOnFai
     children.push(await startDevNode(environment, node, env));
     let auth = await signIn(environment, node);
     // Tests manually make tasks due; keep the natural hourly tick outside the test duration.
+    // An existing conversation: a run that opens its own is picked up again by its completion check (automation-completion.test.ts).
     const projectId = node.projects[0].id;
-    const input = { trigger: "schedule", target: projectTarget(projectId), name: "Interrupted report", context: "Report", enabled: true, pauseOnFailure, schedule: { frequency: "hourly", hour: 9, minute: (new Date().getUTCMinutes() + 30) % 60, weekday: 1, timezone: "UTC" } };
+    const existing = (await api<{ sessions: Array<{ id: string; harnessId: string }> }>(node, auth, "GET", `/projects/${projectId}/sessions`)).body.sessions.find(session => session.harnessId === "claude")!;
+    const input = { trigger: "schedule", target: conversationTarget(projectId, existing.id, "claude"), runInWorktree: false, name: "Interrupted report", context: "Report", enabled: true, pauseOnFailure, schedule: { frequency: "hourly", hour: 9, minute: (new Date().getUTCMinutes() + 30) % 60, weekday: 1, timezone: "UTC" } };
     const created = await createAutomation(node, auth, input);
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const readTask = async (id: string) => (await listAutomations(node, auth)).find(task => task.id === id)!;
