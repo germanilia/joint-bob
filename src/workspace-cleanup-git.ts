@@ -18,6 +18,8 @@ const generated = new Set<string>(worktreeHeavyDirectories.filter(dir => ['node_
 const linked = new Set<string>(worktreeLinkedDirectories);
 type SnapshotFile = { mode: '100644' | '100755' | '120000'; bytes: Buffer };
 type Change = { file: string; before?: SnapshotFile; after?: SnapshotFile };
+/** The workspace holds private or unsupported files a Git stash would not save. */
+export class ExcludedFilesError extends Error {}
 export type WorkspaceChanges = { base: string | null; fingerprint: string; entries: Change[]; updatedAt: number };
 
 function safePath(root: string, file: string): string {
@@ -58,7 +60,7 @@ export async function inspectWorkspaceChanges(project: ProjectRecord, workspace:
       if (!copyAllowed(workspace.path, full)) {
         const original = await snapshotFile(safePath(project.path, file));
         if (original?.mode === after.mode && original.bytes.equals(after.bytes)) continue;
-        throw new Error('Workspace contains excluded files not verified as copies of project files');
+        throw new ExcludedFilesError('Workspace contains excluded files not verified as copies of project files');
       }
       const before = remaining.get(file);
       remaining.delete(file);

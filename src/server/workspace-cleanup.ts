@@ -10,13 +10,13 @@ import { resolveDataDirectory } from '../data-directory.js';
 import { projectFilesEngine, worktreeSweepRefusal } from '../file-sync/facade.js';
 import { listHarnessSessions } from '../harnesses.js';
 import { withProjectRuntime } from '../project-runtime.js';
-import { claimWorktreeCleanup, deleteProjectWorktree, listProjectWorktrees, worktreeConversationIndex, worktreeCopyNodeIds, type ProjectWorktree } from '../project-worktrees.js';
+import { claimWorktreeCleanup, deleteProjectWorktree, listProjectWorktrees, ProjectWorktreeError, worktreeConversationIndex, worktreeCopyNodeIds, type ProjectWorktree } from '../project-worktrees.js';
 import { settingsDatabase, value } from '../settings-store.js';
 import { listProjects } from '../store.js';
 import { terminalOpenIn } from '../terminal-session.js';
 import { isHarnessId, type ProjectRecord } from '../types.js';
 import { worktreeIntegrationPending } from '../worktree-integration.js';
-import { inspectWorkspaceChanges, saveWorkspaceStash } from '../workspace-cleanup-git.js';
+import { ExcludedFilesError, inspectWorkspaceChanges, saveWorkspaceStash, type WorkspaceChanges } from '../workspace-cleanup-git.js';
 import { findHarnessSession, harnessSessionBusy, harnessSessions } from './harness-sessions.js';
 import { assertProjectEditable } from './projects.js';
 import { broadcastToProject } from './realtime.js';
@@ -63,7 +63,13 @@ export async function workspaceCleanupCheck(project: ProjectRecord, tree: Projec
   const activity = [tree.createdAt, ...related.map(row => row.updatedAt), ...sessions.filter(row => segments.has(`${row.harnessId}:${row.id}`)).map(row => row.updatedAt)].map(at => at ? Date.parse(at) : NaN);
   if (activity.some(at => !Number.isFinite(at))) return { reason: 'Conversation activity could not be verified' };
   if (!cleanupDue(Math.max(...activity), members.size > 0, now)) return { reason: 'Recent conversation or workspace activity' };
-  const changes = await inspectWorkspaceChanges(project, tree);
+  let changes: WorkspaceChanges;
+  try { changes = await inspectWorkspaceChanges(project, tree); }
+  catch (error) {
+    // This copy cannot be compared now (its files are still arriving, for example): keep the workspace, here and on the machine asking.
+    if (error instanceof ProjectWorktreeError || error instanceof ExcludedFilesError) return { reason: error.message };
+    throw error;
+  }
   if (active() || !cleanupDue(changes.updatedAt, members.size > 0, now)) return { reason: 'Recent workspace activity' };
   if (changes.entries.length && !changes.base) return { reason: 'Unmerged work has no Git base' };
   return { fingerprint: changes.fingerprint, changes, hasConversations: members.size > 0 };
@@ -146,7 +152,6 @@ async function evaluate(project: ProjectRecord, tree: ProjectWorktree, nodeId: s
     return { ...row, status: 'removed', detail: check.changes.entries.length ? 'Saved in Git' : 'Removed without a stash' };
   } catch (error) {
     // Details from Git can contain local paths. Do not expose them in the admin UI.
-    if (error instanceof Error && /^Workspace contains excluded files/.test(error.message)) return keep(error.message);
     console.warn('Workspace cleanup could not verify or save a workspace', project.id, tree.id, error);
     return keep('Could not verify activity, file sync or Git recovery');
   }

@@ -329,6 +329,27 @@ test("peer readiness reads this node's cursors for built-in projects, waits for 
   }
 });
 
+test("workspace cleanup keeps a copy whose files are still arriving and says so", async (t) => {
+  const stand = standIn();
+  const root = await mkdtemp(path.join(os.tmpdir(), "jb-facade-cleanup-"));
+  process.env.JOINT_BOB_WORKTREE_ROOT = path.join(root, "worktrees");
+  t.after(async () => { delete process.env.JOINT_BOB_WORKTREE_ROOT; await rm(root, { recursive: true, force: true }); });
+  const [{ addProject }, worktrees, { workspaceCleanupCheck }, { TICKET_BASELINE_DIR }] = await Promise.all([
+    import("../src/store.js"), import("../src/project-worktrees.js"), import("../src/server/workspace-cleanup.js"), import("../src/task-workspaces.js"),
+  ]);
+  const source = path.join(root, "project");
+  await mkdir(source);
+  await writeFile(path.join(source, "index.ts"), "export const value = 1;\n");
+  const project = await addProject("Cleanup fixture", source, { writeInstructions: false });
+  const tree = await worktrees.createProjectWorktree(project, { name: "arriving" });
+  setPhase(await controlDatabase(), project.id, "builtin");
+  stand.views.set(project.id, view(project.id, {}, [share(project.id, "worktrees", { need: { files: 1, bytes: 1 } })]));
+  // The baseline is the last thing file sync brings.
+  await rm(path.join(tree.path, TICKET_BASELINE_DIR), { recursive: true });
+  const check = await workspaceCleanupCheck(project, tree, Date.now() + 24 * 60 * 60 * 1000);
+  assert.equal(check.reason, "Files of this worktree are still arriving from another machine; try again in a moment");
+});
+
 test("the sweep and done-cleanup keep a built-in project's worktree while its files arrive or another machine made it", async (t) => {
   const stand = standIn();
   const root = await mkdtemp(path.join(os.tmpdir(), "jb-facade-sweep-"));
