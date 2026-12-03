@@ -1,7 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
 import type { DatabaseSync } from "node:sqlite";
-import { Readable } from "node:stream";
-import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { actingAccountFromSession, runAsAccount } from "../account-context.js";
 import { listLocalUsers, type AuthSession } from "../auth.js";
 import { getClusterNode } from "../cluster.js";
@@ -9,6 +7,7 @@ import { signClusterRequest } from "../cluster-protocol.js";
 import { ClusterV2HttpError } from "../cluster-v2-errors.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
 import { actorOwns } from "../ownership.js";
+import { streamBody } from "../response-stream.js";
 import { personalSettings } from "../settings.js";
 import { getProject, listWorkspaces } from "../store.js";
 import type { ProjectView } from "../types.js";
@@ -233,7 +232,7 @@ export function relayLiveRequests(request: Request, response: Response, next: Ne
     }
     response.setHeader("Cache-Control", "no-store");
     if (!upstream.body || request.method === "HEAD") { response.end(); return; }
-    Readable.fromWeb(upstream.body as unknown as WebReadableStream).pipe(response);
+    await streamBody(upstream.body, response);
   })().catch(next);
 }
 

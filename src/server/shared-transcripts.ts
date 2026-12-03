@@ -370,15 +370,17 @@ async function receiveTranscriptInRuntime(db:DatabaseSync,peer:PeerEndpoint,proj
   const resumed=bytes>0;
   // sendFile already supports Range, including on older peers. Later appends
   // belong to the next inventory; an empty snapshot needs no download.
-  let source:Readable=Readable.from([]);
+  let body:Response['body']=null;
   if(bytes<entry.size){
    guard.touch();
    const response=await peerGet(peer,target,{Range:`bytes=${bytes}-${entry.size-1}`},signal?AbortSignal.any([signal,guard.signal]):guard.signal);
    if(!response.body)throw new Error('Empty transcript response');
    if(resumed&&response.status!==206)throw new Error('Transcript transfer could not be resumed');
-   source=Readable.fromWeb(response.body as never);
+   body=response.body;
   }
   const sink=(await open(partial,resumed?constants.O_WRONLY|constants.O_APPEND|constants.O_NOFOLLOW:'wx',0o600)).createWriteStream();
+  // Opened only now: a stream whose peer drops before the pipeline reads it has no error listener, and the node exits.
+  const source=body?Readable.fromWeb(body as never):Readable.from([]);
   try{
    await pipeline(source,new Transform({transform(chunk,_encoding,callback){guard.touch();bytes+=chunk.length;if(bytes>entry.size){callback(new Error('Transcript exceeds advertised size'));return;}hash.update(chunk);callback(null,chunk);}}),sink,{signal});
   }catch(error){

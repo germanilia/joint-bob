@@ -101,7 +101,7 @@ test("assistant filesystem paths open through the authenticated project file rou
   assert.match(app, /Discard unsaved changes\?/);
   assert.match(server, /app\.get\("\/api\/cluster\/project-file-resolution"/);
   assert.match(server, /app\.get\("\/api\/cluster\/project-file"/);
-  assert.match(server, /Readable\.fromWeb\(routed\.body as unknown as import\("node:stream\/web"\)\.ReadableStream\)\.pipe\(response\)/);
+  assert.match(server, /await streamBody\(routed\.body, response\)/);
   assert.match(server, /async function searchProjectFile\(/);
   assert.match(server, /matchingPathSuffix\(/);
   assert.match(server, /File is outside the project directory/);

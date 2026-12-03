@@ -17,6 +17,7 @@ import { RelayRuntime, localAddressSignature, relayReconnectDelay } from "../src
 import { createRelayToken, ensureRelaySchema, lastPeerRoutes, listMemberships, listRelayTransportEvents, recordRelayTransportEvent, relayMachine, saveServingSettings } from "../src/relay/store.js";
 import { ChannelHub } from "../src/relay/hub.js";
 import { RelayStream, relayPeerOf } from "../src/relay/stream.js";
+import { streamBody } from "../src/response-stream.js";
 import { peerFetch, peerWebSocket, setRelayTransport } from "../src/relay/transport.js";
 import { beforePeerRequest, inBackground, markPeerUnreachable, PeerUnreachableError } from "../src/peer-presence.js";
 import { WebSocketServer } from "ws";
@@ -386,6 +387,28 @@ for (const finishUpload of [false, true]) {
     } finally { if (!uploadClosed) upload.close(); controller.abort(); setRelayTransport(undefined); }
   });
 }
+
+test("a peer that drops while its answer is streamed to a browser ends that answer, not the node", async () => {
+  setRelayTransport(a.runtime);
+  let fetched!: Promise<globalThis.Response>;
+  const front = http.createServer((_request, response) => {
+    fetched = peerFetch(`${virtualRelayUrl(b.nodeId)}/endless`);
+    void fetched.then(async (answer) => {
+      response.writeHead(answer.status);
+      await streamBody(answer.body!, response);
+    });
+  });
+  const port = await listen(front);
+  const incoming = new Promise<IncomingMessage>((resolve) => b.server.once("request", resolve));
+  try {
+    const answer = await fetch(`http://127.0.0.1:${port}/`);
+    const reader = answer.body!.getReader();
+    assert.equal((await reader.read()).done, false, "the answer had started");
+    (await incoming).socket.destroy();
+    await assert.rejects(async () => { while (!(await reader.read()).done); });
+    await fetched;
+  } finally { front.close(); setRelayTransport(undefined); }
+});
 
 test("a truncated peer response logs its body failure without a caller abort", async (context) => {
   const failures = peerFailureLogs(context);

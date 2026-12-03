@@ -2,12 +2,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import { getClusterNode } from "../cluster.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
 import { isPeerUnreachable, onPeerReturned, PEER_STARTING, PeerUnreachableError } from "../peer-presence.js";
+import { streamBody } from "../response-stream.js";
 import type { PoolProfileContext } from "./context.js";
 import { PoolAttemptFailure } from "./pool-execution.js";
 import type { ProviderProfile } from "./store.js";
@@ -94,8 +93,7 @@ export async function streamAnswer(answer: Response, response: http.ServerRespon
     if (name !== "content-encoding") response.setHeader(name, value);
   }
   if (!answer.body) { response.end(); return; }
-  try { await pipeline(Readable.fromWeb(answer.body as import("node:stream/web").ReadableStream), response); }
-  catch { response.destroy(); }
+  await streamBody(answer.body, response);
 }
 
 /** A placeholder lasts as long as one long Claude turn can; the relay also re-checks the machine on every request. */

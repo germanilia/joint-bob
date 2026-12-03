@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.356.8 — 2026-12-03
+
+- **A machine that drops while sending a file no longer stops this one:** opening or downloading a file held by another machine, or a request about your own project made from a machine you signed in to, could exit the whole node with "Error: aborted" when the other machine's connection closed partway. The transfer is now just cut off, and the file can be opened again. A conversation copy being fetched from another machine is protected the same way.
+
 ## 2.356.7 — 2026-12-03
 
 - **The scheduler stops on an unreadable task again:** 2.356.6 made the scheduler skip a stored task it could not read. That release was never published: the skip hid the fault that the existing startup repair of schedules saved without a harness reports and fixes, so it is taken out.

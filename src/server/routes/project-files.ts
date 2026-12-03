@@ -4,7 +4,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import { copyFile, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { Readable } from "node:stream";
 import type { Request, Response } from "express";
 import { z } from "zod";
 import WordExtractor from "word-extractor";
@@ -13,6 +12,7 @@ import { isPeerUnreachable } from "../peer-availability.js";
 import { getRuntimePeer, runtimeFetch } from "../runtime-peers.js";
 import { ConversationOwnershipError } from "../../conversation-ownership.js";
 import { listHarnessSessions } from "../../harnesses.js";
+import { streamBody } from "../../response-stream.js";
 import { getProject } from "../../store.js";
 import { expectedWorktreePath, projectWorktreeRoot, ProjectWorktreeError, worktreeRoot } from "../../project-worktrees.js";
 import { TICKET_BASELINE_DIR, TICKET_MERGE_DIR } from "../../task-workspaces.js";
@@ -436,7 +436,7 @@ async function proxyProjectFile(response: Response, peer: ClusterPeer, projectId
   }
   response.status(routed.status);
   if (!routed.body) { response.end(); return; }
-  Readable.fromWeb(routed.body as unknown as import("node:stream/web").ReadableStream).pipe(response);
+  await streamBody(routed.body, response);
 }
 
 app.get("/api/cluster/project-file-resolution", async (request, response, next) => {
