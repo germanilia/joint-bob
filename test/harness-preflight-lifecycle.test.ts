@@ -9,6 +9,7 @@ import { getHarnessRuntime } from "../src/harnesses.js";
 import { kiroSessionFilePath } from "../src/harnesses/kiro/storage.js";
 import type { HarnessEvent, HarnessSession } from "../src/harnesses/runtime.js";
 import { cancelQueuedPrompt, enqueuePrompt, listQueuedPrompts } from "../src/prompt-queue.js";
+import { PoolAttemptFailure } from "../src/provider-profiles/pool-execution.js";
 import { addProject } from "../src/store.js";
 import { attachHarnessClient, detachHarnessClient, disposeHarnessSession, harnessSessionKey, harnessSessions, openHarnessSession, refreshHarnessTranscripts } from "../src/server/harness-sessions.js";
 import { drainHarnessPromptQueue, handleHarnessChatMessage, harnessChatConnections, type HarnessChatConnection } from "../src/server/harness-chat.js";
@@ -83,6 +84,25 @@ test("Stop during preflight prevents a late start and leaves the queue intact", 
     assert.equal(fixture.shared.turnInFlight, 0);
     assert.deepEqual(listQueuedPrompts(`${fixture.project.id}:${fixture.id}`).map(prompt => prompt.messageText), ["hello"]);
   } finally { gate.resolve(); cleanup(fixture); }
+});
+
+test("a relay out of reach is a warning for the page, not a logged fault, and keeps the message queued", async (context) => {
+  const logged: unknown[][] = [];
+  context.mock.method(console, "error", (...args: unknown[]) => { logged.push(args); });
+  for (const { cause, warning } of [{ cause: new TypeError("fetch failed"), warning: true }, { cause: new Error("Cluster membership is missing"), warning: false }]) {
+    const failure = new PoolAttemptFailure("unavailable", false, "The relay holding claude has not answered for 5 minutes", { cause });
+    const preflight = Promise.reject(new PoolAttemptFailure("unavailable", false, failure.message, { cause: failure }));
+    preflight.catch(() => {});
+    const fixture = await setup(context, preflight, () => {});
+    try {
+      logged.length = 0;
+      await handleHarnessChatMessage(fixture.connection, Buffer.from(JSON.stringify({ type: "setSafeguards", safeguardsEnabled: true })));
+      for (let turn = 0; turn < 200 && !fixture.events.some((event) => event.type === "error"); turn++) await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.deepEqual(fixture.events.filter((event) => event.type === "error"), [{ type: "error", error: failure.message, ...(warning ? { warning } : {}) }]);
+      assert.equal(logged.length, warning ? 0 : 1, "only another cause reaches the error reports");
+      assert.deepEqual(listQueuedPrompts(`${fixture.project.id}:${fixture.id}`).map((prompt) => prompt.messageText), ["hello"]);
+    } finally { cleanup(fixture); }
+  }
 });
 
 test("preflight pins a shared session against transcript refresh", async (context) => {

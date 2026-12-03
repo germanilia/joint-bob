@@ -10,8 +10,8 @@ import { ensureMembershipSchema } from "../src/cluster-membership.js";
 import { addSharingMember, createSharingCluster } from "../src/cluster-sharing-policy.js";
 import { clusterV2Database } from "../src/cluster-v2-store.js";
 import { createSessionModelRuntime } from "../src/provider-profiles/pi.js";
-import { PoolAttemptFailure } from "../src/provider-profiles/pool-execution.js";
-import { forwardToProvider, RelayRouteRefused, relayOutageTimingForTests, relayProxyCredential, relayWaitsEndOn, RelayWaitStopped, streamAnswer } from "../src/provider-profiles/relay-proxy.js";
+import { classifyPoolAttemptFailure, PoolAttemptFailure } from "../src/provider-profiles/pool-execution.js";
+import { forwardToProvider, relayGaveNoAnswer, RelayRouteRefused, relayOutageTimingForTests, relayProxyCredential, relayWaitsEndOn, RelayWaitStopped, streamAnswer } from "../src/provider-profiles/relay-proxy.js";
 import type { ProviderProfile } from "../src/provider-profiles/store.js";
 
 interface Seen { method: string; url: string; headers: http.IncomingHttpHeaders; body: Buffer }
@@ -156,7 +156,7 @@ function describeMemberProxy(): void {
     checkStatus = 503;
     await assert.rejects(relayProxyCredential(profile, context), (error: unknown) => error instanceof PoolAttemptFailure && error.reason === "unavailable");
     checkStatus = 200;
-    await assert.rejects(relayProxyCredential(profile, { ...context, poolOwnerNodeId: randomUUID() }), (error: unknown) => error instanceof PoolAttemptFailure && error.reason === "unavailable", "a relay that is not a member of the group is never asked");
+    await assert.rejects(relayProxyCredential(profile, { ...context, poolOwnerNodeId: randomUUID() }), (error: unknown) => error instanceof PoolAttemptFailure && error.reason === "unavailable" && !relayGaveNoAnswer(error), "a relay that is not a member of the group is never asked");
   });
 
   test("a relay that does not answer is waited for until it is back, and the turn then starts", async () => {
@@ -196,7 +196,8 @@ function describeMemberProxy(): void {
     try {
       let started = Date.now();
       await assert.rejects(relayProxyCredential(claude.profile, claude.context),
-        (error: unknown) => error instanceof PoolAttemptFailure && error.reason === "unavailable" && !error.started && /relay holding Team claude/.test(error.message));
+        (error: unknown) => error instanceof PoolAttemptFailure && error.reason === "unavailable" && !error.started && /relay holding Team claude/.test(error.message)
+          && relayGaveNoAnswer(classifyPoolAttemptFailure(error, false)));
       assert.ok(Date.now() - started >= 400, "the first member waited");
       started = Date.now();
       await assert.rejects(relayProxyCredential(codex.profile, codex.context), PoolAttemptFailure);
