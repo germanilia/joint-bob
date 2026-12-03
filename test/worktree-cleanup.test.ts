@@ -160,8 +160,18 @@ test("the periodic sweep retains unmerged edits and pull requests", async (conte
   await access(worktree.path);
 });
 
-test("age-based cleanup is opt-in and previews without writing a stash", async (context) => {
+test("automatic workspace cleanup is on by default", async () => {
+  const { settingsDatabase } = await import("../src/settings-store.js");
+  settingsDatabase().prepare("DELETE FROM node_settings WHERE key = 'workspaceCleanup'").run();
+  const { workspaceCleanupEnabled } = await import("../src/server/workspace-cleanup.js");
+  assert.equal(workspaceCleanupEnabled(), true);
+});
+
+test("age-based cleanup runs on every node unless switched off, and previews without writing a stash", async (context) => {
   const { project, worktree } = await fixture(context, false);
+  const { settingsDatabase, save } = await import("../src/settings-store.js");
+  save(settingsDatabase(), "workspaceCleanup", "false");
+  context.after(() => settingsDatabase().prepare("DELETE FROM node_settings WHERE key = 'workspaceCleanup'").run());
   const empty = await createProjectWorktree(project, { name: "never started" });
   await writeFile(path.join(worktree.path, "index.ts"), "unmerged work\n");
   const now = Date.now();

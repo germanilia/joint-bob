@@ -26,7 +26,8 @@ const HOUR = 3600_000;
 export const cleanupDue = (lastActivity: number, hasConversations: boolean, now: number) => Number.isFinite(lastActivity)
   && (hasConversations ? now - lastActivity > 72 * HOUR : now - lastActivity >= HOUR);
 export const nextWorkspaceCleanup = (now: number) => (Math.floor(now / HOUR) + 1) * HOUR;
-export const workspaceCleanupEnabled = () => value('workspaceCleanup') === 'true';
+/** On for every node unless someone turned it off in Settings → Workspace cleanup. */
+export const workspaceCleanupEnabled = () => value('workspaceCleanup') !== 'false';
 
 type Row = { projectId: string; projectName: string; workspaceId: string; name: string; status: 'ready' | 'kept' | 'removed'; detail: string };
 type Recovery = { projectId: string; workspaceId: string; name: string; ref: string; base: string; savedAt: string };
