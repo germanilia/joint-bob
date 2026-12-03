@@ -702,7 +702,8 @@ async function applyRoutedSettings(connection: HarnessChatConnection, settings: 
     configuration is this node's own choice; manual picks always win; any failure keeps
     the conversation's current settings and never blocks the prompt. In manual mode
     nothing routes: the hand-picked model stands until Bob auto is selected. */
-async function routePromptByDifficulty(connection: HarnessChatConnection, queued: QueuedPrompt, poolActive = false): Promise<UsageDifficulty> {
+async function routePromptByDifficulty(connection: HarnessChatConnection, queued: QueuedPrompt, pool?: TurnSubscriptionPool): Promise<UsageDifficulty> {
+  const poolActive = Boolean(pool);
   const base: UsageDifficulty = { turnId: queued.id, projectId: connection.project.id, conversationId: connection.conversationId, sessionId: connection.shared.session.id, engine: connection.engine, occurredAt: new Date().toISOString(), status: "not-classified", level: null, confidence: null, startedAt: null, endedAt: null };
   const result = (status: string, extra: Partial<UsageDifficulty> = {}): UsageDifficulty => ({ ...base, status, ...extra });
   // Team agents default to Auto mode (executionSettings === null). When a specific model is pinned,
@@ -770,9 +771,10 @@ async function routePromptByDifficulty(connection: HarnessChatConnection, queued
     publish(connection, { type: "promptRouted", queueId: queued.id, level: classification.level, confidence: classification.confidence, mapped: false });
     return result("classified", { ...decided, level: classification.level, confidence: classification.confidence, mapped: false, reason: "level not mapped" });
   }
-  // A pool keeps the configured order: its member, not this node's billing, decides which provider runs.
+  // With a pool, its members, not this node's billing, decide which providers run.
   const candidates = [mapping, ...(mapping.fallbacks ?? [])];
-  const routed = await applyFirstAvailableCandidate(connection, poolActive ? candidates : subscriptionFirst(connection.engine, candidates), poolActive);
+  const ordered = pool ? poolHeldFirst(connection, pool, candidates) : subscriptionFirst(connection.engine, candidates);
+  const routed = await applyFirstAvailableCandidate(connection, ordered, poolActive);
   if (!routed) return skip("no candidate available", "unavailable", undefined, classification.confidence, { ...decided, level: classification.level, reason: "no candidate available" });
   const { settings, index } = routed;
   publish(connection, { type: "promptRouted", queueId: queued.id, level: classification.level, confidence: classification.confidence, mapped: true, provider: settings.provider, modelId: settings.modelId, thinkingLevel: settings.reasoning, classifierId, candidateIndex: index });
@@ -792,6 +794,14 @@ function routingModelsHere(engine: string): Promise<Set<string> | null> {
     .catch(() => null);
   routingModelCache.set(engine, { at: Date.now(), models });
   return models;
+}
+
+/** The configured order, with providers no pool member holds last: the pool would replace such a model before the turn starts. */
+function poolHeldFirst(connection: HarnessChatConnection, pool: TurnSubscriptionPool, candidates: RoutingCandidate[]): RoutingCandidate[] {
+  const members = new Set<string | undefined>(pool.candidates.map((member) => member.provider));
+  const held = (candidate: RoutingCandidate) => members.has(profileProviderForRuntime(
+    candidate.provider ?? getHarness(connection.engine).configuration?.fixedProvider ?? connection.shared.session.settings().provider));
+  return [...candidates.filter(held), ...candidates.filter((candidate) => !held(candidate))];
 }
 
 /** Applies the first candidate this machine can run, in the configured (cheapest first) order. */
@@ -885,7 +895,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
     pool = await resolveTurnSubscriptionPool(connection, queued);
     if (!pool && !queued.systemEventId) await announceTurnConnection(connection, queued);
     if (queued.settings) await applyQueuedSettings(connection, queued.settings, Boolean(pool));
-    const difficulty = await routePromptByDifficulty(connection, queued, Boolean(pool));
+    const difficulty = await routePromptByDifficulty(connection, queued, pool);
     if (allocationOwner && !pool && !teamTurn && !queued.systemEventId) {
       try {
         allocation = await prepareConversationAllocation(connection, queued, allocationOwner, Boolean(queued.settings) || readRoutingState(queueKey(connection)).mode === "manual", async identity => {

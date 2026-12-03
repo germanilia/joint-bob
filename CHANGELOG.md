@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.355.2 — 2026-12-03
+
+- **A pool no longer swaps a routed model for a costlier one:** when automatic routing picked a model from a provider that no member of the subscription pool holds, the pool switched to its first member before the turn started, and could run that account's first listed model. Routing now tries the models whose provider a pool member holds before the others.
+
 ## 2.355.1 — 2026-12-03
 
 - **Automation runs are pushed until their task is done:** a scheduled or webhook run that opens its own conversation and has no auto respond of its own is told to go on, up to 10 times, until the agent says the task is done. Work another run or a person already did counts as done. A run that still is not done fails as "Not completed" and leaves its automation on. A run whose message Guardian holds back, or whose budget is spent, fails at once instead of being pushed.

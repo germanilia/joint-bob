@@ -352,6 +352,37 @@ test("a pool turn falls back to the next routed model when the first cannot run 
   assert.ok(f.events.some(event => event.type === "promptRouted" && event.mapped === true && event.modelId === "fallback-model" && event.candidateIndex === 1));
 });
 
+test("a pool tries the routed models its members hold before one none of them holds", async () => {
+  const f = fixture("pool");
+  f.connection.engine = "pi";
+  f.shared.engine = "pi";
+  let session = { provider: "openai-codex", modelId: "gpt-current", reasoning: "medium" };
+  f.shared.session.settings = () => session;
+  f.shared.session.configure = async (value: typeof session) => { session = value; };
+  let saved: any = null;
+  const members = [{ id: "claude-account", profileId: "claude-account", provider: "claude", label: "claude-account" },
+    { id: "codex-account", profileId: "codex-account", provider: "openai-codex", label: "codex-account" }];
+  const policy = { id: "config", revision: 1, policy: { classifierId: "typesafe", confidenceThreshold: 0.5, contextMessages: 10,
+    harnesses: { pi: { levels: { "4": { provider: "zai", modelId: "glm-flash", thinkingLevel: "high", description: "Small change",
+      fallbacks: [{ provider: "openai-codex", modelId: "gpt-terra", thinkingLevel: "low" }] } } } } } };
+  Object.assign(f.dependencies, {
+    poolCandidates: () => members,
+    listHarnessModels: async () => [{ provider: "anthropic", id: "claude-first-listed", thinkingLevels: ["low", "medium"] },
+      { provider: "openai-codex", id: "gpt-default", thinkingLevels: ["low", "medium"] }, { provider: "openai-codex", id: "gpt-terra", thinkingLevels: ["low"] }],
+    getSettings: () => ({ digestAttachments: false, conversationDefaults: { pi: { provider: "openai-codex", modelId: "gpt-default", thinkingLevel: "medium" } } }),
+    activeRoutingConfig: () => policy, bumpRoutingPromptCount: () => 1, routingEvalDue: () => true, recordRoutingEval: () => {},
+    readRoutingState: () => ({ mode: "auto", lastEvalOrdinal: null, configId: "config", configRevision: 1 }),
+    classifyForRouting: async () => ({ classification: { level: 4, score: 4, confidence: 0.9 }, source: "local" }),
+    systemAiSettings: () => ({ decision: { model: "typesafe" }, routing: { enabled: true, shareWithRelay: false } }), DEFAULT_ROUTING_CONFIG_ID: "default-config",
+    automaticRoutingModelAllowed: () => true, routingCandidateListed: () => true, getHarness: () => ({ configuration: {} }),
+    readQueueSettings: () => saved, recordQueueSettings: (_key: string, value: any) => { saved = { harnessId: "pi", ...value }; },
+  });
+  await runAsAccount(actor("writer"), () => f.exports.dispatch(f.connection, f.queued));
+  assert.deepEqual(f.calls.map(call => call.profile), ["codex-account"]);
+  assert.deepEqual({ provider: session.provider, modelId: session.modelId, reasoning: session.reasoning }, { provider: "openai-codex", modelId: "gpt-terra", reasoning: "low" });
+  assert.ok(f.events.some(event => event.type === "promptRouted" && event.mapped === true && event.modelId === "gpt-terra"));
+});
+
 test("an Antigravity turn in a cluster with only Claude/Codex pool subscriptions falls back to the local Antigravity subscription", async () => {
   const f = fixture("relay-pool");
   f.connection.engine = "antigravity";
