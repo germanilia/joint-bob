@@ -24,6 +24,17 @@ async function openSettingsTab(page: Page, tab: string) {
   await page.getByTestId(`settings-tab-${tab}`).click();
 }
 
+test("the built-in routing configuration explains cross-agent routing and continuity", { timeout: 120_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await signIn(page, node.url, environment.username, environment.password);
+  await openSettingsTab(page, "classifiers");
+  const builtIn = page.getByTestId("routing-config-row").filter({ hasText: "Joint Bob default" });
+  await builtIn.getByTestId("routing-config-edit-button").click();
+  const details = await page.getByTestId("routing-config-status").textContent();
+  assert.match(details ?? "", /compares models across the subscriptions available to this conversation/);
+  assert.match(details ?? "", /keeps the current agent and model on close calls/);
+});
+
 test("routing configurations live under Classifiers, save mappings, and keep unavailable saved models", { timeout: 240_000 }, async (t) => {
   const { page, environment, node } = await nativeUiFixture(t);
   await signIn(page, node.url, environment.username, environment.password);

@@ -6,6 +6,7 @@ import { z } from "zod";
 import { getDifficultyClassifier, listDifficultyClassifiers } from "./classifiers/registry.js";
 import { DIFFICULTY_RUBRIC } from "./classifiers/typesafe.js";
 import { listDiscoveredHarnesses } from "./harnesses/registry.js";
+import type { HarnessModel } from "./harnesses/runtime.js";
 import { resolveDataDirectory } from "./data-directory.js";
 import { type ReplicationEvent } from "./replication.js";
 
@@ -244,8 +245,7 @@ export const routingDefaultsSchema = z.object({
     /** A model scoring below this on the level is not good enough for it. */
     minimumScore: z.number().min(0).max(100),
   }).strict()).min(1).max(10),
-  /** Per harness, every model with its billing, API price and a 0–100 score per level from public evals.
-      Routing never leaves the conversation's harness. */
+  /** Per-harness evidence: model billing, API price and a 0–100 score per level from public evals. */
   models: z.record(z.string().min(1).max(80), z.array(z.object({
     provider: z.string().trim().min(1).max(200),
     modelId: z.string().trim().min(1).max(300),
@@ -270,6 +270,33 @@ function blendedPrice(price: { input: number; output: number } | null): number {
   return price ? (3 * price.input + price.output) / 4 : Number.POSITIVE_INFINITY;
 }
 
+const CURRENT_HARNESS_BONUS = 5;
+const CURRENT_MODEL_BONUS = 5;
+const ZAI_ROUTING_MODELS = ["glm-5.5", "glm-5.4"];
+
+/** Rank the node's authorized subscription catalog, not the global benchmark catalog. */
+export function rankAutomaticModels<T extends HarnessModel & { harness: string }>(defaults: RoutingDefaults, level: string,
+  available: readonly T[], current: { harness: string; provider: string; modelId: string } | null) {
+  const ranked = available.filter((model) => automaticRoutingModelAllowed(model.provider, model.id)
+    && (model.provider !== "zai" || ZAI_ROUTING_MODELS.includes(model.id))).map((model) => {
+    const sameHarness = current?.harness === model.harness;
+    const sameModel = sameHarness && current.provider === model.provider && current.modelId === model.id;
+    const entries = defaults.models[model.harness];
+    const evidence = entries?.find((entry) => entry.provider === model.provider && entry.modelId === model.id)
+      // No benchmark yet for 5.5: prefer it within GLM without inflating its score against other models.
+      ?? (model.provider === "zai" && model.id === "glm-5.5" ? entries?.find((entry) => entry.provider === "zai" && entry.modelId === "glm-5.4") : undefined);
+    const evaluation = evidence?.levels[level];
+    // Without comparable evidence for the incumbent, there is no demonstrated gain from moving it.
+    const adjusted = evaluation ? evaluation.score + (sameHarness ? CURRENT_HARNESS_BONUS : 0) + (sameModel ? CURRENT_MODEL_BONUS : 0)
+      : sameModel ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
+    return { model, adjusted, sameHarness, sameModel, thinkingLevel: evaluation?.thinkingLevel, price: blendedPrice(evidence?.priceUsdPerMTok ?? null) };
+  });
+  ranked.sort((left, right) => right.adjusted - left.adjusted || Number(right.sameModel) - Number(left.sameModel)
+    || Number(right.sameHarness) - Number(left.sameHarness) || (left.model.provider === "zai" && right.model.provider === "zai" ? ZAI_ROUTING_MODELS.indexOf(left.model.id) - ZAI_ROUTING_MODELS.indexOf(right.model.id) : 0)
+    || left.price - right.price);
+  return ranked.map(({ model, thinkingLevel }) => ({ ...model, thinkingLevel }));
+}
+
 /** One harness's candidates for a level: models scoring at least the level's minimum, subscription
     before API, then cheapest, then strongest. When none is good enough, the strongest come first. */
 export function scoredCandidates(defaults: RoutingDefaults, harness: string, level: string): ScoredRoutingCandidate[] {
@@ -277,6 +304,7 @@ export function scoredCandidates(defaults: RoutingDefaults, harness: string, lev
   if (!category) return [];
   const scored = (defaults.models[harness] ?? []).flatMap((model) => {
     const entry = model.levels[level];
+    if (model.provider === "zai" && !ZAI_ROUTING_MODELS.includes(model.modelId)) return [];
     return entry ? [{ model, candidate: { provider: model.provider, modelId: model.modelId, thinkingLevel: entry.thinkingLevel, score: entry.score, billing: model.billing, adequate: entry.score >= category.minimumScore } }] : [];
   });
   const adequate = scored.filter((item) => item.candidate.adequate).sort((left, right) =>

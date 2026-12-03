@@ -36,7 +36,8 @@ import { classifyForRouting } from "../routing-decision.js";
 import { AllocationEvidenceUnavailable } from "../model-allocation-runtime.js";
 import { prepareConversationAllocation, completeAllocationAttempt, modelAllocationStore, assertAllocationRecovery, nextAllocationRecovery, releaseAllocationAttempt } from "./model-allocation.js";
 import { systemAiSettings } from "../system-ai-config.js";
-import { automaticRoutingModelAllowed, routingCandidateListed, routingEvalDue, subscriptionFirst, type RoutingCandidate } from "../routing-policy.js";
+import { automaticRoutingModelAllowed, rankAutomaticModels, readRoutingDefaults, routingCandidateListed, routingEvalDue, subscriptionFirst, type RoutingCandidate } from "../routing-policy.js";
+import { nativeSubscriptionModels } from "./subscription-model-catalog.js";
 import { activeRoutingConfig, DEFAULT_ROUTING_CONFIG_ID, routingConfigDatabase, routingConfigWarning, type StoredRoutingConfig } from "../routing-configs.js";
 import { applySystemControlDefault, enableSystemControl, type ConversationModel } from "./system-control.js";
 import { blockConversationGoal, cancelConversationGoal, getConversationGoal, goalPrompt, goalStatusMessage, parseBobGoalCommand, recordConversationGoalResponse, startConversationGoal, type ConversationGoal } from "../conversation-goals.js";
@@ -46,7 +47,7 @@ import { AutoResponderStartupTimeoutError, runAutoResponder } from "./auto-respo
 import { ConversationOwnershipError } from "../conversation-ownership.js";
 import { buildHandoffContext } from "../handoff-context.js";
 import { getHarness, getHarnessRuntime, harnessForProvider, listHarnesses, listHarnessModels, listHarnessSessions } from "../harnesses.js";
-import type { HarnessModelSettings, HarnessPrompt, HarnessSession } from "../harnesses/runtime.js";
+import type { HarnessModel, HarnessModelSettings, HarnessPrompt, HarnessSession } from "../harnesses/runtime.js";
 import { sessionDoneOverrides, setSessionTitle } from "../names.js";
 import { conversationScopeId, genericSecretEnvironment, getScopeSecretAccounts } from "../secrets.js";
 import { getProjectLock } from "../project-locks.js";
@@ -407,9 +408,10 @@ export async function resolveSubscriptionPool(request: SubscriptionPoolRequest):
   return { id: pool.id, name: pool.name, nodeName: local.name, harnessId: engine, fallbackModels: pool.fallbackModels, sameProviderOnly: engine === "claude" || engine === "antigravity",
     candidates: profiles.map((profile) => ({ profileId: profile.id, provider: profile.provider, label: profile.label, poolId: pool.id, profile })) };
 }
-function resolveTurnSubscriptionPool(connection: HarnessChatConnection, queued: { settings?: QueuedSettings | null; automationProfile?: QueuedPrompt["automationProfile"]; author?: MessageAuthor }): Promise<TurnSubscriptionPool | undefined> {
+function resolveTurnSubscriptionPool(connection: HarnessChatConnection, queued: { settings?: QueuedSettings | null; automationProfile?: QueuedPrompt["automationProfile"]; author?: MessageAuthor },
+  engine = queued.settings?.harnessId ?? connection.engine, provider = queued.settings?.provider ?? connection.shared.session.settings().provider): Promise<TurnSubscriptionPool | undefined> {
   return resolveSubscriptionPool({
-    engine: queued.settings?.harnessId ?? connection.engine, provider: queued.settings?.provider ?? connection.shared.session.settings().provider,
+    engine, provider,
     projectId: connection.project.id, workspaceId: connection.project.type!, conversationId: connection.conversationId,
     accountId: queued.automationProfile?.accountId ?? actingAccount()?.accountId ?? queued.author?.accountId ?? connection.author?.accountId,
     usage: queued.automationProfile ? "automation" : "interactive", fixedProfile: Boolean(queued.automationProfile?.profileId), poolId: queued.automationProfile?.poolId,
@@ -698,12 +700,94 @@ async function applyRoutedSettings(connection: HarnessChatConnection, settings: 
   recordQueueSettings(queueKey(connection), currentSettings(connection));
 }
 
-/** Prompt routing: classify recent conversation context and switch the conversation's
-    model to the active configuration's mapping for this harness. The active named
-    configuration is this node's own choice; manual picks always win; any failure keeps
-    the conversation's current settings and never blocks the prompt. In manual mode
-    nothing routes: the hand-picked model stands until Bob auto is selected. */
-async function routePromptByDifficulty(connection: HarnessChatConnection, queued: QueuedPrompt, pool?: TurnSubscriptionPool): Promise<UsageDifficulty> {
+type AutomaticModel = HarnessModel & { harness: HarnessId; pool?: TurnSubscriptionPool };
+
+async function automaticModelPool(connection: HarnessChatConnection, queued: QueuedPrompt): Promise<AutomaticModel[]> {
+  const local = await getClusterNode();
+  const mandatory = resolveClusterSubscriptionPools(await clusterV2Database(), local.id, connection.project.id);
+  const groups = await Promise.all(listHarnesses().filter((adapter) => adapter.runtime && adapter.models).map(async ({ id, configuration }) => {
+    const providers = id === "pi" ? [...new Set(["zai", "openai-codex", "anthropic", ...await listHarnessModels(id).then(models => models.map(model => model.provider), (error: unknown) => {
+      console.warn("Pi provider catalogue unavailable", error instanceof Error ? error.name : "unknown error");
+      return [];
+    })])] : configuration?.fixedProvider ? [configuration.fixedProvider] : [];
+    const catalogues = await Promise.all(providers.map(async (provider): Promise<AutomaticModel[]> => {
+      try {
+        const pool = await resolveTurnSubscriptionPool(connection, queued, id, provider);
+        if (mandatory.length && (!pool || !mandatory.some((entry) => entry.poolId === pool.id))) return [];
+        const load = async (): Promise<HarnessModel[]> => {
+          if (id === "pi") {
+            const profile = await projectProviderProfile(connection.project.id, connection.conversationId, provider, id);
+            return profile ? (await import("../pi-service.js")).piProfileSubscriptionModels(profile, provider) : [];
+          }
+          if (id === "claude" || id === "kiro" || id === "antigravity") return nativeSubscriptionModels(id, connection.project.id, connection.conversationId);
+          return [];
+        };
+        if (!pool) return (await load()).map(model => ({ ...model, harness: id }));
+        const members = pool.candidates.filter((member) => (!member.poolOwnerNodeId || member.poolOwnerNodeId === local.id)
+          && (member.provider === profileProviderForRuntime(provider) || (id === "pi" && member.provider === "pi")));
+        const catalogues = await Promise.allSettled(members.map(member => withPoolProfile(member, load)));
+        const offered = new Map<string, AutomaticModel>();
+        for (const [index, catalogue] of catalogues.entries()) {
+          if (catalogue.status === "rejected") continue;
+          for (const model of catalogue.value) {
+            const entry = offered.get(model.id);
+            if (entry) entry.pool!.candidates.push(members[index]);
+            else offered.set(model.id, { ...model, harness: id, pool: { ...pool, candidates: [members[index]] } });
+          }
+        }
+        return [...offered.values()];
+      } catch (error) {
+        console.warn(`Subscription catalogue unavailable for ${id}/${provider}`, error instanceof Error ? error.name : "unknown error");
+        return [];
+      }
+    }));
+    return catalogues.flat();
+  }));
+  return groups.flat();
+}
+
+async function applyAutomaticModel(connection: HarnessChatConnection, models: AutomaticModel[], level: number, defaults: ReturnType<typeof readRoutingDefaults>) {
+  const session = connection.shared.session;
+  const current = session.settings();
+  const continuing = session.messages.length > 0 || Boolean(connection.handoffContext);
+  const ranked = rankAutomaticModels(defaults, String(level), models, continuing ? { harness: connection.engine, ...current } : null);
+  for (const [index, pick] of ranked.entries()) {
+    if (promptQueuePaused(queueKey(connection))) return null;
+    const sameModel = pick.harness === connection.engine && pick.provider === current.provider && pick.id === current.modelId;
+    const effort = nearestReasoning(pick.thinkingLevels, pick.thinkingLevel ?? current.reasoning);
+    const reasoning = pick.thinkingLevels.includes(effort) ? effort : pick.thinkingLevels[0];
+    const settings = sameModel ? current : { provider: pick.provider, modelId: pick.id, reasoning };
+    const previousEngine = connection.engine;
+    try {
+      if (pick.harness !== connection.engine) {
+        await (await getHarnessRuntime(pick.harness)).validateSettings(settings);
+        const disabledTools = new Set(session.tools().filter(tool => !tool.active).map(tool => tool.name.toLowerCase()));
+        await switchHarness(connection, pick.harness, true, async (target) => {
+          if (disabledTools.size) {
+            const tools = target.tools();
+            if ([...disabledTools].some(name => !tools.some(tool => tool.name.toLowerCase() === name))) {
+              throw new Error("The destination agent cannot preserve this conversation's tool restrictions");
+            }
+            await target.setTools(tools.filter(tool => tool.active && !disabledTools.has(tool.name.toLowerCase())).map(tool => tool.name));
+          }
+          if (pick.pool) return;
+          await target.configure(settings);
+          await target.preflight();
+        });
+        recordQueueSettings(queueKey(connection), queuedSettingsSchema.parse({ ...currentSettings(connection), ...settings }));
+      } else if (!sameModel || pick.pool) await applyRoutedSettings(connection, settings, Boolean(pick.pool));
+      return { settings, index, pool: pick.pool };
+    } catch (error) {
+      if (connection.engine !== previousEngine) throw error;
+      console.warn("Routed subscription model unavailable", error instanceof Error ? error.name : "unknown error");
+    }
+  }
+  return null;
+}
+
+/** Named mappings still make explicit per-agent picks; Bob Auto ranks one authenticated pool. */
+async function routePromptByDifficulty(connection: HarnessChatConnection, queued: QueuedPrompt, routing: { pool?: TurnSubscriptionPool; pinned: boolean; automatic: boolean }): Promise<UsageDifficulty> {
+  const pool = routing.pool;
   const poolActive = Boolean(pool);
   const base: UsageDifficulty = { turnId: queued.id, projectId: connection.project.id, conversationId: connection.conversationId, sessionId: connection.shared.session.id, engine: connection.engine, occurredAt: new Date().toISOString(), status: "not-classified", level: null, confidence: null, startedAt: null, endedAt: null };
   const result = (status: string, extra: Partial<UsageDifficulty> = {}): UsageDifficulty => ({ ...base, status, ...extra });
@@ -735,7 +819,11 @@ async function routePromptByDifficulty(connection: HarnessChatConnection, queued
     return result(status, { ...configured, reason, ...extra, level: status === "classified" ? level ?? null : null, confidence: confidence ?? null });
   };
   const harnessPolicy = policy.policy.harnesses[connection.engine];
-  const configuredOptions = Object.entries(harnessPolicy?.levels ?? {})
+  const automatic = policy.id === DEFAULT_ROUTING_CONFIG_ID;
+  if (automatic && routing.pinned) return result("manual", configured);
+  routing.automatic = automatic;
+  const defaults = automatic ? readRoutingDefaults() : null;
+  const configuredOptions = defaults ? defaults.categories.map(({ level, description }) => ({ level: Number(level), description })) : Object.entries(harnessPolicy?.levels ?? {})
     .filter((entry): entry is [string, NonNullable<typeof entry[1]>] => Boolean(entry[1]))
     .map(([level, mapping]) => ({ level: Number(level), description: mapping.description }))
     .sort((left, right) => left.level - right.level);
@@ -751,9 +839,9 @@ async function routePromptByDifficulty(connection: HarnessChatConnection, queued
   const classification = decision.classification;
   const unsure = classification.confidence < policy.policy.confidenceThreshold;
   if (unsure || classification.abstained) {
-    // An unsure or abstaining classifier must not leave a previously routed tier (often a cheap one) in place.
     const reason = unsure ? "low confidence" : "no suitable mapping";
     const status = unsure ? "low-confidence" : "abstained";
+    if (automatic) return skip(reason, status, undefined, classification.confidence, decided);
     const fallback = getSettings().conversationDefaults[connection.engine];
     const settings = fallback ? { provider: fallback.provider, modelId: fallback.modelId, reasoning: fallback.thinkingLevel } : null;
     if (settings) {
@@ -766,6 +854,16 @@ async function routePromptByDifficulty(connection: HarnessChatConnection, queued
       }
     }
     return skip(reason, status, unsure ? classification.level : undefined, classification.confidence, { ...decided, reason });
+  }
+  if (defaults) {
+    const models = await automaticModelPool(connection, queued);
+    const routed = await applyAutomaticModel(connection, models, classification.level, defaults);
+    if (!routed) return skip("no candidate available", "unavailable", undefined, classification.confidence, decided);
+    routing.pool = routed.pool;
+    const { settings, index } = routed;
+    const identity = { engine: connection.engine, sessionId: connection.shared.session.id, provider: settings.provider, modelId: settings.modelId, thinkingLevel: settings.reasoning, candidateIndex: index };
+    publish(connection, { type: "promptRouted", queueId: queued.id, level: classification.level, confidence: classification.confidence, mapped: true, classifierId, ...identity });
+    return result("classified", { ...decided, level: classification.level, confidence: classification.confidence, mapped: true, reason: "routed", ...identity });
   }
   const mapping = harnessPolicy?.levels[String(classification.level)] ?? null;
   if (!mapping) {
@@ -828,7 +926,7 @@ async function applyFirstAvailableCandidate(connection: HarnessChatConnection, c
 
 function poolCandidateSettings(connection: HarnessChatConnection, pool: TurnSubscriptionPool, candidate: PoolProfileContext, initial: HarnessModelSettings, difficulty: UsageDifficulty): HarnessModelSettings {
   const policy = difficulty.level === null ? null : activeRoutingConfig(routingConfigDatabase(), conversationOwner(connection));
-  const level = policy?.policy.harnesses.pi?.levels[String(difficulty.level)] ?? null;
+  const level = policy?.id === DEFAULT_ROUTING_CONFIG_ID ? null : policy?.policy.harnesses.pi?.levels[String(difficulty.level)] ?? null;
   // A pool never leaves its members' providers: take the cheapest configured candidate on this member's provider.
   const configured = level ? [level, ...(level.fallbacks ?? [])].find((item) => item.provider === candidate.provider) ?? level : null;
   const mapping = configured ? { provider: configured.provider ?? getHarness(connection.engine).configuration?.fixedProvider ?? initial.provider,
@@ -895,12 +993,14 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       }
     }
     pool = await resolveTurnSubscriptionPool(connection, queued);
-    if (!pool && !queued.systemEventId) await announceTurnConnection(connection, queued);
     if (queued.settings) await applyQueuedSettings(connection, queued.settings, Boolean(pool));
-    const difficulty = await routePromptByDifficulty(connection, queued, pool);
+    const routing = { pool, pinned: Boolean(teamTurn || queued.automationProfile?.profileId || queued.automationProfile?.poolId), automatic: false };
+    const difficulty = await routePromptByDifficulty(connection, queued, routing);
+    pool = routing.pool;
+    if (!pool && !queued.systemEventId) await announceTurnConnection(connection, queued);
     if (allocationOwner && !pool && !teamTurn && !queued.systemEventId) {
       try {
-        allocation = await prepareConversationAllocation(connection, queued, allocationOwner, Boolean(queued.settings) || readRoutingState(queueKey(connection)).mode === "manual", async identity => {
+        allocation = await prepareConversationAllocation(connection, queued, allocationOwner, routing.automatic || Boolean(queued.settings) || readRoutingState(queueKey(connection)).mode === "manual", async identity => {
           if (identity.harness !== connection.engine) throw new Error("Allocation cannot change harnesses");
           if (readRoutingState(queueKey(connection)).mode === "manual") throw new AllocationEvidenceUnavailable("Manual selection wins; allocation skipped");
           await applyRoutedSettings(connection, { provider: identity.provider, modelId: identity.modelId, reasoning: identity.reasoning }, false);
@@ -1359,7 +1459,7 @@ export function drainHarnessPromptQueue(connection: HarnessChatConnection): Prom
   drains.set(key, drain); return drain;
 }
 
-async function switchHarness(connection: HarnessChatConnection, engine: HarnessId, internal = false): Promise<void> {
+async function switchHarness(connection: HarnessChatConnection, engine: HarnessId, internal = false, prepare?: (session: HarnessSession) => Promise<void>): Promise<void> {
   if (engine === connection.engine) return;
   if (!internal && (harnessSessionBusy(connection.shared) || harnessPromptQueueIsDraining(queueKey(connection)))) throw new ConversationBusyError("Conversation is busy");
   await writable(connection);
@@ -1379,6 +1479,7 @@ async function switchHarness(connection: HarnessChatConnection, engine: HarnessI
     markHarnessInput(shared);
   }
   try {
+    if (prepare) await prepare(shared.session);
     await claimConversationLocally(engine, id, local.id);
     await writable(connection);
     const segments = await listConversationSegments(connection.project.id, connection.conversationId);
@@ -1388,7 +1489,11 @@ async function switchHarness(connection: HarnessChatConnection, engine: HarnessI
     if (!shared.clients.size && !harnessSessionBusy(shared)) disposeHarnessSession(shared);
     throw error;
   }
-  if (internal) old.turnInFlight -= 1;
+  if (internal) {
+    old.turnInFlight -= 1;
+    shared.turnAccountId = old.turnAccountId;
+    old.turnAccountId = null;
+  }
   connection.engine = engine; connection.shared = shared;
   detachHarnessClient(old, connection.socket); attachHarnessClient(shared, connection.socket);
   connection.handoffContext = buildHandoffContext(transcript.messages, old.session.file);
@@ -1581,7 +1686,7 @@ async function controls(connection: HarnessChatConnection, message: ReturnType<t
     return true;
   }
   if (message.type === "restart") { await restartHarnessSession(connection); return true; }
-  if (message.type === "setEngine") { if (!message.engine) throw new Error("Engine is required"); await switchHarness(connection, message.engine); return true; }
+  if (message.type === "setEngine") { if (!message.engine) throw new Error("Engine is required"); await switchHarness(connection, message.engine); markRoutingManual(connection); return true; }
   if (message.type === "guardianDecision") {
     if (!message.reviewId || !message.decision) throw new Error("A review and a decision are required");
     if (!decideGuardianReview(connection.project.id, connection.conversationId, message.reviewId, message.decision)) throw new Error("This review is no longer open");

@@ -1,4 +1,7 @@
 import { getSettings } from "../../settings.js";
+import { runtimeExec } from "../../account-runtime.js";
+import { kiroProfileLaunch } from "../../kiro-profiles/native.js";
+import type { ProviderProfile } from "../../provider-profiles/store.js";
 import { execFile } from "../../subprocess.js";
 import { promisify } from "node:util";
 import { configuredRuntime } from "../runtime-configuration.js";
@@ -19,18 +22,23 @@ function requiredString(value: unknown, label: string): string {
 
 export async function kiroModels(): Promise<HarnessModel[]> {
   if (!getSettings().kiroEnabled) return [];
-  const settings = configuredRuntime("kiro", getSettings().runtimes.kiro);
-  const executable = settings.executable || "kiro-cli";
-  const options = { env: { ...process.env, KIRO_HOME: settings.configPath, KIRO_NO_AUTO_UPDATE: "1" }, timeout: 5_000, maxBuffer: 1024 * 1024 };
-  let stdout: string;
-  try {
-    // Background discovery must never launch browser sign-in. Authentication is a user action.
-    await execute(executable, ["whoami"], options);
-    ({ stdout } = await execute(executable, ["chat", "--no-interactive", "--list-models", "--format", "json"], options));
-  } catch (error) {
+  return kiroSubscriptionModels().catch((error: unknown) => {
     console.warn("Kiro model discovery unavailable", { code: (error as NodeJS.ErrnoException).code });
     return [{ provider: "kiro", id: "default", label: "Kiro default", thinkingLevels: kiroThinkingLevels }];
-  }
+  });
+}
+
+export async function kiroSubscriptionModels(profile?: ProviderProfile): Promise<HarnessModel[]> {
+  if (!getSettings().kiroEnabled) return [];
+  const settings = configuredRuntime("kiro", getSettings().runtimes.kiro);
+  const env = { ...process.env, KIRO_HOME: settings.configPath, KIRO_NO_AUTO_UPDATE: "1" };
+  const run = async (args: string[]) => {
+    const native = profile ? await kiroProfileLaunch(profile, env, args) : { command: settings.executable || "kiro-cli", args, env };
+    const launch = runtimeExec(native.command, native.args, native.env);
+    return execute(launch.command, launch.args, { env: launch.env, timeout: 5_000, maxBuffer: 1024 * 1024 });
+  };
+  await run(["whoami"]);
+  const { stdout } = await run(["chat", "--no-interactive", "--list-models", "--format", "json"]);
   const catalogue = object(JSON.parse(stdout), "model catalogue");
   if (!Array.isArray(catalogue.models)) throw new Error("Invalid Kiro ACP model catalogue");
   return catalogue.models.map((value) => {
