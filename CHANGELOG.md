@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.356.11 — 2026-12-03
+
+- **A slow workspace creation no longer loses files:** copying a large project on a busy machine can outlast the browser's connection, and the browser then asks again. The second request started a second copy into the same folder, and the one that failed deleted files under the other, which ended in "ENOTEMPTY: directory not empty" or in a workspace with most of its files missing. The repeated request now waits for the copy already running.
+
 ## 2.356.10 — 2026-12-03
 
 - **An automation can be moved to another machine again after a restart:** a call whose run was cut off when its machine restarted stays recorded as running, and one such record was enough to refuse every later transfer with "Wait for active runs to finish before transferring". Only a run that is really going now holds a transfer.
