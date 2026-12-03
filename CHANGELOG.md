@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.36 — 2026-12-03
+
+- **A turn waits for a restarting sign-in machine:** a message sent while the machine holding the group's sign-in was restarting failed at once with "Could not use claude through the relay: This node is starting". The turn now waits for that machine to be ready, as it already did when the machine did not answer at all.
+
 ## 2.354.35 — 2026-12-03
 
 - **Attaching a saved login to a team member checks access:** only a login that the member's conversation can already use on this machine can be attached.
