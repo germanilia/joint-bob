@@ -99,12 +99,20 @@ test("a conversation holding only the automatic start command can still be opene
     const { recordTurnFailure } = await import("../src/turn-failures.js");
     const failedId = randomUUID();
     await ensureConversationRecord(project.id, "claude", failedId, (await getClusterNode()).id);
-    recordTurnFailure("claude", failedId, 'Webhook "Issues" could not start this conversation: Claude authentication unavailable on this node');
+    const recorded = recordTurnFailure("claude", failedId, "429 Too Many Requests at /Users/test/private/notes.txt\nDo not include this stack in the report");
     const failed = await openConversation(`ws://127.0.0.1:${address.port}/ws?projectId=${project.id}&sessionPath=${encodeURIComponent(`draft:claude:${failedId}`)}&sessionId=${failedId}`, base, cookie);
     sockets.push(failed.socket);
-    assert.deepEqual((failed.ready.messages as Array<{ role: string; text?: string }>).map((message) => [message.role, message.text]), [
-      ["error", 'Webhook "Issues" could not start this conversation: Claude authentication unavailable on this node'],
-    ]);
+    const [message] = failed.ready.messages as Array<{ role: string; text: string; turnFailure: { id: string; engine: string; sessionId: string } }>;
+    assert.equal(message.role, "error");
+    assert.equal(message.text, recorded.error);
+    assert.deepEqual(message.turnFailure, { id: recorded.id, engine: "claude", sessionId: failedId });
+    const preview = await fetch(`${base}/api/projects/${project.id}/sessions/error-publication`, { method: "POST", headers, body: JSON.stringify(message.turnFailure) });
+    assert.equal(preview.status, 200);
+    const report = await preview.json();
+    assert.equal(report.cause, "provider");
+    assert.equal(report.summary, "429 Too Many Requests at [path]");
+    const forged = await fetch(`${base}/api/projects/${project.id}/sessions/error-publication`, { method: "POST", headers, body: JSON.stringify({ ...message.turnFailure, sessionId }) });
+    assert.equal(forged.status, 404);
   } finally {
     for (const socket of sockets) socket.terminate();
     if (server?.listening) await new Promise<void>((resolve) => server!.close(() => resolve()));

@@ -126,7 +126,7 @@ function fixture(selection: Selection, failure?: string) {
     recordMessageAuthor: () => {}, personalAssistantSettings: async () => undefined,
     isScheduledPromptText: () => false, internalTaskPrompt: (_event: string, text: string) => text,
     send: (_socket: unknown, event: unknown) => { events.push(event); }, sendHarnessStatus: () => {}, broadcastToProject: () => {},
-    chatErrorMessage: (error: Error) => error.message, recordTurnFailure: () => {},
+    chatErrorMessage: (error: Error) => error.message, recordTurnFailure: () => ({ id: "recorded-failure" }),
     getHarnessRuntime: async () => ({ validateSettings: async () => {} }),
     getConversationGoal: async () => ({ status: "active", createdAt: "2026-11-05T00:00:00Z" }),
     goalPrompt: () => "Joint Bob goal: finish the work", goalStatusMessage: () => "Completed",

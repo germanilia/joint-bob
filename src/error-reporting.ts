@@ -1,8 +1,8 @@
 import os from "node:os";
-import { maskLogText } from "../scripts/log-masking.mjs";
+import { recordSystemError } from "./error-publication.js";
 import { z } from "zod";
 import { appVersion } from "./changelog.js";
-import { claimErrorWebhookReport, deliverErrorWebhook, errorWebhookDestination } from "./error-webhook.js";
+import { claimErrorWebhookReport, deliverErrorWebhook, errorWebhookDestination, maskDiagnostic } from "./error-webhook.js";
 import { ntfyTopicName } from "./ntfy-admin.js";
 import { getNtfyService } from "./ntfy.js";
 import { publishNtfyMessage, savedNtfyServer } from "./ntfy-publish.js";
@@ -121,13 +121,10 @@ export interface ErrorReport {
   webhookOnly?: boolean;
 }
 
-function maskDiagnostic(text: string): string {
-  return maskLogText(text).replace(/\/hooks\/[^\s"'<>?#)]+/gi, "/hooks/***")
-    .replace(/(https?:\/\/[^\s"'<>?#)]+)[?#][^\s"'<>)]*/gi, "$1");
-}
-
 /** Publishes to each enabled destination. A failed delivery never becomes another error report. */
 export async function reportError(channel: ErrorChannel, report: ErrorReport, now = Date.now()): Promise<boolean> {
+  try { recordSystemError(channel, report.summary, now); }
+  catch { console.warn(`Could not retain a ${channel} error for manual reporting`); }
   try {
     const webhook = errorWebhookDestination();
     const destination = report.webhookOnly ? null : errorDestination(channel);

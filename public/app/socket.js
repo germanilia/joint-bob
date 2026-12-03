@@ -633,7 +633,7 @@ export function handleSocketPayload(payload, scrollOnReady = false) {
   if (payload.type === "promptFailed") {
     state.turnConnection = null;
     markQueuedMessageFailed(payload.queueId, payload.error);
-    appendErrorMessage(payload.error);
+    appendErrorMessage(payload.error, true, payload.turnFailure);
     if (/Budget reached/.test(String(payload.error))) refreshBudgetNotice();
     return;
   }

@@ -1668,6 +1668,17 @@ select.chat-toolbar-control {
 .queued-editor button:first-of-type { grid-column: 2; }
 .message.error { align-self: flex-start; max-width: 100%; border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); background: color-mix(in srgb, var(--danger) 8%, var(--panel)); color: var(--danger); }
 .message.error .message-content { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.turn-error-actions { display: flex; margin-top: 8px; }
+.error-publish-card { width: min(560px, calc(100vw - 24px)); }
+.error-publish-preview { display: grid; gap: 6px; padding: 14px 16px; border-radius: var(--radius-ctl); background: var(--field); border-inline-start: 3px solid var(--danger); overflow-wrap: anywhere; }
+.error-publish-preview p, .error-publish-card .settings-hint { margin: 0; }
+.error-publish-preview a { color: var(--accent); justify-self: start; }
+.error-settings-heading, .error-settings-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.error-settings-actions { justify-content: flex-end; }
+.error-destination-editor, .error-destination-editor > div:not(.error-settings-actions) { display: grid; gap: 8px; }
+.error-destinations.settings-list { display: grid; gap: 0; }
+.error-destinations.settings-list > li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.error-destinations.settings-list > li:last-child { border-bottom: 0; }
 .message.assistant { align-self: flex-start; width: 100%; max-width: 100%; padding: 12px 15px; border-color: var(--line); background: var(--panel); }
 /* A sibling of the bubble, not a child, so the control sits outside the card.
    The .messages column already supplies 10px of gap, hence the negative margin. */

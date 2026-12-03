@@ -76,6 +76,7 @@ import "./server/routes/routing.js";
 import "./server/routes/model-allocation.js";
 import "./server/routes/cluster.js";
 import "./server/routes/platform.js";
+import "./server/routes/error-publication.js";
 import "./server/routes/system-ai.js";
 import "./server/routes/secrets.js";
 import "./server/routes/ec2-nodes.js";

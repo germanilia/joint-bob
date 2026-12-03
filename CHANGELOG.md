@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.355.0 — 2026-12-03
+
+- **Publish an error where your team will see it:** review a conversation failure or a recent system error, choose a saved Teams, Slack, ntfy or HTTPS destination, and send the redacted summary. Existing automatic reporting is unchanged.
 ## 2.354.40 — 2026-12-03
 
 - **A message Guardian holds back is a warning:** when Guardian stopped a message to Claude, Kiro or Antigravity, such as on a machine with no Jev or Laya to check it, the page showed the block as a warning and also sent an error report. It now shows only the warning. Guardian still blocks exactly as before, and the message stays queued with the reason on it. Any other failure is still reported.

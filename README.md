@@ -573,6 +573,13 @@ In **Settings → Notifications → Send errors to a webhook**, a node admin can
 
 Short reports are posted as JSON. Long reports use `multipart/form-data` with a `joint-bob-error.txt` attachment. Enable **Accept attachments** on the destination if it is a Joint Bob webhook. Automatic reports include error messages, stacks, and recent failed request methods, paths, and status codes, not raw request bodies, full console history, or conversation transcripts. Repeated errors are deduplicated, and reporting does not change your ntfy settings.
 
+For one-off reports, open **Settings → Notifications → Error publishing**. A node admin can add named Teams, Slack, ntfy, and custom HTTPS destinations, test them, and choose a suggestion for conversation or system errors. These suggestions never turn on automatic delivery. Existing automatic ntfy and webhook settings are unchanged.
+
+- **Teams:** Create a channel-posting Workflow with the **When a Teams webhook request is received** trigger. Choose the target channel in the Workflow and use a trigger URL that accepts requests without a Microsoft sign-in. Treat the URL as a secret. A successful test confirms the Workflow accepted the request; verify the post in Teams.
+- **Slack:** Use the incoming webhook for the channel. **ntfy:** Choose a saved service and a topic. **Custom URL:** Use an HTTPS endpoint that accepts a JSON report with the scope, cause, summary, node, timestamp, version, and optional conversation link.
+
+Select **Publish error…** on a saved conversation failure, or open **Recent system errors** in the same settings section. Review the redacted summary, choose the destination, and publish. The preview does not include a stack trace or transcript, and you can omit the conversation link.
+
 A node keeps its database in SQLite (`~/.joint-bob/node.db`) unless `JOINT_BOB_DATABASE_URL` in `~/.joint-bob/env` names a PostgreSQL 16+ database of its own. That database is read at start and begins empty. See [docs/postgres-node-database.md](docs/postgres-node-database.md).
 
 Every shell command an agent runs is supervised so the Tasks panel can list it, stream its output, and stop it. Supervision is a view only: commands wait inside the agent's tool call, subject to this node's subprocess maximum lifetime, and a finished task never wakes the conversation. **Settings > Shell commands** can cap how long a command may run on this node; a command that exceeds the cap is stopped and returns exit code 124. Commands finishing within a few seconds stay out of the Tasks panel.

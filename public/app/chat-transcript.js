@@ -7,6 +7,7 @@ import { renderMarkdown } from "../markdown.js";
 import { markAutoReply } from "./auto-respond.js";
 import { activityGroupSkills, activityStatsChanged, appendToActivityGroup, clearActivity, currentActivityGroup, revealActivityGroup, setActivityPanelOpen, startActivityGroup, syncActivityGroup } from "./activity-panel.js";
 import { elements } from "./elements.js";
+import { addConversationErrorPublishAction } from "./error-publication.js";
 import { brandIcon, menuIcon } from "./icons.js";
 import { openFileAction, projectFileUrl } from "./project-files.js";
 import { confirmAction, toast } from "./shell.js";
@@ -806,7 +807,7 @@ export function appendWorktreeWaitingMessage(prompt) {
 }
 
 /** A failed harness turn stays in the conversation as its own bubble, live and on reload. */
-export function appendErrorMessage(text, timestamp = true) {
+export function appendErrorMessage(text, timestamp = true, turnFailure) {
   elements.messages.querySelector(".empty-state")?.remove();
   const bubble = document.createElement("article");
   bubble.className = "message error";
@@ -824,6 +825,7 @@ export function appendErrorMessage(text, timestamp = true) {
     meta.append(messageTimestamp(at));
     bubble.append(meta);
   }
+  if (turnFailure) addConversationErrorPublishAction(bubble, turnFailure);
   appendBeforeQueuedMessages(bubble);
   requestPinChat();
   return bubble;
@@ -1277,7 +1279,7 @@ function appendTranscript(messages, segments, conversationStartedAt) {
       continue;
     }
     if (message.role === "error") {
-      markPendingReview(appendErrorMessage(message.text, recorded), recorded);
+      markPendingReview(appendErrorMessage(message.text, recorded, message.turnFailure), recorded);
       continue;
     }
     const role = message.role === "user" ? "user" : "assistant";

@@ -91,6 +91,7 @@ export const machineRoutes = new Set([
   "POST /cluster/sessions/queue-transfer/cancel",
   "POST /cluster/sessions/queue-transfer/complete",
   "GET /cluster/sessions/transcript-presence",
+  "GET /cluster/sessions/error-publication",
   "GET /cluster/sessions/ownership",
   "POST /cluster/sessions/ownership/apply",
   "POST /cluster/sessions/runtime-snapshot",

@@ -980,8 +980,9 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       }
       if (!pausedDrains.has(queueKey(connection)) && !promptQueuePaused(queueKey(connection))) {
         // An acknowledged or uncertain automatic turn is inspected, never replayed.
-        recordTurnFailure(connection.engine, connection.shared.session.id, chatErrorMessage(error));
-        if (!queued.systemEventId) publish(connection, { type: "promptFailed", queueId: queued.id, error: chatErrorMessage(error) });
+        const failure = recordTurnFailure(connection.engine, connection.shared.session.id, chatErrorMessage(error));
+        if (!queued.systemEventId) publish(connection, { type: "promptFailed", queueId: queued.id, error: chatErrorMessage(error),
+          turnFailure: { id: failure.id, engine: connection.engine, sessionId: connection.shared.session.id } });
         throw error;
       }
     } finally {
@@ -1848,7 +1849,7 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
     const scheduled = Boolean(record?.cronTaskId);
     const beforeLiveTurn = historyBeforeLiveTurn(transcript.messages, shared);
     const turnFailures = listTurnFailures(options.engine, shared.session.id);
-    const history = withTurnFailures(await attachAutoReplies(options.project.id, conversationId, attachMessageAuthors(options.project.id, conversationId, beforeLiveTurn)), turnFailures);
+    const history = withTurnFailures(await attachAutoReplies(options.project.id, conversationId, attachMessageAuthors(options.project.id, conversationId, beforeLiveTurn)), turnFailures, options.engine, shared.session.id);
     const browserMessages = scheduled ? scheduledReportMessages(history, !harnessSessionBusy(shared)) : history;
     // Every step that can add or drop messages, so a client seeing a transcript shrink or change can name the step.
     const diagnostics = {

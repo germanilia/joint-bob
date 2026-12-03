@@ -979,6 +979,24 @@
       </div>
     </dialog>
 
+    <dialog id="publishErrorDialog" aria-labelledby="publishErrorTitle">
+      <form method="dialog" class="dialog-card error-publish-card">
+        <div class="dialog-heading"><h2 id="publishErrorTitle">Publish error</h2><p>Choose a destination and check what will be shared.</p></div>
+        <label>Send to <select id="publishErrorDestination"></select></label>
+        <div class="error-publish-preview" id="publishErrorPreview" hidden>
+          <span class="settings-hint">Preview</span>
+          <strong id="publishErrorCategory"></strong>
+          <p id="publishErrorSummary"></p>
+          <span id="publishErrorMetadata" class="settings-hint"></span>
+          <label class="checkbox-row" id="publishErrorLinkRow" hidden><input type="checkbox" id="publishErrorLink" checked /> Include conversation link</label>
+          <a id="publishErrorLinkPreview" hidden target="_blank" rel="noopener">Open conversation ↗</a>
+        </div>
+        <p class="settings-hint">No transcript, request bodies or stack trace are attached. Review the error text before sharing.</p>
+        <p id="publishErrorStatus" class="settings-hint" role="status"></p>
+        <div class="dialog-actions"><button class="ghost" id="publishErrorClose" value="cancel">Cancel</button><button class="primary" id="publishErrorSend" type="button" disabled>Publish error</button></div>
+      </form>
+    </dialog>
+
     <dialog id="settingsDialog" data-testid="settings-dialog">
       <form method="dialog" class="dialog-card settings-card settings-page" id="settingsForm" data-tab="account" data-mobile-view="menu">
         <div class="settings-body">
@@ -1254,6 +1272,32 @@
         </section>
 
         <section class="settings-panel" id="settingsPanel-notifications" role="tabpanel" aria-labelledby="settingsTab-notifications" tabindex="0" hidden>
+          <fieldset class="phase-settings" data-admin-only id="manualErrorSettings">
+            <legend>Error publishing</legend>
+            <p class="settings-hint">People signed in to this node can publish errors from conversations they can open. Only node admins can publish system errors. These settings never send anything automatically.</p>
+            <div class="error-settings-heading"><strong>Where to publish</strong><button class="ghost compact" id="errorDestinationAdd" type="button">Add destination</button></div>
+            <ul class="settings-list error-destinations" id="errorDestinationList"></ul>
+            <div class="error-destination-editor" id="errorDestinationEditor" hidden>
+              <h3 id="errorDestinationHeading">Add destination</h3>
+              <label>Destination type <select id="errorDestinationType"><option value="teams">Microsoft Teams</option><option value="slack">Slack</option><option value="ntfy">ntfy</option><option value="custom">Custom URL</option></select></label>
+              <label>Name <input id="errorDestinationName" maxlength="100" placeholder="Engineering alerts" /></label>
+              <label>Channel description <input id="errorDestinationLabel" maxlength="120" placeholder="Engineering / AI alerts" /></label>
+              <div id="errorDestinationWebhook"><label><span id="errorDestinationUrlLabel">Webhook URL</span><input id="errorDestinationUrl" type="password" autocomplete="off" maxlength="4096" /></label><p id="errorDestinationHelp" class="settings-hint"></p></div>
+              <div id="errorDestinationNtfy" hidden><label>ntfy service <select id="errorDestinationService"></select></label><label>Topic <input id="errorDestinationTopic" maxlength="64" /></label></div>
+              <div class="error-settings-actions"><button class="ghost danger" id="errorDestinationRemove" type="button" hidden>Remove</button><button class="ghost" id="errorDestinationCancel" type="button">Cancel</button><button class="primary" id="errorDestinationSave" type="button">Save destination</button></div>
+            </div>
+            <div class="error-settings-heading"><strong>Suggested destinations</strong></div>
+            <p class="settings-hint">The suggestion is selected in the preview. You can change it for each error.</p>
+            <label>Conversation errors <select id="errorDefaultConversation"></select></label>
+            <label>System errors <select id="errorDefaultSystem"></select></label>
+            <p id="errorSettingsStatus" class="settings-hint" role="status"></p>
+            <details class="add-details" id="recentSystemErrors">
+              <summary>Recent system errors</summary>
+              <label>Cause <select id="systemErrorCause"><option value="all">All causes</option><option value="provider">LLM / provider</option><option value="infrastructure">Infrastructure</option><option value="application">Application</option><option value="unknown">Unknown</option></select></label>
+              <p class="settings-hint" id="systemErrorStatus" role="status"></p>
+              <ul class="settings-list error-destinations" id="systemErrorList"></ul>
+            </details>
+          </fieldset>
           <p>Allow notifications on this device, then choose conversations from their menus. Notifications arrive even while Joint Bob is closed. Custom sounds play while Joint Bob is open; background notification sound follows your device settings.</p>
           <button class="ghost" id="notificationToggleButton" type="button" aria-pressed="false" data-testid="notifications-toggle-button">Enable browser notifications</button>
           <label>
