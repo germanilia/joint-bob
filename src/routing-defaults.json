@@ -1,6 +1,6 @@
 {
-  "reviewedAt": "2026-11-29",
-  "notes": "Planning on Antigravity now uses Gemini 4 Neon at high reasoning, as the person chose, with Antigravity's default as fallback. Planning on Claude stays on Opus first.",
+  "reviewedAt": "2026-12-03",
+  "notes": "Added GLM-5.4 as a later Pi fallback now that Z.ai publishes its API price, the same as GLM-5.3's; it carries GLM-5.3's scores and is no level's first pick. No other candidate, order or thinking level changed.",
   "sources": [
     {
       "id": "s1",
@@ -97,6 +97,24 @@
       "title": "OpenAI launches GPT-6.2 Astra and Sol in ChatGPT Work and Codex (Thurrott)",
       "url": "https://www.thurrott.com/a-i/344003/openai-launches-gpt-6-2-astra-and-sol-models-in-chatgpt-work-and-codex",
       "date": "2026-11-17"
+    },
+    {
+      "id": "s19",
+      "title": "Z.ai pricing (official docs): GLM-5.4",
+      "url": "https://docs.z.ai/guides/overview/pricing",
+      "date": "2026-12-03"
+    },
+    {
+      "id": "s20",
+      "title": "GLM-5.4 (Z.ai official docs)",
+      "url": "https://docs.z.ai/guides/llm/glm-5.4",
+      "date": "2026-12-03"
+    },
+    {
+      "id": "s21",
+      "title": "GLM-5.4 benchmarks: what KingBench 4 found and why the official table is missing",
+      "url": "https://oneaiapikey.com/resources/blog/glm-5-4-benchmarks",
+      "date": "2026-11"
     }
   ],
   "categories": [
@@ -348,6 +366,42 @@
           }
         },
         "evidence": "Terminal-Bench 4.0 38.9% [s1]; SWE-bench Verified 95.4% [s3]; SWE-bench Pro v2 HARD 84.3% [s10]; DeepSWE 66.9 (vendor) [s8]. Takes only low, high or max reasoning, so levels 1 and 4 use high."
+      },
+      {
+        "provider": "zai",
+        "modelId": "glm-5.4",
+        "billing": "subscription",
+        "priceUsdPerMTok": {
+          "input": 1.4,
+          "output": 4.4
+        },
+        "levels": {
+          "1": {
+            "score": 72,
+            "thinkingLevel": "high"
+          },
+          "2": {
+            "score": 60,
+            "thinkingLevel": "high"
+          },
+          "4": {
+            "score": 72,
+            "thinkingLevel": "high"
+          },
+          "6": {
+            "score": 68,
+            "thinkingLevel": "high"
+          },
+          "8": {
+            "score": 62,
+            "thinkingLevel": "high"
+          },
+          "10": {
+            "score": 60,
+            "thinkingLevel": "high"
+          }
+        },
+        "evidence": "GLM-5.4 (released 2026-11-23) lists at GLM-5.3's price [s19]. Z.ai calls it stronger at coding and adds image input [s20], but publishes no standard benchmark scores [s21]; scores carried over from GLM-5.3, listed after it until judged turns exist. Takes only low, high or max reasoning, so levels 1 and 4 use high."
       }
     ],
     "claude": [

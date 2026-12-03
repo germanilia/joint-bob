@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.29 — 2026-12-03
+
+- **Model routing:** GLM-5.4 is now a fallback model for Pi, tried after GLM-5.3, which costs the same. No first choice changed.
+
 ## 2.354.28 — 2026-12-03
 
 - **Answering "Which conversation is this for?" asks once:** the question stayed on screen while the filed message waited its turn behind other work, and pressing an answer again was refused with "This message is already in a conversation". The question now goes away as soon as the message is filed, and the answer buttons are off while it is being sent.
