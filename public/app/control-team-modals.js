@@ -7,6 +7,14 @@ import { confirmAction, toast } from './shell.js';
 
 const api = (path, options = {}) => request(path, { ...options, ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
 
+/** A spinner that says what is being waited for, until the content replaces it. */
+export function makeLoading(text) {
+  const line = makeNode('p', 'team-muted team-thinking');
+  line.dataset.testid = 'team-loading';
+  line.append(makeNode('span', 'team-spinner'), text);
+  return line;
+}
+
 function createDialog(className, titleText, subtitleText) {
   const dialog = document.createElement('dialog');
   dialog.className = `team-modal-dialog ${className}`;
@@ -94,6 +102,7 @@ export async function openExecutionDetailModal(teamId, assignmentId, { openConve
   const { dialog, body } = createDialog('team-trace-dialog', 'Execution detail', 'Loading execution trace…');
   dialog.dataset.testid = 'team-execution-modal';
   const sub = dialog.querySelector('.team-modal-sub');
+  body.replaceChildren(makeLoading('Loading execution trace…'));
   try {
     const { trace } = await api(`/api/assistant-teams/${encodeURIComponent(teamId)}/assignments/${encodeURIComponent(assignmentId)}/trace`);
     const model = trace.attribution ? `${trace.attribution.harnessId} · ${trace.attribution.provider}/${trace.attribution.modelId} (${trace.attribution.reasoning})` : (trace.engine || 'default runtime');
@@ -176,7 +185,7 @@ export async function openMemberConnectionsModal(teamId, role, { onSaved } = {})
   let activeMethod = null;
 
   const render = async () => {
-    body.replaceChildren(makeNode('p', 'team-muted', 'Loading connections…'));
+    body.replaceChildren(makeLoading('Loading connections…'));
     let data;
     try { data = await api(`${base}/connections`); }
     catch (err) { body.replaceChildren(makeNode('p', 'team-error-inline', err.message)); return; }
@@ -445,8 +454,20 @@ function renderSkillsTab(parent, base, data, reload) {
 
   const disabled = new Set(data.skills.filter(s => !s.enabled).map(s => s.name));
   if (data.skills.length) {
-    section.append(makeNode('h3', '', 'Installed skills'));
-    const list = makeNode('div', 'team-check-list');
+    section.append(makeNode('h3', '', `Installed skills (${data.skills.length})`));
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.placeholder = 'Search skills…';
+    search.setAttribute('aria-label', 'Search skills');
+    search.dataset.testid = 'team-skill-search';
+    const list = makeNode('div', 'team-check-list team-skill-list');
+    const none = makeNode('p', 'team-muted', 'No skill matches.');
+    none.hidden = true;
+    search.addEventListener('input', () => {
+      const wanted = search.value.trim().toLowerCase();
+      for (const row of list.children) row.hidden = !row.textContent.toLowerCase().includes(wanted);
+      none.hidden = [...list.children].some(row => !row.hidden);
+    });
     for (const skill of data.skills) {
       const row = makeNode('label', 'team-check-row');
       const box = document.createElement('input');
@@ -459,7 +480,7 @@ function renderSkillsTab(parent, base, data, reload) {
       row.append(box, copy);
       list.append(row);
     }
-    section.append(list);
+    section.append(search, list, none);
   }
   if (data.editable) {
     const save = makeButton('Save skills & tools', 'team-conn-save-skills', async () => {

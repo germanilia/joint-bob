@@ -44,7 +44,9 @@ export async function flushTeamNotices(only: { teamId?: string; home?: string } 
       // Gone (its team was removed): nothing is owed any more.
       if (!view) { db.prepare("UPDATE assistant_team_notices SET state='sent' WHERE root_id=?").run(row.root_id); continue; }
       if (!ended(view) || peerAway(row.home_node_id)) continue;
-      const answer = await signedMachinePost(row.home_node_id, NOTICE, { teamId: row.team_id, request: view }, SEND_TIMEOUT_MS).catch(() => undefined);
+      // A machine on an earlier release refuses fields it does not know, and the word of an end needs no times.
+      const request = { ...view, assignments: view.assignments.map(({ startedAt, finishedAt, ...part }) => part) };
+      const answer = await signedMachinePost(row.home_node_id, NOTICE, { teamId: row.team_id, request }, SEND_TIMEOUT_MS).catch(() => undefined);
       if (answer?.ok) { await answer.body?.cancel(); db.prepare("UPDATE assistant_team_notices SET state='sent' WHERE root_id=?").run(row.root_id); }
       else await answer?.body?.cancel();
     } finally { sending.delete(row.root_id); }

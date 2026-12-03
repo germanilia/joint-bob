@@ -4,7 +4,7 @@ import { makeNode, makeButton, copyText } from './relay-ui.js';
 import { currentControlView, registerContextView, setControlContext, showControlView } from './control-views.js';
 import { renderTeamTelegram } from './control-team-telegram.js';
 import { createTeamWork, SETUP_OPENER } from './control-team-work.js';
-import { openExecutionDetailModal, openMemberConnectionsModal } from './control-team-modals.js';
+import { makeLoading, openExecutionDetailModal, openMemberConnectionsModal } from './control-team-modals.js';
 import { openConversation } from './control-center.js';
 import { chooseOption, confirmAction, toast } from './shell.js';
 import { setMobileView } from './layout.js';
@@ -892,6 +892,9 @@ select.addEventListener('change', () => {
   }
 
   const here = generation, teamId = select.value;
+  panels.assistants.append(makeLoading('Loading members…'));
+  panels.memory.append(makeLoading('Loading memory…'));
+  settingsWorkspacePanel.append(makeLoading('Loading settings…'));
   work = createTeamWork(teamId, hubTeams.get(select.value)?.members ?? [], {
     isCurrent: () => here === generation,
     fail,
@@ -930,7 +933,13 @@ select.addEventListener('change', () => {
     // Deleting a team ends its stream too. A server that does not answer leaves the message above.
     noticeIfGone(teamId).catch(fail);
   };
-  refresh(true).catch(fail);
+  refresh(true).catch(error => {
+    // A spinner left turning would say the screen is still coming.
+    for (const panel of [panels.assistants, panels.memory, settingsWorkspacePanel]) {
+      panel.querySelector(':scope > [data-testid="team-loading"]')?.replaceWith(makeNode('p', 'team-error-inline', error.message));
+    }
+    fail(error);
+  });
 });
 
 window.addEventListener('open-team-workspace', async event => {

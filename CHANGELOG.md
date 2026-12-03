@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.354.30 — 2026-12-03
+
+- **The Chief can answer "what is the status?":** it was refused when reading work it had handed out for an earlier message of the same conversation ("Assignment outside running root").
+- **Team chat shows times:** each message and reply carries its time, a working team shows how long it has been at it, and each asked member shows since when it has been running, how long it took, or that it is waiting for its earlier task.
+- **The Chief no longer stops after handing work to a member:** a turn that only delegated, without a written reply, was recorded as failed ("stopped without a result"), so the Chief never came back with the members' results. It now waits for them and answers.
+- **Stopped requests no longer offer Stop:** a request that already ended shows Dismiss, and one waiting for you shows Cancel. Stop appears only while something is running or queued.
+- **The team no longer asks which conversation a message is for:** a message typed in a team's chat is filed into the conversation the decision model picks, or a new one, however sure it is. Without an answer from the model it continues the most recent conversation.
+- **Team chats know what the team remembers:** a request typed in the app now carries the team's memory and the instruction to save durable facts, which only Telegram requests did, so a new conversation no longer starts blank.
+- **Team screens show that they are loading:** the chat, Members & Work, Memory, Channels & Settings and the execution and connection popups show a spinner instead of an empty screen.
+- **Finding a skill:** a member's list of installed skills has a search box and scrolls within its own height.
+
 ## 2.354.29 — 2026-12-03
 
 - **Model routing:** GLM-5.4 is now a fallback model for Pi, tried after GLM-5.3, which costs the same. No first choice changed.

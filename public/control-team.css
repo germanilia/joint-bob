@@ -100,7 +100,11 @@
 .team-check-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
 .team-check-row { display: flex; align-items: center; gap: 9px; cursor: pointer; font-size: 13.5px; }
 .team-check-row input[type="checkbox"] { width: auto; flex: none; margin: 0; }
-.team-check-copy { display: flex; flex-direction: column; }
+.team-check-copy { display: flex; flex-direction: column; min-width: 0; }
+.team-skill-list { max-height: min(320px, 40dvh); overflow-y: auto; margin: 0; padding-right: 6px; }
+.team-skill-list .team-check-row { flex: none; align-items: flex-start; }
+.team-skill-list .team-check-row[hidden] { display: none; }
+.team-skill-list .team-check-copy small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .team-conn-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); flex-wrap: wrap; }
 .team-conn-list { display: flex; flex-direction: column; gap: 8px; }
 .team-roster-manage, .team-changes-details { margin-top: 16px; }
@@ -205,6 +209,8 @@
 .team-msg-who { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
 .team-turn-actions { display: flex; gap: 12px; }
 .team-turn-actions:empty { display: none; }
+.team-msg-time { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.team-msg-time-me { align-self: flex-end; margin-top: -4px; }
 .team-turn-link { padding: 0; border: 0; background: none; color: var(--muted); font-size: 12px; text-decoration: underline; cursor: pointer; }
 .team-spinner { display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -1px; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); border-radius: 50%; animation: team-creating-spin .8s linear infinite; }
 .team-work-form { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--line); }

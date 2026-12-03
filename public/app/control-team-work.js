@@ -2,7 +2,7 @@
 import { api as request } from './api.js';
 import { renderMarkdown } from '../markdown.js';
 import { makeNode, makeButton } from './relay-ui.js';
-import { openExecutionDetailModal, openInlineBrowserLogin, openMemberConnectionsModal } from './control-team-modals.js';
+import { makeLoading, openExecutionDetailModal, openInlineBrowserLogin, openMemberConnectionsModal } from './control-team-modals.js';
 import { toast } from './shell.js';
 
 const api = (path, options = {}) => request(path, { ...options, ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
@@ -18,6 +18,28 @@ const REASONS = {
 const ago = createdAt => {
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(createdAt)) / 60000));
   return minutes < 1 ? 'just now' : minutes < 90 ? `${minutes}m ago` : minutes < 2160 ? `${Math.round(minutes / 60)}h ago` : `${Math.round(minutes / 1440)}d ago`;
+};
+/** The time of day, with the date once it is not today's. */
+const clock = iso => {
+  const date = new Date(iso), time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
+};
+const duration = (from, to) => {
+  const seconds = Math.max(0, Math.round(((to ? Date.parse(to) : Date.now()) - Date.parse(from)) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+};
+const timeNode = (iso, className = '') => {
+  const node = makeNode('time', className, clock(iso));
+  node.dateTime = iso; node.title = new Date(iso).toLocaleString();
+  return node;
+};
+/** A running count, kept current by each refresh without redrawing the thread. */
+const elapsedNode = since => {
+  const node = makeNode('span', '', duration(since));
+  node.dataset.since = since;
+  return node;
 };
 const clip = (s, n) => (!s ? '' : s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
@@ -381,6 +403,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     proposals = pending;
     automations = automationsRes.automations ?? [];
     const messagesChanged = renderThread();
+    for (const node of list.querySelectorAll('[data-since]')) node.textContent = duration(node.dataset.since);
     if (proposalsChanged) proposalsList.replaceChildren(...proposals.map(proposalRow));
     const accessChanged = renderAccess();
     automationsList.replaceChildren(...(automationsRes.requests ?? []).filter(r => r.state === 'pending_chief').map(r => automationCard(r, true)));
@@ -404,7 +427,9 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       button.className = 'team-turn-link';
       bar.append(button);
     };
-    if (!awaitingApproval && ['running', 'queued', 'needs_you', 'stopped'].includes(view.state)) add('Stop', `team-work-cancel-${view.shortId}`, act('cancel', view.shortId));
+    // The same action ends every open request; only work that is still going can be "stopped".
+    const end = { running: 'Stop', queued: 'Stop', needs_you: 'Cancel', stopped: 'Dismiss' }[view.state];
+    if (!awaitingApproval && end) add(end, `team-work-cancel-${view.shortId}`, act('cancel', view.shortId));
     const filing = view.assignments.some(part => ['routing', 'subject_clarification'].includes(part.reason));
     if (!awaitingApproval && !filing && ['stopped', 'needs_you', 'cancelled'].includes(view.state)) add('Run again', `team-work-retry-${view.shortId}`, act('retry', view.shortId));
     if (isLocal && publisher?.id) add('Details', `team-inspect-${publisher.id}`, () => void openExecutionDetailModal(teamId, publisher.id, { openConversation }));
@@ -420,6 +445,18 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     const at = new Date(part.retryAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     return `${said} Trying again by itself at ${at} (retry ${part.retries}).`;
   }
+
+  /** Who was asked, how it stands, and since when, so slow work can be told from stuck work. */
+  function delegatedLine(part) {
+    const line = makeNode('p', 'team-muted team-turn-delegated', `Asked ${nameOf(part.role)} · ${part.state.replaceAll('_', ' ')}`);
+    if (part.state === 'running' && part.startedAt) line.append(' · since ', timeNode(part.startedAt), ' · ', elapsedNode(part.startedAt));
+    else if (part.state === 'queued' && memberBusy(part.role)) line.append(' · waiting for its earlier task');
+    else if (part.state !== 'queued' && part.startedAt && part.finishedAt) line.append(' · ', timeNode(part.finishedAt), ` · took ${duration(part.startedAt, part.finishedAt)}`);
+    return line;
+  }
+
+  /** A member runs one task at a time, whichever request it came from. */
+  const memberBusy = role => lastRequests.some(view => view.assignments.some(part => part.role === role && part.state === 'running'));
 
   /** Asked when the team could not tell which conversation a message is for. */
   function whichConversation(part) {
@@ -455,7 +492,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     if (view.text !== SETUP_OPENER) {
       const mine = bubble(null, 'team-msg-me');
       mine.textContent = view.text;
-      item.append(mine);
+      item.append(mine, timeNode(view.createdAt, 'team-muted team-msg-time team-msg-time-me'));
     }
     const publisher = view.assignments.find(part => !part.delegated && part.result) ?? view.assignments.find(part => !part.delegated);
     const who = publisher ? nameOf(publisher.role) : coordinatorName();
@@ -474,11 +511,10 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       item.append(whichConversation(publisher), turnActions(view, null));
       return item;
     }
-    for (const part of view.assignments.filter(entry => entry.delegated)) {
-      item.append(makeNode('p', 'team-muted team-turn-delegated', `Asked ${nameOf(part.role)} · ${part.state.replaceAll('_', ' ')}`));
-    }
+    for (const part of view.assignments.filter(entry => entry.delegated)) item.append(delegatedLine(part));
     if (publisher?.result) {
       const reply = bubble(who, 'team-msg-reply');
+      if (publisher.finishedAt) reply.firstChild.append(' · ', timeNode(publisher.finishedAt, 'team-msg-time'));
       const body = makeNode('div', 'markdown');
       renderMarkdown(body, publisher.result);
       reply.append(body);
@@ -488,7 +524,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     if (failed) item.append(makeNode('p', 'team-turn-error', failureText(failed)));
     if (['running', 'queued'].includes(view.state) && !failed?.retryAt) {
       const thinking = makeNode('p', 'team-muted team-thinking');
-      thinking.append(makeNode('span', 'team-spinner'), `${who} is thinking…`);
+      thinking.append(makeNode('span', 'team-spinner'), `${who} is thinking… `, elapsedNode(view.createdAt));
       item.append(thinking);
     }
     const why = view.assignments.find(entry => entry.reason && REASONS[entry.reason])?.reason;
@@ -544,6 +580,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     sendBtn.click();
   });
   setMembers(members);
+  list.replaceChildren(makeLoading('Loading the conversation…'));
   const replyTo = makeNode('div', 'team-reply-to'); replyTo.hidden = true;
   const sendRow = makeNode('div', 'team-send-row');
   sendRow.append(text, sendBtn);

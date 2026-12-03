@@ -232,8 +232,9 @@ async function executeAssistantTurn(accountId: string, entry: AssistantEntry, se
     const userMessage = [...messages].reverse().find(message => message.role === "user" && message.text.includes(destination.message));
     const userIndex = userMessage ? messages.lastIndexOf(userMessage) : -1;
     const responseMessage = userIndex < 0 ? undefined : [...messages.slice(userIndex + 1)].reverse().find(message => message.role === "assistant");
-    if (!userMessage || !responseMessage) throw new Error("Assistant response could not be confirmed");
-    await finishPersonalAssistantTurn(accountId, entry.id, input.requestId, responseMessage.text, false, { userId: userMessage.id, responseId: responseMessage.id });
+    // A team turn may complete without a word: a coordinator often ends one right after handing work to a member.
+    if (!userMessage || (!responseMessage && !options?.team)) throw new Error("Assistant response could not be confirmed");
+    await finishPersonalAssistantTurn(accountId, entry.id, input.requestId, responseMessage?.text ?? "", false, { userId: userMessage.id, responseId: responseMessage?.id ?? null });
   } catch (error) {
     await finishPersonalAssistantTurn(accountId, entry.id, input.requestId, "This turn failed. Send a new message to continue.", true);
     throw error;

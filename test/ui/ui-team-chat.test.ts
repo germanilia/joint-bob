@@ -25,6 +25,7 @@ test('send, stop and run again in the team chat', { timeout: 240_000 }, async t 
   assert.match(await row.innerText(), /qa: (its machine or model was not ready|stopped without a result)/);
   assert.equal(await page.getByTestId('team-work-message').inputValue(), '');
   const id = (await row.getAttribute('title'))!.split(' ')[0].slice(1);
+  assert.equal(await page.getByTestId(`team-work-cancel-${id}`).innerText(), 'Dismiss', 'a request that already ended has nothing to stop');
   await page.getByTestId(`team-work-cancel-${id}`).click();
   await page.locator('[data-testid="team-work-requests"] article[data-state="cancelled"]').waitFor();
   await page.getByTestId(`team-work-retry-${id}`).click();

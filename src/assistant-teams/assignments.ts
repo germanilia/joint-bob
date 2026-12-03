@@ -4,7 +4,7 @@ import { asNode } from '../account-context.js';
 import { recheckTeamActor, requireTeamExecution, type TeamMember } from './access.js';
 import { scheduleTeamChange, getTeam, getTeamAssignment, listTeamAgents, teamRolesSync, TeamError, type AssignmentState, type TeamAssignment, type TeamMessage, type TeamRole, type TeamRoute } from './store.js';
 import { TEAM_COMMANDS, formatTeamRequest, formatTeamStatus, teamHelp, teamRequestStateLabel, type TeamCommand } from './control-text.js';
-import { teamExecutionEvidence, bindTeamMessageSubject, saveTeamSubject, updateTeamSubjectSummary, directTeamTargets, getTeamMessage, listPendingTeamEvents, onTeamInbox, type StoredTeamMessage } from './conversations.js';
+import { TEAM_INSTRUCTIONS_MARK, teamExecutionEvidence, bindTeamMessageSubject, saveTeamSubject, updateTeamSubjectSummary, directTeamTargets, getTeamMessage, listPendingTeamEvents, onTeamInbox, type StoredTeamMessage } from './conversations.js';
 import { authorizeTeamTelegram } from './telegram.js';
 import { acknowledgmentConfirmed, bindTeamOutputSubject, deliverTeamOutbox, deliveryDatabase, enqueueTeamOutput, listTeamOutbox } from './delivery.js';
 import { decideTeamMessage, listTeamDecisions } from './decisions.js';
@@ -27,7 +27,7 @@ import {
 } from './proposals.js';
 
 interface Root { id:string; teamId:string; source:TeamMessage; browser:boolean; subjectId:string|null }
-export interface TeamWork { originalMaterial?:string; assignmentId:string; phase:'queued'|'dispatched'|'done'|'held'; message:string; result:string|null; conversationId:string|null; consumed:boolean; reason:string|null; error?:string; retries?:number; retryAt?:string }
+export interface TeamWork { originalMaterial?:string; assignmentId:string; phase:'queued'|'dispatched'|'done'|'held'; message:string; result:string|null; conversationId:string|null; consumed:boolean; reason:string|null; error?:string; retries?:number; retryAt?:string; startedAt?:string; finishedAt?:string }
 export interface TeamInquiry { id:string; teamId:string; source:TeamMessage; roles:TeamRole[]; route:TeamRoute; state:'pending'|'confirmed'|'dismissed'; approvedBy?:string }
 export async function assignmentDatabase() {
  const db=await deliveryDatabase();
@@ -284,7 +284,7 @@ const busyMembers=new Set<string>();
 /** Capability listing may occur while a real dispatcher is opening Pi, just before promptStarted. */
 export function teamDispatchActive(assignmentId:string):boolean {return executing.has(assignmentId);}
 async function complete(a:TeamAssignment,text:string,conversationId:string) {
- const db=await assignmentDatabase();transaction(db,()=>{const current=assignments(db,a.teamId).find(t=>t.id===a.id)!;if(current.requestId!==a.requestId||current.state==='cancelled')return;const w=work(db,a.id)!;w.phase='done';w.result=text;w.conversationId=conversationId;current.state='completed';saveWork(db,w);saveAssignment(db,current);});
+ const db=await assignmentDatabase();transaction(db,()=>{const current=assignments(db,a.teamId).find(t=>t.id===a.id)!;if(current.requestId!==a.requestId||current.state==='cancelled')return;const w=work(db,a.id)!;w.phase='done';w.result=text;w.conversationId=conversationId;w.finishedAt=new Date().toISOString();current.state='completed';saveWork(db,w);saveAssignment(db,current);});
 }
 /** The group learns that a member stopped; an unknown outcome is never replayed, so the way on is a new request (/retry). */
 function reportStopped(db:DatabaseSync,a:TeamAssignment):void {
@@ -296,7 +296,7 @@ async function holdFailedTurn(a:TeamAssignment,startedAt:string):Promise<void> {
  const failure=await teamTurnFailure(a,startedAt);
  const db=await assignmentDatabase(),current=work(db,a.id)!,latest=await getTeamAssignment(a.id);
  if(current.phase==='done'||latest?.state==='cancelled')return;
- current.phase='held';current.error=failure?.error;
+ current.phase='held';current.error=failure?.error;current.finishedAt=new Date().toISOString();
  const attempt=current.retries??0,delay=failure?.retryable?TURN_RETRY_DELAYS_MS[attempt]:undefined;
  if(delay===undefined){
   a.state='uncertain';current.reason='dispatch_outcome_unknown';
@@ -333,9 +333,9 @@ async function dispatch(a:TeamAssignment):Promise<boolean> {
   const resolved=await teamAssignmentDestination(a),problems=await asNode(()=>teamAgentReadiness(resolved.profile,resolved.team.projectId));
   if(problems.length){w.reason=problems.join('\n');saveWork(db,w);throw new TeamError(w.reason,503);}
   if(!a.parentId){w.originalMaterial??=w.message;w.message=await teamExecutionEvidence(a,w.originalMaterial);}
-  a.state='running';w.phase='dispatched';w.reason=null;
-  transaction(db,()=>{saveAssignment(db,a);saveWork(db,w);});
   const startedAt=new Date().toISOString();
+  a.state='running';w.phase='dispatched';w.reason=null;w.startedAt=startedAt;delete w.finishedAt;
+  transaction(db,()=>{saveAssignment(db,a);saveWork(db,w);});
   try{const result=await runTeamTurn({assignment:a,message:w.message});await complete(a,result.text,result.conversationId);}
   catch{await holdFailedTurn(a,startedAt);}
  }catch(error){
@@ -678,7 +678,7 @@ export async function runBrowserTeamAssignment(member:TeamMember,role:TeamRole,s
 /* ---- Steering the team: status, cancel and retry. Telegram's /status /cancel /retry and the app's Bob share these. ---- */
 export type TeamRequestState='running'|'queued'|'needs_you'|'stopped'|'done'|'cancelled';
 /** What a person sees of one request: its members' parts, including anything delegated. */
-export interface TeamRequestView { id:string; shortId:string; text:string; requestedBy:string; chatId:string; createdAt:string; browser:boolean; state:TeamRequestState; subject?:{ id:string; title:string }; assignments:{ id?:string; role:TeamRole; state:AssignmentState; delegated:boolean; reason:string|null; conversationId:string|null; prompt?:string|null; result:string|null; error?:string; retries?:number; retryAt?:string }[] }
+export interface TeamRequestView { id:string; shortId:string; text:string; requestedBy:string; chatId:string; createdAt:string; browser:boolean; state:TeamRequestState; subject?:{ id:string; title:string }; assignments:{ id?:string; role:TeamRole; state:AssignmentState; delegated:boolean; reason:string|null; conversationId:string|null; prompt?:string|null; result:string|null; error?:string; retries?:number; retryAt?:string; startedAt?:string; finishedAt?:string }[] }
 function requestStateOf(states:AssignmentState[]):TeamRequestState {
  if(states.includes('running'))return 'running';
  if(states.some(state=>state==='queued'||state==='accepted'))return 'queued';
@@ -703,8 +703,8 @@ function requestViews(db:DatabaseSync,teamId:string):TeamRequestView[] {
     const isFinalPublisher=!a.parentId&&(!hasCoordinatorRoot||a.role===coordinator);
     return {id:a.id,role:a.role,state:a.state,delegated:Boolean(a.parentId),reason:w?.reason??null,conversationId:w?.conversationId??null,
      // Only when there is something to report: another machine validates this view strictly.
-     ...(w?.error?{error:w.error.slice(0,2000),retries:w.retries??0}:{}),...(w?.retryAt?{retryAt:w.retryAt}:{}),
-     prompt:w?.message?w.message.slice(0,1200):null,
+     ...(w?.error?{error:w.error.slice(0,2000),retries:w.retries??0}:{}),...(w?.retryAt?{retryAt:w.retryAt}:{}),...(w?.startedAt?{startedAt:w.startedAt}:{}),...(w?.finishedAt?{finishedAt:w.finishedAt}:{}),
+     prompt:w?.message?w.message.split(TEAM_INSTRUCTIONS_MARK)[0].slice(0,1200):null,
      // Delegated work and pre-review specialist drafts stay internal; the coordinator's vetted answer is published.
      result:isFinalPublisher&&w?.phase==='done'?(w.result??'').slice(0,6000):null};})}];
  });
@@ -810,7 +810,7 @@ async function runTeamCommand(db:DatabaseSync,member:TeamMember,message:StoredTe
 /** Work for someone who is not in the Telegram group (the app, a member's Bob): the same ledger and dispatcher, no group messages. Returns at once; progress is read with listTeamRequests. */
 /**
  * A message typed in the app. With `subjectId` it continues that conversation; otherwise it waits while
- * the decision model picks one of the open conversations (or a new one), and asks the person when unsure.
+ * the decision model picks one of the open conversations or a new one.
  */
 export async function startTeamRequest(member:TeamMember,role:TeamRole|null,message:string,requestId:string,subjectId:string|null=null):Promise<TeamRequestView> {
  await recheckTeamActor(member);await requireTeamExecution(member.teamId,member.accountId);
@@ -840,7 +840,7 @@ function openAppConversations(db:DatabaseSync,teamId:string):OpenConversation[] 
  return [...found.values()].slice(0,6);
 }
 const routing=new Set<string>();
-/** Files a waiting app message: into a conversation the model is sure of, or as a question to the person. */
+/** Files a waiting app message into an open conversation or a new one. */
 async function routeAppRequest(teamId:string,rootId:string):Promise<void> {
  if(routing.has(rootId))return;routing.add(rootId);
  try{
@@ -848,10 +848,6 @@ async function routeAppRequest(teamId:string,rootId:string):Promise<void> {
   if(!a||a.state!=='accepted'||work(db,a.id)?.reason!=='routing')return;
   const route=await routeAppMessage(teamId,root(db,rootId).source.text,openAppConversations(db,teamId));
   const current=await getTeamAssignment(a.id);if(!current||current.state!=='accepted')return;
-  if(route.kind==='clarify'){
-   const w=work(db,a.id)!;current.state='waiting_for_human';w.reason='subject_clarification';
-   transaction(db,()=>{saveAssignment(db,current);saveWork(db,w);});return;
-  }
   await routeTeamAssignment(a.id,route);wakeTeamWork(teamId);
  }catch(error){console.error('Team message routing failed',error);}
  finally{routing.delete(rootId);}

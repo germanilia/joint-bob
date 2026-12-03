@@ -103,7 +103,7 @@ test('real team HTTP to queue to synthetic provider: subject continuity, isolati
       res.write(chunk({ role: 'assistant', tool_calls: [{ index: 0, id: 'delegate-fixture', type: 'function', function: { name: 'mcp__joint_bob__team_delegate', arguments: JSON.stringify({ role: 'support', message: 'CHILD_SUPPORT_EVIDENCE' }) } }] }, null));
       res.write(chunk({}, 'tool_calls')); res.end('data: [DONE]\n\n'); return;
     }
-    const answer = String(lastUser).includes('stored INTERNAL ONLY child results') ? 'BOB_FINAL_FROM_CHILD' : serialized.includes('LIVE_BOB_DELEGATION') ? 'PREMATURE_ROOT_DO_NOT_PUBLISH' : serialized.includes('CHILD_SUPPORT_EVIDENCE') ? 'CHILD_COMPLETED_EVIDENCE' : 'Team fixture answer';
+    const answer = String(lastUser).includes('stored INTERNAL ONLY child results') ? 'BOB_FINAL_FROM_CHILD' : serialized.includes('LIVE_BOB_DELEGATION') ? '' /* a coordinator that delegates often ends its turn without a word */ : serialized.includes('CHILD_SUPPORT_EVIDENCE') ? 'CHILD_COMPLETED_EVIDENCE' : 'Team fixture answer';
     res.write(chunk({ role: 'assistant', content: answer }, null));
     res.write(chunk({}, 'stop')); res.end('data: [DONE]\n\n');
   });
@@ -185,6 +185,7 @@ test('real team HTTP to queue to synthetic provider: subject continuity, isolati
         await new Promise(resolve => setTimeout(resolve, 25));
       } while (Date.now() < deadline);
       assert.equal(rootWork && JSON.parse(rootWork.record).result, 'BOB_FINAL_FROM_CHILD', JSON.stringify(rootWork));
+      assert.ok(Date.parse(JSON.parse(rootWork.record).startedAt) <= Date.parse(JSON.parse(rootWork.record).finishedAt), 'a turn records when it started and finished');
       const childWork = db.prepare(`SELECT w.record FROM assistant_team_work w JOIN assistant_team_assignments a ON a.id=w.assignment_id WHERE json_extract(a.record,'$.parentId') IS NOT NULL`).all() as any[];
       assert.equal(childWork.length, 1); assert.equal(JSON.parse(childWork[0].record).result, 'CHILD_COMPLETED_EVIDENCE'); assert.equal(JSON.parse(childWork[0].record).consumed, true);
       assert.ok(requests.some(r => JSON.stringify(r.messages).includes('CHILD_COMPLETED_EVIDENCE') && JSON.stringify(r.messages).includes('stored INTERNAL ONLY')));
