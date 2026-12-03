@@ -173,3 +173,14 @@ test('crash claims, album consolidation, clarification, send uncertainty and rem
   await recoverTeamWork(f.team.id);assert.equal((await getTeamAssignment(a.id))!.state,'cancelled');
  }finally{globalThis.fetch=original;}
 });
+
+test('a filed message stops asking which conversation it is for while it waits its turn',async()=>{
+ const f=await fixture();
+ const [a]=await acceptTeamAssignment(f.member,await f.message('/qa inspect'),['qa'],null);
+ const reason=async()=>(await readTeamWork(f.team.id)).find(item=>item.assignmentId===a.id)!.reason;
+ await routeTeamAssignment(a.id,{kind:'clarify'});
+ assert.equal(await reason(),'subject_clarification');
+ await routeTeamAssignment(a.id,{kind:'new'});
+ assert.equal((await getTeamAssignment(a.id))!.state,'queued');
+ assert.equal(await reason(),null);
+});

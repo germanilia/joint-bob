@@ -426,11 +426,17 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     const card = makeNode('div', 'team-record team-proposal-card team-which');
     card.dataset.testid = `team-which-${part.id}`;
     card.append(makeNode('strong', '', 'Which conversation is this for?'));
-    const choose = route => run(async () => {
-      await api(`/api/team-hub/${encodeURIComponent(teamId)}/route`, { method: 'POST', body: { assignmentId: part.id, route } });
-      await refresh();
-    });
     const actions = makeNode('div', 'team-row-actions');
+    // One answer at a time: a second press while the first is being filed would be refused.
+    const choose = route => run(async () => {
+      for (const button of actions.children) button.disabled = true;
+      try {
+        await api(`/api/team-hub/${encodeURIComponent(teamId)}/route`, { method: 'POST', body: { assignmentId: part.id, route } });
+        await refresh();
+      } finally {
+        for (const button of actions.children) button.disabled = false;
+      }
+    });
     for (const item of conversations()) {
       const button = makeButton(item.title, `team-which-${part.id}-${item.id}`, choose({ kind: 'continue', subjectId: item.id }));
       button.className = 'ghost compact';

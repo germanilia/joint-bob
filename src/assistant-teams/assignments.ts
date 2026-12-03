@@ -123,7 +123,11 @@ export async function routeTeamAssignment(assignmentId:string,route:TeamRoute):P
    db.prepare('UPDATE assistant_team_roots SET record=? WHERE id=?').run(JSON.stringify(r),r.id);
   }
   if(!r.browser)db.prepare('INSERT OR REPLACE INTO assistant_team_message_subjects VALUES(?,?,?)').run(a.teamId,r.source.id,r.subjectId);
-  for(const target of assignments(db,a.teamId).filter(t=>t.rootId===a.rootId&&!t.parentId&&['accepted','waiting_for_human'].includes(t.state))){target.subjectId=r.subjectId;target.state='queued';saveAssignment(db,target);}
+  for(const target of assignments(db,a.teamId).filter(t=>t.rootId===a.rootId&&!t.parentId&&['accepted','waiting_for_human'].includes(t.state))){
+   target.subjectId=r.subjectId;target.state='queued';saveAssignment(db,target);
+   // Filed: while it waits its turn it must not be asked about again.
+   const w=work(db,target.id)!;w.reason=null;saveWork(db,w);
+  }
  });
  if(r.subjectId){
   if(!r.browser&&r.source.text.trim())await updateTeamSubjectSummary(a.teamId,r.subjectId,'human',r.source.text);

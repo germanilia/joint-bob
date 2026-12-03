@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.354.28 — 2026-12-03
+
+- **Answering "Which conversation is this for?" asks once:** the question stayed on screen while the filed message waited its turn behind other work, and pressing an answer again was refused with "This message is already in a conversation". The question now goes away as soon as the message is filed, and the answer buttons are off while it is being sent.
+
 ## 2.354.27 — 2026-12-02
 
 - **Running agents no longer lock the database while the disk is busy:** every agent shell command records that it is still running, and each record held the database while the disk confirmed it. With many agents working at once the app could wait past its limit, freeze for several seconds and fail requests with "database is locked". Those records no longer wait for the disk.

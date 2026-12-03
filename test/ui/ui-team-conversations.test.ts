@@ -22,7 +22,17 @@ test('a message the team cannot place is asked about, and the answer files it', 
   const card = page.locator('[data-testid^="team-which-"]').first();
   await card.waitFor({ timeout: 60_000 });
   assert.deepEqual(await card.locator('button').allInnerTexts(), ['Team setup', 'New conversation']);
-  await card.getByRole('button', { name: 'New conversation' }).click();
+  // While one answer is on its way, a second press sends nothing: the server would refuse it.
+  let routed = 0, release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/team-hub/*/route', async request => { routed += 1; await held; await request.continue(); });
+  const answer = card.getByRole('button', { name: 'New conversation' });
+  await answer.click();
+  await page.waitForFunction(() => [...document.querySelectorAll<HTMLButtonElement>('[data-testid^="team-which-"] button')].every(button => button.disabled));
+  await answer.click({ force: true });
+  await card.getByRole('button', { name: 'Team setup' }).click({ force: true });
+  assert.equal(routed, 1);
+  release();
   await page.waitForFunction(() => !document.querySelector('[data-testid^="team-which-"]'));
   await page.getByTestId('team-side').evaluate((side: HTMLDetailsElement) => { side.open = true; });
   await page.locator('.team-side-conversations').getByText('Summarise my week').waitFor();
