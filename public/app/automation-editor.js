@@ -321,15 +321,21 @@ export async function openAutomationEditor({ item = null, projectId = null, node
     state.projectId ||= projects[0]?.id ?? "";
     state.telegramSenderFields = list.telegramSenderFields;
     state.options = { ...options, projects, owners: state.options.owners };
-    await loadOwners(signal);
+    if (state.projectId) await loadOwners(signal);
   }
-  try { await loadMachine(); } catch (error) {
-    if (active !== element) return;
-    loadStatus.textContent = `Could not load automation settings: ${errorText(error)}`;
+  let loadMessage = "";
+  try {
+    await loadMachine();
+    if (!state.projectId) loadMessage = "No projects are available on this machine. Create or share a project, then retry.";
+  } catch (error) {
+    loadMessage = `Could not load automation settings: ${errorText(error)}`;
+  }
+  if (active !== element) return;
+  if (loadMessage) {
+    loadStatus.textContent = loadMessage;
     loadPanel.append(makeButton("Retry", "automation-load-retry", () => openAutomationEditor({ item, projectId, nodeId, target })));
     return;
   }
-  if (active !== element) return;
 
   const ctx = {
     api, say, state, endpoint, url, run, markDirty,
