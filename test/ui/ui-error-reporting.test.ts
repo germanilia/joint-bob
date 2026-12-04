@@ -107,6 +107,21 @@ test("errors are sent to the ntfy topics chosen in Settings", { timeout: 120_000
   assert.equal(await page.getByTestId("error-reporting-client-destination").isVisible(), false);
   assert.equal(await page.getByTestId("error-reporting-same-destination").isVisible(), false, "sharing needs both channels");
   await page.locator(`${saveState}[data-state="saved"]`).waitFor();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const layout = await page.getByTestId("error-reporting-settings").evaluate(async (card) => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      const bounds = card.getBoundingClientRect();
+      const inset = parseFloat(getComputedStyle(card.querySelector(".settings-hint")!).paddingLeft);
+      const rows = [...card.querySelectorAll("#errorReportingOptions label")]
+        .filter((row) => row.getClientRects().length).map((row) => row.getBoundingClientRect());
+      return { inset, sides: rows.map((row) => [row.left - bounds.left, bounds.right - row.right]),
+        gaps: rows.slice(1).map((row, i) => row.top - rows[i].bottom), bottom: bounds.bottom - rows.at(-1)!.bottom };
+    });
+    assert.equal(layout.sides.length, 4, `backend-only rows at ${width}px`);
+    assert.ok(layout.sides.flat().every((side) => Math.abs(side - layout.inset) <= 1), `rows align with hint at ${width}px: ${JSON.stringify(layout)}`);
+    assert.ok(layout.gaps.every((gap) => gap >= 8) && layout.bottom >= 12, `rows have breathing room at ${width}px: ${JSON.stringify(layout)}`);
+  }
   const before = ntfy.published.length;
   await page.evaluate(`console.error("Backend-only mode ignores this UI error")`);
   await page.waitForTimeout(1_000);
