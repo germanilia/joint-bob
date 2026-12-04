@@ -640,7 +640,11 @@ async function enqueue(connection: HarnessChatConnection, message: string, image
   if (!message.trim() && !images.length && !files.length) throw new Error("Prompt cannot be empty");
   await writable(connection);
   // Automated delivery must not undo a person's Stop.
-  if (!scheduledAutoRespond && !connection.automationProfile && !isScheduledPromptText(message)) await resumePromptQueue(connection);
+  if (!scheduledAutoRespond && !connection.automationProfile && !isScheduledPromptText(message)) {
+    await resumePromptQueue(connection);
+    // The person may have just fixed what stopped a background completion: try it now, not after the wait.
+    heldCompletions.delete(queueKey(connection));
+  }
   if (!scheduledAutoRespond) await resetAutoRespondCount(connection.project.id, connection.conversationId);
   if (!scheduledAutoRespond && connection.author && !connection.automationProfile) await releaseCompletionCheck(connection);
   if (settings) await (await getHarnessRuntime(selectedHarness(settings))).validateSettings(runtimeSettings(settings));
@@ -1384,6 +1388,13 @@ function wakeWhenHarnessIdle(connection: HarnessChatConnection): void {
   queueMicrotask(check);
 }
 
+/* A background completion that fails before it starts stays queued, and wake-ups come every second or
+   so while anything runs on the machine. Each attempt checked the sign-in again and told every open page:
+   a signed-out machine repeated both 15,000 times in four hours (2026-12-04). After a failure the queue's
+   completions wait this long, by queue key, unless the person writes (queuePrompt). */
+export const BACKGROUND_COMPLETION_RETRY_MS = 60_000;
+const heldCompletions = new Map<string, number>();
+
 async function drainLoop(connection: HarnessChatConnection): Promise<void> {
   let lastPrompt: QueuedPrompt | undefined;
   for (;;) {
@@ -1425,11 +1436,13 @@ async function drainLoop(connection: HarnessChatConnection): Promise<void> {
       continue;
     }
     if (next) {
-      try { await dispatch(connection, next); lastPrompt = next; }
+      if (next.systemEventId && Date.now() - (heldCompletions.get(queueKey(connection)) ?? -Infinity) < BACKGROUND_COMPLETION_RETRY_MS) return;
+      try { await dispatch(connection, next); lastPrompt = next; heldCompletions.delete(queueKey(connection)); }
       catch (error) {
         if (!next.systemEventId) {
           throw error;
         }
+        heldCompletions.set(queueKey(connection), Date.now());
         console.warn("Background completion dispatch failed", error instanceof Error ? error.message.slice(0, 200) : "unknown error");
         publish(connection, { type: "error", error: chatErrorMessage(error) });
         return;
