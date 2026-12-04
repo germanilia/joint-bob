@@ -55,7 +55,7 @@ export interface AdoptionDeps {
   engine: AdoptionEngine;
   roots?: (projectId: string) => Record<ShareKind, string> | undefined;
   log?: (key: string, message: string) => void;
-  /** Whether a peer is held for away now (peer-presence): one this node never heard from does not hold a take-over up. */
+  /** Whether a peer is held for away now (peer-presence): one that is does not hold a take-over up (the worker decides when that is safe). */
   away?: (peer: string) => boolean;
   clock?: Clock;
   /** Delays of the retries after a step could not finish (peers not caught up, a folder that cannot be read). */
@@ -165,7 +165,7 @@ export class Adoption {
   /** A share report came in: a project waiting for its peers to catch up tries again at once when they have. */
   shareChanged(status: ShareStatus): void {
     if (this.stopped || phaseOf(this.db, status.projectId)?.phase === "builtin") return;
-    if (status.state !== "idle" || status.scanning || !status.peers.every((peer) => peer.caughtUp || (peer.peerIndexId === null && this.away(peer.peer)))) return;
+    if (status.state !== "idle" || status.scanning || !status.peers.every((peer) => peer.caughtUp || this.away(peer.peer))) return;
     const wait = this.waits.get(status.projectId);
     if (wait) wait.until = 0;
     this.run(status.projectId);

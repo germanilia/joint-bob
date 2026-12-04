@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.357.8 — 2026-12-04
+
+- **A machine that answers only now and then no longer keeps a project's folder empty:** 2.357.0 stopped waiting for a machine this one had never reached. A machine reached through a slow relay still held the project up: part of its file list arrived, the rest kept timing out, and the folder stayed empty. Such a machine is now skipped while it is not answering, as long as the full file list of a machine that already uses the built-in file sync is here. Its remaining files are compared when it answers again.
+
 ## 2.357.7 — 2026-12-04
 
 - **Merging a worktree made on a machine without Git history is refused with a reason:** a worktree copied from a project folder that had no `.git` there has no Git commit to start from. An agent's local merge of it failed with an internal error; it now gets a clear refusal pointing to Merge to project in the app.

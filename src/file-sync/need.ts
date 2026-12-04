@@ -1259,6 +1259,9 @@ export class NeedEngine {
    * as another peer's whole index is here: a member of the project's cluster this node has no route to would
    * otherwise keep the project's folder empty for good. No local version can hold such a peer's counters except
    * through a peer that is here, so its rows, whenever they come, are decided as that peer decides them.
+   * An away peer this node did hear from (part of its list is here, the rest is not coming) is not waited for
+   * either once the whole index of a peer that already runs builtin is here: that peer decided the away peer's
+   * weak tombstones in its own take-over, so the live files fetched from it already win over them.
    */
   async bootstrap(key: string, builtinSinceByPeer: Readonly<Record<string, number>>, awayPeers: readonly string[] = []): Promise<BootstrapResult> {
     const { db, nodeId } = this.deps;
@@ -1273,7 +1276,8 @@ export class NeedEngine {
     const cursors = () => start.peers().map((peer) => { const cursor = db.cursor(key, peer); return `${peer}:${cursor?.indexId ?? ""}:${cursor?.seq ?? -1}:${cursor?.listed ? 1 : 0}`; }).join("\n");
     const away = new Set(awayPeers);
     const whole = start.peers().some((peer) => peerCaughtUp(db.cursor(key, peer)));
-    const waitedFor = (peer: string): boolean => !(whole && away.has(peer) && db.cursor(key, peer) === undefined);
+    const takenOver = start.peers().some((peer) => Object.hasOwn(builtinSinceByPeer, peer) && peerCaughtUp(db.cursor(key, peer)));
+    const waitedFor = (peer: string): boolean => !(away.has(peer) && (db.cursor(key, peer) === undefined ? whole : takenOver));
     const behind = start.peers().filter((peer) => waitedFor(peer) && !peerCaughtUp(db.cursor(key, peer)));
     if (behind.length) throw notReady(`File sync has not pulled the whole index of ${behind.join(", ")} for ${key} yet`);
     const weakRow = (peer: string, row: IndexEntry): boolean => {

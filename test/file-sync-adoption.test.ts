@@ -315,7 +315,7 @@ test("the retry delay doubles up to its cap", async () => {
   } finally { await f.cleanup(); }
 });
 
-test("the bootstrap is told which peers are away, and a report whose only missing list is an away peer's never heard from lets it go on", async () => {
+test("the bootstrap is told which peers are away, and a report whose only missing list is an away peer's lets it go on", async () => {
   const f = await fixture();
   try {
     let away = false;
