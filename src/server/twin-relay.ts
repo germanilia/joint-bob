@@ -58,7 +58,9 @@ export async function flushTwinRelays(peerId?: string): Promise<void> {
     const held = await relayedProjectIds(twin.nodeId);
     // What left the list stops being shared with the twin now, whether or not it can be told.
     if (held.some((id) => !offered.has(id))) await recordRelayedProjects(twin.nodeId, held.filter((id) => offered.has(id)));
-    await forwardRelayedEvents(db, local.id, twin, new Set(held.filter((id) => offered.has(id))));
+    // A project of another twin of this node needs no forwarding: its owner sends the twin everything itself.
+    const forwarded = new Set(projects.filter((project) => !project.ownerIsTwin).map((project) => project.id));
+    await forwardRelayedEvents(db, local.id, twin, new Set(held.filter((id) => forwarded.has(id))));
     const state = digest(projects), retry = retries.get(twin.nodeId);
     // Asked for one twin (its repair): it is told again whatever it answered before.
     if ((!peerId && answeredState(db, twin.nodeId) === state) || (retry?.state === state && retry.at > Date.now())) continue;
@@ -67,7 +69,7 @@ export async function flushTwinRelays(peerId?: string): Promise<void> {
       const taken = reply.accepted.filter((id) => offered.has(id));
       await recordRelayedProjects(twin.nodeId, taken);
       // A project the twin just took has a history of events it never saw.
-      if (taken.some((id) => !held.includes(id))) forgetEventCursor(db, twin.nodeId);
+      if (taken.some((id) => !held.includes(id) && forwarded.has(id))) forgetEventCursor(db, twin.nodeId);
       db.prepare("INSERT INTO cluster_v2_twin_relay_sent VALUES(?,?) ON CONFLICT(peer_id) DO UPDATE SET state=excluded.state").run(twin.nodeId, state);
       retries.delete(twin.nodeId);
       settled(`twin-relay:${twin.nodeId}`);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.358.2 — 2026-12-04
+
+- **Three machines that are all twins now share every project between all three:** with three of your machines paired as twins of each other, a project owned by one of them was synced between the owner and each of the other two, but not between those two. A conversation started on one of them never appeared on the other, so moving it there ended in "Can't open this conversation — Conversation not found", and its files and names reached the other machine only through the owner, or not at all while the owner was off. The two machines now tell each other which of the owner's projects they both hold and sync those directly: conversations, their history, names and files. Earlier conversations follow within a few minutes of all three machines running this release. A machine that does not have the project from its owner still does not get it this way.
+- **Settings → error reports:** the options under **Send errors to ntfy** line up with the card's hint and switch again and keep their spacing, on wide and phone-width screens.
+
 ## 2.358.1 — 2026-12-04
 
 - **A conversation's actions from an Inbox row work while its project's list loads:** Rename, Fork, Move or copy and the other conversation actions in an Inbox row's menu open the conversation first. When its project's list was still loading, or the conversation was older than the newest ones that list keeps, the action stopped with "That conversation is no longer listed" and sent an error report, though the conversation was there. The action now waits for the list, and looks in the full list for an older conversation. A conversation that is really gone says so once, without an error report.

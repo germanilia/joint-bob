@@ -688,11 +688,20 @@ export const relayedProjectSchema = z.object({
   id: z.string().min(1).max(300), ownerNodeId: z.string().uuid(), metadata: portableProjectMetadataSchema,
   // Where the project lies on the other machines that have it: conversations are found by the folder they ran in.
   locations: z.array(z.object({ nodeId: z.string().uuid(), path: z.string().min(1).max(4096) }).strict()).max(1000),
+  // The owner is a twin of the sender. The receiver takes such a project only when the owner gave
+  // it the project too: nothing is made for it, the two only learn that they hold the same project.
+  ownerIsTwin: z.literal(true).optional(),
 }).strict();
 export type RelayedProject = z.infer<typeof relayedProjectSchema>;
 
 /** What this node holds from another machine and passes on to `twinNodeId`: only what it has from
-    the owner itself, what the twin cannot get from the owner, and what the admin here may see. */
+    the owner itself, what the twin cannot get from the owner, and what the admin here may see.
+
+    A project owned by another twin of this node is named too, marked `ownerIsTwin`. With three
+    machines that are all twins of each other, each knows only its own pairs: this node cannot tell
+    that `twinNodeId` is the owner's twin as well, so the two never sent each other that project's
+    conversations and files, and a conversation started on one could not be moved to the other.
+    The twin answers for the ones the owner gave it, and both then treat the project as shared. */
 export async function relayedProjectsFor(twinNodeId: string): Promise<RelayedProject[]> {
   const db = await projectDatabase();
   ensureResourceSharingSchema(db); ensureProjectMetadataSchema(db);
@@ -703,10 +712,15 @@ export async function relayedProjectsFor(twinNodeId: string): Promise<RelayedPro
   const locations = db.prepare("SELECT node_id nodeId,path FROM project_locations WHERE project_id=? AND node_id NOT IN (?,?) ORDER BY node_id");
   return asOneLookup(db, () => rows.flatMap((row): RelayedProject[] => {
     try {
-      // Only what came through a cluster: a twin's own projects reach its twins by twin sharing, not through this node.
-      if (isActiveTwin(db, row.owner)) return [];
       if (!receivesProjectFromOwner(db, localNodeId, row.id) || receivesProjectFromOwner(db, twinNodeId, row.id)) return [];
       if (!projectMetadataVisible(db, localNodeId, row.id)) return [];
+      // A twin's own projects reach its twins by twin sharing, not through this node: the twin is
+      // only asked whether it has this one. A copy made for it gave it the same conversations under
+      // two projects, and it refused its twin's conversation records from then on.
+      if (isActiveTwin(db, row.owner)) {
+        const { workspace: _workspace, ...named } = metadataForProject(db, row.id);
+        return [{ id: row.id, ownerNodeId: row.owner, metadata: named, locations: [], ownerIsTwin: true }];
+      }
       // With several people here a cluster's projects are its members', and twins are the admin's machines.
       if (admin && !isActiveTwin(db, row.owner) && !resourceClusterIds(db, localNodeId, "project", row.id).some((clusterId) => accountInCluster(db, admin, clusterId))) return [];
       const { workspace, ...metadata } = metadataForProject(db, row.id);
@@ -754,6 +768,8 @@ function takeRelayedProject(db: DatabaseSync, senderNodeId: string, project: Rel
   const policy = db.prepare("SELECT owner_node_id,deleted FROM cluster_v2_resource_policy WHERE kind='project' AND resource_id=?").get(project.id) as { owner_node_id: string; deleted: number } | undefined;
   const installed = db.prepare("SELECT owner_node_id FROM sharing_resource_owners WHERE kind='project' AND resource_id=?").get(project.id) as { owner_node_id: string } | undefined;
   if ((policy && (policy.owner_node_id !== owner || policy.deleted)) || (installed && installed.owner_node_id !== owner)) return false;
+  // The sender's twin owns it: taken only as a project this node has from that owner already.
+  if (project.ownerIsTwin) return Boolean(canonical && policy && installed) && receivesProjectFromOwner(db, localNodeId, project.id);
   // A project of that id that was never registered for sharing is this node's own.
   if (canonical && !installed) return false;
   if (!installed) registerOwnedResource(db, { kind: "project", id: project.id, ownerNodeId: owner }, localNodeId);

@@ -130,3 +130,55 @@ test("a twin passes on the projects it holds from another machine's cluster, and
     await rm(root, { recursive: true, force: true });
   }
 });
+
+// Three machines that are all twins of each other. Each knows only its own pairs, so the two that
+// do not own a project could not tell that the other holds it too: what one of them did in it
+// reached the owner and stopped there, and a conversation started on one could not be opened on the other.
+test("two twins of a project's owner share that project with each other too", { timeout: 600_000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "twin-threesome-"));
+  const servers: ChildProcess[] = [];
+  try {
+    const [o, l, r] = await Promise.all(["owner", "left", "right"].map((name) => seedDevEnvironment(path.join(root, name), 1, { appCredentials: false })));
+    const owner = o.nodes[0], left = l.nodes[0], right = r.nodes[0];
+    for (const environment of [l, r]) for (const folder of [[".pi", "sessions"], [".claude", "projects"]]) await rm(path.join(environment.home, ...folder), { recursive: true, force: true });
+    for (const [environment, node] of [[o, owner], [l, left], [r, right]] as const) {
+      servers.push(await startDevNode(environment, node, { JOINT_BOB_FILE_SYNC: "1", JOINT_BOB_FILE_SYNC_SETTLE_MS: "1000", JOINT_BOB_FILE_SYNC_PORT: String(await freePort()), JOINT_BOB_FILE_SYNC_LISTEN: "127.0.0.1" }));
+    }
+    const [sl, sr] = await Promise.all([signIn(l, left), signIn(r, right)]);
+    await pairTwinNodes({ ...o, nodes: [owner, left] });
+    await pairTwinNodes({ ...o, nodes: [owner, right] });
+    const project = owner.projects.find((candidate) => candidate.name === "Internal Assistant")!;
+    const placed = async () => Promise.all([listed(left, sl, project.id), listed(right, sr, project.id)].map(async (one) => { const { id, name, type, path: folder } = (await one)!; return { id, name, type, path: folder }; }));
+    const [beforeLeft, beforeRight] = await placed();
+    const before = { left: beforeLeft, right: beforeRight };
+    await pairTwinNodes({ ...l, nodes: [left, right] });
+
+    // Each of the two records that the other has the project from its owner; nothing is made for it.
+    const both = [{ resource_id: project.id, holder_node_id: left.nodeId, recipient_node_id: right.nodeId }, { resource_id: project.id, holder_node_id: right.nodeId, recipient_node_id: left.nodeId }]
+      .sort((a, b) => a.holder_node_id.localeCompare(b.holder_node_id));
+    const mine = (dataDir: string) => relays(dataDir).filter((row) => row.resource_id === project.id).sort((a, b) => a.holder_node_id.localeCompare(b.holder_node_id));
+    await waitFor(async () => JSON.stringify(mine(left.dataDir)) === JSON.stringify(both) && JSON.stringify(mine(right.dataDir)) === JSON.stringify(both),
+      "the two twins never recorded that they hold the owner's project together").catch((error) => { throw new Error(`${(error as Error).message}: left ${JSON.stringify(relays(left.dataDir))}, right ${JSON.stringify(relays(right.dataDir))}`); });
+    assert.deepEqual(await placed(), [before.left, before.right], "the project stays the one each has from the owner");
+    // A project one of the two owns still reaches the other by twin sharing alone.
+    assert.ok(relays(right.dataDir).every((row) => !left.projects.some((own) => own.id === row.resource_id)), "a twin's own project is not passed on to that twin's twin");
+
+    const sessions = async (node: SeededNode, session: SignedIn) => (await api<{ sessions: Array<{ id: string; harnessId: string; title?: string; draft?: boolean }> }>(node, session, "GET", `/projects/${project.id}/sessions`)).body.sessions ?? [];
+    const conversation = await waitFor(async () => { const [a, b] = await Promise.all([sessions(left, sl), sessions(right, sr)]); return a.find((one) => !one.draft && b.some((other) => other.id === one.id && !other.draft)); },
+      "the owner's conversations never reached both twins", 120_000);
+
+    // With the owner away, what one of them does in the project still reaches the other.
+    await stopDevNode(servers[0]);
+    assert.equal((await api(left, sl, "PUT", `/projects/${project.id}/sessions/title`, { sessionId: conversation.id, engine: conversation.harnessId, title: "Named on the left twin" })).status, 200);
+    await waitFor(async () => (await sessions(right, sr)).some((one) => one.id === conversation.id && one.title === "Named on the left twin"), "a name given on one twin never reached the other while the owner was away", 120_000);
+    const read = (file: string) => readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
+    let written = 0;
+    await waitFor(async () => {
+      if (Date.now() - written > 20_000) { await writeFile(path.join(before.left.path, "from-left.txt"), "left twin's file"); written = Date.now(); }
+      return await read(path.join(before.right.path, "from-left.txt")) === "left twin's file";
+    }, "a file written on one twin never reached the other while the owner was away", 150_000);
+  } finally {
+    await Promise.all(servers.map(stopDevNode));
+    await rm(root, { recursive: true, force: true });
+  }
+});
