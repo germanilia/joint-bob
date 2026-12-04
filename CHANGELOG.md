@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.358.3 — 2026-12-04
+
+- **No error report after a conversation opens on a reconnect:** the page tells its machine how long each conversation took to open. When the connection was lost during an open, for example a laptop going to sleep, and the conversation only became ready on a reconnect more than 10 minutes later, the machine refused that time with "Invalid timing" and the page sent an error report. Such an open measures the lost connection, not the open itself, so the page no longer sends it.
+
 ## 2.358.2 — 2026-12-04
 
 - **Three machines that are all twins now share every project between all three:** with three of your machines paired as twins of each other, a project owned by one of them was synced between the owner and each of the other two, but not between those two. A conversation started on one of them never appeared on the other, so moving it there ended in "Can't open this conversation — Conversation not found", and its files and names reached the other machine only through the owner, or not at all while the owner was off. The two machines now tell each other which of the owner's projects they both hold and sync those directly: conversations, their history, names and files. Earlier conversations follow within a few minutes of all three machines running this release. A machine that does not have the project from its owner still does not get it this way.
