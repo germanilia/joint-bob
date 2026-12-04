@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.358.9 — 2026-12-04
+
+- **A team's side panel is easier to read:** the panel beside a team's chat ran its conversations, the team name, every member and every connected account together in one list, and a member with several sign-ins took a line for each of them. It now has three titled groups, **Conversations**, **Members** and **Automations**, and the team's name is at its top. Each member shows its name and role on one line, then one line for its connected accounts (for example "✓ 3 connections", each one named when you point at it), and a button for each account still missing. Long conversation titles stay on one line.
+
 ## 2.358.8 — 2026-12-04
 
 - **Automatic updates wait for a team to finish its work:** an automatic update restarted the machine while a team's coordinator was writing a scheduled evening briefing. Its members had all answered, but the coordinator's turn ended with "Request was aborted", its follow-up questions were marked uncertain, and the briefing never arrived. Team turns are not resumed after a restart, because resuming could send messages twice. Automatic updates now wait while a team turn or a member's task is running on the machine, check again every three minutes, and install once the team is idle. A team that stays busy holds an update back for at most three hours. **Update now** still updates at once.

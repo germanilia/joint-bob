@@ -302,7 +302,6 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   }
 
   function connectionLine(req) {
-    if (req.state === 'granted') return makeNode('span', 'team-side-ok', `✓ ${req.label}`);
     const button = makeButton(`${req.label} · ${KIND_NEEDS[req.kind]}`, `team-side-connect-${req.id}`, () => {
       chosenAccess = req.id;
       if (!window.matchMedia('(min-width: 1101px)').matches) side.open = false;
@@ -314,9 +313,27 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     return button;
   }
 
+  /** A titled group of the side panel; a group with nothing in it is left out. */
+  function sideSection(title, rows) {
+    if (!rows.length) return [];
+    const section = makeNode('section', 'team-side-section');
+    section.append(makeNode('h4', 'team-side-heading', title), ...rows);
+    return [section];
+  }
+
+  /** A member with one line for its connected accounts (each named on hover) and a button for each one still missing. */
   function sideMember(title, subtitle, connections = []) {
     const item = makeNode('div', 'team-side-member');
-    item.append(makeNode('strong', '', title), makeNode('small', 'team-muted', subtitle), ...connections.map(connectionLine));
+    const head = makeNode('div', 'team-side-member-head');
+    head.append(makeNode('strong', '', title), makeNode('small', 'team-muted', subtitle));
+    item.append(head);
+    const granted = connections.filter(req => req.state === 'granted');
+    if (granted.length) {
+      const ok = makeNode('span', 'team-side-ok', `✓ ${granted.length === 1 ? granted[0].label : `${granted.length} connections`}`);
+      ok.title = granted.map(req => req.label).join('\n');
+      item.append(ok);
+    }
+    item.append(...connections.filter(req => req.state !== 'granted').map(connectionLine));
     return item;
   }
 
@@ -340,15 +357,12 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   function conversationList() {
     const items = conversations();
     if (items.length < 2) return [];
-    const box = makeNode('div', 'team-side-member team-side-conversations');
-    box.append(makeNode('small', 'team-muted', 'Conversations'));
     const pick = (label, id, testid) => {
       const button = makeButton(label, testid, () => focusOn(id));
       button.className = `team-side-conversation${focus === id ? ' is-on' : ''}`;
       return button;
     };
-    box.append(pick('All', null, 'team-conversation-all'), ...items.map(item => pick(`${item.title}${['running', 'queued'].includes(item.state) ? ' · working' : item.state === 'needs_you' ? ' · needs you' : ''}`, item.id, `team-conversation-${item.id}`)));
-    return [box];
+    return [pick('All', null, 'team-conversation-all'), ...items.map(item => pick(`${item.title}${['running', 'queued'].includes(item.state) ? ' · working' : item.state === 'needs_you' ? ' · needs you' : ''}`, item.id, `team-conversation-${item.id}`))];
   }
 
   function renderSide(allAccess) {
@@ -357,16 +371,15 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     const signature = JSON.stringify([name, roster, proposals.map(p => p.id), allAccess.map(r => [r.id, r.state]), automations, conversations(), focus]);
     if (signature === sideSignature) return;
     sideSignature = signature;
-    sideSummary.replaceChildren(makeNode('span', '', 'Your team'), makeNode('small', 'team-muted', setupStatus()));
-    const nameBlock = makeNode('div', 'team-side-member');
-    nameBlock.append(makeNode('small', 'team-muted', 'Name'), makeNode(name ? 'strong' : 'span', name ? '' : 'team-muted', name || 'not decided yet'));
+    sideSummary.replaceChildren(makeNode('span', '', name || 'Your team'), makeNode('small', 'team-muted', setupStatus()));
     sideBody.replaceChildren(
-      ...conversationList(),
-      nameBlock,
-      ...roster.map(member => sideMember(member.name || `/${member.role}`, member.coordinator ? 'Coordinates the team' : `/${member.role}`,
-        allAccess.filter(req => req.targetRole === member.role && req.state !== 'declined'))),
-      ...proposed.filter(change => change.kind === 'create_member').map(change => sideMember(change.name, 'proposed')),
-      ...automations.map(entry => sideMember(entry.name, `${entry.trigger === 'schedule' ? 'Schedule' : 'Webhook'} · ${entry.enabled ? 'active' : 'paused'}`)),
+      ...sideSection('Conversations', conversationList()),
+      ...sideSection('Members', [
+        ...roster.map(member => sideMember(member.name || `/${member.role}`, member.coordinator ? 'Coordinates the team' : `/${member.role}`,
+          allAccess.filter(req => req.targetRole === member.role && req.state !== 'declined'))),
+        ...proposed.filter(change => change.kind === 'create_member').map(change => sideMember(change.name, 'proposed')),
+      ]),
+      ...sideSection('Automations', automations.map(entry => sideMember(entry.name, `${entry.trigger === 'schedule' ? 'Schedule' : 'Webhook'} · ${entry.enabled ? 'active' : 'paused'}`))),
     );
   }
 

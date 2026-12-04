@@ -221,7 +221,11 @@
 .team-side { grid-column: 2; grid-row: 1; min-height: 0; overflow: auto; border-left: 1px solid var(--line); padding: 16px; }
 .team-side-summary { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; cursor: pointer; font-weight: 650; list-style: none; }
 .team-side-body { display: flex; flex-direction: column; margin-top: 10px; }
-.team-side-member { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.team-side-section { display: flex; flex-direction: column; gap: 2px; padding: 12px 0 6px; border-top: 1px solid var(--line); }
+.team-side-section:first-child { border-top: 0; padding-top: 2px; }
+.team-side-heading { margin: 0 0 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.team-side-member { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 0; overflow-wrap: anywhere; }
+.team-side-member-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 6px; }
 .team-side-ok { font-size: 13px; color: var(--accent); }
 .team-side-need { padding: 0; border: 0; background: none; color: var(--amber); font-size: 13px; text-align: left; cursor: pointer; }
 @media (max-width: 1100px) {
@@ -232,9 +236,9 @@
   .team-work-form { padding: 8px 12px; }
 }
 .team-turn-conversation { align-self: flex-start; padding: 1px 9px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--muted); font-size: 11.5px; cursor: pointer; }
-.team-side-conversations { gap: 2px; }
-.team-side-conversation { padding: 3px 0; border: 0; background: none; color: var(--text); font-size: 13.5px; text-align: left; cursor: pointer; }
-.team-side-conversation.is-on { color: var(--accent); font-weight: 650; }
+.team-side-conversation { max-width: calc(100% + 16px); padding: 4px 8px; margin: 0 -8px; border: 0; border-radius: 8px; background: none; color: var(--text); font-size: 13.5px; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.team-side-conversation:hover { background: var(--field); }
+.team-side-conversation.is-on { background: var(--field); color: var(--accent); font-weight: 650; }
 .team-reply-to { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
 .team-reply-to[hidden] { display: none; }
 .team-reply-to button { padding: 0; border: 0; background: none; color: var(--accent); font-size: 13px; text-decoration: underline; cursor: pointer; }
