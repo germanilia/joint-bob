@@ -239,3 +239,23 @@
 .team-reply-to[hidden] { display: none; }
 .team-reply-to button { padding: 0; border: 0; background: none; color: var(--accent); font-size: 13px; text-decoration: underline; cursor: pointer; }
 .team-which .team-row-actions { flex-wrap: wrap; }
+
+/* The Teams page (/teams, public/app/teams-view.js): the team list and the chosen team's chat, nothing else. */
+body.teams-view .team-back-btn { display: none; }
+body.bob-desk.teams-view .ws-side > :not(.ws-brand, .team-sidebar-section), body.bob-desk.teams-view .ws-groups { display: none !important; }
+body.teams-view .team-sidebar-head { pointer-events: none; }
+body.teams-view .team-sidebar-head::before, body.teams-view .team-sidebar-head::after { display: none; }
+body.bob-desk.teams-view .ws-brand > :not(.ws-home-button) { display: none; }
+body.bob-desk.teams-view .ws-side > .team-sidebar-section { display: flex; border-top: 0; flex: 1; overflow: auto; }
+body.bob-desk.teams-view.projects-collapsed .ws-side > .team-sidebar-section { display: flex; }
+@media (max-width: 700px) {
+  body.teams-view:not(.team-context-active) .team-sidebar-section {
+    display: flex; flex-direction: column; gap: 6px; position: fixed; inset: 0; z-index: 30; overflow: auto;
+    padding: calc(18px + env(safe-area-inset-top, 0px)) 16px 24px; background: var(--paper, var(--panel));
+  }
+  body.teams-view:not(.team-context-active) .team-sidebar-head { font: 400 26px/1.15 var(--serif); letter-spacing: 0; text-transform: none; color: var(--heading); pointer-events: none; }
+  body.teams-view:not(.team-context-active) .team-sidebar-head[aria-expanded="false"] ~ .team-sidebar-list { display: flex; }
+  body.teams-view .team-sidebar-pill { padding: 12px; }
+  body.teams-view .team-sidebar-copy strong { font-size: 15.5px; }
+  body.teams-view .team-sidebar-copy small { font-size: 12.5px; }
+}

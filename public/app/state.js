@@ -9,6 +9,8 @@ export const shared = {
 };
 
 const bootParams = new URLSearchParams(location.search);
+// The Teams page: /teams lists every team, /teams/<id> opens one (public/app/teams-view.js).
+const teamsPath = location.pathname.match(/^\/teams(?:\/([^/]+))?\/?$/);
 export const state = {
   byTheWayToken: bootParams.get("byTheWayToken"),
   // Follow mode: the pane tracks the newest message while the reader sits at
@@ -18,7 +20,8 @@ export const state = {
   // follows the scroll position.
   followChat: true,
   initialAction: bootParams.get("action"),
-  initialTeamId: bootParams.get("team"),
+  initialTeamId: bootParams.get("team") ?? (teamsPath?.[1] ? decodeURIComponent(teamsPath[1]) : null),
+  teamsPage: Boolean(teamsPath),
   initialTeamTab: bootParams.get("tab"),
   initialSessionId: bootParams.get("sessionId"),
   initialNodeId: bootParams.get("nodeId"),
