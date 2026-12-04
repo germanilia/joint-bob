@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.357.7 — 2026-12-04
+
+- **Merging a worktree made on a machine without Git history is refused with a reason:** a worktree copied from a project folder that had no `.git` there has no Git commit to start from. An agent's local merge of it failed with an internal error; it now gets a clear refusal pointing to Merge to project in the app.
+
 ## 2.357.6 — 2026-12-04
 
 - **Taking over a workspace conversation no longer fails while file sync is busy:** before a conversation moves to this machine, the page checks every second which of its workspace's files are still arriving. When file sync was busy for more than two seconds, for example during a long scan, one check failed with "File sync worker did not answer pending within 2 s", the takeover stopped and an error report was sent. That check now shows "Checking files…" and is asked again a second later; the takeover still goes ahead after two minutes at most, as before.
