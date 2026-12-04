@@ -3,6 +3,7 @@
 ## 2.357.9 — 2026-12-04
 
 - **A team's scheduled automations post in the team chat:** a schedule approved for a team member ran as that assistant alone, outside the team, and failed with "Assistant could not classify this message", so the briefing never arrived. Each run now starts a new conversation in the team chat, named after the schedule and the day, and the team does the work from there.
+- **A conversation's actions from an Inbox row work while its project's list loads:** Rename, Fork, Move or copy and the other conversation actions in an Inbox row's menu open the conversation first. When its project's list was still loading, or the conversation was older than the newest ones that list keeps, the action stopped with "That conversation is no longer listed" and sent an error report, though the conversation was there. The action now waits for the list, and looks in the full list for an older conversation. A conversation that is really gone says so once, without an error report.
 
 ## 2.357.8 — 2026-12-04
 
