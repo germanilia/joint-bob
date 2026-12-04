@@ -286,6 +286,14 @@ test("a worktree copied without a Git base is refused, not failed", async t => {
   assert.equal(git(root, "rev-parse", "HEAD"), base);
 });
 
+test("a project checkout off main is refused, not failed, and stays where it is", async t => {
+  const { root, base, changes } = await fixture(t);
+  git(root, "checkout", "-q", "--detach");
+  await assert.rejects(prepare(root, changes), (error: Error) => error instanceof worktreeGit.LocalIntegrationRefusal && /checkout on main/.test(error.message));
+  assert.equal(git(root, "rev-parse", "HEAD"), base);
+  assert.equal(git(root, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD");
+});
+
 test("installation protects overlapping uncommitted edits and leaves the candidate unpublished", async t => {
   const { root, base, changes } = await fixture(t);
   const candidate = await prepare(root, changes);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.358.4 — 2026-12-04
+
+- **An agent's worktree merge while the project is on another branch is a refusal, not an error report:** when the project folder's checkout was on a branch other than `main`, an agent's `merge` stopped with "Local integration requires the project checkout on main; no branch was switched" as a server error and sent an error report. It now gets the same message as a refusal, and nothing in the project changes.
+
 ## 2.358.2 — 2026-12-04
 
 - **Three machines that are all twins now share every project between all three:** with three of your machines paired as twins of each other, a project owned by one of them was synced between the owner and each of the other two, but not between those two. A conversation started on one of them never appeared on the other, so moving it there ended in "Can't open this conversation — Conversation not found", and its files and names reached the other machine only through the owner, or not at all while the owner was off. The two machines now tell each other which of the owner's projects they both hold and sync those directly: conversations, their history, names and files. Earlier conversations follow within a few minutes of all three machines running this release. A machine that does not have the project from its owner still does not get it this way.
