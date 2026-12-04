@@ -1099,14 +1099,18 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       outcome = "completed";
       completed = true;
     } catch (error) {
+      // Another turn (an update recovery, a compaction) started on the harness while this prompt was being
+      // prepared. This one never reached it, so it stays queued and the drain starts it once that turn ends.
+      // fix: "Prompt queue failed ... Claude session is busy" when an update recovery resumed first (homeserver, 2026-12-04).
+      const displaced = !promptSent && connection.shared.session.isBusy();
       // An automatic completion may have crossed the harness start boundary even
       // when transport failed before onStarted, so it is retired, never replayed.
       const recovering = promptSent && (await getAutoRespond(connection.project.id, connection.conversationId))?.status === "active";
       if (!claimed) {
-        if (queued.systemEventId || recovering) claimQueuedPrompt(queued.id);
+        if (!displaced && (queued.systemEventId || recovering)) claimQueuedPrompt(queued.id);
         else resetQueuedPromptAttempt(queued.id);
       }
-      if (!pausedDrains.has(queueKey(connection)) && !promptQueuePaused(queueKey(connection))) {
+      if (!displaced && !pausedDrains.has(queueKey(connection)) && !promptQueuePaused(queueKey(connection))) {
         // An acknowledged or uncertain automatic turn is inspected, never replayed.
         const failure = recordTurnFailure(connection.engine, connection.shared.session.id, chatErrorMessage(error));
         if (!queued.systemEventId) publish(connection, { type: "promptFailed", queueId: queued.id, error: chatErrorMessage(error),

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.358.6 — 2026-12-04
+
+- **A waiting message no longer fails when an update resumes the turn before it:** after an update restarted the machine, the turn it had interrupted resumed while an open page started the conversation's next waiting message on the same agent. When the resumed turn reached the agent first, the message failed with "Claude session is busy" and the machine sent an error report. A waiting message that another turn reaches the agent before now stays in the queue and starts once that turn ends.
+
 ## 2.358.5 — 2026-12-04
 
 - **A Pi conversation moved to a machine that is not signed in to its model's provider opens again:** the conversation kept its saved model (for example GPT-6 Sol from a subscription pool on the machine it came from), the new machine had no sign-in for that provider, and opening it failed with "No API key for …". The page asked again every second and stayed on **Connecting… Opening this conversation on** that machine, with the history out of reach. A conversation that already has a history now opens without that model; pick a model this machine can run before the next message. A new conversation whose model has no sign-in still fails with the reason.
