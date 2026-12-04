@@ -9,12 +9,12 @@ import { GuardianRefusal } from "../src/guardian/reviews.js";
 import { getHarnessRuntime } from "../src/harnesses.js";
 import { kiroSessionFilePath } from "../src/harnesses/kiro/storage.js";
 import type { HarnessEvent, HarnessSession } from "../src/harnesses/runtime.js";
-import { cancelQueuedPrompt, enqueuePrompt, listQueuedPrompts } from "../src/prompt-queue.js";
+import { cancelQueuedPrompt, enqueuePrompt, enqueueSystemPrompt, listQueuedPrompts } from "../src/prompt-queue.js";
 import { PoolAttemptFailure } from "../src/provider-profiles/pool-execution.js";
 import { ProfileSignInRejected } from "../src/provider-profiles/service.js";
 import { addProject } from "../src/store.js";
 import { attachHarnessClient, detachHarnessClient, disposeHarnessSession, harnessSessionKey, harnessSessions, openHarnessSession, refreshHarnessTranscripts } from "../src/server/harness-sessions.js";
-import { drainHarnessPromptQueue, handleHarnessChatMessage, harnessChatConnections, type HarnessChatConnection } from "../src/server/harness-chat.js";
+import { BACKGROUND_COMPLETION_RETRY_MS, drainHarnessPromptQueue, handleHarnessChatMessage, harnessChatConnections, type HarnessChatConnection } from "../src/server/harness-chat.js";
 import { claimConversationLocally } from "../src/server/sessions-helpers.js";
 
 function deferred(): { promise: Promise<void>; resolve: () => void; reject: (error: Error) => void } {
@@ -285,4 +285,37 @@ test("rejected preflight releases its pin without starting the queued prompt", a
     assert.equal(listQueuedPrompts(`${fixture.project.id}:${fixture.id}`)[0]?.dispatchState, "pending");
     assert.equal(fixture.events.some((event) => event.type === "promptStarted" || event.type === "promptFailed"), false);
   } finally { gate.resolve(); cleanup(fixture); }
+});
+
+test("a background completion that failed before starting waits before its next attempt, unless the person writes", async (context) => {
+  const warned: unknown[][] = [];
+  context.mock.method(console, "warn", (...args: unknown[]) => { warned.push(args); });
+  let attempts = 0;
+  const preflight = Promise.reject(new Error("Claude is signed out on this machine"));
+  preflight.catch(() => {});
+  const fixture = await setup(context, preflight, () => { attempts += 1; });
+  const key = `${fixture.project.id}:${fixture.id}`;
+  try {
+    cancelQueuedPrompt(key, fixture.queued.id, fixture.queued.revision);
+    enqueueSystemPrompt(key, crypto.randomUUID(), "Background task ended with status completed.");
+    await drainHarnessPromptQueue(fixture.connection);
+    assert.equal(attempts, 1);
+    // Wake-ups arrive every second or so while anything runs on the machine.
+    await drainHarnessPromptQueue(fixture.connection);
+    await drainHarnessPromptQueue(fixture.connection);
+    assert.equal(attempts, 1, "a wake-up right after the failure leaves it queued without another sign-in check");
+    assert.equal(fixture.events.filter((event) => event.type === "error").length, 1);
+    assert.equal(warned.length, 1);
+    const failedAt = Date.now();
+    context.mock.method(Date, "now", () => failedAt + BACKGROUND_COMPLETION_RETRY_MS);
+    await drainHarnessPromptQueue(fixture.connection);
+    assert.equal(attempts, 2, "it is tried again once the wait is over");
+    await handleHarnessChatMessage(fixture.connection, Buffer.from(JSON.stringify({ type: "prompt", message: "signed in now" })));
+    for (let turn = 0; turn < 200 && attempts < 3; turn++) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(attempts, 3, "the person's message tries it again at once");
+    assert.deepEqual(listQueuedPrompts(key).map((prompt) => prompt.messageText ?? prompt.promptText), ["Background task ended with status completed.", "signed in now"]);
+  } finally {
+    for (const prompt of listQueuedPrompts(key)) cancelQueuedPrompt(key, prompt.id);
+    cleanup(fixture);
+  }
 });
