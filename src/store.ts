@@ -703,6 +703,8 @@ export async function relayedProjectsFor(twinNodeId: string): Promise<RelayedPro
   const locations = db.prepare("SELECT node_id nodeId,path FROM project_locations WHERE project_id=? AND node_id NOT IN (?,?) ORDER BY node_id");
   return asOneLookup(db, () => rows.flatMap((row): RelayedProject[] => {
     try {
+      // Only what came through a cluster: a twin's own projects reach its twins by twin sharing, not through this node.
+      if (isActiveTwin(db, row.owner)) return [];
       if (!receivesProjectFromOwner(db, localNodeId, row.id) || receivesProjectFromOwner(db, twinNodeId, row.id)) return [];
       if (!projectMetadataVisible(db, localNodeId, row.id)) return [];
       // With several people here a cluster's projects are its members', and twins are the admin's machines.

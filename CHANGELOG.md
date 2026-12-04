@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.357.3 — 2026-12-04
+
+- **Twins pass on only what reached them through a cluster:** 2.357.0, which was never published, also passed a twin's own projects on to this machine's other twins. Those projects already travel by twin sharing between the two machines concerned, and the extra copy made a machine refuse later conversation records from its twin. A twin now passes on only the projects other machines share with it through a cluster.
+
 ## 2.357.2 — 2026-12-04
 
 - **A background result that cannot start no longer retries every second:** when a command a conversation waited for finished but the conversation could not start its next turn, for example because Claude was signed out on the machine, the result stayed queued and was tried again on every wake-up, about once a second while anything else ran. Each try checked the sign-in again and showed the error on every open page of the conversation; one conversation repeated this 15,000 times in four hours. It now waits a minute between tries, and a new message from the person tries it again at once.
