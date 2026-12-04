@@ -166,6 +166,9 @@ test("scoped readiness retains index catch-up and reports unavailable worker ans
   stand.pending = () => undefined;
   const unknown = await conversationFilesStatus(project, worktreeId);
   assert.deepEqual([unknown.state, unknown.remainingFiles], ["syncing", 0], "a missing worker answer is not a completed copy");
+  stand.pending = () => { throw new Error("File sync worker did not answer pending within 2 s"); };
+  const busy = await conversationFilesStatus(project, worktreeId);
+  assert.deepEqual([busy.state, busy.message], ["syncing", "Checking files"], "a busy worker keeps the takeover waiting instead of failing it");
   stand.pending = () => { throw new Error("Worker timed out"); };
   await assert.rejects(conversationFilesStatus(project, worktreeId), /Worker timed out/);
   stand.views.set(project.id, view(project.id, { worker: "failed" }, shares));
