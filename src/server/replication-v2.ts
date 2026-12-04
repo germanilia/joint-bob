@@ -14,6 +14,7 @@ import { replicationEventProjectId, type ReplicationEvent } from "../replication
 import { fetchPeer, peerAway } from "./peer-availability.js";
 import { settled, warnOnChange } from "./quiet-log.js";
 import { nodesBlockedBetween } from "../node-blocks.js";
+import { systemAiEventForPeer } from "../system-ai-replication.js";
 
 /* A table that was found once is not looked for again on that connection: tables are made when a
    feature is first used and are not dropped while the node runs. A missing one is looked for every
@@ -296,8 +297,8 @@ export async function sendReplicationV2(peer: PeerEndpoint, events: ReplicationE
     const privacy = [...new Map(markers.map(marker => [marker.sessionId, marker])).values()];
     return signedPeerPost(peer, "/api/cluster/v2/private-conversations/events", { events, privacy });
   }
-  const target = events[0].entityType === "system.ai" ? "/api/cluster/v2/system-ai/events" : "/api/cluster/v2/events";
-  return signedPeerPost(peer, target, { events });
+  if (events[0].entityType === "system.ai") return signedPeerPost(peer, "/api/cluster/v2/system-ai/events", { events: events.map(systemAiEventForPeer) });
+  return signedPeerPost(peer, "/api/cluster/v2/events", { events });
 }
 
 export async function signedPeerPost(peer: PeerEndpoint, target: string, payload: unknown, timeoutMs = 10_000): Promise<unknown> {

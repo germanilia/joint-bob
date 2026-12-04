@@ -23,19 +23,19 @@ export function maskDiagnostic(text: string): string {
 export function loadErrorWebhookDefault(): void {
   const raw = process.env.JOINT_BOB_ERROR_WEBHOOK_URL?.trim();
   delete process.env.JOINT_BOB_ERROR_WEBHOOK_URL;
-  defaultUrl = raw ? parseUrl(raw) : null;
+  defaultUrl = raw ? parseErrorWebhookUrl(raw) : null;
   if (raw) registerLogSecrets([raw, ...(defaultUrl ? [defaultUrl.href] : [])]);
   if (raw && !defaultUrl) console.warn(`Invalid JOINT_BOB_ERROR_WEBHOOK_URL: ${URL_ERROR}`);
 }
 
-function parseUrl(value: string): URL | null {
+export function parseErrorWebhookUrl(value: string): URL | null {
   const url = URL.parse(value);
   return url?.protocol === "https:" && !url.username && !url.password && !url.hash ? url : null;
 }
 
 function config() {
   const stored: { enabled: boolean; url: string } = JSON.parse(value(KEY, '{"enabled":false,"url":""}'));
-  const url = stored.url ? parseUrl(stored.url) : defaultUrl;
+  const url = stored.url ? parseErrorWebhookUrl(stored.url) : defaultUrl;
   if (url) registerLogSecrets([url.href]);
   return { stored, url };
 }
@@ -51,7 +51,7 @@ export function updateErrorWebhookSettings(input: unknown) {
   if (!next.success) throw new ErrorWebhookSettingsError("Invalid error webhook settings");
   const { stored } = config();
   const { enabled, url = stored.url } = next.data;
-  if (url && !parseUrl(url)) throw new ErrorWebhookSettingsError(URL_ERROR);
+  if (url && !parseErrorWebhookUrl(url)) throw new ErrorWebhookSettingsError(URL_ERROR);
   if (enabled && !url && !defaultUrl) {
     throw new ErrorWebhookSettingsError("Enter a webhook URL before enabling delivery");
   }

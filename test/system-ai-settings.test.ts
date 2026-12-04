@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { systemAiDefaults, systemAiSchema } from '../src/system-ai-config.js';
-import { applySystemAiEvent, initSystemAiSettings, saveSystemAiSetting } from '../src/system-ai-replication.js';
+import { applySystemAiEvent, initSystemAiSettings, saveSystemAiSetting, systemAiEventForPeer } from '../src/system-ai-replication.js';
+import { decrypt, encrypt } from '../src/settings-store.js';
 import { ensureReplicationSchema, type ReplicationEvent } from '../src/replication.js';
 import { QualityStore } from '../src/quality-analytics.js';
 
@@ -100,4 +101,42 @@ test('initial copies converge even when received before maintenance, and later e
     const empty = fixture();
     try { initSystemAiSettings(empty, a); assert.equal(events(empty).length, 0); } finally { empty.close(); }
   } finally { left.close(); right.close(); }
+});
+
+test('the error webhook URL reaches twins but is stored and queued only encrypted', () => {
+  const left = fixture(), right = fixture(), origin = randomUUID();
+  try {
+    const url = 'https://relay.example.test/hooks/secret-token?key=abc';
+    const setting = JSON.stringify({ enabled: true, url });
+    saveSystemAiSetting(left, origin, 'errorWebhook', setting);
+    const queued = lastEvent(left);
+    const dump = (db: DatabaseSync) => JSON.stringify([db.prepare('SELECT * FROM replication_outbox').all(), db.prepare('SELECT * FROM system_ai_versions').all(), db.prepare('SELECT * FROM node_settings').all()]);
+    assert.equal(dump(left).includes('secret-token'), false, 'outbox, versions and settings hold no plaintext URL');
+    const sent = systemAiEventForPeer(queued);
+    assert.equal((sent.payload as { value: string }).value, setting, 'the twin receives the real setting');
+    applySystemAiEvent(right, sent);
+    const row = right.prepare("SELECT value,is_secret FROM node_settings WHERE key='errorWebhook'").get() as { value: string; is_secret: number };
+    assert.equal(row.is_secret, 1);
+    assert.equal(decrypt(row.value), setting);
+    assert.equal(dump(right).includes('secret-token'), false);
+    // Saving the same setting again publishes nothing new.
+    const count = left.prepare('SELECT count(*) count FROM replication_outbox').get()!.count;
+    saveSystemAiSetting(left, origin, 'errorWebhook', setting);
+    assert.equal(left.prepare('SELECT count(*) count FROM replication_outbox').get()!.count, count);
+    assert.throws(() => saveSystemAiSetting(left, origin, 'errorWebhook', JSON.stringify({ enabled: true, url: 'http://insecure.test/hook' })));
+    assert.throws(() => applySystemAiEvent(right, { ...sent, payload: { ...(sent.payload as object), value: JSON.stringify({ enabled: true, url: 'https://user:pw@x.test/' }) } }));
+  } finally { left.close(); right.close(); }
+});
+
+test('an error webhook saved before the upgrade is offered to twins once, sealed', () => {
+  const db = fixture(), origin = randomUUID();
+  try {
+    const setting = JSON.stringify({ enabled: true, url: 'https://relay.example.test/hooks/existing' });
+    db.prepare('INSERT INTO node_settings VALUES (?,?,1,?)').run('errorWebhook', encrypt(setting), '2020-01-01');
+    initSystemAiSettings(db, origin); initSystemAiSettings(db, origin);
+    const queued = events(db).filter(event => event.entityKey === 'errorWebhook');
+    assert.equal(queued.length, 1);
+    assert.equal(JSON.stringify(queued[0].payload).includes('existing'), false);
+    assert.equal((systemAiEventForPeer(queued[0]).payload as { value: string }).value, setting);
+  } finally { db.close(); }
 });
