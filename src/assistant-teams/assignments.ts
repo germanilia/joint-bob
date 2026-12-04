@@ -832,6 +832,18 @@ export async function startTeamRequest(member:TeamMember,role:TeamRole|null,mess
  if(subjectId)wakeTeamWork(member.teamId);else void routeAppRequest(member.teamId,id);
  return requestViews(db,member.teamId).find(view=>view.id===id)!;
 }
+/**
+ * A team member's scheduled automation: a new conversation in the team chat, addressed to that member, so its result shows
+ * there like any request. Null when the assistant is in no team. The request ID doubles as the conversation's ID, so a
+ * repeated start finds the same conversation.
+ */
+export async function startTeamAutomationRequest(assistantId:string,accountId:string,title:string,message:string,requestId:string):Promise<TeamRequestView|null> {
+ const db=await assignmentDatabase(),row=db.prepare('SELECT team_id teamId,role FROM assistant_team_agents WHERE assistant_id=?').get(assistantId) as {teamId:string;role:string}|undefined;
+ if(!row)return null;
+ const member=await requireTeamExecution(row.teamId,accountId);
+ db.prepare('INSERT OR IGNORE INTO assistant_team_subjects VALUES(?,?,?,?,?)').run(requestId,row.teamId,'browser',null,JSON.stringify({id:requestId,teamId:row.teamId,title:title.slice(0,160),summary:''}));
+ return startTeamRequest(member,row.role===teamRolesSync(db,row.teamId).coordinator?null:row.role,message,requestId,requestId);
+}
 /** The app's open conversations, newest activity first, with what was last asked and answered in each. */
 function openAppConversations(db:DatabaseSync,teamId:string):OpenConversation[] {
  const since=new Date(Date.now()-OPEN_CONVERSATION_DAYS*86_400_000).toISOString(),found=new Map<string,OpenConversation>();

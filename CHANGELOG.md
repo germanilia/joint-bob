@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.357.9 — 2026-12-04
+
+- **A team's scheduled automations post in the team chat:** a schedule approved for a team member ran as that assistant alone, outside the team, and failed with "Assistant could not classify this message", so the briefing never arrived. Each run now starts a new conversation in the team chat, named after the schedule and the day, and the team does the work from there.
+
 ## 2.357.8 — 2026-12-04
 
 - **A machine that answers only now and then no longer keeps a project's folder empty:** 2.357.0 stopped waiting for a machine this one had never reached. A machine reached through a slow relay still held the project up: part of its file list arrived, the rest kept timing out, and the folder stayed empty. Such a machine is now skipped while it is not answering, as long as the full file list of a machine that already uses the built-in file sync is here. Its remaining files are compared when it answers again.

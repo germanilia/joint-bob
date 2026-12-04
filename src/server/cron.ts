@@ -27,6 +27,7 @@ import { listProjectSessionsWithReviewState } from "./sessions-helpers.js";
 import { flags } from "./state.js";
 import { recordTurnFailure } from "../turn-failures.js";
 import { runPersonalAssistantAutomationTurn } from "./routes/personal-assistants.js";
+import { startTeamAutomationRequest } from "../assistant-teams/assignments.js";
 import { automationCleanupInstruction, automationWorktreeInstruction, withAutomationWorktree } from "./automation-worktree.js";
 import { attachAutomationSecrets, automationResourceContext, bindAutomationConversation } from "./automation-context.js";
 
@@ -107,6 +108,11 @@ export async function executeCronRun(task: CronTask, run: CronRun): Promise<void
       if (task.assistantId) {
         if (!task.creatorAccountId) throw new Error("Assistant scheduled task has no creator account");
         const resourceContext = await automationResourceContext(task.id);
+        // A team member's schedule asks its team, so the answer lands in the team chat; the team runs the work from there.
+        const day = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: task.schedule.timezone });
+        const teamRequest = await startTeamAutomationRequest(task.assistantId, task.creatorAccountId, `${task.name} · ${day}`,
+          [scheduledPromptText(task.prompt), resourceContext].filter(Boolean).join("\n\n"), run.id);
+        if (teamRequest) return;
         const turn = await runPersonalAssistantAutomationTurn(task.creatorAccountId, task.assistantId, run.id, [scheduledPromptText(task.prompt), resourceContext, worktree ? automationWorktreeInstruction : "", task.cleanupAfterRun ? automationCleanupInstruction : ""].filter(Boolean).join("\n\n"), {
           bypassGuardian: task.bypassGuardian,
           worktreeId: worktree?.id, label: "Scheduled", origin: "scheduled", automationProfile: automationProfileContext(task), scheduledAutoRespond: task.autoRespond ?? undefined,
