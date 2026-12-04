@@ -556,6 +556,39 @@ test("Pi queue resumes after update recovery finishes", async (context) => {
   await waitFor(opened.messages, () => opened.messages.some((frame) => frame.type === "promptStarted"), 1_500);
 });
 
+// 2026-12-04: a page reconnecting after an update drained its queue before recovery resumed the interrupted
+// turn; both started the same session, and the queued message failed with "Claude session is busy".
+test("a queued message waits for the turn an update interrupted, then runs after it", async (context) => {
+  const opened = openChat(baseUrl, fixture.cookie, fixture.projectId, "new");
+  sockets.push(opened.socket);
+  await waitForChatSession(opened);
+  const ready = opened.messages.find((frame) => frame.type === "ready")!;
+  const sessionId = String(ready.sessionId);
+  const { harnessSessions } = await import("../src/server/harness-sessions.js");
+  const { harnessPromptQueueIsDraining } = await import("../src/server/harness-chat.js");
+  const shared = [...harnessSessions.values()].find((candidate) => candidate.projectId === fixture.projectId && candidate.session.id === sessionId)!;
+  const prompts: string[] = [];
+  context.mock.method(shared.session, "prompt", async (input) => {
+    prompts.push(input.text);
+    input.onStarted?.();
+  });
+  const { saveUpdateRecoveries } = await import("../src/update-recovery.js");
+  const { recoverPendingUpdateRuns } = await import("../src/server/update-recovery-runs.js");
+  const { updateContinuationPrompt } = await import("../src/server/state.js");
+  await saveUpdateRecoveries([{
+    id: randomUUID(), kind: "chat", engine: "pi", projectId: fixture.projectId, cwd: shared.cwd, sessionId,
+    sessionPath: shared.session.file!, queuedPrompts: [], model: null, effort: null, createdAt: new Date().toISOString(),
+  }]);
+  opened.socket.send(JSON.stringify({ type: "prompt", message: "queued before recovery" }));
+  await waitFor(opened.messages, () => opened.messages.some((frame) => frame.type === "userMessage" && frame.queued));
+  await waitForAssertion(async () => assert.equal(harnessPromptQueueIsDraining(`${fixture.projectId}:${String(ready.conversationId)}`), false), 5_000);
+  assert.deepEqual(prompts, [], "the queue must not start while the interrupted turn waits to resume");
+  await recoverPendingUpdateRuns();
+  await waitFor(opened.messages, () => opened.messages.some((frame) => frame.type === "promptCompleted"), 15_000);
+  assert.deepEqual(prompts, [updateContinuationPrompt, "queued before recovery"]);
+  assert.deepEqual(opened.messages.filter((frame) => frame.type === "error"), []);
+});
+
 test("successful Pi extension commands without agent_start are consumed once", async (context) => {
   const opened = openChat(baseUrl, fixture.cookie, fixture.projectId, "new");
   sockets.push(opened.socket);

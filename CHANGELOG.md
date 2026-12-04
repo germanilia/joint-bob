@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.358.7 — 2026-12-04
+
+- **The turn an update interrupted always picks up again before the messages queued behind it:** after an update restarts the machine, the interrupted turn resumes on its own. A page that reconnected first could start the conversation's next queued message at the same moment. When that message reached the agent first, the resumed turn failed with "Claude session is busy" or "Cannot change settings while Claude is working", and the interrupted work was never continued. Queued messages in that conversation now wait until the interrupted turn has picked up and finished, then run in order. **Start now** on a queued message still stops the resumed turn as before.
+
 ## 2.358.6 — 2026-12-04
 
 - **A waiting message no longer fails when an update resumes the turn before it:** after an update restarted the machine, the turn it had interrupted resumed while an open page started the conversation's next waiting message on the same agent. When the resumed turn reached the agent first, the message failed with "Claude session is busy" and the machine sent an error report. A waiting message that another turn reaches the agent before now stays in the queue and starts once that turn ends.

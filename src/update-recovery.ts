@@ -72,6 +72,12 @@ export async function listPendingUpdateRecoveries(): Promise<UpdateRecoveryRecor
   return rows.map((row) => ({ id: row.id, kind: row.kind, engine: row.engine, projectId: row.project_id, cwd: row.cwd, sessionId: row.session_id, sessionPath: row.session_path, queuedPrompts: JSON.parse(row.queued_prompts) as string[], model: row.model, effort: row.effort, ...(row.settings ? { settings: recoverySettingsSchema.parse(JSON.parse(row.settings)) } : {}), ...(row.account_id ? { accountId: row.account_id } : {}), createdAt: row.created_at }));
 }
 
+/** Whether an update interrupted this conversation's turn and its recovery has not finished yet. */
+export async function updateRecoveryPending(projectId: string, engine: HarnessId, sessionId: string): Promise<boolean> {
+  const db = await recoveryDatabase();
+  return db.prepare("SELECT 1 FROM update_recoveries WHERE status = 'pending' AND project_id = ? AND engine = ? AND session_id = ? LIMIT 1").get(projectId, engine, sessionId) !== undefined;
+}
+
 export async function completeUpdateRecovery(id: string): Promise<void> {
   const db = await recoveryDatabase();
   const result = db.prepare("DELETE FROM update_recoveries WHERE id = ?").run(id);

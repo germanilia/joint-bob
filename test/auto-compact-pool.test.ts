@@ -50,7 +50,7 @@ function fixture(selection: "cluster" | "conversation" | "none", failure?: Error
     resolveSubscriptionChoice: (accountId: string) => { lookups.push(accountId); return selection === "conversation" ? { kind: "pool", pool } : undefined; },
     poolCandidates: () => profiles,
     conversationWaitActive: () => false, getAutoRespond: async () => undefined, getConversationGoal: async () => { goalReads++; return undefined; },
-    findHarnessSession: () => shared, harnessTurnBusy: () => false, harnessSessionBusy: () => false,
+    findHarnessSession: () => shared, harnessTurnBusy: () => false, harnessSessionBusy: () => false, updateRecoveryPending: async () => false,
     getSettings: () => ({ autoCompactThreshold: 70 }), markHarnessInput: () => {},
     compactHarnessSession: async (_shared: unknown, compact: () => Promise<void>) => compact(),
     sendHarnessStatus: () => { statuses.push(shared.turnInFlight > 0); }, broadcastToProject: () => {},

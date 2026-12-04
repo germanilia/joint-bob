@@ -54,9 +54,14 @@ async function recoverChat(record: UpdateRecoveryRecord): Promise<void> {
     if (!shared.turnInFlight) { shared.turnConnection = null; shared.turnAccountId = null; }
     sendHarnessStatus(shared);
     broadcastToProject(record.projectId, { type: "sessionsChanged" });
-    const connection = [...harnessChatConnections].find((candidate) => candidate.shared === shared);
-    if (connection) void drainHarnessPromptQueue(connection).catch((error) => console.warn("Post-recovery queue failed", error));
   }
+}
+
+/** The conversation's queue waits while its recovery is pending (drainLoop), so it starts once the record is completed or failed. */
+function drainAfterRecovery(record: UpdateRecoveryRecord): void {
+  const connection = [...harnessChatConnections].find((candidate) => candidate.project.id === record.projectId
+    && candidate.engine === record.engine && candidate.shared.session.id === record.sessionId);
+  if (connection) void drainHarnessPromptQueue(connection).catch((error) => console.warn("Post-recovery queue failed", error));
 }
 
 async function resumeChat(record: UpdateRecoveryRecord, shared: SharedHarnessSession, workspaceId: string): Promise<void> {
@@ -100,5 +105,6 @@ export async function recoverPendingUpdateRuns(): Promise<void> {
       console.warn("Update recovery failed", error);
       await failUpdateRecovery(record.id, error instanceof Error ? error.message : "Update recovery failed");
     }
+    drainAfterRecovery(record);
   }));
 }

@@ -277,7 +277,7 @@ test("a compaction failure cannot strand the next queued prompt", async () => {
     getSettings: () => ({ autoCompactThreshold: 70, conversationDefaults: { claude: { provider: "claude", modelId: "opus", thinkingLevel: "high" } } }),
     getConversationGoal: async () => undefined,
     compactHarnessSession: async (_shared: unknown, compact: () => Promise<void>) => compact(),
-    harnessTurnBusy: () => false,
+    harnessTurnBusy: () => false, updateRecoveryPending: async () => false,
   });
   f.shared.session.status = () => ({ contextUsage: { percent: 90 } });
   f.shared.session.compact = async () => { throw new Error("Summarization failed"); };

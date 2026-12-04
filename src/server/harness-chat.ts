@@ -30,6 +30,7 @@ import { classifyPoolAttemptFailure, memberModelLadder, resolvePoolModelSettings
 import { relayGaveNoAnswer, relayWaitsEndOn } from "../provider-profiles/relay-proxy.js";
 import type { ProfileProvider } from "../provider-profiles/store.js";
 import { getConversationRecord, ensureConversationRecord, listConversationSegments } from "../conversation-records.js";
+import { updateRecoveryPending } from "../update-recovery.js";
 import type { UsageDifficulty } from "../usage-types.js";
 import { inheritedDifficulty, latestDifficultyForConversation, saveDifficulty } from "../usage-ledger.js";
 import { classifyForRouting } from "../routing-decision.js";
@@ -1406,6 +1407,9 @@ async function drainLoop(connection: HarnessChatConnection): Promise<void> {
     await ensureCurrentSession(connection);
     if (pausedDrains.has(queueKey(connection)) || promptQueuePaused(queueKey(connection))) return;
     if (harnessTurnBusy(connection.shared)) { wakeWhenHarnessIdle(connection); return; }
+    // The turn an update interrupted resumes first, and its recovery drains the queue once it is done (update-recovery-runs.ts).
+    // fix: a page reconnecting after an update started a queued message alongside it, and one failed with "Claude session is busy" (2026-12-04).
+    if (await updateRecoveryPending(connection.project.id, connection.engine, connection.shared.session.id)) return;
     if (connection.shared.skillsStale) {
       connection.shared.skillsStale = false;
       await connection.shared.session.reload().catch((error) => console.warn("Skill reload before the next message failed", error instanceof Error ? error.message : error));

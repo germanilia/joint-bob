@@ -18,7 +18,7 @@ function fixture(deferred: boolean) {
   vm.runInNewContext(compiled, {
     exports, queueKey: () => "project:conversation", getAutoRespond: async () => state,
     ensureCurrentSession: async () => {}, pausedDrains: new Set(), promptQueuePaused: () => false,
-    harnessTurnBusy: () => false, listQueuedPrompts: () => queue,
+    harnessTurnBusy: () => false, updateRecoveryPending: async () => false, listQueuedPrompts: () => queue,
     autoCompactBetweenTurns: async () => {}, getSettings: () => ({ autoCompactThreshold: null }),
     dispatch: async (_connection: unknown, prompt: { id: string }) => { dispatched.push(prompt.id); queue.shift(); },
     conversationWaitActive: () => false, runGoalTurn: async () => false,
