@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.357.4 — 2026-12-04
+
+- **A conversation reviewed on one machine stays reviewed on your other machines:** a conversation whose transcript is on another machine lists here from its record, and its last activity was taken from the record's last change. That record also changes for bookkeeping, such as hiding an automation's past runs or linking a worktree or task, so after such a change the conversation waited for review again on this machine only, though it had been reviewed where it ran. One machine had 31 such conversations. It is now judged by when it was created, the only activity its record shows, so a review made on another machine keeps covering it.
+
 ## 2.357.3 — 2026-12-04
 
 - **Twins pass on only what reached them through a cluster:** 2.357.0, which was never published, also passed a twin's own projects on to this machine's other twins. Those projects already travel by twin sharing between the two machines concerned, and the extra copy made a machine refuse later conversation records from its twin. A twin now passes on only the projects other machines share with it through a cluster.

@@ -167,8 +167,10 @@ export async function listProjectSessionsWithReviewState(project: ProjectRecord,
       };
     }));
     // Internal snapshots do not belong to a viewer and must not create review records.
+    // A draft is judged by its activity, not by bookkeeping on its record: a review made where
+    // the transcript lives must cover it here too.
     const reviewDetails = userId ? syncConversationReviewDetails(userId, username, project.id, listedSessions.filter((session) => !session.readOnly)
-      .map((session) => ({ ...session, running: Boolean(session.turnRunning || session.waitActive) }))) : new Map();
+      .map((session) => ({ ...session, updatedAt: session.activityAt ?? session.updatedAt, running: Boolean(session.turnRunning || session.waitActive) }))) : new Map();
     return { listedSessions, reviewDetails };
   });
   const ownership = await measureOperation("sessions.ownership", () => Promise.all(listedSessions.map((session) => getConversationOwnership(session.harnessId, session.id))));

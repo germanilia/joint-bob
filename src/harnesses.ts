@@ -378,6 +378,7 @@ function recordedDraft(record: ConversationRecord, overrides: Record<string, str
     title: overrides[record.sessionId] ?? `New ${adapter.label} conversation`,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
+    activityAt: record.createdAt,
     draft: true,
     ...(record.taskId ? { taskId: record.taskId } : {}),
     ...(record.cronTaskId ? { cronTaskId: record.cronTaskId } : {}),

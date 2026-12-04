@@ -148,6 +148,12 @@ export interface SessionSummary {
   /** Review notifications also publish to an ntfy topic. */
   ntfyEnabled?: boolean;
   draft?: boolean;
+  /**
+   * A draft's last activity this node knows of: its record's creation. The record's `updatedAt`
+   * also moves on bookkeeping (hiding automation runs, worktree and task links), which is not
+   * activity, so reviews compare against this instead.
+   */
+  activityAt?: string;
   /** Node owning conversation execution. */
   executionNodeId?: string;
   agentRuns?: AgentRunSummary[];
