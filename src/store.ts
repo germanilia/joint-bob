@@ -5,7 +5,7 @@ import { inheritWorkspaceSharing } from "./selected-sharing.js";
 import { NotFoundError } from "./not-found.js";
 import { actingAccount, type ActingAccount } from "./account-context.js";
 import { accountInCluster } from "./cluster-accounts.js";
-import { actorOwns, forgetResourceOwner, newResourceOwner, resourceOwner, setResourceOwner } from "./ownership.js";
+import { actorOwns, adminAccountId, forgetResourceOwner, newResourceOwner, resourceOwner, setResourceOwner } from "./ownership.js";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { resolveDataDirectory } from "./data-directory.js";
@@ -13,15 +13,19 @@ import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { openNodeDatabase } from "./node-database.js";
 import { nanoid } from "nanoid";
+import { z } from "zod";
 import { ensureDedicatedSecretTypesMigration, ensureWorkspaceSecretsMigration, rekeySecretAssignments } from "./secrets-migration.js";
 import { getClusterNode } from "./cluster.js";
 import {
   applyResourcePolicy, deleteSharedResource, ensureResourceSharingSchema, registerLocalSharingResource,
   ResourceSharingError, hasCurrentResourcePolicyContext, type SignedResourcePolicy,
 } from "./cluster-sharing.js";
-import { answerIsNotKept, asOneLookup, resourceClusterIds, untilWriteOrLeaseEnd } from "./cluster-sharing-policy.js";
 import {
-  ensureProjectMetadataSchema, projectMetadataEnvelopeSchema, projectMetadataVisible,
+  answerIsNotKept, asOneLookup, listTwinRelays, projectPassedOnByTwin, receivesProjectFromOwner, registerOwnedResource,
+  resourceClusterIds, setTwinRelays, untilWriteOrLeaseEnd,
+} from "./cluster-sharing-policy.js";
+import {
+  ensureProjectMetadataSchema, metadataForProject, portableProjectMetadataSchema, projectMetadataEnvelopeSchema, projectMetadataVisible,
   recordProjectMetadataReceipt, storedProjectMetadata, validateProjectMetadataVersion, type ProjectMetadataEnvelope,
 } from "./cluster-project-metadata.js";
 import type { ProjectRecord, WorkspaceId, WorkspaceRecord } from "./types.js";
@@ -505,7 +509,9 @@ function visibleToActor(db: DatabaseSync, projectId: string, account: ActingAcco
   }
   if (owner === localNodeId) return actorOwns("project", projectId, account, db);
   if (isActiveTwin(db, owner)) return account.role === "admin";
-  return clusters().some((clusterId) => accountInCluster(db, account.accountId, clusterId));
+  if (clusters().some((clusterId) => accountInCluster(db, account.accountId, clusterId))) return true;
+  // A project a twin passed on is the admin's, like the twin's own.
+  return account.role === "admin" && projectPassedOnByTwin(db, localNodeId, projectId);
 }
 
 /** Who this project's agents run as on this node: a local project's owner, the admin for a
@@ -651,26 +657,123 @@ export async function mirrorOwnerWorkspace(ownerNodeId:string,workspace:{id:stri
 
 function saveIncomingProject(db: DatabaseSync, envelope: ProjectMetadataEnvelope, managedHome: string): void {
   const body = envelope.statement.body;
-  const row = db.prepare("SELECT * FROM projects WHERE id=?").get(body.resourceId) as ProjectRow | undefined;
-  const workspaceId=incomingWorkspace(db,envelope);
+  saveReplicaProject(db, body.ownerNodeId, body.resourceId, envelope.metadata, incomingWorkspace(db, envelope), managedHome);
+}
+
+function saveReplicaProject(db: DatabaseSync, ownerNodeId: string, projectId: string, metadata: ProjectMetadataEnvelope["metadata"], workspaceId: string, managedHome: string): void {
+  const row = db.prepare("SELECT * FROM projects WHERE id=?").get(projectId) as ProjectRow | undefined;
   if(tableExists(db,'name_overrides'))db.prepare("UPDATE name_overrides SET name=?,updated_at=? WHERE scope='projects' AND key=? AND origin_node_id=? AND updated_at<=?")
-    .run(envelope.metadata.name,envelope.metadata.updatedAt,body.resourceId,body.ownerNodeId,envelope.metadata.updatedAt);
+    .run(metadata.name,metadata.updatedAt,projectId,ownerNodeId,metadata.updatedAt);
   if (row) {
-    saveProject(db, { ...rowToProject(db, row), name: envelope.metadata.name, type: workspaceId,
-      ...(envelope.metadata.syncFolderId ? { syncFolderId: envelope.metadata.syncFolderId } : {}),
-      ...(envelope.metadata.color ? { color: envelope.metadata.color } : { color: undefined }),
-      createdAt: envelope.metadata.createdAt, updatedAt: envelope.metadata.updatedAt });
+    saveProject(db, { ...rowToProject(db, row), name: metadata.name, type: workspaceId,
+      ...(metadata.syncFolderId ? { syncFolderId: metadata.syncFolderId } : {}),
+      ...(metadata.color ? { color: metadata.color } : { color: undefined }),
+      createdAt: metadata.createdAt, updatedAt: metadata.updatedAt });
     return;
   }
-  const digest = createHash("sha256").update(`${body.ownerNodeId}\0${body.resourceId}`).digest("hex");
+  const digest = createHash("sha256").update(`${ownerNodeId}\0${projectId}`).digest("hex");
   const replicaPath = path.join(managedHome, workspaceId, "projects", digest);
-  if (db.prepare("SELECT 1 FROM projects WHERE path=? AND id<>?").get(replicaPath, body.resourceId)) {
+  if (db.prepare("SELECT 1 FROM projects WHERE path=? AND id<>?").get(replicaPath, projectId)) {
     throw new ResourceSharingError("Project path conflict", 409);
   }
-  saveProject(db, { id: body.resourceId, name: envelope.metadata.name, type: workspaceId,
-    ...(envelope.metadata.color ? { color: envelope.metadata.color } : {}), path: replicaPath,
-    ...(envelope.metadata.syncFolderId ? { syncFolderId: envelope.metadata.syncFolderId } : {}),
-    createdAt: envelope.metadata.createdAt, updatedAt: envelope.metadata.updatedAt });
+  saveProject(db, { id: projectId, name: metadata.name, type: workspaceId,
+    ...(metadata.color ? { color: metadata.color } : {}), path: replicaPath,
+    ...(metadata.syncFolderId ? { syncFolderId: metadata.syncFolderId } : {}),
+    createdAt: metadata.createdAt, updatedAt: metadata.updatedAt });
+}
+
+/* Projects a twin passes on (see receivesThroughTwin in cluster-sharing-policy.ts). The holder
+   sends the whole list each time, so a project that left the list is withdrawn by its absence. */
+export const relayedProjectSchema = z.object({
+  id: z.string().min(1).max(300), ownerNodeId: z.string().uuid(), metadata: portableProjectMetadataSchema,
+  // Where the project lies on the other machines that have it: conversations are found by the folder they ran in.
+  locations: z.array(z.object({ nodeId: z.string().uuid(), path: z.string().min(1).max(4096) }).strict()).max(1000),
+}).strict();
+export type RelayedProject = z.infer<typeof relayedProjectSchema>;
+
+/** What this node holds from another machine and passes on to `twinNodeId`: only what it has from
+    the owner itself, what the twin cannot get from the owner, and what the admin here may see. */
+export async function relayedProjectsFor(twinNodeId: string): Promise<RelayedProject[]> {
+  const db = await projectDatabase();
+  ensureResourceSharingSchema(db); ensureProjectMetadataSchema(db);
+  const rows = db.prepare(`SELECT p.resource_id id,p.owner_node_id owner FROM cluster_v2_resource_policy p JOIN projects j ON j.id=p.resource_id
+    WHERE p.kind='project' AND p.deleted=0 AND p.owner_node_id NOT IN (?,?) ORDER BY p.resource_id`).all(localNodeId, twinNodeId) as unknown as Array<{ id: string; owner: string }>;
+  const admin = adminAccountId(db);
+  const source = db.prepare("SELECT source_workspace_id id FROM cluster_v2_shared_workspaces WHERE owner_node_id=? AND workspace_id=?");
+  const locations = db.prepare("SELECT node_id nodeId,path FROM project_locations WHERE project_id=? AND node_id NOT IN (?,?) ORDER BY node_id");
+  return asOneLookup(db, () => rows.flatMap((row): RelayedProject[] => {
+    try {
+      if (!receivesProjectFromOwner(db, localNodeId, row.id) || receivesProjectFromOwner(db, twinNodeId, row.id)) return [];
+      if (!projectMetadataVisible(db, localNodeId, row.id)) return [];
+      // With several people here a cluster's projects are its members', and twins are the admin's machines.
+      if (admin && !isActiveTwin(db, row.owner) && !resourceClusterIds(db, localNodeId, "project", row.id).some((clusterId) => accountInCluster(db, admin, clusterId))) return [];
+      const { workspace, ...metadata } = metadataForProject(db, row.id);
+      // The owner's name for the workspace, so the twin files the project under the same one as this node.
+      const original = workspace && source.get(row.owner, workspace.id) as { id: string } | undefined;
+      return [{ id: row.id, ownerNodeId: row.owner, metadata: { ...metadata, ...(workspace && original ? { workspace: { id: original.id, label: workspace.label } } : {}) },
+        locations: (locations.all(row.id, localNodeId, twinNodeId) as unknown as Array<{ nodeId: string; path: string }>).map(({ nodeId, path: location }) => ({ nodeId, path: location })) }];
+    } catch { return []; }
+  }));
+}
+
+/** Takes the projects twin `senderNodeId` passes on. Returns the ones now held here through it. */
+export async function applyRelayedProjects(senderNodeId: string, input: unknown, managedHome: string): Promise<string[]> {
+  const projects = z.array(relayedProjectSchema).max(10000).parse(input);
+  const db = await projectDatabase();
+  ensureResourceSharingSchema(db); ensureProjectMetadataSchema(db);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (!isActiveTwin(db, senderNodeId)) throw new ResourceSharingError("Only an active twin passes projects on", 403);
+    const accepted: string[] = [];
+    for (const project of projects) {
+      db.exec("SAVEPOINT relayed_project");
+      try {
+        if (takeRelayedProject(db, senderNodeId, project, managedHome)) accepted.push(project.id);
+        db.exec("RELEASE relayed_project");
+      } catch (error) {
+        db.exec("ROLLBACK TO relayed_project; RELEASE relayed_project");
+        console.warn(`Project ${project.id} passed on by twin ${senderNodeId} was not taken: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    setTwinRelays(db, senderNodeId, localNodeId, accepted);
+    db.exec("COMMIT");
+    return accepted;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function takeRelayedProject(db: DatabaseSync, senderNodeId: string, project: RelayedProject, managedHome: string): boolean {
+  const owner = project.ownerNodeId;
+  if (owner === localNodeId || owner === senderNodeId) return false;
+  const canonical = resolveProjectId(db, project.id);
+  if (canonical && canonical !== project.id) return false;
+  const policy = db.prepare("SELECT owner_node_id,deleted FROM cluster_v2_resource_policy WHERE kind='project' AND resource_id=?").get(project.id) as { owner_node_id: string; deleted: number } | undefined;
+  const installed = db.prepare("SELECT owner_node_id FROM sharing_resource_owners WHERE kind='project' AND resource_id=?").get(project.id) as { owner_node_id: string } | undefined;
+  if ((policy && (policy.owner_node_id !== owner || policy.deleted)) || (installed && installed.owner_node_id !== owner)) return false;
+  // A project of that id that was never registered for sharing is this node's own.
+  if (canonical && !installed) return false;
+  if (!installed) registerOwnedResource(db, { kind: "project", id: project.id, ownerNodeId: owner }, localNodeId);
+  if (!policy) db.prepare("INSERT INTO cluster_v2_resource_policy(kind,resource_id,owner_node_id,generation,deleted) VALUES ('project',?,?,1,0)").run(project.id, owner);
+  // What the owner itself sends this node stands; the twin's copy only fills in where there is none.
+  if (receivesProjectFromOwner(db, localNodeId, project.id)) return true;
+  const location = db.prepare("INSERT INTO project_locations (project_id,node_id,path) VALUES (?,?,?) ON CONFLICT(project_id,node_id) DO UPDATE SET path=excluded.path");
+  const workspaceId = project.metadata.workspace
+    ? mirrorSharedWorkspace(db, owner, project.metadata.workspace, isActiveTwin(db, owner))
+    : replicaWorkspace(db, owner);
+  saveReplicaProject(db, owner, project.id, project.metadata, workspaceId, managedHome);
+  for (const known of project.locations) if (known.nodeId !== localNodeId && known.nodeId !== senderNodeId) location.run(project.id, known.nodeId, known.path);
+  return true;
+}
+
+/** The projects this node has on record as passed on to `twinNodeId`. */
+export async function relayedProjectIds(twinNodeId: string): Promise<string[]> {
+  return listTwinRelays(await projectDatabase(), localNodeId, twinNodeId);
+}
+/** Records what `twinNodeId` took of the projects passed on to it. */
+export async function recordRelayedProjects(twinNodeId: string, projectIds: readonly string[]): Promise<void> {
+  setTwinRelays(await projectDatabase(), localNodeId, twinNodeId, projectIds);
 }
 
 export async function applyProjectMetadata(

@@ -2,6 +2,7 @@ import { mkdir, opendir, rm } from "node:fs/promises";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { mayReceiveResource } from "../cluster-sharing-policy.js";
+import { peerAway } from "../peer-presence.js";
 import { projectWorktreeRoot } from "../project-worktrees.js";
 import { replicationPeers } from "../server/replication-v2.js";
 import { ticketWorkspaceRoot } from "../task-workspaces.js";
@@ -54,6 +55,8 @@ export interface AdoptionDeps {
   engine: AdoptionEngine;
   roots?: (projectId: string) => Record<ShareKind, string> | undefined;
   log?: (key: string, message: string) => void;
+  /** Whether a peer is held for away now (peer-presence): one this node never heard from does not hold a take-over up. */
+  away?: (peer: string) => boolean;
   clock?: Clock;
   /** Delays of the retries after a step could not finish (peers not caught up, a folder that cannot be read). */
   retry?: { minMs: number; maxMs: number };
@@ -162,7 +165,7 @@ export class Adoption {
   /** A share report came in: a project waiting for its peers to catch up tries again at once when they have. */
   shareChanged(status: ShareStatus): void {
     if (this.stopped || phaseOf(this.db, status.projectId)?.phase === "builtin") return;
-    if (status.state !== "idle" || status.scanning || !status.peers.every((peer) => peer.caughtUp)) return;
+    if (status.state !== "idle" || status.scanning || !status.peers.every((peer) => peer.caughtUp || (peer.peerIndexId === null && this.away(peer.peer)))) return;
     const wait = this.waits.get(status.projectId);
     if (wait) wait.until = 0;
     this.run(status.projectId);
@@ -242,7 +245,8 @@ export class Adoption {
       if (!status) return "wait";
       const byPeer = Object.fromEntries(status.peers.flatMap((peer) => typeof peer.builtinSince === "number" ? [[peer.peer, peer.builtinSince]] : []));
       try {
-        await engine.call("bootstrap", { share: spec.key, builtinSinceByPeer: byPeer }, { timeoutMs: BOOTSTRAP_TIMEOUT_MS });
+        const awayPeers = spec.peers.filter((peer) => this.away(peer));
+        await engine.call("bootstrap", { share: spec.key, builtinSinceByPeer: byPeer, ...(awayPeers.length ? { awayPeers } : {}) }, { timeoutMs: BOOTSTRAP_TIMEOUT_MS });
       } catch (error) {
         if ((error as { code?: unknown })?.code !== "not-ready") throw error;
         // Its index or a peer's is not whole yet: the pulls are asked for now, and the share's next report tries again.
@@ -326,6 +330,8 @@ export class Adoption {
     }, delay);
     this.waits.set(projectId, { attempts, until: this.clock.now() + delay, timer });
   }
+
+  private away(peer: string): boolean { return (this.deps.away ?? ((id: string) => peerAway(id)))(peer); }
 
   private name(projectId: string): string {
     try { return (this.db.prepare("SELECT name FROM projects WHERE id = ?").get(projectId) as { name: string } | undefined)?.name ?? projectId; } catch { return projectId; }

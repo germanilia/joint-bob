@@ -22,6 +22,7 @@ import { disconnectRevokedRuntimeSockets } from '../runtime-peers.js';
 import { receiveScopedCredentials } from "../scoped-credentials.js";
 import { acceptOwnerTranscript, forkConflictedTranscript, privateAttachmentName, sharedPrivateAttachment, sharedTranscriptFile, sharedTranscriptInventory, sharedTranscriptProject, sharedTranscriptsChanged, transcriptQuery } from "../shared-transcripts.js";
 import { receiveFileEnrollment } from "../sharing-files.js";
+import { receiveTwinRelayEvents, receiveTwinRelays } from "../twin-relay.js";
 import { isTrustedTwin } from "../../cluster-sharing-policy.js";
 import { receiveSecretCredentialEvents, type SecretCredentialEvent } from "../../secret-replication.js";
 import { secretCredentialBatchSchema } from "../schemas.js";
@@ -89,6 +90,15 @@ app.post("/api/cluster/v2/twins/credentials",handler(async(request,response)=>{
   const payload=secretCredentialBatchSchema.parse(request.body);
   if(payload.events.some(event=>event.originNodeId!==sender)) throw new ClusterV2HttpError(403,"Credential origin does not match authenticated peer");
   response.json({received:await receiveSecretCredentialEvents(payload.events as SecretCredentialEvent[])});
+}));
+
+app.post("/api/cluster/v2/twins/relayed-projects",handler(async(request,response)=>{
+  response.json(await receiveTwinRelays(machineOnly(response),request.body));
+  await disconnectRevokedRuntimeSockets();
+}));
+
+app.post("/api/cluster/v2/twins/relayed-events",handler(async(request,response)=>{
+  response.json(await receiveTwinRelayEvents(machineOnly(response),request.body));
 }));
 
 app.post("/api/cluster/v2/files/enroll",handler(async(request,response)=>{

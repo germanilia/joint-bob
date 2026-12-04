@@ -18,6 +18,7 @@ import { flushTwinDeliveries } from "./twins.js";
 import { flushTwinSharing } from './twin-sharing.js';
 import { flushProjectMetadataDeliveries } from "./project-metadata.js";
 import { flushSharingFiles } from "./sharing-files.js";
+import { flushTwinRelays } from "./twin-relay.js";
 import { disconnectRevokedRuntimeSockets } from "./runtime-peers.js";
 import { flushScopedCredentials } from "./scoped-credentials.js";
 import { announceQuickNoteChanges } from "./shared-quick-notes.js";
@@ -74,6 +75,7 @@ export async function flushV2ClusterAdministration(): Promise<void> {
     await flushV2MembershipOutbox();
     await flushResourcePolicyDeliveries();
     await flushProjectMetadataDeliveries();
+    await flushTwinRelays();
     await flushSharingFiles();
     await flushTwinCredentials();
     // Shared transcripts flush on their own (server.ts): downloading them from a twin on a slow

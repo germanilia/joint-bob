@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {mkdtemp,mkdir,rm,writeFile,readFile,readdir,symlink} from "node:fs/promises";
+import {mkdtemp,mkdir,rm,writeFile,readFile,symlink} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {randomUUID} from "node:crypto";
@@ -98,24 +98,26 @@ test("selected projects transfer only their files, transcripts and attached elig
   const canary=await api<{project:{id:string}}>(right,sb,'POST','/projects',{name:'B owned canary',type:'personal',path:canaryPath,synced:true});assert.equal(canary.status,201);
   await eventually(async()=>{
    const inventory=await api<{projects:Array<{id:string;path:string}>}>(third,sc,'GET','/projects');
-   assert.equal(inventory.body.projects.some(p=>p.id===shared.id),false,'a twin must not inherit third-party-owned project access');
+   assert.ok(inventory.body.projects.some(p=>p.id===shared.id),'a twin keeps the project its twin holds from another machine');
    const project=inventory.body.projects.find(p=>p.id===canary.body.project.id);assert.ok(project);
    assert.equal(await readFile(path.join(project.path,'canary.txt'),'utf8'),'authorized B-owned bytes');
   });
-  // B's file sync exchanges B's own projects with its twin, and never the project a third party shared with B.
-  const withTwin=await projectsSyncedWith(right,sb,third.nodeId);
-  assert.ok(withTwin.includes(canary.body.project.id),JSON.stringify(withTwin));
-  assert.equal(withTwin.includes(shared.id),false,'a project shared by a third party is not passed on to a twin');
-  for(const transcriptRoot of [path.join(c.home,'.pi','sessions'),path.join(c.home,'.claude','projects')]){
-   const files=await readdir(transcriptRoot,{recursive:true}).catch(error=>{if((error as NodeJS.ErrnoException).code==='ENOENT')return [];throw error;});
-   assert.equal(files.some(file=>source.body.sessions.some(session=>file.includes(session.id))),false,'third node receives no unauthorized transcript bytes');
-  }
-  assert.equal((await signedNodeRequest(c,third,right,'GET',ownershipTarget)).status,403,'twin runtime must reject third-party-owned conversation access');
+  // B's file sync exchanges with its twin B's own projects and the one a third party shared with B; the twin gets that one's conversations from B.
+  await eventually(async()=>{
+   const withTwin=await projectsSyncedWith(right,sb,third.nodeId);
+   assert.ok(withTwin.includes(canary.body.project.id),JSON.stringify(withTwin));
+   assert.ok(withTwin.includes(shared.id),'a project shared by a third party is passed on to a twin');
+   const sessions=await api<{sessions:Array<{id:string;draft?:boolean}>}>(third,sc,'GET',`/projects/${shared.id}/sessions`);
+   assert.ok(source.body.sessions.every(session=>sessions.body.sessions.some(remote=>remote.id===session.id&&!remote.draft)),'the twin holds the conversations of the passed-on project');
+   assert.equal((await signedNodeRequest(c,third,right,'GET',ownershipTarget)).status,200,'the twin may ask its twin about a conversation of the passed-on project');
+  });
+  // The owner's own credentials for it stay with the machines the owner shared them with.
   const thirdSecrets=await api<{accounts:Array<{id:string}>}>(third,sc,'GET','/secrets');assert.equal(thirdSecrets.body.accounts.some(account=>account.id===selectedAccount.body.account.id),false);
   assert.deepEqual(await projectsSyncedWith(left,sa,third.nodeId),[],'the owner exchanges no files with its member\'s twin');
   assert.equal((await api(left,sa,"PUT",selection,{projectIds:[],workspaceIds:[],confirmOwnedData:true})).status,200);
   await eventually(async()=>{
    const inventory=await api<{projects:Array<{id:string}>}>(right,sb,"GET","/projects");assert.equal(inventory.body.projects.some(p=>p.id===shared.id),false);
+   const twinInventory=await api<{projects:Array<{id:string}>}>(third,sc,"GET","/projects");assert.equal(twinInventory.body.projects.some(p=>p.id===shared.id),false,'a project taken back leaves the twin it was passed on to');
    assert.deepEqual(await projectsSyncedWith(left,sa,right.nodeId),[],'deselection ends the file sync share');
    const secrets=await api<{accounts:Array<{id:string}>}>(right,sb,'GET','/secrets');assert.equal(secrets.body.accounts.some(account=>account.id===selectedAccount.body.account.id),false,'revocation removes only received scoped credential copies');
   });

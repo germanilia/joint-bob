@@ -181,7 +181,7 @@ test("authorized project metadata updates, revokes without deleting files, and r
   }
 });
 
-test("received cluster metadata never crosses a bridge or twin while owned twin projects do", { timeout: 120_000 }, async () => {
+test("received cluster metadata never crosses a bridge; a twin gets it from its twin, like owned twin projects", { timeout: 120_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-project-metadata-isolation-"));
   const children = new Set<Child>();
   const databases = new Set<DatabaseSync>();
@@ -204,8 +204,10 @@ test("received cluster metadata never crosses a bridge or twin while owned twin 
     await pairTwins(b.node, b.session, d.node, d.session);
     const receivedQ = await waitForProject(d.node, d.session, privateQ.id);
     assert.equal(receivedQ.ownerNodeId, b.node.nodeId);
-    assert.equal((await projects(d.node, d.session)).some((project) => project.id === projectP.id), false);
-    assert.equal((await apiJSON(d.node, d.session, "GET", `/projects/${projectP.id}`)).status, 404);
+    // As B's twin, D keeps B's projects, also the one B holds from A. It stays A's, and B still cannot share it on.
+    const passedOnP = await waitForProject(d.node, d.session, projectP.id);
+    assert.equal(passedOnP.ownerNodeId, a.node.nodeId);
+    assert.equal(passedOnP.name, receivedP.name);
     const sharingP = await apiJSON<SharingView>(b.node, b.session, "GET", `/sharing/project/${projectP.id}`);
     assert.equal((await apiJSON(b.node, b.session, "PUT", `/sharing/project/${projectP.id}`, {
       expectedGeneration: sharingP.body!.generation, shares: [{ clusterId: clusterY, projectId: null }],
@@ -218,11 +220,16 @@ test("received cluster metadata never crosses a bridge or twin while owned twin 
     const freshR = await createProject(b.node, b.session, "Fresh R");
     const receivedR = await waitForProject(d.node, d.session, freshR.id);
     assert.equal(receivedR.ownerNodeId, b.node.nodeId);
-    assert.equal((await projects(d.node, d.session)).some((project) => project.id === projectP.id), false);
     const dbD = openDb(d.node); databases.add(dbD);
-    assert.equal((dbD.prepare("SELECT count(*) count FROM projects WHERE id=?").get(projectP.id) as { count: number }).count, 0);
-    assert.equal((dbD.prepare("SELECT count(*) count FROM sharing_resource_owners WHERE kind='project' AND resource_id=?").get(projectP.id) as { count: number }).count, 0);
-    assert.equal((dbD.prepare("SELECT count(*) count FROM cluster_v2_resource_policy WHERE kind='project' AND resource_id=?").get(projectP.id) as { count: number }).count, 0);
+    assert.equal((dbD.prepare("SELECT owner_node_id owner FROM sharing_resource_owners WHERE kind='project' AND resource_id=?").get(projectP.id) as { owner: string }).owner, a.node.nodeId);
+    // D holds it by B's word alone: A stated nothing to D, and D can pass it to nobody.
+    assert.equal((dbD.prepare("SELECT count(*) count FROM cluster_v2_resource_contexts WHERE kind='project' AND resource_id=?").get(projectP.id) as { count: number }).count, 0);
+    assert.deepEqual((dbD.prepare("SELECT holder_node_id holder,recipient_node_id recipient FROM sharing_twin_relays WHERE resource_id=?").all(projectP.id) as Array<{ holder: string; recipient: string }>).map((row) => [row.holder, row.recipient]), [[b.node.nodeId, d.node.nodeId]]);
+    // A takes it back from B: it leaves D with it.
+    const backP = await apiJSON<SharingView>(a.node, a.session, "GET", `/sharing/project/${projectP.id}`);
+    assert.equal((await apiJSON(a.node, a.session, "PUT", `/sharing/project/${projectP.id}`, { expectedGeneration: backP.body!.generation, shares: [] })).status, 200);
+    await waitForNoProject(b.node, b.session, projectP.id);
+    await waitForNoProject(d.node, d.session, projectP.id);
     assert.ok((await projects(d.node, d.session)).some((project) => project.id === privateQ.id));
     assert.ok((await projects(d.node, d.session)).some((project) => project.id === freshR.id));
   } finally {

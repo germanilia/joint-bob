@@ -24,7 +24,7 @@ interface Node {
   core: FileSyncCore;
   pull(peer: string, entries: Array<Partial<IndexEntry> & { path: string }>): Promise<number>;
   local(relative: string): IndexEntry;
-  bootstrap(builtinSinceByPeer: Record<string, number>): Promise<{ merged: number; need: number }>;
+  bootstrap(builtinSinceByPeer: Record<string, number>, awayPeers?: string[]): Promise<{ merged: number; need: number }>;
 }
 
 async function node(t: TestContext, files: Record<string, string>, phase: Phase = "builtin"): Promise<Node> {
@@ -59,8 +59,8 @@ async function node(t: TestContext, files: Record<string, string>, phase: Phase 
       return seq;
     },
     local: (relative) => core.db.entry(key, relative)!,
-    async bootstrap(builtinSinceByPeer) {
-      const answer = await core.call("bootstrap", { share: key, builtinSinceByPeer });
+    async bootstrap(builtinSinceByPeer, awayPeers) {
+      const answer = await core.call("bootstrap", { share: key, builtinSinceByPeer, ...(awayPeers ? { awayPeers } : {}) });
       await core.need.idle();
       return answer;
     },
@@ -188,6 +188,36 @@ test("bootstrap waits for every peer's whole index: a tombstone from before the 
   assert.equal(n.core.db.needRow(n.key, "x.txt"), undefined, "the weak tombstone lost to the live file");
   assert.equal(compareVectors(n.local("x.txt").version, n.core.db.remote(n.key, OTHER, "x.txt")!.version), "greater");
   assert.equal(readFileSync(path.join(n.root, "x.txt"), "utf8"), "live here");
+});
+
+test("a peer that is away and was never heard from does not hold the take-over up once another peer's whole index is here", async (t) => {
+  const n = await node(t, { "mine.txt": "mine" }, "bootstrapping");
+  // OTHER shares the project but this node has no route to it: not one page of its index ever came.
+  n.core.db.writeTx(() => n.core.db.deleteCursor(n.key, OTHER));
+  await n.pull(PEER, [{ path: "theirs.txt", size: 6, sha256: sha("theirs") }]);
+  await assert.rejects(n.bootstrap({ [PEER]: 0 }), (error: Error & { code?: string }) => error.code === "not-ready" && /whole index of node-c/.test(error.message), "not known to be away: waited for");
+  const result = await n.bootstrap({ [PEER]: 0 }, [OTHER]);
+  assert.equal(result.need, 1, "theirs.txt is fetched from the peer that is here");
+  assert.equal(n.core.db.share(n.key)!.builtinSince, n.core.db.share(n.key)!.maxSeq);
+  await n.core.call("configure", {
+    enabled: true, hostId: "host", peers: [], records: { settings: [] },
+    shares: [{ key: n.key, projectId: "p1", kind: "project", root: n.root, phase: "builtin", rules: {}, peers: [PEER, OTHER] }],
+  });
+  await n.core.need.idle();
+  assert.equal(n.core.db.needRow(n.key, "theirs.txt")?.action, "fetch");
+  assert.equal(readFileSync(path.join(n.root, "mine.txt"), "utf8"), "mine");
+});
+
+test("an away peer still holds the take-over up when this node heard from it before, or when no peer's whole index is here", async (t) => {
+  const n = await node(t, { "x.txt": "live here" }, "bootstrapping");
+  const row = (seq: number, fields: Partial<IndexEntry> & { path: string }): IndexEntry => ({ type: FILE, size: 0, mtimeMs: 1_700_000_000_000, mode: 0o644, sha256: null, target: null, deleted: false, version: { [OTHER]: seq }, modifiedBy: OTHER, ...fields, seq });
+  // Half of OTHER's listing is here: its tombstones may still be on the way, away or not.
+  await n.core.need.storeRemote(n.key, OTHER, 0, { indexId: "other-gen-2", maxSeq: 2, digest: "0".repeat(64), prunedBelow: 0, builtinSince: null, entries: [row(1, { path: "a.txt", size: 1, sha256: sha("a") })], more: true });
+  await assert.rejects(n.bootstrap({ [PEER]: 0 }, [OTHER]), (error: Error & { code?: string }) => error.code === "not-ready");
+  // Nobody's list at all: nothing to decide this node's files against.
+  n.core.db.writeTx(() => { n.core.db.deleteCursor(n.key, OTHER); n.core.db.deleteCursor(n.key, PEER); });
+  await assert.rejects(n.bootstrap({}, [PEER, OTHER]), (error: Error & { code?: string }) => error.code === "not-ready");
+  assert.equal(n.core.db.share(n.key)!.builtinSince, null, "not switched");
 });
 
 test("rows a pull stores while the switch runs are decided under its rule too: the pass runs again", async (t) => {

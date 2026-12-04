@@ -359,7 +359,7 @@ class Core implements WorkerCore {
       case "applyBatch": this.runtime(args.share); return this.applier.applyBatch(args);
       case "bootstrap": {
         const runtime = this.runtime(args.share);
-        const result = await this.need.bootstrap(args.share, args.builtinSinceByPeer);
+        const result = await this.need.bootstrap(args.share, args.builtinSinceByPeer, args.awayPeers ?? []);
         this.emitState(runtime);
         return result;
       }

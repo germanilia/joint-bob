@@ -197,7 +197,8 @@ export const opSchemas = {
   differences: z.object({ share: z.string(), peer: z.string(), offset: z.number().int().min(0), limit: z.number().int().positive().max(200) }),
   errors: z.object({ share: z.string(), offset: z.number().int().min(0), limit: z.number().int().positive().max(200) }),
   confirmReplacedRoot: z.object({ share: z.string() }),
-  bootstrap: z.object({ share: z.string(), builtinSinceByPeer: z.record(z.string(), z.number().int()) }),
+  // awayPeers: peers main holds for away now. One this node never got a list from does not hold the take-over up (need.ts).
+  bootstrap: z.object({ share: z.string(), builtinSinceByPeer: z.record(z.string(), z.number().int()), awayPeers: z.array(z.string()).optional() }),
   /** The transfer queue: what to fetch, move or apply next (§5.4, §6.2). `inFlight` items are left out. */
   nextNeeds: z.object({
     limit: z.number().int().min(0).max(10_000),

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.357.0 — 2026-12-04
+
+- **Twins now get the projects other machines share with you:** a project that someone else owns and shares with one of your machines through a cluster used to stay on that machine only; your other twin machines got just the projects you own. A twin now passes such a project on to its twins: the project, its files, its conversations and what the owner records about it. A change to a file made on any of your twins reaches the owner through the twin that is in the cluster. When the owner stops sharing the project, it leaves your twins too. Passing on goes one step only, and the owner's secrets are not passed on.
+- **A project's folder no longer stays empty because one machine cannot be reached:** before a machine starts syncing a project, it collects the list of files from every machine that shares it. A machine it had never been able to reach, such as a cluster member behind a relay it is not admitted to, held this up for good, and the project's folder stayed empty with no error shown. Such a machine is no longer waited for once another machine's full list is here. A machine it has exchanged lists with before is still waited for.
+
 ## 2.356.12 — 2026-12-03
 
 - **Workspace cleanup explains a copy it cannot compare:** some files, such as build output and private files, are never sent to other machines, although a workspace's saved baseline lists them. A machine without them answered the hourly cleanup with an error and an error report each time. It now gives the reason, and the cleanup shows it and keeps the workspace, as before. The same holds for a workspace with a file too large to save, or of a kind that cannot be saved.

@@ -1254,8 +1254,13 @@ export class NeedEngine {
    *   with it, so the loser (on whichever side) is kept as a conflict copy.
    * A tombstone that deleted exactly the live content still wins; identical content merges. Afterwards
    * builtin_since = this node's maxSeq (served in /files/shares and index pages).
+   *
+   * A peer in `awayPeers` that this node never got a single page from (no cursor) is not waited for, as long
+   * as another peer's whole index is here: a member of the project's cluster this node has no route to would
+   * otherwise keep the project's folder empty for good. No local version can hold such a peer's counters except
+   * through a peer that is here, so its rows, whenever they come, are decided as that peer decides them.
    */
-  async bootstrap(key: string, builtinSinceByPeer: Readonly<Record<string, number>>): Promise<BootstrapResult> {
+  async bootstrap(key: string, builtinSinceByPeer: Readonly<Record<string, number>>, awayPeers: readonly string[] = []): Promise<BootstrapResult> {
     const { db, nodeId } = this.deps;
     const start = this.deps.share(key);
     if (!start) throw new Error(`File sync share not found: ${key}`);
@@ -1266,7 +1271,10 @@ export class NeedEngine {
     // take-over and be decided by the ordinary rule, where a tombstone from before it deletes a live file. So every peer's
     // whole index must be here first (the take-over asks again once those pulls are done), and none may move meanwhile.
     const cursors = () => start.peers().map((peer) => { const cursor = db.cursor(key, peer); return `${peer}:${cursor?.indexId ?? ""}:${cursor?.seq ?? -1}:${cursor?.listed ? 1 : 0}`; }).join("\n");
-    const behind = start.peers().filter((peer) => !peerCaughtUp(db.cursor(key, peer)));
+    const away = new Set(awayPeers);
+    const whole = start.peers().some((peer) => peerCaughtUp(db.cursor(key, peer)));
+    const waitedFor = (peer: string): boolean => !(whole && away.has(peer) && db.cursor(key, peer) === undefined);
+    const behind = start.peers().filter((peer) => waitedFor(peer) && !peerCaughtUp(db.cursor(key, peer)));
     if (behind.length) throw notReady(`File sync has not pulled the whole index of ${behind.join(", ")} for ${key} yet`);
     const weakRow = (peer: string, row: IndexEntry): boolean => {
       const since = Object.hasOwn(builtinSinceByPeer, peer) ? builtinSinceByPeer[peer] : undefined;
@@ -1357,7 +1365,7 @@ export class NeedEngine {
         }
       }
       if (cursors() === before) break;
-      const lagging = start.peers().filter((peer) => !peerCaughtUp(db.cursor(key, peer)));
+      const lagging = start.peers().filter((peer) => waitedFor(peer) && !peerCaughtUp(db.cursor(key, peer)));
       if (lagging.length || attempt >= BOOTSTRAP_PASSES) throw notReady(`Peers' indexes of ${key} kept changing during the switch to builtin: it runs again later`);
     }
     db.writeTx(() => db.updateShare(key, { builtinSince: db.share(key)!.maxSeq }));

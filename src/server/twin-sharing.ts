@@ -19,6 +19,7 @@ import { flushResourcePolicyDeliveries } from "./resource-policy.js";
 import { flushProjectMetadataDeliveries } from "./project-metadata.js";
 import { peerSnapshot, staleSnapshotReason } from "./peer-snapshots.js";
 import { peerFetch } from "../relay/transport.js";
+import { flushTwinRelays } from "./twin-relay.js";
 
 export const adoptionInventorySchema = z.array(z.object({id:z.string().min(1).max(300),ownerNodeId:z.string().uuid().nullable()}).strict()).max(10000);
 export type AdoptionInventory = z.infer<typeof adoptionInventorySchema>;
@@ -193,6 +194,7 @@ export async function localRepairTwinSync(db: DatabaseSync, local: string, relat
   requeuePeerPolicyDeliveries(db, local, peer);
   await flushResourcePolicyDeliveries(peer);
   await flushProjectMetadataDeliveries(peer);
+  await flushTwinRelays(peer);
   await flushSharingFiles(peer);
   return { sharedProjectIds: sharedProjectIds(db, local, peer) };
 }
@@ -219,6 +221,7 @@ export async function repairTwinSync(relationshipId: string) {
   }
   await flushResourcePolicyDeliveries(peer);
   await flushProjectMetadataDeliveries(peer);
+  await flushTwinRelays(peer);
   await flushSharingFiles(peer);
   let mismatchedProjects: Array<{ projectId: string; name: string; ownerNodeId: string | null }> = [];
   if (remoteShared) {

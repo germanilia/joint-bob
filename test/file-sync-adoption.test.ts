@@ -315,6 +315,28 @@ test("the retry delay doubles up to its cap", async () => {
   } finally { await f.cleanup(); }
 });
 
+test("the bootstrap is told which peers are away, and a report whose only missing list is an away peer's never heard from lets it go on", async () => {
+  const f = await fixture();
+  try {
+    let away = false;
+    f.engine.notReady.set(`project:${PROJECT}`, 1);
+    const machine = f.machine({ away: (peer: string) => away && peer === PEER });
+    machine.kick();
+    await machine.idle();
+    assert.equal(phaseOf(f.db, PROJECT)!.phase, "bootstrapping");
+    assert.equal(Object.hasOwn(f.engine.calls.find((entry) => entry.op === "bootstrap")!.args as object, "awayPeers"), false, "nobody away: not said");
+    const never = { ...f.engine.report("project").peers[0], caughtUp: false, peerIndexId: null };
+    machine.shareChanged({ ...f.engine.report("project"), peers: [never] });
+    await machine.idle();
+    assert.equal(f.engine.ops("bootstrap").length, 1, "a peer that is around is waited for");
+    away = true;
+    machine.shareChanged({ ...f.engine.report("project"), peers: [never] });
+    await machine.idle();
+    assert.equal(phaseOf(f.db, PROJECT)!.phase, "builtin");
+    assert.deepEqual((f.engine.calls.filter((entry) => entry.op === "bootstrap").at(-1)!.args as OpArgs["bootstrap"]).awayPeers, [PEER]);
+  } finally { await f.cleanup(); }
+});
+
 test("the bootstrap gets each peer's builtin_since and waits, without scanning again, until the peers' lists are whole", async () => {
   const f = await fixture();
   try {

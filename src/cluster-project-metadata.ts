@@ -5,7 +5,7 @@ import {
   hasCurrentResourcePolicyContext, resourcePolicyDeliveryIsCurrent, resourcePolicySchema,
   type SignedResourcePolicy,
 } from "./cluster-sharing.js";
-import { untilWriteOrLeaseEnd } from "./cluster-sharing-policy.js";
+import { projectPassedOnByTwin, untilWriteOrLeaseEnd } from "./cluster-sharing-policy.js";
 
 export const portableProjectMetadataSchema = z.object({
   name: z.string().trim().min(1).max(1000),
@@ -47,7 +47,7 @@ export function ensureProjectMetadataSchema(db: DatabaseSync): void {
 function canonicalMetadata(value: unknown): string {
   return JSON.stringify(portableProjectMetadataSchema.parse(value));
 }
-function metadataForProject(db: DatabaseSync, id: string): ProjectMetadataEnvelope["metadata"] {
+export function metadataForProject(db: DatabaseSync, id: string): ProjectMetadataEnvelope["metadata"] {
   const row = db.prepare("SELECT p.name,p.color,p.sync_folder_id,p.created_at,p.updated_at,p.workspace_id,w.label workspace_label FROM projects p JOIN workspaces w ON w.id=p.workspace_id WHERE p.id=?").get(id) as {
     name: string; color: typeof PROJECT_COLORS[number] | null; sync_folder_id: string | null; workspace_id: string; workspace_label: string; created_at: string; updated_at: string;
   };
@@ -171,7 +171,9 @@ export function projectMetadataVisible(db: DatabaseSync, local: string, id: stri
       AND c.recipient_admission=r.recipient_admission AND c.recipient_id=? AND c.generation=r.policy_generation
     WHERE r.owner_node_id=? AND r.project_id=? AND r.operation_id=json_extract(c.statement,'$.body.operationId')`)
       .all(local, owner.owner_node_id, id) as unknown as Array<{ statement: string }>;
-    return receipts.some((row) => hasCurrentResourcePolicyContext(db, local,
-      resourcePolicySchema.parse(JSON.parse(row.statement)) as SignedResourcePolicy));
+    if (receipts.some((row) => hasCurrentResourcePolicyContext(db, local,
+      resourcePolicySchema.parse(JSON.parse(row.statement)) as SignedResourcePolicy))) return true;
+    // Passed on by a twin that holds it from the owner: there is no statement from the owner to this node.
+    return policy?.deleted === 0 && projectPassedOnByTwin(db, local, id);
   });
 }

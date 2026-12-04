@@ -216,6 +216,7 @@ CREATE TABLE IF NOT EXISTS sharing_explicit_project_selections(cluster_id TEXT P
 CREATE TABLE IF NOT EXISTS sharing_resource_owners(kind TEXT NOT NULL CHECK(kind IN ('project','ticket','secret')), resource_id TEXT NOT NULL, owner_node_id TEXT NOT NULL, project_id TEXT, PRIMARY KEY(kind,resource_id), CHECK((kind='ticket' AND project_id IS NOT NULL AND length(project_id)>0) OR (kind<>'ticket' AND project_id IS NULL)));
 CREATE TABLE IF NOT EXISTS sharing_resource_shares(kind TEXT NOT NULL, resource_id TEXT NOT NULL, cluster_id TEXT NOT NULL REFERENCES sharing_clusters(id), project_id TEXT NOT NULL DEFAULT '', PRIMARY KEY(kind,resource_id,cluster_id,project_id), FOREIGN KEY(kind,resource_id) REFERENCES sharing_resource_owners(kind,resource_id));
 CREATE TABLE IF NOT EXISTS sharing_twins(left_node_id TEXT NOT NULL, right_node_id TEXT NOT NULL, PRIMARY KEY(left_node_id,right_node_id), CHECK(left_node_id < right_node_id));
+CREATE TABLE IF NOT EXISTS sharing_twin_relays(resource_id TEXT NOT NULL, holder_node_id TEXT NOT NULL, recipient_node_id TEXT NOT NULL, PRIMARY KEY(resource_id,holder_node_id,recipient_node_id));
 CREATE TABLE IF NOT EXISTS relay_sharing_groups(relay_node_id TEXT PRIMARY KEY,cluster_id TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS relay_sharing_live(relay_node_id TEXT PRIMARY KEY,epoch TEXT NOT NULL,expires_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS sharing_memberships_node_id ON sharing_memberships(node_id);
@@ -500,13 +501,69 @@ export function mayReceiveResource(db: DatabaseSync, recipientNodeId: string, ki
   // An unknown resource throws and is not kept. A valid project id is never empty, so "" stands for none.
   return untilWriteOrLeaseEnd(db, "mayReceiveResource", [recipientNodeId, kind, resourceId, projectId ?? ""], () => {
     const policy = policyResource(db, kind, resourceId); const owner = ownerOrThrow(db, policy.kind, policy.id);
-    if (recipientNodeId === owner) return true;
-    // Twins are the admin's own machines: they get the admin's things, never a member's.
-    if (isTrustedTwin(db, recipientNodeId, owner)) return twinMayReceive(db, owner, policy.kind, policy.id, projectId);
-    const rows = db.prepare(`SELECT s.cluster_id,s.project_id,s.node_ids FROM sharing_resource_shares s JOIN sharing_memberships om ON om.cluster_id=s.cluster_id AND om.node_id=?
+    if (receivesFromOwner(db, recipientNodeId, policy, owner, projectId)) return true;
+    return policy.kind === "project" && receivesThroughTwin(db, recipientNodeId, policy.id, owner);
+  });
+}
+/** From the owner itself: as the owner, as the owner's twin, or through a cluster both are in. */
+function receivesFromOwner(db: DatabaseSync, recipientNodeId: string, policy: { kind: "project" | "secret"; id: string }, owner: string, projectId?: string): boolean {
+  if (recipientNodeId === owner) return true;
+  // Twins are the admin's own machines: they get the admin's things, never a member's.
+  if (isTrustedTwin(db, recipientNodeId, owner)) return twinMayReceive(db, owner, policy.kind, policy.id, projectId);
+  const rows = db.prepare(`SELECT s.cluster_id,s.project_id,s.node_ids FROM sharing_resource_shares s JOIN sharing_memberships om ON om.cluster_id=s.cluster_id AND om.node_id=?
     JOIN sharing_memberships rm ON rm.cluster_id=s.cluster_id AND rm.node_id=? WHERE s.kind=? AND s.resource_id=?`).all(owner, recipientNodeId, policy.kind, policy.id) as unknown as ShareRow[];
-    return rows.some((row) => relaySharingGroupActive(db, row.cluster_id) && (row.node_ids === null || (JSON.parse(row.node_ids) as string[]).includes(recipientNodeId))
-      && (policy.kind !== "secret" || row.project_id === "" || (projectId === row.project_id && activeProjectShare(db, recipientNodeId, row.cluster_id, row.project_id))));
+  return rows.some((row) => relaySharingGroupActive(db, row.cluster_id) && (row.node_ids === null || (JSON.parse(row.node_ids) as string[]).includes(recipientNodeId))
+    && (policy.kind !== "secret" || row.project_id === "" || (projectId === row.project_id && activeProjectShare(db, recipientNodeId, row.cluster_id, row.project_id))));
+}
+
+/* A project another machine owns reaches the twins of a machine that holds it, though they are in
+   none of the owner's clusters: twins are one person's machines and keep the same projects. The
+   machine that holds it from the owner (the holder) passes it on, one step only: a twin that got
+   it this way does not pass it further. A row is written on both sides once the twin has taken
+   the project, so nothing is offered to a twin that does not know of it yet. */
+function localNode(db: DatabaseSync): string | undefined {
+  if (!tableFound(db, "cluster_node")) return undefined;
+  return (db.prepare("SELECT id FROM cluster_node WHERE singleton = 1").get() as { id: string } | undefined)?.id;
+}
+function receivesThroughTwin(db: DatabaseSync, nodeId: string, projectId: string, owner: string): boolean {
+  if (!tableFound(db, "sharing_twin_relays")) return false;
+  const rows = db.prepare("SELECT holder_node_id holder,recipient_node_id recipient FROM sharing_twin_relays WHERE resource_id=? AND (holder_node_id=? OR recipient_node_id=?)")
+    .all(projectId, nodeId, nodeId) as unknown as Array<{ holder: string; recipient: string }>;
+  if (!rows.length) return false;
+  const local = localNode(db);
+  // Here the holder's own standing is known and is asked again each time, so a project the owner
+  // took back stops at once. On the twin it is the holder's word, which the holder withdraws.
+  return rows.some((row) => isTrustedTwin(db, row.holder, row.recipient)
+    && (row.holder !== local || receivesFromOwner(db, row.holder, { kind: "project", id: projectId }, owner)));
+}
+/** Whether `nodeId` has the project from its owner, not passed on by a twin. */
+export function receivesProjectFromOwner(db: DatabaseSync, nodeId: string, projectId: string): boolean {
+  validateUuid(nodeId, "Node ID"); validateResourceId(projectId);
+  return untilWriteOrLeaseEnd(db, "receivesProjectFromOwner", [nodeId, projectId], () =>
+    receivesFromOwner(db, nodeId, { kind: "project", id: projectId }, ownerOrThrow(db, "project", projectId)));
+}
+/** Whether a twin passed this project on to `local`. */
+export function projectPassedOnByTwin(db: DatabaseSync, local: string, projectId: string): boolean {
+  if (!tableFound(db, "sharing_twin_relays")) return false;
+  const rows = db.prepare("SELECT holder_node_id holder FROM sharing_twin_relays WHERE resource_id=? AND recipient_node_id=?").all(projectId, local) as unknown as Array<{ holder: string }>;
+  return rows.some((row) => isTrustedTwin(db, row.holder, local));
+}
+/** The projects `holder` passes on to `recipient`, as this machine has them on record. */
+export function listTwinRelays(db: DatabaseSync, holder: string, recipient: string): string[] {
+  if (!tableFound(db, "sharing_twin_relays")) return [];
+  return (db.prepare("SELECT resource_id id FROM sharing_twin_relays WHERE holder_node_id=? AND recipient_node_id=? ORDER BY resource_id").all(holder, recipient) as unknown as Array<{ id: string }>).map((row) => row.id);
+}
+/** Replaces what `holder` passes on to `recipient` with `projectIds`. */
+export function setTwinRelays(db: DatabaseSync, holder: string, recipient: string, projectIds: readonly string[]): void {
+  validateUuid(holder, "Holder node ID"); validateUuid(recipient, "Recipient node ID");
+  for (const id of projectIds) validateResourceId(id);
+  ensureClusterSharingPolicySchema(db);
+  const wanted = [...new Set(projectIds)].sort();
+  if (JSON.stringify(wanted) === JSON.stringify(listTwinRelays(db, holder, recipient))) return;
+  inSavepoint(db, () => {
+    db.prepare("DELETE FROM sharing_twin_relays WHERE holder_node_id=? AND recipient_node_id=?").run(holder, recipient);
+    const insert = db.prepare("INSERT INTO sharing_twin_relays(resource_id,holder_node_id,recipient_node_id) VALUES (?,?,?)");
+    for (const id of wanted) insert.run(id, holder, recipient);
   });
 }
 
