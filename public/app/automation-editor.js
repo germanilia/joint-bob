@@ -488,6 +488,7 @@ export async function openAutomationEditor({ item = null, projectId = null, node
     transferNote.textContent = state.item.trigger === "webhook"
       ? "The address changes: you get a new secret address to copy after the transfer, and the old one stops working."
       : "The automation moves to the machine you pick and runs there from now on.";
+    transferNote.textContent += " Runs already started finish on their original machine.";
     transfer.hidden = false;
   }
 

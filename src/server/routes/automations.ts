@@ -28,7 +28,7 @@ import { listRuntimePeers } from "../runtime-peers.js";
 import { listProjectAutomations, signedAutomationFetch } from "../automation-peers.js";
 import { cronInputOf, cronInputSchema, cronStore, type CronRun } from "../../cron.js";
 import {
-  createAutomation, deleteWebhook, disableAutomation, getWebhook, listWebhooks, onlyTurnsOff, regenerateWebhookSecret, TELEGRAM_SENDER_FIELDS, updateAutomation, webhookDeliveries, webhookInputSchema, WebhookError,
+  createAutomation, deleteWebhook, disableAutomation, ensureWebhookSchema, getWebhook, listWebhooks, transferredWebhook, onlyTurnsOff, regenerateWebhookSecret, TELEGRAM_SENDER_FIELDS, updateAutomation, webhookDeliveries, webhookInputSchema, WebhookError,
   type Webhook, type WebhookDelivery, type WebhookInput,
 } from "../../webhooks.js";
 import { Feature, requireFeature, sendError } from "../http-auth.js";
@@ -245,6 +245,7 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
     pools: command.accountId ? listSubscriptionPools(command.accountId).filter(pool => !scope || poolCandidates(pool, "claude").every(profile => profile.shared)) : [],
   };
   if ("id" in command && transferring.has(command.id)) throw new WebhookError(409, "Webhook transfer is in progress; wait before changing it");
+  if ("id" in command && transferredWebhook(db, command.id)) throw new WebhookError(404, "Webhook not found");
   // The webhook behind a connected Telegram bot is managed from the assistant, not here.
   if ("id" in command && typeof command.id === "string" && command.action !== "history" && getWebhook(db, command.id)?.reply) throw new WebhookError(409, "Manage this webhook from the assistant's Telegram settings");
   if (command.action === "list") {
@@ -332,6 +333,10 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
     const local = await getClusterNode();
     const workspace = automationWorkspaceIdentity(db, local.id, project.type ?? "personal");
     validateAutomationTagAssignments(db, workspace.workspaceId, input.tags, workspace.ownerNodeId);
+    const id = command.bundle.id;
+    if (transferredWebhook(db, id) && getWebhook(db, id)!.target.projectId === project.id) {
+      if (!await finishSourceTransfer(db, id)) throw new WebhookError(409, "Earlier runs are still finishing on this destination");
+    }
     const installed = await installWebhookTransfer(db, command.bundle, local.id, input.trigger === "schedule" ? await scheduleEngine(input) : undefined);
     pushToTwins(db);
     return { automation: automationItem(db, installed.webhook), secret: installed.secret, bases: installed.secret ? await urlBases() : [] };
@@ -405,6 +410,40 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
   return { ok: true };
 }
 
+async function hasSourceRuns(db: Awaited<ReturnType<typeof clusterV2Database>>, id: string): Promise<boolean> {
+  const responders = await listActiveAutoResponders();
+  return webhookDeliveryPending(id) || cronStore().active(id) || responders.some(state => state.sourceRequestId && isOpenWebhookRun(db, state.sourceRequestId, id));
+}
+
+type TransferDatabase = Awaited<ReturnType<typeof clusterV2Database>>;
+const finishing = new Map<string, Promise<boolean>>();
+function finishSourceTransfer(db: TransferDatabase, id: string): Promise<boolean> {
+  const pending = finishing.get(id);
+  if (pending) return pending;
+  const cleanup = (async () => {
+    if (!transferredWebhook(db, id)) return true;
+    if (await hasSourceRuns(db, id)) return false;
+    await removeTransferredWebhook(db, id);
+    return true;
+  })().finally(() => finishing.delete(id));
+  finishing.set(id, cleanup);
+  return cleanup;
+}
+
+function scheduleSourceCleanup(db: TransferDatabase, id: string): void {
+  setTimeout(async () => {
+    try { if (await finishSourceTransfer(db, id)) return; }
+    catch (error) { console.error("Transferred automation cleanup failed", id, error); }
+    scheduleSourceCleanup(db, id);
+  }, 30_000).unref();
+}
+
+export async function resumeTransferredAutomationCleanup(): Promise<void> {
+  const db = await clusterV2Database();
+  ensureWebhookSchema(db);
+  for (const { id } of db.prepare("SELECT id FROM webhooks WHERE transferred=1").all()) scheduleSourceCleanup(db, String(id));
+}
+
 const transferring = new Set<string>();
 async function transferAutomation(command: Extract<Command, { action: "transfer" }>) {
   const db = await clusterV2Database(), local = await getClusterNode();
@@ -412,18 +451,16 @@ async function transferAutomation(command: Extract<Command, { action: "transfer"
   const hook = getWebhook(db, command.id);
   if (!hook) throw new WebhookError(404, "Webhook not found");
   if (!(await listRuntimePeers(hook.target.projectId)).some(peer => peer.id === command.nodeId)) throw new WebhookError(403, "Choose a machine sharing this webhook's project");
-  const responders = await listActiveAutoResponders();
-  // A webhook run this process delivers is pending. One from before a restart still works only while its responder is on;
-  // the record of any other such run stays open although it stopped with the node.
-  const running = webhookDeliveryPending(hook.id) || cronStore().active(hook.id) || responders.some(state => state.sourceRequestId && isOpenWebhookRun(db, state.sourceRequestId, hook.id));
-  if (transferring.has(hook.id) || running) throw new WebhookError(423, "Wait for active runs to finish before transferring");
+  if (transferring.has(hook.id) || transferredWebhook(db, hook.id)) throw new WebhookError(409, "Automation is moving or has already moved");
   transferring.add(hook.id);
   // Fail closed on any uncertain remote result. Never restore the source automatically.
   db.prepare("UPDATE webhooks SET enabled=0 WHERE id=?").run(hook.id);
   try {
     const bundle = await exportWebhookTransfer(db, hook.id);
     const result = await dispatchAutomationCommand(command.nodeId, { action: "install-transfer", bundle }) as { automation: AutomationItem; secret: string | null; bases: Array<{ id: string; label: string; base: string }> };
-    await removeTransferredWebhook(db, hook.id);
+    // Accepted runs still need their source definition, files, bindings and history to finish.
+    db.prepare("UPDATE webhooks SET transferred=1 WHERE id=?").run(hook.id);
+    if (!await finishSourceTransfer(db, hook.id)) scheduleSourceCleanup(db, hook.id);
     pushToTwins(db);
     const input = { ...bundle.input, enabled: hook.enabled };
     const updated = await dispatchAutomationCommand(command.nodeId, { action: "update", id: hook.id, input }) as { automation: AutomationItem };
