@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.357.1 — 2026-12-04
+
+- **A subscription profile can be shared while it is in use:** **Share for automation** and **Make private** were refused with "This profile is busy. Wait for its current turn to finish." whenever any turn ran on the profile, which for a profile in daily use was most of the time, and each refusal sent an error report. Sharing only decides who may start a turn on the profile, so it now changes at once; a turn already running continues, and making a profile private stops other people's automations from their next run, as before.
+
 ## 2.357.0 — 2026-12-04
 
 - **Twins now get the projects other machines share with you:** a project that someone else owns and shares with one of your machines through a cluster used to stay on that machine only; your other twin machines got just the projects you own. A twin now passes such a project on to its twins: the project, its files, its conversations and what the owner records about it. A change to a file made on any of your twins reaches the owner through the twin that is in the cluster. When the owner stops sharing the project, it leaves your twins too. Passing on goes one step only, and the owner's secrets are not passed on.
