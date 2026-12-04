@@ -16,6 +16,7 @@ import { scheduleUsageIngest } from "./usage-ingest.js";
 import { sessionListingChanged } from "./session-listing-revisions.js";
 import { autoRespondListing } from "./conversation-auto-respond.js";
 import { measureOperation } from "./server/performance-diagnostics.js";
+import { isRetiredModel } from "./retired-models.js";
 
 export { defineHarness } from "./harnesses/contract.js";
 export type { HarnessAdapter, HarnessProject } from "./harnesses/contract.js";
@@ -216,7 +217,8 @@ export async function listHarnessModels(id: HarnessId): Promise<HarnessModel[]> 
   const adapter = getHarness(id);
   const models = adapter.models;
   if (!models) throw new Error(`${adapter.label} does not list models`);
-  return measureOperation(`harness.models.${id}`, () => models());
+  return measureOperation(`harness.models.${id}`, async () =>
+    (await models()).filter((model) => !isRetiredModel(model.provider, model.id)));
 }
 
 export function harnessForProvider(provider: string): HarnessAdapter {

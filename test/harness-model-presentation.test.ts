@@ -14,11 +14,11 @@ test("Pi model catalogue supplies native provider presentation metadata", async 
     await writeFile(path.join(configPath, "models.json"), JSON.stringify({ providers: {
       "openai-codex": {
         baseUrl: "http://127.0.0.1:1", apiKey: "fixture-openai-key", api: "openai-completions",
-        models: [{ ...model, id: "fixture-gpt", name: "Fixture GPT" }],
+        models: [{ ...model, id: "fixture-gpt", name: "Fixture GPT" }, { ...model, id: "gpt-6.1-sol", name: "Retired Sol" }, { ...model, id: "gpt-6.2-sol", name: "Current Sol" }],
       },
       zai: {
         baseUrl: "http://127.0.0.1:2", apiKey: "fixture-zai-key", api: "openai-completions",
-        models: [{ ...model, id: "fixture-glm", name: "Fixture GLM" }],
+        models: [{ ...model, id: "fixture-glm", name: "Fixture GLM" }, { ...model, id: "glm-5.3", name: "Retired GLM" }, { ...model, id: "glm-5.4", name: "Current GLM" }],
       },
     } }));
     const settings = await import("../src/settings.js");
@@ -42,6 +42,8 @@ test("Pi model catalogue supplies native provider presentation metadata", async 
       assert.equal(gpt?.providerIcon, "openai");
       assert.equal(glm?.providerLabel, "GLM");
       assert.equal(glm?.providerIcon, undefined);
+      assert.equal(models.some(({ id }) => id === "gpt-6.1-sol" || id === "glm-5.3"), false, "retired releases stay out of model pickers");
+      assert.ok(models.some(({ id }) => id === "gpt-6.2-sol"), "current releases remain selectable");
     } finally {
       settings.updateSettings(previousSettings);
     }

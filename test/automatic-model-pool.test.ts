@@ -3,9 +3,9 @@ import test from "node:test";
 import * as routing from "../src/routing-policy.js";
 
 const choice = (harness: string, provider: string, id: string) => ({ harness, provider, id, label: id, thinkingLevels: ["low", "medium", "high", "max"] });
-const current = { harness: "pi", provider: "openai-codex", modelId: "gpt-6-luna" };
-const existing = choice("pi", "openai-codex", "gpt-6-luna");
-const peer = choice("pi", "openai-codex", "gpt-6.2-sol");
+const current = { harness: "pi", provider: "openai-codex", modelId: "gpt-6.2-sol" };
+const existing = choice("pi", "openai-codex", "gpt-6.2-sol");
+const peer = choice("pi", "openai-codex", "gpt-6.2-astra");
 const otherAgent = choice("claude", "claude", "sonnet");
 
 function defaultsWithScores(peerScore: number, otherScore: number) {
@@ -22,7 +22,7 @@ const rank = (models: typeof existing[], scores = defaultsWithScores(75, 80), ke
 
 test("Bob Auto keeps the current model on ties, but switches for a clear gain", () => {
   assert.deepEqual(rank([otherAgent, peer, existing]), [existing.id, peer.id, otherAgent.id]);
-  assert.equal(rank([existing, peer, otherAgent], defaultsWithScores(76, 79))[0], peer.id);
+  assert.equal(rank([existing, peer, otherAgent], defaultsWithScores(86, 79))[0], peer.id);
   assert.equal(rank([existing, peer, otherAgent], defaultsWithScores(75, 81))[0], otherAgent.id);
 });
 

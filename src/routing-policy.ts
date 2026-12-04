@@ -9,15 +9,16 @@ import { listDiscoveredHarnesses } from "./harnesses/registry.js";
 import type { HarnessModel } from "./harnesses/runtime.js";
 import { resolveDataDirectory } from "./data-directory.js";
 import { type ReplicationEvent } from "./replication.js";
+import { isRetiredModel } from "./retired-models.js";
 
 /** The routing policy of the implicit legacy cluster, where every peer sees every project. */
 export const LEGACY_CLUSTER_ID = "";
 export const ROUTING_LEVELS = 10;
-export const CODEX_ROUTING_MODELS = ["gpt-6-luna", "gpt-6-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6.2-sol", "gpt-6.2-astra"] as const;
+export const CODEX_ROUTING_MODELS = ["gpt-6.2-sol", "gpt-6.2-astra"] as const;
 const codexRoutingModels = new Set<string>(CODEX_ROUTING_MODELS);
 
 export function automaticRoutingModelAllowed(provider: string | undefined, modelId: string): boolean {
-  if (/^gpt-(?:4|5\.6)(?:[.-]|$)/i.test(modelId)) return false;
+  if (isRetiredModel(provider ?? "", modelId)) return false;
   return provider !== "openai-codex" || codexRoutingModels.has(modelId);
 }
 
@@ -302,7 +303,7 @@ export function rankAutomaticModels<T extends HarnessModel & { harness: string }
 export function scoredCandidates(defaults: RoutingDefaults, harness: string, level: string): ScoredRoutingCandidate[] {
   const category = defaults.categories.find((item) => item.level === level);
   if (!category) return [];
-  const scored = (defaults.models[harness] ?? []).flatMap((model) => {
+  const scored = (defaults.models[harness] ?? []).filter((model) => !isRetiredModel(model.provider, model.modelId)).flatMap((model) => {
     const entry = model.levels[level];
     if (model.provider === "zai" && !ZAI_ROUTING_MODELS.includes(model.modelId)) return [];
     return entry ? [{ model, candidate: { provider: model.provider, modelId: model.modelId, thinkingLevel: entry.thinkingLevel, score: entry.score, billing: model.billing, adequate: entry.score >= category.minimumScore } }] : [];

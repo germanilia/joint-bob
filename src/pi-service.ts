@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isInternalSession } from "./internal-sessions.js";
+import { isRetiredModel } from "./retired-models.js";
 import { assertClusterResourcesPresent, clusterPolicySkillPaths, prepareClusterPolicySkills } from "./cluster-agent-resources.js";
 import { withResourcePass } from "./resource-pass.js";
 import { mapWithConcurrency } from "./concurrency.js";
@@ -374,7 +375,7 @@ export async function listAvailableModels(): Promise<Array<ModelSummary & { thin
   const available = await availableModelsWithProfiles();
   const preferred = preferredModel(available);
   return available
-    .filter((model) => !isDeprecatedDefault(model) && !isSupersededGlm(model) && !model.id.startsWith("gpt-5.6-"))
+    .filter((model) => !isDeprecatedDefault(model) && !isSupersededGlm(model) && !isRetiredModel(model.provider, model.id))
     .sort((left, right) => {
       if (preferred && left.provider === preferred.provider && left.id === preferred.id) return -1;
       if (preferred && right.provider === preferred.provider && right.id === preferred.id) return 1;

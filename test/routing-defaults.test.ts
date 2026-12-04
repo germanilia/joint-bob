@@ -12,6 +12,17 @@ test("routing-defaults.json parses, every model cites its evidence, and the gene
   assert.doesNotThrow(() => validateRoutingPolicy(defaultRoutingPolicy()));
 });
 
+test("shipped routing never selects retired models", () => {
+  const retired = new Set(["gpt-6-luna", "gpt-6.1-terra", "glm-5.3", "glm-5.3-flash"]);
+  const policy = defaultRoutingPolicy();
+  for (const harness of Object.values(policy.harnesses)) {
+    for (const mapping of Object.values(harness.levels)) {
+      assert.equal(retired.has(mapping.modelId), false, `${mapping.modelId} is retired`);
+      for (const fallback of mapping.fallbacks ?? []) assert.equal(retired.has(fallback.modelId), false, `${fallback.modelId} is retired`);
+    }
+  }
+});
+
 test("Pi routes only to its subscriptions: Codex and Z.ai", () => {
   const providers = new Set(readRoutingDefaults().models.pi.map((model) => model.provider));
   assert.deepEqual([...providers].sort(), ["openai-codex", "zai"]);
@@ -72,15 +83,17 @@ test("subscriptionFirst moves API-billed candidates of a custom configuration af
 function piPolicy(fallbacks: unknown[]): RoutingPolicy {
   return routingPolicySchema.parse({
     enabled: true, classifierId: "typesafe", evalCadence: { mode: "every-n", n: 1 }, confidenceThreshold: 0.3,
-    harnesses: { pi: { levels: { "2": { provider: "openai-codex", modelId: "gpt-6-luna", thinkingLevel: "medium", description: "Git work", fallbacks } } } },
+    harnesses: { pi: { levels: { "2": { provider: "openai-codex", modelId: "gpt-6.2-sol", thinkingLevel: "medium", description: "Git work", fallbacks } } } },
   });
 }
 
 test("validateRoutingPolicy rejects a fallback with gpt-5.6-sol", () => {
+  assert.throws(() => validateRoutingPolicy(piPolicy([{ provider: "openai-codex", modelId: "gpt-6-sol", thinkingLevel: "medium" }])), /not allowed for automatic routing/);
+  assert.throws(() => validateRoutingPolicy(piPolicy([{ provider: "zai", modelId: "glm-5.3", thinkingLevel: "high" }])), /not allowed for automatic routing/);
   assert.throws(() => validateRoutingPolicy(piPolicy([{ provider: "openai-codex", modelId: "gpt-5.6-sol", thinkingLevel: "medium" }])), /not allowed for automatic routing/);
-  assert.throws(() => validateRoutingPolicy(piPolicy([{ provider: "openai-codex", modelId: "gpt-6-sol", thinkingLevel: "ultra" }])), /thinking level/);
-  assert.throws(() => validateRoutingPolicy(piPolicy([{ modelId: "gpt-6-sol", thinkingLevel: "medium" }])), /needs a provider/);
-  assert.doesNotThrow(() => validateRoutingPolicy(piPolicy([{ provider: "openai-codex", modelId: "gpt-6-sol", thinkingLevel: "medium" }])));
+  assert.throws(() => validateRoutingPolicy(piPolicy([{ provider: "openai-codex", modelId: "gpt-6.2-sol", thinkingLevel: "ultra" }])), /thinking level/);
+  assert.throws(() => validateRoutingPolicy(piPolicy([{ modelId: "gpt-6.2-sol", thinkingLevel: "medium" }])), /needs a provider/);
+  assert.doesNotThrow(() => validateRoutingPolicy(piPolicy([{ provider: "openai-codex", modelId: "gpt-6.2-astra", thinkingLevel: "medium" }])));
 });
 
 test("a saved policy without fallbacks still parses", () => {
