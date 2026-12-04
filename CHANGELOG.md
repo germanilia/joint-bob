@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.357.2 — 2026-12-04
+
+- **A background result that cannot start no longer retries every second:** when a command a conversation waited for finished but the conversation could not start its next turn, for example because Claude was signed out on the machine, the result stayed queued and was tried again on every wake-up, about once a second while anything else ran. Each try checked the sign-in again and showed the error on every open page of the conversation; one conversation repeated this 15,000 times in four hours. It now waits a minute between tries, and a new message from the person tries it again at once.
+
 ## 2.357.1 — 2026-12-04
 
 - **A subscription profile can be shared while it is in use:** **Share for automation** and **Make private** were refused with "This profile is busy. Wait for its current turn to finish." whenever any turn ran on the profile, which for a profile in daily use was most of the time, and each refusal sent an error report. Sharing only decides who may start a turn on the profile, so it now changes at once; a turn already running continues, and making a profile private stops other people's automations from their next run, as before.
