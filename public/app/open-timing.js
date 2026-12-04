@@ -8,6 +8,10 @@ import { api } from "./api.js";
  */
 let current = null;
 
+/* The node takes opens of up to 10 minutes (src/server/routes/core.ts). The ready answer that ends a longer one came
+   from a reconnect after a lost connection (a laptop asleep, a machine away), so it measures the wait, not the open. */
+const LONGEST_OPEN_MS = 600_000;
+
 /** `source`: "card" (Home, the Inbox, the board) or "list" (a project's own list and the dialogs). */
 export function startOpenTiming(source) {
   current = { startedAt: performance.now(), source, list: "listed", owner: "local", ids: [], shownMs: null, connectingMs: null };
@@ -26,13 +30,15 @@ export function markOpenStep(step) {
   if (current[key] === null) current[key] = Math.round(performance.now() - current.startedAt);
 }
 
-/** At the ready answer. One for another conversation (a new one started meanwhile) drops the timing unreported. */
+/** At the ready answer. One for another conversation (a new one started meanwhile), or one after more than
+    LONGEST_OPEN_MS, drops the timing unreported. */
 export function finishOpenTiming(ready) {
   if (!current) return;
   const done = current;
   current = null;
   if (!done.ids.some((id) => id && (id === ready?.sessionId || id === ready?.conversationId))) return;
   const readyMs = Math.round(performance.now() - done.startedAt);
+  if (readyMs > LONGEST_OPEN_MS) return;
   const body = {
     source: done.source, list: done.list, owner: done.owner,
     shownMs: done.shownMs ?? readyMs, connectingMs: done.connectingMs ?? readyMs, readyMs,
