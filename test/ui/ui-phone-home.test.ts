@@ -128,6 +128,16 @@ test("a group's heading folds it away on a tap, and the Automations tab opens th
   await page.getByTestId("phone-home").waitFor();
 });
 
+test("the phone bottom bar opens Automations and marks its tab active", async () => {
+  await page.getByTestId("phone-tab-automations").tap();
+  await page.getByTestId("control-phone-view-title").filter({ hasText: "Automations" }).waitFor();
+  assert.equal(await page.getByTestId("phone-tab-automations").getAttribute("aria-current"), "page");
+  const tab = (await page.getByTestId("phone-tab-automations").boundingBox())!;
+  assert.ok(tab.width >= 44 && tab.x + tab.width <= 390, "the new tab fits and remains tappable");
+  await page.getByTestId("phone-tab-inbox").tap();
+  await page.getByTestId("phone-home").waitFor();
+});
+
 test("filters that hide what needs you are named on Home, and Show all clears them", async () => {
   const hiddenProject = { id: "p-hidden", name: "Other project" };
   const card = (id: string, projectId: string, projectName: string) => ({

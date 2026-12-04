@@ -5,6 +5,7 @@
 
 import { openAppearance } from "./appearance.js";
 import { openTeamPicker } from "./control-team.js";
+import { currentControlView } from "./control-views.js";
 import { currentMobileView, setMobileView } from "./layout.js";
 import { openSpotlight } from "./spotlight.js";
 import { toast } from "./shell.js";
@@ -63,7 +64,7 @@ search.addEventListener("click", () => openSpotlight(""));
 function activeTab() {
   if (settingsDialog.open) return "settings";
   const view = currentMobileView();
-  if (view === "control") return body.classList.contains("team-context-active") ? "teams" : "bob";
+  if (view === "control") return currentControlView() === "automations" ? "automations" : body.classList.contains("team-context-active") ? "teams" : "bob";
   if (view === "sessions") return "projects";
   if (view === "projects") return body.classList.contains("ws-column-inbox") ? "inbox" : "projects";
   return "";
@@ -88,6 +89,7 @@ function go(tab) {
   // Leaving Settings saves what waits, as its own back button does.
   if (settingsDialog.open) byId("cancelSettingsButton").click();
   if (tab === "bob") { byId("openControlCenterButton").click(); return; }
+  if (tab === "automations") { byId("workspaceAutomationsButton").click(); return; }
   if (tab === "teams") { openTeamPicker().catch((error) => toast.error(error.message)); return; }
   window.dispatchEvent(new CustomEvent("workspace-place", { detail: { place: tab } }));
   if (currentMobileView() !== "projects") setMobileView("projects");
@@ -119,6 +121,7 @@ window.addEventListener("app-view-changed", () => {
 });
 window.addEventListener("workspace-column-changed", syncTabs);
 window.addEventListener("team-context-changed", syncTabs);
+window.addEventListener("control-view-changed", syncTabs);
 
 /* ---------- start ---------- */
 

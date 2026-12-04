@@ -64,6 +64,9 @@ test("conversation records provide drafts until a transcript replaces them", asy
     const { listHarnessSessions, refreshHarnessSessions } = await import("../src/harnesses.js");
     assert.equal((await listHarnessSessions(project)).filter((session) => session.id === id).length, 1);
     assert.ok((await listHarnessSessions(project)).some((session) => session.path === `draft:pi:${id}`));
+    records.setWebhookConversationHistory(await import("../src/cluster-v2-store.js").then(({ clusterV2Database }) => clusterV2Database()), project.id, id, randomUUID(), false, originNodeId);
+    const draft = (await listHarnessSessions(project)).find((session) => session.id === id)!;
+    assert.equal(draft.updatedAt, first.createdAt, "changing automation metadata must not make an old draft look active today");
 
     await mkdir(sessionPath, { recursive: true });
     const transcriptPath = path.join(sessionPath, `${id}.jsonl`);
