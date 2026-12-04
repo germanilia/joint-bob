@@ -180,3 +180,58 @@ test("a card clicked while its project's list is still loading opens, twice in a
   assert.equal(await page.evaluate(async () => (await import("/app/state.js")).state.activeSessionPath), card.path);
   await page.unrouteAll({ behavior: "wait" });
 });
+
+// An Inbox row's menu entry (Rename, Fork, …) opens the conversation, then runs the list's entry on the list's row. The open
+// does not wait for the project's list, and the entry looked for the row at once: it said "That conversation is no longer
+// listed" and sent an error report for a conversation that was there.
+test("an Inbox row's menu entry waits for the project's list before it runs", { timeout: 120_000 }, async (t) => {
+  const { page, node, environment } = await nativeUiFixture(t);
+  const project = node.projects.find((item) => item.name === "Joint Bob")!;
+  await page.goto(node.url);
+  await page.getByTestId("login-username-input").fill(environment.username);
+  await page.getByTestId("login-password-input").fill(environment.password);
+  await page.getByTestId("login-submit-button").click();
+  await page.locator("#loginDialog[open]").waitFor({ state: "detached" });
+
+  const card = await page.evaluate(async (projectId) => {
+    const { api } = await import("/app/api.js");
+    const { sessions } = await api(`/api/projects/${encodeURIComponent(projectId)}/sessions`);
+    const session = sessions.find((item: { draft?: boolean; path?: string }) => !item.draft && item.path);
+    return {
+      projectId, projectName: "Joint Bob", conversationId: session.conversationId ?? session.id, sessionId: session.id, path: session.path,
+      title: session.displayTitle ?? session.title, column: "review", harnessId: session.harnessId, executionNodeId: session.executionNodeId ?? null,
+      updatedAt: session.updatedAt ?? null, turnRunning: false, backgroundRunning: false,
+    };
+  }, project.id);
+  await page.evaluate(async () => {
+    const { state } = await import("/app/state.js");
+    state.activeProjectId = "another-project";
+    state.keptSessionLists.clear();
+    state.sessions = [];
+  });
+
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(`**/api/projects/${project.id}/sessions`, async (route) => { await held; await route.fallback(); });
+  const socketOpened = page.waitForEvent("websocket", {
+    predicate: (socket) => { const url = new URL(socket.url()); return url.pathname === "/ws" && url.searchParams.get("sessionPath") === card.path; },
+    timeout: 10_000,
+  });
+  try {
+    await page.evaluate(async (card) => {
+      const { openConversation } = await import("/app/control-center.js");
+      const { openSessionAction } = await import("/app/session-list.js");
+      (window as unknown as { action: Promise<string> }).action = openSessionAction(card, "rename", openConversation).then(() => "ran", (error: Error) => error.message);
+    }, card);
+    await socketOpened;
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator(".toast", { hasText: "no longer listed" }).count(), 0, "nothing says the conversation is not listed while its list is loading");
+    assert.equal(await page.locator("#renameDialog[open]").count(), 0, "the entry waits for the list's row");
+  } finally {
+    release();
+  }
+  assert.equal(await page.evaluate(() => (window as unknown as { action: Promise<string> }).action), "ran");
+  await page.locator("#renameDialog[open]").waitFor();
+  assert.equal(await page.locator(".toast", { hasText: "no longer listed" }).count(), 0);
+  await page.unrouteAll({ behavior: "wait" });
+});

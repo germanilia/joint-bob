@@ -207,6 +207,15 @@ async function olderSession(card) {
   return found;
 }
 
+/**
+ * The card's row in its project's list, for an action that needs the row itself. An open from the card does not wait for the
+ * list (openConversation), so the list still on its way is waited for here; an older conversation is asked for in the full list.
+ */
+export async function cardListedSession(card) {
+  await projectListing(card.projectId);
+  return listedSession(card) ?? await olderSession(card);
+}
+
 /** What a board card already says about its conversation, enough to open it. A card without a path waits for the list. */
 function cardSession(card) {
   if (!card.path || !card.sessionId) return null;

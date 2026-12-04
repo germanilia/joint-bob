@@ -1,6 +1,7 @@
 import { api, savePreferencesInBackground } from "./api.js";
 import { chooseConversationFeedback } from "./conversation-feedback.js";
 import { openAutomationsFor, openNewAutomation } from "./control-automations.js";
+import { cardListedSession } from "./control-center.js";
 import { clearAttachments } from "./attachments.js";
 import { renderChatSessionControls, setComposerEnabled } from "./chat-controls.js";
 import { clearChat } from "./chat-transcript.js";
@@ -529,8 +530,9 @@ export const SESSION_ACTIONS = [
 /** Opens the Inbox card's conversation (`open`), then runs the list's entry with that id on its row. */
 export async function openSessionAction(card, id, open) {
   await open(card);
-  const session = state.sessions.find((candidate) => (candidate.conversationId ?? candidate.id) === card.conversationId) ?? state.sessions.find((candidate) => candidate.path === card.path);
-  if (!session) throw new Error("That conversation is no longer listed");
+  const session = await cardListedSession(card);
+  // A card that outlived its conversation: the open already said so, and the Inbox drops it. Not an error to report.
+  if (!session) { toast("That conversation is no longer listed"); return; }
   const testid = SESSION_ACTIONS.find((action) => action.id === id).testid;
   const item = sessionMenuItems(session, true).find((candidate) => candidate.testid === testid);
   if (!item || item.disabled) throw new Error("That action is not available for this conversation");
