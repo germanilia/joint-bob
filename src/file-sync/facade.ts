@@ -184,7 +184,11 @@ export async function conversationFilesStatus(project: ProjectRecord, worktreeId
   if (!worktreeId || view.worker !== "running" || !view.enabled || !shares.length) return builtinProjectStatus(scoped, facts);
   api.fileSyncPrioritize(project.id, "worktrees", worktreeId, Date.now() + WORKTREE_PRIORITY_MS);
   const present = peers.filter((peer) => presentPeer(facts, peer) && facts.peers.get(peer)?.protocol !== 0 && facts.peers.get(peer)?.enabled !== false);
-  const pending = await api.fileSyncPendingFiles(project.id, "worktrees", worktreeId, present);
+  // A worker busy past the 2 s answer limit (a long scan) has not counted yet: the wait asks again, other errors still fail it.
+  const pending = await api.fileSyncPendingFiles(project.id, "worktrees", worktreeId, present).catch((error: unknown) => {
+    if (/File sync worker did not answer pending\b/.test((error as Error)?.message ?? "")) return undefined;
+    throw error;
+  });
   if (!pending) return { state: "syncing", remainingFiles: 0, remainingBytes: 0, message: "Checking files", engine: "builtin" };
   const share = shares[0];
   share.need = { files: pending.files + pending.waiting.files, bytes: pending.bytes + pending.waiting.bytes };
