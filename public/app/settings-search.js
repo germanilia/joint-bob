@@ -29,6 +29,7 @@ export function createSettingsSearch({ input, results, tabs, panels, isAvailable
 
   function index() {
     const entries = [];
+    const seenSettings = new Set();
     for (const tab of tabs) {
       if (!isAvailable(tab)) continue;
       const name = tabName(tab);
@@ -45,6 +46,9 @@ export function createSettingsSearch({ input, results, tabs, panels, isAvailable
         const section = element.closest("fieldset")?.querySelector("legend")?.textContent.replace(/\s+/g, " ").trim() ?? "";
         // A section's own tab reads as where it leads: "Relay › Serving".
         const key = element.matches("[role='tab']") ? `${name} › ${title}` : `${name} › ${section || name}`;
+        const identity = `${tab.dataset.settingsTab}\0${key}\0${title}`;
+        if (seenSettings.has(identity)) continue;
+        seenSettings.add(identity);
         entries.push({ tab, element, title, section, key, search: `${title} ${section} ${name}` });
       }
     }
@@ -100,8 +104,8 @@ export function createSettingsSearch({ input, results, tabs, panels, isAvailable
     path.textContent = entry.key;
     text.append(title, path);
     row.append(text);
-    // Picking on the press keeps the search box focused, so the list does not jump under the finger.
-    row.addEventListener("mousedown", (event) => { event.preventDefault(); pick(items.findIndex((item) => item.row === row)); });
+    // Click handles mouse, keyboard and touch (which does not fire mousedown on every device).
+    row.addEventListener("click", () => pick(items.findIndex((item) => item.row === row)));
     return row;
   }
 

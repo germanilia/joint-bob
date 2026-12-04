@@ -138,6 +138,28 @@ test("settings search finds a setting by its name, opens its section, and flashe
   assert.deepEqual(errors, []);
 });
 
+test("phone settings search opens error options and lists each setting once", { timeout: 120_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(node.url);
+  await page.getByTestId("login-username-input").fill(environment.username);
+  await page.getByTestId("login-password-input").fill(environment.password);
+  await page.getByTestId("login-submit-button").click();
+  await page.getByTestId("phone-tab-settings").click();
+  await page.locator("#settingsForm[data-ready='true']").waitFor();
+
+  const search = page.getByTestId("settings-search-input");
+  await search.fill("Erro");
+  const results = page.getByTestId("settings-search-result");
+  assert.equal(await results.locator("strong", { hasText: "Send errors to ntfy" }).count(), 1);
+
+  // Touch produces a click without a mouse down; tapping a result must still open its section.
+  await results.filter({ has: page.locator("strong", { hasText: "Send errors to ntfy" }) }).dispatchEvent("click");
+  assert.equal(await page.locator("#settingsForm").getAttribute("data-mobile-view"), "panel");
+  assert.equal(await page.getByTestId("settings-tab-notifications").getAttribute("aria-selected"), "true");
+  assert.equal(await search.inputValue(), "");
+});
+
 // On a phone the same list is native rows: icon, name, chevron, 48 px, the search on top. The theme in use is
 // named on an Appearance row at the top of the list, and Account opens on the six theme tiles.
 test("the phone's Settings list names the theme, and Account opens on six theme tiles that work", { timeout: 120_000 }, async (t) => {
