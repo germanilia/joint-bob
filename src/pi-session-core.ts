@@ -244,7 +244,13 @@ export async function createCoreSession(modelRuntime: ModelRuntime, inputs: PiCo
         catch (error) {
           // The saved model's provider has no sign-in on this machine ("No API key for …"). On a pool that is
           // expected: the conversation opens on the model it has, and the pool sets the model for each turn.
-          if (!await hooks.modelFromPool?.().catch(() => false)) throw error;
+          if (!await hooks.modelFromPool?.().catch(() => false)) {
+            // A conversation with a history still opens: it was moved here from a machine that is signed in
+            // to that provider, or the sign-in was removed. Refusing it left the page on "Connecting…" for
+            // good, with the history out of reach. The next turn needs a model this machine can run.
+            if (!restoredBySdk || !/No API key/i.test(error instanceof Error ? error.message : String(error))) throw error;
+            console.warn(`Conversation ${sessionId} opened without its saved model ${provider}/${modelId}: this machine is not signed in to ${provider}`);
+          }
         }
       }
       if (thinkingLevel !== undefined) await session.setThinkingLevel(thinkingLevel);

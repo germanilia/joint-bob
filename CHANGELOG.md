@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.358.5 — 2026-12-04
+
+- **A Pi conversation moved to a machine that is not signed in to its model's provider opens again:** the conversation kept its saved model (for example GPT-6 Sol from a subscription pool on the machine it came from), the new machine had no sign-in for that provider, and opening it failed with "No API key for …". The page asked again every second and stayed on **Connecting… Opening this conversation on** that machine, with the history out of reach. A conversation that already has a history now opens without that model; pick a model this machine can run before the next message. A new conversation whose model has no sign-in still fails with the reason.
+
 ## 2.358.4 — 2026-12-04
 
 - **An agent's worktree merge while the project is on another branch is a refusal, not an error report:** when the project folder's checkout was on a branch other than `main`, an agent's `merge` stopped with "Local integration requires the project checkout on main; no branch was switched" as a server error and sent an error report. It now gets the same message as a refusal, and nothing in the project changes.

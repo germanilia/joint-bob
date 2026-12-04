@@ -40,8 +40,11 @@ test("a team conversation opens on its assistant owner's pool when no account op
     ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
 
     const { createPiSession } = await import("../src/pi-service.js");
-    await assert.rejects(createPiSession({ cwd: root, projectId: project.id, sessionPath, sessionId: conversationId, conversationId: "ordinary" }),
-      /No API key for anthropic\/claude-opus-4-5/, "an ordinary conversation never borrows another person's pool");
+    // An ordinary conversation never borrows another person's pool. Its history still opens, as it must on a
+    // machine it was moved to that is not signed in to its model's provider; a new one fails clearly.
+    const ordinary = await createPiSession({ cwd: root, projectId: project.id, sessionPath, sessionId: conversationId, conversationId: "ordinary" });
+    try { assert.equal(await ordinary.modelFromPool!(), false, "an ordinary conversation never borrows another person's pool"); }
+    finally { ordinary.dispose(); }
     const handle = await createPiSession({ cwd: root, projectId: project.id, sessionPath, sessionId: conversationId, conversationId });
     try { assert.equal(await handle.modelFromPool!(), true); }
     finally { handle.dispose(); }
