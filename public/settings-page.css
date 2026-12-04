@@ -299,7 +299,8 @@ dialog:not(#settingsDialog) .settings-section-head { display: none; }
   #settingsForm .settings-exit-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   #settingsForm .settings-chevron { font-size: 30px; }
   #settingsForm[data-mobile-view="menu"] .settings-back { display: none; }
-  #settingsForm[data-mobile-view="menu"] .settings-page-title { flex-basis: 100%; padding: 2px 8px 6px; font-size: 32px; }
+  #settingsForm[data-mobile-view="menu"] .settings-head { flex-wrap: nowrap; }
+  #settingsForm[data-mobile-view="menu"] .settings-page-title { min-width: 0; padding: 2px 8px 6px; font-size: 32px; }
   #settingsForm[data-mobile-view="panel"] :is(.settings-exit, .settings-page-title) { display: none; }
   #settingsForm[data-mobile-view="panel"] .settings-current { display: grid; flex: 1; min-width: 0; }
   #settingsForm .settings-current-title { overflow: hidden; font-size: 17px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
