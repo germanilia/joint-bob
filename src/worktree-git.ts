@@ -282,7 +282,7 @@ async function localMain(git: Git, projectPath: string): Promise<string> {
   const root = await output(git, ["rev-parse", "--show-toplevel"]);
   if (await fs.realpath(root) !== await fs.realpath(projectPath)) throw new Error("Local integration requires the project to be the repository root");
   const branch = await git(["symbolic-ref", "--quiet", "--short", "HEAD"]);
-  if (branch.code !== 0 || branch.stdout.toString().trim() !== "main") throw new Error("Local integration requires the project checkout on main; no branch was switched");
+  if (branch.code !== 0 || branch.stdout.toString().trim() !== "main") throw new LocalIntegrationRefusal("Local integration requires the project checkout on main; no branch was switched");
   if (await output(git, ["ls-files", "--unmerged"])) throw new Error("Project index has unresolved conflicts");
   for (const marker of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]) {
     const file = await output(git, ["rev-parse", "--git-path", marker]);
@@ -385,7 +385,7 @@ export async function prepareLocalWorktreeCommit(projectPath: string, env: NodeJ
   return { status: "prepared", targetCommit, commit, tree, digest, paths: delta.map(file => file.file).sort() };
 }
 
-/** The project checkout cannot take a verified candidate without touching someone's uncommitted work; nothing was changed. */
+/** The project checkout cannot take this task as a local commit in its current state; nothing was changed. */
 export class LocalIntegrationRefusal extends Error {}
 
 interface LocalIntegrationJournal {
