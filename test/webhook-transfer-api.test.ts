@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { api, pairTwinNodes, seedDevEnvironment, signIn, startDevNode, stopDevNode } from "./dev-nodes.js";
-import type { Webhook } from "../src/automations.js";
+import type { Webhook } from "../src/webhooks.js";
 import { openNodeDatabase } from "../src/node-database.js";
 
 test("webhook transfer preserves settings, resources, memory and calls on the chosen machine", { timeout: 180_000 }, async () => {
@@ -32,10 +32,6 @@ test("webhook transfer preserves settings, resources, memory and calls on the ch
       // Its responder is on, as for a run picked up after a restart.
       const responder = { harnessId: "claude", provider: "claude", modelId: "test", thinkingLevel: "default", instructions: "Review", stopInstructions: "", maxResponses: 2, useTools: false, sourceRequestId: runId };
       database.prepare("INSERT INTO conversation_auto_responders(project_id,conversation_id,status,config,responses,revision,updated_at) VALUES(?,?,'active',?,0,1,?)").run(a.projects[0].id, runId, JSON.stringify(responder), new Date().toISOString());
-      assert.equal((await api(a, auth, "POST", `${url}/transfer`, { nodeId: b.nodeId })).status, 423, "running webhook cannot move");
-      assert.equal(database.prepare("SELECT enabled FROM webhooks WHERE id=?").get(id)!.enabled, 1, "rejected transfer leaves source enabled");
-      // The run's record stays open, as for a run that stopped with the node: it does not hold the transfer below.
-      database.prepare("DELETE FROM conversation_auto_responders WHERE conversation_id=?").run(runId);
     } finally { database.close(); }
     const resource = await api(a, auth, "POST", `${url}/resources`, { kind: "file", name: "rules.txt", description: "Rules", data: Buffer.from("keep me").toString("base64") });
     assert.equal(resource.status, 201);
@@ -61,6 +57,14 @@ test("webhook transfer preserves settings, resources, memory and calls on the ch
     assert.equal((await api<{ content: string }>(a, auth, "GET", `${url}/memory${suffix}`)).body.content, "Remember this");
     assert.equal((await api<{ skills: unknown[] }>(a, auth, "GET", `${url}/skills${suffix}`)).body.skills.length, 1);
     assert.equal((await api<{ calls: unknown[] }>(a, auth, "GET", `${url}/history${suffix}`)).body.calls.length, 1);
+    const source = openNodeDatabase(path.join(a.dataDir, "node.db"));
+    try {
+      assert.equal(source.prepare("SELECT status FROM conversation_auto_responders WHERE conversation_id=?").get(runId)?.status, "active");
+      assert.equal(source.prepare("SELECT status FROM automation_executions WHERE id=?").get(runId)?.status, "running");
+      assert.equal(source.prepare("SELECT COUNT(*) AS count FROM webhook_resources WHERE webhook_id=?").get(id)?.count, 1);
+      assert.equal((await api(a, auth, "POST", `${url}/run`, {})).status, 404);
+      source.prepare("DELETE FROM conversation_auto_responders WHERE conversation_id=?").run(runId);
+    } finally { source.close(); }
     const back = await api(a, auth, "POST", `${url}/transfer${suffix}`, { nodeId: a.nodeId });
     assert.equal(back.status, 200, JSON.stringify(back.body));
     await stopDevNode(servers[1]);

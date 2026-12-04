@@ -189,6 +189,7 @@ export function ensureWebhookSchema(db: DatabaseSync): void {
   if (!columns.some(column => column.name === "auto_respond")) db.exec("ALTER TABLE webhooks ADD COLUMN auto_respond TEXT");
   if (!columns.some(column => column.name === "pause_on_failure")) db.exec("ALTER TABLE webhooks ADD COLUMN pause_on_failure INTEGER NOT NULL DEFAULT 0");
   if (!columns.some(column => column.name === "owner_node_id")) db.exec("ALTER TABLE webhooks ADD COLUMN owner_node_id TEXT");
+  if (!columns.some(column => column.name === "transferred")) db.exec("ALTER TABLE webhooks ADD COLUMN transferred INTEGER NOT NULL DEFAULT 0");
   const deliveryColumns = db.prepare("PRAGMA table_info(webhook_deliveries)").all() as Array<{ name: string }>;
   if (!deliveryColumns.some((column) => column.name === "sender")) db.exec("ALTER TABLE webhook_deliveries ADD COLUMN sender TEXT");
   if (!deliveryColumns.some((column) => column.name === "session_id")) db.exec("ALTER TABLE webhook_deliveries ADD COLUMN session_id TEXT");
@@ -289,7 +290,12 @@ const targetColumns = (target: WebhookInput["target"]) => ({
 
 export function listWebhooks(db: DatabaseSync): Webhook[] {
   ensureWebhookSchema(db);
-  return (db.prepare("SELECT * FROM webhooks ORDER BY created_at, id").all() as Array<Record<string, unknown>>).map(webhookRow);
+  return (db.prepare("SELECT * FROM webhooks WHERE transferred=0 ORDER BY created_at, id").all() as Array<Record<string, unknown>>).map(webhookRow);
+}
+
+export function transferredWebhook(db: DatabaseSync, id: string): boolean {
+  ensureWebhookSchema(db);
+  return Boolean(db.prepare("SELECT 1 FROM webhooks WHERE id=? AND transferred=1").get(id));
 }
 
 export function getWebhook(db: DatabaseSync, id: string): Webhook | undefined {
@@ -302,7 +308,7 @@ export function getWebhook(db: DatabaseSync, id: string): Webhook | undefined {
 export function webhookForSecret(db: DatabaseSync, secret: string): Webhook | undefined {
   if (!WEBHOOK_SECRET_PATTERN.test(secret)) return undefined;
   ensureWebhookSchema(db);
-  const row = db.prepare("SELECT * FROM webhooks WHERE secret_hash=? AND trigger_kind='webhook'").get(hashWebhookSecret(secret)) as Record<string, unknown> | undefined;
+  const row = db.prepare("SELECT * FROM webhooks WHERE secret_hash=? AND transferred=0 AND trigger_kind='webhook'").get(hashWebhookSecret(secret)) as Record<string, unknown> | undefined;
   return row ? webhookRow(row) : undefined;
 }
 
