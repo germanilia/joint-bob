@@ -116,12 +116,12 @@ for (const source of ["scheduled", "webhook", "telegram-owner", "telegram-group"
       resolveWebhookResources: async () => ({ files: [], tools: [], skills: [] }), webhookResourceInstructions: () => "",
       persistTaskAttachments: async () => [], automationTitleInstruction: () => "", webhookMessage: () => f.message,
       telegramChatId: () => null, telegramText: () => null,
-      automationResourceContext: async () => "", attachAutomationSecrets: async () => {}, bindAutomationConversation: async () => {}, signedAutomationFetch: async () => ({ ready: true }),
+      automationResourceContext: async () => "", startTeamAutomationRequest: async () => null, attachAutomationSecrets: async () => {}, bindAutomationConversation: async () => {}, signedAutomationFetch: async () => ({ ready: true }),
       bindWebhookConversation: () => {}, setWebhookConversationHistory: () => {}, recordWebhookDelivery: () => {},
     });
     if (source === "scheduled") {
       const cron = load("server/cron.ts", f.dependency, "exports.executeCronRun = executeCronRun;");
-      await cron.executeCronRun({ id: "schedule", creatorAccountId: f.accountId, providerProfileId, assistantId: f.entry.id, projectId: "project", ownerNodeId: "node", prompt: f.message }, { id: f.requestId });
+      await cron.executeCronRun({ id: "schedule", creatorAccountId: f.accountId, providerProfileId, assistantId: f.entry.id, projectId: "project", ownerNodeId: "node", prompt: f.message, schedule: { timezone: "UTC" } }, { id: f.requestId });
       assert.deepEqual(completed, ["succeeded"]);
     } else {
       const webhook = load("server/webhooks.ts", f.dependency, "exports.deliver = deliver;");

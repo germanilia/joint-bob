@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.358.0 — 2026-12-04
+
+- **A Teams page:** open `/teams` to see only your teams, from every machine of your clusters, with the chosen team's chat beside them. The address names the team you open (`/teams/<id>`), so the page can be bookmarked or put on a phone's home screen; the app icon's shortcuts and the sidebar's ⋯ menu also open it. On a phone the list comes first, and Back returns to it from a chat.
+
 ## 2.357.9 — 2026-12-04
 
 - **A team's scheduled automations post in the team chat:** a schedule approved for a team member ran as that assistant alone, outside the team, and failed with "Assistant could not classify this message", so the briefing never arrived. Each run now starts a new conversation in the team chat, named after the schedule and the day, and the team does the work from there.

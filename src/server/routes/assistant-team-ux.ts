@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import { asNode } from '../../account-context.js';
@@ -28,6 +29,7 @@ import { announceTeamChange, getTeam, listTeamAgents, saveTeamMembers, TEAM_ROLE
 import { WebhookResourceError } from '../../webhook-resources.js';
 import { announceAssistantChanges } from '../../assistant-collaboration/twin-sync.js';
 import { browserOperation, browserRuntime } from '../browser.js';
+import { publicDir } from '../state.js';
 import { ensureSecretSharingSchema, secretGrants, setSecretGrants } from '../scoped-credentials.js';
 import { app } from '../state.js';
 import { localVoiceStatus } from '../story-voice.js';
@@ -616,6 +618,9 @@ export function registerAssistantTeamUxRoutes(): void {
       ],
     });
   });
+
+  // The Teams page (/teams, /teams/:id): the app itself, which reads the path and opens the team list and chat.
+  app.get(['/teams', '/teams/:id'], (_request, response) => { response.sendFile(path.join(publicDir, 'index.html')); });
 
   // Clean short links (/team/:id and /team/:id/:tab) that work over any Relay or Tailscale URL.
   app.get('/team/:id/:tab', (request, response) => {
