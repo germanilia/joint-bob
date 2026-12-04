@@ -46,10 +46,11 @@ test('the phone New menu creates a team, and the Teams tab switches back to it',
   const teamsTab = page.getByTestId('phone-tab-teams');
   assert.equal(await teamsTab.getAttribute('aria-current'), 'page');
 
-  const bobTab = page.getByTestId('phone-tab-bob');
-  await bobTab.click();
+  await page.getByTestId('phone-tab-inbox').click();
+  await page.getByTestId('focus-controls-button').click();
+  await page.getByTestId('focus-control-center').click();
   await page.getByTestId('control-chat').waitFor();
-  assert.equal(await bobTab.getAttribute('aria-current'), 'page');
+  assert.equal(await teamsTab.getAttribute('aria-current'), null);
   assert.equal(await page.getByTestId('team-select').inputValue(), '');
   await page.getByTestId('phone-tab-projects').click();
   await teamsTab.click();

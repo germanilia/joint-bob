@@ -374,7 +374,7 @@ export function initializeFocusUi({ openSettings, startConversation, createNote,
     window.dispatchEvent(new CustomEvent("workspace-place", { detail: { place: "projects" } }));
     setMobileView("projects");
   };
-  controlCenterTile.onclick = () => { showMenu(false); setMobileView("control"); };
+  controlCenterTile.onclick = () => { showMenu(false); elements.openControlCenterButton.click(); };
   actionButtons.focusAutomations.onclick = () => {
     showMenu(false);
     document.getElementById("workspaceAutomationsButton").click();

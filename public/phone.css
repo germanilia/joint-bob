@@ -1,5 +1,5 @@
-/* Paper · Editorial — the phone (≤ 700 px, body.focus-ui). Home (greeting, search, the three groups), the four tabs
-   Inbox · Bob · Projects · Settings, the New button, the conversation's chips and the details sheet (#focusControls).
+/* Paper · Editorial — the phone (≤ 700 px, body.focus-ui). Home (greeting, search, the three groups), the tabs
+   Inbox · Automations · Teams · Projects · Settings, the New button, the conversation's chips and the details sheet (#focusControls).
    Spec: "Layout › Phone" in docs/superpowers/specs/2026-11-10-ui-redo-paper-design.md; mock: mocks/ui-redo, the phone
    screens of "Editorial". Markup: public/index.html; behaviour: app/phone-ui.js, app/focus-ui.js, app/workspace.js.
    Touch targets are at least 44 px and text at least 13 px. Loaded after workspace.css, before paper.css. */

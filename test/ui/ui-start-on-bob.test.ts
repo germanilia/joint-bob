@@ -70,7 +70,8 @@ test("a phone opens on the Inbox, and the Inbox tab is the one marked", async ()
   assert.equal(await view(page), "projects");
   assert.equal(await page.getByTestId("phone-tab-inbox").getAttribute("aria-current"), "page");
   // Choosing another view is kept for this visit only: the next open is the Inbox again.
-  await page.getByTestId("phone-tab-bob").tap();
+  await page.getByTestId("focus-controls-button").tap();
+  await page.getByTestId("focus-control-center").tap();
   await page.locator("body.view-control").waitFor();
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByTestId("phone-home").waitFor();
