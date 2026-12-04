@@ -35,7 +35,7 @@ test('automatic summary uses the system classifier and its credential with proje
   const system = systemAiDefaults(); system.decision.model = 'laya'; system.decision.layaAccountId = secret.id;
   save(db, 'systemAI', JSON.stringify(system));
   const policy = defaultRoutingPolicy(); policy.classifierId = 'typesafe';
-  policy.harnesses.claude = { levels: { '2': { modelId: 'claude-sonnet-4-6', thinkingLevel: 'low', description: 'Project summary tier' } } };
+  policy.harnesses.claude = { levels: { '2': { modelId: 'claude-sonnet-5-5', thinkingLevel: 'low', description: 'Project summary tier' } } };
   const config = createRoutingConfig(routing, randomUUID(), 'Summary fixture', policy);
   setRoutingConfigSelection(routing, config.id);
   const classifier = getDifficultyClassifier('laya')!;
@@ -53,7 +53,7 @@ test('automatic summary uses the system classifier and its credential with proje
       { id: randomUUID() } as ProjectRecord, { harnessId: 'claude', provider: 'anthropic', modelId: 'conversation-model' }, [], 'claude', 'Summary material');
     assert.equal(calls, 1);
     assert.equal(run.source, 'classifier');
-    assert.equal(run.modelId, 'claude-sonnet-4-6');
+    assert.equal(run.modelId, 'claude-sonnet-5-5');
   } finally {
     classifier.classify = previous;
     setRoutingConfigSelection(routing, '');

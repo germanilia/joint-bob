@@ -12,7 +12,7 @@ const catalogue = [
   { value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5", supportsEffort: true, supportedEffortLevels: ["low", "high"] },
   { value: "fable", resolvedModel: "claude-fable-5-1", displayName: "Fable 5.1", supportsEffort: true, supportedEffortLevels: ["max"] },
   { value: "haiku", resolvedModel: "claude-haiku-4-5-20251001", displayName: "Haiku 4.5" },
-  { value: "claude-opus-4-8", resolvedModel: "claude-opus-4-8", displayName: "Opus 4.8", supportsEffort: true, supportedEffortLevels: ["medium"] },
+  { value: "claude-sonnet-5-5", resolvedModel: "claude-sonnet-5-5", displayName: "Sonnet 5.5", supportsEffort: true, supportedEffortLevels: ["medium"] },
 ];
 
 /** Points the Claude runtime at a fixture CLI that answers the `initialize` handshake with `models`, or fails when null. */
@@ -43,7 +43,7 @@ test("a fresh Claude session defaults to a real, selectable model from the CLI c
     assert.equal(settings.reasoning, "medium");
 
     const models = await listHarnessModels("claude");
-    assert.ok(models.some((model) => model.id === "claude-opus-4-8"), "a model reported only by the CLI is missing");
+    assert.ok(models.some((model) => model.id === "claude-sonnet-5-5"), "a model reported only by the CLI is missing");
     const selected = models.find((model) => model.id === settings.modelId);
     assert.ok(selected, "Default Claude model is missing from the runtime catalogue");
     assert.equal(selected.label, "Opus 5.5");
@@ -72,7 +72,7 @@ test("the Claude catalogue mirrors the CLI picker: same entries, order, and name
     ["opus", "Opus 5.5"],
     ["fable", "Fable 5.1"],
     ["haiku", "Haiku 4.5"],
-    ["claude-opus-4-8", "Opus 4.8"],
+    ["claude-sonnet-5-5", "Sonnet 5.5"],
   ]);
   assert.deepEqual(models.find((model) => model.id === "haiku")?.thinkingLevels, ["default"]);
   assert.deepEqual(models.find((model) => model.id === "fable")?.thinkingLevels, ["default", "max"]);
