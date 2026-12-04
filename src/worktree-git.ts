@@ -294,7 +294,8 @@ async function localMain(git: Git, projectPath: string): Promise<string> {
 }
 
 function validateLocalChanges(changes: WorktreeChanges, title: string): void {
-  if (!changes.gitBase || !COMMIT.test(changes.gitBase)) throw new Error("Worktree needs a recorded Git base before local integration");
+  // A worktree made where the project folder had no Git history (a synced copy without .git) was copied as plain files.
+  if (!changes.gitBase || !COMMIT.test(changes.gitBase)) throw new LocalIntegrationRefusal("This worktree has no Git commit to start from: it was copied from a project folder without Git history, so it cannot become a local commit; tell the user to use Merge to project in the app");
   if (changes.uncommittedPaths.length) throw new Error("Worktree inherited uncommitted project edits; separate them before integration");
   if (!title.trim() || title.length > 256 || /[\r\n\0]/.test(title)) throw new Error("Commit title must be a single line of 1–256 characters");
   const paths = [...changes.writes.map(file => file.path), ...changes.deletes];

@@ -280,6 +280,12 @@ test("installation refuses a stale candidate without modifying main or dirty fil
   assert.equal(git(root, "status", "--porcelain"), "");
 });
 
+test("a worktree copied without a Git base is refused, not failed", async t => {
+  const { root, base, changes } = await fixture(t);
+  await assert.rejects(prepare(root, { ...changes, gitBase: null }), (error: Error) => error instanceof worktreeGit.LocalIntegrationRefusal && /Merge to project/.test(error.message));
+  assert.equal(git(root, "rev-parse", "HEAD"), base);
+});
+
 test("installation protects overlapping uncommitted edits and leaves the candidate unpublished", async t => {
   const { root, base, changes } = await fixture(t);
   const candidate = await prepare(root, changes);
