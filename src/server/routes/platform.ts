@@ -27,6 +27,7 @@ import { z } from "zod";
 import { NtfyRequestError, ntfyAgentRequest, ntfyAgentRequestSchema, savedNtfyServer } from "../../ntfy-publish.js";
 import { ErrorReportingSettingsError, getErrorReportingSettings, reportError, updateErrorReportingSettings } from "../../error-reporting.js";
 import { ErrorWebhookSettingsError, errorWebhookSettings, updateErrorWebhookSettings } from "../../error-webhook.js";
+import { publishSystemAiSettings } from "../../system-ai-replication.js";
 
 app.get("/api/push/vapid-public-key", async (_request, response, next) => {
   try {
@@ -205,8 +206,13 @@ app.get("/api/error-reporting/webhook", (_request, response) => {
   response.json(errorWebhookSettings());
 });
 
-app.put("/api/error-reporting/webhook", (request, response, next) => {
-  try { response.json(updateErrorWebhookSettings(request.body)); }
+app.put("/api/error-reporting/webhook", async (request, response, next) => {
+  try {
+    const settings = updateErrorWebhookSettings(request.body);
+    // Twins report to the same destination.
+    await publishSystemAiSettings(["errorWebhook"]);
+    response.json(settings);
+  }
   catch (error) {
     if (error instanceof ErrorWebhookSettingsError) { sendError(response, 400, error.message); return; }
     next(error);
