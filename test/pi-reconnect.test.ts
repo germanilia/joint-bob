@@ -127,7 +127,7 @@ test("reopening a Pi conversation ignores saved tools unavailable on this node",
 test("picking GLM in a Pi chat adapts inherited reasoning but rejects an explicit unsupported level", async () => {
   const { id, file } = await savedConversation();
   const opened = await connect(file, id);
-  const pick = { type: "setModel", provider: "zai", modelId: "glm-5.3-flash" };
+  const pick = { type: "setModel", provider: "zai", modelId: "glm-5.4" };
   const sendControl = async (message: Record<string, unknown>) => {
     const start = opened.messages.length;
     opened.socket.send(JSON.stringify(message));
@@ -140,12 +140,12 @@ test("picking GLM in a Pi chat adapts inherited reasoning but rejects an explici
   assert.match(String(rejection?.error), /Pi reasoning level is not supported/);
   assert.equal(opened.shared.session.settings().provider, "anthropic");
   assert.equal(await sendControl(pick), undefined);
-  assert.equal(opened.shared.session.settings().modelId, "glm-5.3-flash");
+  assert.equal(opened.shared.session.settings().modelId, "glm-5.4");
   assert.equal(opened.shared.session.settings().reasoning, "high");
 
   assert.equal(await sendControl({ type: "setThinking", level: "low" }), undefined);
-  assert.equal(await sendControl({ ...pick, modelId: "glm-5.3" }), undefined);
-  assert.equal(opened.shared.session.settings().modelId, "glm-5.3");
+  assert.equal(await sendControl({ ...pick, modelId: "glm-5-turbo" }), undefined);
+  assert.equal(opened.shared.session.settings().modelId, "glm-5-turbo");
   assert.equal(opened.shared.session.settings().reasoning, "low");
 
   assert.equal(await sendControl({ ...pick, modelId: "glm-5.4" }), undefined);
