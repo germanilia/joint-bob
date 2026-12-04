@@ -103,8 +103,9 @@ app.get("/api/provider-profiles/available", route((request, response) => {
   const usage = z.enum(["interactive", "automation"]).parse(request.query.usage ?? "interactive");
   response.json({ profiles: listAccessibleProviderProfiles(owner(response), usage) });
 }));
+// Sharing changes only who may start a turn on the profile, checked as each turn starts, so a running turn does not block it.
 app.put("/api/provider-profiles/:id/sharing", route((request, response) => {
-  const selected = profile(request, response); editable(selected.id);
+  const selected = profile(request, response);
   const { shared } = z.object({ shared: z.boolean() }).strict().parse(request.body);
   response.json({ profile: setProviderProfileShared(owner(response), selected.id, shared) });
 }));
