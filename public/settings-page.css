@@ -145,6 +145,7 @@ dialog:not(#settingsDialog) .settings-section-head { display: none; }
 #settingsForm .settings-panel button.ghost:not(.settings-subtab):not(.searchable-select-trigger):hover:not(:disabled) { background: color-mix(in srgb, var(--paper-raised, var(--field)) 82%, var(--text)); }
 #settingsForm .settings-panel button.ghost.danger { color: var(--danger); }
 #settingsForm .settings-panel .ntfy-service-add > button { justify-self: start; }
+#settingsForm .error-reporting-options:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 #settingsForm .settings-panel .relay-form > button { align-self: end; justify-self: start; min-height: 38px; }
 /* A card inside a section (Harnesses, Connections) is the section itself now: no second frame or title. */
 #settingsForm .settings-panel > .engines-card, #settingsForm .settings-panel > .engines-card.provider-profiles { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
