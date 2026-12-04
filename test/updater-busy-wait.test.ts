@@ -16,14 +16,35 @@ const at = (msAgo: number, now: number) => new Date(now - msAgo).toISOString();
 test("a refusal because turns are still being finished is a wait, not a failure", () => {
   const now = Date.parse("2026-11-10T23:30:00.000Z");
   const failed = (error: string, msAgo: number) => ({ state: "failed" as const, error, updatedAt: at(msAgo, now) });
-  assert.equal(scheduledUpdateStep({ last: null, now, newer: true, turnsRecovering: 0 }), "install");
-  assert.equal(scheduledUpdateStep({ last: null, now, newer: true, turnsRecovering: 2 }), "wait", "no job is started while turns are being finished");
-  assert.equal(scheduledUpdateStep({ last: null, now, newer: false, turnsRecovering: 0 }), "nothing");
-  assert.equal(scheduledUpdateStep({ last: failed("Updater helper exited with 1", HOUR), now, newer: true, turnsRecovering: 0 }), "backoff", "a real failure still keeps the updater away");
-  assert.equal(scheduledUpdateStep({ last: failed("Updater helper exited with 1", 7 * HOUR), now, newer: true, turnsRecovering: 0 }), "install", "for six hours, not for good");
-  assert.equal(scheduledUpdateStep({ last: failed(busy, 60_000), now, newer: true, turnsRecovering: 0 }), "install", "the turn ended: the machine updates at the next look");
-  assert.equal(scheduledUpdateStep({ last: failed(busy.replace("1 conversation turn", "3 conversation turns"), 60_000), now, newer: true, turnsRecovering: 1 }), "wait");
-  assert.equal(scheduledUpdateStep({ last: { state: "succeeded", error: null, updatedAt: at(60_000, now) }, now, newer: true, turnsRecovering: 0 }), "install");
+  assert.equal(scheduledUpdateStep({ last: null, now, newer: true, turnsRecovering: 0, teamWorkRunning: 0, teamWaitedMs: 0 }), "install");
+  assert.equal(scheduledUpdateStep({ last: null, now, newer: true, turnsRecovering: 2, teamWorkRunning: 0, teamWaitedMs: 0 }), "wait", "no job is started while turns are being finished");
+  assert.equal(scheduledUpdateStep({ last: null, now, newer: false, turnsRecovering: 0, teamWorkRunning: 0, teamWaitedMs: 0 }), "nothing");
+  assert.equal(scheduledUpdateStep({ last: failed("Updater helper exited with 1", HOUR), now, newer: true, turnsRecovering: 0, teamWorkRunning: 0, teamWaitedMs: 0 }), "backoff", "a real failure still keeps the updater away");
+  assert.equal(scheduledUpdateStep({ last: failed("Updater helper exited with 1", 7 * HOUR), now, newer: true, turnsRecovering: 0, teamWorkRunning: 0, teamWaitedMs: 0 }), "install", "for six hours, not for good");
+  assert.equal(scheduledUpdateStep({ last: failed(busy, 60_000), now, newer: true, turnsRecovering: 0, teamWorkRunning: 0, teamWaitedMs: 0 }), "install", "the turn ended: the machine updates at the next look");
+  assert.equal(scheduledUpdateStep({ last: failed(busy.replace("1 conversation turn", "3 conversation turns"), 60_000), now, newer: true, turnsRecovering: 1, teamWorkRunning: 0, teamWaitedMs: 0 }), "wait");
+  assert.equal(scheduledUpdateStep({ last: { state: "succeeded", error: null, updatedAt: at(60_000, now) }, now, newer: true, turnsRecovering: 0, teamWorkRunning: 0, teamWaitedMs: 0 }), "install");
+});
+
+test("automatic updates wait while team work runs on this machine, but not for more than three hours", async () => {
+  // 2026-12-04: an automatic update restarted the app while a team's coordinator wrote an evening briefing; team turns are never resumed.
+  const now = Date.parse("2026-12-04T18:16:00.000Z");
+  assert.equal(scheduledUpdateStep({ last: null, now, newer: true, turnsRecovering: 0, teamWorkRunning: 2, teamWaitedMs: 0 }), "wait");
+  assert.equal(scheduledUpdateStep({ last: null, now, newer: true, turnsRecovering: 0, teamWorkRunning: 1, teamWaitedMs: 2 * HOUR }), "wait");
+  assert.equal(scheduledUpdateStep({ last: null, now, newer: true, turnsRecovering: 0, teamWorkRunning: 1, teamWaitedMs: 3 * HOUR }), "install", "never blocked for good");
+  assert.equal(scheduledUpdateStep({ last: null, now, newer: false, turnsRecovering: 0, teamWorkRunning: 1, teamWaitedMs: 0 }), "nothing");
+  const { runningTeamWorkCount } = await import("../src/assistant-teams/assignments.js");
+  assert.equal(await runningTeamWorkCount(), 0, "a machine without team work counts none");
+  const { teamDatabase } = await import("../src/assistant-teams/store.js");
+  const { getClusterNode } = await import("../src/cluster.js");
+  const db = await teamDatabase(), local = (await getClusterNode()).id;
+  db.prepare("INSERT INTO assistant_teams (id,cluster_id,host_node_id,project_id,executor_account_id,settings,revision) VALUES (?,?,?,?,?,?,1)").run("busy-team", "cluster", local, "busy-team-project", "account", "{}");
+  db.prepare("INSERT INTO assistant_teams (id,cluster_id,host_node_id,project_id,executor_account_id,settings,revision) VALUES (?,?,?,?,?,?,1)").run("other-team", "cluster", "another-node", "other-team-project", "account", "{}");
+  const assignment = (id: string, team: string, state: string) => db.prepare("INSERT INTO assistant_team_assignments (id,team_id,request_id,record) VALUES (?,?,?,?)").run(id, team, `request-${id}`, JSON.stringify({ id, teamId: team, state }));
+  assignment("a1", "busy-team", "running");
+  assignment("a2", "busy-team", "completed");
+  assignment("a3", "other-team", "running");
+  assert.equal(await runningTeamWorkCount(), 1, "only running work of teams hosted here counts");
 });
 
 test("with a newer release and a turn still being finished, the scheduler starts no update and looks again in three minutes", async (t) => {

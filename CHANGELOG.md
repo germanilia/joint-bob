@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.358.8 — 2026-12-04
+
+- **Automatic updates wait for a team to finish its work:** an automatic update restarted the machine while a team's coordinator was writing a scheduled evening briefing. Its members had all answered, but the coordinator's turn ended with "Request was aborted", its follow-up questions were marked uncertain, and the briefing never arrived. Team turns are not resumed after a restart, because resuming could send messages twice. Automatic updates now wait while a team turn or a member's task is running on the machine, check again every three minutes, and install once the team is idle. A team that stays busy holds an update back for at most three hours. **Update now** still updates at once.
+
 ## 2.358.7 — 2026-12-04
 
 - **The turn an update interrupted always picks up again before the messages queued behind it:** after an update restarts the machine, the interrupted turn resumes on its own. A page that reconnected first could start the conversation's next queued message at the same moment. When that message reached the agent first, the resumed turn failed with "Claude session is busy" or "Cannot change settings while Claude is working", and the interrupted work was never continued. Queued messages in that conversation now wait until the interrupted turn has picked up and finished, then run in order. **Start now** on a queued message still stops the resumed turn as before.

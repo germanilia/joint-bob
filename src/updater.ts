@@ -26,6 +26,9 @@ const CHECK_FRESH_MS = 5 * 60_000;
 const AUTO_CHECK_INTERVAL_MS = 60 * 60_000;
 const AUTO_FAILURE_BACKOFF_MS = 6 * 60 * 60_000;
 /** How soon the scheduler looks again while a newer release waits for interrupted turns to end. */
+// A restart aborts a running team turn, and team turns are never resumed (2026-12-04: an evening
+// briefing lost its final answer). So automatic updates wait for team work, but at most this long.
+const TEAM_WORK_MAX_WAIT_MS = 3 * 60 * 60_000;
 const BUSY_RECHECK_MS = 3 * 60_000;
 const JOB_STALE_MS = 30 * 60_000;
 const PEER_HEALTH_TIMEOUT_MS = 10 * 60_000;
@@ -564,28 +567,34 @@ let schedulerTicking = false;
  * ended after forty minutes and the machine would have waited until the morning). So such a
  * refusal starts no job and leaves no backoff, and the scheduler looks again in a few minutes.
  */
-export function scheduledUpdateStep(input: { last: Pick<UpdateJob, "state" | "error" | "updatedAt"> | null; now: number; newer: boolean; turnsRecovering: number }): "backoff" | "nothing" | "wait" | "install" {
+export function scheduledUpdateStep(input: { last: Pick<UpdateJob, "state" | "error" | "updatedAt"> | null; now: number; newer: boolean; turnsRecovering: number; teamWorkRunning: number; teamWaitedMs: number }): "backoff" | "nothing" | "wait" | "install" {
   const { last } = input;
   const refusedBusy = last?.state === "failed" && /still finishing \d+ conversation turn/.test(last.error ?? "");
   if (last?.state === "failed" && !refusedBusy && input.now - Date.parse(last.updatedAt) < AUTO_FAILURE_BACKOFF_MS) return "backoff";
   if (!input.newer) return "nothing";
-  return input.turnsRecovering > 0 ? "wait" : "install";
+  if (input.turnsRecovering > 0) return "wait";
+  return input.teamWorkRunning > 0 && input.teamWaitedMs < TEAM_WORK_MAX_WAIT_MS ? "wait" : "install";
 }
 
 let busyRecheck: NodeJS.Timeout | undefined;
+let teamWaitStartedAt: number | null = null;
 
 async function scheduledTick(): Promise<void> {
   reconcileUpdateJobs();
   if (fleetInProgress()) return;
   if (!getAutoUpdate() || !selfUpdateSupported() || activeUpdateJob()) return;
   const last = lastJob();
-  if (scheduledUpdateStep({ last, now: Date.now(), newer: true, turnsRecovering: 0 }) === "backoff") return;
+  if (scheduledUpdateStep({ last, now: Date.now(), newer: true, turnsRecovering: 0, teamWorkRunning: 0, teamWaitedMs: 0 }) === "backoff") return;
   const { release, error } = await checkForLatestRelease(true);
   const newer = !error && Boolean(release) && compareVersions(release!.version, appVersion()) > 0;
   const { listPendingUpdateRecoveries } = await import("./update-recovery.js");
   const turnsRecovering = newer ? (await listPendingUpdateRecoveries()).length : 0;
-  const step = scheduledUpdateStep({ last, now: Date.now(), newer, turnsRecovering });
-  if (step === "install") installLocalRelease(release!);
+  const { runningTeamWorkCount } = await import("./assistant-teams/assignments.js");
+  const teamWorkRunning = newer && !turnsRecovering ? await runningTeamWorkCount() : 0;
+  const now = Date.now();
+  if (teamWorkRunning) teamWaitStartedAt ??= now; else teamWaitStartedAt = null;
+  const step = scheduledUpdateStep({ last, now, newer, turnsRecovering, teamWorkRunning, teamWaitedMs: teamWaitStartedAt === null ? 0 : now - teamWaitStartedAt });
+  if (step === "install") { teamWaitStartedAt = null; installLocalRelease(release!); }
   else if (step === "wait" && !busyRecheck) {
     busyRecheck = setTimeout(() => { busyRecheck = undefined; scheduledCheck?.(); }, BUSY_RECHECK_MS);
     busyRecheck.unref?.();

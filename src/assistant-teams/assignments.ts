@@ -11,7 +11,8 @@ import { decideTeamMessage, listTeamDecisions } from './decisions.js';
 import { runTeamTurn, teamAssignmentDestination, teamAgentReadiness } from './runtime.js';
 import { TURN_RETRY_DELAYS_MS, teamTurnFailure } from './turn-failure.js';
 import { OPEN_CONVERSATION_DAYS, routeAppMessage, type OpenConversation } from './app-routing.js';
-import { getPersonalAssistantById, getPersonalAssistantTurn } from '../personal-assistants.js';
+import { getPersonalAssistantById, getPersonalAssistantTurn, personalAssistantDatabase } from '../personal-assistants.js';
+import { getClusterNode } from '../cluster.js';
 import { runningPromptRequestId } from '../assistant-collaboration/bridge-tools.js';
 import { formatPendingAutomationRequestsForChief, listPendingAutomationRequestsForRoot } from './automations.js';
 import {
@@ -50,6 +51,13 @@ function saveWork(db:DatabaseSync,w:TeamWork){db.prepare('INSERT INTO assistant_
 function work(db:DatabaseSync,id:string):TeamWork|undefined {const row=db.prepare('SELECT phase,record FROM assistant_team_work WHERE assignment_id=?').get(id);return row?{...JSON.parse(row.record as string),phase:row.phase}:undefined;}
 function root(db:DatabaseSync,id:string):Root {const row=db.prepare('SELECT record FROM assistant_team_roots WHERE id=?').get(id);if(!row)throw new TeamError('Unknown assignment root',404);return JSON.parse(row.record as string);}
 function assignments(db:DatabaseSync,teamId:string):TeamAssignment[] {return db.prepare('SELECT record FROM assistant_team_assignments WHERE team_id=? ORDER BY rowid').all(teamId).map(r=>JSON.parse(r.record as string));}
+/** Team turns and member assignments running on this machine now. The automatic updater waits for them, because a restart aborts a team turn and team turns are never resumed. */
+export async function runningTeamWorkCount():Promise<number> {
+ await personalAssistantDatabase();const db=await assignmentDatabase(),local=(await getClusterNode()).id;
+ const row=db.prepare(`SELECT (SELECT count(*) FROM assistant_team_assignments a JOIN assistant_teams t ON t.id=a.team_id WHERE t.host_node_id=? AND json_extract(a.record,'$.state')='running')
+  +(SELECT count(*) FROM personal_assistant_turns p JOIN assistant_team_agents g ON g.assistant_id=p.assistant_id JOIN assistant_teams t ON t.id=g.team_id WHERE t.host_node_id=? AND p.status='running') n`).get(local,local) as {n:number};
+ return row.n;
+}
 export async function readTeamWork(teamId:string):Promise<TeamWork[]> {const db=await assignmentDatabase();return assignments(db,teamId).flatMap(a=>{const w=work(db,a.id);return w?[w]:[];});}
 /** Member-visible diagnostics include held/uncertain effects; reading does not retry them. */
 export async function teamWorkStatus(member:TeamMember) {
