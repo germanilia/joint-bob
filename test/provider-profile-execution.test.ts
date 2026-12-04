@@ -177,3 +177,23 @@ test("Claude profile contexts remain independent during overlapping turns", asyn
     assert.equal(selectedClaudeConfigPath(), undefined); assert.equal(profileBusy(one.id), false);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test("a profile can be shared or made private while a turn runs on it", async () => {
+  await import("../src/server/routes/provider-profiles.js");
+  const { app } = await import("../src/server/state.js");
+  const { useProviderProfile, profileBusy } = await import("../src/provider-profiles/execution.js");
+  const layer = (app as unknown as { _router: { stack: Array<{ route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: Function }> } }> } })._router.stack
+    .find((item) => item.route?.path === "/api/provider-profiles/:id/sharing" && item.route.methods.put);
+  const share = async (id: string, shared: boolean) => {
+    let body: { profile?: { shared: boolean } } = {}, status = 200;
+    const response = { locals: { authSession: { accountId: "sharing-owner" } }, status(code: number) { status = code; return response; }, json(value: typeof body) { body = value; } };
+    await layer!.route!.stack[0].handle({ params: { id }, body: { shared } }, response, (error: unknown) => { throw error; });
+    return { status, shared: body.profile?.shared };
+  };
+  const profile = createProviderProfile("sharing-owner", { label: "Busy", provider: "openai-codex" });
+  await useProviderProfile(profile, async () => {
+    assert.equal(profileBusy(profile.id), true);
+    assert.deepEqual(await share(profile.id, true), { status: 200, shared: true });
+    assert.deepEqual(await share(profile.id, false), { status: 200, shared: false });
+  });
+});
