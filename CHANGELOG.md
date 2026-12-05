@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.358.12 — 2026-12-05
+
+- **No error report when the machine misses a control renewal:** while you work in a conversation yourself, the page renews your control of it every 20 seconds. When the machine froze for about 45 seconds, the relay answered a renewal with "HTTP 502" for it, and the page showed an error and sent an error report. A renewal the machine does not answer is now only logged in the browser console. The next renewal asks again well before your control lapses after a minute. Refusals from the machine itself, such as someone else being in control, are still shown.
+
 ## 2.358.11 — 2026-12-05
 
 - **A Pi conversation you just opened can be moved or copied:** moving or copying a new Pi conversation to another project before you had sent it anything failed with "Fork transcript could not be listed". The copy was written as a conversation with no messages, which conversation lists never show. It now arrives in the chosen project as an empty new conversation.
