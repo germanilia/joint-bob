@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.358.11 — 2026-12-05
+
+- **A Pi conversation you just opened can be moved or copied:** moving or copying a new Pi conversation to another project before you had sent it anything failed with "Fork transcript could not be listed". The copy was written as a conversation with no messages, which conversation lists never show. It now arrives in the chosen project as an empty new conversation.
+
 ## 2.358.10 — 2026-12-05
 
 - **A Claude conversation you just opened can be moved or copied:** moving or copying a new Claude conversation to another project before anything was written in it failed with "ENOENT: no such file or directory". It now arrives in the chosen project as an empty new conversation.

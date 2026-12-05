@@ -23,8 +23,13 @@ function piBranch(entries: ForkEntry[]): ForkEntry[] {
 }
 
 export function snapshotPiFork(options: HarnessForkOptions): HarnessForkSnapshot {
-  if (options.draft && !options.live) return { sessionPath: conversationDraftPath("pi", options.newSessionId), files: [] };
-  const entries = resumableHistory(options.live ? piForkEntries(options.live) as ForkEntry[] : piBranch(transcript(options.sessionPath))).map((entry) => {
+  const draft = { sessionPath: conversationDraftPath("pi", options.newSessionId), files: [] };
+  if (options.draft && !options.live) return draft;
+  const history = options.live ? piForkEntries(options.live) as ForkEntry[] : piBranch(transcript(options.sessionPath));
+  // An open conversation nobody has prompted yet is copied as a new one. Lists never show a
+  // Pi transcript without a prompt, so writing one would leave the copy nowhere to be found.
+  if (!history.some((entry) => (entry.message as ForkEntry | undefined)?.role === "user")) return draft;
+  const entries = resumableHistory(history).map((entry) => {
     const message = entry.message as Record<string, unknown> | undefined;
     return message?.role === "assistant" ? { ...entry, jointBobUsageOrigin: entry.jointBobUsageOrigin ?? options.sessionId } : entry;
   });

@@ -27,6 +27,25 @@ after(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+test("an open Pi conversation with no prompt yet moves to another project as a new conversation", async () => {
+  const opened = openChat(baseUrl, fixture.cookie, fixture.projectId, "new");
+  sockets.push(opened.socket);
+  await waitFor(opened.messages, () => opened.messages.some((frame) => frame.type === "ready"));
+  const sessionId = String(opened.messages.find((frame) => frame.type === "ready")!.sessionId);
+  const destinationPath = path.join(root, "destination");
+  await mkdir(destinationPath, { recursive: true });
+  const created = await fetch(`${baseUrl}/api/projects`, { method: "POST", headers: fixture.headers, body: JSON.stringify({ name: "Destination", path: destinationPath }) });
+  const destination = (await created.json() as { project: { id: string } }).project;
+  const response = await fetch(`${baseUrl}/api/projects/${fixture.projectId}/sessions/transfer`, {
+    method: "POST", headers: fixture.headers, body: JSON.stringify({ engine: "pi", sessionId, destinationProjectId: destination.id, mode: "move" }),
+  });
+  const body = await response.json() as { session: SessionSummary; error?: string };
+  assert.equal(response.status, 201, JSON.stringify(body));
+  assert.equal(body.session.draft, true);
+  const listed = await fetch(`${baseUrl}/api/projects/${destination.id}/sessions`, { headers: fixture.headers });
+  assert.ok((await listed.json() as { sessions: SessionSummary[] }).sessions.some((session) => session.id === body.session.id));
+});
+
 for (const state of ["unflushed", "parallel tools"] as const) {
   test(`active Pi ${state} snapshot uses completed in-memory branch without moving its leaf`, async () => {
     const opened = openChat(baseUrl, fixture.cookie, fixture.projectId, "new");
