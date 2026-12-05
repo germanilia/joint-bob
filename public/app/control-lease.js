@@ -66,7 +66,7 @@ function activeConversation() {
   return session ? { projectId: state.activeProjectId, conversationId: session.conversationId ?? session.id } : null;
 }
 
-const send = (action, target) => api("/api/control-center/lease", { method: "POST", body: JSON.stringify({ ...target, action }) });
+const send = (action, target, options) => api("/api/control-center/lease", { ...options, method: "POST", body: JSON.stringify({ ...target, action }) });
 
 /** Stops holding here. A conversation Bob is kept out of stays held on the server; only giving it back lets him in. */
 async function release({ keepOut = false } = {}) {
@@ -84,7 +84,9 @@ async function renew() {
   const current = activeConversation();
   if (!held) return;
   if (!current || current.projectId !== held.projectId || current.conversationId !== held.conversationId) { await release({ keepOut: true }); return; }
-  await send("take", held);
+  // A renewal is housekeeping: one the node did not answer (a relay's 5xx while it is frozen or restarting) is
+  // logged, and the next renewal asks again well before the minute-long lease lapses. Server refusals still alert.
+  await send("take", held, { background: true });
 }
 
 /** Takes control of a conversation and opens it over the board with its message box. */
@@ -95,7 +97,7 @@ export async function takeControl(card) {
     keptOut = (await send("take", target)).keptOut;
     held = target;
     clearInterval(timer);
-    timer = setInterval(() => renew().catch((error) => toast.error(error.message)), RENEW_MS);
+    timer = setInterval(() => renew().catch((error) => console.warn("Could not renew control of the conversation", error)), RENEW_MS);
   }
   if (!sameConversation(popupCard, target) || !document.body.classList.contains("control-popup")) await openConversation(card);
   banner.hidden = false;
