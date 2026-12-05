@@ -412,6 +412,15 @@ export async function catalogModelSummary(provider: string, modelId: string) {
   return model && { ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model) };
 }
 
+/** A provider's selectable models from the catalog a switch reads, signed in here or not, sorted by id as listAvailableModels sorts them. */
+export async function catalogProviderModels(provider: string): Promise<Array<ModelSummary & { thinkingLevels: string[] }>> {
+  await ensurePiProviderCatalog();
+  return modelRuntime.getModels(provider)
+    .filter((model) => !isDeprecatedDefault(model) && !isSupersededGlm(model) && !isRetiredModel(model.provider, model.id))
+    .sort((left, right) => left.id.localeCompare(right.id))
+    .map((model) => ({ ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model) }));
+}
+
 export async function setSessionModel(session: AgentSession, provider: string, modelId: string): Promise<ModelSummary> {
   if ("setModelById" in session && typeof session.setModelById === "function") await session.setModelById(provider, modelId);
   else await selectPiSessionModel(session, provider, modelId);

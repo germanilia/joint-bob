@@ -383,6 +383,27 @@ test("a pool tries the routed models its members hold before one none of them ho
   assert.ok(f.events.some(event => event.type === "promptRouted" && event.mapped === true && event.modelId === "gpt-terra"));
 });
 
+test("a Pi turn switching to a Claude member this node has no Claude sign-in for picks from Pi's catalog", async () => {
+  // As on a Mac whose Contigos cluster pool holds Claude on another node: this node's Pi lists no Claude models.
+  const f = fixture("pool");
+  f.connection.engine = "pi";
+  f.shared.engine = "pi";
+  let session = { provider: "zai", modelId: "glm-current", reasoning: "medium" };
+  f.shared.session.settings = () => session;
+  f.shared.session.configure = async (value: typeof session) => { session = value; };
+  const catalogs: string[] = [];
+  Object.assign(f.dependencies, {
+    poolCandidates: () => [{ id: "claude-account", profileId: "claude-account", provider: "claude", label: "claude-account" }],
+    listHarnessModels: async () => [{ provider: "zai", id: "glm-current", thinkingLevels: ["medium"] }, { provider: "openai-codex", id: "gpt-default", thinkingLevels: ["medium"] }],
+    catalogProviderModels: async (provider: string) => { catalogs.push(provider); return [{ provider: "anthropic", id: "claude-catalog", thinkingLevels: ["medium"] }]; },
+    getSettings: () => ({ digestAttachments: false, conversationDefaults: { pi: { provider: "openai-codex", modelId: "gpt-default", thinkingLevel: "medium" } } }),
+  });
+  await runAsAccount(actor("writer"), () => f.exports.dispatch(f.connection, f.queued));
+  assert.deepEqual(catalogs, ["anthropic"]);
+  assert.deepEqual(f.calls.map(call => call.profile), ["claude-account"]);
+  assert.deepEqual({ provider: session.provider, modelId: session.modelId }, { provider: "anthropic", modelId: "claude-catalog" });
+});
+
 test("an Antigravity turn in a cluster with only Claude/Codex pool subscriptions falls back to the local Antigravity subscription", async () => {
   const f = fixture("relay-pool");
   f.connection.engine = "antigravity";
