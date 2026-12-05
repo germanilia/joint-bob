@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.358.15 — 2026-12-05
+
+- **Moving a rewound Pi conversation no longer loses it:** since 2.358.11, a Pi conversation that was open and had been rewound to before its first message (a retry on another subscription account does this) was moved as an empty new conversation, and the original, whose messages were still saved, was deleted. Moving or copying it now stops with "This conversation was rewound to before its first message; send a message before moving or copying it" and leaves the conversation where it was. A new conversation you have not written in yet still moves as an empty new conversation.
+
 ## 2.358.14 — 2026-12-05
 
 - **Done and the card's details work on every card:** in a project with more than 500 conversations, the Inbox and Home showed cards for older conversations, but opening one said "Conversation not found" and pressing **Done** failed with the same error. The board lists every conversation, but these actions looked the conversation up only among the project's 500 newest. They now look it up in the same full list, so details, **Done**, **Answer** and **Push it on** work on every card.

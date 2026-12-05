@@ -46,6 +46,37 @@ test("an open Pi conversation with no prompt yet moves to another project as a n
   assert.ok((await listed.json() as { sessions: SessionSummary[] }).sessions.some((session) => session.id === body.session.id));
 });
 
+// A subscription-pool retry rewinds the open session in memory only: its active branch can be empty
+// while the transcript on disk still holds the prompt. A move must not delete that as an empty draft.
+test("an open Pi conversation rewound past its first prompt is not moved as an empty draft", async () => {
+  const opened = openChat(baseUrl, fixture.cookie, fixture.projectId, "new");
+  sockets.push(opened.socket);
+  await waitFor(opened.messages, () => opened.messages.some((frame) => frame.type === "ready"));
+  const sessionId = String(opened.messages.find((frame) => frame.type === "ready")!.sessionId);
+  const { harnessSessions } = await import("../src/server/harness-sessions.js");
+  const shared = [...harnessSessions.values()].find((candidate) => candidate.engine === "pi" && candidate.session.id === sessionId)!;
+  const manager = (shared.session as unknown as { handle: { session: { sessionManager: SessionManager } } }).handle.session.sessionManager;
+  manager.appendMessage({ role: "user", content: "rewound prompt", timestamp: Date.now() });
+  manager.appendMessage({ role: "assistant", content: [{ type: "text", text: "rewound answer" }], api: "anthropic-messages", provider: "anthropic", model: "fixture", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "stop", timestamp: Date.now() });
+  manager.resetLeaf();
+  const sourceFile = manager.getSessionFile()!;
+  assert.ok((await readFile(sourceFile, "utf8")).includes("rewound prompt"));
+  const destinationPath = path.join(root, "rewound-destination");
+  await mkdir(destinationPath, { recursive: true });
+  const created = await fetch(`${baseUrl}/api/projects`, { method: "POST", headers: fixture.headers, body: JSON.stringify({ name: "Rewound destination", path: destinationPath }) });
+  const destination = (await created.json() as { project: { id: string } }).project;
+  const response = await fetch(`${baseUrl}/api/projects/${fixture.projectId}/sessions/transfer`, {
+    method: "POST", headers: fixture.headers, body: JSON.stringify({ engine: "pi", sessionId, destinationProjectId: destination.id, mode: "move" }),
+  });
+  const body = await response.json() as { error?: string };
+  assert.equal(response.status, 409, JSON.stringify(body));
+  assert.match(body.error ?? "", /rewound to before its first message/);
+  assert.ok((await readFile(sourceFile, "utf8")).includes("rewound prompt"), "the refused move kept the source transcript");
+  const list = async (projectId: string) => (await (await fetch(`${baseUrl}/api/projects/${projectId}/sessions`, { headers: fixture.headers })).json() as { sessions: SessionSummary[] }).sessions;
+  assert.ok((await list(fixture.projectId)).some((session) => session.id === sessionId), "the source is still listed");
+  assert.deepEqual(await list(destination.id), [], "the refused move left nothing in the destination");
+});
+
 for (const state of ["unflushed", "parallel tools"] as const) {
   test(`active Pi ${state} snapshot uses completed in-memory branch without moving its leaf`, async () => {
     const opened = openChat(baseUrl, fixture.cookie, fixture.projectId, "new");
