@@ -437,11 +437,23 @@ async function offeredReasoning(settings: HarnessModelSettings, initial: Harness
   return model ? { ...settings, reasoning: nearestReasoning(model.thinkingLevels, settings.reasoning) } : settings;
 }
 
+/**
+ * The models a switch to this member can pick. A Pi turn moving to a Claude or Codex member this node has no sign-in for
+ * (a cluster pool's member held on another node) runs on that member's sign-in, so its models come from Pi's catalog.
+ * fix: "No compatible default model for claude" on a Mac without a Claude sign-in (HomeMac, 2026-12-05).
+ */
+async function poolSwitchModels(engine: HarnessId, provider: ProfileProvider): Promise<HarnessModel[]> {
+  const models = await listHarnessModels(engine);
+  if (engine !== "pi" || provider === "pi" || models.some((model) => profileProviderForRuntime(model.provider) === provider)) return models;
+  const { catalogProviderModels } = await import("../pi-service.js");
+  return [...models, ...await catalogProviderModels(provider === "claude" ? "anthropic" : provider)];
+}
+
 /** Resolve the optional harness model in the destination profile's context, before any work starts. */
 async function preparePoolSwitch(session: HarnessSession, pool: TurnSubscriptionPool, candidate: PoolProfileContext,
   initial: HarnessModelSettings): Promise<HarnessModelSettings> {
   const engine = pool.harnessId;
-  const models = await listHarnessModels(engine);
+  const models = await poolSwitchModels(engine, candidate.provider);
   const defaults = getSettings().conversationDefaults[engine];
   const settingsFor = (selected?: string) => {
     const settings = resolvePoolSwitchModel(candidate.provider, initial, selected, models, defaults);
