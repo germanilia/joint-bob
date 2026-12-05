@@ -194,6 +194,8 @@ test("origin-bound snapshot signs in on the designated browser node", { timeout:
 
     const resumed = await api(source, auth, "POST", `/browser/sessions/${sessionId}/command?nodeId=${executor.nodeId}`, { action: "resumeAgent" });
     assert.equal(resumed.status, 200, JSON.stringify(resumed.body));
+    // The person turned off agents completing sign-in codes on the browser machine: a code page waits for them again.
+    assert.equal((await api(executor, await signIn(environment, executor), "PUT", "/browser/sign-in-codes", { allowed: false })).status, 200);
     await command({ action: "navigate", url: `${origin}/mfa` });
     const mfaSession = await waitForAssertion(async () => {
       const response = await api<{ session: BrowserSessionView }>(source, auth, "GET", `/browser/sessions/${sessionId}?nodeId=${executor.nodeId}`);

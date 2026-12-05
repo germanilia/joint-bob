@@ -8,7 +8,8 @@ import test, { after, before } from "node:test";
 import { chromium, type BrowserContext } from "playwright-core";
 import WebSocket from "ws";
 import { startSupervisor } from "../scripts/joint-bob-supervisor.mjs";
-import { browserAgentIdentity, browserAgentInstructions } from "../src/browser-agent.js";
+import { browserAgentIdentity } from "../src/browser-agent.js";
+import { browserInstructionsForNode } from "../src/agent-sign-in-codes.js";
 import { BrowserRuntime } from "../src/browser-runtime.js";
 import { getClusterNode } from "../src/cluster.js";
 import { ensureConversationRecord, getConversationRecord } from "../src/conversation-records.js";
@@ -158,8 +159,8 @@ function assertBridge(run: CapturedRun, projectId: string, conversationId: strin
   assert.equal(run.url, `http://127.0.0.1:${process.env.PORT || 8790}/api/browser/agent`);
   assert.equal(run.cli, path.resolve("bin/joint-bob-browser.mjs"));
   assert.equal(run.secret, "attached-secret");
-  assert.ok(run.instructions.includes(browserAgentInstructions), "browser instructions belong in every spawn's system file");
-  assert.ok(!run.prompt.includes(browserAgentInstructions));
+  assert.ok(run.instructions.includes(browserInstructionsForNode()), "browser instructions belong in every spawn's system file");
+  assert.ok(!run.prompt.includes(browserInstructionsForNode()));
   assert.ok(!run.instructions.includes(run.token));
 }
 

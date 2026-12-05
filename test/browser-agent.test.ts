@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { startSupervisor } from "../scripts/joint-bob-supervisor.mjs";
 import { browserAgentEnvironment, browserAgentIdentity, browserAgentInstructions } from "../src/browser-agent.js";
+import { browserInstructionsForNode } from "../src/agent-sign-in-codes.js";
 import { resolveDataDirectory } from "../src/data-directory.js";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode } from "./dev-nodes.js";
 import { openChat, waitFor } from "./queued-prompt-harness.js";
@@ -84,7 +85,7 @@ test("Pi new and resumed sessions keep browser identity while shell secrets refr
     const handle = await createPiSession({ cwd, projectId: project.id, sessionPath });
     try {
       const instructions = handle.session.systemPrompt;
-      assert.ok(instructions.includes(browserAgentInstructions));
+      assert.ok(instructions.includes(browserInstructionsForNode()));
       assert.ok(instructions.includes("Repository test exception:"), "Pi must receive the isolated native browser test exception");
       for (const boundary of ["disposable HOME/data directories", "synthetic test accounts", "loopback fixture servers", "Never use real credentials", "Manual takeover pauses agent commands"]) {
         assert.ok(instructions.includes(boundary), `Pi browser instructions must retain: ${boundary}`);

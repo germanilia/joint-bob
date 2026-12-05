@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.359.2 — 2026-12-05
+
+- **Agents sign in by themselves unless you turn it off:** the Sign-in codes switch in Settings → Browser is now on by default, so agents read a one-time code from your email or ask you for it in the conversation without stopping the browser first. An agent that has website credentials attached to its conversation is also left to sign in with them, even when the sign-in form is on a different address than the saved one, and hands the sign-in to you only when it has no credential that fits or the site rejected it. An agent with no credentials still gets the sign-in card straight away, and CAPTCHA and wrong passwords still wait for you. Turn the switch off to get the earlier behaviour back.
+
 ## 2.359.1 — 2026-12-05
 
 - **A Pi turn can move to a pool's Claude or Codex account held on another machine:** when a Pi conversation's turn moved to such an account in a cluster's subscription pool, and the machine running the conversation had no Claude or Codex sign-in of its own, the turn failed with "No compatible default model for claude". The machine looked for a model to switch to only among the models it could run itself. It now also looks at the models Pi knows for that provider, because the pool account's own sign-in runs them, so the turn continues on that account.

@@ -3,6 +3,7 @@ import http from "node:http";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
+import { saveAgentSignInCodes } from "../../src/agent-sign-in-codes.js";
 import test from "node:test";
 import { BrowserRuntime } from "../../src/browser-runtime.js";
 import { chromeExecutable } from "./launch-chrome.js";
@@ -51,7 +52,8 @@ for (const engine of ["pi", "claude", "kiro"]) {
   });
 }
 
-test("matching-secret MFA remains human-only and generic Done rejects an empty page", { timeout: 30_000 }, async t => {
+test("with sign-in codes turned off, matching-secret MFA remains human-only and generic Done rejects an empty page", { timeout: 30_000 }, async t => {
+  saveAgentSignInCodes(false); t.after(() => saveAgentSignInCodes(true));
   const server = http.createServer((request, response) => {
     response.setHeader("content-type", "text/html");
     if (request.url === "/empty") response.end('<body style="height:100vh"></body>');

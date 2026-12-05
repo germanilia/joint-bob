@@ -938,7 +938,10 @@ export class BrowserRuntime {
     const observation = detectBrowserLoginStep(page).then(step => {
       if (!step || !valid()) return;
       // The person let agents complete sign-in codes; the agent asks for or reads the code itself.
-      if (step === "mfa" && agentSignInCodesAllowed()) return;
+      const signsInItself = agentSignInCodesAllowed();
+      if (step === "mfa" && signsInItself) return;
+      // An agent holding website credentials tries them first, and asks with requestLogin when none fits.
+      if (step === "credentials" && signsInItself && credentialOrigins.length > 0) return;
       const result = step === "mfa" ? "challenge" : step;
       let returnOrigin = this.requestedOrigins.get(page);
       if (!returnOrigin) try { const requested = new URL(this.store.get(session.id).url ?? "about:blank"); if (["http:", "https:"].includes(requested.protocol)) returnOrigin = requested.origin; } catch {}
