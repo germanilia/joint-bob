@@ -78,3 +78,30 @@ test('a phone opening a team link never shows the Inbox first, and the page name
   await mobile.goto(`${node.url}/teams`);
   assert.equal(await mobile.locator('link[rel="manifest"]').getAttribute('href'), '/manifest.webmanifest');
 });
+
+// 5 December: the evening briefing's answer came half an hour after it was asked, below the question and above
+// everything said since, where it was easy to miss. An answer now lands where it arrived: at the bottom.
+test('an answer that arrives after later messages shows at the bottom of the chat', { timeout: 240_000 }, async t => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  const auth = await signIn(environment, node);
+  const cluster = await api<any>(node, auth, 'POST', '/clusters', { name: 'Ninjas' });
+  const teamId = (await api<any>(node, auth, 'POST', '/assistant-teams', { clusterId: cluster.body.snapshot.body.clusterId })).body.team.id;
+  const view = (id: string, text: string, createdAt: string, finishedAt: string, result: string) => ({
+    id, shortId: id.slice(0, 6), text, state: 'completed', createdAt, subject: null,
+    assignments: [{ id: `${id}-chief`, role: 'chief', delegated: false, state: 'completed', result, startedAt: createdAt, finishedAt }],
+  });
+  // Newest first, as the server lists them.
+  const requests = [
+    view('bbbbbb-quick', 'What is on tomorrow?', '2026-12-05T18:10:00.000Z', '2026-12-05T18:12:00.000Z', 'Two meetings.'),
+    view('aaaaaa-brief', 'Coordinate the evening briefing', '2026-12-05T18:00:00.000Z', '2026-12-05T18:30:00.000Z', '# Evening briefing'),
+  ];
+  await page.route(`**/api/team-hub/${teamId}/requests**`, route => route.fulfill({ json: { requests } }));
+  await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
+  await page.goto(`${node.url}/teams/${teamId}`);
+  await page.getByText('Evening briefing', { exact: true }).waitFor({ state: 'visible', timeout: 90_000 });
+  const order = await page.getByTestId('team-work').locator('.team-turn').evaluateAll(nodes => nodes.map(node => node.textContent ?? '').filter(text => text.trim()));
+  const index = (needle: string) => order.findIndex(text => text.includes(needle));
+  assert.ok(index('Coordinate the evening briefing') < index('What is on tomorrow?'), 'questions stay where they were asked');
+  assert.ok(index('Two meetings.') < index('Evening briefing'), 'the quick answer comes first');
+  assert.equal(index('Answer to: Coordinate the evening briefing'), order.length - 1, `the late answer is last and names its request: ${JSON.stringify(order.map(text => text.slice(0, 60)))}`);
+});

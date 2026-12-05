@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.360.2 — 2026-12-05
+
+- **A team's late answer shows at the bottom of its chat:** an answer was drawn under its question, so a briefing that took half an hour to answer appeared above everything said since and was easy to miss. Each answer is now its own entry at the time it arrived, headed with the request it answers.
+
 ## 2.360.1 — 2026-12-05
 
 - **A team's sign-in carries over to its next request:** a browser profile made in one of a team's conversations belonged only to that conversation, so a later request, which runs in a new conversation, could not use it. The Chief answered "Your existing browser profile isn't shared with this conversation" instead of fetching what was asked. A profile made in a team's conversation now belongs to the whole team, and profiles made before this release are shared with their team once. You can still unshare one in Settings → Browser → Profiles, and it stays unshared.

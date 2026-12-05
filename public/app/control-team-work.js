@@ -432,7 +432,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     const empty = makeNode('p', 'team-muted team-thread-empty');
     if (roster.length > 1) empty.textContent = 'Say what you want the team to do.';
     else empty.append(makeNode('span', 'team-spinner'), `${coordinatorName()} is joining…`);
-    list.replaceChildren(...(shown.length ? shown.map(turn) : [empty]));
+    list.replaceChildren(...(shown.length ? timeline(shown) : [empty]));
     return true;
   }
 
@@ -557,7 +557,16 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     return card;
   }
 
-  /** One request and what came of it, read top to bottom: what was asked, who was asked, the answer. */
+  /** Requests where they were asked and answers where they arrived: a long answer lands at the bottom, not above later messages. */
+  function timeline(views) {
+    const entries = views.flatMap(view => {
+      const { asked, answer } = turn(view);
+      return answer ? [{ at: view.createdAt, node: asked }, answer] : [{ at: view.createdAt, node: asked }];
+    });
+    return entries.sort((left, right) => Date.parse(left.at) - Date.parse(right.at)).map(entry => entry.node);
+  }
+
+  /** One request and what came of it: what was asked and who was asked, and the answer as its own entry at the time it came. */
   function turn(view) {
     const item = makeNode('article', 'team-turn'); item.dataset.state = view.state; item.title = `#${view.shortId} · ${ago(view.createdAt)}`;
     if (view.text !== SETUP_OPENER) {
@@ -576,33 +585,38 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       const finding = makeNode('p', 'team-muted team-thinking');
       finding.append(makeNode('span', 'team-spinner'), 'Finding the right conversation…');
       item.append(finding, turnActions(view, null));
-      return item;
+      return { asked: item, answer: null };
     }
     if (publisher?.reason === 'subject_clarification') {
       item.append(whichConversation(publisher), turnActions(view, null));
-      return item;
+      return { asked: item, answer: null };
     }
     for (const part of view.assignments.filter(entry => entry.delegated)) item.append(delegatedLine(view, part));
+    // A finished answer is its own entry at the time it came; whatever follows it (a stop, a retry) goes with it.
+    let end = item, answer = null;
     if (publisher?.result) {
+      end = makeNode('article', 'team-turn team-turn-answer'); end.dataset.state = view.state; end.title = item.title;
+      if (view.text !== SETUP_OPENER) end.append(makeNode('p', 'team-muted team-turn-answers', `Answer to: ${view.text.length > 90 ? `${view.text.slice(0, 90)}…` : view.text}`));
       const reply = bubble(who, 'team-msg-reply');
-      if (publisher.finishedAt) reply.firstChild.append(' · ', timeNode(publisher.finishedAt, 'team-msg-time'));
+      reply.firstChild.append(' · ', timeNode(publisher.finishedAt, 'team-msg-time'));
       const body = makeNode('div', 'markdown');
       renderMarkdown(body, publisher.result);
       reply.append(body);
-      item.append(reply);
+      end.append(reply);
+      answer = { at: publisher.finishedAt, node: end };
     }
     const failed = view.assignments.find(entry => entry.error);
-    if (failed) item.append(makeNode('p', 'team-turn-error', failureText(failed)));
+    if (failed) end.append(makeNode('p', 'team-turn-error', failureText(failed)));
     if (['running', 'queued'].includes(view.state) && !failed?.retryAt) {
       const thinking = makeNode('p', 'team-muted team-thinking');
       thinking.append(makeNode('span', 'team-spinner'), `${who} is thinking… `, elapsedNode(view.createdAt));
-      item.append(thinking);
+      end.append(thinking);
     }
     const why = view.assignments.find(entry => entry.reason && REASONS[entry.reason])?.reason;
-    if (!failed && ['stopped', 'needs_you'].includes(view.state) && why && why !== 'awaiting_proposal_approval') item.append(makeNode('p', 'team-muted', `${who}: ${REASONS[why]}`));
-    if (view.state === 'cancelled') item.append(makeNode('p', 'team-muted', 'Cancelled'));
-    item.append(turnActions(view, publisher));
-    return item;
+    if (!failed && ['stopped', 'needs_you'].includes(view.state) && why && why !== 'awaiting_proposal_approval') end.append(makeNode('p', 'team-muted', `${who}: ${REASONS[why]}`));
+    if (view.state === 'cancelled') end.append(makeNode('p', 'team-muted', 'Cancelled'));
+    end.append(turnActions(view, publisher));
+    return { asked: item, answer };
   }
 
   function setMembers(next) {
