@@ -134,6 +134,7 @@ export class BrowserStore {
         this.db.prepare("INSERT OR IGNORE INTO browser_migrations (id, appliedAt) VALUES ('profile-grants-conversation-backfill', ?)").run(new Date().toISOString());
       }
       this.migrateGrantScopes();
+      this.shareTeamProfiles();
       this.db.exec("COMMIT");
     } catch (error) { this.db.exec("ROLLBACK"); this.db.close(); throw error; }
   }
@@ -164,6 +165,20 @@ export class BrowserStore {
      looked for every time. Nothing is remembered inside a transaction: a rollback takes a table made
      in it away again. */
   private readonly tablesFound = new Set<string>();
+  /** A team's project is its members' shared work: a profile made in it belongs to the whole team. */
+  isTeamProject(projectId: string): boolean {
+    return this.tableExists("assistant_team_projects") && Boolean(this.db.prepare("SELECT 1 FROM assistant_team_projects WHERE project_id = ?").get(projectId));
+  }
+
+  /** Profiles made in a team's conversations before that rule reach the whole team once; a later unshare stays. */
+  private shareTeamProfiles(): void {
+    if (!this.tableExists("assistant_team_projects") || this.db.prepare("SELECT 1 FROM browser_migrations WHERE id = 'team-profiles-shared-with-team'").get()) return;
+    this.db.prepare(`INSERT OR IGNORE INTO browser_profile_grants (profileId, scope, projectId, createdAt)
+      SELECT p.id, 'project', p.projectId, ? FROM browser_profiles p WHERE p.projectId IN (SELECT project_id FROM assistant_team_projects)
+        AND NOT EXISTS (SELECT 1 FROM browser_profile_grants g WHERE g.profileId = p.id AND g.scope = 'project' AND g.projectId = p.projectId)`).run(new Date().toISOString());
+    this.db.prepare("INSERT OR IGNORE INTO browser_migrations (id, appliedAt) VALUES ('team-profiles-shared-with-team', ?)").run(new Date().toISOString());
+  }
+
   private tableExists(name: string): boolean {
     if (this.tablesFound.has(name)) return true;
     const exists = Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.360.1 — 2026-12-05
+
+- **A team's sign-in carries over to its next request:** a browser profile made in one of a team's conversations belonged only to that conversation, so a later request, which runs in a new conversation, could not use it. The Chief answered "Your existing browser profile isn't shared with this conversation" instead of fetching what was asked. A profile made in a team's conversation now belongs to the whole team, and profiles made before this release are shared with their team once. You can still unshare one in Settings → Browser → Profiles, and it stays unshared.
+- **A team's link opens as the team:** on a phone, a team's link (/teams/…) opened on the Inbox and moved to the team only once it had loaded, and it showed the app's tabs along the bottom. It now opens straight on the team, without the tabs.
+- **Install a team on your phone:** a team's page now offers to install that team as an app of its own, even when Joint Bob itself is already installed. Its icon opens the team's chat.
+
 ## 2.360.0 — 2026-12-05
 
 - **Share a team with other clusters:** a team was visible only in the one cluster it was created in. Its Channels & Settings tab now has a "Shared with" list of the clusters the team's host machine belongs to. Tick a cluster and every machine and person in it gets the team in full: they see it in their team list, send it work, read the answers and get its conversations. Only the administrator of the host machine can change the list, the team's own cluster always stays ticked, and unticking a cluster removes the team there at once without deleting anything. Deleting a team stays with its own cluster. As before, a team's Members, Memory and Storage tabs open only on its host machine.

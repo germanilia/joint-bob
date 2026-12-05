@@ -291,3 +291,6 @@ body.bob-desk.teams-view.projects-collapsed .ws-side > .team-sidebar-section { d
 .team-wizard-body { min-height: 180px; }
 .team-wizard-footer { justify-content: flex-end; align-items: center; margin-top: 14px; }
 .team-wizard-footer > span { margin-right: auto; }
+/* A team's own page has no app tabs underneath: the team is the whole page. */
+body.teams-view #phoneTabs { display: none !important; }
+body.focus-ui.teams-view:is(.view-projects, .view-sessions, .view-control) .shell { padding-bottom: 0; }

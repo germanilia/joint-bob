@@ -337,8 +337,12 @@ export class BrowserRuntime {
       for (let n = 2; labels.has(label); n++) label = `Default ${n}`;
       const created = this.store.createProfile(start.projectId, start.profileName ?? label);
       // A new profile attaches to exactly the conversation that created it, wherever that
-      // conversation runs; anything wider is an explicit share.
-      this.store.grantProfileAccess(created.id, { scope: "conversation", projectId: start.projectId, conversationId: start.conversationId }, accessNodeId);
+      // conversation runs; anything wider is an explicit share. A team's conversations are
+      // one team's work, so a profile made in one is the team's: the next request signs in with it.
+      const grant = this.store.isTeamProject(start.projectId)
+        ? { scope: "project" as const, projectId: start.projectId }
+        : { scope: "conversation" as const, projectId: start.projectId, conversationId: start.conversationId };
+      this.store.grantProfileAccess(created.id, grant, accessNodeId);
       start = { ...start, profileId: created.id };
     }
     return this.launchSession(start, undefined, undefined, credentialOrigins, accessNodeId);

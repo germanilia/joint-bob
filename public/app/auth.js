@@ -115,6 +115,8 @@ export function revealApplication() {
     instead, and the key set to "last" reopens the view the person left. */
 const START_VIEW_KEY = "joint-bob-start-view";
 function startingView(preferences) {
+  // The Teams page opens straight on its teams; the Inbox is not shown on the way.
+  if (state.teamsPage) return "control";
   const linked = state.initialSessionId || state.initialSessionPath || state.initialProjectId;
   if (!linked && localStorage.getItem(START_VIEW_KEY) !== "last") {
     // The phone opens on the Inbox, which is its home; wider screens open on Bob.
