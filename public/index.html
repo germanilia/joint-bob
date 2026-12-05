@@ -989,6 +989,8 @@
       <form method="dialog" class="dialog-card error-publish-card">
         <div class="dialog-heading"><h2 id="publishErrorTitle">Publish error</h2><p>Choose a destination and check what will be shared.</p></div>
         <label>Send to <select id="publishErrorDestination"></select></label>
+        <p class="settings-hint">Destinations are saved for this node in Settings → Notifications.</p>
+        <button class="ghost compact" id="publishErrorCreate" data-testid="publish-error-create" data-admin-only type="button" hidden>Create destination</button>
         <div class="error-publish-preview" id="publishErrorPreview" hidden>
           <span class="settings-hint">Preview</span>
           <strong id="publishErrorCategory"></strong>
@@ -1001,6 +1003,19 @@
         <p id="publishErrorStatus" class="settings-hint" role="status"></p>
         <div class="dialog-actions"><button class="ghost" id="publishErrorClose" value="cancel">Cancel</button><button class="primary" id="publishErrorSend" type="button" disabled>Publish error</button></div>
       </form>
+    </dialog>
+
+    <dialog id="errorDestinationEditor" aria-labelledby="errorDestinationHeading">
+      <div class="dialog-card error-destination-editor">
+        <h2 id="errorDestinationHeading">Add destination</h2>
+        <label>Destination type <select id="errorDestinationType"><option value="teams">Microsoft Teams</option><option value="slack">Slack</option><option value="ntfy">ntfy</option><option value="custom">Custom URL</option></select></label>
+        <label>Name <input id="errorDestinationName" maxlength="100" placeholder="Engineering alerts" /></label>
+        <label>Channel description <input id="errorDestinationLabel" maxlength="120" placeholder="Engineering / AI alerts" /></label>
+        <div id="errorDestinationWebhook"><label><span id="errorDestinationUrlLabel">Webhook URL</span><input id="errorDestinationUrl" type="password" autocomplete="off" maxlength="4096" /></label><p id="errorDestinationHelp" class="settings-hint"></p></div>
+        <div id="errorDestinationNtfy" hidden><label>ntfy service <select id="errorDestinationService"></select></label><label>Topic <input id="errorDestinationTopic" maxlength="64" /></label></div>
+        <p id="errorDestinationStatus" class="settings-hint" role="status"></p>
+        <div class="error-settings-actions"><button class="ghost danger" id="errorDestinationRemove" type="button" hidden>Remove</button><button class="ghost" id="errorDestinationCancel" type="button">Cancel</button><button class="primary" id="errorDestinationSave" type="button">Save destination</button></div>
+      </div>
     </dialog>
 
     <dialog id="settingsDialog" data-testid="settings-dialog">
@@ -1283,15 +1298,6 @@
             <p class="settings-hint">People signed in to this node can publish errors from conversations they can open. Only node admins can publish system errors. These settings never send anything automatically.</p>
             <div class="error-settings-heading"><strong>Where to publish</strong><button class="ghost compact" id="errorDestinationAdd" type="button">Add destination</button></div>
             <ul class="settings-list error-destinations" id="errorDestinationList"></ul>
-            <div class="error-destination-editor" id="errorDestinationEditor" hidden>
-              <h3 id="errorDestinationHeading">Add destination</h3>
-              <label>Destination type <select id="errorDestinationType"><option value="teams">Microsoft Teams</option><option value="slack">Slack</option><option value="ntfy">ntfy</option><option value="custom">Custom URL</option></select></label>
-              <label>Name <input id="errorDestinationName" maxlength="100" placeholder="Engineering alerts" /></label>
-              <label>Channel description <input id="errorDestinationLabel" maxlength="120" placeholder="Engineering / AI alerts" /></label>
-              <div id="errorDestinationWebhook"><label><span id="errorDestinationUrlLabel">Webhook URL</span><input id="errorDestinationUrl" type="password" autocomplete="off" maxlength="4096" /></label><p id="errorDestinationHelp" class="settings-hint"></p></div>
-              <div id="errorDestinationNtfy" hidden><label>ntfy service <select id="errorDestinationService"></select></label><label>Topic <input id="errorDestinationTopic" maxlength="64" /></label></div>
-              <div class="error-settings-actions"><button class="ghost danger" id="errorDestinationRemove" type="button" hidden>Remove</button><button class="ghost" id="errorDestinationCancel" type="button">Cancel</button><button class="primary" id="errorDestinationSave" type="button">Save destination</button></div>
-            </div>
             <div class="error-settings-heading"><strong>Suggested destinations</strong></div>
             <p class="settings-hint">The suggestion is selected in the preview. You can change it for each error.</p>
             <label>Conversation errors <select id="errorDefaultConversation"></select></label>

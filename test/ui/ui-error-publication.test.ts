@@ -27,6 +27,33 @@ test("publish a captured system error to a saved ntfy destination from Settings"
   await page.getByTestId("ntfy-service-add-button").click();
   await page.getByTestId("ntfy-service-list").getByText("Test service").waitFor();
 
+  const queued = page.waitForResponse(response => response.url().endsWith("/api/client-errors") && response.status() === 202);
+  await page.evaluate(() => console.error("Database write lock not obtained for /Users/test/project/index.db"));
+  await queued;
+  await page.locator("#recentSystemErrors summary").click();
+  await page.locator("#systemErrorCause").selectOption("infrastructure");
+  const openPreview = page.locator("#systemErrorList li").filter({ hasText: "Database write lock not obtained" }).getByRole("button", { name: "Publish…" });
+  await openPreview.click();
+  const preview = page.getByRole("dialog", { name: "Publish error" });
+  await preview.getByText("System error · Infrastructure").waitFor();
+  assert.equal(await preview.locator("#publishErrorSend").isDisabled(), true);
+  const create = preview.getByRole("button", { name: "Create destination" });
+  assert.equal(await create.isVisible(), true, "admins can create the first destination from the preview");
+  await create.click();
+  await page.locator("#errorDestinationCancel").click();
+  await create.click();
+  await page.locator("#errorDestinationType").selectOption("ntfy");
+  await page.locator("#errorDestinationService").selectOption({ label: "Test service" });
+  await page.locator("#errorDestinationName").fill("Preview fixture");
+  await page.locator("#errorDestinationTopic").fill("preview-errors");
+  await page.getByRole("button", { name: "Save destination" }).click();
+  await preview.locator("#publishErrorDestination option:checked").filter({ hasText: "Preview fixture · ntfy" }).waitFor({ state: "attached" });
+  assert.equal(await preview.locator("#publishErrorSend").isEnabled(), true);
+  assert.match(await preview.locator("#publishErrorSummary").innerText(), /Database write lock/);
+  assert.equal(published.length, 0, "creating a destination must not send the error");
+  await preview.getByRole("button", { name: "Cancel" }).click();
+  await page.locator("#errorDestinationList").getByText("Preview fixture", { exact: true }).waitFor();
+
   await page.getByRole("button", { name: "Add destination" }).click();
   await page.locator("#errorDestinationType").selectOption("ntfy");
   await page.locator("#errorDestinationService").selectOption({ label: "Test service" });
@@ -36,14 +63,7 @@ test("publish a captured system error to a saved ntfy destination from Settings"
   const saved = page.locator("#errorSettingsStatus").getByText("Suggestions saved.");
   await page.locator("#errorDefaultSystem").selectOption({ label: "On-call fixture · ntfy" });
   await saved.waitFor();
-  const queued = page.waitForResponse(response => response.url().endsWith("/api/client-errors") && response.status() === 202);
-  await page.evaluate(() => console.error("Database write lock not obtained for /Users/test/project/index.db"));
-  await queued;
-  assert.equal(published.length, 0, "capturing an error does not publish it");
-
-  await page.locator("#recentSystemErrors summary").click();
-  await page.locator("#systemErrorCause").selectOption("infrastructure");
-  await page.locator("#systemErrorList li").filter({ hasText: "Database write lock not obtained" }).getByRole("button", { name: "Publish…" }).click();
+  await openPreview.click();
   const dialog = page.getByRole("dialog", { name: "Publish error" });
   await dialog.getByText("System error · Infrastructure").waitFor();
   assert.match(await dialog.locator("#publishErrorSummary").innerText(), /\[path\]/);
