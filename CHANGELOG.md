@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.358.14 — 2026-12-05
+
+- **Done and the card's details work on every card:** in a project with more than 500 conversations, the Inbox and Home showed cards for older conversations, but opening one said "Conversation not found" and pressing **Done** failed with the same error. The board lists every conversation, but these actions looked the conversation up only among the project's 500 newest. They now look it up in the same full list, so details, **Done**, **Answer** and **Push it on** work on every card.
+
 ## 2.358.13 — 2026-12-05
 
 - **A team's long answers show in full in its chat:** the team chat showed only the first 6,000 characters of an answer and did not say anything was missing. A morning briefing with sections for four sources showed the first two; the other two were stored but never shown. The chat now shows the whole answer. Another machine of the cluster that is told the request ended still gets at most its first 10,000 characters, which is all an earlier release accepts.

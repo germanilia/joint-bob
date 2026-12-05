@@ -218,3 +218,44 @@ test("a conversation marked done can still be marked reviewed when 50 live conve
   });
   assert.equal(marked.status, 204, await marked.text());
 });
+
+test("a card for a conversation past the project's first 500 opens its detail and can be marked done", { timeout: 60_000 }, async () => {
+  const { cookie, headers } = auth;
+  const fixture = await createFixture(node, headers, "cards");
+  const targetFile = path.join(fixture.sessionDir, "oldest.jsonl");
+  const targetPath = `claude:${targetFile}`;
+  const now = Date.now();
+  await writeFile(targetFile, `${claudeRecord(fixture.projectPath, "user", "oldest")}\n${claudeRecord(fixture.projectPath, "assistant", "done")}\n`);
+  await utimes(targetFile, new Date(now - 600_000), new Date(now - 600_000));
+  for (let index = 0; index < 500; index++) {
+    const filler = path.join(fixture.sessionDir, `newer-${String(index).padStart(3, "0")}.jsonl`);
+    const at = new Date(now - index * 1000);
+    await writeFile(filler, `${claudeRecord(fixture.projectPath, "user", `newer ${index}`)}\n`);
+    await utimes(filler, at, at);
+  }
+  // The Inbox and the board list every conversation, so the oldest one has a card there.
+  const listAll = async () => {
+    const response = await fetch(`${node.baseUrl}/api/projects/${fixture.projectId}/sessions?all=1`, { headers: { Cookie: cookie } });
+    assert.equal(response.status, 200);
+    return (await response.json() as { sessions: Array<{ id: string; conversationId?: string; path: string; doneAt?: string }> }).sessions;
+  };
+  const deadline = Date.now() + 20_000;
+  let target: { id: string; conversationId?: string } | undefined;
+  do {
+    target = (await listAll()).find((session) => session.path === targetPath);
+    if (target) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  } while (Date.now() < deadline);
+  assert.ok(target, "Timed out waiting for the oldest conversation");
+  const ref = { projectId: fixture.projectId, conversationId: target.conversationId ?? target.id };
+
+  const detail = await fetch(`${node.baseUrl}/api/control-center/cards/detail?${new URLSearchParams(ref)}`, { headers: { Cookie: cookie } });
+  assert.equal(detail.status, 200, await detail.text());
+  const done = await fetch(`${node.baseUrl}/api/control-center/cards/done`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ ...ref, feedback: { rating: "unimportant", description: "" } }),
+  });
+  assert.equal(done.status, 200, await done.text());
+  assert.ok((await listAll()).find((session) => session.path === targetPath)?.doneAt, "the conversation is marked done");
+});

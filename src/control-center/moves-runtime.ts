@@ -145,7 +145,8 @@ export function createMoveEnvironment(session: AuthSession): MoveEnvironment {
       const project = (await projects).find((candidate) => candidate.id === ref.projectId);
       if (!project) return null;
       await noteUnannouncedRunChanges();
-      const found = (await sharedProjectSessions(project, session.userId, session.accountId)).find((candidate) => (candidate.conversationId ?? candidate.id) === ref.conversationId);
+      // Uncapped, as the board and the Inbox list them: a card for a conversation past a project's first 500 still acts (2026-12-05).
+      const found = (await sharedProjectSessions(project, session.userId, session.accountId, false, Infinity)).find((candidate) => (candidate.conversationId ?? candidate.id) === ref.conversationId);
       if (!found) return null;
       const local = await getClusterNode();
       // The owner is read where it is recorded: the list is kept for a while and would still name the old machine just after a move.
