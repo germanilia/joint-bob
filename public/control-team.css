@@ -263,3 +263,8 @@ body.bob-desk.teams-view.projects-collapsed .ws-side > .team-sidebar-section { d
   body.teams-view .team-sidebar-copy strong { font-size: 15.5px; }
   body.teams-view .team-sidebar-copy small { font-size: 12.5px; }
 }
+
+/* A member's browser waiting for the person to sign in or enter a code (control-team-work.js renderSignIns). */
+.team-signin-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.team-signin-live { width: 100%; }
+.team-signin-live:empty { display: none; }

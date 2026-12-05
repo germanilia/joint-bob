@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.358.16 — 2026-12-05
+
+- **A team member's sign-in or code request shows in the team's chat:** when a member's browser stopped at a sign-in, a text-message code or an approval it must not answer itself, the card for it went to the member's own conversation, which nobody opens. The team's coordinator said to complete it in the card, but the team chat had none. While the team is working, each such request now shows in the team chat with the member's name and what it needs. **Open the sign-in** shows the live page there: type the code into the page, choose **Done**, and the member carries on. The code goes to the browser, not into the chat.
+
 ## 2.358.15 — 2026-12-05
 
 - **Moving a rewound Pi conversation no longer loses it:** since 2.358.11, a Pi conversation that was open and had been rewound to before its first message (a retry on another subscription account does this) was moved as an empty new conversation, and the original, whose messages were still saved, was deleted. Moving or copying it now stops with "This conversation was rewound to before its first message; send a message before moving or copying it" and leaves the conversation where it was. A new conversation you have not written in yet still moves as an empty new conversation.

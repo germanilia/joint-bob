@@ -3,7 +3,8 @@ import { api as request } from './api.js';
 import { renderMarkdown } from '../markdown.js';
 import { makeNode, makeButton } from './relay-ui.js';
 import { makeLoading, openExecutionDetailModal, openInlineBrowserLogin, openMemberConnectionsModal } from './control-team-modals.js';
-import { toast } from './shell.js';
+import { confirmAction, toast } from './shell.js';
+import { createBrowserViewer } from './browser-viewer.js';
 
 const api = (path, options = {}) => request(path, { ...options, ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
 /** Sent for the person when they press New team, so Chief speaks first; the chat does not show it as their message. */
@@ -63,6 +64,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   const proposalsList = makeNode('div', 'team-work-proposals'); proposalsList.dataset.testid = 'team-work-proposals';
   const accessList = makeNode('div', 'team-work-access'); accessList.dataset.testid = 'team-work-access';
   const automationsList = makeNode('div', 'team-work-automations'); automationsList.dataset.testid = 'team-work-automations';
+  const signInList = makeNode('div', 'team-work-signins'); signInList.dataset.testid = 'team-work-signins';
   const form = makeNode('div', 'team-work-form');
   const target = makeNode('select'); target.dataset.testid = 'team-work-role'; target.setAttribute('aria-label', 'Send to');
   const text = makeNode('textarea'); text.dataset.testid = 'team-work-message'; text.rows = 1; text.placeholder = 'Message your team…';
@@ -79,6 +81,8 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   let sideSignature = '';
   let lastAccessSignature = '';
   let recentlyGrantedNote = null;
+  let signInKey = '';
+  let signInViewer = null;
   const run = fn => () => Promise.resolve().then(fn).catch(fail);
   const nameOf = role => roster.find(member => member.role === role)?.name || `/${role}`;
   const coordinatorName = () => roster.find(member => member.coordinator)?.name || 'Chief';
@@ -383,6 +387,43 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     );
   }
 
+  /**
+   * A member's browser that stopped at a sign-in, a code or a challenge it must not answer itself. The card for it
+   * belongs to the member's own conversation, which nobody watches, so it is shown here, in the team's chat.
+   */
+  function renderSignIns(sessions) {
+    const roles = new Map(lastRequests.flatMap(view => view.assignments.filter(part => part.conversationId).map(part => [part.conversationId, part.role])));
+    const pending = sessions.filter(row => row.state === 'running' && row.loginRequest && row.id && row.nodeId && roles.has(row.conversationId));
+    const key = JSON.stringify(pending.map(row => [row.id, row.loginRequest.id]));
+    if (key === signInKey) return false;
+    signInKey = key;
+    signInViewer?.dispose(); signInViewer = null;
+    signInList.replaceChildren(...pending.map(row => signInCard(row, roles.get(row.conversationId))));
+    return true;
+  }
+
+  function signInCard(row, role) {
+    const item = makeNode('article', 'team-record team-proposal-card team-signin-card');
+    item.dataset.testid = `team-signin-${row.id}`;
+    item.append(makeNode('strong', '', `${nameOf(role)} needs you to sign in`),
+      makeNode('p', 'team-muted', row.loginRequest.label || `Sign in to ${row.loginRequest.expectedOrigin}`),
+      makeNode('p', 'team-muted', 'Type the code or password into the page below. It goes straight to the browser, not into the chat.'));
+    const live = makeNode('div', 'team-signin-live browser-login-inline browser-login-mfa-message');
+    const open = makeButton('Open the sign-in', `team-signin-open-${row.id}`, () => {
+      signInViewer?.dispose();
+      open.hidden = true;
+      signInViewer = createBrowserViewer(live, {
+        api: request, identity: { projectId: row.projectId, engine: row.engine, conversationId: row.conversationId, appNodeId: row.appNodeId },
+        sessionId: row.id, nodeId: row.nodeId, confirm: confirmAction, loginMode: true,
+        onClose: () => { signInViewer?.dispose(); signInViewer = null; live.replaceChildren(); open.hidden = false; },
+        isCurrent: () => isCurrent() && live.isConnected,
+      });
+    });
+    open.className = 'primary compact';
+    item.append(open, live);
+    return item;
+  }
+
   function renderThread() {
     const shown = lastRequests.filter(view => !focus || view.subject?.id === focus).slice(0, 30).reverse();
     const signature = JSON.stringify([shown, roster, focus, conversations().length]);
@@ -429,9 +470,13 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     for (const node of list.querySelectorAll('[data-since]')) node.textContent = duration(node.dataset.since);
     if (proposalsChanged) proposalsList.replaceChildren(...proposals.map(proposalRow));
     const accessChanged = renderAccess();
+    // Asking every browser machine is not free: only while the team has work under way.
+    const working = isLocal && lastRequests.some(view => ['running', 'queued', 'needs_you'].includes(view.state));
+    const signInsChanged = renderSignIns(working ? (await api('/api/browser/sessions', quiet).catch(() => ({ sessions: [] }))).sessions ?? [] : []);
+    if (!isCurrent()) return;
     automationsList.replaceChildren(...(automationsRes.requests ?? []).filter(r => r.state === 'pending_chief').map(r => automationCard(r, true)));
     renderSide(allAccess);
-    if (atBottom && (messagesChanged || proposalsChanged || accessChanged)) thread.scrollTop = thread.scrollHeight;
+    if (atBottom && (messagesChanged || proposalsChanged || accessChanged || signInsChanged)) thread.scrollTop = thread.scrollHeight;
   };
 
   const act = (verb, shortId) => run(async () => { await api(`/api/team-hub/${encodeURIComponent(teamId)}/${verb}`, { method: 'POST', body: { ref: shortId } }); await refresh(); });
@@ -611,12 +656,12 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   const sendRow = makeNode('div', 'team-send-row');
   sendRow.append(text, sendBtn);
   form.append(away, replyTo, target, sendRow);
-  thread.append(list, sending, proposalsList, accessList, automationsList);
+  thread.append(list, sending, proposalsList, accessList, signInList, automationsList);
   const column = makeNode('div', 'team-thread-column');
   column.append(thread, form);
   node.append(side, column);
   refresh().catch(fail);
   timer = setInterval(() => refresh().catch(fail), 4000);
-  function stop() { clearInterval(timer); }
+  function stop() { clearInterval(timer); signInViewer?.dispose(); signInViewer = null; }
   return { node, setMembers, refresh, stop, latestRequests: () => lastRequests };
 }
