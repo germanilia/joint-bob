@@ -20,6 +20,7 @@ import {
   type SharedResourceKind,
 } from "./cluster-sharing-policy.js";
 import { ensureTwinSchema } from "./cluster-twins.js";
+import { teamProjectClusterIds } from "./assistant-teams/shared-clusters.js";
 
 export type PolicyKind = "project" | "secret";
 export type SharingContext =
@@ -439,10 +440,9 @@ export function updateResourceSharing(
   validateMutation(local, kind, id, expected);
   if (kind === "ticket") throw new Error("Ticket sharing is inherited from its project");
   const parsedShares = z.array(resourceShare).parse(shares);
-  if (kind === 'project' && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_team_projects'").get()) {
-    const team = db.prepare('SELECT cluster_id FROM assistant_team_projects WHERE project_id=?').get(id) as { cluster_id: string } | undefined;
-    if (team && parsedShares.some(share => share.clusterId !== team.cluster_id || share.nodeIds || share.projectId)) throw new ResourceSharingError('Dedicated team projects belong only to their selected cluster', 403);
-  }
+  // A team's project goes only to the team's own cluster and the clusters the team is shared with.
+  const teamClusters = kind === 'project' ? teamProjectClusterIds(db, id) : undefined;
+  if (teamClusters && parsedShares.some(share => !teamClusters.includes(share.clusterId) || share.nodeIds || share.projectId)) throw new ResourceSharingError('Dedicated team projects belong only to their selected cluster', 403);
   return transaction(db, () => {
     const prior = mutablePolicy(db, local, kind, id, expected);
     const generation = prior.generation + 1;

@@ -1,6 +1,7 @@
 import { visitorClusterIds } from "./auth.js";
 import { canonicalLocalHome } from './accounts.js';
 import { verifyReceivedMember } from './assistant-teams/access.js';
+import { teamProjectClusterIds } from './assistant-teams/shared-clusters.js';
 import { inheritWorkspaceSharing } from "./selected-sharing.js";
 import { NotFoundError } from "./not-found.js";
 import { actingAccount, type ActingAccount } from "./account-context.js";
@@ -485,15 +486,18 @@ function projectVisibleToActor(db: DatabaseSync, projectId: string, account: Act
   return untilWriteOrLeaseEnd(db, "projectVisibleToActor", [actor, projectId], () => visibleToActor(db, projectId, account));
 }
 function visibleToActor(db: DatabaseSync, projectId: string, account: ActingAccount): boolean {
-  const team = tableExists(db, 'assistant_team_projects') ? db.prepare('SELECT cluster_id FROM assistant_team_projects WHERE project_id=?').get(projectId) as { cluster_id: string } | undefined : undefined;
-  if (team) {
+  const teamClusters = tableExists(db, 'assistant_team_projects') ? teamProjectClusterIds(db, projectId) : undefined;
+  if (teamClusters) {
     // A team's members are read from the sign-in tables through another connection.
     answerIsNotKept();
-    try {
-      if (!sharedTeamHostPresent(db, team.cluster_id)) return false;
-      verifyReceivedMember(db, { clusterId: team.cluster_id, accountId: account.accountId, username: account.username, homeNodeId: account.homeNodeId ?? canonicalLocalHome(db) });
-      return true;
-    } catch { return false; }
+    // A member of the team's own cluster, or of one it is shared with.
+    return teamClusters.some((clusterId) => {
+      try {
+        if (!sharedTeamHostPresent(db, clusterId)) return false;
+        verifyReceivedMember(db, { clusterId, accountId: account.accountId, username: account.username, homeNodeId: account.homeNodeId ?? canonicalLocalHome(db) });
+        return true;
+      } catch { return false; }
+    });
   }
   const owner = (db.prepare("SELECT owner_node_id FROM sharing_resource_owners WHERE kind='project' AND resource_id=?").get(projectId) as { owner_node_id: string } | undefined)?.owner_node_id ?? localNodeId;
   const sharedIn = (): string[] => { try { return resourceClusterIds(db, localNodeId, "project", projectId); } catch { return []; } };

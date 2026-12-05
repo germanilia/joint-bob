@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { asNode } from '../account-context.js';
-import { recheckTeamActor, requireTeamExecution, type TeamMember } from './access.js';
+import { recheckTeamActor, requireTeamExecution, teamAdmitsCluster, type TeamMember } from './access.js';
 import { scheduleTeamChange, getTeam, getTeamAssignment, listTeamAgents, teamRolesSync, TeamError, type AssignmentState, type TeamAssignment, type TeamMessage, type TeamRole, type TeamRoute } from './store.js';
 import { TEAM_COMMANDS, formatTeamRequest, formatTeamStatus, teamHelp, teamRequestStateLabel, type TeamCommand } from './control-text.js';
 import { TEAM_INSTRUCTIONS_MARK, teamExecutionEvidence, bindTeamMessageSubject, saveTeamSubject, updateTeamSubjectSummary, directTeamTargets, getTeamMessage, listPendingTeamEvents, onTeamInbox, type StoredTeamMessage } from './conversations.js';
@@ -61,7 +61,7 @@ export async function runningTeamWorkCount():Promise<number> {
 export async function readTeamWork(teamId:string):Promise<TeamWork[]> {const db=await assignmentDatabase();return assignments(db,teamId).flatMap(a=>{const w=work(db,a.id);return w?[w]:[];});}
 /** Member-visible diagnostics include held/uncertain effects; reading does not retry them. */
 export async function teamWorkStatus(member:TeamMember) {
- await recheckTeamActor(member);if((await getTeam(member.teamId)).clusterId!==member.clusterId)throw new TeamError('Wrong team',403);
+ await recheckTeamActor(member);if(!await teamAdmitsCluster(member.teamId,member.clusterId))throw new TeamError('Wrong team',403);
  const db=await assignmentDatabase();
  return {
   failures:db.prepare('SELECT code,created_at createdAt FROM assistant_team_failures WHERE team_id=? ORDER BY rowid DESC LIMIT 100').all(member.teamId),
@@ -726,7 +726,7 @@ export async function getTeamRequestView(teamId:string,rootId:string):Promise<Te
  return requestViews(await assignmentDatabase(),teamId).find(view=>view.id===rootId);
 }
 export async function listTeamRequests(member:TeamMember,limit=50):Promise<TeamRequestView[]> {
- await recheckTeamActor(member);if((await getTeam(member.teamId)).clusterId!==member.clusterId)throw new TeamError('Wrong team',403);
+ await recheckTeamActor(member);if(!await teamAdmitsCluster(member.teamId,member.clusterId))throw new TeamError('Wrong team',403);
  return requestViews(await assignmentDatabase(),member.teamId).slice(0,limit);
 }
 /** A role picks that member's newest fitting request, a hex prefix picks one request, nothing picks the newest from this chat. */

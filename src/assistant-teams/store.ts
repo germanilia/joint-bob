@@ -11,7 +11,7 @@ import { asNode } from '../account-context.js';
 import { addProject, saveWorkspace } from '../store.js';
 import { setWorkspaceSharing } from '../workspace-sharing.js';
 import { resolveDataDirectory } from '../data-directory.js';
-import { recheckTeamActor, requireTeamExecution, type ClusterMember, type TeamMember } from './access.js';
+import { recheckTeamActor, requireTeamExecution, teamAdmitsCluster, type ClusterMember, type TeamMember } from './access.js';
 import { TEAM_COMMANDS } from './control-text.js';
 
 /** A free role name chosen when an assistant is picked into a team; it is also its Telegram command. */
@@ -47,7 +47,8 @@ export function teamDatabase(): Promise<DatabaseSync> {
     CREATE TABLE IF NOT EXISTS assistant_team_mcp_selection (team_id TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(team_id,role,name));
     CREATE TABLE IF NOT EXISTS assistant_team_browser_selection (team_id TEXT NOT NULL, role TEXT NOT NULL, profile_id TEXT NOT NULL, PRIMARY KEY(team_id,role));
     CREATE TABLE IF NOT EXISTS assistant_team_plugins (team_id TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, selected INTEGER NOT NULL, PRIMARY KEY(team_id,role,name));
-    CREATE TABLE IF NOT EXISTS assistant_team_home_claims (cluster_id TEXT NOT NULL, account_id TEXT NOT NULL, home_node_id TEXT NOT NULL, username TEXT NOT NULL, join_sequence INTEGER NOT NULL, PRIMARY KEY(cluster_id,account_id));`);
+    CREATE TABLE IF NOT EXISTS assistant_team_home_claims (cluster_id TEXT NOT NULL, account_id TEXT NOT NULL, home_node_id TEXT NOT NULL, username TEXT NOT NULL, join_sequence INTEGER NOT NULL, PRIMARY KEY(cluster_id,account_id));
+    CREATE TABLE IF NOT EXISTS assistant_team_shared_clusters (team_id TEXT NOT NULL, cluster_id TEXT NOT NULL, PRIMARY KEY(team_id,cluster_id));`);
     const columns = db.prepare('PRAGMA table_info(assistant_teams)').all().map(row => (row as { name: string }).name);
     if (!columns.includes('coordinator_role')) {
       db.exec('ALTER TABLE assistant_teams ADD COLUMN coordinator_role TEXT');
@@ -68,7 +69,8 @@ export async function getTeam(id: string): Promise<AssistantTeam> {
 }
 export async function listTeams(member: ClusterMember): Promise<AssistantTeam[]> {
   await recheckTeamActor(member);
-  return (await teamDatabase()).prepare(`SELECT ${teamColumns} FROM assistant_teams WHERE cluster_id=?`).all(member.clusterId).map(decode);
+  // The cluster's own teams, then the teams shared with it.
+  return (await teamDatabase()).prepare(`SELECT ${teamColumns} FROM assistant_teams WHERE cluster_id=?1 OR id IN (SELECT team_id FROM assistant_team_shared_clusters WHERE cluster_id=?1) ORDER BY cluster_id<>?1, rowid`).all(member.clusterId).map(decode);
 }
 export async function selectedTeamMcp(teamId: string, role: TeamRole): Promise<string[]> {
   return (await teamDatabase()).prepare('SELECT name FROM assistant_team_mcp_selection WHERE team_id=? AND role=? ORDER BY name').all(teamId, role).map(row => (row as { name: string }).name);
@@ -213,7 +215,7 @@ export async function deleteTeam(member: TeamMember): Promise<AssistantTeam> {
 export async function saveTeamSettings(member: TeamMember, settings: TeamSettings, expectedRevision: number, name?: string | null): Promise<AssistantTeam> {
   await recheckTeamActor(member);
   const team = await getTeam(member.teamId);
-  if (team.clusterId !== member.clusterId) throw new TeamError('Wrong cluster', 403);
+  if (!await teamAdmitsCluster(team.id, member.clusterId)) throw new TeamError('Wrong cluster', 403);
   if (!Number.isFinite(settings.askThreshold) || !Number.isFinite(settings.actThreshold) || settings.askThreshold < 0 || settings.askThreshold >= settings.actThreshold || settings.actThreshold > 1 || !Number.isSafeInteger(expectedRevision)) throw new TeamError('Invalid thresholds or revision', 400);
   const merged: TeamSettings = { ...team.settings, ...settings };
   const nextName = name === undefined ? team.name : (name?.trim() ? name.trim().slice(0, 80) : null);

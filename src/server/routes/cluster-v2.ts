@@ -389,7 +389,8 @@ app.post("/api/clusters/:clusterId/leave", handler(async (request, response) => 
     removeClusterLocalMember(db, clusterId, person.accountId);
     // A quiet revoked browser must lose its already rendered team data immediately.
     const { teamDatabase, announceTeamChange } = await import('../../assistant-teams/store.js');
-    for (const team of (await teamDatabase()).prepare('SELECT id FROM assistant_teams WHERE cluster_id=?').all(clusterId) as { id: string }[]) announceTeamChange(team.id, [person.accountId]);
+    const { teamIdsOfCluster } = await import('../../assistant-teams/shared-clusters.js');
+    for (const teamId of teamIdsOfCluster(await teamDatabase(), clusterId)) announceTeamChange(teamId, [person.accountId]);
     response.json({ snapshot: getMembershipSnapshot(db, clusterId) });
     return;
   }

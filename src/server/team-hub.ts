@@ -17,7 +17,8 @@ import { peers } from './saved-commands.js';
 
 export interface HubMember { role: string; name: string | null; coordinator: boolean; ready: boolean; uses: string[] }
 export interface HubTeam {
-  id: string; name: string; clusterId: string; clusterName: string; hostNodeId: string; hostName: string; local: boolean;
+  /** The cluster the person reaches the team through: the team's own, or one it is shared with (then `shared`). */
+  id: string; name: string; clusterId: string; clusterName: string; hostNodeId: string; hostName: string; local: boolean; shared: boolean;
   /** The team's shared project, where its conversations are: the same project on every machine of the cluster. */
   projectId: string;
   allowBob: boolean;
@@ -46,11 +47,11 @@ async function call<T>(member: ClusterMember, hostNodeId: string, operation: Ope
 }
 
 async function teamsOn(member: ClusterMember, hostNodeId: string, clusterName: string, hostName: string): Promise<HubTeam[]> {
-  const { teams } = await call<{ teams: Array<{ id: string; hostNodeId: string; projectId: string; name?: string | null; settings?: { allowBob?: boolean } }> }>(member, hostNodeId, 'list', {});
+  const { teams } = await call<{ teams: Array<{ id: string; clusterId: string; hostNodeId: string; projectId: string; name?: string | null; settings?: { allowBob?: boolean } }> }>(member, hostNodeId, 'list', {});
   return Promise.all(teams.filter(team => team.hostNodeId === hostNodeId).map(async team => {
     const roster = await call<{ host: { name: string }; coordinatorRole: string | null; members: HubMember[] }>(member, hostNodeId, 'roster', { teamId: team.id });
     return {
-      id: team.id, name: team.name?.trim() || clusterName, projectId: team.projectId, clusterId: member.clusterId, clusterName, hostNodeId,
+      id: team.id, name: team.name?.trim() || clusterName, projectId: team.projectId, clusterId: member.clusterId, clusterName, hostNodeId, shared: team.clusterId !== member.clusterId,
       hostName: roster.host.name || hostName, local: hostNodeId === (await getClusterNode()).id,
       allowBob: team.settings?.allowBob !== false,
       coordinatorRole: roster.coordinatorRole, members: roster.members,
@@ -91,7 +92,10 @@ export async function hubOverview(session: AuthSession, fresh = false): Promise<
         return [];
       }
     }));
-    const teams = (await Promise.all(lookups)).flat().sort((a, b) => a.clusterName.localeCompare(b.clusterName) || a.hostName.localeCompare(b.hostName));
+    const found = (await Promise.all(lookups)).flat();
+    // A team reached through more than one of the person's clusters is listed once, through its own cluster when they are in it.
+    const teams = found.filter(team => team === (found.find(other => other.id === team.id && !other.shared) ?? found.find(other => other.id === team.id)))
+      .sort((a, b) => a.clusterName.localeCompare(b.clusterName) || a.hostName.localeCompare(b.hostName));
     const overview = { at: Date.now(), teams, unreachable: [...unreachable] };
     held.set(session.accountId, overview);
     return overview;

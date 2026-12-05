@@ -6,7 +6,8 @@ import { accountInCluster } from '../cluster-accounts.js';
 import { getClusterNode } from '../cluster.js';
 import { getMembershipSnapshot } from '../cluster-membership.js';
 import { pinnedClusterPublicKey, verifyClusterMessage } from '../cluster-identity.js';
-import { getTeam, teamDatabase, TeamError } from './store.js';
+import { getTeam, teamDatabase, TeamError, type AssistantTeam } from './store.js';
+import { sharedClusterIds } from './shared-clusters.js';
 
 export interface ClusterMember { clusterId: string; accountId: string; homeNodeId: string; username: string }
 export interface TeamMember extends ClusterMember { teamId: string }
@@ -79,15 +80,34 @@ export async function recheckTeamActor(member: ClusterMember): Promise<void> {
   await verify(member);
 }
 
+/**
+ * Admits through the team's own cluster, else through a cluster it is shared with. Each try is the same full check of that
+ * cluster's verified membership; a refusal gives the own cluster's reason.
+ */
+async function throughTeamCluster<T>(team: AssistantTeam, admit: (clusterId: string) => Promise<T>): Promise<T> {
+  try { return await admit(team.clusterId); } catch (refusal) {
+    if (!(refusal instanceof TeamError)) throw refusal;
+    for (const clusterId of sharedClusterIds(await teamDatabase(), team.id)) {
+      try { return await admit(clusterId); } catch (error) { if (!(error instanceof TeamError)) throw error; }
+    }
+    throw refusal;
+  }
+}
+
+/** Whether this cluster's members may use the team: it is the team's own cluster or one the team is shared with. */
+export async function teamAdmitsCluster(teamId: string, clusterId: string): Promise<boolean> {
+  return (await getTeam(teamId)).clusterId === clusterId || sharedClusterIds(await teamDatabase(), teamId).includes(clusterId);
+}
+
 export async function requireTeamMember(session: AuthSession, teamId: string): Promise<TeamMember> {
   const team = await getTeam(teamId);
-  const member = Object.freeze({ ...await requireClusterMember(session, team.clusterId), teamId });
+  const member = Object.freeze({ ...await throughTeamCluster(team, clusterId => requireClusterMember(session, clusterId)), teamId });
   issued.add(member); return member;
 }
 
 export async function teamMemberFromCluster(member: ClusterMember, teamId: string): Promise<TeamMember> {
   await recheckTeamActor(member);
-  if ((await getTeam(teamId)).clusterId !== member.clusterId) throw new TeamError('Wrong cluster', 403);
+  if (!await teamAdmitsCluster(teamId, member.clusterId)) throw new TeamError('Wrong cluster', 403);
   const result = Object.freeze({ ...member, teamId }); issued.add(result); return result;
 }
 
@@ -96,12 +116,16 @@ export async function requireTeamExecution(teamId: string, accountId: string): P
   const team = await getTeam(teamId);
   if (team.hostNodeId !== (await getClusterNode()).id) throw new TeamError('Team must execute on its host', 403);
   if (!listLocalUsers().some(u => u.accountId === team.executorAccountId && !u.disabled)) throw new TeamError('Host execution account is unavailable', 503);
+  return throughTeamCluster(team, clusterId => executionMember(clusterId, teamId, accountId));
+}
+
+async function executionMember(clusterId: string, teamId: string, accountId: string): Promise<TeamMember> {
   const db = await teamDatabase();
   const local = listLocalUsers().find(u => u.accountId === accountId && !u.disabled);
   const visitor = listReplicatedUsers().find(u => accountIdFor(u.homeNodeId, u.username) === accountId);
-  const claim = db.prepare('SELECT home_node_id homeNodeId, username FROM assistant_team_home_claims WHERE cluster_id=? AND account_id=?').get(team.clusterId, accountId) as { homeNodeId: string; username: string } | undefined;
+  const claim = db.prepare('SELECT home_node_id homeNodeId, username FROM assistant_team_home_claims WHERE cluster_id=? AND account_id=?').get(clusterId, accountId) as { homeNodeId: string; username: string } | undefined;
   const identity = local ? { homeNodeId: canonicalLocalHome(db), username: local.username } : visitor ?? claim;
   if (!identity) throw new TeamError('Unknown initiating member', 403);
-  const member = Object.freeze({ clusterId: team.clusterId, teamId, accountId, homeNodeId: identity.homeNodeId, username: identity.username });
+  const member = Object.freeze({ clusterId, teamId, accountId, homeNodeId: identity.homeNodeId, username: identity.username });
   await verify(member); issued.add(member); return member;
 }

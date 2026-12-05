@@ -23,6 +23,10 @@ import { watchTeamRequest } from '../team-notices.js';
 import { applyTeamNotice, requestViewSchema } from '../team-follows.js';
 import { invalidateTeamHubCache } from '../team-hub.js';
 import { registerAssistantTeamUxRoutes } from './assistant-team-ux.js';
+import { setTeamSharing, teamSharing } from '../../assistant-teams/sharing.js';
+import { isNodeAdmin } from '../admin.js';
+import { disconnectRevokedRuntimeSockets } from '../runtime-peers.js';
+import { announceWorkspaceChanges } from '../shared-workspaces.js';
 import { registerAssistantTeamStorageRoutes } from './assistant-team-storage.js';
 
 const id = z.string().min(1).max(200).regex(/^[a-zA-Z0-9_-]+$/);
@@ -72,7 +76,8 @@ export async function operate(member: ClusterMember, operation: Operation, body:
   if (operation === 'list') return { teams: await listTeams(member), snapshotRevision };
   if (operation === 'create') {
     const createInput = operations.create.parse(input);
-    const existing = (await listTeams(member))[0];
+    // A team shared with this cluster from another one does not stand in the way of the cluster's own.
+    const existing = (await listTeams(member)).find(team => team.clusterId === member.clusterId);
     if (existing) throw new TeamError('Team already exists for this cluster and host', 409);
     const executorAccountId = await resolveTeamExecutor();
     const projectId = await prepareTeamProject(member);
@@ -160,6 +165,23 @@ app.put('/api/assistant-teams/:id/settings', route(async (request, response) => 
   const input = z.object({ settings, expectedRevision: revision, name: teamNameSchema }).strict().parse(request.body);
   const teamId = id.parse(request.params.id);
   return operate(await requireTeamMember(session(response), teamId), 'settings', { ...input, teamId });
+}));
+
+// Which clusters see the team. Any member reads it; only the administrator of the team's machine changes it.
+app.get('/api/assistant-teams/:id/sharing', route(async (request, response) => {
+  const teamId = id.parse(request.params.id); await requireTeamMember(session(response), teamId);
+  return { ...await teamSharing(teamId), canEdit: isNodeAdmin(session(response)) };
+}));
+app.put('/api/assistant-teams/:id/sharing', route(async (request, response) => {
+  const teamId = id.parse(request.params.id); await requireTeamMember(session(response), teamId);
+  if (!isNodeAdmin(session(response))) throw new TeamError('Only the administrator of the team machine changes who it is shared with', 403);
+  const body = z.object({ clusterIds: z.array(clusterId).max(100) }).strict().parse(request.body);
+  const sharing = await setTeamSharing(teamId, [...new Set(body.clusterIds)]);
+  invalidateTeamHubCache();
+  // People of a cluster it was taken from lose their open connections to its conversations now.
+  await disconnectRevokedRuntimeSockets();
+  void announceWorkspaceChanges().catch(error => console.warn('Shared workspace notice failed', error));
+  return { ...sharing, canEdit: true };
 }));
 
 const roleSchema = z.string().regex(TEAM_ROLE_PATTERN);

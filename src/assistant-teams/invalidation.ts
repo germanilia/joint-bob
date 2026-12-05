@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { DatabaseSync } from 'node:sqlite';
+import { teamIdsOfCluster } from './shared-clusters.js';
 const events = new EventEmitter();
 export function onTeamChange(listener: (teamId: string, entityIds: string[]) => void): () => void { events.on('change', listener); return () => { events.off('change', listener); }; }
 export function announceTeamChange(teamId: string, entityIds: string[] = []): void { events.emit('change', teamId, entityIds); }
@@ -13,6 +14,7 @@ export function scheduleTeamChange(teamId: string, entityIds: string[] = []): vo
 /** Invalidation hints are delivered after synchronous transactions settle; readers reauthorize. */
 export function invalidateTeamMembership(db: DatabaseSync, clusterId?: string): void {
  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_teams'").get()) return;
- const rows = clusterId ? db.prepare('SELECT id FROM assistant_teams WHERE cluster_id=?').all(clusterId) : db.prepare('SELECT id FROM assistant_teams').all();
- for (const row of rows) scheduleTeamChange(String(row.id));
+ // A cluster's change reaches the teams shared with it as well as its own.
+ const ids = clusterId ? teamIdsOfCluster(db, clusterId) : db.prepare('SELECT id FROM assistant_teams').all().map(row => String(row.id));
+ for (const id of ids) scheduleTeamChange(id);
 }

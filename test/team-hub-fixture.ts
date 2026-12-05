@@ -14,8 +14,9 @@ import { PRODUCTION_RULE } from '../src/guardian/production-rule.js';
 /**
  * Two real nodes in one cluster: a host that runs a team of two members (lead and qa, answering through a synthetic provider)
  * and a member's own machine, which reaches the host through the host's relay. The team's answer is `answer`.
+ * With `privateTeamCluster` the team is made in a second cluster only the host is in, so the member starts outside it.
  */
-export async function startTeamHubFixture(options: { answer?: string; memberEnv?: Record<string, string>; hold?: () => Promise<void> } = {}) {
+export async function startTeamHubFixture(options: { answer?: string; memberEnv?: Record<string, string>; hold?: () => Promise<void>; privateTeamCluster?: boolean } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'team-hub-'));
   const requests: any[] = [];
   const provider: Server = createServer(async (req, res) => {
@@ -57,7 +58,8 @@ export async function startTeamHubFixture(options: { answer?: string; memberEnv?
     const clusterId = cluster.body.snapshot.body.clusterId;
     const invitation = await api<any>(host, hostAuth, 'POST', `/clusters/${clusterId}/invitations`, { expectedEpoch: 1 });
     assert.equal((await api(member, memberAuth, 'POST', '/clusters/join', { link: invitation.body.link, requestId: randomUUID() })).status, 201);
-    const created = await api<any>(host, hostAuth, 'POST', '/assistant-teams', { clusterId });
+    const teamClusterId = options.privateTeamCluster ? (await api<any>(host, hostAuth, 'POST', '/clusters', { name: 'Team only' })).body.snapshot.body.clusterId : clusterId;
+    const created = await api<any>(host, hostAuth, 'POST', '/assistant-teams', { clusterId: teamClusterId });
     assert.equal(created.status, 201, JSON.stringify(created.body)); const team = created.body.team;
     // The member's signed account snapshot, delivered explicitly (no replication polling).
     const snapshot = await promisify(execFile)(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', `
@@ -81,6 +83,6 @@ export async function startTeamHubFixture(options: { answer?: string; memberEnv?
       memberNode = fresh; return signIn(memberEnv, member);
     };
     const restart = async (which: 'host' | 'member') => { await down(which); return up(which); };
-    return { root, host, member, hostEnv, memberEnv, hostAuth, memberAuth, team, clusterId, requests, hostOutput: () => hostOutput, down, up, restart, stop };
+    return { root, host, member, hostEnv, memberEnv, hostAuth, memberAuth, team, clusterId, teamClusterId, requests, hostOutput: () => hostOutput, down, up, restart, stop };
   } catch (error) { await stop(); throw error; }
 }

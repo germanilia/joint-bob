@@ -268,7 +268,7 @@ async function startNewTeam(clusterId = null) {
   creatingTeam = true;
   try {
     await loadTeams(true);
-    const creatable = knownClusters.filter(c => ![...hubTeams.values()].some(t => t.clusterId === c.id) && !knownUnreachable.includes(c.id));
+    const creatable = knownClusters.filter(c => ![...hubTeams.values()].some(t => t.clusterId === c.id && !t.shared) && !knownUnreachable.includes(c.id));
     if (!creatable.length) throw new Error(knownClusters.length ? 'Every cluster you joined already has a team. Open it from the Teams list.' : 'Create a cluster in Settings → Clusters first.');
     let chosenId = clusterId ?? (creatable.length === 1 ? creatable[0].id : null);
     if (!chosenId) {
@@ -309,7 +309,7 @@ async function loadTeams(force = false, { fresh = force } = {}) {
     }
     select.replaceChildren(...options);
     if (previous && [...select.options].some(o => o.value === previous)) select.value = previous;
-    const creatable = clusters.filter(cluster => !teams.some(item => item.clusterId === cluster.id) && !unreachable.includes(cluster.id));
+    const creatable = clusters.filter(cluster => !teams.some(item => item.clusterId === cluster.id && !item.shared) && !unreachable.includes(cluster.id));
     newTeamButtons.replaceChildren(...creatable.map(cluster => button(`+ New team (${cluster.name})`, 'team-new', () => startNewTeam(cluster.id))));
     syncMobile();
   })().finally(() => { if (teamsLoadPromise === run) teamsLoadPromise = null; });
@@ -697,10 +697,40 @@ async function openMemoryEditor(pane, url, topicItem, roles) {
   pane.replaceChildren(editor);
 }
 
+// Which clusters see the team. The administrator of the team's machine ticks them; everyone else reads the list.
+function sharedWithCard(url, sharing) {
+  const card = tagged(makeNode('section', 'team-card'), 'team-sharing');
+  card.append(makeNode('h3', '', 'Shared with'), makeNode('p', 'team-muted', sharing.canEdit
+    ? 'Everyone in a ticked cluster sees this team and uses it in full: chat, members, memory and storage. Unticking a cluster takes the team away from its machines; nothing is deleted here.'
+    : 'The clusters whose people see and use this team. Only the administrator of the team machine changes this.'));
+  const boxes = sharing.clusters.map(cluster => {
+    const row = makeNode('label', 'team-check-row'), box = tagged(document.createElement('input'), `team-share-${cluster.id}`);
+    box.type = 'checkbox';
+    box.value = cluster.id;
+    box.checked = cluster.shared;
+    box.disabled = cluster.own || !sharing.canEdit;
+    box.addEventListener('change', () => { editingSettings = true; });
+    row.append(box, makeNode('span', '', cluster.own ? `${cluster.name} · the team's own cluster` : cluster.name));
+    card.append(row);
+    return box;
+  });
+  if (!sharing.canEdit) return card;
+  const save = button('Save sharing', 'team-sharing-save', async () => {
+    await api(`${url}/sharing`, { method: 'PUT', body: { clusterIds: boxes.filter(box => box.checked).map(box => box.value) } });
+    editingSettings = false;
+    toast('Team sharing saved');
+    await loadTeams(true);
+  });
+  save.className = 'primary compact';
+  card.append(save);
+  return card;
+}
+
 async function renderSettingsWorkspace(url, readiness) {
   const mine = generation;
   let catalogRes = null;
   try { catalogRes = await api(`${url}/catalog`); } catch { /* optional */ }
+  const sharing = await api(`${url}/sharing`);
   if (!current(mine, url)) return;
 
   settingsWorkspacePanel.replaceChildren();
@@ -775,7 +805,7 @@ async function renderSettingsWorkspace(url, readiness) {
   });
   saveBtn.className = 'primary compact';
   coreCard.append(saveBtn);
-  wrap.append(coreCard);
+  wrap.append(coreCard, sharedWithCard(url, sharing));
 
   // Channels: Joint Bob UI + Direct Phone/Relay Links + Telegram Group
   const channelsCard = makeNode('section', 'team-card');

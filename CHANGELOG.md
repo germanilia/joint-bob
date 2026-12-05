@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.360.0 — 2026-12-05
+
+- **Share a team with other clusters:** a team was visible only in the one cluster it was created in. Its Channels & Settings tab now has a "Shared with" list of the clusters the team's host machine belongs to. Tick a cluster and every machine and person in it gets the team in full: they see it in their team list, send it work, read the answers and get its conversations. Only the administrator of the host machine can change the list, the team's own cluster always stays ticked, and unticking a cluster removes the team there at once without deleting anything. Deleting a team stays with its own cluster. As before, a team's Members, Memory and Storage tabs open only on its host machine.
+
 ## 2.359.3 — 2026-12-05
 
 - **A team briefing no longer stops silently when the members wrote a lot:** when the members' results together passed 20,000 characters, the coordinator stopped without writing its answer and without saying so in the chat, so a finished briefing showed four completed members and nothing else. The coordinator now takes ten times as much, and when even that is passed it continues from a shortened copy of each long result instead of stopping. A run that already stopped this way needs Run again.
