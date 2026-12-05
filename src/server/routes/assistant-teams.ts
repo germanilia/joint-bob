@@ -23,6 +23,7 @@ import { watchTeamRequest } from '../team-notices.js';
 import { applyTeamNotice, requestViewSchema } from '../team-follows.js';
 import { invalidateTeamHubCache } from '../team-hub.js';
 import { registerAssistantTeamUxRoutes } from './assistant-team-ux.js';
+import { registerAssistantTeamStorageRoutes } from './assistant-team-storage.js';
 
 const id = z.string().min(1).max(200).regex(/^[a-zA-Z0-9_-]+$/);
 const clusterId = z.string().uuid();
@@ -273,13 +274,13 @@ app.post('/api/assistant-teams/:id/proposals/:proposalId/decide', route(async (r
 }));
 
 const memoryPage = z.object({ offset: z.coerce.number().int().nonnegative().default(0), limit: z.coerce.number().int().min(1).max(100).default(50) }).strict();
-const memoryTopicsQuery = memoryPage.extend({ scope: z.enum(['all', 'team', 'member']).optional(), role: roleSchema.optional() }).strict();
+const memoryTopicsQuery = memoryPage.extend({ scope: z.enum(['all', 'team', 'member']).optional(), role: roleSchema.optional(), q: z.string().max(200).default('') }).strict();
 const memoryTopicQuery = z.object({ role: roleSchema.optional() }).strict();
 app.get('/api/assistant-teams/:id/memory/topics', route(async (request, response) => {
   const member = await requireTeamMember(session(response), id.parse(request.params.id));
   const p = memoryTopicsQuery.parse(request.query);
   const roleFilter: string | null | 'all' = p.scope === 'all' ? 'all' : p.role ?? null;
-  const topics = await (await import('../../assistant-teams/memory.js')).listTeamMemoryTopics(member, p.offset, p.limit, roleFilter);
+  const topics = await (await import('../../assistant-teams/memory.js')).listTeamMemoryTopics(member, p.offset, p.limit, roleFilter, p.q);
   return { topics: p.scope === 'member' ? topics.filter(t => t.scope === 'member') : topics };
 }));
 app.get('/api/assistant-teams/:id/memory/changes', route(async (request, response) => {
@@ -301,7 +302,7 @@ app.put('/api/assistant-teams/:id/memory/topics/:topic', route(async (request, r
   const memory = await import('../../assistant-teams/memory.js');
   const body = memory.teamMemoryWriteSchema.omit({ topic: true }).extend({ role: roleSchema.nullable().optional() }).strict().parse(request.body);
   const targetRole = body.scope === 'member' ? (body.role ?? null) : null;
-  return memory.writeTeamMemory(member, { expectedRevision: body.expectedRevision, description: body.description, body: body.body, sourceMessageIds: body.sourceMessageIds, scope: body.scope, topic: String(request.params.topic) }, targetRole);
+  return memory.writeTeamMemory(member, { expectedRevision: body.expectedRevision, description: body.description, body: body.body, sourceMessageIds: body.sourceMessageIds, scope: body.scope, folder: body.folder, topic: String(request.params.topic) }, targetRole);
 }));
 app.delete('/api/assistant-teams/:id/memory/topics/:topic', route(async (request, response) => {
   const member = await requireTeamMember(session(response), id.parse(request.params.id));
@@ -386,3 +387,4 @@ app.post('/api/cluster/v2/assistant-teams/:operation', route(async (request, res
 }));
 
 registerAssistantTeamUxRoutes();
+registerAssistantTeamStorageRoutes();

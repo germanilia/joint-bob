@@ -16,7 +16,7 @@ export class CalendarUncertainError extends Error {}
 interface AuthorizedUser { type: "authorized_user"; client_id: string; client_secret: string; refresh_token: string }
 interface ServiceAccount { type: "service_account"; client_email: string; private_key: string; token_uri?: string }
 
-function credentialsFrom(environment: Record<string, string | undefined>): AuthorizedUser | ServiceAccount {
+export function credentialsFrom(environment: Record<string, string | undefined>): AuthorizedUser | ServiceAccount {
   let raw = environment.GOOGLE_CREDENTIALS_JSON;
   if (!raw && environment.GOOGLE_APPLICATION_CREDENTIALS) {
     try { raw = readFileSync(environment.GOOGLE_APPLICATION_CREDENTIALS, "utf8"); }
@@ -31,14 +31,15 @@ function credentialsFrom(environment: Record<string, string | undefined>): Autho
 
 const base64url = (value: Buffer | string) => Buffer.from(value).toString("base64url");
 
-async function accessToken(credentials: AuthorizedUser | ServiceAccount, subject?: string): Promise<string> {
+/** A Google access token for these credentials; Drive and Calendar pass their own scope. */
+export async function accessToken(credentials: AuthorizedUser | ServiceAccount, subject?: string, scope = SCOPE): Promise<string> {
   const body = new URLSearchParams();
   if (credentials.type === "authorized_user") {
     body.set("grant_type", "refresh_token"); body.set("client_id", credentials.client_id);
     body.set("client_secret", credentials.client_secret); body.set("refresh_token", credentials.refresh_token);
   } else {
     const issued = Math.floor(Date.now() / 1000);
-    const claims = { iss: credentials.client_email, scope: SCOPE, aud: TOKEN_ENDPOINT(), iat: issued, exp: issued + 3600, ...(subject ? { sub: subject } : {}) };
+    const claims = { iss: credentials.client_email, scope, aud: TOKEN_ENDPOINT(), iat: issued, exp: issued + 3600, ...(subject ? { sub: subject } : {}) };
     const unsigned = `${base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }))}.${base64url(JSON.stringify(claims))}`;
     const signature = createSign("RSA-SHA256").update(unsigned).sign(credentials.private_key);
     body.set("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"); body.set("assertion", `${unsigned}.${base64url(signature)}`);

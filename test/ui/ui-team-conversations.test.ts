@@ -21,6 +21,7 @@ test('a message the team cannot place continues the latest conversation without 
   await page.waitForFunction(() => !document.body.classList.contains('booting'));
   await page.getByTestId('projects-open-control-center-button').click();
   await page.getByTestId('team-sidebar-new').click();
+  for (const step of ['team-wizard-next', 'team-wizard-next', 'team-wizard-create']) await page.getByTestId(step).click();
   await page.getByTestId('team-work').waitFor();
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="team-work-requests"] article').length === 1, undefined, { timeout: 90_000 });
   await page.getByTestId('team-work-message').fill('Summarise my week');

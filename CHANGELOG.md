@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.359.0 — 2026-12-05
+
+- **Agents can complete sign-in codes themselves:** a new switch in Settings → Browser → Sign-in codes, off by default. When it is on, a site's one-time code no longer stops the browser for you. The agent reads the code from your email when the site offers that (on a team, by asking the member that has the mailbox), or asks you for a text-message or authenticator code in the conversation, and types it only into the site that asked for it. CAPTCHA, wrong passwords and taking control still wait for you. It applies to agents and browsers on that machine, and only an administrator can change it.
+- **Teams choose where their memory lives:** a new Storage tab in the team workspace, and a Memory step when you create a team. Memory can live in a folder (optionally a git repository you push to with a GitHub secret), in S3 (only a bucket with versioning turned on is accepted), in Google Drive, or in Postgres. A place must pass a connection test before it is saved, and switching copies all current memory there. A change that cannot be copied stays saved and is retried. Only the machine's administrator can pick a custom folder path.
+- **Team memory backups:** add backups to GitHub, S3 or Google Drive, each with its own secret and an hourly, daily or weekly schedule, plus Run now. Each backup is a dated copy of all memory.
+- **Daily memory check:** once a day, and on Check now, the team's stored memory is compared with its history without any AI. Missing or changed files are rewritten, stray files are reported, and every folder gets an up-to-date INDEX.md.
+- **Short-term memory per member:** each member keeps its own short list of recent notes, shown only to that member at the start of its work. You set how many notes and how many days they last in the Storage tab. The Memory tab shows each member's notes, and you can remove them.
+- **Long-term memory folders and search:** memory topics can sit in folders, and the Memory tab groups them by folder and has a search box that matches names, descriptions and text.
+
 ## 2.358.16 — 2026-12-05
 
 - **A team member's sign-in or code request shows in the team's chat:** when a member's browser stopped at a sign-in, a text-message code or an approval it must not answer itself, the card for it went to the member's own conversation, which nobody opens. The team's coordinator said to complete it in the card, but the team chat had none. While the team is working, each such request now shows in the team chat with the member's name and what it needs. **Open the sign-in** shows the live page there: type the code into the page, choose **Done**, and the member carries on. The code goes to the browser, not into the chat.

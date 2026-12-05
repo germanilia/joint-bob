@@ -5,6 +5,7 @@ import { currentControlView, registerContextView, setControlContext, showControl
 import { renderTeamTelegram } from './control-team-telegram.js';
 import { createTeamWork, SETUP_OPENER } from './control-team-work.js';
 import { makeLoading, openExecutionDetailModal, openMemberConnectionsModal } from './control-team-modals.js';
+import { applyNewTeamStorage, openNewTeamWizard, renderStoragePanel, shortTermBlock } from './control-team-storage.js';
 import { openConversation } from './control-center.js';
 import { chooseOption, confirmAction, toast } from './shell.js';
 import { setMobileView } from './layout.js';
@@ -25,6 +26,12 @@ const settingsWorkspacePanel = makeNode('section', 'control-view team-control te
 settingsWorkspacePanel.dataset.testid = 'team-settings-view';
 settingsWorkspacePanel.hidden = true;
 document.querySelector('#controlViews').append(settingsWorkspacePanel);
+const storageWorkspacePanel = makeNode('section', 'control-view team-control team-settings-workspace');
+storageWorkspacePanel.dataset.testid = 'team-storage-view';
+storageWorkspacePanel.hidden = true;
+document.querySelector('#controlViews').append(storageWorkspacePanel);
+// Tabs drawn in the team workspace itself rather than as control views.
+const workspacePanels = { storage: storageWorkspacePanel, settings: settingsWorkspacePanel };
 
 const settingsPanel = document.querySelector('#settingsPanel-account');
 const select = tagged(makeNode('select'), 'team-select');
@@ -65,6 +72,7 @@ const TAB_DEFS = [
   ['live', 'Chat'],
   ['assistants', 'Members & Work'],
   ['memory', 'Memory'],
+  ['storage', 'Storage'],
   ['settings', 'Channels & Settings'],
 ];
 let activeTeamTab = 'live';
@@ -97,7 +105,7 @@ mobileEntry.classList.add('team-phone-entry');
 document.querySelector('.control-chat-head')?.append(mobileEntry);
 window.addEventListener('control-view-changed', event => {
   document.body.classList.toggle('team-phone-live', event.detail.id === 'live');
-  if (select.value && ['live', 'assistants', 'memory'].includes(event.detail.id) && activeTeamTab !== 'settings') {
+  if (select.value && ['live', 'assistants', 'memory'].includes(event.detail.id) && !workspacePanels[activeTeamTab]) {
     activeTeamTab = event.detail.id;
     syncWorkspaceTabUi();
   }
@@ -128,9 +136,9 @@ function syncWorkspaceTabUi() {
   const inTeam = Boolean(select.value);
   workspaceBar.hidden = !inTeam;
   backToAssistants.hidden = !inTeam;
-  settingsWorkspacePanel.hidden = !inTeam || activeTeamTab !== 'settings';
-  document.body.classList.toggle('team-phone-settings', inTeam && activeTeamTab === 'settings');
-  if (inTeam && activeTeamTab === 'settings') {
+  for (const [id, panel] of Object.entries(workspacePanels)) panel.hidden = !inTeam || activeTeamTab !== id;
+  document.body.classList.toggle('team-phone-settings', inTeam && Boolean(workspacePanels[activeTeamTab]));
+  if (inTeam && workspacePanels[activeTeamTab]) {
     for (const panel of Object.values(panels)) panel.hidden = true;
   }
   for (const [id, { btn }] of tabButtons) {
@@ -141,10 +149,10 @@ function syncWorkspaceTabUi() {
 
 function switchTeamTab(id) {
   activeTeamTab = id;
-  if (id === 'settings') {
+  if (workspacePanels[id]) {
     syncWorkspaceTabUi();
   } else {
-    settingsWorkspacePanel.hidden = true;
+    for (const panel of Object.values(workspacePanels)) panel.hidden = true;
     showControlView(id);
     syncWorkspaceTabUi();
   }
@@ -254,11 +262,10 @@ function showTeamCreating(busy) {
   if (busy) toast('Creating your team…');
 }
 
-/** Creates a team with a Chief and opens its chat, where Chief interviews the person to set the team up. */
+/** Asks where the team's memory lives, creates the team with a Chief and opens its chat, where Chief interviews the person to set the team up. */
 async function startNewTeam(clusterId = null) {
   if (creatingTeam) return;
   creatingTeam = true;
-  showTeamCreating(true);
   try {
     await loadTeams(true);
     const creatable = knownClusters.filter(c => ![...hubTeams.values()].some(t => t.clusterId === c.id) && !knownUnreachable.includes(c.id));
@@ -268,8 +275,12 @@ async function startNewTeam(clusterId = null) {
       chosenId = await chooseOption({ eyebrow: 'New team', title: 'Which cluster should host the team?', confirmLabel: 'Start', options: creatable.map(c => ({ value: c.id, label: c.name })) });
       if (!chosenId) return;
     }
-    const { team: created } = await api('/api/assistant-teams', { method: 'POST', body: { clusterId: chosenId } });
+    const plan = await openNewTeamWizard({ clusterId: chosenId, clusterName: knownClusters.find(c => c.id === chosenId)?.name ?? '' });
+    if (!plan) return;
+    showTeamCreating(true);
+    const { team: created } = await api('/api/assistant-teams', { method: 'POST', body: { clusterId: chosenId, ...(plan.name ? { name: plan.name } : {}) } });
     await api(`/api/assistant-teams/${encodeURIComponent(created.id)}/chief`, { method: 'POST', body: { mode: 'create', name: 'Chief', role: 'chief' } });
+    await applyNewTeamStorage(`/api/assistant-teams/${encodeURIComponent(created.id)}`, plan);
     await loadTeams(true);
     // Open the chat first: accepting the request can take a while, and the chat shows it as soon as it lands.
     selectTeamById(created.id, 'live');
@@ -430,6 +441,7 @@ function drawMemberDetail(container, teamId, rows, readiness) {
   if (member.readiness.length) {
     container.append(makeNode('p', 'team-error-inline', `Readiness: ${member.readiness.join(' · ')}`));
   }
+  container.append(shortTermBlock(base(), [member.role], { only: member.role, onTyping: typing => { memoryDirty = typing; } }));
 
   // Currently Working On
   const activeSec = makeNode('section', 'team-detail-section');
@@ -499,10 +511,11 @@ function drawMemberDetail(container, teamId, rows, readiness) {
   container.append(pastSec);
 }
 
+let memoryQuery = '';
 async function renderMemoryWorkspace(url, agents) {
   const mine = generation;
   const [topicsRes, changesRes, statusRes] = await Promise.all([
-    api(`${url}/memory/topics?scope=all&limit=100`),
+    api(`${url}/memory/topics?scope=all&limit=100&q=${encodeURIComponent(memoryQuery)}`),
     api(`${url}/memory/changes?limit=40`),
     api(`${url}/memory/status`),
   ]);
@@ -514,9 +527,22 @@ async function renderMemoryWorkspace(url, agents) {
   if (badge) { badge.textContent = String(topics.length); badge.hidden = !topics.length; }
 
   panels.memory.replaceChildren();
+  const roles = (agents?.agents ?? []).map(a => a.role);
+  panels.memory.append(shortTermBlock(url, roles, { onTyping: typing => { memoryDirty = typing; } }));
+  const longHead = makeNode('div', 'team-row-head');
+  longHead.append(makeNode('h3', '', 'Long-term memory'), button('Where it is kept →', 'team-memory-storage', () => switchTeamTab('storage')));
+  const search = tagged(makeNode('input', 'team-memory-search'), 'team-memory-search');
+  search.type = 'search';
+  search.placeholder = 'Search topics, folders and text';
+  search.value = memoryQuery;
+  let searchTimer;
+  search.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { memoryQuery = search.value.trim(); void renderMemoryWorkspace(url, agents).then(() => { const again = panels.memory.querySelector('[data-testid="team-memory-search"]'); again?.focus(); again?.setSelectionRange(again.value.length, again.value.length); }).catch(fail); }, 250);
+  });
+  panels.memory.append(longHead, search);
   const collective = topics.filter(t => t.scope === 'team');
   const memberTopics = topics.filter(t => t.scope === 'member');
-  const roles = (agents?.agents ?? []).map(a => a.role);
 
   const split = makeNode('div', 'team-split');
   const rail = makeNode('aside', 'team-rail');
@@ -534,10 +560,16 @@ async function renderMemoryWorkspace(url, agents) {
     selectedMemoryKey = topics[0] ? keyOf(topics[0]) : null;
   }
 
+  // Grouped by folder, topics without one first.
   const addGroup = (title, items) => {
     rail.append(makeNode('span', 'team-section-eyebrow', title));
-    if (!items.length) { rail.append(makeNode('p', 'team-muted', 'None yet')); return; }
-    for (const item of items) {
+    if (!items.length) { rail.append(makeNode('p', 'team-muted', memoryQuery ? 'Nothing matches' : 'None yet')); return; }
+    let folder;
+    for (const item of [...items].sort((a, b) => (a.role ?? '').localeCompare(b.role ?? '') || (a.folder ?? '').localeCompare(b.folder ?? ''))) {
+      if ((item.folder ?? null) !== folder) {
+        folder = item.folder ?? null;
+        if (folder) rail.append(tagged(makeNode('p', 'team-memory-folder', `📁 ${folder}`), `team-memory-folder-${folder}`));
+      }
       const k = keyOf(item);
       const btn = makeNode('button', `team-member-item${selectedMemoryKey === k ? ' selected' : ''}`);
       btn.type = 'button';
@@ -615,10 +647,11 @@ async function openMemoryEditor(pane, url, topicItem, roles) {
 
   const name = input(editor, 'Topic slug (lowercase letters, digits, hyphens)', 'team-memory-name', topicItem?.name ?? '');
   name.disabled = !isNew;
+  const folder = input(editor, 'Folder (optional, lowercase, e.g. clients)', 'team-memory-folder', topicItem?.folder ?? '');
   const description = input(editor, 'Description', 'team-memory-description', loaded.description || (isNew ? '' : topicItem.name));
   const body = input(editor, 'Markdown body', 'team-memory-body', loaded.body || '', 'textarea');
   body.rows = 12;
-  for (const el of [name, description, body]) el.addEventListener('input', () => { memoryDirty = true; });
+  for (const el of [name, folder, description, body]) el.addEventListener('input', () => { memoryDirty = true; });
 
   const actions = makeNode('div', 'team-row-actions');
   const saveBtn = button('Save memory', 'team-memory-save', async () => {
@@ -633,6 +666,7 @@ async function openMemoryEditor(pane, url, topicItem, roles) {
         body: body.value.trim(),
         sourceMessageIds: [],
         scope,
+        folder: folder.value.trim().toLowerCase() || null,
         ...(scope === 'member' ? { role } : {}),
       },
     });
@@ -830,8 +864,7 @@ async function refresh(force = false) {
   const refreshRequest = ++refreshGeneration;
   if (!select.value) {
     team = undefined; latestAgents = null; latestRequests = [];
-    for (const panel of Object.values(panels)) panel.replaceChildren();
-    settingsWorkspacePanel.replaceChildren();
+    for (const panel of [...Object.values(panels), ...Object.values(workspacePanels)]) panel.replaceChildren();
     return;
   }
   const teamId = select.value, url = base(), quiet = { quietStatuses: [404] };
@@ -859,6 +892,7 @@ async function refresh(force = false) {
     renderMembersWorkspace(teamId, url, agents, readiness),
     renderMemoryWorkspace(url, agents),
     renderSettingsWorkspace(url, readiness),
+    renderStoragePanel(storageWorkspacePanel, url, fail),
   ]);
   syncWorkspaceTabUi();
 }
@@ -873,7 +907,7 @@ function syncTeamManifest(teamId) {
 
 select.addEventListener('change', () => {
   ++generation; stream?.close(); stream = undefined; team = undefined; latestAgents = null; latestRequests = [];
-  editingSettings = false; memoryDirty = false; error.textContent = ''; gone.hidden = true;
+  editingSettings = false; memoryDirty = false; memoryQuery = ''; error.textContent = ''; gone.hidden = true;
   work?.stop(); work = undefined;
   syncMobile();
   const inTeam = Boolean(select.value);
@@ -883,8 +917,7 @@ select.addEventListener('change', () => {
     delete document.body.dataset.teamName;
     delete document.body.dataset.teamSubtitle;
   }
-  for (const panel of Object.values(panels)) panel.replaceChildren();
-  settingsWorkspacePanel.replaceChildren();
+  for (const panel of [...Object.values(panels), ...Object.values(workspacePanels)]) panel.replaceChildren();
   setControlContext(select.value);
   window.dispatchEvent(new CustomEvent('team-context-changed'));
   if (!inTeam) { syncWorkspaceTabUi(); return; }
@@ -911,6 +944,7 @@ select.addEventListener('change', () => {
   panels.assistants.append(makeLoading('Loading members…'));
   panels.memory.append(makeLoading('Loading memory…'));
   settingsWorkspacePanel.append(makeLoading('Loading settings…'));
+  storageWorkspacePanel.append(makeLoading('Loading storage…'));
   work = createTeamWork(teamId, hubTeams.get(select.value)?.members ?? [], {
     isCurrent: () => here === generation,
     fail,
@@ -940,7 +974,7 @@ select.addEventListener('change', () => {
   followTeam(teamId, here);
   refresh(true).catch(error => {
     // A spinner left turning would say the screen is still coming.
-    for (const panel of [panels.assistants, panels.memory, settingsWorkspacePanel]) {
+    for (const panel of [panels.assistants, panels.memory, settingsWorkspacePanel, storageWorkspacePanel]) {
       panel.querySelector(':scope > [data-testid="team-loading"]')?.replaceWith(makeNode('p', 'team-error-inline', error.message));
     }
     fail(error);
@@ -949,7 +983,7 @@ select.addEventListener('change', () => {
 
 window.addEventListener('open-team-workspace', async event => {
   await loadTeams(false);
-  const tab = ['live', 'assistants', 'memory', 'settings'].includes(event.detail?.tab) ? event.detail.tab : 'live';
+  const tab = ['live', 'assistants', 'memory', 'storage', 'settings'].includes(event.detail?.tab) ? event.detail.tab : 'live';
   if (event.detail?.teamId) selectTeamById(event.detail.teamId, tab);
 });
 window.addEventListener('exit-team-context', () => exitTeamContext());

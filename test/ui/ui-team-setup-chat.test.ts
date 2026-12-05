@@ -13,6 +13,7 @@ test('New team creates the team with a Chief and opens its chat with the setup r
   await page.waitForFunction(() => !document.body.classList.contains('booting'));
   await page.getByTestId('projects-open-control-center-button').click();
   await page.getByTestId('team-sidebar-new').click();
+  for (const step of ['team-wizard-next', 'team-wizard-next', 'team-wizard-create']) await page.getByTestId(step).click();
   await page.waitForFunction(() => (document.querySelector('[data-testid="team-select"]') as HTMLSelectElement | null)?.value, undefined, { timeout: 90_000 });
   const teamId = await page.getByTestId('team-select').inputValue();
   await page.getByTestId('team-live-view').waitFor();
@@ -38,6 +39,7 @@ test('the phone New menu creates a team, and the Teams tab switches back to it',
   await page.getByTestId('phone-tab-inbox').click();
   await page.getByTestId('phone-new-button').click();
   await page.getByTestId('workspace-new-team').click({ timeout: 5_000 });
+  for (const step of ['team-wizard-next', 'team-wizard-next', 'team-wizard-create']) await page.getByTestId(step).click();
   await page.getByTestId('team-live-view').waitFor();
   const teamId = await page.getByTestId('team-select').inputValue();
   assert.ok(teamId);

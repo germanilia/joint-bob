@@ -268,3 +268,26 @@ body.bob-desk.teams-view.projects-collapsed .ws-side > .team-sidebar-section { d
 .team-signin-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .team-signin-live { width: 100%; }
 .team-signin-live:empty { display: none; }
+
+/* Memory storage: the place picker, backups, short-term notes and the New team wizard. */
+.team-store-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.team-store-card { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); color: var(--text); cursor: pointer; }
+.team-store-card small { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.team-store-card[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.team-store-fields { display: flex; flex-direction: column; gap: 4px; }
+.team-backups { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+.team-backups > button { align-self: flex-start; }
+.team-short-term { margin-bottom: 14px; }
+.team-short-term-list { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
+.team-short-term .team-inline-bar input { flex: 1; min-width: 0; }
+.team-member-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.team-member-chip { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--field); color: var(--text); font-size: 12.5px; cursor: pointer; }
+.team-member-chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.team-memory-search { width: 100%; margin: 6px 0 10px; }
+.team-memory-folder { margin: 8px 0 2px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.team-wizard-steps { display: flex; gap: 14px; list-style: none; padding: 0; margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+.team-wizard-steps li.now { color: var(--accent); font-weight: 650; }
+.team-wizard-steps li.done { color: var(--text); }
+.team-wizard-body { min-height: 180px; }
+.team-wizard-footer { justify-content: flex-end; align-items: center; margin-top: 14px; }
+.team-wizard-footer > span { margin-right: auto; }

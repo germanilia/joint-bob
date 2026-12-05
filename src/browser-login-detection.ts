@@ -34,7 +34,12 @@ export const browserLoginDetectionScript = `(() => {
   return null;
 })()`;
 
+/** The login step on the page; "mfa" is a one-time-code field, which agents may fill when the person allowed it. */
+export async function detectBrowserLoginStep(page: Page): Promise<"credentials" | "challenge" | "mfa" | null> {
+  return await page.evaluate<"credentials" | "challenge" | "mfa" | null>(browserLoginDetectionScript);
+}
+
 export async function detectBrowserLogin(page: Page): Promise<"credentials" | "challenge" | null> {
-  const step = await page.evaluate<"credentials" | "challenge" | "mfa" | null>(browserLoginDetectionScript);
+  const step = await detectBrowserLoginStep(page);
   return step === "mfa" ? "challenge" : step;
 }

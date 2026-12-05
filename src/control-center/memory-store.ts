@@ -136,8 +136,13 @@ export function listTopics(root: string): StoredTopic[] {
 
 /** One line per topic, rebuilt from the topic files after every write so a bad hand edit heals itself. */
 function rebuildIndex(root: string): void {
-  const lines = listTopics(root).sort((a, b) => a.name.localeCompare(b.name)).map((topic) => `- [[${topic.name}]] — ${topic.description}`);
-  writeAtomically(root, path.join(root, INDEX_FILE), `# Bob's memory\n\n${lines.join("\n")}${lines.length ? "\n" : ""}`);
+  writeAtomically(root, path.join(root, INDEX_FILE), indexText(listTopics(root)));
+}
+
+/** The INDEX.md of one folder of topics: one line each, by name. */
+export function indexText(topics: Array<{ name: string; description: string }>): string {
+  const lines = [...topics].sort((a, b) => a.name.localeCompare(b.name)).map((topic) => `- [[${topic.name}]] — ${topic.description}`);
+  return `# Bob's memory\n\n${lines.join("\n")}${lines.length ? "\n" : ""}`;
 }
 
 /** Writes or removes one topic file and rebuilds the index. Used directly when a topic arrives from another machine. */

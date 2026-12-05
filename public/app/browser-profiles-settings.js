@@ -33,7 +33,30 @@ function names(profile) {
   };
 }
 
+const signInCodesInput = () => document.querySelector("#settingsSignInCodes");
+const signInCodesStatus = () => document.querySelector("#settingsSignInCodesStatus");
+signInCodesInput().addEventListener("change", async () => {
+  const input = signInCodesInput();
+  input.disabled = true;
+  try {
+    const saved = await api("/api/browser/sign-in-codes", { method: "PUT", body: JSON.stringify({ allowed: input.checked }) });
+    input.checked = saved.allowed;
+    signInCodesStatus().textContent = saved.allowed ? "Agents complete sign-in codes. New conversations use it; running ones after their next start." : "Sign-in codes wait for you.";
+  } catch (error) {
+    input.checked = !input.checked;
+    signInCodesStatus().textContent = error.message;
+  } finally { input.disabled = false; }
+});
+
+async function loadSignInCodes() {
+  try {
+    signInCodesInput().checked = (await api("/api/browser/sign-in-codes")).allowed;
+    signInCodesInput().disabled = false;
+  } catch (error) { signInCodesStatus().textContent = error.message; }
+}
+
 export async function loadBrowserProfileDirectory() {
+  void loadSignInCodes();
   if (loading) return;
   loading = true;
   statusLine().textContent = "Loading browser profiles…";

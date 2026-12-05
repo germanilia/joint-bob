@@ -632,6 +632,7 @@ export function wakeTeamWork(teamId:string):void {
 export async function startTeamWork():Promise<void> {
  if(started)return;
  await (await import('./memory.js')).replayTeamMemory();
+ (await import('./memory-storage.js')).startTeamStorageScheduler();
  started=true;
  onTeamInbox(event=>{void getTeamMessage(event.teamId,event.messageId).then(message=>{
   if(!message?.albumId){wakeTeamWork(event.teamId);return;}

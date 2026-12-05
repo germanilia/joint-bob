@@ -15,7 +15,7 @@ export function makeLoading(text) {
   return line;
 }
 
-function createDialog(className, titleText, subtitleText) {
+export function createDialog(className, titleText, subtitleText) {
   const dialog = document.createElement('dialog');
   dialog.className = `team-modal-dialog ${className}`;
   const card = makeNode('div', 'team-modal-card');

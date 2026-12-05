@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { browserInstructionsForNode } from "./agent-sign-in-codes.js";
 import { browserAgentEnvironment, browserAgentInstructions, revokeBrowserAgentTokens } from "./browser-agent.js";
 import { resolveDataDirectory } from "./data-directory.js";
 import { isHarnessId, type HarnessId } from "./types.js";
@@ -225,5 +226,6 @@ export function revokeAgentCapabilities(projectId: string, conversationId?: stri
 /** `sessionId` is the conversation's session here; an assistant's topics also get the instructions only they can use. */
 export function agentCapabilityInstructionFiles(projectId?: string, sessionId?: string): Array<{ path: string; content: string }> {
   const assistantTopic = assistantIdForConversation(projectId, sessionId) !== null;
-  return agentCapabilities.filter((capability) => assistantTopic || !capability.assistantTopicsOnly).map((capability) => capability.instructions);
+  return agentCapabilities.filter((capability) => assistantTopic || !capability.assistantTopicsOnly)
+    .map((capability) => capability.id === "browser" ? { ...capability.instructions, content: browserInstructionsForNode() } : capability.instructions);
 }

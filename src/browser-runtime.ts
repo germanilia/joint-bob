@@ -16,7 +16,8 @@ import { runtimeForAccount, runtimeForProject } from "./project-runtime.js";
 import { fileURLToPath } from "node:url";
 import { browserCommandSchema, browserStartSchema, type BrowserAccess, type BrowserActor, type BrowserCapability, type BrowserSessionRecord, type BrowserCommand, type BrowserProfile, type BrowserProfileGrant, type BrowserSessionView, type BrowserStart } from "./browser-types.js";
 import { BrowserCommandQueue } from "./browser-command-queue.js";
-import { detectBrowserLogin } from "./browser-login-detection.js";
+import { detectBrowserLogin, detectBrowserLoginStep } from "./browser-login-detection.js";
+import { agentSignInCodesAllowed } from "./agent-sign-in-codes.js";
 import { readBrowserLoginForm } from "./browser-login-form.js";
 import { readLoginStep, submitLoginStep } from "./browser-login-step.js";
 import type { LoginStepChooser } from "./browser-login-ai.js";
@@ -934,8 +935,11 @@ export class BrowserRuntime {
     const epoch = session.loginVerificationEpoch;
     const credentialOrigins = session.credentialOrigins;
     const valid = () => this.sessions.get(session.id) === session && !session.stopped && !session.restoring && !session.human && !this.store.loginRequest(session.id) && session.activePageId === pageId && session.pages.get(pageId) === page && session.loginVerificationEpoch === epoch && session.credentialOrigins === credentialOrigins && page.url() === current.href;
-    const observation = detectBrowserLogin(page).then(result => {
-      if (!result || !valid()) return;
+    const observation = detectBrowserLoginStep(page).then(step => {
+      if (!step || !valid()) return;
+      // The person let agents complete sign-in codes; the agent asks for or reads the code itself.
+      if (step === "mfa" && agentSignInCodesAllowed()) return;
+      const result = step === "mfa" ? "challenge" : step;
       let returnOrigin = this.requestedOrigins.get(page);
       if (!returnOrigin) try { const requested = new URL(this.store.get(session.id).url ?? "about:blank"); if (["http:", "https:"].includes(requested.protocol)) returnOrigin = requested.origin; } catch {}
       // A stored credential means the agent can sign in itself. The form often lives on a

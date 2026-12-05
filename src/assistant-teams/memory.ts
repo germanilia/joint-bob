@@ -31,34 +31,43 @@ function memoryRoot(teamId:string,role:string|null):string{
  if(!TEAM_ROLE_PATTERN.test(role))throw new TeamError('Invalid role',400);
  return path.join(resolveDataDirectory(),'assistant-teams',teamId,'member-memory',role);
 }
+/** Where a topic's file lives in the working copy: its owner's root, then its folder. */
+export function teamTopicDirectory(teamId:string,role:string|null,folder:string|null):string{return folder?path.join(memoryRoot(teamId,role),folder):memoryRoot(teamId,role);}
+/** A topic's folder: one lowercase slug, like a topic name. */
+export const TEAM_MEMORY_FOLDER=TOPIC_NAME;
 async function database(){
  const db=await conversationDatabase();db.exec(`CREATE TABLE IF NOT EXISTS assistant_team_memory_changes (
  id TEXT PRIMARY KEY, team_id TEXT NOT NULL, topic TEXT NOT NULL, revision INTEGER NOT NULL, before_text TEXT, after_text TEXT,
- actor TEXT NOT NULL, sources TEXT NOT NULL, created_at TEXT NOT NULL, role TEXT);
+ actor TEXT NOT NULL, sources TEXT NOT NULL, created_at TEXT NOT NULL, role TEXT, folder TEXT);
  CREATE TABLE IF NOT EXISTS assistant_team_memory_learning (team_id TEXT NOT NULL,message_id TEXT NOT NULL,revision INTEGER NOT NULL,status TEXT NOT NULL,PRIMARY KEY(team_id,message_id,revision));`);
  // Memory now has an owner: NULL is the whole team, a role is that member alone. Rebuild a table made before that, whose inline UNIQUE ignores the owner.
  if(db.prepare("PRAGMA index_list(assistant_team_memory_changes)").all().some(i=>i.origin==='u')){
   db.exec('BEGIN IMMEDIATE');
   try{
    db.exec(`ALTER TABLE assistant_team_memory_changes RENAME TO assistant_team_memory_changes_legacy;
-    CREATE TABLE assistant_team_memory_changes (id TEXT PRIMARY KEY, team_id TEXT NOT NULL, topic TEXT NOT NULL, revision INTEGER NOT NULL, before_text TEXT, after_text TEXT, actor TEXT NOT NULL, sources TEXT NOT NULL, created_at TEXT NOT NULL, role TEXT);
+    CREATE TABLE assistant_team_memory_changes (id TEXT PRIMARY KEY, team_id TEXT NOT NULL, topic TEXT NOT NULL, revision INTEGER NOT NULL, before_text TEXT, after_text TEXT, actor TEXT NOT NULL, sources TEXT NOT NULL, created_at TEXT NOT NULL, role TEXT, folder TEXT);
     INSERT INTO assistant_team_memory_changes (id,team_id,topic,revision,before_text,after_text,actor,sources,created_at) SELECT id,team_id,topic,revision,before_text,after_text,actor,sources,created_at FROM assistant_team_memory_changes_legacy;
     DROP TABLE assistant_team_memory_changes_legacy;`);
    db.exec('COMMIT');
   }catch(error){db.exec('ROLLBACK');throw error;}
  }
+ // Topics gained a folder later; a table made before that gets the column.
+ if(!db.prepare('PRAGMA table_info(assistant_team_memory_changes)').all().some(c=>c.name==='folder'))db.exec('ALTER TABLE assistant_team_memory_changes ADD COLUMN folder TEXT');
  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS assistant_team_memory_owner_revision ON assistant_team_memory_changes(team_id,ifnull(role,''),topic,revision)");
  return db;
 }
 const writers=new Map<string,Promise<unknown>>();
+/** Every change to a team's memory files, its revisions and its store runs one at a time. */
+export function withTeamMemoryLock<T>(teamId:string,work:()=>Promise<T>):Promise<T>{return serialize(teamId,work);}
 function serialize<T>(teamId:string,work:()=>Promise<T>):Promise<T>{
  const result=(writers.get(teamId)??Promise.resolve()).catch(()=>{}).then(work);writers.set(teamId,result);
  void result.finally(()=>{if(writers.get(teamId)===result)writers.delete(teamId);}).catch(()=>{});return result;
 }
-interface Change {id:string;team_id:string;topic:string;revision:number;before_text:string|null;after_text:string|null;actor:string;sources:string;created_at:string;role:string|null}
+interface Change {id:string;team_id:string;topic:string;revision:number;before_text:string|null;after_text:string|null;actor:string;sources:string;created_at:string;role:string|null;folder:string|null}
+export async function currentTeamMemory(teamId:string,topic:string,role:string|null=null):Promise<Change|undefined>{return current(teamId,topic,role);}
 async function current(teamId:string,topic:string,role:string|null=null):Promise<Change|undefined>{return (await database()).prepare('SELECT * FROM assistant_team_memory_changes WHERE team_id=? AND topic=? AND role IS ? ORDER BY revision DESC LIMIT 1').get(teamId,topic,role) as unknown as Change|undefined;}
 async function memberCheck(member:TeamMember){await recheckTeamActor(member);await teamMemberFromCluster(member,member.teamId);}
-export const teamMemoryWriteSchema=z.object({topic:z.string().regex(TOPIC_NAME),expectedRevision:z.number().int().nonnegative(),description:z.string().min(1).max(200),body:z.string().min(1).max(20000),sourceMessageIds:z.array(z.string().min(1).max(200)).max(20),scope:z.enum(['team','member']).default('team')}).strict();
+export const teamMemoryWriteSchema=z.object({topic:z.string().regex(TOPIC_NAME),expectedRevision:z.number().int().nonnegative(),description:z.string().min(1).max(200),body:z.string().min(1).max(20000),sourceMessageIds:z.array(z.string().min(1).max(200)).max(20),scope:z.enum(['team','member']).default('team'),folder:z.string().regex(TEAM_MEMORY_FOLDER).nullable().optional()}).strict();
 type WriteInput=z.input<typeof teamMemoryWriteSchema>;
 async function sources(teamId:string,ids:string[]){
  const db=await database();const evidence:StoredTeamMessage[]=[];const lines:string[]=[];
@@ -72,19 +81,28 @@ async function sources(teamId:string,ids:string[]){
  }
  return {evidence,lines};
 }
-async function commit(member:TeamMember,topic:string,expectedRevision:number,text:string|null,sourceIds:string[],learned?:StoredTeamMessage,role:string|null=null){
+/** folder undefined keeps the topic where it is. */
+async function commit(member:TeamMember,topic:string,expectedRevision:number,text:string|null,sourceIds:string[],learned?:StoredTeamMessage,role:string|null=null,folder?:string|null){
  await memberCheck(member);const db=await database();const before=await current(member.teamId,topic,role);
  if((before?.revision??0)!==expectedRevision)throw new TeamError('Memory revision conflict',409);
- const revision=expectedRevision+1;
+ const revision=expectedRevision+1,place=folder===undefined?before?.folder??null:folder,moved=Boolean(before)&&(before!.folder??null)!==place;
  // This single SQLite INSERT is the commit point. Files are derived, never the revision authority.
  db.exec('BEGIN IMMEDIATE');
  try{
-  db.prepare('INSERT INTO assistant_team_memory_changes (id,team_id,topic,revision,before_text,after_text,actor,sources,created_at,role) VALUES(?,?,?,?,?,?,?,?,?,?)').run(randomUUID(),member.teamId,topic,revision,before?.after_text??null,text,member.accountId,JSON.stringify(sourceIds),new Date().toISOString(),role);
+  db.prepare('INSERT INTO assistant_team_memory_changes (id,team_id,topic,revision,before_text,after_text,actor,sources,created_at,role,folder) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(randomUUID(),member.teamId,topic,revision,before?.after_text??null,text,member.accountId,JSON.stringify(sourceIds),new Date().toISOString(),role,place);
   if(learned)db.prepare("UPDATE assistant_team_memory_learning SET status='learned' WHERE team_id=? AND message_id=? AND revision=?").run(member.teamId,learned.id,learned.revision);
   db.exec('COMMIT');
  }catch{db.exec('ROLLBACK');throw new TeamError('Memory revision conflict',409);}
  announceTeamChange(member.teamId);
- try{applyTopicText(memoryRoot(member.teamId,role),topic,text);}catch{throw new TeamError('Memory committed; file application waiting for replay',503);}
+ let applied=true;
+ try{
+  if(moved)applyTopicText(teamTopicDirectory(member.teamId,role,before!.folder),topic,null);
+  applyTopicText(teamTopicDirectory(member.teamId,role,place),topic,text);
+ }catch{applied=false;}
+ // The chosen store gets the change too; a failed copy is kept as pending, never undoing the commit.
+ const placed={role,folder:place,topic};
+ await (await import('./memory-storage.js')).syncTeamMemoryChange(member.teamId,moved?[placed,{...placed,folder:before!.folder}]:[placed]);
+ if(!applied)throw new TeamError('Memory committed; file application waiting for replay',503);
  return {revision};
 }
 function stripFrontmatter(text:string):string {
@@ -105,7 +123,7 @@ async function write(member:TeamMember,raw:WriteInput,learned?:StoredTeamMessage
  const cleanBody=stripFrontmatter(redact(input.body));
  let text:string;try{text=topicText(cleanTopic(input.topic,{description:redact(input.description),body:cleanBody+(evidence.lines.length?'\n\n## Sources\n'+evidence.lines.join('\n'):'')}));}
  catch(error){if(error instanceof MemoryError)throw new TeamError(error.message,error.status);throw error;}
- return commit(member,input.topic,input.expectedRevision,text,input.sourceMessageIds,learned,owner);
+ return commit(member,input.topic,input.expectedRevision,text,input.sourceMessageIds,learned,owner,input.folder);
 }
 export function writeTeamMemory(member:TeamMember,input:WriteInput,role:string|null=null):Promise<{revision:number}>{return serialize(member.teamId,()=>write(member,input,undefined,role));}
 export const teamMemoryDeleteSchema=z.object({topic:z.string().regex(TOPIC_NAME),expectedRevision:z.number().int().positive(),scope:z.enum(['team','member']).default('team')}).strict();
@@ -130,6 +148,8 @@ export async function teamMemoryDigest(teamId:string,role:string):Promise<string
  const parts:string[]=[],full=(r:{topic:string;after_text:string}|undefined,title:string,limit:number)=>{if(r)parts.push(`${title}\n${r.after_text.slice(0,limit)}`);};
  full(team.find(r=>r.topic==='playbook'),'Team playbook (lessons for every member; apply them before you start):',5000);
  full(own.find(r=>r.topic==='playbook'),'Your own notes (only you see these; apply them before you start):',3000);
+ const notes=await (await import('./short-term-memory.js')).listShortTermNotes(teamId,role);
+ if(notes.length)parts.push(`Your short-term memory (only you see these; add with team_memory_note_add, drop with team_memory_note_drop):\n${notes.map(n=>`- [${n.id}] ${n.text}`).join('\n')}`);
  const named=(list:typeof rows)=>list.filter(r=>r.topic!=='playbook').map(r=>`- ${r.topic}: ${parseTopic(r.topic,r.after_text).description}`).join('\n');
  if(named(team))parts.push(`Other team memory topics (read one with team_memory_read):\n${named(team)}`);
  if(named(own))parts.push(`Your other notes (read one with team_memory_read, scope "member"):\n${named(own)}`);
@@ -143,12 +163,20 @@ export async function readTeamMemoryTopic(member:TeamMember,topic:string,role:st
  return {text,revision:row?.revision??0,description:parsed?.description??'',body:parsed?stripFrontmatter(parsed.body):''};
 }
 function page(offset:number,limit:number){if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>100)throw new TeamError('Invalid memory page (limit 1–100)',400);}
-export async function listTeamMemoryTopics(member:TeamMember,offset=0,limit=50,role:string|null|'all'=null){
+/** q matches the topic, its folder, description and body, ignoring case. */
+export async function listTeamMemoryTopics(member:TeamMember,offset=0,limit=50,role:string|null|'all'=null,q=''){
  await memberCheck(member);page(offset,limit);const db=await database();
+ const latest=`SELECT c.* FROM assistant_team_memory_changes c WHERE team_id=? AND revision=(SELECT MAX(revision) FROM assistant_team_memory_changes n WHERE n.team_id=c.team_id AND n.topic=c.topic AND n.role IS c.role) AND after_text IS NOT NULL AND instr(lower(c.topic||' '||ifnull(c.folder,'')||' '||c.after_text),lower(?))>0`;
  const rows=(role==='all'
-  ? db.prepare(`SELECT c.* FROM assistant_team_memory_changes c WHERE team_id=? AND revision=(SELECT MAX(revision) FROM assistant_team_memory_changes n WHERE n.team_id=c.team_id AND n.topic=c.topic AND n.role IS c.role) AND after_text IS NOT NULL ORDER BY role IS NOT NULL, role, topic LIMIT ? OFFSET ?`).all(member.teamId,limit,offset)
-  : db.prepare(`SELECT c.* FROM assistant_team_memory_changes c WHERE team_id=? AND revision=(SELECT MAX(revision) FROM assistant_team_memory_changes n WHERE n.team_id=c.team_id AND n.topic=c.topic AND n.role IS c.role) AND after_text IS NOT NULL AND (role IS NULL OR role IS ?) ORDER BY role IS NOT NULL, topic LIMIT ? OFFSET ?`).all(member.teamId,role,limit,offset)) as unknown as Change[];
- return rows.map(c=>({...parseTopic(c.topic,c.after_text!),revision:c.revision,links:topicLinks(c.after_text!),scope:c.role===null?'team':'member',role:c.role}));
+  ? db.prepare(`${latest} ORDER BY role IS NOT NULL, role, topic LIMIT ? OFFSET ?`).all(member.teamId,q,limit,offset)
+  : db.prepare(`${latest} AND (role IS NULL OR role IS ?) ORDER BY role IS NOT NULL, topic LIMIT ? OFFSET ?`).all(member.teamId,q,role,limit,offset)) as unknown as Change[];
+ return rows.map(c=>({...parseTopic(c.topic,c.after_text!),revision:c.revision,links:topicLinks(c.after_text!),scope:c.role===null?'team':'member',role:c.role,folder:c.folder}));
+}
+export interface TeamMemoryEntry {role:string|null;folder:string|null;topic:string;text:string;revision:number}
+/** The latest live revision of every topic of a team: what every store and check is compared with. */
+export async function latestTeamMemory(teamId:string):Promise<TeamMemoryEntry[]>{
+ const rows=(await database()).prepare(`SELECT c.role,c.folder,c.topic,c.after_text AS text,c.revision FROM assistant_team_memory_changes c WHERE team_id=? AND revision=(SELECT MAX(revision) FROM assistant_team_memory_changes n WHERE n.team_id=c.team_id AND n.topic=c.topic AND n.role IS c.role) AND after_text IS NOT NULL ORDER BY role, topic`).all(teamId);
+ return rows as unknown as TeamMemoryEntry[];
 }
 export async function listTeamMemoryChanges(member:TeamMember,offset=0,limit=50){await memberCheck(member);page(offset,limit);return (await database()).prepare('SELECT * FROM assistant_team_memory_changes WHERE team_id=? ORDER BY rowid DESC LIMIT ? OFFSET ?').all(member.teamId,limit,offset) as unknown as Change[];}
 export function revertTeamMemory(member:TeamMember,changeId:string,expectedRevision:number){return serialize(member.teamId,async()=>{
@@ -156,13 +184,14 @@ export function revertTeamMemory(member:TeamMember,changeId:string,expectedRevis
  const c=(await database()).prepare('SELECT * FROM assistant_team_memory_changes WHERE team_id=? AND id=?').get(member.teamId,changeId) as unknown as Change|undefined;
  if(!c)throw new TeamError('Memory change not found',404);
  if(c.revision!==expectedRevision)throw new TeamError('Cannot revert over newer edits',409);
- const redact=await teamMemoryRedactor();return commit(member,c.topic,expectedRevision,c.before_text===null?null:redact(c.before_text),[],undefined,c.role);
+ const prior=(await database()).prepare('SELECT folder FROM assistant_team_memory_changes WHERE team_id=? AND topic=? AND role IS ? AND revision=?').get(member.teamId,c.topic,c.role,c.revision-1) as {folder:string|null}|undefined;
+ const redact=await teamMemoryRedactor();return commit(member,c.topic,expectedRevision,c.before_text===null?null:redact(c.before_text),[],undefined,c.role,prior?.folder??c.folder);
  });}
 /** Rebuild all latest committed revisions, including already-applied rows: no inference or personal listeners. */
 export async function replayTeamMemory():Promise<void>{
  const db=await database();for(const team of db.prepare('SELECT DISTINCT team_id FROM assistant_team_memory_changes').all())await serialize(team.team_id as string,async()=>{
   const rows=db.prepare(`SELECT c.* FROM assistant_team_memory_changes c WHERE team_id=? AND revision=(SELECT MAX(revision) FROM assistant_team_memory_changes n WHERE n.team_id=c.team_id AND n.topic=c.topic AND n.role IS c.role) ORDER BY topic`).all(team.team_id) as unknown as Change[];
-  for(const c of rows)applyTopicText(memoryRoot(c.team_id,c.role),c.topic,c.after_text);
+  for(const c of rows)applyTopicText(teamTopicDirectory(c.team_id,c.role,c.folder),c.topic,c.after_text);
   db.prepare("UPDATE assistant_team_memory_learning SET status='learned' WHERE team_id=? AND status='file_pending'").run(team.team_id);
  });
 }

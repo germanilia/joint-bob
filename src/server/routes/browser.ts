@@ -11,6 +11,8 @@ import { acceptBrowserClusterDefault, configureClusterBrowserDefault, configureC
 import { clusterPeerMayAccessProject } from "../cluster-helpers.js";
 import { sendError } from "../http-auth.js";
 import { browserAgentCredential, browserAgentCredentialOrigins } from "../../browser-agent.js";
+import { agentSignInCodesAllowed, saveAgentSignInCodes } from "../../agent-sign-in-codes.js";
+import { requireAdmin } from "../admin.js";
 
 const id = z.string().uuid();
 const exactOrigin=z.string().url().refine(value=>{const url=new URL(value);return ["http:","https:"].includes(url.protocol)&&url.origin===value;});
@@ -56,6 +58,14 @@ app.put("/api/browser/cluster-overrides/:clusterId", route(async (request,respon
   await human(response);
   const { executorNodeId } = z.object({executorNodeId:id.nullable()}).parse(request.body);
   response.json(await configureClusterBrowserOverride(id.parse(request.params.clusterId), executorNodeId));
+}));
+app.get("/api/browser/sign-in-codes", route(async (_request,response) => {
+  await human(response); response.json({ allowed: agentSignInCodesAllowed() });
+}));
+app.put("/api/browser/sign-in-codes", requireAdmin, route(async (request,response) => {
+  await human(response);
+  saveAgentSignInCodes(z.object({ allowed: z.boolean() }).strict().parse(request.body).allowed);
+  response.json({ allowed: agentSignInCodesAllowed() });
 }));
 app.get("/api/browser/preferences", route(async (request,response) => {
   await human(response); response.json(await browserPreferences(browserIdentitySchema.parse(request.query)));
