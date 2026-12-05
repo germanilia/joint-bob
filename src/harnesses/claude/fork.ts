@@ -36,7 +36,8 @@ function claudeSidecars(source: string, destination: string, sessionId: string, 
 }
 
 export function snapshotClaudeFork(options: HarnessForkOptions): HarnessForkSnapshot {
-  if (options.draft && !options.live) return { sessionPath: conversationDraftPath("claude", options.newSessionId), files: [] };
+  // A draft has no transcript file to copy, even while the new conversation is open.
+  if (options.draft) return { sessionPath: conversationDraftPath("claude", options.newSessionId), files: [] };
   const sourcePath = options.sessionPath.replace(/^claude:/, "");
   const destination = claudeSessionFilePath(options.project.path, options.newSessionId);
   const entries: ForkEntry[] = resumableHistory(claudeBranch(transcript(sourcePath))).map((record) => ({ ...record, sessionId: options.newSessionId, cwd: options.project.path, ...(record.message && (record.message as Record<string, unknown>).role === "assistant" ? { jointBobUsageOrigin: record.jointBobUsageOrigin ?? options.sessionId } : {}), ...(record.isSidechain ? { isSidechain: false } : {}) }));

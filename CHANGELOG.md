@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.358.10 — 2026-12-05
+
+- **A Claude conversation you just opened can be moved or copied:** moving or copying a new Claude conversation to another project before anything was written in it failed with "ENOENT: no such file or directory". It now arrives in the chosen project as an empty new conversation.
+
 ## 2.358.9 — 2026-12-04
 
 - **A team's side panel is easier to read:** the panel beside a team's chat ran its conversations, the team name, every member and every connected account together in one list, and a member with several sign-ins took a line for each of them. It now has three titled groups, **Conversations**, **Members** and **Automations**, and the team's name is at its top. Each member shows its name and role on one line, then one line for its connected accounts (for example "✓ 3 connections", each one named when you point at it), and a button for each account still missing. Long conversation titles stay on one line.
