@@ -595,7 +595,7 @@ export function registerAssistantTeamUxRoutes(): void {
         if (team.name?.trim()) label = team.name.trim();
       } catch { /* fall back to generic name without leaking team info */ }
     }
-    const chatUrl = `/?team=${encodeURIComponent(teamId)}&tab=live`;
+    const chatUrl = `/teams/${encodeURIComponent(teamId)}`;
     const settingsUrl = `/?team=${encodeURIComponent(teamId)}&tab=settings`;
     response.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
     response.setHeader('Cache-Control', 'no-store');
@@ -623,15 +623,16 @@ export function registerAssistantTeamUxRoutes(): void {
   app.get(['/teams', '/teams/:id'], (_request, response) => { response.sendFile(path.join(publicDir, 'index.html')); });
 
   // Clean short links (/team/:id and /team/:id/:tab) that work over any Relay or Tailscale URL.
+  // The team's chat link opens the Teams page; the other tabs open in the app, which has them.
   app.get('/team/:id/:tab', (request, response) => {
     const parsed = teamIdSchema.safeParse(request.params.id);
     const tab = z.enum(['live', 'assistants', 'memory', 'settings']).safeParse(request.params.tab);
     if (!parsed.success || !tab.success) { response.redirect(302, '/'); return; }
-    response.redirect(302, `/?team=${encodeURIComponent(parsed.data)}&tab=${tab.data}`);
+    response.redirect(302, tab.data === 'live' ? `/teams/${encodeURIComponent(parsed.data)}` : `/?team=${encodeURIComponent(parsed.data)}&tab=${tab.data}`);
   });
   app.get('/team/:id', (request, response) => {
     const parsed = teamIdSchema.safeParse(request.params.id);
     if (!parsed.success) { response.redirect(302, '/'); return; }
-    response.redirect(302, `/?team=${encodeURIComponent(parsed.data)}&tab=live`);
+    response.redirect(302, `/teams/${encodeURIComponent(parsed.data)}`);
   });
 }

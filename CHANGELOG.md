@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.358.13 — 2026-12-05
+
+- **A team's long answers show in full in its chat:** the team chat showed only the first 6,000 characters of an answer and did not say anything was missing. A morning briefing with sections for four sources showed the first two; the other two were stored but never shown. The chat now shows the whole answer. Another machine of the cluster that is told the request ended still gets at most its first 10,000 characters, which is all an earlier release accepts.
+- **A team's chat link opens the Teams page:** the **Team Chat** link in a team's settings, `/team/<id>`, opened the full app. It now opens the Teams page with that team's chat, and a home-screen shortcut for a team opens there too. The settings link still opens the team's settings in the app.
+
 ## 2.358.12 — 2026-12-05
 
 - **No error report when the machine misses a control renewal:** while you work in a conversation yourself, the page renews your control of it every 20 seconds. When the machine froze for about 45 seconds, the relay answered a renewal with "HTTP 502" for it, and the page showed an error and sent an error report. A renewal the machine does not answer is now only logged in the browser console. The next renewal asks again well before your control lapses after a minute. Refusals from the machine itself, such as someone else being in control, are still shown.

@@ -12,6 +12,7 @@ import { clusterV2Database } from '../src/cluster-v2-store.js';
 import { markPeerUnreachable, peerAway, resetPeerAvailability } from '../src/peer-presence.js';
 import { listTeamRequests, runBrowserTeamAssignment } from '../src/assistant-teams/assignments.js';
 import { flushTeamNotices, watchTeamRequest } from '../src/server/team-notices.js';
+import { requestViewSchema } from '../src/server/team-follows.js';
 
 /** A machine of the person's cluster that records what the host sends it: the real signed post goes to a real address. */
 async function homeMachine() {
@@ -75,5 +76,25 @@ test('the host tells a member\'s machine its request ended, skips it while it is
     assert.deepEqual(owed(second.id), ['sent']);
     await flushTeamNotices({ home: laptop.nodeId });
     assert.equal(laptop.received.length, 2, 'said once');
+  } finally { await laptop.close(); }
+});
+
+test('a long answer shows whole in the chat, and another machine gets as much of it as it accepts', async () => {
+  const f = await fixture(), laptop = await homeMachine();
+  try {
+    const text = 'Write the long briefing';
+    await assert.rejects(runBrowserTeamAssignment(f.member, 'qa', `subject-${randomUUID()}`, randomUUID(), text));
+    const request = (await listTeamRequests(f.member)).find(item => item.text === text)!;
+    const answer = `# Briefing\n${'Slack and WhatsApp sections follow. '.repeat(400)}\n## WhatsApp\nLast section.`;
+    const assignmentId = request.assignments[0].id!;
+    f.db.prepare('INSERT OR REPLACE INTO assistant_team_work (assignment_id, phase, record) VALUES (?,?,?)')
+      .run(assignmentId, 'done', JSON.stringify({ assignmentId, phase: 'done', message: text, result: answer, conversationId: null, consumed: true, reason: null }));
+    const shown = (await listTeamRequests(f.member)).find(item => item.id === request.id)!;
+    assert.equal(shown.assignments[0].result, answer, 'the chat gets the whole answer, last section included');
+
+    await watchTeamRequest({ ...f.member, homeNodeId: laptop.nodeId }, f.team.id, request.id);
+    const sent = laptop.received[0].body.request;
+    assert.equal(sent.assignments[0].result, answer.slice(0, 10_000));
+    requestViewSchema.parse(sent); // an earlier machine accepts it
   } finally { await laptop.close(); }
 });

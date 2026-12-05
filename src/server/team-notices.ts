@@ -14,6 +14,7 @@ import { signedMachinePost } from "./machine-post.js";
 const NOTICE = "/api/cluster/v2/assistant-teams/notice";
 const KEEP_MS = 7 * 24 * 3600_000;
 const SEND_TIMEOUT_MS = 8_000;
+const NOTICE_RESULT_CHARS = 10_000;
 
 async function database(): Promise<DatabaseSync> {
   const db = await teamDatabase();
@@ -45,7 +46,8 @@ export async function flushTeamNotices(only: { teamId?: string; home?: string } 
       if (!view) { db.prepare("UPDATE assistant_team_notices SET state='sent' WHERE root_id=?").run(row.root_id); continue; }
       if (!ended(view) || peerAway(row.home_node_id)) continue;
       // A machine on an earlier release refuses fields it does not know, and the word of an end needs no times.
-      const request = { ...view, assignments: view.assignments.map(({ startedAt, finishedAt, ...part }) => part) };
+      // It also refuses an answer over NOTICE_RESULT_CHARS (requestViewSchema); its chat shows only the start of one anyway.
+      const request = { ...view, assignments: view.assignments.map(({ startedAt, finishedAt, ...part }) => ({ ...part, result: part.result?.slice(0, NOTICE_RESULT_CHARS) ?? null })) };
       const answer = await signedMachinePost(row.home_node_id, NOTICE, { teamId: row.team_id, request }, SEND_TIMEOUT_MS).catch(() => undefined);
       if (answer?.ok) { await answer.body?.cancel(); db.prepare("UPDATE assistant_team_notices SET state='sent' WHERE root_id=?").run(row.root_id); }
       else await answer?.body?.cancel();

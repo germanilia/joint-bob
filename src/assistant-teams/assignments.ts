@@ -716,8 +716,8 @@ function requestViews(db:DatabaseSync,teamId:string):TeamRequestView[] {
      // Only when there is something to report: another machine validates this view strictly.
      ...(w?.error?{error:w.error.slice(0,2000),retries:w.retries??0}:{}),...(w?.retryAt?{retryAt:w.retryAt}:{}),...(w?.startedAt?{startedAt:w.startedAt}:{}),...(w?.finishedAt?{finishedAt:w.finishedAt}:{}),
      prompt:w?.message?w.message.split(TEAM_INSTRUCTIONS_MARK)[0].slice(0,1200):null,
-     // Delegated work and pre-review specialist drafts stay internal; the coordinator's vetted answer is published.
-     result:isFinalPublisher&&w?.phase==='done'?(w.result??'').slice(0,6000):null};})}];
+     // Delegated work and pre-review specialist drafts stay internal; the coordinator's vetted answer is published, whole.
+     result:isFinalPublisher&&w?.phase==='done'?(w.result??''):null};})}];
  });
 }
 /** One request as people see it, or undefined when it is not (or no longer) the team's. */
