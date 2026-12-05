@@ -184,3 +184,15 @@ test('a filed message stops asking which conversation it is for while it waits i
  assert.equal((await getTeamAssignment(a.id))!.state,'queued');
  assert.equal(await reason(),null);
 });
+
+test('long member results never stop the coordinator: they pass whole when they fit and are shortened to equal shares when they do not',async()=>{
+ const {fitChildResults,CHILD_RESULTS_ROOM}=await import('../src/assistant-teams/assignments.js');
+ // The 5 December evening briefing: four results of about 49,000 characters together were refused at 20,000.
+ const briefing=[17399,23968,3969,3769].map((size,index)=>`member${index}:`+'x'.repeat(size));
+ assert.deepEqual(fitChildResults(briefing),briefing);
+ assert.ok(CHILD_RESULTS_ROOM>=briefing.join('').length);
+ const fitted=fitChildResults(briefing,20_000);
+ assert.equal(fitted[2],briefing[2]);assert.equal(fitted[3],briefing[3]);
+ for(const index of [0,1]){assert.ok(fitted[index].startsWith(briefing[index].slice(0,5_000)));assert.match(fitted[index],/\[shortened: this member's full result is in its conversation\]$/);}
+ assert.ok(fitted.join('').length<20_000+200);
+});

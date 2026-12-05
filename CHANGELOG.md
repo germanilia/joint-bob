@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.359.3 — 2026-12-05
+
+- **A team briefing no longer stops silently when the members wrote a lot:** when the members' results together passed 20,000 characters, the coordinator stopped without writing its answer and without saying so in the chat, so a finished briefing showed four completed members and nothing else. The coordinator now takes ten times as much, and when even that is passed it continues from a shortened copy of each long result instead of stopping. A run that already stopped this way needs Run again.
+
 ## 2.359.2 — 2026-12-05
 
 - **Agents sign in by themselves unless you turn it off:** the Sign-in codes switch in Settings → Browser is now on by default, so agents read a one-time code from your email or ask you for it in the conversation without stopping the browser first. An agent that has website credentials attached to its conversation is also left to sign in with them, even when the sign-in form is on a different address than the saved one, and hands the sign-in to you only when it has no credential that fits or the site rejected it. An agent with no credentials still gets the sign-in card straight away, and CAPTCHA and wrong passwords still wait for you. Turn the switch off to get the earlier behaviour back.

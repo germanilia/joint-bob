@@ -462,14 +462,14 @@ async function advanceParent(a:TeamAssignment):Promise<void> {
    childBlocks.push(`${c.role} (${c.id}):${trace?` ${trace}\n`:' '}${cw.result}`);
   }
  }
+ const fittedBlocks=fitChildResults(childBlocks);
  const pendingAutomations = formatPendingAutomationRequestsForChief(await listPendingAutomationRequestsForRoot(a.teamId, a.rootId));
  transaction(db,()=>{
   if(w.reason==='delegation_limit'){a.state='waiting_for_human';w.phase='held';output(db,root(db,a.rootId),`${a.rootId}:limit`,'clarify',say(db,a.teamId,'ten delegated turns reached. Please give a new explicit request to continue.'));}
   else {
    delete w.originalMaterial;
-   w.message=`Continue the original request using these stored INTERNAL ONLY child results. Review both the results and execution traces immediately: if a specialist proposed an automation or scheduled task below, decide it with team_decide_automation; if an assistant's work is not good enough, prompt it back via team_delegate with specific feedback; if this review surfaces a durable team rule or workflow lesson, update collective team memory (scope "team") with team_memory_write; if permanent changes (secrets, tools, skills, instructions, model/harness, or splitting/adding/updating/removing roster members) are needed, call team_propose_changes. Do not repeat completed delegations unnecessarily.\nOriginal request: ${root(db,a.rootId).source.text}\n${childBlocks.join('\n')}${pendingAutomations ? `\n${pendingAutomations}` : ''}`;
-   if(w.message.length>20000){a.state='waiting_for_human';w.phase='held';w.reason='child_results_exceed_context';}
-   else {a.requestId=randomUUID();a.state='queued';w.phase='queued';w.result=null;w.reason=null;for(const c of unread){const child=work(db,c.id)!;child.consumed=true;saveWork(db,child);}}
+   w.message=`Continue the original request using these stored INTERNAL ONLY child results. Review both the results and execution traces immediately: if a specialist proposed an automation or scheduled task below, decide it with team_decide_automation; if an assistant's work is not good enough, prompt it back via team_delegate with specific feedback; if this review surfaces a durable team rule or workflow lesson, update collective team memory (scope "team") with team_memory_write; if permanent changes (secrets, tools, skills, instructions, model/harness, or splitting/adding/updating/removing roster members) are needed, call team_propose_changes. Do not repeat completed delegations unnecessarily.\nOriginal request: ${root(db,a.rootId).source.text}\n${fittedBlocks.join('\n')}${pendingAutomations ? `\n${pendingAutomations}` : ''}`;
+   a.requestId=randomUUID();a.state='queued';w.phase='queued';w.result=null;w.reason=null;for(const c of unread){const child=work(db,c.id)!;child.consumed=true;saveWork(db,child);}
   }
   saveAssignment(db,a);saveWork(db,w);
  });
@@ -875,4 +875,13 @@ async function routeAppRequest(teamId:string,rootId:string):Promise<void> {
   await routeTeamAssignment(a.id,route);wakeTeamWork(teamId);
  }catch(error){console.error('Team message routing failed',error);}
  finally{routing.delete(rootId);}
+}
+
+/** Room for the members' results in the coordinator's next turn, in characters. */
+export const CHILD_RESULTS_ROOM=200_000;
+/** Long results are shortened to an equal share so the coordinator always continues; the whole result stays in the member's conversation. */
+export function fitChildResults(blocks:string[],room=CHILD_RESULTS_ROOM):string[]{
+ if(blocks.reduce((total,block)=>total+block.length,0)<=room)return blocks;
+ const share=Math.floor(room/blocks.length);
+ return blocks.map(block=>block.length<=share?block:`${block.slice(0,share)}\n[shortened: this member's full result is in its conversation]`);
 }
