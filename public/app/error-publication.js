@@ -1,10 +1,12 @@
 import { api } from "./api.js";
+import { isNodeAdmin } from "./node-admin.js";
 import { state } from "./state.js";
 
 const root = "/api/error-publication";
 const field = (id) => document.getElementById(id);
 const dialog = field("publishErrorDialog");
 const select = field("publishErrorDestination");
+const create = field("publishErrorCreate");
 const send = field("publishErrorSend");
 const close = field("publishErrorClose");
 const status = field("publishErrorStatus");
@@ -46,6 +48,14 @@ export function openSystemErrorPublication(error) {
   return openPublication("system", `${root}/system-errors/${encodeURIComponent(error.id)}/publish`, undefined, error);
 }
 
+export function selectCreatedErrorDestination(entry) {
+  select.add(errorDestinationOption(entry));
+  select.value = entry.id;
+  send.disabled = select.disabled = false;
+  status.textContent = "Destination saved. Review the preview before publishing.";
+  select.focus();
+}
+
 function renderPreview(report) {
   field("publishErrorCategory").textContent = `${report.scope === "system" ? "System error" : "Conversation error"} · ${errorCauseLabels[report.cause]}`;
   field("publishErrorSummary").textContent = report.summary;
@@ -61,6 +71,7 @@ async function openPublication(scope, path, failure, systemError) {
   if (dialog.open) return;
   const attempt = {};
   current = attempt;
+  create.hidden = true;
   select.replaceChildren(new Option("Loading destinations…", ""));
   select.disabled = true;
   send.disabled = true;
@@ -81,7 +92,8 @@ async function openPublication(scope, path, failure, systemError) {
     select.value = settings.defaults[scope] || "";
     select.disabled = !settings.destinations.length;
     send.disabled = !select.value;
-    status.textContent = settings.destinations.length ? "" : "No destinations are set up. A node admin can add one in Settings → Notifications.";
+    create.hidden = !isNodeAdmin();
+    status.textContent = settings.destinations.length ? "" : isNodeAdmin() ? "Create a destination to publish this error." : "Ask a node admin to create a destination before publishing.";
     if (!select.disabled) select.focus();
   } catch (error) { if (current === attempt && dialog.open) status.textContent = error.message; }
 }
@@ -97,14 +109,14 @@ send.addEventListener("click", async () => {
   const destinationId = select.value;
   current.submitted.add(destinationId);
   sending = true;
-  send.disabled = close.disabled = select.disabled = linkCheck.disabled = true;
+  create.disabled = send.disabled = close.disabled = select.disabled = linkCheck.disabled = true;
   status.textContent = "Publishing…";
   const input = current.failure ? { ...current.failure, destinationId, includeLink: linkCheck.checked } : { destinationId };
   try { status.textContent = errorDeliveryStatus(await errorPublicationRequest(current.path, "POST", input)); }
   catch (error) { status.textContent = error.message; }
   finally {
     sending = false;
-    close.disabled = select.disabled = linkCheck.disabled = false;
+    create.disabled = close.disabled = select.disabled = linkCheck.disabled = false;
     close.textContent = "Done";
   }
 });

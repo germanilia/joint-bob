@@ -1,4 +1,4 @@
-import { errorCauseLabels, errorDeliveryStatus, errorDestinationLabels, errorDestinationOption, errorPublicationRequest as request, openSystemErrorPublication } from "./error-publication.js";
+import { errorCauseLabels, errorDeliveryStatus, errorDestinationLabels, errorDestinationOption, errorPublicationRequest as request, openSystemErrorPublication, selectCreatedErrorDestination } from "./error-publication.js";
 import { isNodeAdmin } from "./node-admin.js";
 
 const root = "/api/error-publication";
@@ -6,6 +6,8 @@ const field = id => document.getElementById(id);
 const status = field("errorSettingsStatus");
 const list = field("errorDestinationList");
 const editor = field("errorDestinationEditor");
+const editorStatus = field("errorDestinationStatus");
+const cancel = field("errorDestinationCancel");
 const type = field("errorDestinationType");
 const service = field("errorDestinationService");
 const conversation = field("errorDefaultConversation");
@@ -82,7 +84,7 @@ function syncType() {
 
 async function edit(entry) {
   editing = entry;
-  editor.hidden = false;
+  editor.showModal();
   field("errorDestinationHeading").textContent = entry ? "Edit destination" : "Add destination";
   type.value = entry?.type || "teams";
   type.disabled = Boolean(entry);
@@ -92,9 +94,8 @@ async function edit(entry) {
   field("errorDestinationLabel").value = entry?.label || "";
   field("errorDestinationUrl").value = "";
   field("errorDestinationTopic").value = entry?.topic || "";
-  status.textContent = "";
+  editorStatus.textContent = "";
   syncType();
-  editor.scrollIntoView({ block: "nearest" });
   field("errorDestinationName").focus({ preventScroll: true });
   if (type.value === "ntfy") await loadServices(entry.serviceId);
 }
@@ -105,8 +106,8 @@ async function loadServices(selected) {
     const { services } = await request("/api/ntfy/services", "GET");
     service.replaceChildren(new Option("Choose a saved service", ""), ...services.map(item => new Option(item.name, item.id)));
     if (selected) service.value = selected;
-    if (!services.length) status.textContent = "Add an ntfy service further down in Notifications first.";
-  } catch (error) { status.textContent = error.message; }
+    if (!services.length) editorStatus.textContent = "Add an ntfy service in Settings → Notifications first.";
+  } catch (error) { editorStatus.textContent = error.message; }
 }
 
 async function testDestination(entry, control) {
@@ -151,36 +152,38 @@ function renderSystemErrors() {
 }
 
 field("errorDestinationAdd").addEventListener("click", () => void edit());
-field("errorDestinationCancel").addEventListener("click", () => { editor.hidden = true; field("errorDestinationAdd").focus(); });
+field("publishErrorCreate").addEventListener("click", () => void edit());
+cancel.addEventListener("click", () => editor.close());
+editor.addEventListener("cancel", event => { if (cancel.disabled) event.preventDefault(); });
+editor.addEventListener("close", () => { field("errorDestinationUrl").value = ""; });
 type.addEventListener("change", () => { syncType(); if (type.value === "ntfy") void loadServices(); });
 for (const select of [conversation, system]) select.addEventListener("change", () => void saveDefaults());
 recent.addEventListener("toggle", () => { if (recent.open) void loadSystemErrors(); });
 cause.addEventListener("change", renderSystemErrors);
 remove.addEventListener("click", async () => {
   if (remove.textContent === "Remove") { remove.textContent = "Confirm removal"; return; }
-  remove.disabled = true;
+  cancel.disabled = save.disabled = remove.disabled = true;
   try {
     await request(`${root}/destinations/${editing.id}`, "DELETE");
-    editor.hidden = true;
+    editor.close();
     await loadErrorPublicationSettings();
     field("errorDestinationAdd").focus({ preventScroll: true });
-  } catch (error) { status.textContent = error.message; }
-  finally { remove.disabled = false; }
+  } catch (error) { editorStatus.textContent = error.message; }
+  finally { cancel.disabled = save.disabled = remove.disabled = false; }
 });
 save.addEventListener("click", async () => {
   const input = { ...(editing ? { id: editing.id } : {}), type: type.value, name: field("errorDestinationName").value.trim(), label: field("errorDestinationLabel").value.trim() };
-  if (!input.name) { status.textContent = "Give this destination a name."; return; }
+  if (!input.name) { editorStatus.textContent = "Give this destination a name."; return; }
   if (input.type === "ntfy") Object.assign(input, { serviceId: service.value, topic: field("errorDestinationTopic").value.trim() });
   else input.url = field("errorDestinationUrl").value.trim();
-  if (input.type === "ntfy" && (!input.serviceId || !/^[A-Za-z0-9_-]{1,64}$/.test(input.topic))) { status.textContent = "Choose a saved ntfy service and a topic of 1–64 letters, digits, - or _."; return; }
-  save.disabled = true;
-  status.textContent = "Saving destination…";
+  if (input.type === "ntfy" && (!input.serviceId || !/^[A-Za-z0-9_-]{1,64}$/.test(input.topic))) { editorStatus.textContent = "Choose a saved ntfy service and a topic of 1–64 letters, digits, - or _."; return; }
+  cancel.disabled = remove.disabled = save.disabled = true;
+  editorStatus.textContent = "Saving destination…";
   try {
-    await request(`${root}/destinations`, "PUT", input);
-    editor.hidden = true;
-    field("errorDestinationUrl").value = "";
-    await loadErrorPublicationSettings();
-    field("errorDestinationAdd").focus({ preventScroll: true });
-  } catch (error) { status.textContent = error.message; }
-  finally { save.disabled = false; }
+    const { id } = await request(`${root}/destinations`, "PUT", input);
+    editor.close();
+    if (field("publishErrorDialog").open) selectCreatedErrorDestination({ id, type: input.type, name: input.name, label: input.label });
+    if (field("settingsDialog").open) await loadErrorPublicationSettings();
+  } catch (error) { editorStatus.textContent = error.message; }
+  finally { cancel.disabled = remove.disabled = save.disabled = false; }
 });
