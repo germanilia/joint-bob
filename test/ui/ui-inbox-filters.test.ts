@@ -91,7 +91,8 @@ const textOf = (testid: string, text: string) => page.waitForFunction(([id, expe
 const rows = (group: string) => page.locator(`[data-testid="workspace-group-${group}"] [data-testid="workspace-group-row"]`);
 
 test("Home shows the filters, with the latest 10 Earlier conversations of each project by default", async () => {
-  await page.getByTestId("workspace-group-count-review").filter({ hasText: /^[1-9]\d*( of \d+)?$/ }).waitFor();
+  // The seeded answers were appended outside the server. Wait for the board to pick them up.
+  await page.getByTestId("workspace-group-count-review").filter({ hasText: /^[1-9]\d*( of \d+)?$/ }).waitFor({ timeout: 90_000 });
   await page.getByTestId("inboxHome-tools").waitFor();
   // Home starts with its conversations: the four choices are folded behind Filter, which opens them and counts the ones in use.
   assert.equal(await page.getByTestId("inboxHome-filters").isVisible(), false, "the filters are folded");
@@ -236,6 +237,24 @@ test("Delete asks first, then removes the chosen conversations", async () => {
   await page.locator("#confirmDialog").getByRole("button", { name: "Delete" }).tap();
   await deleted;
   await page.waitForFunction((count) => document.querySelectorAll('[data-testid="workspace-group-earlier"] [data-testid="workspace-group-row"]').length < count, before);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("the desktop sidebar marks only checked conversations done", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const earlier = rows("earlier");
+  await earlier.nth(2).waitFor();
+  assert.equal(await earlier.first().getByTestId("inbox-row-menu").isVisible(), true, "menu visible without hovering");
+  const keys = await earlier.evaluateAll((nodes) => nodes.slice(0, 3).map((row) => (row as HTMLElement).dataset.key!));
+  await page.getByTestId("inboxColumn-select").click();
+  for (const key of keys.slice(0, 2)) await earlier.and(page.locator(`[data-key="${key}"]`)).click();
+  await textOf("inboxColumn-selected-count", "2 selected");
+  await page.getByTestId("inboxColumn-delete").click();
+  await page.locator("#confirmDialog").getByRole("button", { name: "Cancel" }).click();
+  await page.getByTestId("inboxColumn-mark-done").click();
+  await page.getByTestId("conversation-feedback-submit").click();
+  for (const key of keys.slice(0, 2)) await rows("done").and(page.locator(`[data-key="${key}"]`)).waitFor();
+  assert.equal(await earlier.and(page.locator(`[data-key="${keys[2]}"]`)).count(), 1);
   assert.deepEqual(pageErrors, []);
 });
 

@@ -1176,6 +1176,14 @@ body:not(.focus-ui) .ws-state-heading {
 body.focus-ui .ws-row-more { visibility: visible; top: 0; right: 0; width: 44px; height: 44px; border-radius: 12px; background: none; font-size: 20px; }
 body.focus-ui .ws-row:hover .ws-row-top time, body.focus-ui .ws-row.sel .ws-row-top time { visibility: visible; }
 body.focus-ui .ws-row-top { padding-right: 36px; }
+@media (min-width: 701px) {
+  #workspaceGroups .ws-row-more { position: static; flex: none; visibility: visible; background: none; }
+  #workspaceGroups .ws-row-top time { visibility: visible; }
+  .ws-side:has(.inbox-select-toggle[aria-pressed="true"]) > :is(.ws-places, .team-sidebar-section) { display: none; }
+  .ws-column-tools .inbox-automation-toggle { flex: 1 0 60%; }
+  .ws-column-tools .inbox-tools-bar { flex-basis: 100%; }
+  .ws-column-tools :is(.inbox-select-toggle, .inbox-bar-button) { min-height: 30px; padding: 4px 8px; font-size: 12px; }
+}
 .ws-row.ws-kid { margin-left: calc(var(--kid, 1) * 16px); width: calc(100% - var(--kid, 1) * 16px); }
 .ws-kids { cursor: pointer; color: var(--text); }
 body:is(.ws-column-projects, .projects-collapsed, .ws-auto-rail, .focus-ui) .ws-column-tools { display: none; }

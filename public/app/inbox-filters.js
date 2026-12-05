@@ -14,6 +14,7 @@
 // One state, any number of toolbars: a change in one is shown in the others.
 
 import { api } from "./api.js";
+import { chooseConversationFeedback } from "./conversation-feedback.js";
 import { deleteConversations, isKept } from "./control-marks.js";
 import { startMoving } from "./control-moves.js";
 import { createMultiSelect } from "./multi-select.js";
@@ -152,8 +153,8 @@ export function filterInbox(groupId, cards, allEarlier = false) {
 /* ---------- the actions on the chosen ones ---------- */
 
 async function markRead(cards, afterChange) {
-  const targets = cards.filter((card) => card.column === "review" && card.updatedAt);
-  if (!targets.length) { toast("Only conversations in To review can be marked as read."); return; }
+  const targets = cards.filter((card) => card.column === "review" && !card.othersMachine && !card.readOnly && card.path && card.updatedAt);
+  if (!targets.length) { toast("No selected conversation can be marked reviewed."); return; }
   const projectIds = [...new Set(targets.map((card) => card.projectId))];
   const results = await Promise.allSettled(projectIds.map((projectId) => api(`/api/projects/${encodeURIComponent(projectId)}/sessions/reviewed-all`, {
     method: "PUT",
@@ -161,17 +162,33 @@ async function markRead(cards, afterChange) {
   })));
   const failure = results.find((result) => result.status === "rejected");
   if (failure) toast.error(failure.reason.message);
-  else toast(`Marked ${plural(targets.length, "conversation")} as read${targets.length < cards.length ? `; ${cards.length - targets.length} did not need it` : ""}`);
+  else toast(`Marked ${plural(targets.length, "conversation")} reviewed${targets.length < cards.length ? `; ${cards.length - targets.length} did not need it` : ""}`);
   afterChange();
 }
 
-async function deleteChosen(cards, actions, afterConfirm) {
-  const targets = cards.filter((card) => !isKept(card) && card.column !== "running" && !card.othersMachine);
+async function markChosenDone(cards, afterChange, finish) {
+  const targets = cards.filter((card) => !card.done && card.column !== "done" && card.column !== "running" && !card.turnRunning && !card.readOnly && !card.othersMachine);
+  if (!targets.length) { toast("Running, read-only and already done conversations are left unchanged."); return; }
   const skipped = cards.length - targets.length;
-  if (!targets.length) { toast("Pinned, starred, running and other people's conversations are not deleted here."); return; }
+  const feedback = await chooseConversationFeedback({ title: `Apply this feedback to ${plural(targets.length, "selected conversation")}.${skipped ? ` ${skipped} will be left unchanged.` : ""}` });
+  if (!feedback) return;
+  finish();
+  const results = await Promise.allSettled(targets.map((card) => api(`/api/projects/${encodeURIComponent(card.projectId)}/sessions/done`, {
+    method: "PUT", body: JSON.stringify({ sessionId: card.conversationId, engine: card.harnessId, done: true, feedback }),
+  })));
+  const failures = results.filter((result) => result.status === "rejected");
+  if (failures.length) toast.error(`Could not mark ${failures.length} of ${targets.length} done: ${failures[0].reason.message}`);
+  else toast(`Marked ${plural(targets.length, "conversation")} done`);
+  await afterChange();
+}
+
+async function deleteChosen(cards, actions, afterConfirm) {
+  const targets = cards.filter((card) => !isKept(card) && card.column !== "running" && !card.turnRunning && !card.readOnly && !card.othersMachine);
+  const skipped = cards.length - targets.length;
+  if (!targets.length) { toast("Pinned, starred, running and read-only conversations are not deleted here."); return; }
   const confirmed = await confirmAction({
     title: `Delete ${plural(targets.length, "conversation")}?`,
-    message: `This cannot be undone.${skipped ? ` ${plural(skipped, "pinned, starred, running or other person's conversation")} will be left alone.` : ""}`,
+    message: `This cannot be undone.${skipped ? ` ${plural(skipped, "protected, running or read-only conversation")} will be left alone.` : ""}`,
     confirmLabel: "Delete", destructive: true,
   });
   if (!confirmed) return;
@@ -279,11 +296,7 @@ export function createInboxToolbar({ id, allCards, visibleCards, afterChange, re
     emitView();
   });
 
-  const selectButton = button("inbox-select-toggle", `${id}-select`, "Select", () => {
-    selecting = !selecting;
-    selected.clear();
-    emitView();
-  });
+  const { selectButton, bar } = createInboxSelection({ id, allCards, visibleCards, afterChange, redraw });
 
   const filters = document.createElement("div");
   filters.className = "inbox-tools-filters";
@@ -334,35 +347,6 @@ export function createInboxToolbar({ id, allCards, visibleCards, afterChange, re
     head.append(filterButton, selectButton);
   } else filters.append(selectButton);
 
-  const count = document.createElement("span");
-  count.className = "inbox-bar-count";
-  count.dataset.testid = `${id}-selected-count`;
-  const chosen = () => allCards().filter((card) => selected.has(keyOf(card)));
-  const allShown = button("inbox-bar-button", `${id}-select-all`, "All shown", () => {
-    for (const card of visibleCards()) selected.add(keyOf(card));
-    emitView();
-  });
-  const markReadButton = button("inbox-bar-button", `${id}-mark-read`, "Mark read", () => {
-    const cards = chosen();
-    selected.clear();
-    selecting = false;
-    emitView();
-    void markRead(cards, afterChange);
-  });
-  const deleteButton = button("inbox-bar-button danger", `${id}-delete`, "Delete", () => {
-    const cards = chosen();
-    void deleteChosen(cards, { redraw, refresh: afterChange }, () => { selected.clear(); selecting = false; emitView(); });
-  });
-  const bar = document.createElement("div");
-  bar.className = "inbox-tools-bar";
-  bar.dataset.testid = `${id}-bar`;
-  const moveButton = button("inbox-bar-button", `${id}-move`, "Move…", () => {
-    const cards = chosen().filter((card) => !card.othersMachine);
-    if (!cards.length) { toast("Only your own conversations can be moved to another machine."); return; }
-    startMoving(cards, bar, () => { selected.clear(); selecting = false; emitView(); afterChange(); }).catch((error) => toast.error(error.message));
-  });
-  moveButton.title = "Move the chosen conversations to another machine together";
-  bar.append(count, allShown, markReadButton, moveButton, deleteButton);
   if (folded) root.classList.add("folded");
   root.append(...(folded ? [head, scrim] : []), filters, bar);
 
@@ -390,15 +374,61 @@ export function createInboxToolbar({ id, allCards, visibleCards, afterChange, re
     filterButton.textContent = narrowing ? `Filter · ${narrowing}` : "Filter";
     filterButton.classList.toggle("narrowing", narrowing > 0);
     filterButton.setAttribute("aria-expanded", String(!filters.hidden));
+  }
+  selectionListeners.add(update);
+  update();
+  return { root, update };
+}
+
+export function createInboxSelection({ id, allCards, visibleCards, afterChange, redraw }) {
+  const selectButton = button("inbox-select-toggle", `${id}-select`, "Select", () => {
+    selecting = !selecting;
+    selected.clear();
+    emitView();
+  });
+  const finish = () => { selected.clear(); selecting = false; emitView(); };
+  const count = document.createElement("span");
+  count.className = "inbox-bar-count";
+  count.dataset.testid = `${id}-selected-count`;
+  const chosen = () => allCards().filter((card) => selected.has(keyOf(card)));
+  const allShown = button("inbox-bar-button", `${id}-select-all`, "All shown", () => {
+    for (const card of visibleCards()) selected.add(keyOf(card));
+    emitView();
+  });
+  const markReadButton = button("inbox-bar-button", `${id}-mark-read`, "Mark reviewed", () => {
+    const cards = chosen();
+    finish();
+    void markRead(cards, afterChange);
+  });
+  const doneButton = button("inbox-bar-button", `${id}-mark-done`, "Mark done", () => {
+    void markChosenDone(chosen(), afterChange, finish).catch((error) => toast.error(error.message));
+  });
+  const deleteButton = button("inbox-bar-button danger", `${id}-delete`, "Delete", () => {
+    const cards = chosen();
+    void deleteChosen(cards, { redraw, refresh: afterChange }, finish);
+  });
+  const bar = document.createElement("div");
+  bar.className = "inbox-tools-bar";
+  bar.dataset.testid = `${id}-bar`;
+  const moveButton = button("inbox-bar-button", `${id}-move`, "Move…", () => {
+    const cards = chosen().filter((card) => !card.othersMachine);
+    if (!cards.length) { toast("Only your own conversations can be moved to another machine."); return; }
+    startMoving(cards, bar, () => { selected.clear(); selecting = false; emitView(); afterChange(); }).catch((error) => toast.error(error.message));
+  });
+  moveButton.title = "Move the chosen conversations to another machine together";
+  bar.append(count, ...(visibleCards ? [allShown] : []), markReadButton, doneButton, ...(visibleCards ? [moveButton] : []), deleteButton);
+
+  function update() {
     selectButton.textContent = selecting ? "Cancel" : "Select";
     selectButton.setAttribute("aria-pressed", String(selecting));
     bar.hidden = !selecting;
     count.textContent = `${selected.size} selected`;
+    doneButton.disabled = !selected.size;
     markReadButton.disabled = !selected.size;
     moveButton.disabled = !selected.size;
     deleteButton.disabled = !selected.size;
   }
   selectionListeners.add(update);
   update();
-  return { root, update };
+  return { selectButton, bar };
 }
