@@ -288,6 +288,6 @@ test("the column's project filter lists only the chosen projects, and the choice
   await page.keyboard.press("Escape");
   await review.filter({ hasText: "Mobile menu" }).waitFor({ state: "detached" });
   assert.equal(await review.filter({ hasText: "Invoice totals" }).count(), 1);
-  assert.equal(await page.getByTestId("workspace-group-count-review").innerText(), "1 of 2", "the label says how many of all");
+  assert.equal(await page.getByTestId("workspace-group-count-review").innerText(), "1", "the label counts conversations matching the filters");
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("joint-bob-inbox-projects")!).length), 1, "kept in this browser");
 });

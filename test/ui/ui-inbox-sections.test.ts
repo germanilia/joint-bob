@@ -57,7 +57,9 @@ test("a narrow sidebar keeps the filtered Needs you heading and actions above th
   await page.getByTestId("inboxColumn-projects-trigger").click();
   await page.getByTestId("inboxColumn-projects-options").getByRole("option", { name: project }).click();
   await page.keyboard.press("Escape");
-  await page.getByTestId("workspace-group-count-needs-you").getByText("1 of 2").waitFor();
+  const count = page.getByTestId("workspace-group-count-needs-you");
+  await count.getByText("1", { exact: true }).waitFor();
+  assert.equal(await count.getAttribute("title"), "Matching filters: 1 of 2 conversations");
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   const box = await page.getByTestId("workspace-group-needs-you").evaluate((section) => {
     const row = section.querySelector(".ws-row")!.getBoundingClientRect();

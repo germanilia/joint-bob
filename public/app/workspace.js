@@ -36,7 +36,7 @@ import { markSessionReviewed } from "./reviews.js";
 import { elements } from "./elements.js";
 import { currentMobileView, setMobileView } from "./layout.js";
 import { startGlobalConversation } from "./new-session.js";
-import { createAutomationToggle, shownCard, createInboxToolbar, createProjectFilter, filterInbox, inChosenProjects, inboxFilterKey, inboxMode, inboxSignature, isSelected, isSelecting, onInboxView, resetInboxFilters, setInboxMode, sourceName, toggleSelected } from "./inbox-filters.js";
+import { createAutomationToggle, shownCard, createInboxSelection, createInboxToolbar, createProjectFilter, filterInbox, inChosenProjects, inboxFilterKey, inboxMode, inboxSignature, isSelected, isSelecting, onInboxView, resetInboxFilters, setInboxMode, sourceName, toggleSelected } from "./inbox-filters.js";
 import { drawChunked } from "./long-scroll.js";
 import { openQuickNote } from "./quick-notes.js";
 import { openSpotlight } from "./spotlight.js";
@@ -660,6 +660,13 @@ function cardRow(card, group, testid, selectable = false, nested = true) {
     more.setAttribute("role", "button");
     more.setAttribute("aria-label", `${card.title || "Conversation"}: menu`);
     more.title = "Conversation menu";
+    more.tabIndex = 0;
+    more.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      event.stopPropagation();
+      openCardMenu(card, more);
+    });
     more.dataset.testid = "inbox-row-menu";
     more.textContent = "⋯";
     more.addEventListener("click", (event) => { event.stopPropagation(); openCardMenu(card, more); });
@@ -677,8 +684,10 @@ function cardRow(card, group, testid, selectable = false, nested = true) {
     row.classList.toggle("picked", isSelected(card));
     row.addEventListener("click", () => {
       toggleSelected(card);
-      row.setAttribute("aria-pressed", String(isSelected(card)));
-      row.classList.toggle("picked", isSelected(card));
+      for (const copy of document.querySelectorAll(`.ws-row[aria-pressed][data-key="${CSS.escape(row.dataset.key)}"]`)) {
+        copy.setAttribute("aria-pressed", String(isSelected(card)));
+        copy.classList.toggle("picked", isSelected(card));
+      }
     });
     return row;
   }
@@ -828,11 +837,12 @@ groupsHost.before(phoneToolbar.root);
 const phoneWidth = matchMedia("(max-width: 700px)");
 // The desktop column lists every project unless some are chosen here (the board's project chips, as one box).
 const columnFilter = createProjectFilter({ id: "inboxColumn", allCards });
+const columnSelection = createInboxSelection({ id: "inboxColumn", allCards, afterChange: refreshAfterChange, redraw: redrawBoard });
+columnTools.append(modeBar, columnFilter.root, createAutomationToggle("inboxColumn-automations"), columnSelection.selectButton, columnSelection.bar);
 function placeColumnNotes() {
   if (phoneWidth.matches) { phoneToolbar.root.before(systemStrip, movesJobPanel); return; }
   const side = byId("workspaceSide");
   // The grouping choice and the project filter share one row, so the column keeps its height for the list.
-  columnTools.append(modeBar, columnFilter.root, createAutomationToggle("inboxColumn-automations"));
   side.append(systemStrip, movesJobPanel, columnTools);
   // Bob is the first conversation of the list (bob-page.js puts him here): he stays right above it.
   const bob = side.querySelector(":scope > .ws-place-bob");
@@ -910,7 +920,7 @@ function prependPinned(pins, chunked) {
   if (!phone) label.append(showAllButton("pinned", "Pinned", pins.length));
   section.append(label);
   groupsHost.prepend(section);
-  if (!collapsed) for (const card of pins) chunked.push({ make: () => cardRow(card, groupOfCard(card), "workspace-group-row", phone, false), into: section });
+  if (!collapsed) for (const card of pins) chunked.push({ make: () => cardRow(card, groupOfCard(card), "workspace-group-row", true, false), into: section });
 }
 
 function showAllButton(id, title, count) {
@@ -1004,7 +1014,12 @@ function renderGroups(refit = true) {
     const count = document.createElement("i");
     count.dataset.testid = `workspace-group-count-${group.id}`;
     const total = groupCards[index].filter(unpinned).length;
-    count.textContent = !loaded ? "…" : total === counts[index] ? String(counts[index]) : `${counts[index]} of ${total}`;
+    count.textContent = !loaded ? "…" : String(counts[index]);
+    if (loaded && counts[index] !== total) {
+      if (phone) count.textContent = `${counts[index]} of ${total}`;
+      count.title = `Matching filters: ${counts[index]} of ${total} conversations`;
+      count.setAttribute("aria-label", count.title);
+    }
     const collapsed = collapsedGroups.has(group.id);
     const label = sectionHeading(group.id, group.title, count, collapsed);
     const snoozed = group.id === "needs-you" ? cardsIn(SNOOZED.id).length : 0;
@@ -1032,7 +1047,7 @@ function renderGroups(refit = true) {
     if (cardsHere && group.id === "needs-you") {
       if (counts[index]) section.append(needCard(listIn(index)));
     } else if (phone) for (const card of listIn(index)) chunked.push({ make: () => cardRow(card, group, "workspace-group-row", true), into: section });
-    else for (const card of listIn(index).slice(0, shown[index])) section.append(cardRow(card, group, "workspace-group-row"));
+    else for (const card of listIn(index).slice(0, shown[index])) section.append(cardRow(card, group, "workspace-group-row", true));
     return section;
   }));
   const folders = teamFolders();
@@ -1110,7 +1125,7 @@ function renderModeList() {
   if (groupsHost.childElementCount && groupsHost.dataset.signature === signature) { syncInboxNote(); return; }
   groupsHost.dataset.signature = signature;
   const scroll = groupsHost.scrollTop;
-  const common = { makeRow: cardRow, groupOf: groupOfCard, openPage: openGroupPage, afterChange: refreshFolders };
+  const common = { makeRow: (card, group, testid) => cardRow(card, group, testid, true), groupOf: groupOfCard, openPage: openGroupPage, afterChange: refreshFolders };
   if (inboxMode() === "project") drawByProject(groupsHost, { ...common, cards: visible, newIn: (project) => startConversationInProject(project.id).catch((error) => toast.error(error.message)), openMenu: openInboxProjectMenu });
   else drawByFolder(groupsHost, { ...common, cards: visible });
   const pinnedRows = [];
