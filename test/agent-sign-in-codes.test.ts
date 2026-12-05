@@ -14,8 +14,12 @@ test("agents sign in and complete sign-in codes themselves unless the person tur
   assert.doesNotMatch(allowed, /automate MFA|one-time-code or CAPTCHA fields|one-time-code prompts open the live browser/);
   assert.match(allowed, /## Sign-in codes/);
   assert.match(allowed, /Sign in yourself whenever you have a way to/);
-  assert.match(allowed, /requestLogin only when you have no credential that fits/);
-  assert.match(allowed, /never ask for a password in chat/);
+  // Without a credential the agent asks in chat for the fields; only passwords go to the secure card.
+  assert.match(allowed, /When you have no credential that fits, sign in together with the person in this conversation, not in the browser/);
+  assert.match(allowed, /ask the person in chat for what the site asks for, such as an ID number/);
+  assert.match(allowed, /Never ask for a password in chat: for a password field, use requestLogin/);
+  assert.match(allowed, /Ask the person to open the browser only when this fails/);
+  assert.doesNotMatch(allowed, /Never ask the user to send credentials as a chat message/);
   assert.match(allowed, /email option/);
   assert.match(allowed, /ask the person in this conversation for the code/);
   assert.match(allowed, /only into the requesting site's code field/);

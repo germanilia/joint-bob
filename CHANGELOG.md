@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.360.3 — 2026-12-05
+
+- **An agent signs in with you in the chat, not the browser:** when an agent had no saved sign-in for a site, it handed you the whole browser to sign in, which is hard to use on a phone. It now reads the sign-in form itself and asks you in the chat for what the site wants (an ID number, a username, which way to get a code, then the code) and fills it in. A password is still never asked for in the chat; it goes through the secure sign-in card. The browser opens only when that fails, for example on a CAPTCHA.
+
 ## 2.360.2 — 2026-12-05
 
 - **A team's late answer shows at the bottom of its chat:** an answer was drawn under its question, so a briefing that took half an hour to answer appeared above everything said since and was easy to miss. Each answer is now its own entry at the time it arrived, headed with the request it answers.

@@ -1,6 +1,6 @@
 // Settings → Browser → Sign-in codes, on unless the person turns it off: agents sign in with
-// the credentials they have and complete one-time sign-in codes themselves, and hand the
-// browser to the person only when they have no way to sign in. CAPTCHA, wrong passwords and
+// the credentials they have, ask the person in chat for the other sign-in fields and codes,
+// and hand the browser to the person only when that fails. CAPTCHA, wrong passwords and
 // human takeover still stop for the person.
 import { browserAgentInstructions } from "./browser-agent.js";
 import { save, settingsDatabase, value } from "./settings-store.js";
@@ -29,6 +29,10 @@ const humanCodeSentences: Array<[string, string]> = [
     "Never use it to retry rejected credentials or automate CAPTCHA.",
   ],
   [
+    "Never ask the user to send credentials as a chat message.",
+    "Never ask the user to send a password as a chat message; ask in chat for the other sign-in fields (see Sign-in codes below).",
+  ],
+  [
     "Do not retry a wrong password or automate MFA/CAPTCHA.",
     "Do not retry a wrong password or automate CAPTCHA.",
   ],
@@ -42,7 +46,11 @@ const signInCodeRule = `
 
 ## Sign-in codes
 
-Sign in yourself whenever you have a way to. Use the credentials you were given for the site: a saved browser profile, a website account with login-fill, or an attached secret with fill-secret. A sign-in form does not stop the browser while this conversation has a website credential. Hand the sign-in to the person with requestLogin only when you have no credential that fits, or the site rejected the one you have; never ask for a password in chat.
+Sign in yourself whenever you have a way to. Use the credentials you were given for the site: a saved browser profile, a website account with login-fill, or an attached secret with fill-secret. A sign-in form does not stop the browser while this conversation has a website credential. When you have no credential that fits, sign in together with the person in this conversation, not in the browser:
+- Read the sign-in form yourself (evaluate the visible fields, their labels and the sign-in options) and ask the person in chat for what the site asks for, such as an ID number, username, email, phone number or date of birth, and which option to use when the site offers several (prefer a code by SMS or email).
+- Fill each value with fill SELECTOR TEXT, submit with a normal click, read the next step and continue the same way until the signed-in page shows.
+- Never ask for a password in chat: for a password field, use requestLogin with a loginSelector for the password field and a readySelector for the signed-in page, which shows the person a secure sign-in card in this conversation.
+- Ask the person to open the browser only when this fails: a CAPTCHA, a step you cannot read or fill, or a rejected password.
 
 Agents on this machine also complete one-time sign-in codes (email, SMS or authenticator) for any website the person asked you to use. When a site asks for a code:
 - Prefer the email option when the site offers it. Read the newest code message from that site in the person's mailbox with the mail tools you have; on a team, ask the member that has the mailbox. Use only a code sent after you requested it, from that site.
