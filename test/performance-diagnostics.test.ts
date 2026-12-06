@@ -88,6 +88,9 @@ test("on macOS a gap the event loop spent waiting is sleep: logged, not reported
   await promisify(execFile)("sh", ["-c", `sleep 0.2; kill -STOP ${process.pid}; sleep 0.6; kill -CONT ${process.pid}`]);
   await pause(300);
   assert.equal(reported.mock.callCount(), 0);
+  // The watchdog thread slept too, so it asks for no stack.
+  await diagnostics.flush();
+  assert.doesNotMatch(await readFile(path.join(root, "performance.jsonl"), "utf8"), /"stall_stack"/);
   const frozen = performance.now();
   while (performance.now() - frozen < 600) { /* hold the event loop */ }
   await pause(300);
@@ -98,6 +101,30 @@ test("on macOS a gap the event loop spent waiting is sleep: logged, not reported
   const [stall] = events.filter(event => event.event === "stall");
   assert.ok(slept.frozenMs >= 300 && slept.idleMs >= slept.frozenMs, JSON.stringify(slept));
   assert.ok(stall.frozenMs >= 300 && stall.idleMs < stall.frozenMs, JSON.stringify(stall));
+});
+
+test("a held event loop logs the stack that held it, once, without the installation's folder", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "jb-perf-stack-"));
+  const diagnostics = createPerformanceDiagnostics(root, { intervalMs: 5_000, stallMs: 300 });
+  t.mock.method(console, "error", () => undefined);
+  t.after(async () => { await diagnostics.stop(); await rm(root, { recursive: true, force: true }); });
+  diagnostics.start();
+  await pause(500);
+  function holdTheEventLoop(): void {
+    const held = performance.now();
+    while (performance.now() - held < 1_500) { /* hold the event loop */ }
+  }
+  holdTheEventLoop();
+  await pause(500);
+  await diagnostics.flush();
+  const events = (await readFile(path.join(root, "performance.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  const stacks = events.filter(event => event.event === "stall_stack");
+  assert.equal(stacks.length, 1, JSON.stringify(events));
+  const [{ heldMs, stack }] = stacks;
+  assert.ok(heldMs >= 400, JSON.stringify(stacks[0]));
+  // The top frame can be whatever the loop was calling when the question arrived.
+  assert.match(stack, /^holdTheEventLoop \(test\/performance-diagnostics\.test\.ts:\d+:\d+\)$/m);
+  assert.ok(!stack.includes(process.cwd()) && !stack.includes("<anonymous>:1:"), stack);
 });
 
 test("runtime diagnostics include event-loop, CPU and memory and stop cleanly", async (t) => {

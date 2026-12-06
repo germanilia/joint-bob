@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.361.10 — 2026-12-06
+
+- **A freeze report now says what held the app:** "The app stopped responding for several seconds" said only how long the app was held and how busy the processor was, so a freeze where it was waiting on something, such as the database, could not be traced. While the app is held for five seconds or more, a small watchdog now asks it which code is running and writes the answer to `performance.jsonl` as `stall_stack`, beside the freeze. Asking pauses nothing, and a computer waking from sleep is not asked.
+- **The release number sits beside the logo in every navigation layout:** the tree, dock, command and top layouts now show the running version next to Joint Bob, as the classic layout already did.
+
 ## 2.361.9 — 2026-12-06
 
 - **A turn stopped as stuck is no longer reported as an error:** when a turn has no input or output for 30 minutes, Joint Bob stops it and tells the conversation to carry on. That stop was also reported as "Prompt queue failed … This operation was aborted" and shown as an error on the page. It is expected, so it no longer is.

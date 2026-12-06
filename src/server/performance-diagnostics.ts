@@ -4,11 +4,49 @@ import { appendFile, chmod, mkdir, readFile, rename, rm, stat, writeFile } from 
 import { Session } from "node:inspector/promises";
 import path from "node:path";
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
 import type { RequestHandler } from "express";
 import { resolveDataDirectory } from "../data-directory.js";
 
 type Fields = Record<string, string | number | boolean>;
 const requestContext = new AsyncLocalStorage<string>();
+const APP_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+/* Runs in its own thread. While the main thread's heartbeat stays still for a stall, it asks the
+   main thread once, through the inspector, for its JavaScript stack. The main thread answers as
+   soon as JavaScript runs again: inside a long loop at once, or just after a blocking call (a
+   database wait, a child process) returns. A check that comes late means this thread was held
+   too (the computer slept, the host is overloaded), so counting starts again. */
+const STACK_WATCHDOG = `
+const { parentPort, workerData } = require("node:worker_threads");
+const { Session } = require("node:inspector");
+const { performance } = require("node:perf_hooks");
+const beats = new Int32Array(workerData.beats);
+const session = new Session();
+session.connectToMainThread();
+const expression = "(() => { const limit = Error.stackTraceLimit; Error.stackTraceLimit = 40; try { return new Error().stack; } finally { Error.stackTraceLimit = limit; } })()";
+let beat = Atomics.load(beats, 0), checked = performance.now(), movedAt = checked, asked = false;
+setInterval(() => {
+  const now = performance.now(), next = Atomics.load(beats, 0);
+  if (next !== beat || now - checked > workerData.beatMs * 3) { movedAt = now; asked = false; }
+  beat = next; checked = now;
+  // The same gap the main thread's own stall line needs: a missed beat plus the stall.
+  const heldMs = Math.round(now - movedAt);
+  if (asked || heldMs < workerData.stallMs + workerData.beatMs) return;
+  asked = true;
+  session.post("Runtime.evaluate", { expression, returnByValue: true }, (error, answer) => {
+    parentPort.postMessage({ heldMs, answeredAfterMs: Math.round(performance.now() - now), stack: error ? "" : String(answer.result.value) });
+  });
+}, workerData.beatMs);
+`;
+
+/** The frames below the question itself, with this installation's folder left out of their paths. */
+function stackFrames(stack: string): string {
+  const frames = stack.split("\n").slice(1).map(line => line.trim().replace(/^at /, ""));
+  while (/^<anonymous>:1:\d+$/.test(frames[0] ?? "")) frames.shift();
+  return frames.slice(0, 25).map(frame => frame.replaceAll(`file://${APP_ROOT}`, "").replaceAll(APP_ROOT, "")).join("\n");
+}
 
 /** Bounded, private diagnostics. Never accepts request bodies, queries, headers or error messages. */
 export interface ProfileOptions {
@@ -32,6 +70,9 @@ export function createPerformanceDiagnostics(directory: string, options: { slowM
   let activeRequests = 0;
   let timer: NodeJS.Timeout | undefined;
   let stallTimer: NodeJS.Timeout | undefined;
+  let stackWatchdog: Worker | undefined;
+  const beatMs = Math.min(500, stallMs / 3);
+  const beats = new Int32Array(new SharedArrayBuffer(4));
   const delay = monitorEventLoopDelay({ resolution: 20 });
   /* Slow events alone cannot say what a change saved: a route that became fast simply stops
      appearing. Every request and stage is therefore also counted, and the sums are written
@@ -111,11 +152,12 @@ export function createPerformanceDiagnostics(directory: string, options: { slowM
      one summary once per window.
      idleMs is how long the event loop sat waiting for events during the gap; a freeze inside this
      process leaves it below one beat. macOS's clock keeps counting while the computer sleeps, so there
-     a gap the loop spent waiting is sleep: it is logged, not reported. */
+     a gap the loop spent waiting is sleep: it is logged, not reported.
+     Each beat also moves the counter the stack watchdog reads. */
   function watchForStalls(): NodeJS.Timeout {
-    const beatMs = Math.min(500, stallMs / 3);
     let last = performance.now(), cpu = process.cpuUsage(), loop = performance.eventLoopUtilization();
     return setInterval(() => {
+      Atomics.add(beats, 0, 1);
       const now = performance.now(), used = process.cpuUsage(cpu), frozenMs = Math.round(now - last - beatMs);
       if (frozenMs >= stallMs) {
         const cpuPercent = Math.round((used.user + used.system) / ((now - last) * 10));
@@ -126,6 +168,18 @@ export function createPerformanceDiagnostics(directory: string, options: { slowM
       }
       last = now; cpu = process.cpuUsage(); loop = performance.eventLoopUtilization();
     }, beatMs).unref();
+  }
+
+  /* The stall line says how long the server was held, not by what; the watchdog's answer is logged
+     beside it as stall_stack. Asking runs a few milliseconds of JavaScript and pauses nothing. */
+  function watchStack(): Worker {
+    const worker = new Worker(STACK_WATCHDOG, { eval: true, execArgv: [], workerData: { beats: beats.buffer, beatMs, stallMs } });
+    worker.on("message", (answer: { heldMs: number; answeredAfterMs: number; stack: string }) => {
+      log("stall_stack", { heldMs: answer.heldMs, answeredAfterMs: answer.answeredAfterMs, stack: stackFrames(answer.stack) });
+    });
+    worker.on("error", () => undefined); // Diagnostics never disturb the server.
+    worker.unref();
+    return worker;
   }
 
   function log(event: string, fields: Fields): void {
@@ -238,11 +292,13 @@ export function createPerformanceDiagnostics(directory: string, options: { slowM
     }, options.intervalMs ?? 10_000);
     timer.unref();
     stallTimer = watchForStalls();
+    stackWatchdog = watchStack();
   }
 
   async function stop(): Promise<void> {
     clearInterval(timer); timer = undefined; delay.disable();
     clearInterval(stallTimer);
+    await stackWatchdog?.terminate(); stackWatchdog = undefined;
     await writes;
   }
   return { middleware, measure, trace, record, sampleWorker, start, stop, flush: () => writes };
