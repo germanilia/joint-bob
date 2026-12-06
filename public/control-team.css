@@ -356,3 +356,7 @@ html:is([data-motion="playful"], [data-motion="calm"]) body.teams-view button:ac
 .team-creating { position: fixed; inset: 0; z-index: 900; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 55%, transparent); }
 .team-creating[hidden] { display: none; }
 .team-creating .team-thinking { margin: 0; padding: 18px 24px; border-radius: 14px; background: var(--panel); box-shadow: 0 10px 30px rgb(0 0 0 / 25%); font-size: 1rem; }
+
+/* A pressed team button while its action runs: a spinner in place of the label's end, no second press. */
+.team-work button[aria-busy="true"], .team-turn-actions button[aria-busy="true"] { cursor: progress; opacity: .75; }
+.team-work button[aria-busy="true"]::after, .team-turn-actions button[aria-busy="true"]::after { content: ""; display: inline-block; width: 10px; height: 10px; margin-left: 6px; vertical-align: -1px; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; border-radius: 50%; animation: team-creating-spin .8s linear infinite; }

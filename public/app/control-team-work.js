@@ -93,7 +93,17 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   const players = new Map();
   /** Requests spoken in this page: their answers play by themselves, once. */
   const spokenHere = new Set();
-  const run = fn => () => Promise.resolve().then(fn).catch(fail);
+  // The clicked button shows a spinner and takes no second click until its action is done, so a press is always seen.
+  const run = fn => event => {
+    const button = event?.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null;
+    if (button?.getAttribute('aria-busy') === 'true') return;
+    button?.setAttribute('aria-busy', 'true');
+    if (button) button.disabled = true;
+    return Promise.resolve().then(fn).catch(fail).finally(() => {
+      button?.removeAttribute('aria-busy');
+      if (button) button.disabled = false;
+    });
+  };
   const nameOf = role => roster.find(member => member.role === role)?.name || `/${role}`;
   const coordinatorName = () => roster.find(member => member.coordinator)?.name || 'Chief';
 
@@ -731,7 +741,8 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     }
   }
 
-  const sendBtn = makeButton('Send', 'team-work-send', run(send));
+  // Send shows its own "Sending…" and stays free for the next message.
+  const sendBtn = makeButton('Send', 'team-work-send', () => { send().catch(fail); });
   sendBtn.className = 'primary compact';
   // Enter sends from a keyboard; on a touch screen it stays a new line.
   text.addEventListener('keydown', event => {

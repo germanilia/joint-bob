@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.362.3 — 2026-12-06
+
+- **Pressing a button in a team's chat shows that it was taken:** Stop, Cancel, Dismiss, Run again, and the buttons on approval and access cards now show a spinner and take no second press until their action is done. Before, nothing changed until the conversation refreshed, so a press looked lost.
+
 ## 2.362.2 — 2026-12-06
 
 - **The Telegram panel says to connect the team's bot first:** before a bot is connected, the panel showed only a token field, with no sign of how to link groups. It now explains that linking groups and enrolling people come after the bot is connected.
