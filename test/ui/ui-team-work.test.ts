@@ -116,13 +116,21 @@ test('a team hosted on another machine is in the picker and takes work from here
   const done = { id: 'a1b2c3'.padEnd(64, '0'), shortId: 'a1b2c3', text: 'Check the release notes', requestedBy: 'x', chatId: 'browser', createdAt: new Date().toISOString(), browser: true, state: 'done',
     assignments: [{ role: 'qa', state: 'completed', delegated: false, reason: null, conversationId: null, result: 'REMOTE_ANSWER' }] };
   const posts: any[] = [];
-  await page.route('**/api/team-hub', route => route.fulfill({ json: { teams: [remote], unreachable: [] } }));
+  // "+ New team" reloads with ?fresh=1, so the stand-in answers that too.
+  await page.route(/\/api\/team-hub(\?fresh=1)?$/, route => route.fulfill({ json: { teams: [remote], unreachable: [] } }));
   await page.route('**/api/team-hub/remote-team/requests', route => route.fulfill({ json: { requests: [done] } }));
   await page.route('**/api/team-hub/remote-team/assign', route => { posts.push(route.request().postDataJSON()); return route.fulfill({ json: { request: done } }); });
   await openTeams(page, environment, node);
   const options = await page.getByTestId('team-select').locator('option').allInnerTexts();
   assert.ok(options.includes('Contigos — on Contigos EC2'), options.join(' | '));
   assert.equal(await page.getByTestId('team-new').count(), 0, 'the cluster already has a team, on another machine');
+  // Asking for a team anyway is guidance: a warning, and nothing is reported as an error.
+  const reports: any[] = [];
+  await page.route('**/api/client-errors', route => { reports.push(route.request().postDataJSON()); return route.fulfill({ json: {} }); });
+  await page.getByTestId('team-sidebar-new').click();
+  await page.locator('.toast-warning .toast-message', { hasText: 'Every cluster you joined already has a team.' }).waitFor();
+  assert.deepEqual(await page.locator('.toast-error').allInnerTexts(), [], 'no error toast');
+  assert.deepEqual(reports, [], 'no error report');
   await page.getByTestId('team-select').selectOption('remote:remote-team');
   await page.getByTestId('team-assistants-view').getByText(/Hosted on Contigos EC2/).waitFor();
   assert.match(await page.getByTestId('team-assistants-view').innerText(), /coordinator \(lead\) — Bob/);
