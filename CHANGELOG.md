@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.361.11 — 2026-12-06
+
+- **The release number beside the logo is kept for offline use:** the file that shows it was missing from the files the app stores for offline use, so 2.361.10 was not published. It is included now, and this version also brings everything listed under 2.361.10.
+
 ## 2.361.10 — 2026-12-06
 
 - **A freeze report now says what held the app:** "The app stopped responding for several seconds" said only how long the app was held and how busy the processor was, so a freeze where it was waiting on something, such as the database, could not be traced. While the app is held for five seconds or more, a small watchdog now asks it which code is running and writes the answer to `performance.jsonl` as `stall_stack`, beside the freeze. Asking pauses nothing, and a computer waking from sleep is not asked.
