@@ -108,18 +108,23 @@ export function createPerformanceDiagnostics(directory: string, options: { slowM
 
   /* Its own heartbeat, because the runtime line's delay histogram can lose a freeze that ends as it
      is read. console.error is what reaches the configured error destinations; they send a repeat of
-     one summary once per window. */
+     one summary once per window.
+     idleMs is how long the event loop sat waiting for events during the gap; a freeze inside this
+     process leaves it below one beat. macOS's clock keeps counting while the computer sleeps, so there
+     a gap the loop spent waiting is sleep: it is logged, not reported. */
   function watchForStalls(): NodeJS.Timeout {
     const beatMs = Math.min(500, stallMs / 3);
-    let last = performance.now(), cpu = process.cpuUsage();
+    let last = performance.now(), cpu = process.cpuUsage(), loop = performance.eventLoopUtilization();
     return setInterval(() => {
       const now = performance.now(), used = process.cpuUsage(cpu), frozenMs = Math.round(now - last - beatMs);
       if (frozenMs >= stallMs) {
         const cpuPercent = Math.round((used.user + used.system) / ((now - last) * 10));
-        log("stall", { frozenMs, cpuPercent });
-        console.error(`The app stopped responding for several seconds\nFrozen for ${frozenMs} ms (processor ${cpuPercent}%); low processor use means it was waiting, such as on the disk or the database. See ${filename} around this time.`);
+        const idleMs = Math.round(performance.eventLoopUtilization(loop).idle);
+        const asleep = process.platform === "darwin" && idleMs >= frozenMs;
+        log(asleep ? "sleep" : "stall", { frozenMs, cpuPercent, idleMs });
+        if (!asleep) console.error(`The app stopped responding for several seconds\nFrozen for ${frozenMs} ms (processor ${cpuPercent}%); low processor use means it was waiting, such as on the disk or the database. See ${filename} around this time.`);
       }
-      last = now; cpu = process.cpuUsage();
+      last = now; cpu = process.cpuUsage(); loop = performance.eventLoopUtilization();
     }, beatMs).unref();
   }
 
