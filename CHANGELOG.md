@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.361.3 — 2026-12-06
+
+- **A stopped Claude turn says it was stopped:** when something outside Joint Bob ended Claude, the error read "Claude exited with code 143" after whatever Claude's end-of-session hooks printed, so a failing hook looked like the cause. It now says the exit code means Claude was sent SIGTERM (or whichever signal an exit code above 128 stands for).
+
 ## 2.361.2 — 2026-12-06
 
 - **Deleting a team no longer stalls on work it is not doing:** a team was refused with "This team has work in progress" whenever any of its requests was still marked open, including ones left waiting or queued that nothing was running. Deleting a team now cancels its unfinished work and stops any turn that is really running, then removes it. A team still connected to Telegram is still refused until it is disconnected.

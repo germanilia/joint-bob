@@ -154,6 +154,17 @@ test("runClaudePrompt reports a CLI killed by a signal", async () => {
   assert.equal(result.error, "Claude was killed (SIGKILL), often because the machine ran out of memory; it wrote nothing to stderr");
 });
 
+/** The CLI traps SIGTERM, runs its SessionEnd hooks and exits 143; the hooks' stderr must not read as the cause. */
+test("runClaudePrompt names the signal behind a trapped SIGTERM exit", async () => {
+  const result = await runFake("trapped", [
+    `echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Working."}]}}'`,
+    `echo 'SessionEnd hook [bun hook.ts] failed: /bin/sh: 1: bun: not found' >&2`,
+    "exit 143",
+  ]);
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "SessionEnd hook [bun hook.ts] failed: /bin/sh: 1: bun: not found (Claude exited with code 143, which means it was sent SIGTERM)");
+});
+
 /** An error result without text still carries its subtype. */
 test("runClaudePrompt keeps the result subtype when the error has no text", async () => {
   const result = await runFake("subtype", [
