@@ -7,6 +7,7 @@ import { chordLabel, isMacPlatform } from "../keymap.js";
 import { navDestinations, teamDestinations } from "./nav-destinations.js";
 import { seatConversations } from "./nav-tree.js";
 import { openSpotlight } from "./spotlight.js";
+import { releaseLabel } from "./release-version.js";
 import { systemStrip } from "./inbox-system.js";
 import { state } from "./state.js";
 
@@ -135,7 +136,9 @@ const brand = () => {
   const mark = element("img");
   mark.src = "/icon-mark.svg";
   mark.alt = "";
-  button.append(mark, element("span", "", "Joint Bob"));
+  const version = element("span", "ws-version");
+  releaseLabel.then((label) => { version.textContent = label; });
+  button.append(mark, element("span", "", "Joint Bob"), version);
   button.addEventListener("click", () => byId("workspaceHomeButton").click());
   return button;
 };

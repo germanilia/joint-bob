@@ -164,6 +164,7 @@ for (const id of ["top", "command", "dock", "tree"]) test(`${id}: New and More o
   await page.evaluate(([key, value]) => localStorage.setItem(key, value), [NAV_LAYOUT_KEY, id]);
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.locator(`body.nav-${id}`).waitFor();
+  await page.getByTestId("nav-brand").locator(".ws-version").filter({ hasText: /^v\d+\.\d+\.\d+/ }).waitFor();
   for (const name of ["new", "more"]) {
     await page.getByTestId(`workspace-${name}-button`).click();
     const menu = page.getByTestId(`workspace-${name}-menu`);
