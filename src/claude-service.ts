@@ -653,8 +653,12 @@ export function spawnClaudeControl(cwd: string, projectId?: string): ChildProces
  * "failed after output"; the exit, Claude's stderr and the tool it was in are what point at a cause.
  */
 export function claudeExitReason(code: number | null, signal: NodeJS.Signals | null, stderr: string, openTools: string[]): string {
+  // The CLI catches SIGTERM, runs its SessionEnd hooks and exits with 128 + the signal's number,
+  // so the hooks' stderr is not the cause. fix: "SessionEnd hook … bun: not found (Claude exited with code 143)" (EC2, 2026-12-06).
+  const trapped = Object.entries(os.constants.signals).find(([, number]) => code === 128 + number)?.[0];
   const exit = signal === "SIGKILL" ? "Claude was killed (SIGKILL), often because the machine ran out of memory"
     : signal ? `Claude was ended by ${signal}`
+    : trapped ? `Claude exited with code ${code}, which means it was sent ${trapped}`
     : `Claude exited with code ${code ?? "unknown"}`;
   const during = openTools.length ? ` while running ${openTools.join(", ")}` : "";
   const detail = stderr.trim().slice(0, 2000);
