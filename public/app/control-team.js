@@ -299,14 +299,21 @@ let teamsLoaded = false, teamsLoadPromise = null;
 
 let creatingTeam = false;
 
-/** Creating a team takes a while (every machine is asked first), so the button shows that it is working. */
+// Covers the page while a team is created, so the wait is plainly work in progress.
+const creatingCover = tagged(makeNode('div', 'team-creating'), 'team-creating');
+creatingCover.setAttribute('role', 'status');
+creatingCover.hidden = true;
+creatingCover.append(makeLoading('Creating your team…'));
+document.body.append(creatingCover);
+
+/** Creating a team takes a while (every machine is asked first), so the page shows that it is working. */
 function showTeamCreating(busy) {
+  creatingCover.hidden = !busy;
   workspaceNewTeam.disabled = busy;
   sidebarNewBtn.disabled = busy;
   sidebarNewBtn.setAttribute('aria-busy', String(busy));
   sidebarNewBtn.textContent = busy ? 'Creating team…' : '+ New team';
   for (const other of newTeamButtons.querySelectorAll('button')) other.disabled = busy;
-  if (busy) toast('Creating your team…');
 }
 
 /** Asks where the team's memory lives, creates the team with a Chief and opens its chat, where Chief interviews the person to set the team up. */

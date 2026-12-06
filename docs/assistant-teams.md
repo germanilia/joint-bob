@@ -28,6 +28,7 @@ A team is a list of members. Each member is one of your own assistants on the te
   - **Automations**: in a saved automation's Run tab, "When a run ends, report it to" picks a team hosted on the machine that runs it. Each ended run (succeeded, failed, cancelled or interrupted) is reported once with its last answer or its error.
   - **Report-back links**: the Chief's `team_report_back_link` tool makes a one-time link for work it passes outside the team (another agent, an automation, a person). The report arrives with what the work was about. The link works once and expires after 30 days.
   - A reply to a report's note in the Telegram group is a new message to the team; it is not linked to the Reports conversation.
+- **Several Telegram groups.** A team can be linked to more than one group; a request is answered in the group it came from. The Chief's `team_telegram_groups` lists the linked groups (chat ID and title) and `team_telegram_post` posts a new message to chosen groups, or to all of them. The same text to the same group within one request is posted once.
 - Telegram group participants can see delivered messages regardless of app enrollment. App authorization is **not** a Telegram confidentiality boundary.
 
 ## Failure handling

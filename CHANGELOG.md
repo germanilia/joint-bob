@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.362.0 — 2026-12-06
+
+- **The Chief posts to any of the team's Telegram groups:** a team can be linked to several groups, and an answer goes only to the group it was asked in. Ask the Chief to announce something in another group, or in all of them, and it can now see the team's groups and post to the ones it chooses.
+- **Creating a team shows that it is working:** after "Create", the page now shows a spinner with "Creating your team…" until the team opens, instead of looking idle for a few seconds.
+- **A sent message no longer shows twice:** in a team's chat, a message could appear twice for a few seconds after sending, once as "Sending…" and once as sent. The "Sending…" copy now goes as soon as the sent one appears.
+
 ## 2.361.15 — 2026-12-06
 
 - **A team's memory in Amazon S3 works on machines without the AWS command-line tool:** testing or using an S3 bucket for a team's memory or its backups failed with "aws could not run: spawn aws ENOENT" where the `aws` tool was not installed. Joint Bob now talks to S3 itself, signing each request with the secret account's keys, the same way it uploads backups.

@@ -351,3 +351,8 @@ html:is([data-motion="playful"], [data-motion="calm"]) body.teams-view button:ac
 .team-phone-hub-row { flex-direction: row; align-items: center; justify-content: space-between; }
 .team-phone-hub-row::after { content: "›"; flex: none; color: var(--muted); font-size: 24px; line-height: 1; }
 .team-phone-hub-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+
+/* Shown over the page while a new team is being created. */
+.team-creating { position: fixed; inset: 0; z-index: 900; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 55%, transparent); }
+.team-creating[hidden] { display: none; }
+.team-creating .team-thinking { margin: 0; padding: 18px 24px; border-radius: 14px; background: var(--panel); box-shadow: 0 10px 30px rgb(0 0 0 / 25%); font-size: 1rem; }

@@ -452,7 +452,15 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     return item;
   }
 
+  /** A message waiting in "Sending…" steps aside as soon as the real one is in the conversation, so it is never shown twice. */
+  function dropDelivered() {
+    const known = new Set(lastRequests.map(view => view.id));
+    for (const item of [...sending.children]) if (item.dataset.requestId && known.has(item.dataset.requestId)) item.remove();
+    sending.hidden = !sending.childElementCount;
+  }
+
   function renderThread() {
+    dropDelivered();
     const shown = lastRequests.filter(view => !focus || view.subject?.id === focus).slice(0, 30).reverse();
     const signature = JSON.stringify([shown, roster, focus, conversations().length]);
     if (signature === threadSignature) return false;
@@ -692,7 +700,9 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     const pending = showPending(message, 'Sending…');
     text.value = '';
     try {
-      await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role: target.value || null, message, ...(focus ? { subjectId: focus } : {}) } });
+      const { request } = await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role: target.value || null, message, ...(focus ? { subjectId: focus } : {}) } });
+      pending.dataset.requestId = request.id;
+      dropDelivered();
       await refresh();
       thread.scrollTop = thread.scrollHeight;
     } catch (error) {
@@ -711,6 +721,8 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       const body = { audio: await blobBase64(blob), mimeType: blob.type, role: target.value || null, requestId: crypto.randomUUID(), ...(focus ? { subjectId: focus } : {}) };
       const { request } = await api(`/api/assistant-teams/${encodeURIComponent(teamId)}/voice-requests`, { method: 'POST', body });
       spokenHere.add(request.id);
+      pending.dataset.requestId = request.id;
+      dropDelivered();
       await refresh();
       thread.scrollTop = thread.scrollHeight;
     } finally {
