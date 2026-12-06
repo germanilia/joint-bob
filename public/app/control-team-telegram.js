@@ -78,14 +78,14 @@ function connectedSteps(status, base, run, redraw, refresh) {
   if (status.listening === 'all') botRow.append(makeButton('Refresh visibility', 'team-telegram-refresh', run(async () => { await api(`${base}/telegram/refresh`, { method: 'POST', body: {} }); await redraw(); })));
   const issued = challenges.get(base);
   const live = issued && Date.parse(issued.expiresAt) > Date.now() ? issued : null;
-  const confirm = pending => makeButton(pending.kind === 'member' ? `Confirm ${pending.name ?? 'this Telegram account'}` : `Confirm group ${pending.target}`, 'team-enrollment-confirm',
+  const confirmButton = pending => makeButton(pending.kind === 'member' ? `Confirm ${pending.name ?? 'this Telegram account'}` : `Confirm group ${pending.target}`, 'team-enrollment-confirm',
     run(async () => {
       await api(`${base}/telegram/${pending.kind === 'member' ? 'enrollment' : 'group'}/${encodeURIComponent(pending.id)}/confirm`, { method: 'POST', body: {} });
       challenges.delete(base); await redraw();
     }));
   const waiting = kind => status.pending.filter(pending => pending.kind === kind).map(pending => Number(pending.expiresAt) <= Date.now()
     ? makeNode('p', 'team-muted', 'Expired — create a new challenge')
-    : (() => { const row = makeNode('p', 'team-telegram-waiting', pending.kind === 'member' ? `${pending.name ?? 'A Telegram account'} pressed Start. Is that you?` : `Group ${pending.target} sent the code.`); row.append(' ', confirm(pending)); return row; })());
+    : (() => { const row = makeNode('p', 'team-telegram-waiting', pending.kind === 'member' ? `${pending.name ?? 'A Telegram account'} pressed Start. Is that you?` : `Group ${pending.target} sent the code.`); row.append(' ', confirmButton(pending)); return row; })());
 
   const me = status.members.find(member => member.mine);
   const enrollment = [];
