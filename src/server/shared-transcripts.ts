@@ -153,7 +153,10 @@ export async function sharedPrivateAttachment(peer:string,projectId:string,engin
 async function localTranscriptFile(session:{engine:string;path:string}):Promise<string>{
  const adapter=getHarness(session.engine),file=adapter.paths.transcriptFile?.(session.path);
  if(!file||!within(adapter.sync.transcriptRoot(),file)||!confinedToRuntime(currentRuntime(),file))throw new ClusterV2HttpError(409,"Conversation transcript is not available");
- if(!(await lstat(file)).isFile()||!within(await realpath(adapter.sync.transcriptRoot()),await realpath(file)))throw new ClusterV2HttpError(409,"Conversation transcript is not a regular local file");
+ // The project list is kept for up to two minutes, so a transcript deleted since is still on it.
+ const info=await lstat(file).catch(error=>{if((error as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw error;});
+ if(!info)throw new ClusterV2HttpError(404,"Conversation transcript is no longer on this node");
+ if(!info.isFile()||!within(await realpath(adapter.sync.transcriptRoot()),await realpath(file)))throw new ClusterV2HttpError(409,"Conversation transcript is not a regular local file");
  return file;
 }
 /** A peer catching up on one conversation names it, so only that transcript is hashed and sent. */
@@ -175,6 +178,14 @@ export async function sharedTranscriptInventory(peer:string,projectId:string,onl
 const INVENTORY_MAX_AGE_MS=120_000;
 const inventories=new Map<string,{revision:string;at:number;entries:Promise<Entry[]>}>();
 export function forgetSharedTranscriptInventories():void{inventories.clear();sourceLists.clear();}
+/** A transcript deleted since the project was listed, even while it is hashed, is no longer offered. */
+async function presentTranscript(session:SourceTranscript):Promise<{file:string;size:number;hash:string}|undefined>{
+ try{const file=await localTranscriptFile(session);return {file,...await transcriptSnapshot(file)};}
+ catch(error){
+  if((error instanceof ClusterV2HttpError&&error.statusCode===404)||(error as NodeJS.ErrnoException).code==='ENOENT')return undefined;
+  throw error;
+ }
+}
 async function sharedTranscriptInventoryNow(peer:string,projectId:string,only:{engine:string;sessionId:string}|undefined,allowPrivate:boolean):Promise<Entry[]>{
  const entries:Entry[]=[];
  const permission=await transcriptPrivacy(peer,allowPrivate);
@@ -182,7 +193,9 @@ async function sharedTranscriptInventoryNow(peer:string,projectId:string,only:{e
  for(const session of sessions){
   const privacy=permission(session.id);
   if(privacy===false||session.path.startsWith('draft:'))continue;
-  const adapter=getHarness(session.engine),file=await localTranscriptFile(session),{size,hash}=await transcriptSnapshot(file);
+  const present=await presentTranscript(session);
+  if(!present)continue;
+  const adapter=getHarness(session.engine),{file,size,hash}=present;
   const attachmentSessionId=privacy&&/^[0-9a-f-]{36}$/i.test(session.conversationId)?session.conversationId:undefined;
   const attachments=attachmentSessionId?await privateAttachmentEntries(attachmentSessionId):undefined;
   entries.push(entrySchema.parse({engine:session.engine,sessionId:session.id,relativePath:path.relative(adapter.sync.transcriptRoot(),file),size,hash,privacy,attachmentSessionId,attachments}));

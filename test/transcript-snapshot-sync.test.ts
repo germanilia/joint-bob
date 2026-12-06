@@ -88,6 +88,23 @@ test("one conversation and its file are found in the kept project list until the
   assert.deepEqual(await sharedTranscriptInventory(f.peer, f.project.id, { engine: "pi", sessionId: f.sessionId }), [], "and the named conversation is gone with it");
 });
 
+// A Pi transcript deleted while the project list was kept made the whole inventory fail
+// with ENOENT (error report from 2.360.3).
+test("a transcript deleted while the project list is kept is left out, and its file is not found", async (t) => {
+  const { sharedTranscriptFile } = await import("../src/server/shared-transcripts.js");
+  const f = await fixture(t);
+  await mkdir(path.dirname(f.destination), { recursive: true });
+  await writeFile(f.destination, f.content);
+  assert.ok((await sharedTranscriptInventory(f.peer, f.project.id)).some((entry) => entry.sessionId === f.sessionId));
+  // Deleted without anything announcing it, as a file watcher that missed the removal leaves it.
+  fs.rmSync(f.destination);
+
+  assert.deepEqual(await sharedTranscriptInventory(f.peer, f.project.id, { engine: "pi", sessionId: f.sessionId }), [], "the named conversation is no longer offered");
+  const rebuilt = await sharedTranscriptInventory(f.peer, f.project.id, undefined, true);
+  assert.equal(rebuilt.some((entry) => entry.sessionId === f.sessionId), false, "a full inventory built from the kept list leaves it out");
+  await assert.rejects(sharedTranscriptFile(f.peer, f.project.id, "pi", f.sessionId), (error: Error & { statusCode?: number }) => error.statusCode === 404 && /no longer on this node/.test(error.message));
+});
+
 test("transcript inventory hashes only the advertised bytes when the owner appends during hashing", async (t) => {
   const f = await fixture(t);
   await mkdir(path.dirname(f.destination), { recursive: true });
