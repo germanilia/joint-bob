@@ -316,7 +316,11 @@ async function startNewTeam(clusterId = null) {
   try {
     await loadTeams(true);
     const creatable = knownClusters.filter(c => ![...hubTeams.values()].some(t => t.clusterId === c.id && !t.shared) && !knownUnreachable.includes(c.id));
-    if (!creatable.length) throw new Error(knownClusters.length ? 'Every cluster you joined already has a team. Open it from the Teams list.' : 'Create a cluster in Settings → Clusters first.');
+    // Nothing to create is guidance for the person, so it is a warning, not a reported error.
+    if (!creatable.length) {
+      toast(knownClusters.length ? 'Every cluster you joined already has a team. Open it from the Teams list.' : 'Create a cluster in Settings → Clusters first.', 8000, 'warning');
+      return;
+    }
     let chosenId = clusterId ?? (creatable.length === 1 ? creatable[0].id : null);
     if (!chosenId) {
       chosenId = await chooseOption({ eyebrow: 'New team', title: 'Which cluster should host the team?', confirmLabel: 'Start', options: creatable.map(c => ({ value: c.id, label: c.name })) });

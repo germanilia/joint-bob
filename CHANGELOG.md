@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.361.12 — 2026-12-06
+
+- **"+ New team" with nothing left to create is a notice, not an error:** when every cluster you joined already has a team, or you have no cluster yet, the button now shows that as a warning. It was shown as an error and sent as an error report.
+
 ## 2.361.11 — 2026-12-06
 
 - **The release number beside the logo is kept for offline use:** the file that shows it was missing from the files the app stores for offline use, so 2.361.10 was not published. It is included now, and this version also brings everything listed under 2.361.10.
