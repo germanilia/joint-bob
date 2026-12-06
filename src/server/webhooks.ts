@@ -1,6 +1,7 @@
 // Delivers a webhook call: a new conversation in the target project, or one more message in
 // the target conversation. Runs through this node's own chat socket, like a scheduled task.
 import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
 import { automationProfileContext, runWithAutomationProfile } from "./automation-profile.js";
 import { createAutomationExecution, transitionAutomationExecution } from "../automation-executions.js";
 import { AutomationIncompleteError, completionCheckConfig } from "../automation-completion.js";
@@ -86,6 +87,16 @@ function assistantRouting(webhook: Webhook, call: WebhookCall): { scope: string 
   return { scope: `webhook:${webhook.id}:${caller}`, message: (words || "(no text; the call carried only files)").slice(0, 8000) };
 }
 
+class WebhookPaused extends Error {}
+
+function webhookForDelivery(db: DatabaseSync, id: string, call: WebhookCall): Webhook {
+  const current = getWebhook(db, id);
+  if (!current) throw new WebhookError(404, "Webhook was deleted before this conversation started");
+  // Run now is explicit. Only automatic deliveries depend on the switch.
+  if (!current.enabled && !call.manual) throw new WebhookPaused("Webhook was paused before delivery");
+  return current;
+}
+
 /** Checks the target and queues the message. Throws when the target cannot take it. */
 async function deliver(webhook: Webhook, call: WebhookCall): Promise<string> {
   return runWithAutomationProfile(webhook, () => withAutomationWorktree({ ...webhook, projectId: webhook.target.projectId }, call.requestId!, worktree => deliverWithProfile(webhook, call, worktree)));
@@ -114,6 +125,7 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
     if (!webhook.creatorAccountId) throw new WebhookError(409, "Assistant webhook has no creator account");
     const assistantId = webhook.target.assistantId;
     let activeSessionId: string | null = null;
+    webhookForDelivery(db, webhook.id, call);
     const turn = await runPersonalAssistantAutomationTurn(webhook.creatorAccountId, assistantId, call.requestId!, message, {
       bypassGuardian: webhook.bypassGuardian,
       worktreeId: worktree?.id, scheduledAutoRespond: webhook.autoRespond ?? undefined,
@@ -176,16 +188,16 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
     if (ownership && ownership.ownerNodeId !== local.id) throw new WebhookError(409, "The conversation lives on another machine; create the webhook there");
     bindWebhookConversation(db, webhook.id, project.id, sessionId, local.id);
     await attachAutomationSecrets(webhook, webhook.target.projectId, engine, sessionId);
+    webhookForDelivery(db, webhook.id, call);
     await queueConversationPrompt({ projectId: project.id, engine, sessionId, ...prompt });
     return sessionId;
   }
   if (!isHarnessId(engine) || !listDiscoveredHarnesses().some((adapter) => adapter.id === engine && adapter.runtime)) throw new WebhookError(409, "The webhook's agent is not available on this machine");
   const sessionId = randomUUID();
   activeSessionId = sessionId;
+  const current = webhookForDelivery(db, webhook.id, call);
   await ensureConversationRecord(project.id, engine, sessionId, local.id);
   if (!worktree) setWebhookConversationWorkspace(db, project.id, engine, sessionId, webhook.id, workspacePath);
-  const current = getWebhook(db, webhook.id);
-  if (!current) throw new WebhookError(404, "Webhook was deleted before this conversation started");
   bindWebhookConversation(db, webhook.id, project.id, sessionId, local.id, true);
   setWebhookConversationHistory(db, project.id, sessionId, webhook.id, current.hideFromHistory, local.id);
   if (titleInstruction) bindWebhookTitle(project.id, sessionId, titleTemplate);
@@ -221,12 +233,18 @@ export function acceptWebhookCall(webhook: Webhook, call: WebhookCall): void {
     const targetEngine = webhook.target.kind === "assistant" ? null : webhook.target.engine ?? null;
     createAutomationExecution(db, { id: requestId, sourceKind: "webhook", sourceId: webhook.id, sourceName: webhook.name, workspaceId: workspace ? automationWorkspaceKey(workspace) : null, projectId: webhook.target.projectId, ownerNodeId: local.id, engine: targetEngine, requestId, sessionId: webhook.target.kind === "conversation" ? webhook.target.sessionId : null, tags, status: "queued", error: null, acceptedAt: new Date().toISOString(), startedAt: null, finishedAt: null });
     try {
+      webhookForDelivery(db, webhook.id, call);
       const sessionId = await deliver(webhook, call);
       transitionAutomationExecution(db, requestId, "succeeded", null, sessionId);
       const files = call.attachments?.length ? ` with ${call.attachments.length} file${call.attachments.length === 1 ? "" : "s"}` : "";
       if (!call.started) recordWebhookDelivery(db, webhook.id, "delivered", webhook.target.kind === "project" ? `Started conversation ${sessionId}${files}` : `Added to the conversation${files}`, null, sessionId);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
+      if (error instanceof WebhookPaused) {
+        transitionAutomationExecution(db, requestId, "cancelled", detail);
+        recordWebhookDelivery(db, webhook.id, "refused", detail);
+        return;
+      }
       console.warn(`Webhook ${webhook.id} delivery failed: ${detail}`);
       try {
         const database = await clusterV2Database();

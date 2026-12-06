@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { promises as fs } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +8,7 @@ import test from "node:test";
 import { WebSocketServer } from "ws";
 import { clusterV2Database } from "../src/cluster-v2-store.js";
 import { listConversationRecords } from "../src/conversation-records.js";
+import { listProjectWorktrees } from "../src/project-worktrees.js";
 import { server } from "../src/server/state.js";
 import { acceptWebhookCall } from "../src/server/webhooks.js";
 import { addProject } from "../src/store.js";
@@ -16,6 +18,29 @@ import { webhookConversationTitle } from "../src/webhook-title.js";
 import { createWebhook, updateWebhook, webhookDeliveries, webhookInputSchema } from "../src/webhooks.js";
 import { saveWebhookResource } from "../src/webhook-resources.js";
 import { webhookConversationWorkspace } from "../src/webhook-workspaces.js";
+
+test("pausing a webhook during worktree setup prevents the pending conversation", async context => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-webhook-pause-"));
+  try {
+    const project = await addProject("Pending webhook", root, { writeInstructions: false });
+    const db = await clusterV2Database();
+    const input = webhookInputSchema.parse({ name: "Issues", runInWorktree: true, target: { kind: "project", projectId: project.id, engine: "pi" } });
+    const { webhook } = createWebhook(db, input);
+    const rename = fs.rename;
+    context.mock.method(fs, "rename", async (from, to) => {
+      await rename(from, to);
+      if (path.basename(to) === "worktree.json") updateWebhook(db, webhook.id, { ...input, enabled: false });
+    });
+    acceptWebhookCall(webhook, { method: "POST", headers: {}, query: "", body: "{}" });
+    for (let attempt = 0; attempt < 200 && !webhookDeliveries(db, webhook.id).length; attempt++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.deepEqual(await listConversationRecords(project.id), []);
+    assert.deepEqual(await listProjectWorktrees(project.id), []);
+    assert.equal(webhookDeliveries(db, webhook.id)[0]?.status, "refused");
+    assert.equal(db.prepare("SELECT status FROM automation_executions WHERE source_id=?").get(webhook.id)?.status, "cancelled");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 // A machine whose agent has no model sign-in still accepts the call and lists a new
 // conversation for it. The conversation used to open blank, with the reason only under
