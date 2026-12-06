@@ -336,6 +336,10 @@
   }
   body.focus-ui.view-chat #chatPanel .composer-row:focus-within { box-shadow: 0 0 0 1.5px var(--accent); }
   body.focus-ui.view-chat #chatPanel #attachButton:focus-visible { outline: none; }
+  body.focus-ui.view-chat #chatPanel .composer-row > button:focus-visible { outline-offset: -2px; }
+  /* The microphone is a quiet round button in the pill, like Attach. */
+  body.focus-ui.view-chat #chatPanel .composer-row > .team-mic { width: 44px; height: 44px; border: 0; background: none; color: var(--muted); }
+  body.focus-ui.view-chat #chatPanel .composer-row.is-recording > .team-mic { background: var(--danger); color: #fff; }
   body.focus-ui.view-chat #chatPanel :is(#attachButton, #savedCommandsButton) {
     flex: 0 0 44px; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0;
     border: 0; border-radius: 50%; background: transparent; box-shadow: none; color: var(--muted);
@@ -455,8 +459,10 @@
   body.focus-ui .team-turn-actions { flex-wrap: wrap; gap: 8px; }
   body.focus-ui .team-turn-link { min-height: 44px; padding: 0 16px; border-radius: 12px; background: var(--field); color: var(--text); font: 600 14px var(--sans); text-decoration: none; }
   body.focus-ui .team-work-form { padding: 8px 12px 10px; border-top: 0; background: var(--panel); }
-  body.focus-ui .team-send-row { align-items: center; gap: 2px; padding: 3px 4px 3px 14px; border-radius: 26px; background: var(--panel); box-shadow: 0 0 0 1px var(--line-strong); }
+  body.focus-ui .team-send-row { align-items: center; gap: 4px; padding: 5px 6px 5px 14px; border-radius: 26px; background: var(--panel); box-shadow: 0 0 0 1px var(--line-strong); }
   body.focus-ui .team-send-row:focus-within { box-shadow: 0 0 0 1.5px var(--accent); }
+  /* The pill's round buttons keep their focus ring inside themselves, clear of each other and of the pill's edge. */
+  body.focus-ui .team-send-row > button:focus-visible { outline-offset: -2px; }
   body.focus-ui .team-send-row textarea { flex: 1 1 auto; min-height: 44px; padding: 12px 6px; border: 0; border-radius: 0; background: transparent; box-shadow: none; font-size: 16px; }
   /* The row already marks focus; override Paper's generic textarea ring. */
   body.focus-ui .team-work-form .team-send-row > textarea:focus-visible { box-shadow: none; }

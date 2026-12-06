@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.362.10 — 2026-12-06
+
+- **The buttons in a phone's message pill no longer overlap:** in a team's chat the microphone's focus ring ran into the send button and over the edge of the message pill. The ring now stays inside each button and the pill leaves room around them. The new microphone in a conversation's message box on a phone is a quiet round button like Attach, with the same room.
+
 ## 2.362.9 — 2026-12-06
 
 - **Settings → Voice:** choose how this computer turns recordings into words and which engine reads replies aloud, for the app, team chats and Telegram. Speech to text can be Whisper on this computer, OpenAI (gpt-4o-transcribe, gpt-4o-mini-transcribe or whisper-1) or ElevenLabs, with the language set to English, Hebrew or automatic. Replies can be spoken by Kokoro on this computer, OpenAI (gpt-4o-mini-tts, with a choice of voice) or ElevenLabs. Choosing this computer's engine downloads and installs it right away. OpenAI uses the OpenAI secret account attached to the project or its workspace.

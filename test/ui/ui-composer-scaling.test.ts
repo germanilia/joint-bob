@@ -77,5 +77,21 @@ test("the composer fits empty and wrapped text when appearance size changes", { 
     await checkFits(`cleared at width ${viewport.width}`);
   }
   assert.deepEqual(overflows, [], "text should fit without scrollbars after a font-size change");
+  // On the phone the pill's round buttons, the microphone's focus ring included, stay apart and inside the pill.
+  await page.getByTestId("chat-voice-record").focus();
+  const pill = await page.evaluate(`(() => {
+    const row = document.querySelector("#chatPanel .composer-row").getBoundingClientRect();
+    const boxes = [...document.querySelectorAll("#chatPanel .composer-row > button")].filter(b => b.offsetParent).map(b => {
+      const r = b.getBoundingClientRect(), s = getComputedStyle(b), out = b.matches(":focus-visible") && s.outlineStyle !== "none" ? Math.max(0, parseFloat(s.outlineWidth) + parseFloat(s.outlineOffset)) : 0;
+      return { id: b.id, left: r.left - out, right: r.right + out, top: r.top - out, bottom: r.bottom + out };
+    }).sort((x, y) => x.left - y.left);
+    return { row: { left: row.left, right: row.right, top: row.top, bottom: row.bottom }, boxes, focused: document.activeElement.id };
+  })()`) as { row: Record<string, number>; boxes: Array<Record<string, number> & { id: string }>; focused: string };
+  assert.equal(pill.focused, "composerMic");
+  assert.ok(pill.boxes.some(box => box.id === "composerMic") && pill.boxes.some(box => box.id === "sendButton"), JSON.stringify(pill));
+  for (const [index, box] of pill.boxes.entries()) {
+    assert.ok(box.left >= pill.row.left && box.right <= pill.row.right && box.top >= pill.row.top && box.bottom <= pill.row.bottom, `${box.id} inside the pill: ${JSON.stringify(pill)}`);
+    if (index) assert.ok(pill.boxes[index - 1].right <= box.left, `${box.id} clear of ${pill.boxes[index - 1].id}: ${JSON.stringify(pill)}`);
+  }
   assert.deepEqual(errors, [], "resizing does not cause browser errors or observer loops");
 });

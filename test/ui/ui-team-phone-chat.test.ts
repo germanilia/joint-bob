@@ -39,6 +39,18 @@ test('the phone team chat has no team picker, shows avatars, recovers a failed l
   await mobile.getByText('The one by the river.').waitFor({ timeout: 30_000 });
 
   assert.equal(await mobile.getByTestId('team-phone-select').isVisible(), false, 'no team picker on the Teams page');
+  // The round buttons sit inside the message pill without touching each other, focus ring included.
+  await mobile.getByTestId('team-work-message').focus();
+  await mobile.keyboard.press('Tab');
+  const fit = await mobile.evaluate(`(() => {
+    const ring = e => { const b = e.getBoundingClientRect(), s = getComputedStyle(e), out = s.outlineStyle === 'none' ? 0 : parseFloat(s.outlineWidth) + parseFloat(s.outlineOffset);
+      return { left: b.left - Math.max(out, 0), right: b.right + Math.max(out, 0), top: b.top - Math.max(out, 0), bottom: b.bottom + Math.max(out, 0) }; };
+    const row = document.querySelector('.team-send-row').getBoundingClientRect(), mic = document.querySelector('.team-send-row .team-mic'), send = document.querySelector('[data-testid="team-work-send"]');
+    return { focused: document.activeElement === mic, row: { left: row.left, right: row.right, top: row.top, bottom: row.bottom }, mic: ring(mic), send: ring(send) };
+  })()`) as any;
+  assert.equal(fit.focused, true, 'Tab reaches the microphone');
+  assert.ok(fit.mic.right <= fit.send.left, `the microphone's ring stays clear of the send button: ${JSON.stringify(fit)}`);
+  for (const box of [fit.mic, fit.send]) assert.ok(box.left >= fit.row.left && box.right <= fit.row.right - 2 && box.top >= fit.row.top + 2 && box.bottom <= fit.row.bottom - 2, `inside the pill: ${JSON.stringify(fit)}`);
   assert.equal(await mobile.locator('.team-msg-row.is-me .team-avatar').count(), 1, 'my message has my face');
   assert.equal(await mobile.locator('.team-msg-row:not(.is-me) .team-avatar').count(), 1, 'the answer has the member\'s face');
   const [mine, theirs] = await Promise.all(['.team-msg-row.is-me', '.team-msg-row:not(.is-me)'].map(selector => mobile.locator(`${selector} .team-avatar`).boundingBox()));
