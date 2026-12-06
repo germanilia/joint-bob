@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.361.1 — 2026-12-06
+
+- **No Delete for a team shared with you:** a team reached through another cluster it is shared with showed a Delete team button that could only fail. The button is gone there; the team is deleted from its own cluster.
+
 ## 2.361.0 — 2026-12-06
 
 - **A team on a phone is easier to use:** the Teams page has larger type, a see-through bar at the bottom with Teams, Threads, Chat and Settings in place of the row of tabs at the top, and gentle animations (fewer when the phone asks for reduced motion).

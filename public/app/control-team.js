@@ -1009,7 +1009,9 @@ select.addEventListener('change', () => {
     intro.append(makeNode('h2', '', `${remote.name || remote.clusterName}`), makeNode('p', 'team-muted', `Hosted on ${remote.hostName}. Send it work and read its answers here; member connections and memory are managed on ${remote.hostName}.`));
     const ul = makeNode('ul', '');
     for (const member of remote.members) ul.append(makeNode('li', '', `/${member.role}${member.coordinator ? ' (Chief)' : ''}${member.name ? ` — ${member.name}` : ''}${member.ready ? '' : ' · not ready'}`));
-    intro.append(ul, deleteButton(remote.id, remote.name || remote.clusterName));
+    intro.append(ul);
+    // A team reached through a cluster it is shared with is deleted only from its own cluster.
+    if (!remote.shared) intro.append(deleteButton(remote.id, remote.name || remote.clusterName));
     panels.assistants.append(intro);
     work = createTeamWork(remote.id, remote.members, { teamName: () => hubTeams.get(remote.id)?.name, isCurrent: () => mine === generation, fail, noticeIfGone: () => noticeIfGone(remote.id, remote.clusterId), isLocal: false, hostName: remote.hostName, openConversation, onThreadChosen: () => switchTeamTab('live') });
     placeWork(false);

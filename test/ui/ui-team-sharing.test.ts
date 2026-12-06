@@ -49,3 +49,20 @@ test('Channels & Settings lists the host’s clusters under “Shared with”; t
   assert.deepEqual(await sharedIds(), [own]);
   assert.deepEqual(await page.locator('.toast-error').allInnerTexts(), [], 'no error toast');
 });
+
+test('a team reached through a cluster it is shared with offers no Delete; a team of the own cluster on another machine does', { timeout: 120_000 }, async t => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  const auth = await signIn(environment, node);
+  const remote = (id: string, shared: boolean) => ({ id, name: shared ? 'Shared here' : 'Own elsewhere', clusterId: 'c1', clusterName: 'Cluster', hostNodeId: 'host', hostName: 'Host machine', local: false, shared, projectId: 'p1', members: [{ role: 'chief', coordinator: true, name: 'Chief', ready: true }] });
+  await page.route('**/api/team-hub*', (route: any) => route.fulfill({ json: { teams: [remote('shared-team', true), remote('own-team', false)], unreachable: [] } }));
+  await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
+  await page.goto(node.url);
+  await page.waitForFunction(() => !document.body.classList.contains('booting'));
+  await page.getByTestId('projects-open-control-center-button').click();
+  await page.getByTestId('team-sidebar-item-own-team').click();
+  await page.getByRole('heading', { name: 'Own elsewhere', includeHidden: true }).first().waitFor({ state: 'attached' });
+  assert.equal(await page.getByTestId('team-delete').count(), 1, 'a team of the own cluster can be deleted from here');
+  await page.getByTestId('team-sidebar-item-shared-team').click();
+  await page.getByRole('heading', { name: 'Shared here', includeHidden: true }).first().waitFor({ state: 'attached' });
+  assert.equal(await page.getByTestId('team-delete').count(), 0, 'a shared team is deleted only from its own cluster');
+});
