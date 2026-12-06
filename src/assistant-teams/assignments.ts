@@ -6,7 +6,7 @@ import { scheduleTeamChange, getTeam, getTeamAssignment, listTeamAgents, teamRol
 import { TEAM_COMMANDS, formatTeamRequest, formatTeamStatus, teamHelp, teamRequestStateLabel, type TeamCommand } from './control-text.js';
 import { TEAM_INSTRUCTIONS_MARK, teamExecutionEvidence, bindTeamMessageSubject, saveTeamSubject, updateTeamSubjectSummary, directTeamTargets, getTeamMessage, listPendingTeamEvents, onTeamInbox, type StoredTeamMessage } from './conversations.js';
 import { authorizeTeamTelegram } from './telegram.js';
-import { acknowledgmentConfirmed, bindTeamOutputSubject, deliverTeamOutbox, deliveryDatabase, enqueueTeamOutput, listTeamOutbox } from './delivery.js';
+import { acknowledgmentConfirmed, bindTeamOutputSubject, deliverTeamOutbox, deliveryDatabase, enqueueTeamOutput, listTeamOutbox, noticeSubject } from './delivery.js';
 import { decideTeamMessage, listTeamDecisions } from './decisions.js';
 import { runTeamTurn, teamAssignmentDestination, teamAgentReadiness } from './runtime.js';
 import { TURN_RETRY_DELAYS_MS, teamTurnFailure } from './turn-failure.js';
@@ -497,7 +497,7 @@ async function announceTeamResult(db:DatabaseSync,r:Root,a:TeamAssignment,result
  const groups=(await telegramDatabase()).prepare('SELECT chat_id chatId FROM assistant_team_telegram_groups WHERE team_id=?').all(a.teamId) as {chatId:string}[];
  if(!groups.length)return;
  transaction(db,()=>{
-  for(const {chatId} of groups)enqueueTeamOutput(db,{id:`${a.id}:notice:${chatId}`,teamId:a.teamId,rootId:r.id,kind:'notice',text:`${a.role}: ${result}`,assignmentId:a.id,role:a.role,subjectId:null,chatId,threadId:null,replyTo:0,requestedBy:r.source.accountId});
+  for(const {chatId} of groups){const id=`${a.id}:notice:${chatId}`,text=`${a.role}: ${result}`;enqueueTeamOutput(db,{id,teamId:a.teamId,rootId:r.id,kind:'notice',text,assignmentId:a.id,role:a.role,subjectId:noticeSubject(db,a.teamId,id,chatId,text),chatId,threadId:null,replyTo:0,requestedBy:r.source.accountId});}
  });
  await deliverTeamOutbox(a.teamId);
 }

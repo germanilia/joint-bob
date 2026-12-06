@@ -4,6 +4,7 @@ import { teamTelegramConnection } from './telegram-store.js';
 import { secretAccountVariable } from '../secrets.js';
 import { TELEGRAM_TOKEN_VARIABLE, telegramParts, telegramHtml } from '../webhook-telegram.js';
 import type { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
 import { scheduleTeamChange, type TeamRole } from './store.js';
 import { encodeProposalCallbackId } from './proposals.js';
 
@@ -20,6 +21,16 @@ export async function deliveryDatabase() {
  const db=await conversationDatabase();
  db.exec(`CREATE TABLE IF NOT EXISTS assistant_team_outbox (id TEXT PRIMARY KEY,team_id TEXT NOT NULL,root_id TEXT NOT NULL,state TEXT NOT NULL,record TEXT NOT NULL);`);
  return db;
+}
+/**
+ * A message the team posts on its own (a report's note, an announcement) starts a conversation in its group, so a reply to it
+ * is addressed to the team and continues there with the post in view. The same post always gets the same conversation.
+ */
+export function noticeSubject(db:DatabaseSync, teamId:string, outboxId:string, chatId:string, text:string):string {
+ const h=createHash('sha256').update(`${teamId}:${outboxId}`).digest('hex');
+ const id=`${h.slice(0,8)}-${h.slice(8,12)}-4${h.slice(13,16)}-8${h.slice(17,20)}-${h.slice(20,32)}`;
+ db.prepare('INSERT OR IGNORE INTO assistant_team_subjects VALUES(?,?,?,?,?)').run(id,teamId,chatId,null,JSON.stringify({id,teamId,title:text.slice(0,160),summary:''}));
+ return id;
 }
 /** Called inside the accepting/result transaction, with a server-owned destination snapshot. */
 export function enqueueTeamOutput(db:DatabaseSync, input:Omit<TeamOutbox,'state'|'receiptId'|'retryAt'>):void {

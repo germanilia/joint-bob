@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.362.1 — 2026-12-06
+
+- **Replies to the Chief's own posts reach the Chief, with the post in view:** a report's note or an announcement the Chief posted to a Telegram group was not kept as one of the team's conversations. A reply to it was ignored when the team answers only what is addressed to it, and otherwise answered without the post. Each such post now starts its own conversation in its group, so a reply continues it.
+
 ## 2.362.0 — 2026-12-06
 
 - **The Chief posts to any of the team's Telegram groups:** a team can be linked to several groups, and an answer goes only to the group it was asked in. Ask the Chief to announce something in another group, or in all of them, and it can now see the team's groups and post to the ones it chooses.

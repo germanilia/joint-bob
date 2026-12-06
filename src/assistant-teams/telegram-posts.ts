@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { secretAccountVariable } from '../secrets.js';
 import { TELEGRAM_TOKEN_VARIABLE } from '../webhook-telegram.js';
-import { deliverTeamOutbox, deliveryDatabase, enqueueTeamOutput } from './delivery.js';
+import { deliverTeamOutbox, deliveryDatabase, enqueueTeamOutput, noticeSubject } from './delivery.js';
 import { telegramDatabase, teamTelegramConnection } from './telegram-store.js';
 import { TeamError, type TeamAssignment } from './store.js';
 
@@ -35,7 +35,8 @@ export async function postToTeamTelegramGroups(a: TeamAssignment, text: string, 
   const digest = createHash('sha256').update(text).digest('hex').slice(0, 16);
   const db = await deliveryDatabase();
   for (const chatId of targets) {
-    enqueueTeamOutput(db, { id: `${a.id}:post:${digest}:${chatId}`, teamId: a.teamId, rootId: a.rootId, kind: 'notice', text, assignmentId: a.id, role: a.role, subjectId: null, chatId, threadId: null, replyTo: 0, requestedBy: a.requestedBy });
+    const id = `${a.id}:post:${digest}:${chatId}`;
+    enqueueTeamOutput(db, { id, teamId: a.teamId, rootId: a.rootId, kind: 'notice', text, assignmentId: a.id, role: a.role, subjectId: noticeSubject(db, a.teamId, id, chatId, text), chatId, threadId: null, replyTo: 0, requestedBy: a.requestedBy });
   }
   await deliverTeamOutbox(a.teamId);
   return targets;
