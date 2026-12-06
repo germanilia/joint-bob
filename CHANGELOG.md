@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.361.5 — 2026-12-06
+
+- **Deleting a team no longer stops its machine:** when a team was deleted, or someone lost access to it, while its page was open, the page's live updates could be sent after their connection had already been closed, and Joint Bob on that machine exited with "write after end". The connection now just closes.
+- **A conversation deleted moments earlier no longer breaks a twin's sync:** a machine still listed a just-deleted conversation for a short while, so the list it gives its twin failed with "no such file or directory". It now leaves that conversation out.
+
 ## 2.361.4 — 2026-12-06
 
 - **A team's link looks the same in every navigation layout:** on a wide screen, a team's link (/teams/…) kept the bottom dock, top bar or tree of the layout you chose, with an empty column beside it and no list of teams. The team page now always shows its teams down the side and the chosen team beside them, and the rest of the app keeps your layout.
