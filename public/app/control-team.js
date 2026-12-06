@@ -274,8 +274,8 @@ function input(parent, label, id, value, type = 'text') {
 
 const deleteButton = (teamId, name) => {
   const btn = button('Delete team', 'team-delete', async () => {
-    if (!await confirmAction({ eyebrow: 'Assistant team', title: `Delete "${name}"?`, message: "Its members stay as assistants; work it is still doing is stopped, and the team's conversations, memory and requests are removed.", confirmLabel: 'Delete team', destructive: true })) return;
-    // A team still on Telegram is refused (409). The person settles that, so it is a
+    if (!await confirmAction({ eyebrow: 'Assistant team', title: `Delete "${name}"?`, message: "Its members stay as assistants; work it is still doing is stopped, its Telegram bot is disconnected, and the team's conversations, memory and requests are removed.", confirmLabel: 'Delete team', destructive: true })) return;
+    // A refused delete (409) is something the person settles, so it is a
     // warning with the server's reason, not a reported error.
     try { await api(`/api/team-hub/${encodeURIComponent(teamId)}`, { method: 'DELETE', quietStatuses: [409] }); }
     catch (error) {

@@ -564,6 +564,8 @@ async function processInbox(teamId:string) {
   try {
    const member=await authorizeTeamTelegram(teamId,message.chatId,message.telegramUserId);
    if(await consumeTeamConfirmation(message))continue;
+   // A team set to answer only what is addressed to it leaves the rest of the group's conversation alone.
+   if((await getTeam(teamId)).settings.telegramListening==='addressed'&&!/^\s*[/@]/.test(message.text)&&!(await directTeamTargets(message)).length)continue;
    if(/^(yes|no|confirm|dismiss|approve|reject)[.!]?$/i.test(message.text.trim())){
     const r:Root={id:rootKey(message),teamId,source:message,browser:false,subjectId:null};
     output(db,r,`${r.id}:clarify`,'clarify',say(db,teamId,'please reply to the exact question or approval card, or use its buttons.'));continue;

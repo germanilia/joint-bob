@@ -1,6 +1,6 @@
 import { api as request } from './api.js';
 const api = (path, options = {}) => request(path, { ...options, ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
-import { makeNode, makeButton } from './relay-ui.js';
+import { makeNode, makeButton, makeTwoStepButton } from './relay-ui.js';
 import { qrSvg } from './qr.js';
 
 const challenges = new Map();
@@ -11,11 +11,15 @@ export async function renderTeamTelegram(parent, base, fail, refresh) {
   const redraw = async () => {
     const summary = parent.querySelector('summary');
     const open = parent.open;
-    parent.replaceChildren(summary);
+    parent.replaceChildren(...(summary ? [summary] : []));
     parent.open = open;
     await renderTeamTelegram(parent, base, fail, refresh);
   };
-  panel.append(makeNode('p', '', status.visibility), makeNode('p', '', status.confidentiality));
+  // Whole-group visibility matters only to a team that reads the whole conversation.
+  panel.append(...(status.listening === 'all' ? [makeNode('p', '', status.visibility)] : []), makeNode('p', '', status.confidentiality));
+  panel.append(listeningChoice(status.listening, mode => Promise.resolve()
+    .then(() => api(`${base}/telegram/listening`, { method: 'PUT', body: { mode } }))
+    .then(redraw).catch(fail)));
   if (!status.connected) {
     const label = makeNode('label', 'team-field', 'Team bot token');
     const token = makeNode('input'); token.type = 'password'; token.autocomplete = 'new-password'; token.dataset.testid = 'team-token';
@@ -26,8 +30,12 @@ export async function renderTeamTelegram(parent, base, fail, refresh) {
       finally { value = ''; }
     })));
   } else {
-    panel.append(makeNode('p', '', `@${status.botUsername} · ${status.ready ? 'Ready' : 'Not ready'}`));
-    panel.append(makeButton('Refresh visibility', 'team-telegram-refresh', run(() => api(`${base}/telegram/refresh`, { method: 'POST', body: {} }))));
+    panel.append(makeNode('p', '', `@${status.botUsername} · ${status.ready || status.listening === 'addressed' ? 'Ready' : 'Not ready'}`));
+    if (status.listening === 'all') panel.append(makeButton('Refresh visibility', 'team-telegram-refresh', run(() => api(`${base}/telegram/refresh`, { method: 'POST', body: {} }))));
+    panel.append(makeTwoStepButton({
+      label: 'Disconnect', armedLabel: 'Disconnect the bot? Click again', testid: 'team-telegram-disconnect',
+      onConfirm: run(async () => { await api(`${base}/telegram`, { method: 'DELETE' }); challenges.delete(base); await redraw(); refresh(); }),
+    }));
     const enrollment = makeNode('div');
     const drawChallenge = issued => {
       enrollment.replaceChildren();
@@ -58,4 +66,26 @@ export async function renderTeamTelegram(parent, base, fail, refresh) {
   for (const member of status.members ?? []) panel.append(makeNode('p', '', `Enrolled: ${member.name} (${member.telegramId})`));
   for (const group of status.groups ?? []) panel.append(makeNode('p', '', `Bound group: ${group.chatId}`));
   parent.append(panel);
+}
+
+/** What the team answers in its Telegram group: only messages addressed to it, or anything in the conversation. */
+function listeningChoice(current, choose) {
+  const field = makeNode('fieldset', 'team-telegram-listening');
+  field.dataset.testid = 'team-telegram-listening';
+  field.append(makeNode('legend', '', 'In the group, the team answers'));
+  for (const [mode, title, detail] of [
+    ['addressed', 'Only messages addressed to it', 'A /role call, a mention of the bot, or a reply to one of its messages. Everything else is left alone.'],
+    ['all', 'The whole conversation', 'The team reads every message and decides what needs it. The bot needs privacy mode off in BotFather.'],
+  ]) {
+    const label = makeNode('label', 'team-telegram-listening-option');
+    const input = document.createElement('input');
+    input.type = 'radio'; input.name = 'team-telegram-listening'; input.value = mode; input.checked = current === mode;
+    input.dataset.testid = `team-telegram-listening-${mode}`;
+    input.addEventListener('change', () => { if (input.checked) choose(mode); });
+    const copy = makeNode('span');
+    copy.append(makeNode('strong', '', title), makeNode('small', '', detail));
+    label.append(input, copy);
+    field.append(label);
+  }
+  return field;
 }

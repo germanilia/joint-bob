@@ -9,6 +9,7 @@ import type { AuthSession } from '../../auth.js';
 import { app } from '../state.js';
 import { requireClusterMember, requirePeerClusterMember, requireTeamMember, teamMemberFromCluster, teamMembershipRevision, type ClusterMember, type TeamMember } from '../../assistant-teams/access.js';
 import { createTeam, deleteTeam, getTeam, getTeamAssignment, listTeamAgents, listTeams, prepareTeamProject, resolveTeamExecutor, saveTeamSettings, announceTeamChange, onTeamChange, teamDatabase, TeamError } from '../../assistant-teams/store.js';
+import { disconnectTeamTelegram } from './assistant-team-telegram.js';
 import { runBrowserTeamAssignment, confirmTeamInquiry, wakeTeamWork, resolveTeamApproval, teamWorkStatus, routeTeamAssignment, listTeamRequests, startTeamRequest, cancelTeamRequest, retryTeamRequest, cancelAllTeamWork } from '../../assistant-teams/assignments.js';
 import { decideTeamProposal, listAssistantAttachedSecrets, listTeamProposals } from '../../assistant-teams/proposals.js';
 import { listTeamAccessRequests } from '../../assistant-teams/access-requests.js';
@@ -38,6 +39,7 @@ const settings = z.object({
   allowBob: z.boolean().optional(),
   voiceProvider: z.enum(['kokoro', 'elevenlabs']).optional(),
   kokoroVoice: z.string().min(1).max(40).optional(),
+  telegramListening: z.enum(['addressed', 'all']).optional(),
 }).strict();
 const revision = z.number().int().positive();
 const operations = {
@@ -130,7 +132,7 @@ export async function operate(member: ClusterMember, operation: Operation, body:
 }
 /** Deletes the team, then the project and workspace made for it, and its folders. Its conversations go with the project. */
 async function removeTeam(actor: TeamMember): Promise<void> {
-  const team = await deleteTeam(actor, cancelAllTeamWork);
+  const team = await deleteTeam(actor, async teamId => { await disconnectTeamTelegram(teamId); await cancelAllTeamWork(teamId); });
   await asNode(async () => {
     const project = await getProject(team.projectId);
     if (!project) return;

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.361.6 — 2026-12-06
+
+- **Disconnect a team from Telegram:** the team's Telegram panel has a Disconnect button. It removes the bot, its webhook, its bound groups and its stored token, and keeps the team and the people who enrolled their Telegram identity.
+- **Deleting a team disconnects its bot:** a team connected to Telegram could not be deleted, and there was no way to disconnect it. Deleting a team now disconnects its Telegram bot first.
+- **Choose what the team answers in a Telegram group:** only messages addressed to it (a /role call, a mention of the bot, or a reply to one of its messages), or the whole conversation as before. Set it in the team's Telegram panel.
+
 ## 2.361.5 — 2026-12-06
 
 - **Deleting a team no longer stops its machine:** when a team was deleted, or someone lost access to it, while its page was open, the page's live updates could be sent after their connection had already been closed, and Joint Bob on that machine exited with "write after end". The connection now just closes.

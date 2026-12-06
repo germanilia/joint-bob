@@ -2,17 +2,17 @@ import { randomBytes } from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import { app, requestInterceptors } from '../state.js';
 import { requireTeamMember } from '../../assistant-teams/access.js';
-import { TeamError, announceTeamChange } from '../../assistant-teams/store.js';
+import { TeamError, announceTeamChange, getTeam, saveTeamSettings } from '../../assistant-teams/store.js';
 import { telegramDatabase, saveTeamTelegramConnection, teamTelegramConnection, teamTelegramHeaderValid } from '../../assistant-teams/telegram-store.js';
 import { issueTeamEnrollment, confirmTeamEnrollment, issueTeamGroupChallenge, confirmTeamGroup, redeemTeamEnrollment, redeemTeamGroupChallenge, ingestTeamTelegramUpdate } from '../../assistant-teams/telegram.js';
-import { telegramBot, telegramSetWebhook, TELEGRAM_TOKEN_VARIABLE } from '../../webhook-telegram.js';
+import { telegramBot, telegramDeleteWebhook, telegramSetWebhook, TELEGRAM_TOKEN_VARIABLE } from '../../webhook-telegram.js';
 import { saveSecretAccount, deleteSecretAccount, secretAccountVariable } from '../../secrets.js';
 import { urlBases } from './webhooks.js';
 const wrap=(fn:(req:Request,res:Response)=>Promise<unknown>)=>(req:Request,res:Response,next:NextFunction)=>{void fn(req,res).then(value=>res.json(value)).catch(error=>{if(error instanceof TeamError) res.status(error.status).json({error:error.message});else next(error);});};
 const member=(req:Request,res:Response)=>requireTeamMember(res.locals.authSession,String(req.params.id));
 app.get('/api/assistant-teams/:id/telegram',wrap(async(req,res)=>{
  const actor=await member(req,res), row=await teamTelegramConnection(actor.teamId), db=await telegramDatabase();
- return {members:db.prepare('SELECT account_id accountId,telegram_id telegramId,name FROM assistant_team_telegram_members WHERE team_id=?').all(actor.teamId),groups:db.prepare('SELECT chat_id chatId FROM assistant_team_telegram_groups WHERE team_id=?').all(actor.teamId),connected:!!row,botUsername:row?.bot_username,ready:row?.reads_all===1,visibility:row?.reads_all ? 'Whole-group visibility enabled' : 'Disable BotFather privacy mode and refresh visibility', confidentiality:'Telegram group members can see delivered replies. App enrollment does not hide Telegram history.',pending:db.prepare("SELECT id,kind,target,name,expires_at expiresAt FROM assistant_team_telegram_challenges WHERE team_id=? AND account_id=? AND state='pending'").all(actor.teamId,actor.accountId)};
+ return {members:db.prepare('SELECT account_id accountId,telegram_id telegramId,name FROM assistant_team_telegram_members WHERE team_id=?').all(actor.teamId),groups:db.prepare('SELECT chat_id chatId FROM assistant_team_telegram_groups WHERE team_id=?').all(actor.teamId),connected:!!row,botUsername:row?.bot_username,ready:row?.reads_all===1,visibility:row?.reads_all ? 'Whole-group visibility enabled' : 'Disable BotFather privacy mode and refresh visibility', confidentiality:'Telegram group members can see delivered replies. App enrollment does not hide Telegram history.',pending:db.prepare("SELECT id,kind,target,name,expires_at expiresAt FROM assistant_team_telegram_challenges WHERE team_id=? AND account_id=? AND state='pending'").all(actor.teamId,actor.accountId),listening:(await getTeam(actor.teamId)).settings.telegramListening??'all'};
 }));
 app.post('/api/assistant-teams/:id/telegram/connect',wrap(async(req,res)=>{
  const actor=await member(req,res); const token=req.body?.token;
@@ -39,6 +39,20 @@ app.post('/api/assistant-teams/:id/telegram/refresh',wrap(async(req,res)=>{
  (await telegramDatabase()).prepare('UPDATE assistant_team_telegram SET reads_all=?,bot_username=? WHERE team_id=?').run(Number(bot.readsAllGroupMessages),bot.username,actor.teamId);
  announceTeamChange(actor.teamId);
  return {botUsername:bot.username,ready:bot.readsAllGroupMessages};
+}));
+// Unlinks the team's bot and keeps the team: its webhook, bound groups and stored token go; enrolled people stay.
+app.delete('/api/assistant-teams/:id/telegram',wrap(async(req,res)=>{
+ const actor=await member(req,res);
+ if(!await disconnectTeamTelegram(actor.teamId))throw new TeamError('This team is not connected to Telegram',409);
+ return {connected:false};
+}));
+// Whether the team answers only messages addressed to it in the group, or reads the whole conversation.
+app.put('/api/assistant-teams/:id/telegram/listening',wrap(async(req,res)=>{
+ const actor=await member(req,res),mode=req.body?.mode;
+ if(mode!=='addressed'&&mode!=='all')throw new TeamError('Choose addressed or all',400);
+ const team=await getTeam(actor.teamId);
+ await saveTeamSettings(actor,{...team.settings,telegramListening:mode},team.revision);
+ return {listening:mode};
 }));
 app.post('/api/assistant-teams/:id/telegram/enrollment',wrap(async(req,res)=>issueTeamEnrollment(await member(req,res))));
 app.post('/api/assistant-teams/:id/telegram/enrollment/:enrollmentId/confirm',wrap(async(req,res)=>{await confirmTeamEnrollment(await member(req,res),String(req.params.enrollmentId));return {confirmed:true};}));
@@ -78,3 +92,20 @@ requestInterceptors.unshift((req,res)=>{
  })().catch(error=>{req.resume();if(!res.headersSent)res.writeHead(error instanceof TeamError ? error.status : 500).end('Telegram update not accepted');});
  return true;
 });
+
+/** Removes a team's Telegram bot: Telegram is told to stop calling, and the link is removed here whatever it answers. */
+export async function disconnectTeamTelegram(teamId:string):Promise<boolean> {
+ const known=await teamTelegramConnection(teamId);
+ if(!known)return false;
+ const token=secretAccountVariable([known.token_account_id],TELEGRAM_TOKEN_VARIABLE);
+ if(token)await telegramDeleteWebhook(token).catch(()=>console.warn('Telegram kept the team bot webhook; its calls are refused without the link'));
+ const db=await telegramDatabase();
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  for(const table of ['assistant_team_telegram','assistant_team_telegram_groups','assistant_team_telegram_challenges'])db.prepare(`DELETE FROM ${table} WHERE team_id=?`).run(teamId);
+  db.exec('COMMIT');
+ }catch(error){db.exec('ROLLBACK');throw error;}
+ await deleteSecretAccount(known.token_account_id).catch((error:unknown)=>console.warn("The team bot's secret account stayed:",error instanceof Error?error.message:error));
+ announceTeamChange(teamId);
+ return true;
+}
