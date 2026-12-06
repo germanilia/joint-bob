@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.362.5 — 2026-12-06
+
+- **Linking a team to Telegram is a guided set of steps:** the Telegram panel now shows three numbered steps (the bot, your own Telegram account, the groups), says that the bot must be added to a group first and that only an enrolled account can link one, shows the `/bind` command with a Copy button and a readable expiry time, lists linked groups by name, and shows Confirm by itself once Telegram answers. Before, a step that did not work did nothing visible.
+- **The team bot answers setup steps in Telegram:** `/start` and `/bind` now get a reply saying whether the step worked and what to do next, including when the sender is not enrolled yet, the code has expired, or the group is not linked yet. `/bind@bot CODE` is accepted, and the bot says in the group when it has been linked.
+
 ## 2.362.4 — 2026-12-06
 
 - **A team member's turn that stops now says why:** when a turn ended with an error, the conversation showed only "stopped without a result" and the error was dropped. The error is now kept, shown under the request as "couldn't answer: …", and written to the log.

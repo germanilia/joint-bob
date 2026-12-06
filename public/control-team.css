@@ -109,6 +109,10 @@
 .team-conn-list { display: flex; flex-direction: column; gap: 8px; }
 .team-roster-manage, .team-changes-details { margin-top: 16px; }
 .team-learning-line { margin-top: 14px; }
+.team-telegram-step { display: grid; gap: 8px; justify-items: start; margin: 14px 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.team-telegram-step p { margin: 0; }
+.team-telegram-command code { user-select: all; word-break: break-all; }
+.team-telegram-groups { margin: 0; padding-left: 18px; }
 .team-telegram svg { display: block; width: 220px; max-width: 100%; }
 .team-telegram-listening { display: grid; gap: 8px; margin: 12px 0; padding: 0; border: 0; }
 .team-telegram-listening legend { margin-bottom: 4px; font-weight: 600; }

@@ -4,6 +4,8 @@ import { makeNode, makeButton, makeTwoStepButton } from './relay-ui.js';
 import { qrSvg } from './qr.js';
 
 const challenges = new Map();
+const time = iso => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const groupName = group => group.title ? `${group.title} (${group.chatId})` : `Group ${group.chatId}`;
 export async function renderTeamTelegram(parent, base, fail, refresh) {
   const status = await api(`${base}/telegram`);
   const panel = makeNode('div', 'team-telegram');
@@ -16,7 +18,7 @@ export async function renderTeamTelegram(parent, base, fail, refresh) {
     await renderTeamTelegram(parent, base, fail, refresh);
   };
   // Whole-group visibility matters only to a team that reads the whole conversation.
-  panel.append(...(status.listening === 'all' ? [makeNode('p', '', status.visibility)] : []), makeNode('p', '', status.confidentiality));
+  panel.append(makeNode('p', '', status.confidentiality));
   panel.append(listeningChoice(status.listening, mode => Promise.resolve()
     .then(() => api(`${base}/telegram/listening`, { method: 'PUT', body: { mode } }))
     .then(redraw).catch(fail)));
@@ -32,41 +34,9 @@ export async function renderTeamTelegram(parent, base, fail, refresh) {
       finally { value = ''; }
     })));
   } else {
-    panel.append(makeNode('p', '', `@${status.botUsername} · ${status.ready || status.listening === 'addressed' ? 'Ready' : 'Not ready'}`));
-    if (status.listening === 'all') panel.append(makeButton('Refresh visibility', 'team-telegram-refresh', run(() => api(`${base}/telegram/refresh`, { method: 'POST', body: {} }))));
-    panel.append(makeTwoStepButton({
-      label: 'Disconnect', armedLabel: 'Disconnect the bot? Click again', testid: 'team-telegram-disconnect',
-      onConfirm: run(async () => { await api(`${base}/telegram`, { method: 'DELETE' }); challenges.delete(base); await redraw(); refresh(); }),
-    }));
-    const enrollment = makeNode('div');
-    const drawChallenge = issued => {
-      enrollment.replaceChildren();
-      if (Date.parse(issued.expiresAt) <= Date.now()) { enrollment.append(makeNode('p', '', 'Enrollment expired. Create a new link.')); return; }
-      if (!issued.link) { enrollment.append(makeNode('p', '', `Send /bind ${issued.code} in the group, then confirm here. Expires ${issued.expiresAt}.`)); return; }
-      const qr = qrSvg(issued.link, 'Open team enrollment in Telegram'); qr.dataset.testid = 'team-enrollment-qr';
-      const link = makeNode('a', '', 'Open enrollment'); link.href = issued.link; link.dataset.testid = 'team-enrollment-link';
-      const expiry = makeNode('p', '', `Expires ${new Date(issued.expiresAt).toLocaleString()}`);
-      enrollment.append(qr, link, expiry);
-      setTimeout(() => { if (expiry.isConnected) { expiry.textContent = 'Enrollment expired. Create a new link.'; qr.remove(); link.remove(); } }, Math.max(0, Date.parse(issued.expiresAt) - Date.now()));
-    };
-    if (challenges.has(base)) drawChallenge(challenges.get(base));
-    panel.append(makeButton('Enroll my Telegram identity', 'team-enroll', run(async () => {
-      const issued = await api(`${base}/telegram/enrollment`, { method: 'POST', body: {} });
-      challenges.set(base, issued); await redraw();
-    })), enrollment);
-    panel.append(makeButton('Bind group', 'team-group', run(async () => {
-      const issued = await api(`${base}/telegram/group`, { method: 'POST', body: {} });
-      challenges.set(base, issued); await redraw();
-    })));
+    panel.append(...connectedSteps(status, base, run, redraw, refresh));
+    watchChallenge(panel, base, status, redraw);
   }
-  for (const pending of status.pending) {
-    const expired = Number(pending.expiresAt) <= Date.now();
-    const row = makeNode('p', '', `${pending.kind}: ${pending.name ?? ''} ${pending.target ?? ''} · ${expired ? 'Expired — create a new challenge' : 'Pending your same-account confirmation'}`);
-    if (!expired) row.append(makeButton('Confirm this identity', 'team-enrollment-confirm', run(() => api(`${base}/telegram/${pending.kind === 'member' ? 'enrollment' : 'group'}/${encodeURIComponent(pending.id)}/confirm`, { method: 'POST', body: {} }))));
-    panel.append(row);
-  }
-  for (const member of status.members ?? []) panel.append(makeNode('p', '', `Enrolled: ${member.name} (${member.telegramId})`));
-  for (const group of status.groups ?? []) panel.append(makeNode('p', '', `Bound group: ${group.chatId}`));
   parent.append(panel);
 }
 
@@ -90,4 +60,82 @@ function listeningChoice(current, choose) {
     field.append(label);
   }
   return field;
+}
+
+/** The three steps after the bot is connected: the bot, the person's own Telegram account, then the groups. */
+function connectedSteps(status, base, run, redraw, refresh) {
+  const bot = `@${status.botUsername}`;
+  const step = (title, ...content) => {
+    const box = makeNode('div', 'team-telegram-step');
+    box.append(makeNode('strong', '', title), ...content);
+    return box;
+  };
+  const botRow = makeNode('div', 'team-row-actions');
+  botRow.append(makeTwoStepButton({
+    label: 'Disconnect', armedLabel: 'Disconnect the bot? Click again', testid: 'team-telegram-disconnect',
+    onConfirm: run(async () => { await api(`${base}/telegram`, { method: 'DELETE' }); challenges.delete(base); await redraw(); refresh(); }),
+  }));
+  if (status.listening === 'all') botRow.append(makeButton('Refresh visibility', 'team-telegram-refresh', run(async () => { await api(`${base}/telegram/refresh`, { method: 'POST', body: {} }); await redraw(); })));
+  const issued = challenges.get(base);
+  const live = issued && Date.parse(issued.expiresAt) > Date.now() ? issued : null;
+  const confirm = pending => makeButton(pending.kind === 'member' ? `Confirm ${pending.name ?? 'this Telegram account'}` : `Confirm group ${pending.target}`, 'team-enrollment-confirm',
+    run(async () => {
+      await api(`${base}/telegram/${pending.kind === 'member' ? 'enrollment' : 'group'}/${encodeURIComponent(pending.id)}/confirm`, { method: 'POST', body: {} });
+      challenges.delete(base); await redraw();
+    }));
+  const waiting = kind => status.pending.filter(pending => pending.kind === kind).map(pending => Number(pending.expiresAt) <= Date.now()
+    ? makeNode('p', 'team-muted', 'Expired — create a new challenge')
+    : (() => { const row = makeNode('p', 'team-telegram-waiting', pending.kind === 'member' ? `${pending.name ?? 'A Telegram account'} pressed Start. Is that you?` : `Group ${pending.target} sent the code.`); row.append(' ', confirm(pending)); return row; })());
+
+  const me = status.members.find(member => member.mine);
+  const enrollment = [];
+  if (live?.link) {
+    const qr = qrSvg(live.link, 'Open team enrollment in Telegram'); qr.dataset.testid = 'team-enrollment-qr';
+    const link = makeNode('a', '', `Open ${bot} in Telegram`); link.href = live.link; link.target = '_blank'; link.rel = 'noopener'; link.dataset.testid = 'team-enrollment-link';
+    enrollment.push(makeNode('p', '', `Open the link (or scan the code with your phone) and press Start in the chat with ${bot}. Valid until ${time(live.expiresAt)}.`), link, qr);
+  }
+  const you = step('2. Your Telegram account',
+    makeNode('p', 'team-muted', status.enrolled
+      ? `Enrolled${me ? ` as ${me.name}` : ''}. The team answers you in Telegram, and you can link groups.`
+      : 'The team only answers Telegram accounts it knows, and only an enrolled account can link a group. Do this once per person.'),
+    makeButton(status.enrolled ? 'Enroll a different Telegram account' : 'Enroll my Telegram identity', 'team-enroll', run(async () => {
+      challenges.set(base, await api(`${base}/telegram/enrollment`, { method: 'POST', body: {} })); await redraw();
+    })), ...enrollment, ...waiting('member'));
+
+  const binding = [];
+  if (live && !live.link) {
+    const command = `/bind ${live.code}`;
+    const line = makeNode('p', 'team-telegram-command');
+    line.append(makeNode('code', '', command), ' ', makeButton('Copy', 'team-group-copy', () => { void navigator.clipboard.writeText(command); }));
+    binding.push(makeNode('p', '', `Send this in the group (valid until ${time(live.expiresAt)}). ${bot} answers there; then confirm here.`), line);
+  }
+  const groups = step('3. Groups',
+    makeNode('p', 'team-muted', `In Telegram, add ${bot} to the group first. Then press “Link a group”, send the command it shows in that group, and confirm here. Repeat for each group.`),
+    makeButton('Link a group', 'team-group', run(async () => {
+      challenges.set(base, await api(`${base}/telegram/group`, { method: 'POST', body: {} })); await redraw();
+    })), ...binding, ...waiting('group'));
+  if (!status.enrolled) groups.querySelector('[data-testid="team-group"]').disabled = true;
+  const linked = makeNode('ul', 'team-telegram-groups');
+  for (const group of status.groups) linked.append(makeNode('li', '', `Linked: ${groupName(group)}`));
+  groups.append(status.groups.length ? linked : makeNode('p', 'team-muted', 'No group is linked yet.'));
+
+  const others = status.members.filter(member => !member.mine);
+  const people = others.length ? [makeNode('p', 'team-muted', `Also enrolled: ${others.map(member => member.name).join(', ')}`)] : [];
+  const ready = status.ready || status.listening === 'addressed';
+  const privacy = ready ? [] : [makeNode('p', 'team-muted', `To read the whole conversation, ${bot} needs privacy mode off: in Telegram, send /setprivacy to @BotFather, choose ${bot}, then Disable, and press “Refresh visibility”. Or choose “Only messages addressed to it” above.`)];
+  return [step(`1. Bot: ${bot} · ${ready ? 'Ready' : 'Not ready'}`, ...privacy, botRow), you, groups, ...people];
+}
+
+/** While a link or code is out, the panel looks for the answer from Telegram by itself, so Confirm appears without a reload. */
+function watchChallenge(panel, base, status, redraw) {
+  const issued = challenges.get(base);
+  if (!issued || Date.parse(issued.expiresAt) <= Date.now()) return;
+  const seen = JSON.stringify([status.pending, status.groups, status.members]);
+  const look = async () => {
+    if (!panel.isConnected || challenges.get(base) !== issued) return;
+    const now = await api(`${base}/telegram`).catch(() => null);
+    if (now && JSON.stringify([now.pending, now.groups, now.members]) !== seen) { await redraw(); return; }
+    if (Date.parse(issued.expiresAt) > Date.now()) setTimeout(look, 3000);
+  };
+  setTimeout(look, 3000);
 }

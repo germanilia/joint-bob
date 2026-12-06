@@ -5,14 +5,15 @@ import { requireTeamMember } from '../../assistant-teams/access.js';
 import { TeamError, announceTeamChange, getTeam, saveTeamSettings } from '../../assistant-teams/store.js';
 import { telegramDatabase, saveTeamTelegramConnection, teamTelegramConnection, teamTelegramHeaderValid } from '../../assistant-teams/telegram-store.js';
 import { issueTeamEnrollment, confirmTeamEnrollment, issueTeamGroupChallenge, confirmTeamGroup, redeemTeamEnrollment, redeemTeamGroupChallenge, ingestTeamTelegramUpdate } from '../../assistant-teams/telegram.js';
-import { telegramBot, telegramDeleteWebhook, telegramSetWebhook, TELEGRAM_TOKEN_VARIABLE } from '../../webhook-telegram.js';
+import { sendTelegramReply, telegramBot, telegramDeleteWebhook, telegramSetWebhook, TELEGRAM_TOKEN_VARIABLE } from '../../webhook-telegram.js';
 import { saveSecretAccount, deleteSecretAccount, secretAccountVariable } from '../../secrets.js';
 import { urlBases } from './webhooks.js';
+import { listTeamTelegramGroups } from '../../assistant-teams/telegram-posts.js';
 const wrap=(fn:(req:Request,res:Response)=>Promise<unknown>)=>(req:Request,res:Response,next:NextFunction)=>{void fn(req,res).then(value=>res.json(value)).catch(error=>{if(error instanceof TeamError) res.status(error.status).json({error:error.message});else next(error);});};
 const member=(req:Request,res:Response)=>requireTeamMember(res.locals.authSession,String(req.params.id));
 app.get('/api/assistant-teams/:id/telegram',wrap(async(req,res)=>{
  const actor=await member(req,res), row=await teamTelegramConnection(actor.teamId), db=await telegramDatabase();
- return {members:db.prepare('SELECT account_id accountId,telegram_id telegramId,name FROM assistant_team_telegram_members WHERE team_id=?').all(actor.teamId),groups:db.prepare('SELECT chat_id chatId FROM assistant_team_telegram_groups WHERE team_id=?').all(actor.teamId),connected:!!row,botUsername:row?.bot_username,ready:row?.reads_all===1,visibility:row?.reads_all ? 'Whole-group visibility enabled' : 'Disable BotFather privacy mode and refresh visibility', confidentiality:'Telegram group members can see delivered replies. App enrollment does not hide Telegram history.',pending:db.prepare("SELECT id,kind,target,name,expires_at expiresAt FROM assistant_team_telegram_challenges WHERE team_id=? AND account_id=? AND state='pending'").all(actor.teamId,actor.accountId),listening:(await getTeam(actor.teamId)).settings.telegramListening??'all'};
+ return {members:(db.prepare('SELECT account_id accountId,telegram_id telegramId,name FROM assistant_team_telegram_members WHERE team_id=?').all(actor.teamId) as {accountId:string;telegramId:string;name:string}[]).map(person=>({...person,mine:person.accountId===actor.accountId})),groups:row?await listTeamTelegramGroups(actor.teamId):[],enrolled:!!db.prepare('SELECT 1 FROM assistant_team_telegram_members WHERE team_id=? AND account_id=?').get(actor.teamId,actor.accountId),connected:!!row,botUsername:row?.bot_username,ready:row?.reads_all===1,visibility:row?.reads_all ? 'Whole-group visibility enabled' : 'Disable BotFather privacy mode and refresh visibility', confidentiality:'Telegram group members can see delivered replies. App enrollment does not hide Telegram history.',pending:db.prepare("SELECT id,kind,target,name,expires_at expiresAt FROM assistant_team_telegram_challenges WHERE team_id=? AND account_id=? AND state='pending'").all(actor.teamId,actor.accountId),listening:(await getTeam(actor.teamId)).settings.telegramListening??'all'};
 }));
 app.post('/api/assistant-teams/:id/telegram/connect',wrap(async(req,res)=>{
  const actor=await member(req,res); const token=req.body?.token;
@@ -57,7 +58,26 @@ app.put('/api/assistant-teams/:id/telegram/listening',wrap(async(req,res)=>{
 app.post('/api/assistant-teams/:id/telegram/enrollment',wrap(async(req,res)=>issueTeamEnrollment(await member(req,res))));
 app.post('/api/assistant-teams/:id/telegram/enrollment/:enrollmentId/confirm',wrap(async(req,res)=>{await confirmTeamEnrollment(await member(req,res),String(req.params.enrollmentId));return {confirmed:true};}));
 app.post('/api/assistant-teams/:id/telegram/group',wrap(async(req,res)=>issueTeamGroupChallenge(await member(req,res))));
-app.post('/api/assistant-teams/:id/telegram/group/:challengeId/confirm',wrap(async(req,res)=>{await confirmTeamGroup(await member(req,res),String(req.params.challengeId));return {confirmed:true};}));
+app.post('/api/assistant-teams/:id/telegram/group/:challengeId/confirm',wrap(async(req,res)=>{
+ const actor=await member(req,res),chatId=await confirmTeamGroup(actor,String(req.params.challengeId)),known=await teamTelegramConnection(actor.teamId);
+ await tell(actor.teamId,chatId,`This group is now linked to the team. ${known?.reads_all?'The team reads the conversation and answers what needs it.':`To ask the team, mention @${known?.bot_username} or reply to one of its messages.`}`);
+ return {confirmed:true};
+}));
+
+/** Answers a setup step in Telegram, so a /start or /bind that did not work is never silent. */
+async function tell(teamId:string,chatId:string,text:string):Promise<void> {
+ const known=await teamTelegramConnection(teamId);
+ const bot=known&&secretAccountVariable([known.token_account_id],TELEGRAM_TOKEN_VARIABLE);
+ if(!bot)return;
+ await sendTelegramReply(bot,chatId,text).catch(error=>console.warn('Team Telegram setup reply failed:',error instanceof Error?error.message:error));
+}
+const SETUP='the team\u2019s Channels & Settings \u2192 Telegram in Joint Bob';
+/** Runs a setup step and says in the chat how it went; a refused step still fails as before. */
+async function setupStep(teamId:string,chatId:string,step:()=>Promise<void>,done:string,refused:(error:TeamError)=>string):Promise<void> {
+ try{await step();}
+ catch(error){if(error instanceof TeamError)await tell(teamId,chatId,refused(error));throw error;}
+ await tell(teamId,chatId,done);
+}
 
 export async function handleTeamTelegramWebhook(teamId:string,header:unknown,update:unknown):Promise<void> {
  if(!await teamTelegramHeaderValid(teamId,header)) throw new TeamError('Invalid webhook secret',401);
@@ -66,15 +86,33 @@ export async function handleTeamTelegramWebhook(teamId:string,header:unknown,upd
  if((update as {edited_message?:unknown})?.edited_message){await ingestTeamTelegramUpdate(teamId,update);return;}
  const msg=data?.message; if(!msg?.from || msg.from.is_bot || !msg.chat) return;
  const start=/^\/start ([A-Za-z0-9_-]+)$/.exec(msg.text ?? '');
+ const chat=String(msg.chat.id),from=msg.from;
  if(msg.chat.type==='private') {
-  if(start){
-   const db=await telegramDatabase(); const {tokenHash}=await import('../../assistant-teams/telegram-store.js');
-   if(db.prepare('SELECT 1 FROM assistant_team_telegram_challenges WHERE team_id=? AND hash=?').get(teamId,tokenHash(start[1]))) await redeemTeamEnrollment(start[1],{id:String(msg.from.id),name:msg.from.first_name ?? String(msg.from.id)});
-  } return;
+  if(!start){if(/^\/start\b/.test(msg.text ?? ''))await tell(teamId,chat,`To join this team, open the enrollment link from ${SETUP}: press \u201cEnroll my Telegram identity\u201d there.`);return;}
+  await setupStep(teamId,chat,async()=>{
+   const {tokenHash}=await import('../../assistant-teams/telegram-store.js');
+   // A code from another team's link is not this team's to redeem.
+   if(!(await telegramDatabase()).prepare('SELECT 1 FROM assistant_team_telegram_challenges WHERE team_id=? AND hash=?').get(teamId,tokenHash(start[1])))throw new TeamError('Invalid or expired enrollment',403);
+   await redeemTeamEnrollment(start[1],{id:String(from.id),name:from.first_name ?? String(from.id)});
+  },
+   `Got it. To finish, press \u201cConfirm\u201d next to your Telegram name in ${SETUP}.`,
+   ()=>`This enrollment link has expired or was already used. Make a new one in ${SETUP}.`);
+  return;
  }
  if(!['group','supergroup'].includes(msg.chat.type)) return;
- const challenge=/^\/bind ([A-Za-z0-9_-]+)$/.exec(msg.text ?? '');
- if(challenge){await redeemTeamGroupChallenge(teamId,challenge[1],String(msg.chat.id),String(msg.from.id));return;}
+ const challenge=/^\/bind(?:@\w+)? ([A-Za-z0-9_-]+)$/.exec((msg.text ?? '').trim());
+ if(challenge){
+  await setupStep(teamId,chat,()=>redeemTeamGroupChallenge(teamId,challenge[1],chat,String(from.id)),
+   `Almost done. To link this group, press \u201cConfirm\u201d next to it in ${SETUP}.`,
+   error=>error.message==='Enrollment required'
+    ?`First enroll your own Telegram account: press \u201cEnroll my Telegram identity\u201d in ${SETUP}, open the link and press Start. Then send /bind again.`
+    :`This code has expired or was already used. Press \u201cLink a group\u201d in ${SETUP} for a new one.`);
+  return;
+ }
+ // A setup command in a group the team does not know yet gets directions instead of silence.
+ if(/^\/(start|bind)(@\w+)?$/.test(msg.text ?? '')&&!(await telegramDatabase()).prepare('SELECT 1 FROM assistant_team_telegram_groups WHERE team_id=? AND chat_id=?').get(teamId,chat)){
+  await tell(teamId,chat,`This group is not linked to the team yet. Press \u201cLink a group\u201d in ${SETUP} and send the command it shows here.`);return;
+ }
  await ingestTeamTelegramUpdate(teamId,update);
 }
 requestInterceptors.unshift((req,res)=>{

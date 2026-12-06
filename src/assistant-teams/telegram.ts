@@ -25,21 +25,24 @@ export async function redeemTeamEnrollment(code:string,telegramUser:{id:string;n
  if(!db.prepare("UPDATE assistant_team_telegram_challenges SET state='pending',target=?,name=? WHERE id=? AND state='issued' AND expires_at>?").run(telegramUser.id,telegramUser.name.slice(0,120),row.id,Date.now()).changes) throw new TeamError('Enrollment already redeemed',409);
  announceTeamChange(row.team_id);
 }
-async function confirm(member:TeamMember,id:string,kind:string): Promise<void> {
+/** Returns the confirmed Telegram id: the person's account or the group's chat. */
+async function confirm(member:TeamMember,id:string,kind:string): Promise<string> {
  await recheckTeamActor(member); await requireTeamExecution(member.teamId,member.accountId);
  const db=await telegramDatabase(); db.exec('BEGIN IMMEDIATE');
+ let target:string;
  try {
  const row=db.prepare("SELECT * FROM assistant_team_telegram_challenges WHERE id=? AND team_id=? AND account_id=? AND kind=? AND state='pending' AND expires_at>?").get(id,member.teamId,member.accountId,kind,Date.now()) as Challenge|undefined;
- if(!row?.target) throw new TeamError('Invalid pending confirmation',403);
- if(kind==='member') db.prepare('INSERT INTO assistant_team_telegram_members VALUES(?,?,?,?) ON CONFLICT(team_id,account_id) DO UPDATE SET telegram_id=excluded.telegram_id,name=excluded.name').run(member.teamId,member.accountId,row.target,row.name ?? '');
- else db.prepare('INSERT OR IGNORE INTO assistant_team_telegram_groups VALUES(?,?)').run(member.teamId,row.target);
+ if(!row?.target) throw new TeamError('Invalid pending confirmation',403); target=row.target;
+ if(kind==='member') db.prepare('INSERT INTO assistant_team_telegram_members VALUES(?,?,?,?) ON CONFLICT(team_id,account_id) DO UPDATE SET telegram_id=excluded.telegram_id,name=excluded.name').run(member.teamId,member.accountId,target,row.name ?? '');
+ else db.prepare('INSERT OR IGNORE INTO assistant_team_telegram_groups VALUES(?,?)').run(member.teamId,target);
  db.prepare("UPDATE assistant_team_telegram_challenges SET state='confirmed' WHERE id=?").run(id); db.exec('COMMIT');
  } catch(error) {db.exec('ROLLBACK');throw error;}
  announceTeamChange(member.teamId);
+ return target;
 }
-export const confirmTeamEnrollment=(member:TeamMember,id:string):Promise<void>=>confirm(member,id,'member');
+export const confirmTeamEnrollment=(member:TeamMember,id:string):Promise<string>=>confirm(member,id,'member');
 export const issueTeamGroupChallenge=(member:TeamMember)=>issue(member,'group');
-export const confirmTeamGroup=(member:TeamMember,id:string):Promise<void>=>confirm(member,id,'group');
+export const confirmTeamGroup=(member:TeamMember,id:string):Promise<string>=>confirm(member,id,'group');
 export async function redeemTeamGroupChallenge(teamId:string,code:string,chatId:string,telegramUserId:string):Promise<void> {
  const db=await telegramDatabase();
  const binding=db.prepare('SELECT account_id FROM assistant_team_telegram_members WHERE team_id=? AND telegram_id=?').get(teamId,telegramUserId) as {account_id:string}|undefined;

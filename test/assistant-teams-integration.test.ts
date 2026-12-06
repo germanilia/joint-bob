@@ -222,6 +222,9 @@ test('loopback Telegram HTTP → durable queue → Pi tools: four private specia
   const remoteEnrollment=await api<any>(node,remoteAuth,'POST',`${base}/telegram/enrollment`,{});
   assert.equal((await hook(message(20,`/start ${new URL(remoteEnrollment.body.link).searchParams.get('start')}`,{from:{id:8},chat:{id:8,type:'private'}}))).status,200);
   assert.equal((await api(node,remoteAuth,'POST',`${base}/telegram/enrollment/${remoteEnrollment.body.id}/confirm`,{})).status,200);
+  // Each setup step is answered in Telegram: two enrollments, the /bind and the linked group.
+  assert.deepEqual(sends.map(s=>/Got it|Almost done|now linked/.exec(s.text)?.[0]),['Got it','Almost done','now linked','Got it']);
+  sends.length=0;
   await stopDevNode(homeChild);homeChild=undefined;
   assert.equal((await hook(message(21,'QUIET_DECISION: preserve the test fixture',{message_thread_id:99}))).status,200);
   assert.equal((await hook(message(3,'Investigate this workflow'))).status,200);
