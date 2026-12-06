@@ -84,12 +84,13 @@ async function fileHash(file: string): Promise<string> {
 
 interface Answer { status: number; headers: http.IncomingHttpHeaders; body: string }
 
-function send(method: string, url: URL, headers: Record<string, string>, body?: { file: string } | { data: Buffer }): Promise<Answer> {
+/** The answer's body is kept up to `limit` bytes: enough for an error, or the whole of a read. */
+function send(method: string, url: URL, headers: Record<string, string>, body?: { file: string } | { data: Buffer }, limit = 64 * 1024): Promise<Answer> {
   return new Promise((resolve, reject) => {
     const request = (url.protocol === "http:" ? http : https).request(url, { method, headers }, (response) => {
       const chunks: Buffer[] = [];
       let size = 0;
-      response.on("data", (chunk: Buffer) => { if ((size += chunk.length) <= 64 * 1024) chunks.push(chunk); });
+      response.on("data", (chunk: Buffer) => { if ((size += chunk.length) <= limit) chunks.push(chunk); });
       response.on("end", () => resolve({ status: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(chunks).toString("utf8") }));
       response.on("error", reject);
     });
@@ -134,6 +135,45 @@ export async function deleteS3Object(target: S3Target, credentials: S3Credential
   const headers = signS3Request({ method: "DELETE", url, payloadHash: EMPTY_HASH, credentials, region: target.region });
   const answer = await send("DELETE", url, headers);
   if (answer.status !== 204 && answer.status !== 200 && answer.status !== 404) throw refusal(`Deleting ${key}`, target, answer);
+}
+
+const READ_LIMIT = 32 * 1024 * 1024;
+const xmlText = (value: string) => value.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+
+/** Sends a bodiless signed request to the bucket itself (key "") or one object, with these query parameters. */
+async function ask(method: string, target: S3Target, credentials: S3Credentials, key: string, query: Record<string, string> = {}): Promise<Answer> {
+  const url = s3ObjectUrl(target, key);
+  for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
+  const headers = signS3Request({ method, url, payloadHash: EMPTY_HASH, credentials, region: target.region });
+  return send(method, url, headers, undefined, READ_LIMIT);
+}
+
+/** An object's text, or null when there is no such object. */
+export async function getS3Text(target: S3Target, credentials: S3Credentials, key: string): Promise<string | null> {
+  const answer = await ask("GET", target, credentials, key);
+  if (answer.status === 404) return null;
+  if (answer.status !== 200) throw refusal(`Reading ${key}`, target, answer);
+  return answer.body;
+}
+
+/** Every key that starts with `prefix`, page after page. */
+export async function listS3Keys(target: S3Target, credentials: S3Credentials, prefix: string): Promise<string[]> {
+  const keys: string[] = [];
+  let token = "";
+  do {
+    const answer = await ask("GET", target, credentials, "", { "list-type": "2", prefix, ...(token ? { "continuation-token": token } : {}) });
+    if (answer.status !== 200) throw refusal("Listing", target, answer);
+    for (const match of answer.body.matchAll(/<Key>([^<]*)<\/Key>/g)) keys.push(xmlText(match[1]));
+    token = /<IsTruncated>true<\/IsTruncated>/.test(answer.body) ? xmlText(/<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(answer.body)?.[1] ?? "") : "";
+  } while (token);
+  return keys;
+}
+
+/** The bucket's versioning: "Enabled", "Suspended", or null when it was never turned on. */
+export async function s3BucketVersioning(target: S3Target, credentials: S3Credentials): Promise<string | null> {
+  const answer = await ask("GET", target, credentials, "", { versioning: "" });
+  if (answer.status !== 200) throw refusal("Reading the versioning", target, answer);
+  return /<Status>([^<]*)<\/Status>/.exec(answer.body)?.[1] ?? null;
 }
 
 const execute = promisify(execFile);

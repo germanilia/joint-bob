@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.361.15 — 2026-12-06
+
+- **A team's memory in Amazon S3 works on machines without the AWS command-line tool:** testing or using an S3 bucket for a team's memory or its backups failed with "aws could not run: spawn aws ENOENT" where the `aws` tool was not installed. Joint Bob now talks to S3 itself, signing each request with the secret account's keys, the same way it uploads backups.
+
 ## 2.361.14 — 2026-12-06
 
 - **Repair sync with the twin offline says so:** pressing "Repair sync" while the other machine could not be reached failed with "fetch failed" and sent an error report. It now shows a warning that the twin did not answer and to try again when both machines are online, and nothing is reported.

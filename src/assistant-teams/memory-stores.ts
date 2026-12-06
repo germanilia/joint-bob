@@ -13,6 +13,7 @@ import pg from 'pg';
 import { z } from 'zod';
 import { indexText, parseTopic, TOPIC_NAME } from '../control-center/memory-store.js';
 import { secretAccountVariable } from '../secrets.js';
+import { deleteS3Object, getS3Text, listS3Keys, putS3Bytes, S3Error, s3BucketVersioning, type S3Credentials, type S3Target } from '../s3-client.js';
 import { accessToken, credentialsFrom } from '../social/calendar.js';
 import { TEAM_ROLE_PATTERN, TeamError } from './store.js';
 
@@ -185,30 +186,26 @@ export function folderFiles(root: string, remote: GitRemote | null, pathspecs = 
   };
 }
 
-// ── Amazon S3, through the aws command ──────────────────────────────────────────────────────────────
+// ── Amazon S3, through its REST API signed with the account's keys ─────────────────────────────────
 
-function s3Env(accountId: string, region: string): NodeJS.ProcessEnv {
-  const session = secretAccountVariable([accountId], 'AWS_SESSION_TOKEN');
-  return { PATH: process.env.PATH, HOME: process.env.HOME, AWS_PAGER: '', AWS_DEFAULT_REGION: region, AWS_REGION: region,
-    AWS_ACCESS_KEY_ID: secret(accountId, 'AWS_ACCESS_KEY_ID'), AWS_SECRET_ACCESS_KEY: secret(accountId, 'AWS_SECRET_ACCESS_KEY'), ...(session ? { AWS_SESSION_TOKEN: session } : {}) };
-}
 export function s3Files(bucket: string, prefix: string, region: string, accountId: string, checkVersioning = true): Files {
-  const env = s3Env(accountId, region), base = prefix.replace(/^\/+|\/+$/g, '') ? `${prefix.replace(/^\/+|\/+$/g, '')}/` : '';
-  const aws = (args: string[], input?: string) => run('aws', args, env, input);
-  const uri = (rel: string) => `s3://${bucket}/${base}${rel}`;
+  const session = secretAccountVariable([accountId], 'AWS_SESSION_TOKEN');
+  const credentials: S3Credentials = { accessKeyId: secret(accountId, 'AWS_ACCESS_KEY_ID'), secretAccessKey: secret(accountId, 'AWS_SECRET_ACCESS_KEY'), ...(session ? { sessionToken: session } : {}) };
+  // Tests point this at a local stand-in; otherwise it is Amazon S3.
+  const target: S3Target = { bucket, region, ...(process.env.JOINT_BOB_S3_ENDPOINT ? { endpoint: process.env.JOINT_BOB_S3_ENDPOINT } : {}) };
+  const base = prefix.replace(/^\/+|\/+$/g, '') ? `${prefix.replace(/^\/+|\/+$/g, '')}/` : '';
+  const refused = (error: unknown): never => { throw new TeamError(error instanceof S3Error ? error.message : `Amazon S3 could not be reached: ${error instanceof Error ? error.message : String(error)}`, 502); };
   return {
-    async list() {
-      const out = await aws(['s3api', 'list-objects-v2', '--bucket', bucket, '--prefix', base, '--output', 'json']);
-      return ((out.trim() ? JSON.parse(out) : {}).Contents ?? []).map((item: { Key: string }) => item.Key.slice(base.length));
-    },
-    read: rel => aws(['s3', 'cp', uri(rel), '-']),
+    list: () => listS3Keys(target, credentials, base).then(keys => keys.map(key => key.slice(base.length)), refused),
+    read: rel => getS3Text(target, credentials, base + rel).catch(refused),
     async apply(changes) {
-      for (const [rel, text] of changes) await (text === null ? aws(['s3', 'rm', uri(rel)]) : aws(['s3', 'cp', '-', uri(rel), '--content-type', 'text/markdown'], text));
+      for (const [rel, text] of changes) {
+        await (text === null ? deleteS3Object(target, credentials, base + rel) : putS3Bytes(target, credentials, base + rel, Buffer.from(text), 'text/markdown')).catch(refused);
+      }
     },
     async test() {
       if (!checkVersioning) return 'Bucket reachable';
-      const out = await aws(['s3api', 'get-bucket-versioning', '--bucket', bucket, '--output', 'json']);
-      if ((out.trim() ? JSON.parse(out) : {}).Status !== 'Enabled') throw new TeamError(`Versioning is off for bucket ${bucket}. Turn it on in the S3 console (the bucket → Properties → Bucket Versioning → Enable), then test again.`, 400);
+      if (await s3BucketVersioning(target, credentials).catch(refused) !== 'Enabled') throw new TeamError(`Versioning is off for bucket ${bucket}. Turn it on in the S3 console (the bucket → Properties → Bucket Versioning → Enable), then test again.`, 400);
       return 'Bucket reachable · versioning on';
     },
   };

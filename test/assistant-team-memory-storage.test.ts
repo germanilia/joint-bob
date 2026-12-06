@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -41,37 +41,42 @@ test('folder with git: every commit is committed and pushed; a failed push stays
   assert.match(gitShow(repo, 'memory/offline.md'), /while the remote was away/);
 });
 
-/** An `aws` stand-in on PATH that keeps objects in a folder, logs its arguments, and reports the bucket's versioning. */
-function fakeAws() {
-  const dir = mkdtempSync(path.join(scratch, 'aws-')), state = path.join(dir, 'state');
-  mkdirSync(state);
-  writeFileSync(path.join(dir, 'aws'), `#!${process.execPath}
-const fs=require('fs'),path=require('path'),state=${JSON.stringify(state)},a=process.argv.slice(2);
-fs.appendFileSync(path.join(state,'log'),JSON.stringify({argv:a,key:process.env.AWS_ACCESS_KEY_ID??null})+'\\n');
-const arg=n=>a[a.indexOf(n)+1],file=u=>{const m=/^s3:\\/\\/([^/]+)\\/(.*)$/.exec(u);return path.join(state,'objects',m[1],m[2]);};
-if(a[1]==='get-bucket-versioning'){try{process.stdout.write(fs.readFileSync(path.join(state,'versioning'),'utf8'));}catch{}}
-else if(a[1]==='list-objects-v2'){const root=path.join(state,'objects',arg('--bucket')),keys=[];
- const walk=d=>{for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,e.name);if(e.isDirectory())walk(p);else keys.push(path.relative(root,p));}};
- if(fs.existsSync(root))walk(root);const found=keys.filter(k=>k.startsWith(arg('--prefix')));if(found.length)process.stdout.write(JSON.stringify({Contents:found.map(Key=>({Key}))}));}
-else if(a[0]==='s3'&&a[1]==='cp'&&a[2]==='-'){const t=file(a[3]);fs.mkdirSync(path.dirname(t),{recursive:true});fs.writeFileSync(t,fs.readFileSync(0));}
-else if(a[0]==='s3'&&a[1]==='cp'){try{process.stdout.write(fs.readFileSync(file(a[2])));}catch{process.stderr.write('NoSuchKey');process.exit(1);}}
-else if(a[0]==='s3'&&a[1]==='rm')fs.rmSync(file(a[2]),{force:true});
-else{process.stderr.write('unknown '+a.join(' '));process.exit(2);}
-`);
-  chmodSync(path.join(dir, 'aws'), 0o755);
-  const saved = process.env.PATH;
-  process.env.PATH = `${dir}${path.delimiter}${saved}`;
+/** A stand-in for Amazon S3 on this machine: it keeps objects in memory, reports the bucket's versioning and logs each request. */
+async function fakeS3() {
+  const objects = new Map<string, string>(), log: Array<{ method: string; url: string; authorization: string }> = [];
+  let versioning: string | null = null;
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url ?? '/', 'http://s3.test'), [bucket, ...rest] = url.pathname.slice(1).split('/').map(decodeURIComponent), key = rest.join('/');
+    log.push({ method: request.method ?? '', url: request.url ?? '', authorization: String(request.headers.authorization ?? '') });
+    const text = await body(request);
+    if (!String(request.headers.authorization ?? '').startsWith('AWS4-HMAC-SHA256 Credential=AKIASYNTHETICKEY/')) { response.writeHead(403).end('<Error><Code>AccessDenied</Code></Error>'); return; }
+    if (url.searchParams.has('versioning')) { response.end(`<VersioningConfiguration>${versioning ? `<Status>${versioning}</Status>` : ''}</VersioningConfiguration>`); return; }
+    if (url.searchParams.get('list-type') === '2') {
+      const prefix = `${bucket}/${url.searchParams.get('prefix') ?? ''}`;
+      const keys = [...objects.keys()].filter(name => name.startsWith(prefix)).map(name => name.slice(bucket.length + 1));
+      response.end(`<ListBucketResult><IsTruncated>false</IsTruncated>${keys.map(name => `<Contents><Key>${name}</Key></Contents>`).join('')}</ListBucketResult>`);
+      return;
+    }
+    const name = `${bucket}/${key}`;
+    if (request.method === 'PUT') { objects.set(name, text); response.end(); }
+    else if (request.method === 'DELETE') { objects.delete(name); response.writeHead(204).end(); }
+    else if (objects.has(name)) response.end(objects.get(name));
+    else response.writeHead(404).end('<Error><Code>NoSuchKey</Code></Error>');
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const saved = process.env.JOINT_BOB_S3_ENDPOINT;
+  process.env.JOINT_BOB_S3_ENDPOINT = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return {
-    state, object: (key: string) => readFileSync(path.join(state, 'objects', key), 'utf8'), has: (key: string) => existsSync(path.join(state, 'objects', key)),
-    versioning: (status: string | null) => writeFileSync(path.join(state, 'versioning'), status ? JSON.stringify({ Status: status }) : ''),
-    log: () => readFileSync(path.join(state, 'log'), 'utf8').trim().split('\n').map(line => JSON.parse(line)),
-    restore: () => { process.env.PATH = saved; },
+    object: (key: string) => objects.get(key) ?? assert.fail(`no object ${key}`), has: (key: string) => [...objects.keys()].some(name => name.startsWith(key)),
+    versioning: (status: string | null) => { versioning = status; },
+    log: () => log,
+    restore: () => { if (saved === undefined) delete process.env.JOINT_BOB_S3_ENDPOINT; else process.env.JOINT_BOB_S3_ENDPOINT = saved; server.close(); },
   };
 }
 const awsAccount = () => saveSecretAccount({ label: 'memory bucket', provider: 'aws', variables: [{ name: 'AWS_ACCESS_KEY_ID', kind: 'value', value: 'AKIASYNTHETICKEY' }, { name: 'AWS_SECRET_ACCESS_KEY', kind: 'value', value: 'synthetic-aws-secret-value' }] });
 
-test('S3 needs versioning on: absent or suspended is refused, enabled is used, and keys never reach the command line', async () => {
-  const f = await fixture(), aws = fakeAws(), account = await awsAccount();
+test('S3 needs versioning on: absent or suspended is refused, enabled is used, and requests are signed, not carrying the keys', async () => {
+  const f = await fixture(), aws = await fakeS3(), account = await awsAccount();
   try {
     const store = { kind: 's3', bucket: 'team-memory', prefix: 'ops', region: 'eu-west-1', secretAccountId: account.id };
     aws.versioning(null);
@@ -87,8 +92,11 @@ test('S3 needs versioning on: absent or suspended is refused, enabled is used, a
     await writeTeamMemory(f.member, topic('playbook', 'Ask QA before deploys', { scope: 'member' }), 'qa');
     assert.match(aws.object('team-memory/ops/member-memory/qa/playbook.md'), /Ask QA before deploys/);
     const log = aws.log();
-    assert.ok(log.every(call => call.key === 'AKIASYNTHETICKEY'), 'the key is passed in the environment');
-    assert.doesNotMatch(JSON.stringify(log.map(call => call.argv)), /AKIASYNTHETICKEY|synthetic-aws-secret-value/);
+    assert.ok(log.length > 0 && log.every(call => call.authorization.startsWith('AWS4-HMAC-SHA256 Credential=AKIASYNTHETICKEY/')), 'every request is signed with the account');
+    assert.doesNotMatch(JSON.stringify(log), /synthetic-aws-secret-value/, 'the secret key is never sent');
+    await writeTeamMemory(f.member, topic('runbook', 'Restart the worker first, then the queue', { expectedRevision: 1 }));
+    await deleteTeamMemory(f.member, 'playbook', 1, 'qa');
+    assert.equal(aws.has('team-memory/ops/member-memory/qa/playbook.md'), false, 'a deleted topic is removed from the bucket');
   } finally { aws.restore(); }
 });
 
@@ -237,7 +245,7 @@ test('search matches topic, folder, description and body regardless of case; fol
 });
 
 test('backups run when due: a dated snapshot of every topic, not again before the schedule says', async () => {
-  const f = await fixture(), aws = fakeAws(), repo = path.join(scratch, 'backup.git');
+  const f = await fixture(), aws = await fakeS3(), repo = path.join(scratch, 'backup.git');
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', repo]);
   try {
     const account = await awsAccount(), token = await saveSecretAccount({ label: 'backup repo', provider: 'github', variables: [{ name: 'GH_TOKEN', kind: 'value', value: 'synthetic-backup-token' }] });
