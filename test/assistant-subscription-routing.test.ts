@@ -118,6 +118,7 @@ for (const source of ["scheduled", "webhook", "telegram-owner", "telegram-group"
       telegramChatId: () => null, telegramText: () => null,
       automationResourceContext: async () => "", startTeamAutomationRequest: async () => null, attachAutomationSecrets: async () => {}, bindAutomationConversation: async () => {}, signedAutomationFetch: async () => ({ ready: true }),
       bindWebhookConversation: () => {}, setWebhookConversationHistory: () => {}, recordWebhookDelivery: () => {},
+      getWebhook: () => ({ enabled: true }),
     });
     if (source === "scheduled") {
       const cron = load("server/cron.ts", f.dependency, "exports.executeCronRun = executeCronRun;");
