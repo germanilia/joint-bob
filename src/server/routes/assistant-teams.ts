@@ -377,11 +377,12 @@ app.get('/api/assistant-teams/:id/events', async (request, response, next) => {
     response.setHeader('X-Accel-Buffering', 'no');
     response.flushHeaders();
     let closed = false;
+    // Checks run concurrently: one that passes after another failed and ended the stream must not write.
     const send = async (entityIds: string[] = []) => {
       try {
         await requireTeamMember(auth, teamId);
         if (!closed) response.write(`data: ${JSON.stringify({ teamId, entityIds })}\n\n`);
-      } catch { response.end(); }
+      } catch { closed = true; response.end(); }
     };
     const dispose = onTeamChange((changed, entityIds) => { if (changed === teamId) void send(entityIds); });
     response.on('close', () => { closed = true; dispose(); });
