@@ -122,6 +122,31 @@ export async function setAutomationEnabled(session: AuthSession, kind: Automatio
   return { ...entry.row, enabled };
 }
 
+/**
+ * The team a scheduled task or webhook reports each finished run to, and the teams it may choose: those hosted on the
+ * machine that runs it, which is where the run ends and the report is made. Set where the automation runs.
+ */
+export async function automationTeamReportChoice(session: AuthSession, kind: AutomationKind, id: string): Promise<{ teamId: string | null; teams: Array<{ id: string; name: string }>; here: boolean }> {
+  const { entry } = await find(session, kind, id);
+  if (kind === "bob") throw new AutomationError(400, "Bob's reports are not run by a team");
+  const here = entry.row.nodeId === (await getClusterNode()).id;
+  if (!here) return { teamId: null, teams: [], here };
+  const { hubOverview } = await import("./team-hub.js");
+  const teams = (await hubOverview(session)).teams.filter(team => team.local && !team.shared).map(team => ({ id: team.id, name: team.name }));
+  const { automationTeamReport } = await import("./automation-team-reports.js");
+  return { teamId: await automationTeamReport(kind === "schedule" ? "scheduled" : "webhook", id), teams, here };
+}
+
+export async function setAutomationTeamReportChoice(session: AuthSession, kind: AutomationKind, id: string, teamId: string | null): Promise<void> {
+  const { entry } = await find(session, kind, id);
+  mustBeEditable(entry);
+  const choice = await automationTeamReportChoice(session, kind, id);
+  if (!choice.here) throw new AutomationError(409, `Set this on ${entry.row.nodeName ?? "the machine that runs it"}, where its runs end`);
+  if (teamId && !choice.teams.some(team => team.id === teamId)) throw new AutomationError(404, "That team is not hosted on this machine");
+  const { setAutomationTeamReport } = await import("./automation-team-reports.js");
+  await setAutomationTeamReport(kind === "schedule" ? "scheduled" : "webhook", id, teamId);
+}
+
 /** Deletes one automation. Whoever sees an automation's project may delete it; a Bob schedule is its owner's. */
 export async function deleteAutomation(session: AuthSession, kind: AutomationKind, id: string): Promise<AutomationRow> {
   const { entry } = await find(session, kind, id);

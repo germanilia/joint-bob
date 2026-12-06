@@ -3,6 +3,7 @@ import { api as request } from './api.js';
 import { makeNode, makeButton, copyText } from './relay-ui.js';
 import { currentControlView, registerContextView, setControlContext, showControlView } from './control-views.js';
 import { renderTeamTelegram } from './control-team-telegram.js';
+import { renderTeamReportLink } from './control-team-report-link.js';
 import { createTeamWork, SETUP_OPENER } from './control-team-work.js';
 import { makeLoading, openExecutionDetailModal, openMemberConnectionsModal } from './control-team-modals.js';
 import { applyNewTeamStorage, openNewTeamWizard, renderStoragePanel, shortTermBlock } from './control-team-storage.js';
@@ -878,8 +879,11 @@ async function renderSettingsWorkspace(url, readiness) {
   channelsCard.append(linksBox);
   const tgHost = makeNode('div', 'team-telegram-host');
   channelsCard.append(makeNode('h4', '', 'Telegram Group Pairing'), tgHost);
+  const reportHost = makeNode('div', 'team-report-link-host');
+  channelsCard.append(makeNode('h4', '', 'Report link'), reportHost);
   wrap.append(channelsCard);
   void renderTeamTelegram(tgHost, url, fail, () => refresh(true));
+  void renderTeamReportLink(reportHost, url, fail).catch(fail);
 
   // System AI & Danger Zone
   const sysCard = makeNode('section', 'team-card');

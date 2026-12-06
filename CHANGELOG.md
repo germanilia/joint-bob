@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.361.7 — 2026-12-06
+
+- **Report to a team's Chief:** a team has a report link (Channels & Settings → Report link). Anything that can send a POST, such as a script or a CI job, tells the Chief that something happened. The Chief writes a short note that is posted to the team's Telegram groups and kept in the team's "Reports" conversation. Send plain text, or JSON with `message`, and optionally `from` and an `id` so a repeated send counts once.
+- **Automations can report each run to a team:** in a saved automation's Run tab, "When a run ends, report it to" picks a team hosted on the same machine. When a run ends, its answer or error goes to the Chief, who posts a note to the group.
+- **The Chief hears back about work it passed on:** the Chief can make a one-time report-back link for work it hands to another agent, an automation or a person. When the result is posted to it, the Chief gets it with what the work was about and tells the group.
+
 ## 2.361.6 — 2026-12-06
 
 - **Disconnect a team from Telegram:** the team's Telegram panel has a Disconnect button. It removes the bot, its webhook, its bound groups and its stored token, and keeps the team and the people who enrolled their Telegram identity.

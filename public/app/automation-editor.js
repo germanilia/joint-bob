@@ -576,6 +576,7 @@ export async function openAutomationEditor({ item = null, projectId = null, node
       const { automation, secret, bases } = await api(creating ? endpoint() : url(), { method: creating ? "POST" : "PUT", body: JSON.stringify(input) });
       state.item = automation;
       enabled = automation.enabled;
+      await tabs.run.saveTeamReport(automation);
       // Files picked before the automation existed upload now, while the Context tab still holds them.
       if (creating) await tabs.context.uploadStagedFiles(automation);
       await fillAll();

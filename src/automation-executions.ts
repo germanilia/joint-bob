@@ -48,6 +48,14 @@ export function webhookRunsSince(db: DatabaseSync, since: string): Array<{ reque
     .all(since) as Array<{ requestId: string; sourceId: string; acceptedAt: string }>;
 }
 
+/** A run that just ended, for whatever follows a run (a report to a team). */
+export type EndedAutomationExecution = Pick<AutomationExecution, "sourceKind" | "sourceId" | "sourceName" | "projectId" | "requestId" | "sessionId" | "engine" | "status" | "error">;
+const endListeners = new Set<(ended: EndedAutomationExecution) => void>();
+export function onAutomationExecutionEnded(listener: (ended: EndedAutomationExecution) => void): () => void {
+  endListeners.add(listener);
+  return () => endListeners.delete(listener);
+}
+
 export function transitionAutomationExecution(db: DatabaseSync, requestId: string, status: AutomationExecution["status"], error: string | null = null, sessionId: string | null = null, engine?: string): void {
   ensureAutomationExecutionSchema(db);
   const current = db.prepare("SELECT status,started_at startedAt FROM automation_executions WHERE request_id=?").get(requestId) as { status: AutomationExecution["status"]; startedAt: string | null } | undefined;
@@ -57,6 +65,9 @@ export function transitionAutomationExecution(db: DatabaseSync, requestId: strin
   const startedAt = status === "running" ? current.startedAt ?? now : current.startedAt;
   const finishedAt = ["succeeded", "failed", "cancelled", "interrupted"].includes(status) ? now : null;
   db.prepare("UPDATE automation_executions SET status=?,error=?,session_id=COALESCE(?,session_id),engine=COALESCE(?,engine),started_at=?,finished_at=? WHERE request_id=?").run(status, error?.slice(0, 2000) ?? null, sessionId, engine ?? null, startedAt, finishedAt, requestId);
+  if (!finishedAt || !endListeners.size) return;
+  const ended = db.prepare("SELECT source_kind sourceKind,source_id sourceId,source_name sourceName,project_id projectId,request_id requestId,session_id sessionId,engine,status,error FROM automation_executions WHERE request_id=?").get(requestId) as EndedAutomationExecution;
+  for (const listener of endListeners) listener(ended);
 }
 
 export function automationExecutions(db: DatabaseSync, workspaceId: string): AutomationExecution[] {

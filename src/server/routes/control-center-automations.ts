@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import type { AuthSession } from "../../auth.js";
-import { AutomationError, chooseTwinChange, createReport, deleteAutomation, listAutomations, reportChangeSchema, reportInputSchema, setAutomationEnabled, updateReport } from "../control-center-automations.js";
+import { AutomationError, automationTeamReportChoice, setAutomationTeamReportChoice, chooseTwinChange, createReport, deleteAutomation, listAutomations, reportChangeSchema, reportInputSchema, setAutomationEnabled, updateReport } from "../control-center-automations.js";
 import "../control-center-automation-chat.js";
 import { sendReportNow, startBobReports } from "../control-center-reports.js";
 import { WebhookError } from "../../webhooks.js";
@@ -34,6 +34,16 @@ app.get("/api/control-center/automations", route(async (_request, response) => {
 app.put("/api/control-center/automations/:kind/:id/enabled", route(async (request, response) => {
   const { enabled } = enabledSchema.parse(request.body);
   response.json({ row: await setAutomationEnabled(session(response), kindSchema.parse(request.params.kind), idSchema.parse(request.params.id), enabled) });
+}));
+
+/** "When a run ends, report it to a team": the choice and the teams it can be. */
+app.get("/api/control-center/automations/:kind/:id/team-report", route(async (request, response) => {
+  response.json(await automationTeamReportChoice(session(response), kindSchema.parse(request.params.kind), idSchema.parse(request.params.id)));
+}));
+app.put("/api/control-center/automations/:kind/:id/team-report", route(async (request, response) => {
+  const { teamId } = z.object({ teamId: z.string().uuid().nullable() }).strict().parse(request.body);
+  await setAutomationTeamReportChoice(session(response), kindSchema.parse(request.params.kind), idSchema.parse(request.params.id), teamId);
+  response.json({ teamId });
 }));
 
 app.delete("/api/control-center/automations/:kind/:id", route(async (request, response) => {

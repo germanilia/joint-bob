@@ -9,7 +9,8 @@ import { encodeProposalCallbackId } from './proposals.js';
 
 export interface TeamOutbox {
  id: string; teamId: string; rootId: string; assignmentId: string | null;
- kind: 'ack' | 'result' | 'inquiry' | 'clarify' | 'proposal'; text: string;
+ /** `notice`: a report's answer posted to the group on its own, not as a reply to anyone. */
+ kind: 'ack' | 'result' | 'inquiry' | 'clarify' | 'proposal' | 'notice'; text: string;
  chatId: string; threadId: number | null; replyTo: number; requestedBy: string;
  role: TeamRole; subjectId: string | null;
  state: 'pending' | 'sending' | 'sent' | 'rejected' | 'uncertain' | 'cancelled';
@@ -66,7 +67,7 @@ export async function deliverTeamOutbox(teamId:string):Promise<void> {
       : row.kind==='proposal'
         ? {reply_markup:{inline_keyboard:[[{text:'Approve',callback_data:`pa:${encodeProposalCallbackId(row.id.split(':')[0])}`},{text:'Reject',callback_data:`pr:${encodeProposalCallbackId(row.id.split(':')[0])}`}]]}}
         : {};
-    const post=(text:string,html:boolean)=>fetch(`${process.env.JOINT_BOB_TELEGRAM_API||'https://api.telegram.org'}/bot${token}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({chat_id:row.chatId,text,...(html?{parse_mode:'HTML'}:{}),...replyMarkup,...(row.threadId===null?{}:{message_thread_id:row.threadId}),reply_parameters:{message_id:row.replyTo}})});
+    const post=(text:string,html:boolean)=>fetch(`${process.env.JOINT_BOB_TELEGRAM_API||'https://api.telegram.org'}/bot${token}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({chat_id:row.chatId,text,...(html?{parse_mode:'HTML'}:{}),...replyMarkup,...(row.threadId===null?{}:{message_thread_id:row.threadId}),...(row.replyTo>0?{reply_parameters:{message_id:row.replyTo}}:{})})});
     let response=await post(row.kind==='inquiry'||row.kind==='proposal'?row.text:telegramHtml(row.text),row.kind!=='inquiry'&&row.kind!=='proposal');
     let answer=await response.json() as {ok?:boolean;description?:string;result?:{message_id?:number};parameters?:{retry_after?:number}};
     if(answer.ok===false&&/parse entities/i.test(answer.description??'')){response=await post(row.text,false);answer=await response.json() as typeof answer;}

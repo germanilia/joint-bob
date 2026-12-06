@@ -47,7 +47,21 @@ export function createRunTab(ctx) {
   const markForReview = switchRow("Count completed runs toward Needs review", "", "automation-mark-for-review");
   const hideFromHistory = switchRow("Hide from conversation history", "Even when “Show automations” is on.", "automation-hide-from-history");
   const bypass = switchRow("Bypass Guardian for this automation's turns", "Enforced rules, relay rules and team safeguards still apply.", "automation-bypass-guardian");
-  const after = card("After the run", "", cleanup.row, pauseOnFailure.row, markForReview.row, hideFromHistory.row, bypass.row);
+  // Shown for a saved automation on the machine that hosts a team: the team's Chief posts a note about each finished run.
+  const reportTeam = select();
+  const reportField = field("When a run ends, report it to", reportTeam, "automation-team-report", "The team's Chief gets the run's answer and posts a short note about it to the team's Telegram group.");
+  reportField.hidden = true;
+  let reportSaved = null;
+  const after = card("After the run", "", cleanup.row, pauseOnFailure.row, markForReview.row, hideFromHistory.row, bypass.row, reportField);
+  const reportUrl = (item) => `/api/control-center/automations/${item.trigger}/${encodeURIComponent(item.id)}/team-report`;
+  async function loadTeamReport(item) {
+    const { teamId, teams, here } = await ctx.api(reportUrl(item));
+    if (ctx.state.item?.id !== item.id || !here || !teams.length) return;
+    reportTeam.replaceChildren(new Option("No team", ""), ...teams.map((team) => new Option(team.name, team.id)));
+    reportTeam.value = teamId ?? "";
+    reportSaved = reportTeam.value;
+    reportField.hidden = false;
+  }
 
   // Auto reply
   const autoSwitch = switchRow("Auto reply", "A second agent keeps the conversation going until your stop criteria, the reply limit or a manual Stop. Retries may incur model costs.", "automation-autoreply-switch", true);
@@ -234,6 +248,9 @@ export function createRunTab(ctx) {
       hideFromHistory.input.checked = item?.hideFromHistory ?? false;
       bypass.input.checked = item?.bypassGuardian ?? false;
       syncKind();
+      reportField.hidden = true;
+      reportSaved = null;
+      if (item && !assistantId) loadTeamReport(item).catch((error) => ctx.say(error.message, "error"));
       autoReady = false;
       loadAuto().then(() => { editAutoReply(item?.autoRespond ?? null); autoReady = true; }).catch((error) => ctx.say(error.message, "error"));
     },
@@ -256,6 +273,12 @@ export function createRunTab(ctx) {
         markForReview: markForReview.input.checked, hideFromHistory: hideFromHistory.input.checked, pauseOnFailure: pauseOnFailure.input.checked,
         autoRespond: readAutoReply(),
       };
+    },
+    /** Saved on its own after the automation itself: it lives on the machine that runs it. */
+    async saveTeamReport(item) {
+      if (reportSaved === null || reportTeam.value === reportSaved) return;
+      await ctx.api(reportUrl(item), { method: "PUT", body: JSON.stringify({ teamId: reportTeam.value || null }) });
+      reportSaved = reportTeam.value;
     },
     onShow: syncKind,
     /** Resolves when the machine's pools are in, so a save pressed right after a machine change sees them. */

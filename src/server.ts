@@ -105,6 +105,8 @@ import "./server/routes/social.js";
 import "./server/routes/assistant-teams.js";
 import "./server/routes/team-hub.js";
 import "./server/routes/assistant-team-telegram.js";
+import "./server/routes/assistant-team-reports.js";
+import "./server/automation-team-reports.js";
 import { cleanupAbandonedByTheWayConversations } from "./server/routes/sessions.js";
 import { sweepConversationRetention } from "./server/conversation-retention.js";
 import "./server/routes/retention.js";
