@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.361.13 — 2026-12-06
+
+- **A machine that is offline no longer stops you from creating a team:** when another machine of a cluster could not be reached, the Teams page would not create a team there and said every cluster already had one, even when the cluster had none. That cluster is now offered, marked "(a machine is offline)", and you are asked to confirm, since the offline machine may already host a team for it.
+
 ## 2.361.12 — 2026-12-06
 
 - **"+ New team" with nothing left to create is a notice, not an error:** when every cluster you joined already has a team, or you have no cluster yet, the button now shows that as a warning. It was shown as an error and sent as an error report.
