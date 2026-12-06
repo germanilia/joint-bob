@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.361.4 — 2026-12-06
+
+- **A team's link looks the same in every navigation layout:** on a wide screen, a team's link (/teams/…) kept the bottom dock, top bar or tree of the layout you chose, with an empty column beside it and no list of teams. The team page now always shows its teams down the side and the chosen team beside them, and the rest of the app keeps your layout.
+
 ## 2.361.3 — 2026-12-06
 
 - **A stopped Claude turn says it was stopped:** when something outside Joint Bob ended Claude, the error read "Claude exited with code 143" after whatever Claude's end-of-session hooks printed, so a failing hook looked like the cause. It now says the exit code means Claude was sent SIGTERM (or whichever signal an exit code above 128 stands for).

@@ -32,7 +32,7 @@ function storedLayout() {
   } catch { return null; }
 }
 let choice = storedLayout();
-/** The layout drawn now: the choice on the desktop interface, classic on the phone and in the focus interface. */
+/** The layout drawn now: the choice on the desktop interface, classic on the phone, in the focus interface and on /teams. */
 let drawn = "classic";
 
 function element(tag, className, text) {
@@ -277,6 +277,8 @@ new MutationObserver(unfoldInTree)
 /* ---------- applying ---------- */
 
 function wanted() {
+  // A team's own page (/teams) has one layout of its own: its teams down the side and the chosen team beside them.
+  if (state.teamsPage) return "classic";
   return desktop.matches && !body.classList.contains("focus-ui") ? choice ?? "classic" : "classic";
 }
 
@@ -370,7 +372,7 @@ body.append(chooser);
 
 /** Asked as the app starts, so a person who puts it off is asked again the next time it loads. */
 function askForLayout() {
-  if (choice || !desktop.matches || body.classList.contains("focus-ui") || document.querySelector("dialog[open]")) return;
+  if (choice || state.teamsPage || !desktop.matches || body.classList.contains("focus-ui") || document.querySelector("dialog[open]")) return;
   tiles.replaceChildren(...NAV_LAYOUTS.map((layout) => tile(layout, "nav-chooser", (id) => { chooser.close(); setNavLayout(id); })));
   chooser.showModal();
 }

@@ -218,3 +218,21 @@ test('a phone has the four places at the bottom, larger type, and sends a voice 
   assert.equal(await page.getByTestId('team-workspace-tabs').isVisible(), true);
   assert.equal(await page.getByTestId('team-phone-bar').isVisible(), false);
 });
+
+// The page is the team's own in every navigation layout: a chosen dock, bar or tree does not replace its list of teams.
+test('a team link on a wide screen shows its teams down the side whatever navigation layout was chosen', { timeout: 240_000 }, async t => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  const auth = await signIn(environment, node);
+  const cluster = await api<any>(node, auth, 'POST', '/clusters', { name: 'Ninjas' });
+  const teamId = (await api<any>(node, auth, 'POST', '/assistant-teams', { clusterId: cluster.body.snapshot.body.clusterId })).body.team.id;
+  await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
+  await page.addInitScript(() => localStorage.setItem('joint-bob-nav-layout', 'dock'));
+  await page.goto(`${node.url}/teams/${teamId}`);
+  await page.getByTestId('team-work').waitFor({ state: 'visible', timeout: 90_000 });
+  await page.getByTestId(`team-sidebar-item-${teamId}`).waitFor({ state: 'visible' });
+  assert.equal(await page.getByTestId('nav-dock').isVisible(), false, 'the dock of the chosen layout is not drawn');
+  assert.equal(await page.evaluate(() => document.body.classList.contains('nav-dock')), false);
+  // The rest of the app keeps the chosen layout.
+  await page.goto(node.url);
+  await page.getByTestId('nav-dock').waitFor({ state: 'visible', timeout: 90_000 });
+});
