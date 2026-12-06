@@ -729,6 +729,40 @@ for (const stage of ["turn", "preflight"] as const) {
   });
 }
 
+test("a turn the inactivity watchdog stopped is not a chat failure", async (context) => {
+  const opened = openChat(baseUrl, fixture.cookie, fixture.projectId, "new");
+  sockets.push(opened.socket);
+  await waitFor(opened.messages, () => opened.messages.some((frame) => frame.type === "ready"));
+  const sessionId = String(opened.messages.find((frame) => frame.type === "ready")!.sessionId);
+  const { harnessSessions, reapInactiveHarnessSessions } = await import("../src/server/harness-sessions.js");
+  const { TURN_INACTIVITY_TIMEOUT_MS } = await import("../src/conversation-watchdog.js");
+  const { harnessPromptQueueIsDraining } = await import("../src/server/harness-chat.js");
+  const shared = [...harnessSessions.values()].find((candidate) => candidate.session.id === sessionId && candidate.engine === "pi")!;
+  const native = (shared.session as TestPiSession).handle.session;
+  let release!: () => void, entered!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  // A command that hangs until the watchdog aborts the turn.
+  context.mock.method(native, "prompt", async () => { entered(); await gate; throw new Error("This operation was aborted"); });
+  const log = process.env.JOINT_BOB_TEST_ENGINE_LOG;
+  delete process.env.JOINT_BOB_TEST_ENGINE_LOG;
+  const errors = context.mock.method(console, "error");
+  try {
+    opened.socket.send(JSON.stringify({ type: "prompt", message: "run a command that hangs" }));
+    await started;
+    // Sessions earlier tests left open count as having a live shell, so this sweep stops only this one.
+    const others = [...harnessSessions.values()].filter((candidate) => candidate !== shared).map((candidate) => JSON.stringify([candidate.projectId, candidate.conversationId]));
+    const stopped = await reapInactiveHarnessSessions(Date.now() + TURN_INACTIVITY_TIMEOUT_MS + 60_000, new Set(others));
+    assert.ok(stopped.some((turn) => turn.shared === shared), "the watchdog stops the silent turn");
+    release();
+    await waitFor(opened.messages, () => !harnessPromptQueueIsDraining(`${fixture.projectId}:${sessionId}`));
+    assert.deepEqual(errors.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes("failed in")), [], "the watchdog stop is not a chat failure");
+    assert.equal(opened.messages.some((frame) => frame.type === "error"), false, "the page gets no error for it");
+  } finally {
+    release(); process.env.JOINT_BOB_TEST_ENGINE_LOG = log;
+  }
+});
+
 test("update fence cancels Claude dispatch held in transcript localization", async (context) => {
   const opened = openChat(baseUrl, fixture.cookie, fixture.projectId, "claude:new");
   sockets.push(opened.socket);
