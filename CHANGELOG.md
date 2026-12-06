@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.362.7 — 2026-12-06
+
+- **The team chat on a phone:** the team picker above the chat is gone from the Teams page (the Teams place at the bottom chooses the team), and every message has a round avatar with initials beside it: yours on the right, the member's on the left.
+- **The microphone is let go:** pressing the microphone again while the browser was still opening it started a second recording that was never stopped, so the phone kept the microphone in use. A second press now cancels, only one recording can run, and leaving the page releases the microphone.
+- **A team chat that cannot load says so:** when the first load of a team's conversation failed, "Loading the conversation…" stayed for ever and Threads stayed empty. It now shows the error and tries again by itself; a slow team machine is asked again only after it has answered, so waiting requests no longer pile up, and a team with a long history builds only the requests it shows.
+- **A stopped turn says why as well as what failed:** the reason a member stopped is shown again under its error.
+
 ## 2.362.6 — 2026-12-06
 
 - **A voice message the team machine cannot transcribe is a warning, not a reported error:** when the team's machine has no local voice and no ElevenLabs key, or a recording holds no words, the team chat now shows the reason once as a warning. Before, it showed twice and was sent as an error report.

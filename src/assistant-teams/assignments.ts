@@ -714,12 +714,17 @@ function requestStateOf(states:AssignmentState[]):TeamRequestState {
  return states.every(state=>state==='cancelled')?'cancelled':'done';
 }
 /** Newest first. */
-function requestViews(db:DatabaseSync,teamId:string):TeamRequestView[] {
- const all=assignments(db,teamId),{roles,coordinator}=teamRolesSync(db,teamId);
+/** The newest `limit` requests, newest first. */
+function requestViews(db:DatabaseSync,teamId:string,limit=Infinity):TeamRequestView[] {
+ const all=assignments(db,teamId),{roles,coordinator}=teamRolesSync(db,teamId),byRoot=new Map<string,TeamAssignment[]>();
+ for(const a of all){const list=byRoot.get(a.rootId);if(list)list.push(a);else byRoot.set(a.rootId,[a]);}
+ let shown=0;
  const titles=new Map((db.prepare('SELECT id,record FROM assistant_team_subjects WHERE team_id=?').all(teamId) as {id:string;record:string}[]).map(row=>[row.id,(JSON.parse(row.record) as {title:string}).title]));
+ // Only the requests shown are built: a team with a long history answers as fast as a new one.
  return db.prepare('SELECT record FROM assistant_team_roots WHERE team_id=? ORDER BY rowid DESC').all(teamId).map(row=>JSON.parse(row.record as string) as Root).flatMap(r=>{
-  const mine=all.filter(a=>a.rootId===r.id);
-  if(!mine.length)return [];
+  const mine=byRoot.get(r.id)??[];
+  if(!mine.length||shown>=limit)return [];
+  shown++;
   const hasCoordinatorRoot=Boolean(coordinator&&mine.some(a=>!a.parentId&&a.role===coordinator));
   const rawState=requestStateOf(mine.map(a=>a.state));
   // Direct specialist work is not done until the coordinator has also reviewed and completed it.
@@ -742,7 +747,7 @@ export async function getTeamRequestView(teamId:string,rootId:string):Promise<Te
 }
 export async function listTeamRequests(member:TeamMember,limit=50):Promise<TeamRequestView[]> {
  await recheckTeamActor(member);if(!await teamAdmitsCluster(member.teamId,member.clusterId))throw new TeamError('Wrong team',403);
- return requestViews(await assignmentDatabase(),member.teamId).slice(0,limit);
+ return requestViews(await assignmentDatabase(),member.teamId,limit);
 }
 /** A role picks that member's newest fitting request, a hex prefix picks one request, nothing picks the newest from this chat. */
 function pickRequest(db:DatabaseSync,teamId:string,views:TeamRequestView[],ref:string|null,states:TeamRequestState[],chatId?:string):TeamRequestView {

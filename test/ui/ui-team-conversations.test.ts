@@ -80,7 +80,7 @@ test('a message the team cannot place continues the latest conversation without 
   assert.match(asked.find(line => line.includes('running'))!, /running · since .*\d{1,2}:\d{2}.* · 5 min$/);
   assert.match(asked.find(line => line.includes('completed'))!, /completed · .*\d{1,2}:\d{2}.* · took 6 min$/);
   assert.match(asked.find(line => line.includes('queued'))!, /queued · waiting for its earlier task$/);
-  assert.match(await page.locator('.team-thinking').last().innerText(), /is thinking… 8 min$/);
+  assert.match(await page.getByTestId('team-work').locator('.team-thinking').last().innerText(), /is thinking… 8 min$/);
   assert.match(await page.locator('.team-msg-reply .team-msg-who').first().innerText(), /\d{1,2}:\d{2}/);
   await page.screenshot({ path: `${process.env.TMPDIR}/team-times.png` });
   await page.setViewportSize({ width: 390, height: 844 });

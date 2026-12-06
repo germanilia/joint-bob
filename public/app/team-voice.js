@@ -43,8 +43,10 @@ export function createVoiceRecorder(row, { onRecorded, fail }) {
   }
   show(false);
 
-  async function start() {
+  async function start(attempt) {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    // Stopped, cancelled or replaced while the browser was still asking: the microphone is let go at once.
+    if (starting !== attempt) { for (const track of stream.getTracks()) track.stop(); return; }
     const chunks = [];
     recorder = new MediaRecorder(stream);
     recorder.addEventListener('dataavailable', event => chunks.push(event.data));
@@ -75,15 +77,28 @@ export function createVoiceRecorder(row, { onRecorded, fail }) {
     recorder?.stop();
   }
 
-  const begin = () => { starting = start().catch(error => fail(new Error(`The microphone could not be used: ${error.message}`))); };
+  // One recording at a time: a second press while the browser asks for the microphone does not open a second one.
+  const begin = () => {
+    if (starting || recorder) return;
+    const attempt = {};
+    starting = attempt;
+    attempt.done = start(attempt).catch(error => {
+      if (starting === attempt) starting = null;
+      fail(new Error(`The microphone could not be used: ${error.message}`));
+    });
+  };
+  // Leaving the page never keeps the microphone on.
+  window.addEventListener('pagehide', () => { if (starting || recorder) stop(false); });
   mic.addEventListener('pointerdown', () => {
     if (recorder) { stop(true); return; }
+    // Pressed again before the microphone opened: that is a cancel.
+    if (starting) { stop(false); return; }
     pressedAt = Date.now();
     begin();
   });
   mic.addEventListener('pointerup', () => {
     const begun = starting;
-    if (begun && Date.now() - pressedAt >= HOLD_MS) begun.then(() => { if (starting === begun) stop(true); });
+    if (begun && Date.now() - pressedAt >= HOLD_MS) begun.done.then(() => { if (starting === begun) stop(true); });
   });
   // A keyboard press is a tap.
   mic.addEventListener('click', event => {

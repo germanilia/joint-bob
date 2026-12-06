@@ -6,6 +6,18 @@ import { makeLoading, openExecutionDetailModal, openInlineBrowserLogin, openMemb
 import { confirmAction, toast } from './shell.js';
 import { createBrowserViewer } from './browser-viewer.js';
 import { blobBase64, canRecord, createVoiceRecorder, voiceReply } from './team-voice.js';
+import { state } from './state.js';
+
+/** Initials on a colour that is always the same for the same name. */
+function avatar(name) {
+  const words = String(name).replace(/^\//, '').trim().split(/[\s._-]+/).filter(Boolean);
+  const face = makeNode('span', 'team-avatar', (words.length > 1 ? words[0][0] + words[1][0] : (words[0] || '?').slice(0, 2)).toUpperCase());
+  let hue = 0;
+  for (const char of String(name)) hue = (hue * 31 + char.charCodeAt(0)) % 360;
+  face.style.setProperty('--avatar-hue', String(hue));
+  face.setAttribute('aria-hidden', 'true');
+  return face;
+}
 
 const api = (path, options = {}) => request(path, { ...options, ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
 /** Sent for the person when they press New team, so Chief speaks first; the chat does not show it as their message. */
@@ -534,6 +546,13 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     return box;
   }
 
+  /** A message with the face of who said it beside it: the person's on the right, a member's on the left. */
+  function withAvatar(box, name, mine) {
+    const row = makeNode('div', `team-msg-row${mine ? ' is-me' : ''}`);
+    row.append(avatar(name), box);
+    return row;
+  }
+
   function turnActions(view, publisher) {
     const bar = makeNode('div', 'team-turn-actions');
     const awaitingApproval = view.assignments.some(part => part.reason === 'awaiting_proposal_approval');
@@ -632,7 +651,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
         mark.dataset.testid = 'team-voice-mark';
         mine.prepend(mark);
       }
-      item.append(mine, timeNode(view.createdAt, 'team-muted team-msg-time team-msg-time-me'));
+      item.append(withAvatar(mine, state.username || 'You', true), timeNode(view.createdAt, 'team-muted team-msg-time team-msg-time-me'));
     }
     const publisher = view.assignments.find(part => !part.delegated && part.result) ?? view.assignments.find(part => !part.delegated);
     const who = publisher ? nameOf(publisher.role) : coordinatorName();
@@ -663,7 +682,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       renderMarkdown(body, publisher.result);
       reply.append(body);
       if (view.voice && isLocal) reply.append(spokenAnswer(view));
-      end.append(reply);
+      end.append(withAvatar(reply, who, false));
       answer = { at: publisher.finishedAt, node: end };
     }
     const failed = view.assignments.find(entry => entry.error);
@@ -674,7 +693,8 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       end.append(thinking);
     }
     const why = view.assignments.find(entry => entry.reason && REASONS[entry.reason])?.reason;
-    if (!failed && ['stopped', 'needs_you'].includes(view.state) && why && why !== 'awaiting_proposal_approval') end.append(makeNode('p', 'team-muted', `${who}: ${REASONS[why]}`));
+    // A stop says why it stopped, under the error that ended it; a turn that will be tried again says only when.
+    if (!failed?.retryAt && ['stopped', 'needs_you'].includes(view.state) && why && why !== 'awaiting_proposal_approval') end.append(makeNode('p', 'team-muted', `${who}: ${REASONS[why]}`));
     if (view.state === 'cancelled') end.append(makeNode('p', 'team-muted', 'Cancelled'));
     end.append(turnActions(view, publisher));
     return { asked: item, answer };
@@ -697,7 +717,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     const pending = makeNode('div', 'team-turn team-enter');
     const wait = makeNode('p', 'team-muted team-thinking');
     wait.append(makeNode('span', 'team-spinner'), waiting);
-    pending.append(makeNode('div', 'team-msg team-msg-me', message), wait);
+    pending.append(withAvatar(makeNode('div', 'team-msg team-msg-me', message), state.username || 'You', true), wait);
     sending.append(pending);
     sending.hidden = false;
     thread.scrollTop = thread.scrollHeight;
@@ -770,8 +790,19 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   const column = makeNode('div', 'team-thread-column');
   column.append(thread, form);
   node.append(side, column);
-  refresh().catch(fail);
-  timer = setInterval(() => refresh().catch(fail), 4000);
+  let loaded = false, polling = null;
+  // A slow host is asked again only once it has answered, so waiting requests never pile up behind each other.
+  const poll = () => {
+    if (polling) return polling;
+    polling = refresh().then(() => { loaded = true; }, error => {
+      // The first load failing says so in place of the spinner; the next poll tries again by itself.
+      if (!loaded) list.replaceChildren(makeNode('p', 'team-muted team-load-failed', `The conversation did not load: ${error.message}. Trying again…`));
+      fail(error);
+    }).finally(() => { polling = null; });
+    return polling;
+  };
+  poll();
+  timer = setInterval(poll, 4000);
   function stop() { clearInterval(timer); signInViewer?.dispose(); signInViewer = null; }
   return { node, threads, setMembers, refresh, stop, latestRequests: () => lastRequests };
 }
