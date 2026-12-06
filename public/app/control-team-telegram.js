@@ -21,6 +21,8 @@ export async function renderTeamTelegram(parent, base, fail, refresh) {
     .then(() => api(`${base}/telegram/listening`, { method: 'PUT', body: { mode } }))
     .then(redraw).catch(fail)));
   if (!status.connected) {
+    // Enrolling people and linking groups come after the bot: without it there is nothing to link them to.
+    panel.append(makeNode('p', 'team-muted', "Connect the team's bot first: create one with @BotFather in Telegram and paste its token here. Then \u201cEnroll my Telegram identity\u201d and \u201cBind group\u201d appear, and you can link as many groups as you like."));
     const label = makeNode('label', 'team-field', 'Team bot token');
     const token = makeNode('input'); token.type = 'password'; token.autocomplete = 'new-password'; token.dataset.testid = 'team-token';
     label.append(token); panel.append(label);

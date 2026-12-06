@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.362.2 — 2026-12-06
+
+- **The Telegram panel says to connect the team's bot first:** before a bot is connected, the panel showed only a token field, with no sign of how to link groups. It now explains that linking groups and enrolling people come after the bot is connected.
+
 ## 2.362.1 — 2026-12-06
 
 - **Replies to the Chief's own posts reach the Chief, with the post in view:** a report's note or an announcement the Chief posted to a Telegram group was not kept as one of the team's conversations. A reply to it was ignored when the team answers only what is addressed to it, and otherwise answered without the post. Each such post now starts its own conversation in its group, so a reply continues it.

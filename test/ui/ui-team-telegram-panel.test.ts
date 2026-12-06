@@ -14,6 +14,7 @@ test('the Telegram panel saves whether the team answers only messages addressed 
   await page.getByTestId('team-tab-settings').click();
   const choice = page.getByTestId('team-telegram-listening');
   await choice.waitFor({ state: 'visible', timeout: 60_000 });
+  assert.match(await page.locator('.team-telegram').first().innerText(), /Connect the team's bot first/, 'without a bot the panel says what comes first');
   await page.getByTestId('team-telegram-listening-addressed').check();
   const listening = async () => (await api<any>(node, auth, 'GET', `/assistant-teams/${teamId}/telegram`)).body.listening;
   for (let i = 0; i < 50 && await listening() !== 'addressed'; i++) await page.waitForTimeout(200);
