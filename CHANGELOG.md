@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.361.8 — 2026-12-06
+
+- **A Mac waking from sleep no longer reports a freeze:** macOS keeps the app's clock running while the computer sleeps, so on waking it looked as if the app had stopped responding for the whole sleep, and it sent "The app stopped responding for several seconds". On a Mac, time the app spent only waiting is now logged as sleep in performance.jsonl and not reported. A real freeze is still reported, and every freeze line now says how much of it the app spent waiting.
+- **Pausing a webhook stops calls already on their way:** a call that arrived just before the webhook was paused could still start its conversation, and its worktree, once setup finished. It now stops and is recorded as cancelled. Run now still works on a paused webhook.
+
 ## 2.361.7 — 2026-12-06
 
 - **Report to a team's Chief:** a team has a report link (Channels & Settings → Report link). Anything that can send a POST, such as a script or a CI job, tells the Chief that something happened. The Chief writes a short note that is posted to the team's Telegram groups and kept in the team's "Reports" conversation. Send plain text, or JSON with `message`, and optionally `from` and an `id` so a repeated send counts once.

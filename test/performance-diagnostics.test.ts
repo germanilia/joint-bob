@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import express from "express";
 import { createPerformanceDiagnostics } from "../src/server/performance-diagnostics.js";
 
@@ -72,6 +74,30 @@ test("a frozen event loop is reported through console.error, a responsive one is
   const [summary, detail] = String(reported.mock.calls[0].arguments[0]).split("\n");
   assert.equal(summary, "The app stopped responding for several seconds");
   assert.match(detail, /^Frozen for \d+ ms \(processor \d+%/);
+});
+
+test("on macOS a gap the event loop spent waiting is sleep: logged, not reported; a busy freeze is still reported", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "jb-perf-sleep-"));
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  const diagnostics = createPerformanceDiagnostics(root, { intervalMs: 50, stallMs: 300 });
+  const reported = t.mock.method(console, "error", () => undefined);
+  t.after(async () => { Object.defineProperty(process, "platform", platform); await diagnostics.stop(); await rm(root, { recursive: true, force: true }); });
+  diagnostics.start();
+  // Like a Mac going to sleep: the process stops running while its event loop waits for events.
+  await promisify(execFile)("sh", ["-c", `sleep 0.2; kill -STOP ${process.pid}; sleep 0.6; kill -CONT ${process.pid}`]);
+  await pause(300);
+  assert.equal(reported.mock.callCount(), 0);
+  const frozen = performance.now();
+  while (performance.now() - frozen < 600) { /* hold the event loop */ }
+  await pause(300);
+  assert.equal(reported.mock.callCount(), 1);
+  await diagnostics.flush();
+  const events = (await readFile(path.join(root, "performance.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  const [slept] = events.filter(event => event.event === "sleep");
+  const [stall] = events.filter(event => event.event === "stall");
+  assert.ok(slept.frozenMs >= 300 && slept.idleMs >= slept.frozenMs, JSON.stringify(slept));
+  assert.ok(stall.frozenMs >= 300 && stall.idleMs < stall.frozenMs, JSON.stringify(stall));
 });
 
 test("runtime diagnostics include event-loop, CPU and memory and stop cleanly", async (t) => {
