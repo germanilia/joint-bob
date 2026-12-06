@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.361.9 — 2026-12-06
+
+- **A turn stopped as stuck is no longer reported as an error:** when a turn has no input or output for 30 minutes, Joint Bob stops it and tells the conversation to carry on. That stop was also reported as "Prompt queue failed … This operation was aborted" and shown as an error on the page. It is expected, so it no longer is.
+
 ## 2.361.8 — 2026-12-06
 
 - **A Mac waking from sleep no longer reports a freeze:** macOS keeps the app's clock running while the computer sleeps, so on waking it looked as if the app had stopped responding for the whole sleep, and it sent "The app stopped responding for several seconds". On a Mac, time the app spent only waiting is now logged as sleep in performance.jsonl and not reported. A real freeze is still reported, and every freeze line now says how much of it the app spent waiting.

@@ -1491,8 +1491,11 @@ export function drainHarnessPromptQueue(connection: HarnessChatConnection): Prom
     // fix: "Prompt queue failed ... This operation was aborted" was reported for each turn an update stopped (Mac, 2026-11-26).
     if (promptQueuePaused(key) || flags.updatePreparing) return;
     const state = await getAutoRespond(connection.project.id, connection.conversationId);
-    if (state?.status !== "active") throw error;
-    await retryAutoResponse(connection, error);
+    if (state?.status === "active") { await retryAutoResponse(connection, error); return; }
+    // The inactivity watchdog stopped the turn; continueStuckTurn tells it to go on or tells the person.
+    // fix: "Prompt queue failed in pi:… This operation was aborted" was reported for a turn the watchdog stopped (Mac, 2026-12-06).
+    if (connection.shared.watchdogStopping) return;
+    throw error;
   }).finally(() => { drains.delete(key); if (drainStops.get(key) === stop) drainStops.delete(key); });
   drains.set(key, drain); return drain;
 }
