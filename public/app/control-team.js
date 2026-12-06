@@ -9,6 +9,8 @@ import { applyNewTeamStorage, openNewTeamWizard, renderStoragePanel, shortTermBl
 import { openConversation } from './control-center.js';
 import { chooseOption, confirmAction, toast } from './shell.js';
 import { setMobileView } from './layout.js';
+import { animate } from './motion.js';
+import { createTeamPhoneBar, teamSettingsHub } from './team-phone-bar.js';
 
 const api = (path, options = {}) => request(path, { ...options, ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
 const tagged = (node, id) => { node.dataset.testid = id; return node; };
@@ -30,8 +32,19 @@ const storageWorkspacePanel = makeNode('section', 'control-view team-control tea
 storageWorkspacePanel.dataset.testid = 'team-storage-view';
 storageWorkspacePanel.hidden = true;
 document.querySelector('#controlViews').append(storageWorkspacePanel);
+// A phone's Threads and Settings places (team-phone-bar.js); a wide screen has the tabs and the chat's side panel instead.
+const phonePanel = (testid, label) => {
+  const panel = makeNode('section', 'control-view team-control team-phone-panel');
+  panel.dataset.testid = testid;
+  panel.setAttribute('aria-label', label);
+  panel.hidden = true;
+  document.querySelector('#controlViews').append(panel);
+  return panel;
+};
+const threadsWorkspacePanel = phonePanel('team-threads-view', 'Threads');
+const hubWorkspacePanel = phonePanel('team-hub-view', 'Settings');
 // Tabs drawn in the team workspace itself rather than as control views.
-const workspacePanels = { storage: storageWorkspacePanel, settings: settingsWorkspacePanel };
+const workspacePanels = { storage: storageWorkspacePanel, settings: settingsWorkspacePanel, threads: threadsWorkspacePanel, hub: hubWorkspacePanel };
 
 const settingsPanel = document.querySelector('#settingsPanel-account');
 const select = tagged(makeNode('select'), 'team-select');
@@ -120,6 +133,27 @@ const settingsMirror = makeNode('section', 'team-control team-settings-area');
 settingsMirror.append(makeNode('h2', '', 'Shared team settings · personal Bob is separate'));
 settingsPanel.append(settingsMirror);
 
+const phone = matchMedia('(max-width: 700px)');
+/** The bar's place for each tab; every other tab is a section reached from Settings. */
+const PLACE_OF_TAB = { live: 'chat', threads: 'threads' };
+const TAB_OF_PLACE = { chat: 'live', threads: 'threads', settings: 'hub' };
+/** The team last open, which the bar opens again from the team list. */
+let lastTeamId = null;
+const phoneBar = createTeamPhoneBar(place => {
+  if (place === 'teams') exitTeamContext();
+  else if (select.value) switchTeamTab(TAB_OF_PLACE[place]);
+  else selectTeamById(lastTeamId, TAB_OF_PLACE[place]);
+});
+phoneBar.show('teams', false);
+// The phone's places are not offered on a wide screen.
+phone.addEventListener('change', () => { if (!phone.matches && ['threads', 'hub'].includes(activeTeamTab)) switchTeamTab('live'); });
+// Back on a phone climbs the team's places before it leaves the team: a section returns to Settings, Threads and Settings to the chat.
+window.addEventListener('team-phone-back', event => {
+  if (!select.value || activeTeamTab === 'live') return;
+  event.preventDefault();
+  switchTeamTab(['threads', 'hub'].includes(activeTeamTab) ? 'live' : 'hub');
+});
+
 let team, stream, work, hubTeams = new Map(), knownClusters = [], knownUnreachable = [];
 let generation = 0, refreshGeneration = 0, editingSettings = false;
 let latestAgents = null, latestRequests = [], selectedMemberRole = null;
@@ -145,9 +179,11 @@ function syncWorkspaceTabUi() {
     btn.classList.toggle('active', activeTeamTab === id);
     btn.setAttribute('aria-selected', String(activeTeamTab === id));
   }
+  phoneBar.show(inTeam ? PLACE_OF_TAB[activeTeamTab] ?? 'settings' : 'teams', inTeam || Boolean(lastTeamId));
 }
 
 function switchTeamTab(id) {
+  const from = activeTeamTab;
   activeTeamTab = id;
   if (workspacePanels[id]) {
     syncWorkspaceTabUi();
@@ -156,6 +192,15 @@ function switchTeamTab(id) {
     showControlView(id);
     syncWorkspaceTabUi();
   }
+  if (from !== id && phone.matches) animate(workspacePanels[id] ?? panels[id], [{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], 260);
+}
+
+/** The team's chat, its threads and its Settings place, once its chat is made. */
+function placeWork(local) {
+  panels.live.append(work.node);
+  threadsWorkspacePanel.replaceChildren(work.threads);
+  hubWorkspacePanel.replaceChildren(teamSettingsHub(local, id => switchTeamTab(id)));
+  switchTeamTab('live');
 }
 
 function exitTeamContext() {
@@ -239,7 +284,8 @@ const deleteButton = (teamId, name) => {
       return;
     }
     // Leave first: reloading drops the deleted team's option and clears the picker without a change event,
-    // which would leave its view and polling open.
+    // which would leave its view and polling open. The phone's bar no longer offers to open it again.
+    lastTeamId = null;
     exitTeamContext();
     await loadTeams(true);
     toast(`Deleted ${name}`);
@@ -952,6 +998,7 @@ select.addEventListener('change', () => {
   window.dispatchEvent(new CustomEvent('team-context-changed'));
   if (!inTeam) { syncWorkspaceTabUi(); return; }
 
+  lastTeamId = select.value.replace(/^remote:/, '');
   activeTeamTab = 'live';
   if (select.value.startsWith('remote:')) {
     const remote = hubTeams.get(select.value.slice(7)), mine = generation;
@@ -964,9 +1011,8 @@ select.addEventListener('change', () => {
     for (const member of remote.members) ul.append(makeNode('li', '', `/${member.role}${member.coordinator ? ' (Chief)' : ''}${member.name ? ` — ${member.name}` : ''}${member.ready ? '' : ' · not ready'}`));
     intro.append(ul, deleteButton(remote.id, remote.name || remote.clusterName));
     panels.assistants.append(intro);
-    work = createTeamWork(remote.id, remote.members, { teamName: () => hubTeams.get(remote.id)?.name, isCurrent: () => mine === generation, fail, noticeIfGone: () => noticeIfGone(remote.id, remote.clusterId), isLocal: false, hostName: remote.hostName, openConversation });
-    panels.live.append(work.node);
-    switchTeamTab('live');
+    work = createTeamWork(remote.id, remote.members, { teamName: () => hubTeams.get(remote.id)?.name, isCurrent: () => mine === generation, fail, noticeIfGone: () => noticeIfGone(remote.id, remote.clusterId), isLocal: false, hostName: remote.hostName, openConversation, onThreadChosen: () => switchTeamTab('live') });
+    placeWork(false);
     return;
   }
 
@@ -997,9 +1043,9 @@ select.addEventListener('change', () => {
     },
     // An approved proposal can rename the team, so the sidebar and picker are reloaded with the view.
     onProposalDecided: () => { void loadTeams(true).catch(fail); void refresh(true); },
+    onThreadChosen: () => switchTeamTab('live'),
   });
-  panels.live.append(work.node);
-  switchTeamTab('live');
+  placeWork(true);
 
   followTeam(teamId, here);
   refresh(true).catch(error => {

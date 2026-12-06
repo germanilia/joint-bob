@@ -32,7 +32,7 @@ const ended = (view: TeamRequestView): boolean => view.state !== "running" && vi
 
 /** What the host says of an ended request: checked on arrival, as it comes from another machine. */
 export const requestViewSchema = z.object({
-  id: z.string().max(100), shortId: z.string().max(20), text: z.string().max(25_000), requestedBy: z.string().max(100), chatId: z.string().max(100), createdAt: z.string().max(40), browser: z.boolean(),
+  id: z.string().max(100), shortId: z.string().max(20), text: z.string().max(25_000), requestedBy: z.string().max(100), chatId: z.string().max(100), createdAt: z.string().max(40), browser: z.boolean(), voice: z.literal(true).optional(),
   state: z.enum(["running", "queued", "needs_you", "stopped", "done", "cancelled"]),
   subject: z.object({ id: z.string().max(100), title: z.string().max(400) }).strict().optional(),
   assignments: z.array(z.object({

@@ -5,6 +5,7 @@ import { makeNode, makeButton } from './relay-ui.js';
 import { makeLoading, openExecutionDetailModal, openInlineBrowserLogin, openMemberConnectionsModal } from './control-team-modals.js';
 import { confirmAction, toast } from './shell.js';
 import { createBrowserViewer } from './browser-viewer.js';
+import { blobBase64, canRecord, createVoiceRecorder, voiceReply } from './team-voice.js';
 
 const api = (path, options = {}) => request(path, { ...options, ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
 /** Sent for the person when they press New team, so Chief speaks first; the chat does not show it as their message. */
@@ -48,7 +49,7 @@ const clip = (s, n) => (!s ? '' : s.length > n ? `${s.slice(0, n - 1)}…` : s);
  * One team's chat: messages oldest first with Chief's plans and access requests inline, the reply box
  * under them, and a side panel saying who is on the team and what is still not connected.
  */
-export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone, isLocal = true, hostName = 'Host', teamName = () => null, openConversation, onRequestsUpdated, onProposalDecided }) {
+export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone, isLocal = true, hostName = 'Host', teamName = () => null, openConversation, onRequestsUpdated, onProposalDecided, onThreadChosen }) {
   const node = makeNode('section', 'team-work');
   node.dataset.testid = 'team-work';
   const side = makeNode('details', 'team-side'); side.dataset.testid = 'team-side';
@@ -83,6 +84,15 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   let recentlyGrantedNote = null;
   let signInKey = '';
   let signInViewer = null;
+  /** What the thread has shown, so only what is new comes in moving; null until the first drawing, which shows all at once. */
+  let seenEntries = null;
+  /** The phone's Threads place: every conversation, to pick the one the chat shows. */
+  const threads = makeNode('div', 'team-threads'); threads.dataset.testid = 'team-threads';
+  let threadsSignature = '';
+  /** Each spoken answer's player, kept so redrawing the thread neither fetches the audio again nor stops it. */
+  const players = new Map();
+  /** Requests spoken in this page: their answers play by themselves, once. */
+  const spokenHere = new Set();
   const run = fn => () => Promise.resolve().then(fn).catch(fail);
   const nameOf = role => roster.find(member => member.role === role)?.name || `/${role}`;
   const coordinatorName = () => roster.find(member => member.coordinator)?.name || 'Chief';
@@ -344,7 +354,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   const conversationTitle = title => (title === SETUP_OPENER ? 'Team setup' : clip(title, 60));
   function conversations() {
     const found = new Map();
-    for (const view of [...lastRequests].reverse()) if (view.subject) found.set(view.subject.id, { id: view.subject.id, title: conversationTitle(view.subject.title), state: view.state });
+    for (const view of [...lastRequests].reverse()) if (view.subject) found.set(view.subject.id, { id: view.subject.id, title: conversationTitle(view.subject.title), state: view.state, at: view.createdAt });
     return [...found.values()];
   }
 
@@ -367,6 +377,24 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       return button;
     };
     return [pick('All', null, 'team-conversation-all'), ...items.map(item => pick(`${item.title}${['running', 'queued'].includes(item.state) ? ' · working' : item.state === 'needs_you' ? ' · needs you' : ''}`, item.id, `team-conversation-${item.id}`))];
+  }
+
+  const threadState = item => (['running', 'queued'].includes(item.state) ? 'Working on it' : item.state === 'needs_you' ? 'Needs you' : `Last message ${ago(item.at)}`);
+
+  function renderThreads() {
+    const items = conversations().sort((left, right) => right.at.localeCompare(left.at));
+    const signature = JSON.stringify([items, focus]);
+    if (signature === threadsSignature) return;
+    threadsSignature = signature;
+    const row = (title, hint, id, testid) => {
+      const button = makeButton('', testid, () => { focusOn(id); onThreadChosen?.(); }, `team-thread-row${focus === id ? ' is-on' : ''}`);
+      button.append(makeNode('strong', '', title), makeNode('small', '', hint));
+      return button;
+    };
+    threads.replaceChildren(makeNode('h2', 'team-phone-heading', 'Threads'),
+      row('All conversations', 'Everything said to the team; it files each new message', null, 'team-thread-all'),
+      ...items.map(item => row(item.title, threadState(item), item.id, `team-thread-${item.id}`)),
+      ...(items.length ? [] : [makeNode('p', 'team-muted team-threads-empty', 'No threads yet. Say something in Chat and the team starts one.')]));
   }
 
   function renderSide(allAccess) {
@@ -476,6 +504,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     if (!isCurrent()) return;
     automationsList.replaceChildren(...(automationsRes.requests ?? []).filter(r => r.state === 'pending_chief').map(r => automationCard(r, true)));
     renderSide(allAccess);
+    renderThreads();
     if (atBottom && (messagesChanged || proposalsChanged || accessChanged || signInsChanged)) thread.scrollTop = thread.scrollHeight;
   };
 
@@ -561,9 +590,17 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   function timeline(views) {
     const entries = views.flatMap(view => {
       const { asked, answer } = turn(view);
-      return answer ? [{ at: view.createdAt, node: asked }, answer] : [{ at: view.createdAt, node: asked }];
+      return [{ at: view.createdAt, node: asked, key: `${view.id}:asked` }, ...(answer ? [{ ...answer, key: `${view.id}:answer` }] : [])];
     });
+    if (seenEntries) for (const entry of entries) if (!seenEntries.has(entry.key)) entry.node.classList.add('team-enter');
+    seenEntries = new Set([...(seenEntries ?? []), ...entries.map(entry => entry.key)]);
     return entries.sort((left, right) => Date.parse(left.at) - Date.parse(right.at)).map(entry => entry.node);
+  }
+
+  /** The player of a spoken request's answer, read aloud on the team's machine. */
+  function spokenAnswer(view) {
+    if (!players.has(view.id)) players.set(view.id, voiceReply(`/api/assistant-teams/${encodeURIComponent(teamId)}/requests/${view.id}/voice`, spokenHere.delete(view.id)));
+    return players.get(view.id);
   }
 
   /** One request and what came of it: what was asked and who was asked, and the answer as its own entry at the time it came. */
@@ -572,6 +609,11 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     if (view.text !== SETUP_OPENER) {
       const mine = bubble(null, 'team-msg-me');
       mine.textContent = view.text;
+      if (view.voice) {
+        const mark = makeNode('span', 'team-voice-mark', 'Voice message');
+        mark.dataset.testid = 'team-voice-mark';
+        mine.prepend(mark);
+      }
       item.append(mine, timeNode(view.createdAt, 'team-muted team-msg-time team-msg-time-me'));
     }
     const publisher = view.assignments.find(part => !part.delegated && part.result) ?? view.assignments.find(part => !part.delegated);
@@ -602,6 +644,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       const body = makeNode('div', 'markdown');
       renderMarkdown(body, publisher.result);
       reply.append(body);
+      if (view.voice && isLocal) reply.append(spokenAnswer(view));
       end.append(reply);
       answer = { at: publisher.finishedAt, node: end };
     }
@@ -632,17 +675,22 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
    * Shows the message at once and empties the box, so a slow machine never looks like a lost message and the
    * next one can be typed straight away. The text goes back into the box if it could not be sent.
    */
-  async function send() {
-    const message = text.value.trim();
-    if (!message) throw new Error('Write what the team should do.');
-    const pending = makeNode('div', 'team-turn');
+  function showPending(message, waiting) {
+    const pending = makeNode('div', 'team-turn team-enter');
     const wait = makeNode('p', 'team-muted team-thinking');
-    wait.append(makeNode('span', 'team-spinner'), 'Sending…');
+    wait.append(makeNode('span', 'team-spinner'), waiting);
     pending.append(makeNode('div', 'team-msg team-msg-me', message), wait);
     sending.append(pending);
     sending.hidden = false;
-    text.value = '';
     thread.scrollTop = thread.scrollHeight;
+    return pending;
+  }
+
+  async function send() {
+    const message = text.value.trim();
+    if (!message) throw new Error('Write what the team should do.');
+    const pending = showPending(message, 'Sending…');
+    text.value = '';
     try {
       await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role: target.value || null, message, ...(focus ? { subjectId: focus } : {}) } });
       await refresh();
@@ -650,6 +698,21 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     } catch (error) {
       if (!text.value.trim()) text.value = message;
       throw error;
+    } finally {
+      pending.remove();
+      sending.hidden = !sending.childElementCount;
+    }
+  }
+
+  /** A recording, turned into words on the team's machine and sent as the person's message; its answer comes back read aloud. */
+  async function sendVoice(blob) {
+    const pending = showPending('Voice message', 'Listening…');
+    try {
+      const body = { audio: await blobBase64(blob), mimeType: blob.type, role: target.value || null, requestId: crypto.randomUUID(), ...(focus ? { subjectId: focus } : {}) };
+      const { request } = await api(`/api/assistant-teams/${encodeURIComponent(teamId)}/voice-requests`, { method: 'POST', body });
+      spokenHere.add(request.id);
+      await refresh();
+      thread.scrollTop = thread.scrollHeight;
     } finally {
       pending.remove();
       sending.hidden = !sending.childElementCount;
@@ -668,7 +731,13 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   list.replaceChildren(makeLoading('Loading the conversation…'));
   const replyTo = makeNode('div', 'team-reply-to'); replyTo.hidden = true;
   const sendRow = makeNode('div', 'team-send-row');
-  sendRow.append(text, sendBtn);
+  sendRow.append(text);
+  // The team's own machine turns speech into words and back; a team on another machine is reached in text only.
+  if (isLocal && canRecord()) {
+    const recorder = createVoiceRecorder(sendRow, { onRecorded: blob => run(() => sendVoice(blob))(), fail });
+    sendRow.append(recorder.line, recorder.mic);
+  }
+  sendRow.append(sendBtn);
   form.append(away, replyTo, target, sendRow);
   thread.append(list, sending, proposalsList, accessList, signInList, automationsList);
   const column = makeNode('div', 'team-thread-column');
@@ -677,5 +746,5 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   refresh().catch(fail);
   timer = setInterval(() => refresh().catch(fail), 4000);
   function stop() { clearInterval(timer); signInViewer?.dispose(); signInViewer = null; }
-  return { node, setMembers, refresh, stop, latestRequests: () => lastRequests };
+  return { node, threads, setMembers, refresh, stop, latestRequests: () => lastRequests };
 }

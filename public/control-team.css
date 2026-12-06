@@ -296,3 +296,52 @@ body.teams-view #phoneTabs { display: none !important; }
 body.focus-ui.teams-view:is(.view-projects, .view-sessions, .view-control) .shell { padding-bottom: 0; }
 /* An answer that arrived after later messages names the request it answers. */
 .team-turn-answers { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Speaking to the team (team-voice.js): the microphone, the line shown while it records, a spoken message and its spoken answer. */
+.team-mic, .team-voice-mark::before, .team-phone-place-icon { --icon-mic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='2' width='6' height='12' rx='3'/%3E%3Cpath d='M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8'/%3E%3C/svg%3E"); }
+.team-mic { flex: none; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--field); color: var(--text); cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.team-mic::before { content: ""; width: 20px; height: 20px; background: currentColor; mask: var(--icon-mic) center / contain no-repeat; }
+.team-send-row.is-recording > .team-mic { border-color: transparent; background: var(--danger); color: #fff; }
+.team-send-row.is-recording > .team-mic::before { mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 19V5m-6 6 6-6 6 6'/%3E%3C/svg%3E") center / contain no-repeat; }
+.team-recording { display: none; }
+.team-send-row.is-recording > .team-recording { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 44px; }
+.team-send-row.is-recording > :is(textarea, [data-testid="team-work-send"]) { display: none; }
+.team-recording-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
+.team-recording-label { color: var(--muted); font-size: 14px; }
+.team-recording-time { font-variant-numeric: tabular-nums; font-weight: 650; }
+.team-recording-cancel { margin-left: auto; }
+.team-voice-mark { display: flex; align-items: center; gap: 5px; margin-bottom: 3px; color: var(--accent); font-size: 12px; font-weight: 650; }
+.team-voice-mark::before { content: ""; width: 13px; height: 13px; background: currentColor; mask: var(--icon-mic) center / contain no-repeat; }
+.team-voice-reply { margin-top: 8px; }
+.team-voice-reply > p { margin: 0; }
+.team-voice-reply audio { display: block; width: min(100%, 340px); height: 40px; }
+
+/* The team's chat moves a little: what is new rises in, the team breathes while it thinks, the microphone pulses while it
+   records, and buttons give under a press. Nothing moves with motion off (motion.js: the person's choice, or the device's). */
+@keyframes team-rise { from { opacity: 0; transform: translateY(12px) scale(.98); } }
+@keyframes team-from-right { from { opacity: 0; transform: translateX(18px) scale(.97); } }
+@keyframes team-breathe { 50% { opacity: .5; } }
+@keyframes team-ring { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 45%, transparent); } to { box-shadow: 0 0 0 14px transparent; } }
+@keyframes team-blink { 50% { opacity: .25; } }
+html:is([data-motion="playful"], [data-motion="calm"]) .team-enter { animation: team-rise .42s var(--m-ease) both; }
+html:is([data-motion="playful"], [data-motion="calm"]) .team-enter > .team-msg-me { animation: team-from-right .42s var(--m-ease) both; }
+html:is([data-motion="playful"], [data-motion="calm"]) .team-thinking { animation: team-breathe 1.8s ease-in-out infinite; }
+html:is([data-motion="playful"], [data-motion="calm"]) .team-send-row.is-recording > .team-mic { animation: team-ring 1.2s ease-out infinite; }
+html:is([data-motion="playful"], [data-motion="calm"]) .team-recording-dot { animation: team-blink 1s ease-in-out infinite; }
+html:is([data-motion="playful"], [data-motion="calm"]) body.teams-view button { transition: transform .18s var(--m-ease), background-color .2s, color .2s, box-shadow .2s; }
+html:is([data-motion="playful"], [data-motion="calm"]) body.teams-view button:active:not(:disabled) { transform: scale(.94); transition-duration: .06s; }
+
+/* The phone's bar of places (team-phone-bar.js), shown on the Teams page at phone width only (phone.css). */
+.team-phone-bar { display: none; }
+.team-phone-heading { margin: 2px 0 14px; font: 400 22px/1.2 var(--serif); color: var(--heading); }
+.team-thread-row, .team-phone-hub-row {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; margin: 0 0 8px; padding: 14px 16px;
+  border: 0; border-radius: 16px; background: var(--field); color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.team-thread-row strong, .team-phone-hub-row strong { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.team-thread-row small, .team-phone-hub-row small { color: var(--muted); font-size: 14px; }
+.team-thread-row.is-on { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.team-thread-row.is-on strong { color: var(--accent); }
+.team-phone-hub-row { flex-direction: row; align-items: center; justify-content: space-between; }
+.team-phone-hub-row::after { content: "›"; flex: none; color: var(--muted); font-size: 24px; line-height: 1; }
+.team-phone-hub-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }

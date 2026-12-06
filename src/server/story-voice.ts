@@ -264,9 +264,11 @@ export async function speakWithElevenLabs(apiKey: string, voice: string, text: s
 /** Kokoro's voices are all English, so a letter from another script would come out as noise. */
 export const kokoroCanSay = (text: string): boolean => !/[^\p{Script=Latin}\P{L}]/u.test(text);
 
-/** Speech for an answer, or null when nothing here can say it. Uses the engine and host voice chosen in Settings → Activity overview; it isn't kept on disk like a story's lines. */
-export async function speakReply(projectId: string, text: string, fetchImpl: typeof fetch = fetch): Promise<Buffer | null> {
-  const settings = getStorySettings();
+/**
+ * Speech for an answer, or null when nothing here can say it. Uses the engine and host voice chosen in Settings → Activity overview,
+ * or the `settings` given (a team's own voice); it isn't kept on disk like a story's lines.
+ */
+export async function speakReply(projectId: string, text: string, fetchImpl: typeof fetch = fetch, settings: StorySettings = getStorySettings()): Promise<Buffer | null> {
   if (narrationProvider(projectId, settings).provider === "kokoro" && kokoroCanSay(text)) return kokoroSpeech(settings.hostVoice, settings.speed, text);
   const eleven = elevenLabsKey(projectId);
   if (settings.voiceProvider !== "kokoro" && eleven && "key" in eleven) return elevenLabsSpeech(eleven.key, settings.elevenHostVoice, text, ELEVEN_REPLY_MODEL, fetchImpl);

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.361.0 — 2026-12-06
+
+- **A team on a phone is easier to use:** the Teams page has larger type, a see-through bar at the bottom with Teams, Threads, Chat and Settings in place of the row of tabs at the top, and gentle animations (fewer when the phone asks for reduced motion).
+- **Speak to a team:** the microphone in a team's chat records a voice message (hold it, or tap to start and tap again to send). The team's machine turns it into words and sends them as your message, marked as a voice message.
+- **A voice message is answered aloud:** the answer to a voice message is read back in the team's own voice and plays once by itself; the text stays in the chat.
+
 ## 2.360.3 — 2026-12-05
 
 - **An agent signs in with you in the chat, not the browser:** when an agent had no saved sign-in for a site, it handed you the whole browser to sign in, which is hard to use on a phone. It now reads the sign-in form itself and asks you in the chat for what the site wants (an ID number, a username, which way to get a code, then the code) and fills it in. A password is still never asked for in the chat; it goes through the secure sign-in card. The browser opens only when that fails, for example on a CAPTCHA.

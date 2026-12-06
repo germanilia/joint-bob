@@ -137,9 +137,10 @@ function closeTopLayer() {
   if (dialog) return true;
   const focusSheet = document.getElementById("focusControls");
   if (focusSheet && !focusSheet.hidden && document.body.classList.contains("focus-ui")) { document.getElementById("focusScrim")?.click(); return true; }
-  // On the Teams page a phone shows one team's chat over the team list: Back returns to the list.
+  // On the Teams page a phone shows one team over the team list: Back first returns to the team's chat (control-team.js
+  // takes "team-phone-back" for that), and from the chat to the list.
   if (document.body.classList.contains("teams-view") && document.body.classList.contains("team-context-active") && matchMedia("(max-width: 700px)").matches) {
-    window.dispatchEvent(new CustomEvent("exit-team-context"));
+    if (window.dispatchEvent(new CustomEvent("team-phone-back", { cancelable: true }))) window.dispatchEvent(new CustomEvent("exit-team-context"));
     return true;
   }
   return false;

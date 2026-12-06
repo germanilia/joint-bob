@@ -27,7 +27,8 @@ import {
  type TeamProposal,
 } from './proposals.js';
 
-interface Root { id:string; teamId:string; source:TeamMessage; browser:boolean; subjectId:string|null }
+/** `voice`: the person spoke the request in the app, so the answer is read back to them. */
+interface Root { id:string; teamId:string; source:TeamMessage; browser:boolean; subjectId:string|null; voice?:boolean }
 export interface TeamWork { originalMaterial?:string; assignmentId:string; phase:'queued'|'dispatched'|'done'|'held'; message:string; result:string|null; conversationId:string|null; consumed:boolean; reason:string|null; error?:string; retries?:number; retryAt?:string; startedAt?:string; finishedAt?:string }
 export interface TeamInquiry { id:string; teamId:string; source:TeamMessage; roles:TeamRole[]; route:TeamRoute; state:'pending'|'confirmed'|'dismissed'; approvedBy?:string }
 export async function assignmentDatabase() {
@@ -690,7 +691,7 @@ export async function runBrowserTeamAssignment(member:TeamMember,role:TeamRole,s
 /* ---- Steering the team: status, cancel and retry. Telegram's /status /cancel /retry and the app's Bob share these. ---- */
 export type TeamRequestState='running'|'queued'|'needs_you'|'stopped'|'done'|'cancelled';
 /** What a person sees of one request: its members' parts, including anything delegated. */
-export interface TeamRequestView { id:string; shortId:string; text:string; requestedBy:string; chatId:string; createdAt:string; browser:boolean; state:TeamRequestState; subject?:{ id:string; title:string }; assignments:{ id?:string; role:TeamRole; state:AssignmentState; delegated:boolean; reason:string|null; conversationId:string|null; prompt?:string|null; result:string|null; error?:string; retries?:number; retryAt?:string; startedAt?:string; finishedAt?:string }[] }
+export interface TeamRequestView { id:string; shortId:string; text:string; requestedBy:string; chatId:string; createdAt:string; browser:boolean; voice?:true; state:TeamRequestState; subject?:{ id:string; title:string }; assignments:{ id?:string; role:TeamRole; state:AssignmentState; delegated:boolean; reason:string|null; conversationId:string|null; prompt?:string|null; result:string|null; error?:string; retries?:number; retryAt?:string; startedAt?:string; finishedAt?:string }[] }
 function requestStateOf(states:AssignmentState[]):TeamRequestState {
  if(states.includes('running'))return 'running';
  if(states.some(state=>state==='queued'||state==='accepted'))return 'queued';
@@ -709,7 +710,7 @@ function requestViews(db:DatabaseSync,teamId:string):TeamRequestView[] {
   const rawState=requestStateOf(mine.map(a=>a.state));
   // Direct specialist work is not done until the coordinator has also reviewed and completed it.
   const awaitingReview=rawState==='done'&&Boolean(coordinator&&roles.includes(coordinator)&&!hasCoordinatorRoot&&mine.some(a=>!a.parentId&&a.role!==coordinator));
-  return [{id:r.id,shortId:r.id.slice(0,6),text:r.source.text,requestedBy:r.source.accountId,chatId:r.source.chatId,createdAt:r.source.createdAt,browser:r.browser,state:awaitingReview?'queued':rawState,
+  return [{id:r.id,shortId:r.id.slice(0,6),text:r.source.text,requestedBy:r.source.accountId,chatId:r.source.chatId,createdAt:r.source.createdAt,browser:r.browser,...(r.voice?{voice:true as const}:{}),state:awaitingReview?'queued':rawState,
    ...(r.subjectId&&titles.has(r.subjectId)?{subject:{id:r.subjectId,title:titles.get(r.subjectId)!}}:{}),
    assignments:mine.map(a=>{const w=work(db,a.id);
     const isFinalPublisher=!a.parentId&&(!hasCoordinatorRoot||a.role===coordinator);
@@ -824,7 +825,9 @@ async function runTeamCommand(db:DatabaseSync,member:TeamMember,message:StoredTe
  * A message typed in the app. With `subjectId` it continues that conversation; otherwise it waits while
  * the decision model picks one of the open conversations or a new one.
  */
-export async function startTeamRequest(member:TeamMember,role:TeamRole|null,message:string,requestId:string,subjectId:string|null=null):Promise<TeamRequestView> {
+/** Told to whoever answers a spoken request: the answer is read aloud. */
+const SPOKEN_ANSWER='The person spoke this request in the app, so your final answer is read aloud to them: write plain spoken sentences, keep it short, and leave anything that has to be read, such as code or links, for the end.';
+export async function startTeamRequest(member:TeamMember,role:TeamRole|null,message:string,requestId:string,subjectId:string|null=null,voice=false):Promise<TeamRequestView> {
  await recheckTeamActor(member);await requireTeamExecution(member.teamId,member.accountId);
  if(!message.trim()||message.length>20000)throw new TeamError('Invalid team message',400);
  const db=await assignmentDatabase(),{roles,coordinator}=teamRolesSync(db,member.teamId),target=role??coordinator;
@@ -835,8 +838,11 @@ export async function startTeamRequest(member:TeamMember,role:TeamRole|null,mess
  if(existing){const r=root(db,id);if(existing.requestedBy!==member.accountId||existing.role!==target||r.source.text!==message)throw new TeamError('Request ID belongs to another assignment',409);}
  else transaction(db,()=>{
   const source:TeamMessage={id:requestId,teamId:member.teamId,accountId:member.accountId,chatId:'browser',telegramMessageId:0,threadId:null,replyToMessageId:null,text:message,revision:1,createdAt:new Date().toISOString()};
-  const accepted=accept(db,{id,teamId:member.teamId,source,browser:true,subjectId},[target],member.accountId)[0];accepted.requestId=requestId;saveAssignment(db,accepted);
-  if(!subjectId){const w=work(db,accepted.id)!;w.reason='routing';saveWork(db,w);}
+  const accepted=accept(db,{id,teamId:member.teamId,source,browser:true,subjectId,...(voice?{voice}:{})},[target],member.accountId)[0];accepted.requestId=requestId;saveAssignment(db,accepted);
+  const w=work(db,accepted.id)!;
+  if(voice)w.message=`${message}${TEAM_INSTRUCTIONS_MARK}${SPOKEN_ANSWER}`;
+  if(!subjectId)w.reason='routing';
+  saveWork(db,w);
  });
  if(subjectId)wakeTeamWork(member.teamId);else void routeAppRequest(member.teamId,id);
  return requestViews(db,member.teamId).find(view=>view.id===id)!;

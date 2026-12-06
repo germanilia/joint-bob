@@ -16,6 +16,7 @@ import { saveSecretAccount } from '../../secrets.js';
 import { KOKORO_VOICES, voiceLabel } from '../../story-settings.js';
 import { getProject } from '../../store.js';
 import { requireTeamMember } from '../../assistant-teams/access.js';
+import { startTeamVoiceRequest, teamReplySpeech, TEAM_VOICE_MAX_BYTES } from '../../assistant-teams/voice.js';
 import {
   attachOrDetachAssistantSecret,
   invalidateAssistantLiveSessions,
@@ -46,14 +47,16 @@ function authSession(response: Response): AuthSession {
   return value;
 }
 
+function sendTeamError(error: unknown, response: Response, next: NextFunction): void {
+  if (error instanceof TeamError) { response.status(error.status).json({ error: error.message }); return; }
+  if (error instanceof WebhookResourceError) { response.status(error.statusCode).json({ error: error.message }); return; }
+  if (error instanceof z.ZodError) { response.status(400).json({ error: error.issues[0]?.message || 'Invalid team request' }); return; }
+  next(error);
+}
+
 function teamRoute(handler: (request: Request, response: Response) => Promise<unknown>) {
   return (request: Request, response: Response, next: NextFunction): void => {
-    handler(request, response).then(result => response.json(result)).catch(error => {
-      if (error instanceof TeamError) { response.status(error.status).json({ error: error.message }); return; }
-      if (error instanceof WebhookResourceError) { response.status(error.statusCode).json({ error: error.message }); return; }
-      if (error instanceof z.ZodError) { response.status(400).json({ error: error.issues[0]?.message || 'Invalid team request' }); return; }
-      next(error);
-    });
+    handler(request, response).then(result => response.json(result)).catch(error => sendTeamError(error, response, next));
   };
 }
 
@@ -172,6 +175,14 @@ const memberSecretCreateSchema = z.object({
 
 const newLoginSchema = z.object({ label: z.string().trim().min(1).max(80), url: browserWebUrlSchema }).strict();
 
+const voiceRequestSchema = z.object({
+  audio: z.string().min(1).max(Math.ceil(TEAM_VOICE_MAX_BYTES / 3) * 4, 'The recording is larger than 10 MB').regex(/^[A-Za-z0-9+/]*={0,2}$/, 'The recording is not base64'),
+  mimeType: z.string().min(1).max(100),
+  role: roleSchema.nullable(),
+  requestId: z.string().uuid(),
+  subjectId: teamIdSchema.optional(),
+}).strict();
+
 export function registerAssistantTeamUxRoutes(): void {
   // Wizard Step 1: create or assign the team's Chief coordinator in one step.
   app.post('/api/assistant-teams/:id/chief', teamRoute(async (request, response) => {
@@ -214,6 +225,23 @@ export function registerAssistantTeamUxRoutes(): void {
     announceAssistantChanges();
     return { revision, role: input.role, assistantId };
   }));
+
+  // A request spoken in the team chat: transcribed here and sent as the person's words, marked as spoken.
+  app.post('/api/assistant-teams/:id/voice-requests', teamRoute(async (request, response) => {
+    const member = await requireTeamMember(authSession(response), teamIdSchema.parse(request.params.id));
+    const input = voiceRequestSchema.parse(request.body);
+    const audio = Buffer.from(input.audio, 'base64');
+    return { request: await startTeamVoiceRequest(member, { role: input.role, audio, mimeType: input.mimeType, requestId: input.requestId, subjectId: input.subjectId ?? null }) };
+  }));
+
+  // The answer to a spoken request, read aloud (MP3).
+  app.get('/api/assistant-teams/:id/requests/:requestId/voice', (request, response, next) => {
+    (async () => {
+      const member = await requireTeamMember(authSession(response), teamIdSchema.parse(request.params.id));
+      const audio = await teamReplySpeech(member, z.string().regex(/^[0-9a-f]{64}$/).parse(request.params.requestId));
+      response.type('audio/mpeg').set('Cache-Control', 'private, max-age=3600').send(audio);
+    })().catch(error => sendTeamError(error, response, next));
+  });
 
   // Host catalog (metadata only, never secret values) + local Kokoro voice options for wizard & settings.
   // Pass ?light=1 to skip slow harness/model probes when only host + voice options are needed (e.g. Wizard Step 3).
