@@ -729,12 +729,16 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     const pending = showPending('Voice message', 'Listening…');
     try {
       const body = { audio: await blobBase64(blob), mimeType: blob.type, role: target.value || null, requestId: crypto.randomUUID(), ...(focus ? { subjectId: focus } : {}) };
-      const { request } = await api(`/api/assistant-teams/${encodeURIComponent(teamId)}/voice-requests`, { method: 'POST', body });
+      const { request } = await api(`/api/assistant-teams/${encodeURIComponent(teamId)}/voice-requests`, { method: 'POST', quietStatuses: [409, 422], body });
       spokenHere.add(request.id);
       pending.dataset.requestId = request.id;
       dropDelivered();
       await refresh();
       thread.scrollTop = thread.scrollHeight;
+    } catch (err) {
+      // No voice engine on the team machine, or no words in the recording, is the person's to settle: a warning, not a reported error.
+      if (![409, 422].includes(err.status)) throw err;
+      toast(err.cause.message, 8000, 'warning');
     } finally {
       pending.remove();
       sending.hidden = !sending.childElementCount;

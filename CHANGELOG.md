@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.362.6 — 2026-12-06
+
+- **A voice message the team machine cannot transcribe is a warning, not a reported error:** when the team's machine has no local voice and no ElevenLabs key, or a recording holds no words, the team chat now shows the reason once as a warning. Before, it showed twice and was sent as an error report.
+- **The Telegram panel's Confirm button no longer fails the release checks:** its helper was named like the browser's own confirm box, which the check for native dialogs refused, so 2.362.5 was not published. Its changes ship in this version.
+
 ## 2.362.5 — 2026-12-06
 
 - **Linking a team to Telegram is a guided set of steps:** the Telegram panel now shows three numbered steps (the bot, your own Telegram account, the groups), says that the bot must be added to a group first and that only an enrolled account can link one, shows the `/bind` command with a Copy button and a readable expiry time, lists linked groups by name, and shows Confirm by itself once Telegram answers. Before, a step that did not work did nothing visible.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -123,4 +123,10 @@ test('the voice routes refuse a signed-out caller, an oversized or false recordi
     await stopDevNode(child);
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('a machine that cannot listen, or a recording with no words, is a warning in the chat with no error report', async () => {
+  const source = await readFile('public/app/control-team-work.js', 'utf8');
+  assert.match(source, /\/voice-requests`, \{ method: 'POST', quietStatuses: \[409, 422\], body \}/);
+  assert.match(source, /if \(!\[409, 422\]\.includes\(err\.status\)\) throw err;\s*toast\(err\.cause\.message, 8000, 'warning'\)/);
 });
