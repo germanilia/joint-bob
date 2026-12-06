@@ -91,7 +91,10 @@ export function twinSyncProblem(status, onChange) {
   const actions = document.createElement("div"); actions.className = "cluster-sync-problem-actions";
   if (status.relationshipId && !status.readError && status.initialized) {
     actions.append(button("Repair sync", "twin-sync-repair", "primary compact", async () => {
-      const result = await api(`/api/twins/${status.relationshipId}/repair`, { method: "POST", body: "{}" });
+      // 503: the twin is offline. That is said here, not reported as an error.
+      const result = await api(`/api/twins/${status.relationshipId}/repair`, { method: "POST", body: "{}", quietStatuses: [503] })
+        .catch((error) => { if (error.status !== 503) throw error; toast(error.cause.message, 8000, "warning"); return null; });
+      if (!result) return;
       toast(result.state === "ready" ? "Twin synchronization repaired" : result.state === "pending" ? "Synchronization restarted" : "Sync retried — see details below");
       await onChange({ projects: true });
     }));

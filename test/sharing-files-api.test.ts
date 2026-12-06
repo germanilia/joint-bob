@@ -126,6 +126,12 @@ test("twins exchange project locations, with or without an old machine's device 
     await rm(fresh.path, { recursive: true, force: true });
     assert.equal((await signedNodeRequest(environment, b, a, "POST", ENROLL, { projects: [fresh.id], locations: [] })).status, 200);
     await assert.rejects(stat(fresh.path), { code: "ENOENT" }, "a project already on file sync keeps its missing folder missing");
+
+    // Repair with the twin offline says so (503) instead of failing with "fetch failed" (500).
+    await stopDevNode(children[1]);
+    const offline = await api<{ error?: string }>(a, session, "POST", `/twins/${relationshipId}/repair`, {});
+    assert.equal(offline.status, 503, JSON.stringify(offline.body));
+    assert.equal(offline.body.error, "The twin did not answer. Try again when both machines are online.");
   } finally {
     await Promise.all(children.map(stopDevNode));
     await rm(root, { recursive: true, force: true });

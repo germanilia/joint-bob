@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.361.14 — 2026-12-06
+
+- **Repair sync with the twin offline says so:** pressing "Repair sync" while the other machine could not be reached failed with "fetch failed" and sent an error report. It now shows a warning that the twin did not answer and to try again when both machines are online, and nothing is reported.
+
 ## 2.361.13 — 2026-12-06
 
 - **A machine that is offline no longer stops you from creating a team:** when another machine of a cluster could not be reached, the Teams page would not create a team there and said every cluster already had one, even when the cluster had none. That cluster is now offered, marked "(a machine is offline)", and you are asked to confirm, since the offline machine may already host a team for it.

@@ -30,11 +30,17 @@ test("twin failures are readable in the member list, node inspector and machine 
     const pageErrors: string[] = [];
     page.on("pageerror", error => pageErrors.push(error.message));
     let error: string | undefined = "Conversation history sync failed:\nContigos: aborted\nDak-Live: Cluster peer is unreachable";
-    let readError = false, reads = 0, mutations = 0, repairs = 0;
+    let readError = false, twinOffline = false, reads = 0, mutations = 0, repairs = 0;
     let conflicts: Array<Record<string, string>> = [], remoteConflicts: Array<Record<string, string>> = [];
     const accepted: unknown[] = [], acceptedRemote: unknown[] = [];
+    const reportedPaths: string[] = [];
+    await page.route("**/api/client-errors", async route => {
+      reportedPaths.push(...route.request().postDataJSON().failedRequests.map((request: { path: string }) => request.path));
+      await route.fulfill({ status: 200, json: {} });
+    });
     await page.route(`**/api/twins/${relationshipId}/repair`, async route => {
       repairs++;
+      if (twinOffline) { await route.fulfill({ status: 503, json: { error: "The twin did not answer. Try again when both machines are online." } }); return; }
       error = undefined;
       await route.fulfill({ status: 200, json: { initialized: true, state: "ready", projectCount: 3, pendingDeliveries: 0, ownerNodeId: local.nodeId } });
     });
@@ -72,8 +78,7 @@ test("twin failures are readable in the member list, node inspector and machine 
     assert.match(await problem.innerText(), /retries automatically/i);
     const before = reads;
     await problem.getByRole("button", { name: "Check again" }).click();
-    await page.waitForFunction(() => !document.querySelector('[data-testid="cluster-members"] [data-testid="twin-sync-check"]:disabled'));
-    assert.ok(reads > before, "check again refreshes the status");
+    for (const deadline = Date.now() + 12_000; reads === before; await page.waitForTimeout(100)) assert.ok(Date.now() < deadline, "check again refreshes the status");
     assert.equal(mutations, 0, "checking an error never unpairs or reinitializes sharing");
 
     await page.getByTestId(`cluster-member-open-${peer.nodeId}`).click();
@@ -137,10 +142,17 @@ test("twin failures are readable in the member list, node inspector and machine 
     readError = false; error = "Project locations were not accepted (403)";
     await problem.getByRole("button", { name: "Check again" }).click();
     await problem.getByText("Project locations were not accepted (403)", { exact: true }).waitFor();
+    // An offline twin is said as a warning: no error toast, no error report.
+    twinOffline = true;
+    await problem.getByTestId("twin-sync-repair").click();
+    await page.locator(".toast-warning").getByText("The twin did not answer. Try again when both machines are online.", { exact: true }).waitFor();
+    assert.equal(await page.locator(".toast-error").filter({ hasText: "/repair" }).count(), 0, "an offline twin is not an error");
+    assert.equal(reportedPaths.some(reported => reported.endsWith("/repair")), false, "an offline twin is not reported");
+    twinOffline = false;
     await problem.getByTestId("twin-sync-repair").click();
     await member.getByTestId(`cluster-member-sync-${peer.nodeId}`).getByText("Up to date", { exact: true }).waitFor();
     assert.equal(await problem.count(), 0, "the error explanation disappears after repair");
-    assert.equal(repairs, 1, "repair calls the twin repair endpoint");
+    assert.equal(repairs, 2, "repair calls the twin repair endpoint");
     assert.equal(mutations, 0);
     assert.deepEqual(pageErrors, []);
   } finally {

@@ -13,7 +13,7 @@ import { localMembershipDescriptor } from "./cluster-v2.js";
 import { clusterRequestRawBody, isClusterOriginUrl, assertRelayChannelSender } from "./http-auth.js";
 import { flushTwinSharing, scheduleTwinSharing } from './twin-sharing.js';
 import { peerFetch } from "../relay/transport.js";
-import { peerAway } from "../peer-presence.js";
+import { isPeerUnreachable, peerAway } from "../peer-presence.js";
 
 const uuid = z.string().uuid().regex(/^[0-9a-f-]+$/);
 const endpointSchema = z.object({ nodeId: uuid, name: z.string().trim().min(1).max(80), url: z.string().transform((value, context) => {
@@ -171,6 +171,8 @@ export async function flushTwinDeliveries():Promise<void> {
 export function mapTwinError(error:unknown,response:Response,next:NextFunction):void {
   if(error instanceof z.ZodError){response.status(400).json({error:"Invalid twin request"});return;}
   if(error instanceof ClusterV2HttpError){response.status(error.statusCode).json({error:error.message});return;}
+  // A twin that is offline is not a server fault: the person is told, and nothing is reported.
+  if(isPeerUnreachable(error)){response.status(503).json({error:"The twin did not answer. Try again when both machines are online."});return;}
   if(error instanceof Error){
     if(/expired|already been used/i.test(error.message)){response.status(410).json({error:error.message});return;}
     if(/invalid|fingerprint|signature|secret|public key conflict/i.test(error.message)){response.status(401).json({error:"Unauthorized"});return;}
