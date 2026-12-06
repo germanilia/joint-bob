@@ -4,10 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveDataDirectory } from "../data-directory.js";
-import { elevenLabsKey } from "../secrets.js";
-import { elevenLabsApi, localVoiceLoaderFile, localVoiceStatus } from "./story-voice.js";
+import { elevenLabsKey, openAiKey } from "../secrets.js";
+import { getVoiceSettings, type ListenEngine, type VoiceSettings } from "../voice-settings.js";
+import { elevenLabsApi, localVoiceLoaderFile, localVoiceStatus, openAiApi, startLocalVoiceInstall } from "./story-voice.js";
 
-// Speech to text. Whisper runs on this machine when local voice is installed; otherwise a project's own ElevenLabs key can do it.
+// Speech to text, by the engine chosen in Settings → Voice: Whisper on this machine, or the project's own OpenAI or
+// ElevenLabs key. Automatic takes the first of those that is ready.
 
 const ELEVEN_MODEL = "scribe_v2";
 const ELEVEN_TIMEOUT_MS = 180_000;
@@ -15,13 +17,59 @@ const ELEVEN_TIMEOUT_MS = 180_000;
 const LOCAL_TIMEOUT_MS = 20 * 60_000;
 const LOCAL_WORKER = fileURLToPath(new URL("../../bin/joint-bob-transcribe.mjs", import.meta.url));
 
-export type TranscriptionEngine = "local" | "elevenlabs";
+/** The recordings browsers make (MediaRecorder), each with the bytes it starts with. */
+const SIGNATURES: Record<string, (bytes: Buffer) => boolean> = {
+  'audio/webm': bytes => bytes.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])),
+  'audio/ogg': bytes => bytes.toString('latin1', 0, 4) === 'OggS',
+  'audio/mp4': bytes => bytes.toString('latin1', 4, 8) === 'ftyp',
+  'audio/wav': bytes => bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WAVE',
+  'audio/mpeg': bytes => bytes.toString('latin1', 0, 3) === 'ID3' || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0),
+};
+/** Whether the bytes are a recording of the given type, as browsers make them. */
+export const isBrowserRecording = (type: string, bytes: Buffer): boolean => Boolean(SIGNATURES[type]?.(bytes));
 
-export function transcriptionEngine(projectId: string): TranscriptionEngine | null {
+export type TranscriptionEngine = ListenEngine;
+const OPENAI_TIMEOUT_MS = 180_000;
+
+const keyOf = (found: { key: string } | { conflict: number } | undefined): string | undefined => found && "key" in found ? found.key : undefined;
+
+/** The engine that transcribes for this project now, or null when the chosen one (or, on automatic, every one) is not ready. */
+export function transcriptionEngine(projectId: string, settings: VoiceSettings = getVoiceSettings()): TranscriptionEngine | null {
   const local = localVoiceStatus();
-  if (local.allowed && local.installed) return "local";
-  const eleven = elevenLabsKey(projectId);
-  return eleven && "key" in eleven ? "elevenlabs" : null;
+  const ready: Record<TranscriptionEngine, () => boolean> = {
+    local: () => local.allowed && local.installed,
+    openai: () => Boolean(keyOf(openAiKey(projectId))),
+    elevenlabs: () => Boolean(keyOf(elevenLabsKey(projectId))),
+  };
+  const order: TranscriptionEngine[] = settings.listen === "auto" ? ["local", "openai", "elevenlabs"] : [settings.listen];
+  return order.find(engine => ready[engine]()) ?? null;
+}
+
+/** Why nothing transcribes for this project, said so the person knows what to change. */
+export function transcriptionUnavailable(projectId: string, settings: VoiceSettings = getVoiceSettings()): string {
+  const local = localVoiceStatus();
+  if (settings.listen === "local") {
+    if (!local.allowed) return `This computer cannot run Whisper: ${local.reason} Choose OpenAI in Settings → Voice.`;
+    return local.installError ? `Installing Whisper failed: ${local.installError} Try again in Settings → Voice.` : "Whisper is being installed on this computer. Try again in a few minutes.";
+  }
+  if (settings.listen === "openai") return "This project has no OpenAI key. Add a secret account of type OpenAI (Settings → Secrets) and attach it to the project.";
+  if (settings.listen === "elevenlabs") return "This project has no ElevenLabs key. Add a secret account of type ElevenLabs (Settings → Secrets) and attach it to the project.";
+  return "Nothing here can transcribe speech. Choose an engine in Settings → Voice: Whisper on this computer, or attach an OpenAI or ElevenLabs key to the project.";
+}
+
+export async function transcribeWithOpenAI(apiKey: string, audio: Buffer, name: string, mimeType: string, settings: Pick<VoiceSettings, "openaiListenModel" | "language">, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const form = new FormData();
+  form.append("model", settings.openaiListenModel);
+  if (settings.language !== "auto") form.append("language", settings.language);
+  form.append("file", new Blob([new Uint8Array(audio)], { type: mimeType }), name);
+  const response = await fetchImpl(`${openAiApi()}/v1/audio/transcriptions`, { method: "POST", headers: { authorization: `Bearer ${apiKey}` }, body: form, signal: AbortSignal.timeout(OPENAI_TIMEOUT_MS) });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: { message?: string } } | null;
+    throw new Error(`OpenAI refused the audio (${response.status}): ${body?.error?.message ?? response.statusText}`);
+  }
+  const { text } = await response.json() as { text?: unknown };
+  if (typeof text !== "string") throw new Error("OpenAI returned no transcript");
+  return text.trim();
 }
 
 export async function transcribeWithElevenLabs(apiKey: string, audio: Buffer, name: string, mimeType: string, fetchImpl: typeof fetch = fetch): Promise<string> {
@@ -38,9 +86,9 @@ export async function transcribeWithElevenLabs(apiKey: string, audio: Buffer, na
   return text.trim();
 }
 
-function runLocalWorker(audioFile: string): Promise<string> {
+function runLocalWorker(audioFile: string, language: VoiceSettings["language"]): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(process.execPath, [LOCAL_WORKER, localVoiceLoaderFile(), path.join(resolveDataDirectory(), "whisper-models"), audioFile], { timeout: LOCAL_TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile(process.execPath, [LOCAL_WORKER, localVoiceLoaderFile(), path.join(resolveDataDirectory(), "whisper-models"), audioFile, language], { timeout: LOCAL_TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) { reject(new Error(`Whisper stopped: ${stderr.trim().split("\n").at(-1) || error.message}`)); return; }
       const { text, cut } = JSON.parse(stdout) as { text: string; cut: boolean };
       resolve(`${text.trim()}${cut ? "\n[Only the first 10 minutes were transcribed.]" : ""}`);
@@ -51,12 +99,12 @@ function runLocalWorker(audioFile: string): Promise<string> {
 // One at a time: each run uses every core, and running them together would only slow them all down.
 let queue: Promise<unknown> = Promise.resolve();
 
-async function transcribeLocally(audio: Buffer): Promise<string> {
+async function transcribeLocally(audio: Buffer, language: VoiceSettings["language"]): Promise<string> {
   const folder = await mkdtemp(path.join(os.tmpdir(), "joint-bob-voice-"));
   try {
     const file = path.join(folder, "audio");
     await writeFile(file, audio, { mode: 0o600 });
-    const words = queue.then(() => runLocalWorker(file));
+    const words = queue.then(() => runLocalWorker(file, language));
     queue = words.catch(() => undefined);
     return await words;
   } finally { await rm(folder, { recursive: true, force: true }); }
@@ -64,8 +112,11 @@ async function transcribeLocally(audio: Buffer): Promise<string> {
 
 /** The words in some audio, or null when nothing here can transcribe it. Empty when it holds no speech. */
 export async function transcribeAudio(projectId: string, audio: Buffer, name: string, mimeType: string): Promise<string | null> {
-  const engine = transcriptionEngine(projectId);
-  if (engine === "local") return transcribeLocally(audio);
-  if (engine === "elevenlabs") return transcribeWithElevenLabs((elevenLabsKey(projectId) as { key: string }).key, audio, name, mimeType);
+  const settings = getVoiceSettings(), engine = transcriptionEngine(projectId, settings);
+  if (engine === "local") return transcribeLocally(audio, settings.language);
+  if (engine === "openai") return transcribeWithOpenAI(keyOf(openAiKey(projectId))!, audio, name, mimeType, settings);
+  if (engine === "elevenlabs") return transcribeWithElevenLabs(keyOf(elevenLabsKey(projectId))!, audio, name, mimeType);
+  // Whisper chosen but not here yet: it is installed now, so the next recording can use it.
+  if (settings.listen === "local") startLocalVoiceInstall().catch(() => undefined);
   return null;
 }

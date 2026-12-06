@@ -20,6 +20,7 @@ import { loadNtfyServicesPanel } from "./ntfy.js";
 import { loadErrorReportingSettings } from "./error-reporting-settings.js";
 import { loadErrorPublicationSettings } from "./error-publication-settings.js";
 import { loadStorySettings } from "./story-settings.js";
+import { loadVoiceSettings } from "./voice-settings.js";
 import { loadMfaSettings } from "./mfa.js";
 import { loadRoutingConfigs, saveDirtyRoutingConfig } from "./routing-configs.js";
 import { loadLearning } from "./learning.js";
@@ -129,7 +130,7 @@ function renderClientLogs() {
 }
 
 // These panels guard their own loading and do not depend on Save settings.
-const ownLoading = (panel) => ["settingsPanel-cluster", "settingsPanel-relay", "settingsPanel-browser", "settingsPanel-node", "settingsPanel-users", "settingsPanel-file-sync", "settingsPanel-workspace-cleanup", "settingsPanel-automation-tags", "settingsPanel-story", "settingsPanel-guardian", "settingsPanel-system-ai"].includes(panel.id);
+const ownLoading = (panel) => ["settingsPanel-cluster", "settingsPanel-relay", "settingsPanel-browser", "settingsPanel-node", "settingsPanel-users", "settingsPanel-file-sync", "settingsPanel-workspace-cleanup", "settingsPanel-automation-tags", "settingsPanel-story", "settingsPanel-voice", "settingsPanel-guardian", "settingsPanel-system-ai"].includes(panel.id);
 
 /** Shows one settings panel and hides the rest, keeping the tablist's roving tabindex correct. */
 function selectSettingsTab(requested) {
@@ -172,6 +173,7 @@ function selectSettingsTab(requested) {
   if (name === "workspace-cleanup") void loadWorkspaceCleanupSettings();
   if (name === "connections") void loadProviderProfiles().catch((error) => toast.error(error.message));
   if (name === "story") void loadStorySettings().catch((error) => toast.error(error.message));
+  if (name === "voice") void loadVoiceSettings().catch((error) => toast.error(error.message));
   if (name === "git") void loadGitReviewerSettings().catch((error) => toast.error(error.message));
   if (name === "conversations") void loadConversationChatSettings().catch((error) => toast.error(error.message));
   if (name === "users") void loadUsers().catch((error) => toast.error(error.message));

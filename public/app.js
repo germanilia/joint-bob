@@ -78,6 +78,7 @@ import "./app/worktrees.js";
 import "./app/terminal.js";
 import "./app/ownership.js";
 import "./app/composer.js";
+import "./app/composer-voice.js";
 import "./app/saved-commands.js";
 import "./app/secrets.js";
 import "./app/browser-login.js";

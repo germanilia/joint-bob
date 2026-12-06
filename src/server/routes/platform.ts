@@ -16,7 +16,9 @@ import { ntfyServiceSchema, pushSubscribeSchema, pushUnsubscribeSchema, sharedNt
 import { app } from "../state.js";
 import { GitReviewError } from "../../git-review.js";
 import { DEFAULT_STORY_INSTRUCTIONS, KOKORO_VOICES, STORY_LOCATIONS, STORY_LOCATION_LABELS, getStorySettings, storySettingsSchema, updateStorySettings, voiceLabel } from "../../story-settings.js";
-import { localVoiceStatus, startLocalVoiceInstall, testStoryVoice, updateLocalVoice } from "../story-voice.js";
+import { localVoiceStatus, replyEngine, startLocalVoiceInstall, testStoryVoice, updateLocalVoice } from "../story-voice.js";
+import { getVoiceSettings, LISTEN_ENGINES, OPENAI_LISTEN_MODELS, OPENAI_VOICES, REPLY_ENGINES, updateVoiceSettings, voiceSettingsSchema } from "../../voice-settings.js";
+import { isBrowserRecording, transcribeAudio, transcriptionEngine, transcriptionUnavailable } from "../speech-to-text.js";
 import { getClusterNode } from "../../cluster.js";
 import { isTrustedTwin, listSharingClusterMembers, listSharingMemberships } from "../../cluster-sharing-policy.js";
 import { clusterV2Database } from "../../cluster-v2-store.js";
@@ -251,6 +253,58 @@ app.post("/api/story-settings/local-voice/install", async (_request, response, n
     if (error instanceof GitReviewError) { sendError(response, error.status, error.message); return; }
     next(error);
   }
+});
+
+// Settings → Voice: how this machine listens to recordings and speaks replies. `projectId` shows what that project would use.
+function voiceSettingsView(projectId: string | null) {
+  updateLocalVoice();
+  const settings = getVoiceSettings();
+  return {
+    settings,
+    choices: { listen: LISTEN_ENGINES, reply: REPLY_ENGINES, openaiListenModels: OPENAI_LISTEN_MODELS, openaiVoices: OPENAI_VOICES },
+    local: localVoiceStatus(),
+    ...(projectId ? { project: { listen: transcriptionEngine(projectId, settings), reply: replyEngine(projectId, null, settings.reply) } } : {}),
+  };
+}
+const projectQuery = (request: Request) => typeof request.query.projectId === "string" && request.query.projectId ? request.query.projectId : null;
+
+app.get("/api/voice-settings", (request, response) => {
+  response.json(voiceSettingsView(projectQuery(request)));
+});
+
+// The engines serve everyone on this machine and Telegram, so the machine's administrator chooses them.
+app.put("/api/voice-settings", requireAdmin, async (request, response) => {
+  const parsed = voiceSettingsSchema.safeParse(request.body);
+  if (!parsed.success) { sendError(response, 400, `Invalid voice settings: ${parsed.error.issues[0].path.join(".")} ${parsed.error.issues[0].message}`); return; }
+  const settings = updateVoiceSettings(parsed.data);
+  // Choosing this computer's engine installs it right away, so it works without another step.
+  const local = localVoiceStatus();
+  if ((settings.listen === "local" || settings.reply === "kokoro") && local.allowed && !local.installed) await startLocalVoiceInstall().catch(() => undefined);
+  response.json(voiceSettingsView(projectQuery(request)));
+});
+
+const VOICE_MAX_BYTES = 10 * 1024 * 1024;
+const transcribeRequest = z.object({
+  audio: z.string().min(1).max(Math.ceil(VOICE_MAX_BYTES / 3) * 4, "The recording is larger than 10 MB").regex(/^[A-Za-z0-9+/]*={0,2}$/, "The recording is not base64"),
+  mimeType: z.string().min(1).max(100),
+  projectId: z.string().min(1).max(200).nullable(),
+}).strict();
+
+// A recording from the message box, as words to edit and send. The open project's keys are used when it is on this machine.
+app.post("/api/voice/transcribe", async (request, response, next) => {
+  try {
+    const parsed = transcribeRequest.safeParse(request.body);
+    if (!parsed.success) { sendError(response, 400, parsed.error.issues[0].message); return; }
+    const input = parsed.data, type = input.mimeType.split(";")[0].trim().toLowerCase(), audio = Buffer.from(input.audio, "base64");
+    if (!isBrowserRecording(type, audio)) { sendError(response, 415, "The recording is not audio this box takes"); return; }
+    const projectId = input.projectId && await projectVisible(input.projectId) ? input.projectId : "";
+    let words: string | null;
+    try { words = await transcribeAudio(projectId, audio, `voice.${type.split("/")[1]}`, type); }
+    catch (error) { sendError(response, 502, `The recording could not be transcribed: ${error instanceof Error ? error.message : String(error)}`); return; }
+    if (words === null) { sendError(response, 409, transcriptionUnavailable(projectId)); return; }
+    if (!words.trim()) { sendError(response, 422, "No words were heard in the recording"); return; }
+    response.json({ text: words.trim() });
+  } catch (error) { next(error); }
 });
 
 const testVoiceRequest = z.object({ who: z.enum(["host", "cohost"]) }).strict();

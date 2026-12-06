@@ -14,6 +14,7 @@ import { assistantLoginProfileIds, getPersonalAssistantById, personalAssistantDa
 import { resourceInventory } from '../../resource-inventory.js';
 import { saveSecretAccount } from '../../secrets.js';
 import { KOKORO_VOICES, voiceLabel } from '../../story-settings.js';
+import { OPENAI_VOICES } from '../../voice-settings.js';
 import { getProject } from '../../store.js';
 import { requireTeamMember } from '../../assistant-teams/access.js';
 import { startTeamVoiceRequest, teamReplySpeech, TEAM_VOICE_MAX_BYTES } from '../../assistant-teams/voice.js';
@@ -258,6 +259,7 @@ export function registerAssistantTeamUxRoutes(): void {
       voice: {
         local: localVoiceStatus(),
         kokoroVoices: KOKORO_VOICES.map(id => ({ id, label: voiceLabel(id) })),
+        openaiVoices: OPENAI_VOICES,
       },
     };
   }));

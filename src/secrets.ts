@@ -723,19 +723,22 @@ function projectRepoOwner(project: string): string | undefined {
 }
 
 /**
- * The API key of the ElevenLabs account attached to a project. The narrowest level that has one decides, and two at that
- * level are a conflict the owner has to resolve, so no key is guessed.
+ * The API key of the account of one provider attached to a project. The narrowest level that has one decides, and two at
+ * that level are a conflict the owner has to resolve, so no key is guessed.
  */
-export function elevenLabsKey(project: string): { key: string } | { conflict: number } | undefined {
-  const accounts = resolved(project).filter(({ row }) => row.provider === "elevenlabs");
+function providerKey(project: string, provider: SecretProvider, variable: string): { key: string } | { conflict: number } | undefined {
+  const accounts = resolved(project).filter(({ row }) => row.provider === provider);
   for (const scope of ["conversation", "project", "workspace"] as const) {
     const here = accounts.filter((account) => account.scope === scope);
     if (here.length > 1) return { conflict: here.length };
-    const key = here.length ? storedVariables(here[0].row).find(({ name }) => name === "ELEVENLABS_API_KEY")?.value : undefined;
+    const key = here.length ? storedVariables(here[0].row).find(({ name }) => name === variable)?.value : undefined;
     if (key) return { key };
   }
   return undefined;
 }
+export const elevenLabsKey = (project: string) => providerKey(project, "elevenlabs", "ELEVENLABS_API_KEY");
+/** OpenAI listens and speaks in Hebrew as well as English, with the project's own key. */
+export const openAiKey = (project: string) => providerKey(project, "openai", "OPENAI_API_KEY");
 
 export function genericSecretEnvironment(project: string, conversation?: SecretConversation): NodeJS.ProcessEnv {
   const values: NodeJS.ProcessEnv = {};

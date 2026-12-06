@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { OPENAI_VOICES } from '../voice-settings.js';
 import { announceTeamChange } from './invalidation.js';
 export { announceTeamChange, onTeamChange, scheduleTeamChange } from './invalidation.js';
 import path from 'node:path';
@@ -23,7 +24,9 @@ export interface TeamSettings {
   askThreshold: number;
   actThreshold: number;
   allowBob?: boolean;
-  voiceProvider?: 'kokoro' | 'elevenlabs';
+  voiceProvider?: 'kokoro' | 'openai' | 'elevenlabs' | null;
+  /** The OpenAI voice its answers are read in, when OpenAI speaks them. */
+  openaiVoice?: (typeof OPENAI_VOICES)[number];
   kokoroVoice?: string;
   /** In a Telegram group: answer only messages addressed to the team, or read the whole conversation (the default). */
   telegramListening?: 'addressed' | 'all';

@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import { OPENAI_VOICES } from '../../voice-settings.js';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
@@ -37,7 +38,9 @@ const settings = z.object({
   askThreshold: z.number().finite(),
   actThreshold: z.number().finite(),
   allowBob: z.boolean().optional(),
-  voiceProvider: z.enum(['kokoro', 'elevenlabs']).optional(),
+  // null: this machine's choice in Settings → Voice.
+  voiceProvider: z.enum(['kokoro', 'openai', 'elevenlabs']).nullable().optional(),
+  openaiVoice: z.enum(OPENAI_VOICES).optional(),
   kokoroVoice: z.string().min(1).max(40).optional(),
   telegramListening: z.enum(['addressed', 'all']).optional(),
 }).strict();

@@ -7,7 +7,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolveDataDirectory } from "../data-directory.js";
 import { GitReviewError } from "../git-review.js";
-import { elevenLabsKey } from "../secrets.js";
+import { elevenLabsKey, openAiKey } from "../secrets.js";
+import { getVoiceSettings, type ReplyEngine, type VoiceSettings } from "../voice-settings.js";
 import { getStorySettings, type StorySettings } from "../story-settings.js";
 import { storyVoiceDirectory } from "../story-scripts.js";
 
@@ -28,6 +29,9 @@ const ELEVEN_MODEL = "eleven_flash_v2_5";
 /** Speaks the most languages, Hebrew included, which a person's answer may be in. */
 const ELEVEN_REPLY_MODEL = "eleven_v3";
 export const elevenLabsApi = (): string => process.env.JOINT_BOB_ELEVENLABS_API || "https://api.elevenlabs.io";
+export const openAiApi = (): string => process.env.JOINT_BOB_OPENAI_API || "https://api.openai.com";
+/** Speaks Hebrew as well as English, in the voice chosen in Settings → Voice. */
+const OPENAI_SPEECH_MODEL = "gpt-4o-mini-tts";
 export const NARRATION_LIMIT = 2_500;
 
 export type VoiceProvider = "kokoro" | "elevenlabs";
@@ -264,13 +268,47 @@ export async function speakWithElevenLabs(apiKey: string, voice: string, text: s
 /** Kokoro's voices are all English, so a letter from another script would come out as noise. */
 export const kokoroCanSay = (text: string): boolean => !/[^\p{Script=Latin}\P{L}]/u.test(text);
 
+async function openAiSpeech(apiKey: string, voice: string, text: string, fetchImpl: typeof fetch): Promise<Buffer> {
+  const response = await fetchImpl(`${openAiApi()}/v1/audio/speech`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: OPENAI_SPEECH_MODEL, voice, input: text, response_format: "mp3" }),
+    signal: AbortSignal.timeout(120_000),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: { message?: string } } | null;
+    throw new GitReviewError(502, `OpenAI refused the speech (${response.status}): ${body?.error?.message ?? response.statusText}`);
+  }
+  return Buffer.from(await response.arrayBuffer());
+}
+
+const keyOf = (found: { key: string } | { conflict: number } | undefined): string | undefined => found && "key" in found ? found.key : undefined;
+const REPLY_ORDER: ReplyEngine[] = ["kokoro", "openai", "elevenlabs"];
+
 /**
- * Speech for an answer, or null when nothing here can say it. Uses the engine and host voice chosen in Settings → Activity overview,
- * or the `settings` given (a team's own voice); it isn't kept on disk like a story's lines.
+ * The engine that speaks a reply: the one chosen in Settings → Voice (or a team's own) when it is ready and can say the
+ * text, otherwise the first that can. Kokoro speaks only English, so a Hebrew answer goes to OpenAI or ElevenLabs.
+ * `text` null asks only whether some engine is ready.
  */
-export async function speakReply(projectId: string, text: string, fetchImpl: typeof fetch = fetch, settings: StorySettings = getStorySettings()): Promise<Buffer | null> {
-  if (narrationProvider(projectId, settings).provider === "kokoro" && kokoroCanSay(text)) return kokoroSpeech(settings.hostVoice, settings.speed, text);
-  const eleven = elevenLabsKey(projectId);
-  if (settings.voiceProvider !== "kokoro" && eleven && "key" in eleven) return elevenLabsSpeech(eleven.key, settings.elevenHostVoice, text, ELEVEN_REPLY_MODEL, fetchImpl);
+export function replyEngine(projectId: string, text: string | null, chosen: VoiceSettings["reply"] = getVoiceSettings().reply): ReplyEngine | null {
+  const kokoro = localVoiceStatus();
+  const ready: Record<ReplyEngine, () => boolean> = {
+    kokoro: () => kokoro.allowed && kokoro.installed && (text === null || kokoroCanSay(text)),
+    openai: () => Boolean(keyOf(openAiKey(projectId))),
+    elevenlabs: () => Boolean(keyOf(elevenLabsKey(projectId))),
+  };
+  const order = chosen === "auto" ? REPLY_ORDER : [chosen, ...REPLY_ORDER.filter(engine => engine !== chosen)];
+  return order.find(engine => ready[engine]()) ?? null;
+}
+
+/**
+ * Speech for an answer, or null when nothing here can say it. The engine and OpenAI voice come from Settings → Voice, or
+ * from `voice` (a team's own choice); Kokoro and ElevenLabs speak in the host voice of `settings`. Not kept on disk.
+ */
+export async function speakReply(projectId: string, text: string, fetchImpl: typeof fetch = fetch, settings: StorySettings = getStorySettings(), voice: Pick<VoiceSettings, "reply" | "openaiVoice"> = getVoiceSettings()): Promise<Buffer | null> {
+  const engine = replyEngine(projectId, text, voice.reply);
+  if (engine === "kokoro") return kokoroSpeech(settings.hostVoice, settings.speed, text);
+  if (engine === "openai") return openAiSpeech(keyOf(openAiKey(projectId))!, voice.openaiVoice, text, fetchImpl);
+  if (engine === "elevenlabs") return elevenLabsSpeech(keyOf(elevenLabsKey(projectId))!, settings.elevenHostVoice, text, ELEVEN_REPLY_MODEL, fetchImpl);
   return null;
 }

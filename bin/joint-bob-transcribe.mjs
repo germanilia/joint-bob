@@ -11,7 +11,8 @@ const RATE = 16_000;
 const MAX_SECONDS = 10 * 60;
 const CHUNK_SECONDS = 30;
 
-const [loader, cacheDir, audioFile] = process.argv.slice(2);
+// The language chosen in Settings → Voice, or "auto" to let the model tell from the first seconds.
+const [loader, cacheDir, audioFile, chosenLanguage = "auto"] = process.argv.slice(2);
 os.setPriority(Math.max(os.getPriority(), 10)); // Keep an inherited lower priority instead of trying to raise it.
 const { env, ffmpegPath, pipeline, Tensor } = await import(pathToFileURL(loader).href);
 env.cacheDir = cacheDir;
@@ -34,5 +35,6 @@ async function detectLanguage() {
   return best[0].slice(2, -2);
 }
 
-const { text } = await transcriber(audio, { language: await detectLanguage(), task: "transcribe", chunk_length_s: CHUNK_SECONDS, stride_length_s: 5 });
+const language = chosenLanguage === "auto" ? await detectLanguage() : chosenLanguage;
+const { text } = await transcriber(audio, { language, task: "transcribe", chunk_length_s: CHUNK_SECONDS, stride_length_s: 5 });
 process.stdout.write(JSON.stringify({ text, cut }), () => process.exit(0));

@@ -14,7 +14,7 @@ import { WebhookResourceError } from "../webhook-resources.js";
 import { createWebhook, deleteWebhook, getWebhook, recordWebhookDelivery, webhookDeliveries, webhookInputSchema, type Webhook, type WebhookAttachment } from "../webhooks.js";
 import { GitReviewError } from "../git-review.js";
 import { transcribeAudio, transcriptionEngine } from "./speech-to-text.js";
-import { localVoiceStatus, narrationProvider, speakReply, startLocalVoiceInstall, updateLocalVoice } from "./story-voice.js";
+import { localVoiceStatus, replyEngine, speakReply, startLocalVoiceInstall, updateLocalVoice } from "./story-voice.js";
 import { acceptWebhookCall } from "./webhooks.js";
 import { urlBases } from "./routes/webhooks.js";
 import type { DatabaseSync } from "node:sqlite";
@@ -207,7 +207,7 @@ async function runTurn(db: DatabaseSync, webhook: Webhook, known: TelegramConnec
   await mkdir(replyFolder, { recursive: true, mode: 0o700 });
   const fileNames = attachments.map(file => file.name);
   const wantsVoice = known.voiceReplies && heard.files.some(isTelegramSpeech);
-  const notes = [...(spoken ? [TRANSCRIBED] : []), ...(unheard ? [NOT_TRANSCRIBED] : []), ...(wantsVoice && narrationProvider(assistant.projectId).provider ? [READ_ALOUD] : []), ...problems];
+  const notes = [...(spoken ? [TRANSCRIBED] : []), ...(unheard ? [NOT_TRANSCRIBED] : []), ...(wantsVoice && replyEngine(assistant.projectId, null) ? [READ_ALOUD] : []), ...problems];
   acceptWebhookCall(webhook, {
     method: "POST", headers: {}, query: "", body: turn.text, attachments, sender: { value: turn.senderId, label: turn.senderName },
     telegram: {
@@ -299,7 +299,7 @@ export async function telegramStatus(entry: PersonalAssistant) {
   const eleven = elevenLabsKey(entry.projectId);
   return {
     connected: true as const, botUsername: known.botUsername, readsAllGroupMessages: known.readsAllGroupMessages,
-    voice: { replies: known.voiceReplies, transcription: transcriptionEngine(entry.projectId), speech: narrationProvider(entry.projectId).provider, local: localVoiceStatus(), elevenLabsConflict: Boolean(eleven && "conflict" in eleven) },
+    voice: { replies: known.voiceReplies, transcription: transcriptionEngine(entry.projectId), speech: replyEngine(entry.projectId, null), local: localVoiceStatus(), elevenLabsConflict: Boolean(eleven && "conflict" in eleven) },
     owner: known.ownerUserId ? { id: known.ownerUserId, name: known.ownerName ?? known.ownerUserId } : null,
     waiting: access.filter(item => item.state === "pending"), allowed: access.filter(item => item.state === "approved"), blocked: access.filter(item => item.state === "blocked"),
     calls: webhookDeliveries(db, known.webhookId).slice(0, 8),

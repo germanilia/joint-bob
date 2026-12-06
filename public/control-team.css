@@ -317,11 +317,15 @@ body.focus-ui.teams-view:is(.view-projects, .view-sessions, .view-control) .shel
 .team-mic, .team-voice-mark::before, .team-phone-place-icon { --icon-mic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='2' width='6' height='12' rx='3'/%3E%3Cpath d='M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8'/%3E%3C/svg%3E"); }
 .team-mic { flex: none; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--field); color: var(--text); cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .team-mic::before { content: ""; width: 20px; height: 20px; background: currentColor; mask: var(--icon-mic) center / contain no-repeat; }
-.team-send-row.is-recording > .team-mic { border-color: transparent; background: var(--danger); color: #fff; }
-.team-send-row.is-recording > .team-mic::before { mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 19V5m-6 6 6-6 6 6'/%3E%3C/svg%3E") center / contain no-repeat; }
+:is(.team-send-row, .composer-row).is-recording > .team-mic { border-color: transparent; background: var(--danger); color: #fff; }
+:is(.team-send-row, .composer-row).is-recording > .team-mic::before { mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 19V5m-6 6 6-6 6 6'/%3E%3C/svg%3E") center / contain no-repeat; }
 .team-recording { display: none; }
-.team-send-row.is-recording > .team-recording { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 44px; }
+:is(.team-send-row, .composer-row).is-recording > .team-recording { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 44px; }
 .team-send-row.is-recording > :is(textarea, [data-testid="team-work-send"]) { display: none; }
+/* The message box's microphone (composer-voice.js): while it records, the recording line takes the row. */
+.composer-row.is-recording > :is(textarea, #sendButton, #savedCommandsButton, #attachButton) { display: none; }
+.composer-row > .team-mic { width: 38px; height: 38px; }
+.composer-row > .team-mic[aria-busy="true"] { opacity: .55; cursor: progress; }
 .team-recording-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
 .team-recording-label { color: var(--muted); font-size: 14px; }
 .team-recording-time { font-variant-numeric: tabular-nums; font-weight: 650; }
@@ -342,7 +346,7 @@ body.focus-ui.teams-view:is(.view-projects, .view-sessions, .view-control) .shel
 html:is([data-motion="playful"], [data-motion="calm"]) .team-enter { animation: team-rise .42s var(--m-ease) both; }
 html:is([data-motion="playful"], [data-motion="calm"]) .team-enter > .team-msg-me { animation: team-from-right .42s var(--m-ease) both; }
 html:is([data-motion="playful"], [data-motion="calm"]) .team-thinking { animation: team-breathe 1.8s ease-in-out infinite; }
-html:is([data-motion="playful"], [data-motion="calm"]) .team-send-row.is-recording > .team-mic { animation: team-ring 1.2s ease-out infinite; }
+html:is([data-motion="playful"], [data-motion="calm"]) :is(.team-send-row, .composer-row).is-recording > .team-mic { animation: team-ring 1.2s ease-out infinite; }
 html:is([data-motion="playful"], [data-motion="calm"]) .team-recording-dot { animation: team-blink 1s ease-in-out infinite; }
 html:is([data-motion="playful"], [data-motion="calm"]) body.teams-view button { transition: transform .18s var(--m-ease), background-color .2s, color .2s, box-shadow .2s; }
 html:is([data-motion="playful"], [data-motion="calm"]) body.teams-view button:active:not(:disabled) { transform: scale(.94); transition-duration: .06s; }

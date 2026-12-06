@@ -1060,6 +1060,7 @@
           <button class="settings-tab" type="button" data-settings-tab="system-ai" role="tab" id="settingsTab-system-ai" aria-controls="settingsPanel-system-ai" aria-selected="false" tabindex="-1" data-testid="settings-tab-system-ai" data-admin-only><span class="settings-tab-icon" style="--tile:#6366f1" aria-hidden="true">🧠</span><span class="settings-tab-label">System AI</span></button>
           <button class="settings-tab" type="button" data-settings-tab="guardian" role="tab" id="settingsTab-guardian" aria-controls="settingsPanel-guardian" aria-selected="false" tabindex="-1" data-testid="settings-tab-guardian" data-admin-only><span class="settings-tab-icon" style="--tile:#dc2626" aria-hidden="true">🛡️</span><span class="settings-tab-label">Guardian</span></button>
           <button class="settings-tab" type="button" data-settings-tab="story" role="tab" id="settingsTab-story" aria-controls="settingsPanel-story" aria-selected="false" tabindex="-1" data-testid="settings-tab-story"><span class="settings-tab-icon" style="--tile:#ec4899" aria-hidden="true">🎙</span><span class="settings-tab-label">Activity overview</span></button>
+          <button class="settings-tab" type="button" data-settings-tab="voice" role="tab" id="settingsTab-voice" aria-controls="settingsPanel-voice" aria-selected="false" tabindex="-1" data-testid="settings-tab-voice" data-admin-only><span class="settings-tab-icon" style="--tile:#f97316" aria-hidden="true">🎤</span><span class="settings-tab-label">Voice</span></button>
           </div>
           <div class="settings-group" data-settings-group="access" role="none">
           <div class="settings-group-label" role="presentation" data-testid="settings-group-access">Access</div>
@@ -1966,6 +1967,45 @@
           <p class="settings-hint" data-admin-only>Maximum changed files in worktree PRs, PR details, and PR explanations on this node. Default 1,000; GitHub lists at most 3,000.</p>
           <label data-admin-only>PR timeout (seconds)<input type="number" id="settingsGitPullTimeoutSeconds" min="60" max="3600" step="1" value="360" required data-testid="settings-git-pull-timeout-seconds" /></label>
           <p class="settings-hint" data-admin-only>How long a worktree command waits for this node before it reports that the outcome is unknown. Default 360 seconds. Applies to conversations that start after you save.</p>
+        </section>
+        <section class="settings-panel" id="settingsPanel-voice" role="tabpanel" aria-labelledby="settingsTab-voice" tabindex="0" data-testid="settings-panel-voice" data-admin-only hidden>
+          <p class="settings-hint">How this computer turns recordings into words, in the message box, a team's chat and Telegram, and which voice reads replies aloud. OpenAI and ElevenLabs use the key of the project they work for: add a secret account of type OpenAI or ElevenLabs (Settings → Secrets) and attach it to the project or its workspace. OpenAI speaks and understands Hebrew as well as English.</p>
+          <fieldset class="phase-settings">
+            <legend>Listening</legend>
+            <label>Speech to text<select id="voiceListen" data-testid="voice-listen">
+              <option value="auto">Automatic: this computer, then OpenAI, then ElevenLabs</option>
+              <option value="local">Whisper on this computer (installs once, no key)</option>
+              <option value="openai">OpenAI</option>
+              <option value="elevenlabs">ElevenLabs</option>
+            </select></label>
+            <label>OpenAI model<select id="voiceOpenaiListenModel" data-testid="voice-openai-listen-model">
+              <option value="gpt-4o-transcribe">gpt-4o-transcribe (most accurate)</option>
+              <option value="gpt-4o-mini-transcribe">gpt-4o-mini-transcribe (cheaper)</option>
+              <option value="whisper-1">whisper-1</option>
+            </select></label>
+            <label>Language<select id="voiceLanguage" data-testid="voice-language">
+              <option value="auto">Detect it</option>
+              <option value="en">English</option>
+              <option value="he">Hebrew</option>
+            </select></label>
+          </fieldset>
+          <fieldset class="phase-settings">
+            <legend>Replies read aloud</legend>
+            <label>Voice engine<select id="voiceReply" data-testid="voice-reply">
+              <option value="auto">Automatic: this computer for English, then OpenAI, then ElevenLabs</option>
+              <option value="kokoro">Kokoro on this computer (English only)</option>
+              <option value="openai">OpenAI (Hebrew and English)</option>
+              <option value="elevenlabs">ElevenLabs</option>
+            </select></label>
+            <label>OpenAI voice<select id="voiceOpenaiVoice" data-testid="voice-openai-voice"></select></label>
+            <p class="settings-hint">A reply the chosen engine cannot say, such as Hebrew for Kokoro, is read by the next engine that can.</p>
+          </fieldset>
+          <fieldset class="phase-settings">
+            <legend>This computer</legend>
+            <p id="voiceLocalStatus" class="settings-hint" role="status" data-testid="voice-local-status"></p>
+            <button type="button" class="ghost compact" id="voiceLocalInstall" data-testid="voice-local-install" hidden>Install local voice</button>
+          </fieldset>
+          <p id="voiceStatus" class="settings-hint" role="status" data-testid="voice-status"></p>
         </section>
         <section class="settings-panel" id="settingsPanel-story" role="tabpanel" aria-labelledby="settingsTab-story" tabindex="0" data-testid="settings-panel-story" hidden>
           <p>Activity overview turns a change story into a movie drawn on paper: Maya and Jonah explain what changed, how it works and why, in places that follow the mood of each chapter, while each chapter's slide is drawn on the board between them. Saved on this node, which writes the story and speaks it. A story and its podcast are kept for two days, then deleted, and they are shared with the other machines that share the project.</p>

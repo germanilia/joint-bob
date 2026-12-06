@@ -606,3 +606,15 @@ test("the ElevenLabs key comes from an account of type ElevenLabs, at the narrow
     assert.match(secrets.agentCredentialContext("project-a"), /ElevenLabs/i);
   });
 });
+
+test("an OpenAI key comes only from an attached OpenAI account", async () => {
+  await withSecrets("openai-key", async secrets => {
+    const key = (value: string) => [{ name: "OPENAI_API_KEY", kind: "value" as const, value }];
+    const custom = await secrets.saveSecretAccount({ label: "Custom openai", provider: "custom", variables: key("custom-key") });
+    await secrets.setScopeSecretAccounts("project", "project-a", [custom.id]);
+    assert.equal(secrets.openAiKey("project-a"), undefined);
+    const typed = await secrets.saveSecretAccount({ label: "OpenAI", provider: "openai", variables: key("typed-key") });
+    await secrets.setScopeSecretAccounts("workspace", "work", [typed.id]);
+    assert.deepEqual(secrets.openAiKey("project-a"), { key: "typed-key" });
+  });
+});

@@ -816,26 +816,33 @@ async function renderSettingsWorkspace(url, readiness) {
   for (const field of [nameField, ask, act]) field.addEventListener('input', () => { editingSettings = true; });
   coreCard.append(thresholds);
 
-  // Voice Briefs Engine (Kokoro vs ElevenLabs)
-  coreCard.append(makeNode('h4', '', 'Voice Briefs Engine'));
+  // The voice that reads the team's answers: this machine's choice (Settings → Voice), or the team's own.
+  coreCard.append(makeNode('h4', '', 'Voice for spoken answers'));
   const voiceBar = makeNode('div', 'team-inline-bar');
   const voiceProvider = document.createElement('select');
   voiceProvider.dataset.testid = 'team-voice-provider';
   voiceProvider.append(
-    new Option(`Joint Bob Local Voice (Kokoro)${catalogRes?.voice?.local?.installed ? ' · Ready' : ''}`, 'kokoro'),
+    new Option("This machine's choice (Settings → Voice)", ''),
+    new Option(`Kokoro on the team machine, English only${catalogRes?.voice?.local?.installed ? ' · Ready' : ''}`, 'kokoro'),
+    new Option('OpenAI (Hebrew and English)', 'openai'),
     new Option('ElevenLabs (cloud voice)', 'elevenlabs'),
   );
-  voiceProvider.value = team.settings.voiceProvider || 'kokoro';
+  voiceProvider.value = team.settings.voiceProvider || '';
+  const openaiVoice = document.createElement('select');
+  openaiVoice.dataset.testid = 'team-openai-voice';
+  for (const v of catalogRes?.voice?.openaiVoices ?? ['coral']) openaiVoice.append(new Option(v[0].toUpperCase() + v.slice(1), v));
+  openaiVoice.value = team.settings.openaiVoice || 'coral';
+  openaiVoice.addEventListener('change', () => { editingSettings = true; });
   const kokoroVoice = document.createElement('select');
   kokoroVoice.dataset.testid = 'team-kokoro-voice';
   for (const v of catalogRes?.voice?.kokoroVoices ?? [{ id: 'af_heart', label: 'Heart · American, female' }]) {
     kokoroVoice.append(new Option(v.label, v.id));
   }
   kokoroVoice.value = team.settings.kokoroVoice || 'af_heart';
-  const syncVoice = () => { kokoroVoice.hidden = voiceProvider.value !== 'kokoro'; };
+  const syncVoice = () => { kokoroVoice.hidden = voiceProvider.value !== 'kokoro'; openaiVoice.hidden = voiceProvider.value !== 'openai'; };
   voiceProvider.addEventListener('change', () => { editingSettings = true; syncVoice(); });
   syncVoice();
-  voiceBar.append(voiceProvider, kokoroVoice);
+  voiceBar.append(voiceProvider, kokoroVoice, openaiVoice);
   coreCard.append(voiceBar);
 
   const saveBtn = button('Save team settings', 'team-settings-save', async () => {
@@ -850,8 +857,9 @@ async function renderSettingsWorkspace(url, readiness) {
           askThreshold: a / 100,
           actThreshold: b / 100,
           allowBob: bobBox.checked,
-          voiceProvider: voiceProvider.value,
+          voiceProvider: voiceProvider.value || null,
           kokoroVoice: kokoroVoice.value,
+          ...(voiceProvider.value === 'openai' ? { openaiVoice: openaiVoice.value } : {}),
         },
       },
     });

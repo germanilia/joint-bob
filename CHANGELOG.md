@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.362.9 — 2026-12-06
+
+- **Settings → Voice:** choose how this computer turns recordings into words and which engine reads replies aloud, for the app, team chats and Telegram. Speech to text can be Whisper on this computer, OpenAI (gpt-4o-transcribe, gpt-4o-mini-transcribe or whisper-1) or ElevenLabs, with the language set to English, Hebrew or automatic. Replies can be spoken by Kokoro on this computer, OpenAI (gpt-4o-mini-tts, with a choice of voice) or ElevenLabs. Choosing this computer's engine downloads and installs it right away. OpenAI uses the OpenAI secret account attached to the project or its workspace.
+- **Hebrew replies are spoken:** Kokoro speaks only English, so a Hebrew answer now goes to OpenAI or ElevenLabs when the project has a key, even when Kokoro is the chosen engine. A team can still choose its own engine and OpenAI voice in its settings.
+- **Record into the message box:** the message box has a microphone, like a team's chat: hold it, or tap to start and stop. The recording is transcribed by the engine chosen in Settings → Voice, and the words are added to the box so you can read them over before sending.
+
 ## 2.362.8 — 2026-12-06
 
 - **Sending other instructions closes the Chief's waiting proposal:** when the Chief proposed changes to the team and you answered with different instructions instead of Apply or Reject, the proposal card stayed on screen and the Chief's turn kept waiting. Your new message now closes the proposals that were waiting for your decision, so the card goes away and the Chief continues from your new instructions. Proposals waiting for someone else stay.

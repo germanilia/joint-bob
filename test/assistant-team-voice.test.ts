@@ -46,7 +46,7 @@ test('a spoken request is sent as its transcript, marked as spoken, and its answ
   const settings = await getTeam(f.team.id);
   await saveTeamSettings(f.member, { ...settings.settings, voiceProvider: 'kokoro', kokoroVoice: 'am_michael' }, settings.revision, null);
   const said: { text: string; provider: string; voice: string }[] = [];
-  const speak: Speak = async (_projectId, text, voice) => { said.push({ text, provider: voice.voiceProvider, voice: voice.hostVoice }); return Buffer.from(`mp3:${said.length}`); };
+  const speak: Speak = async (_projectId, text, settings, voice) => { said.push({ text, provider: voice.reply, voice: settings.hostVoice }); return Buffer.from(`mp3:${said.length}`); };
   await assert.rejects(teamReplySpeech(f.member, request.id, speak), { status: 409, message: 'The answer has not arrived yet' });
   answer(f, request.assignments[0].id!, '**Done.** Table booked at 20:00.\n\n```\ncode is not read\n```\nSee https://example.com');
   const audio = await teamReplySpeech(f.member, request.id, speak);
@@ -87,7 +87,7 @@ test('a recording is checked before anything listens to it, and nobody outside t
   await assert.rejects(startTeamVoiceRequest(f.member, input(WEBM, 'audio/flac'), transcribe), { status: 415 });
   await assert.rejects(startTeamVoiceRequest(f.member, input(WEBM, 'text/plain'), transcribe), { status: 415 });
   assert.equal(listened, 0, 'refused recordings are never transcribed');
-  await assert.rejects(startTeamVoiceRequest(f.member, input(WEBM), async () => null), { status: 409, message: /Nothing on the team machine can transcribe speech/ });
+  await assert.rejects(startTeamVoiceRequest(f.member, input(WEBM), async () => null), { status: 409, message: /Nothing here can transcribe speech. Choose an engine in Settings → Voice/ });
   await assert.rejects(startTeamVoiceRequest(f.member, input(WEBM), async () => '   '), { status: 422 });
   await assert.rejects(startTeamVoiceRequest(f.member, input(WEBM), async () => { throw new Error('engine down'); }), { status: 502, message: /could not be transcribed: engine down/ });
 
@@ -116,7 +116,7 @@ test('the voice routes refuse a signed-out caller, an oversized or false recordi
     assert.equal((await api<any>(node, auth, 'POST', '/assistant-teams/no-such-team/voice-requests', body)).status, 404);
     const unheard = await api<any>(node, auth, 'POST', url, body);
     assert.equal(unheard.status, 409, JSON.stringify(unheard.body));
-    assert.match(unheard.body.error, /Nothing on the team machine can transcribe speech/);
+    assert.match(unheard.body.error, /Nothing here can transcribe speech. Choose an engine in Settings → Voice/);
     assert.equal((await api<any>(node, auth, 'GET', `/assistant-teams/${teamId}/requests/${'a'.repeat(64)}/voice`)).status, 404);
     assert.equal((await api<any>(node, auth, 'GET', `/assistant-teams/${teamId}/requests/not-a-request/voice`)).status, 400);
   } finally {
