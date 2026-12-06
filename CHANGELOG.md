@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.362.4 — 2026-12-06
+
+- **A team member's turn that stops now says why:** when a turn ended with an error, the conversation showed only "stopped without a result" and the error was dropped. The error is now kept, shown under the request as "couldn't answer: …", and written to the log.
+
 ## 2.362.3 — 2026-12-06
 
 - **Pressing a button in a team's chat shows that it was taken:** Stop, Cancel, Dismiss, Run again, and the buttons on approval and access cards now show a spinner and take no second press until their action is done. Before, nothing changed until the conversation refreshed, so a press looked lost.

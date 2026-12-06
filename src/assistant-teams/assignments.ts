@@ -304,11 +304,11 @@ function reportStopped(db:DatabaseSync,a:TeamAssignment):void {
  output(db,r,`${a.id}:stopped`,'clarify',say(db,a.teamId,`${a.role} stopped without a result${a.parentId?' (delegated work)':''}. Whatever it already did stays done. Send /retry ${r.id.slice(0,6)} to run the request again as a new one, or /cancel ${r.id.slice(0,6)} to drop it.`),a.id);
 }
 /** A busy provider's turn is run again by itself; any other turn without a result stays held for the person. */
-async function holdFailedTurn(a:TeamAssignment,startedAt:string):Promise<void> {
+async function holdFailedTurn(a:TeamAssignment,startedAt:string,thrown:string):Promise<void> {
  const failure=await teamTurnFailure(a,startedAt);
  const db=await assignmentDatabase(),current=work(db,a.id)!,latest=await getTeamAssignment(a.id);
  if(current.phase==='done'||latest?.state==='cancelled')return;
- current.phase='held';current.error=failure?.error;current.finishedAt=new Date().toISOString();
+ current.phase='held';current.error=failure?.error??thrown;current.finishedAt=new Date().toISOString();
  const attempt=current.retries??0,delay=failure?.retryable?TURN_RETRY_DELAYS_MS[attempt]:undefined;
  if(delay===undefined){
   a.state='uncertain';current.reason='dispatch_outcome_unknown';
@@ -350,7 +350,7 @@ async function dispatch(a:TeamAssignment):Promise<boolean> {
   a.state='running';w.phase='dispatched';w.reason=null;w.startedAt=startedAt;delete w.finishedAt;
   transaction(db,()=>{saveAssignment(db,a);saveWork(db,w);});
   try{const result=await runTeamTurn({assignment:a,message:w.message});await complete(a,result.text,result.conversationId);}
-  catch{await holdFailedTurn(a,startedAt);}
+  catch(error){console.error(`Team ${a.role} turn failed`,error);await holdFailedTurn(a,startedAt,error instanceof Error?error.message:String(error));}
  }catch(error){
   const db=await assignmentDatabase(),w=work(db,a.id);
   // Only pre-dispatch failures are known not to have run. Never reset uncertain runtime effects.
