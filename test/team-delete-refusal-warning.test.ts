@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
-const REFUSAL = "This team has work in progress: cancel it before deleting the team";
+const REFUSAL = "Disconnect this team from Telegram before deleting it";
 const apiSource = (await readFile("public/app/api.js", "utf8")).replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
 const teamSource = await readFile("public/app/control-team.js", "utf8");
 const deleteButtonSource = teamSource.match(/^const deleteButton = [\s\S]*?^};$/m)?.[0];
@@ -36,7 +36,7 @@ async function clickDelete(answer: { status: number; error: string }) {
   return { reported, errors, warnings, done };
 }
 
-test("a team delete refused for work in progress is a warning, with no error report", async () => {
+test("a team delete refused while on Telegram is a warning, with no error report", async () => {
   const result = await clickDelete({ status: 409, error: REFUSAL });
   assert.deepEqual(result.reported, []);
   assert.deepEqual(result.errors, []);

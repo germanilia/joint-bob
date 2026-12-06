@@ -103,8 +103,8 @@ test('a running team request is stopped from another machine, and its late answe
   } finally { release(); await stop(); }
 });
 
-// A cluster keeps one team: a member removes a spare one from their own machine. The host refuses while work is running.
-test('a team is deleted from another machine with its project, and not while its work runs', { timeout: 180_000 }, async () => {
+// A cluster keeps one team: a member removes a spare one from their own machine. Work still running is stopped first.
+test('a team is deleted from another machine with its project, stopping work that still runs', { timeout: 180_000 }, async () => {
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   const { host, member, hostAuth, memberAuth, team, requests, stop } = await startTeamHubFixture({ hold: () => held });
@@ -112,15 +112,7 @@ test('a team is deleted from another machine with its project, and not while its
     const sent = await api<any>(member, memberAuth, 'POST', `/team-hub/${team.id}/assign`, { role: 'qa', message: 'Busy work' });
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
     for (let i = 0; i < 300 && requests.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 100));
-    const busy = await api<any>(member, memberAuth, 'DELETE', `/team-hub/${team.id}`);
-    assert.equal(busy.status, 409, JSON.stringify(busy.body));
-    assert.match(busy.body.error, /work in progress/);
-    release();
-    for (let i = 0; i < 300; i++) {
-      const state = (await api<any>(member, memberAuth, 'GET', `/team-hub/${team.id}/requests`)).body.requests[0]?.state;
-      if (state === 'done' || state === 'stopped') break;
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
+    assert.equal((await api<any>(member, memberAuth, 'GET', `/team-hub/${team.id}/requests`)).body.requests[0]?.state, 'running');
 
     const deleted = await api<any>(member, memberAuth, 'DELETE', `/team-hub/${team.id}`);
     assert.equal(deleted.status, 200, JSON.stringify(deleted.body));

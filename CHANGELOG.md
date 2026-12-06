@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.361.2 — 2026-12-06
+
+- **Deleting a team no longer stalls on work it is not doing:** a team was refused with "This team has work in progress" whenever any of its requests was still marked open, including ones left waiting or queued that nothing was running. Deleting a team now cancels its unfinished work and stops any turn that is really running, then removes it. A team still connected to Telegram is still refused until it is disconnected.
+
 ## 2.361.1 — 2026-12-06
 
 - **No Delete for a team shared with you:** a team reached through another cluster it is shared with showed a Delete team button that could only fail. The button is gone there; the team is deleted from its own cluster.

@@ -748,18 +748,27 @@ function pickRequest(db:DatabaseSync,teamId:string,views:TeamRequestView[],ref:s
 export async function cancelTeamRequest(member:TeamMember,ref:string|null,chatId?:string):Promise<{request:TeamRequestView;stopFailures:number}> {
  await recheckTeamActor(member);await requireTeamExecution(member.teamId,member.accountId);
  const db=await assignmentDatabase(),request=pickRequest(db,member.teamId,requestViews(db,member.teamId),ref,['running','queued','needs_you','stopped'],chatId);
+ const stopFailures=await cancelAssignments(db,member.teamId,a=>a.rootId===request.id);
+ return {request:requestViews(db,member.teamId).find(view=>view.id===request.id)!,stopFailures};
+}
+/** Before a team is deleted: all its unfinished work is cancelled and any running turn is told to stop. */
+export async function cancelAllTeamWork(teamId:string):Promise<number> {
+ return cancelAssignments(await assignmentDatabase(),teamId,()=>true);
+}
+async function cancelAssignments(db:DatabaseSync,teamId:string,picked:(a:TeamAssignment)=>boolean):Promise<number> {
  // Where a running turn is must be read while it is still a live assignment: a cancelled one no longer resolves.
  const running:{role:TeamRole;turn:{projectId:string;engine:string;sessionId:string}|null}[]=[];
- for(const a of assignments(db,member.teamId).filter(a=>a.rootId===request.id&&a.state==='running')){
+ for(const a of assignments(db,teamId).filter(a=>picked(a)&&a.state==='running')){
   try{const {team,destination}=await teamAssignmentDestination(a);running.push({role:a.role,turn:{projectId:team.projectId,engine:destination.engine,sessionId:destination.sessionId}});}
   catch{running.push({role:a.role,turn:null});}
  }
  transaction(db,()=>{
-  for(const a of assignments(db,member.teamId).filter(a=>a.rootId===request.id&&!['completed','cancelled'].includes(a.state))){
+  const cancelled=assignments(db,teamId).filter(a=>picked(a)&&!['completed','cancelled'].includes(a.state));
+  for(const a of cancelled){
    a.state='cancelled';saveAssignment(db,a);
    const w=work(db,a.id);if(w&&w.phase!=='done'){w.phase='held';w.reason='cancelled_by_human';saveWork(db,w);}
   }
-  cancelPendingProposalsForRoot(db,member.teamId,request.id);
+  for(const rootId of new Set(assignments(db,teamId).filter(picked).map(a=>a.rootId)))cancelPendingProposalsForRoot(db,teamId,rootId);
  });
  let stopFailures=0;
  for(const {role,turn} of running){
@@ -769,8 +778,8 @@ export async function cancelTeamRequest(member:TeamMember,ref:string|null,chatId
    await stopConversationTurn({...turn,label:'Team cancel'});
   }catch(error){stopFailures++;console.warn(`Could not stop the running turn of ${role}: ${error instanceof Error?error.message:error}`);}
  }
- wakeTeamWork(member.teamId);
- return {request:requestViews(db,member.teamId).find(view=>view.id===request.id)!,stopFailures};
+ wakeTeamWork(teamId);
+ return stopFailures;
 }
 /** Runs a stopped request again as a NEW request: an unknown outcome is never replayed under its old identity. */
 export async function retryTeamRequest(member:TeamMember,ref:string|null,chatId?:string):Promise<{previous:TeamRequestView;request:TeamRequestView}> {

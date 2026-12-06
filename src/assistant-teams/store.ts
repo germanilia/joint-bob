@@ -185,10 +185,11 @@ export async function createTeam(member: ClusterMember, input: { projectId: stri
 }
 const OPEN_STATES: AssignmentState[] = ['accepted', 'queued', 'running', 'waiting_for_human'];
 /**
- * Removes a team's own records on its host. A team still connected to Telegram, or with work in progress, is refused:
- * disconnect the bot and finish or cancel its work first. The caller removes the team's project and workspace.
+ * Removes a team's own records on its host. A team still connected to Telegram is refused: disconnect the bot first.
+ * Its unfinished work is cancelled with `cancelWork` (running turns are stopped), as deleting removes its requests.
+ * The caller removes the team's project and workspace.
  */
-export async function deleteTeam(member: TeamMember): Promise<AssistantTeam> {
+export async function deleteTeam(member: TeamMember, cancelWork: (teamId: string) => Promise<unknown>): Promise<AssistantTeam> {
   await recheckTeamActor(member);
   const team = await getTeam(member.teamId);
   if (team.clusterId !== member.clusterId) throw new TeamError('Wrong cluster', 403);
@@ -196,8 +197,9 @@ export async function deleteTeam(member: TeamMember): Promise<AssistantTeam> {
   const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'assistant_team_%'").all() as { name: string }[]).map(row => row.name);
   const hasTeamColumn = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some(column => column.name === 'team_id');
   if (tables.includes('assistant_team_telegram') && db.prepare('SELECT 1 FROM assistant_team_telegram WHERE team_id=?').get(team.id)) throw new TeamError('Disconnect this team from Telegram before deleting it', 409);
+  await cancelWork(team.id);
   const records = (db.prepare('SELECT record FROM assistant_team_assignments WHERE team_id=?').all(team.id) as { record: string }[]).map(row => JSON.parse(row.record) as TeamAssignment);
-  if (records.some(assignment => OPEN_STATES.includes(assignment.state))) throw new TeamError('This team has work in progress: cancel it before deleting the team', 409);
+  if (records.some(assignment => OPEN_STATES.includes(assignment.state))) throw new TeamError('New work reached this team while it was being deleted: try again', 409);
   db.exec('BEGIN IMMEDIATE');
   try {
     // Rows keyed by an assignment or a message, not by the team, go first.
