@@ -7,12 +7,18 @@ import { openAppearance } from "./appearance.js";
 import { openTeamPicker } from "./control-team.js";
 import { currentControlView } from "./control-views.js";
 import { currentMobileView, setMobileView } from "./layout.js";
+import { releaseLabel } from "./release-version.js";
 import { openSpotlight } from "./spotlight.js";
 import { toast } from "./shell.js";
 import { state } from "./state.js";
 import { mobileFocusViewport } from "./focus-project-controls.js";
 
 const byId = (id) => document.getElementById(id);
+releaseLabel.then((label) => {
+  const version = document.createElement("small");
+  version.textContent = label;
+  byId("phoneHomeTop").querySelector(".ph-mark").after(version);
+});
 const body = document.body;
 const tabs = byId("phoneTabs");
 const tabsHome = document.createComment("The phone's tabs live here outside Settings");
