@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.362.8 — 2026-12-06
+
+- **Sending other instructions closes the Chief's waiting proposal:** when the Chief proposed changes to the team and you answered with different instructions instead of Apply or Reject, the proposal card stayed on screen and the Chief's turn kept waiting. Your new message now closes the proposals that were waiting for your decision, so the card goes away and the Chief continues from your new instructions. Proposals waiting for someone else stay.
+
 ## 2.362.7 — 2026-12-06
 
 - **The team chat on a phone:** the team picker above the chat is gone from the Teams page (the Teams place at the bottom chooses the team), and every message has a round avatar with initials beside it: yours on the right, the member's on the left.

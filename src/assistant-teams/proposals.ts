@@ -1029,22 +1029,7 @@ export async function createTeamProposal(assignmentId: string, rawInput: unknown
       const prior = JSON.parse(priorRow.record) as TeamProposal;
       const cancelled: TeamProposal = { ...prior, state: 'cancelled', decidedAt: new Date().toISOString(), error: `Superseded by revised proposal ${proposal.id}` };
       db.prepare("UPDATE assistant_team_proposals SET state='cancelled', record=? WHERE id=? AND team_id=? AND state='pending'").run(JSON.stringify(cancelled), prior.id, team.id);
-      if (prior.assignmentId !== assignment.id && !hasPendingTeamProposalForAssignment(db, prior.assignmentId)) {
-        const oldRow = db.prepare('SELECT record FROM assistant_team_assignments WHERE id=? AND team_id=?').get(prior.assignmentId, team.id) as { record: string } | undefined;
-        if (oldRow) {
-          const oldAssignment = JSON.parse(oldRow.record) as TeamAssignment;
-          if (oldAssignment.state === 'waiting_for_human') {
-            oldAssignment.state = 'completed';
-            db.prepare('UPDATE assistant_team_assignments SET record=? WHERE id=?').run(JSON.stringify(oldAssignment), oldAssignment.id);
-            const oldWorkRow = db.prepare('SELECT record FROM assistant_team_work WHERE assignment_id=?').get(oldAssignment.id) as { record: string } | undefined;
-            if (oldWorkRow) {
-              const oldWork = JSON.parse(oldWorkRow.record) as { reason?: string | null };
-              oldWork.reason = 'proposal_superseded';
-              db.prepare('UPDATE assistant_team_work SET record=? WHERE assignment_id=?').run(JSON.stringify(oldWork), oldAssignment.id);
-            }
-          }
-        }
-      }
+      if (prior.assignmentId !== assignment.id) endProposalWait(db, team.id, prior.assignmentId);
     }
     db.prepare('INSERT INTO assistant_team_proposals (id, team_id, assignment_id, root_id, state, record) VALUES (?, ?, ?, ?, ?, ?)')
       .run(proposal.id, proposal.teamId, proposal.assignmentId, proposal.rootId, proposal.state, JSON.stringify(proposal));
@@ -1073,6 +1058,38 @@ export async function listTeamProposals(teamId: string, limit = 50): Promise<Tea
 export function hasPendingTeamProposalForAssignment(db: DatabaseSync, assignmentId: string): boolean {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_team_proposals'").get()) return false;
   return Boolean(db.prepare("SELECT 1 FROM assistant_team_proposals WHERE assignment_id=? AND state='pending' LIMIT 1").get(assignmentId));
+}
+
+/** A turn that waited only for proposals that are no longer pending is over: it no longer waits for the person. */
+function endProposalWait(db: DatabaseSync, teamId: string, assignmentId: string): void {
+  if (hasPendingTeamProposalForAssignment(db, assignmentId)) return;
+  const row = db.prepare('SELECT record FROM assistant_team_assignments WHERE id=? AND team_id=?').get(assignmentId, teamId) as { record: string } | undefined;
+  if (!row) return;
+  const waiting = JSON.parse(row.record) as TeamAssignment;
+  if (waiting.state !== 'waiting_for_human') return;
+  waiting.state = 'completed';
+  db.prepare('UPDATE assistant_team_assignments SET record=? WHERE id=?').run(JSON.stringify(waiting), waiting.id);
+  const workRow = db.prepare('SELECT record FROM assistant_team_work WHERE assignment_id=?').get(waiting.id) as { record: string } | undefined;
+  if (!workRow) return;
+  const work = JSON.parse(workRow.record) as { reason?: string | null };
+  work.reason = 'proposal_superseded';
+  db.prepare('UPDATE assistant_team_work SET record=? WHERE assignment_id=?').run(JSON.stringify(work), waiting.id);
+}
+
+/**
+ * New instructions from a person close the proposals still waiting for that person's decision: answering with
+ * something else is the answer, so the approval card does not stay on screen. Others' proposals are left alone.
+ */
+export function closeProposalsAwaitingPerson(db: DatabaseSync, teamId: string, accountId: string, exceptRootId: string): void {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_team_proposals'").get()) return;
+  const rows = db.prepare("SELECT id, record FROM assistant_team_proposals WHERE team_id=? AND state='pending' AND root_id<>?").all(teamId, exceptRootId) as Array<{ id: string; record: string }>;
+  for (const row of rows) {
+    const proposal = JSON.parse(row.record) as TeamProposal;
+    if (proposal.requestedBy !== accountId) continue;
+    const closed: TeamProposal = { ...proposal, state: 'cancelled', decidedAt: new Date().toISOString(), error: 'Closed: new instructions were sent instead' };
+    db.prepare("UPDATE assistant_team_proposals SET state='cancelled', record=? WHERE id=? AND state='pending'").run(JSON.stringify(closed), row.id);
+    endProposalWait(db, teamId, proposal.assignmentId);
+  }
 }
 
 export function cancelPendingProposalsForRoot(db: DatabaseSync, teamId: string, rootId: string): void {
