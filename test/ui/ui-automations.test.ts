@@ -89,6 +89,20 @@ test("the automation editor keeps its Back button while loading and can retry a 
   await ready(page);
 });
 
+test("a malformed conversation title is said in the editor, without a toast or an error report", { timeout: 90_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await signInAndOpen(page, node.url, environment.username, environment.password);
+  await newAutomation(page);
+  await page.getByTestId("automation-setup-name").fill("Bad title");
+  await page.getByTestId("automation-setup-instructions").fill("Look at the build");
+  await page.getByTestId("automation-setup-title").fill("Review []");
+  const refused = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/automations" && response.request().method() === "POST");
+  await page.getByTestId("automation-save").click();
+  assert.equal((await refused).status(), 400);
+  await page.getByTestId("automation-status").filter({ hasText: "Use nonempty, unnested [placeholders]" }).waitFor();
+  assert.equal(await page.locator(".toast", { hasText: "Could not complete" }).count(), 0, "a refused form raises no toast and so no error report");
+});
+
 test("the automation editor creates, edits and switches schedules and webhooks without a page error", { timeout: 240_000 }, async (t) => {
   const { page, environment, node } = await nativeUiFixture(t);
   const problems: string[] = [];

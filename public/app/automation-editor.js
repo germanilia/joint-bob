@@ -573,7 +573,8 @@ export async function openAutomationEditor({ item = null, projectId = null, node
       const creating = !state.item;
       const missingFile = creating ? tabs.context.missingStaged() : null;
       if (missingFile) throw new Error(missingFile);
-      const { automation, secret, bases } = await api(creating ? endpoint() : url(), { method: creating ? "POST" : "PUT", body: JSON.stringify(input) });
+      // A refused form (a 400, such as a malformed conversation title) is said in the status line, not reported as an error.
+      const { automation, secret, bases } = await api(creating ? endpoint() : url(), { method: creating ? "POST" : "PUT", body: JSON.stringify(input), quietStatuses: [400] });
       state.item = automation;
       enabled = automation.enabled;
       await tabs.run.saveTeamReport(automation);
