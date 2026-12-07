@@ -11,6 +11,7 @@ import { actingAccount, asNode, runAsAccount } from "../src/account-context.js";
 import { automationProfileContext, poolProfileContext, withAutomationProfile, withPoolProfile, withoutAutomationProfile } from "../src/provider-profiles/context.js";
 import { classifyPoolAttemptFailure, memberModelLadder, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts } from "../src/provider-profiles/pool-execution.js";
 import { ConversationOwnershipError } from "../src/conversation-ownership.js";
+import { isBobsOwnPrompt } from "../src/control-center/review-check.js";
 import { withGuardianBypass } from "../src/guardian/bypass.js";
 import { poolMemberCompatible } from "../src/provider-profiles/pool-sharing.js";
 import { socketMessageSchema } from "../src/server/schemas.js";
@@ -124,6 +125,8 @@ function fixture(selection: Selection, failure?: string) {
     promptStarted: () => {}, promptEnded: () => {}, saveDifficulty: () => {}, recordQueueSettings: () => {},
     authoredPromptText: (_project: string, _conversation: string, text: string) => text,
     recordMessageAuthor: () => {}, personalAssistantSettings: async () => undefined,
+    // The automatic responder wrote none of these prompts.
+    autoReplyOf: () => undefined, isBobsOwnPrompt,
     isScheduledPromptText: () => false, internalTaskPrompt: (_event: string, text: string) => text,
     send: (_socket: unknown, event: unknown) => { events.push(event); }, sendHarnessStatus: () => {}, broadcastToProject: () => {},
     chatErrorMessage: (error: Error) => error.message, recordTurnFailure: () => ({ id: "recorded-failure" }),

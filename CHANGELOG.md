@@ -3,6 +3,8 @@
 ## 2.363.19 — 2026-12-07
 
 - **Saving a cluster's sharing on a twin no longer fails because of a team's project:** when one machine hosts an assistant team, its twin listed the team's project among the projects it could share, so every save on the twin ended with "twin … could not finish sharing: Peer returned 403". The machine that owns the projects now ignores its team projects and projects it has deleted when a twin saves, and still refuses a twin that tries to share one of them.
+- **Bob's pushes and automatic replies no longer carry your name:** when Bob nudged a conversation to continue, restarted a stuck turn, or the automatic responder replied, the message showed your name and the conversation counted as one you wrote in, so it appeared under "Mine". These messages now name no author; they still run with your access. A push that includes your own instructions keeps your name.
+- **A waiting automatic reply shows its Auto badge:** a browser that connected while an automatic reply was still queued listed it under your name, without its badge, until it started.
 
 ## 2.363.18 — 2026-12-07
 

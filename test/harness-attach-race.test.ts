@@ -71,6 +71,8 @@ function fixture(overrides: Record<string, any> = {}) {
     scheduledReportMessages: (history: any[], idle: boolean) => idle ? history : [],
     attachMessageAuthors: (_p: any, _c: any, history: any[]) => history,
     attachAutoReplies: async (_p: any, _c: any, history: any[]) => history,
+    // The automatic responder wrote nothing in this conversation.
+    autoReplyOf: () => undefined,
     listTurnFailures: () => [], withTurnFailures: (history: any[]) => history,
     harnessSessionBusy: () => shared.turnInFlight > 0 || backgroundBusy,
     harnessStatus: (s: typeof shared) => s.session.status(),

@@ -28,6 +28,7 @@ function fixture(promptError: string, otherTurnRunning: boolean) {
     queueKey: () => "project:conversation", listQueuedPrompts: () => [queued], promptQueuePaused: () => false, beginQueuedPrompt: () => true,
     startingIds: new Set(), refreshHarnessPromptQueue: () => {}, promptStarted: () => {}, promptEnded: () => {},
     getClusterNode: async () => ({ id: "local" }), saveDifficulty: () => {}, isScheduledPromptText: () => false, authoredPromptText: (_p: string, _c: string, text: string) => text,
+    promptWriter: () => undefined,
     getAutoRespond: async () => null, pausedDrains: new Set(), chatErrorMessage: (error: Error) => error.message, guardianRefused: () => false,
     claimQueuedPrompt: () => { calls.push("claim"); return true; },
     resetQueuedPromptAttempt: () => { calls.push("reset"); return true; },
