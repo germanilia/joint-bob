@@ -28,6 +28,10 @@ test("Markdown becomes the formatting Telegram can show, and nothing else is par
   // A table as an answer writes it: rows become readable lines, with bold and links working inside cells.
   assert.equal(telegramHtml("Costs:\n\n| Service | Reported cost |\n|---|---:|\n| AWS dev | **$251.82** (includes $38.41 tax) |\n| [OpenAI](https://openai.com) | **$98.19** |\n\nDone."),
     'Costs:\n\n<b>Service · Reported cost</b>\n• AWS dev · <b>$251.82</b> (includes $38.41 tax)\n• <a href="https://openai.com">OpenAI</a> · <b>$98.19</b>\n\nDone.');
+  // The same table fenced as code, as agents sometimes send it, with Windows line ends.
+  assert.equal(telegramHtml("Costs:\r\n\r\n```\r\n| Service | Dev |\r\n|---|---:|\r\n| **Total** | **$266.14** |\r\n```\r\nDone."),
+    "Costs:\n\n<b>Service · Dev</b>\n• <b>Total</b> · <b>$266.14</b>\n\nDone.");
+  assert.equal(telegramHtml("```\n| not | a table |\n```"), "<pre>| not | a table |</pre>", "code that only looks like a table row stays code");
   assert.equal(telegramHtml("*one* 2*3*4"), "<i>one</i> 2*3*4", "a star inside a word stays a star");
 });
 

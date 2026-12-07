@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.13 — 2026-12-07
+
+- **A table an agent sends as code is readable in Telegram too:** when an answer wrapped its table in a code block, Telegram still showed it as raw `|` and `**`. A code block that holds only a table now becomes a bold header line and one bullet per row, like any other table.
+
 ## 2.363.12 — 2026-12-07
 
 - **Saving an automation with a pool this machine no longer has says so instead of failing as a server error:** when an automation's saved pool was deleted, or someone other than its creator picks one of their own pools for it, saving is now refused with "choose another pool" instead of failing as a server error and sending an error report. The same applies to the auto reply pool and to moving an automation to another machine.

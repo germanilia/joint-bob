@@ -48,13 +48,20 @@ function tableLines(table: string): string {
   return [`**${header.map(cell => cell.replace(/\*\*/g, "")).join(" · ")}**`, ...body.map(cells => `- ${cells.join(" · ")}`)].join("\n");
 }
 
+/** Every line is a table row, and the second separates the header. */
+function isTable(text: string): boolean {
+  const lines = text.trim().split("\n").map(line => line.trim());
+  return lines.length >= 2 && lines.every(line => /^\|.*\|$/.test(line)) && /^\|(?:\s*:?-+:?\s*\|)+$/.test(lines[1]);
+}
+
 /** Assistants answer in Markdown, which Telegram would show raw. This is the subset its HTML mode can display. */
 export function telegramHtml(markdown: string): string {
   const kept: string[] = [];
   const keep = (html: string): string => `\u0000${kept.push(html) - 1}\u0000`;
-  const withoutCode = markdown
-    .replace(/```[^\n]*\n([\s\S]*?)```/g, (_match, code: string) => keep(`<pre>${escapeHtml(code.replace(/\n$/, ""))}</pre>`))
-    .replace(/(?:^\|.*\|[ \t]*(?:\n|$))+/gm, table => `${tableLines(table)}\n`)
+  const withoutCode = markdown.replace(/\r\n/g, "\n")
+    // A table the agent fenced as code is still a table: it is written out as lines, not shown as raw pipes.
+    .replace(/```[^\n]*\n([\s\S]*?)```/g, (_match, code: string) => isTable(code) ? `${tableLines(code)}\n` : keep(`<pre>${escapeHtml(code.replace(/\n$/, ""))}</pre>`))
+    .replace(/(?:^[ \t]*\|.*\|[ \t]*(?:\n|$))+/gm, table => `${tableLines(table)}\n`)
     .replace(/`([^`\n]+)`/g, (_match, code: string) => keep(`<code>${escapeHtml(code)}</code>`));
   return escapeHtml(withoutCode)
     .replace(/^\s*-{3,}\s*$/gm, "")
