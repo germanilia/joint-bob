@@ -35,7 +35,7 @@ test("all socket starts honor the worktree default without moving existing conve
           if (frame.type === "error") { clearTimeout(timeout); reject(new Error(frame.error)); }
         });
         socket.on("error", error => { clearTimeout(timeout); reject(error); });
-        socket.on("close", (_code, reason) => { clearTimeout(timeout); reject(new Error(`Socket closed: ${reason}`)); });
+        socket.on("close", (code, reason) => { clearTimeout(timeout); reject(new Error(`Socket closed ${code}: ${reason}`)); });
       });
     }
     async function worktrees() {
@@ -112,6 +112,16 @@ test("all socket starts honor the worktree default without moving existing conve
     auth.csrfToken = restarted.csrfToken;
     await open(disabledId);
     assert.equal((await worktrees()).length, 4, "a project-folder choice survives a server restart");
+
+    // Peers receive a worktree's files and its conversation records separately, so either can arrive first.
+    const draftId = randomUUID();
+    await open(draftId);
+    const draftTree = (await worktrees()).find(tree => tree.id === JSON.parse(recordedWorktree(draftId).worktree!).id)!;
+    await rename(draftTree.path, `${draftTree.path}-arriving`);
+    try {
+      await assert.rejects(open(draftId), /^Error: Socket closed 1008: Worktree is not synchronized on this node$/, "a missing copy is a refusal the browser retries quietly, not an error report");
+    } finally { await rename(`${draftTree.path}-arriving`, draftTree.path); }
+    await open(draftId);
   } finally {
     for (const socket of sockets) socket.terminate();
     if (server) await stopDevNode(server);

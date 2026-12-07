@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.23 — 2026-12-07
+
+- **Opening a conversation whose worktree has not reached this machine yet no longer reports an error:** a worktree's files and its conversation's details travel to each machine separately, so for a moment a machine can know the conversation's worktree without having its files. The conversation now shows "Can't open this conversation: Worktree is not synchronized on this node. Trying again…" and opens once the files arrive, instead of raising an error message and an error report on every retry.
+
 ## 2.363.22 — 2026-12-07
 
 - **Telegram has its own tab in a team:** the team's bot, your Telegram account, its groups and the report link moved out of **Channels & Settings** into a **Telegram** tab (also in the phone menu).
