@@ -71,9 +71,11 @@ test("the transcript keeps a readable width beside the Browser panel", { timeout
     await page.locator("#browserPanel").waitFor({ state: "detached" });
   };
 
-  // The bug needs the Activity panel sharing the row when the browser opens.
+  // The bug needs the Activity panel sharing the row when the browser opens. Below 1920px it starts collapsed.
+  assert.equal((await thread(page)).activityOpen, false, "a 1280px window starts with the Activity panel collapsed");
+  await activityToggle.click();
   const before = await thread(page);
-  assert.equal(before.activityOpen, true, "a 1280px window opens the Activity panel beside the thread");
+  assert.equal(before.activityOpen, true, "the toggle opens the Activity panel beside the thread");
   assert.equal(before.activityPosition, "relative", "the Activity panel shares the row before the browser opens");
 
   await openBrowser();

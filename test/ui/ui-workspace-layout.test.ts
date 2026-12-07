@@ -218,6 +218,33 @@ test("the conversation header: title, project and state on one line, Listen, Mar
   assert.equal(await visible("chat-resources-button"), true);
 });
 
+test("the title, the worktree, the project and the state stay clear of Listen, Mark reviewed and Mark done at every width", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  if (!(await visible("activity-panel"))) await page.getByTestId("chat-activity-toggle").click();
+  for (const width of [1100, 1200, 1280, 1366, 1440, 1512, 1600, 1728]) {
+    await page.setViewportSize({ width, height: 900 });
+    await frames();
+    // The fullest the row gets: a long title, a worktree and a conversation that waits for review, with the details
+    // column docked. Set and measured in one step, so a listing refresh cannot put the row back in between.
+    const row = await page.evaluate(() => {
+      document.querySelector("#sessionTitle")!.textContent = "PR review and merge of the quality gates change";
+      const worktree = document.querySelector<HTMLElement>("#conversationWorktreeIndicator")!;
+      worktree.hidden = false;
+      worktree.textContent = "Worktree: pr-review-646";
+      const actions = Math.round(document.querySelector("#chatHeadActions")!.getBoundingClientRect().left);
+      const ends = ["#sessionTitle", "#conversationWorktreeIndicator", "#chatProjectName", "#connectionStatus"].map((selector) => {
+        const element = document.querySelector(selector)!;
+        return element.getClientRects().length ? Math.round(element.getBoundingClientRect().right) : 0;
+      });
+      return { actions, ends, title: Math.round(document.querySelector("#sessionTitle")!.getBoundingClientRect().width), reviewed: document.querySelector("#chatMarkReviewedButton")!.getClientRects().length };
+    });
+    assert.equal(row.reviewed, 1, "Mark reviewed is in the header");
+    assert.ok(row.ends.every((end) => end <= row.actions), `${width}px: nothing in the title row runs under the header's buttons (${JSON.stringify(row)})`);
+    assert.ok(row.title >= 80, `${width}px: the title keeps a readable width (${row.title}px)`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+});
+
 async function openDetailsConversation() {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByTestId("workspace-projects-button").click();

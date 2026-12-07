@@ -36,6 +36,7 @@ test("the ⋯ menu groups its actions and the details column holds tabs, content
 
   // The details column: tabs, then content. Browser, Terminal, Share and Schedule are only in the menu.
   await page.getByTestId("chat-more-button").click();
+  await page.getByTestId("chat-activity-toggle").click();
   await page.getByTestId("activity-panel").waitFor();
   assert.equal(await page.locator("#detailsLinks, #detailsFoot").count(), 0, "the button row and the footer are gone");
   const column = await page.evaluate(`(() => {
