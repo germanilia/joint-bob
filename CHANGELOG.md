@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.15 — 2026-12-07
+
+- **A message sent to a conversation another machine has taken over is a warning, not an error report:** when another machine takes over a conversation you have open, or is still taking it over, sending a message there shows a warning and the banner naming the machine that owns it, with Take ownership, instead of an error that was also sent as an error report.
+
 ## 2.363.14 — 2026-12-07
 
 - **A form the automation editor refuses is said in the editor, without an error report:** when saving an automation is refused, for example a conversation title with an empty or unclosed `[placeholder]`, the reason still shows under the form, but the app no longer also raises an error toast and sends an error report.
