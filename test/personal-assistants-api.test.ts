@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -67,6 +68,12 @@ test("assistant API requires a real conversation and keeps each screenshot with 
     assert.deepEqual(transcript.body.turns, []);
     const invalidTurn = await api(node, session, "POST", `/personal-assistants/${id}/turn`, { message: "hello", recentMessages: [] });
     assert.equal(invalidTurn.status, 400);
+    // Files come with a chat message as the message box takes them: at most 4 images and 6 files, each real base64.
+    const picked = (name: string) => ({ name, mimeType: "image/png", data: Buffer.from("png").toString("base64") });
+    const turnWith = (extra: object) => api(node, session, "POST", `/personal-assistants/${id}/turn`, { requestId: randomUUID(), message: "hello", recentMessages: [], ...extra });
+    assert.equal((await turnWith({ images: [1, 2, 3, 4, 5].map(n => picked(`${n}.png`)) })).status, 400);
+    assert.equal((await turnWith({ files: [{ name: "a.txt", mimeType: "text/plain", data: "not base64!" }] })).status, 400);
+    assert.equal((await turnWith({ files: [{ name: "", mimeType: "text/plain", data: "" }] })).status, 400);
     const image = Buffer.from("fixture").toString("base64");
     const credentialUrl = await api(node, session, "POST", `/personal-assistants/${id}/items`, { collection: "Phones", title: "Unsafe", url: "https://user:password@example.test/phone", note: "", images: [] });
     assert.equal(credentialUrl.status, 400, "captured source URLs cannot leak embedded credentials");

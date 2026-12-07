@@ -45,6 +45,11 @@ function withoutAssistantContext(text: string): string {
 
 const routeSchema = z.object({ message: z.string().trim().min(1).max(20000), recentMessages: z.array(z.string().max(4000)).max(6) }).strict();
 const turnSchema = routeSchema.extend({ requestId: z.string().uuid() }).strict();
+/** Files picked in the assistant's chat, as the message box takes them: up to 4 images and 6 files of 4 MB each. */
+const chatAttachment = z.object({ name: z.string().trim().min(1).max(255), mimeType: z.string().max(255), data: z.string().max(Math.ceil(4 * 1024 * 1024 / 3) * 4).regex(/^[A-Za-z0-9+/]*={0,2}$/) }).strict();
+const chatTurnSchema = turnSchema.extend({ images: z.array(chatAttachment).max(4).optional(), files: z.array(chatAttachment).max(6).optional() }).strict();
+/** The turn keeps the names of what came with it, so the chat shows them and a retry is the same message. */
+const withAttachedNames = (message: string, attached: Array<{ name: string }>): string => attached.length ? `${message}\n\nAttached: ${attached.map(file => file.name).join(", ")}` : message;
 const assistantTurnQueues = new Map<string, Promise<void>>();
 async function serializeAssistantTurn<T>(id: string, action: () => Promise<T>): Promise<T> {
   const previous = assistantTurnQueues.get(id) ?? Promise.resolve();
@@ -421,7 +426,8 @@ app.post("/api/personal-assistants/:id/turn", async (request, response, next) =>
   try {
     const entry = await visible(actor(response), request.params.id);
     if (!entry) { sendError(response, 404, "Assistant not found"); return; }
-    const input = turnSchema.parse(request.body);
+    const { images = [], files = [], ...words } = chatTurnSchema.parse(request.body);
+    const input = { ...words, message: withAttachedNames(words.message, [...images, ...files]) };
     const accountId = actor(response);
     const prior = await getPersonalAssistantTurn(accountId, entry.id, input.requestId);
     if (prior) {
@@ -429,7 +435,7 @@ app.post("/api/personal-assistants/:id/turn", async (request, response, next) =>
       response.status(prior.status === "running" ? 202 : 200).json({ turn: prior });
       return;
     }
-    const result = await processAssistantTurn(accountId, entry, response.locals.authSession as AuthSession, input, "chat");
+    const result = await processAssistantTurn(accountId, entry, response.locals.authSession as AuthSession, input, "chat", images.length || files.length ? { label: "Assistant", origin: "chat", images, files } : undefined);
     response.status(result.status === "running" ? 202 : 200).json({ turn: result });
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("Assistant request ID")) { sendError(response, 409, error.message); return; }

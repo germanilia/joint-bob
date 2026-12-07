@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.362.12 — 2026-12-07
+
+- **Attach files in an assistant's chat:** the assistant page's message box has an Attach button. Pick up to 4 images and 6 other files, 4 MB each, the same as a conversation's message box. They show above the box, where each can be removed, and are sent with the message; files alone are a message too. The assistant gets them as a conversation does, and the chat lists their names under the message.
+
 ## 2.362.11 — 2026-12-07
 
 - **A slow phone connection is no longer reported as an error:** when the app opened on a phone with a slow connection, the machine had already answered but the answer took longer than the app waits to download, and this was reported as "The request timed out". It now shows the usual "No connection to Joint Bob" notice and sends no error report. A machine that does not answer in time is still reported.

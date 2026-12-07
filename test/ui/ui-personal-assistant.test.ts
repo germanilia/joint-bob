@@ -67,6 +67,34 @@ test("personal assistant opens from conversation and saves a link with its scree
     await page.locator("#chat-form").waitFor({ state: "visible" });
     assert.equal(await page.locator("#settings").isVisible(), false, "direct assistant links reopen in chat");
     const assistantUrl = page.url();
+    // Files go with a message: picked, shown, removable, and sent with it as the message box sends them.
+    const sentTurns: Array<{ message: string; images?: Array<{ name: string; data: string }>; files?: Array<{ name: string; mimeType: string; data: string }> }> = [];
+    await page.route("**/api/personal-assistants/*/turn", route => { sentTurns.push(route.request().postDataJSON()); return route.fulfill({ json: { turn: { status: "done" } } }); });
+    const picker = page.getByTestId("assistant-file-input");
+    await picker.setInputFiles([{ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") }, { name: "photo.png", mimeType: "image/png", buffer: Buffer.from("png") }, { name: "extra.txt", mimeType: "text/plain", buffer: Buffer.from("x") }]);
+    await page.getByTestId("assistant-attachment").nth(2).waitFor();
+    await page.getByRole("button", { name: "Remove extra.txt" }).click();
+    assert.deepEqual(await page.locator("[data-testid=assistant-attachment] > span").allInnerTexts(), ["notes.txt", "photo.png"]);
+    assert.equal(await page.getByTestId("assistant-attachment").count(), 2);
+    await picker.setInputFiles([{ name: "huge.bin", mimeType: "application/octet-stream", buffer: Buffer.alloc(4 * 1024 * 1024 + 1) }]);
+    await page.getByText("huge.bin is too large. Keep files under 4 MB.").waitFor();
+    assert.equal(await page.getByTestId("assistant-attachment").count(), 2, "a refused file is not added");
+    await page.locator("#chat-message").fill("What is in these?");
+    await page.locator("#chat-form button[type=submit]").click();
+    await page.locator("#chat-attachments").waitFor({ state: "hidden" });
+    assert.equal(sentTurns.length, 1);
+    assert.equal(await page.locator("#message").innerText(), "", "the refused file's warning goes once the message is sent");
+    assert.equal(sentTurns[0].message, "What is in these?");
+    assert.deepEqual(sentTurns[0].files, [{ name: "notes.txt", mimeType: "text/plain", data: Buffer.from("hello").toString("base64") }]);
+    assert.deepEqual(sentTurns[0].images?.map(file => file.name), ["photo.png"]);
+    // Files alone are a message as well.
+    await picker.setInputFiles([{ name: "only.txt", mimeType: "text/plain", buffer: Buffer.from("only") }]);
+    await page.getByTestId("assistant-attachment").waitFor();
+    await page.locator("#chat-form button[type=submit]").click();
+    await page.locator("#chat-attachments").waitFor({ state: "hidden" });
+    assert.equal(sentTurns[1].message, "Please look at the attached files.");
+    assert.deepEqual(sentTurns[1].files?.map(file => file.name), ["only.txt"]);
+    await page.unroute("**/api/personal-assistants/*/turn");
     await page.getByTestId("assistant-new-automation").click();
     const automationDialog = page.getByTestId("assistant-automation-dialog");
     await automationDialog.waitFor({ state: "visible" });
