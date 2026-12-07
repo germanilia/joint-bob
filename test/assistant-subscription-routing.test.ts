@@ -143,3 +143,13 @@ test("assistant queue failure is surfaced without retrying under a different ide
   await assert.rejects(f.exports.runPersonalAssistantAutomationTurn(f.accountId, "assistant", f.requestId, f.message, { origin: "scheduled", label: "Scheduled", automationProfile: { accountId: f.accountId, profileId: "pinned" } }), /Selected profile is signed out/);
   assert.equal(attempts, 1);
 });
+
+// fix: "Team chief turn failed Error: Assistant response could not be confirmed" (joint-bob-contigos 2.362.10, 2026-12-07):
+// a request whose last attachment is a text file ends in a newline, and the agent is sent the message trimmed.
+test("an automation turn ending in whitespace is confirmed by the trimmed text the agent received", async () => {
+  const f = fixture(false);
+  f.dependency.getHarness = () => ({ sessions: { loadMessages: async () => [{ id: "u", role: "user", text: f.message }, { id: "a", role: "assistant", text: "Calendar checked" }] } });
+  const result = await f.exports.runPersonalAssistantAutomationTurn(f.accountId, "assistant", f.requestId, `${f.message}\n`, { origin: "scheduled", label: "Scheduled" });
+  assert.equal(result.status, "completed");
+  assert.equal(result.response, "Calendar checked");
+});
