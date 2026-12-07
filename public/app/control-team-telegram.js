@@ -7,21 +7,33 @@ const challenges = new Map();
 const time = iso => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const groupName = group => group.title ? `${group.title} (${group.chatId})` : `Group ${group.chatId}`;
 export async function renderTeamTelegram(parent, base, fail, refresh) {
+  parent.append(await drawTeamTelegram(base, fail, refresh));
+}
+
+/** The panel is made whole before it replaces the old one, so the page never empties or jumps while it reloads. */
+async function drawTeamTelegram(base, fail, refresh) {
   const status = await api(`${base}/telegram`);
   const panel = makeNode('div', 'team-telegram');
-  const run = fn => () => Promise.resolve().then(fn).catch(fail);
+  // While an action runs its button shows it is working and nothing else can be pressed twice.
+  const run = fn => event => {
+    const button = event?.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null;
+    panel.setAttribute('aria-busy', 'true');
+    if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
+    return Promise.resolve().then(fn).catch(fail).finally(() => {
+      panel.removeAttribute('aria-busy');
+      if (button) { button.disabled = false; button.removeAttribute('aria-busy'); }
+    });
+  };
   const redraw = async () => {
-    const summary = parent.querySelector('summary');
-    const open = parent.open;
-    parent.replaceChildren(...(summary ? [summary] : []));
-    parent.open = open;
-    await renderTeamTelegram(parent, base, fail, refresh);
+    const next = await drawTeamTelegram(base, fail, refresh);
+    if (panel.isConnected) panel.replaceWith(next);
   };
   // Whole-group visibility matters only to a team that reads the whole conversation.
   panel.append(makeNode('p', '', status.confidentiality));
-  panel.append(listeningChoice(status.listening, mode => Promise.resolve()
-    .then(() => api(`${base}/telegram/listening`, { method: 'PUT', body: { mode } }))
-    .then(redraw).catch(fail)));
+  panel.append(listeningChoice(status.listening, run(async () => {
+    await api(`${base}/telegram/listening`, { method: 'PUT', body: { mode: panel.querySelector('input[name="team-telegram-listening"]:checked').value } });
+    await redraw();
+  })));
   if (!status.connected) {
     // Enrolling people and linking groups come after the bot: without it there is nothing to link them to.
     panel.append(makeNode('p', 'team-muted', "Connect the team's bot first: create one with @BotFather in Telegram and paste its token here. Then \u201cEnroll my Telegram identity\u201d and \u201cBind group\u201d appear, and you can link as many groups as you like."));
@@ -37,7 +49,7 @@ export async function renderTeamTelegram(parent, base, fail, refresh) {
     panel.append(...connectedSteps(status, base, run, redraw, refresh));
     watchChallenge(panel, base, status, redraw);
   }
-  parent.append(panel);
+  return panel;
 }
 
 /** What the team answers in its Telegram group: only messages addressed to it, or anything in the conversation. */
@@ -53,7 +65,7 @@ function listeningChoice(current, choose) {
     const input = document.createElement('input');
     input.type = 'radio'; input.name = 'team-telegram-listening'; input.value = mode; input.checked = current === mode;
     input.dataset.testid = `team-telegram-listening-${mode}`;
-    input.addEventListener('change', () => { if (input.checked) choose(mode); });
+    input.addEventListener('change', () => { if (input.checked) choose(); });
     const copy = makeNode('span');
     copy.append(makeNode('strong', '', title), makeNode('small', '', detail));
     label.append(input, copy);
@@ -123,7 +135,12 @@ function connectedSteps(status, base, run, redraw, refresh) {
     if (shared) item.append(' ', makeNode('strong', 'team-telegram-default', '· the team chat'));
     item.append(' ', makeButton(shared ? 'Keep apart from the app' : 'Make it the team chat', `team-group-default-${group.chatId}`, run(async () => {
       await api(`${base}/telegram/default`, { method: 'PUT', body: { chatId: shared ? null : group.chatId } }); await redraw(); refresh();
-    })));
+    })), ' ', makeTwoStepButton({
+      label: 'Unlink', armedLabel: 'Unlink this group? Click again', testid: `team-group-unlink-${group.chatId}`,
+      onConfirm: run(async () => {
+        await api(`${base}/telegram/group/${encodeURIComponent(group.chatId)}`, { method: 'DELETE' }); await redraw(); refresh();
+      }),
+    }));
     linked.append(item);
   }
   groups.append(status.groups.length ? linked : makeNode('p', 'team-muted', 'No group is linked yet.'));

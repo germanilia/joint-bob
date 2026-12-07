@@ -25,7 +25,7 @@ test('the Telegram panel guides enrollment and group linking step by step', { ti
   await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
   await page.goto(`${node.url}/teams/${teamId}`);
   await page.getByTestId('team-work').waitFor({ state: 'visible', timeout: 90_000 });
-  await page.getByTestId('team-tab-settings').click();
+  await page.getByTestId('team-tab-telegram').click();
   const panel = page.locator('.team-telegram').first();
   await page.getByTestId('team-enroll').waitFor({ state: 'visible', timeout: 60_000 });
   assert.match(await panel.innerText(), /1\. Bot: @steps_bot[\s\S]*2\. Your Telegram account[\s\S]*3\. Groups[\s\S]*add @steps_bot to the group first[\s\S]*No group is linked yet/);
@@ -52,7 +52,7 @@ test('the Telegram panel guides enrollment and group linking step by step', { ti
   await page.getByPlaceholder('Message the team and its Telegram group…').waitFor({ timeout: 30_000 });
   assert.equal(await page.getByTestId('team-work-role').inputValue(), '', 'a message in the shared chat tags no one unless chosen, as in the group');
   assert.deepEqual(await page.getByTestId('team-work-role').locator('option').first().innerText(), 'No one tagged');
-  await page.getByTestId('team-tab-settings').click();
+  await page.getByTestId('team-tab-telegram').click();
   await page.getByTestId('team-group-default--5').click();
   await linked.getByRole('button', { name: 'Make it the team chat' }).waitFor({ timeout: 30_000 });
   assert.equal((await api<any>(node, auth, 'GET', `/assistant-teams/${teamId}/telegram`)).body.defaultChat, null, 'the group is kept apart from the app');
@@ -66,4 +66,13 @@ test('the Telegram panel guides enrollment and group linking step by step', { ti
   }));
   assert.equal(drawn, 0, 'no redraw loop');
   if (process.env.TG_SHOT) await panel.screenshot({ path: process.env.TG_SHOT });
+
+  // Unlink asks once more, then the group is gone and the app's chat is no longer the group's.
+  const unlink = page.getByTestId('team-group-unlink--5');
+  await unlink.click();
+  assert.equal(await unlink.innerText(), 'Unlink this group? Click again');
+  await unlink.click();
+  await panel.getByText('No group is linked yet.').waitFor({ timeout: 30_000 });
+  const after = (await api<any>(node, auth, 'GET', `/assistant-teams/${teamId}/telegram`)).body;
+  assert.deepEqual([after.groups, after.defaultChat], [[], null]);
 });

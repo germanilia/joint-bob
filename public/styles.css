@@ -3392,6 +3392,8 @@ html:is([data-motion="playful"], [data-motion="calm"]) .toast.toast-leaving { an
 /* max-content keeps every row at its own height: a capped grid otherwise shrinks its auto rows
    once the list overflows, and rows that opt out of the 56px floor collapse to a clipped sliver. */
 /* Mark-all runs in the background; the spinner shows it is still going after the list clears. */
+.team-telegram[aria-busy="true"] { cursor: progress; }
+.team-telegram button[aria-busy="true"]::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border: 1.5px solid color-mix(in srgb, currentColor 35%, transparent); border-top-color: currentColor; border-radius: 50%; vertical-align: -1px; animation: queued-force-spin 0.7s linear infinite; }
 #markAllPendingReviewedButton[aria-busy="true"]::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border: 1.5px solid color-mix(in srgb, var(--accent) 35%, transparent); border-top-color: var(--accent); border-radius: 50%; vertical-align: -1px; animation: queued-force-spin 0.7s linear infinite; }
 @media (prefers-reduced-motion: reduce) { #markAllPendingReviewedButton[aria-busy="true"]::before { animation-duration: 2.4s; } }
 .pending-reviews-list { display: grid; grid-auto-rows: max-content; gap: 6px; min-width: 0; max-height: 52dvh; overflow-y: auto; padding: 3px; }

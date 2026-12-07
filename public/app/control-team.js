@@ -33,6 +33,11 @@ const storageWorkspacePanel = makeNode('section', 'control-view team-control tea
 storageWorkspacePanel.dataset.testid = 'team-storage-view';
 storageWorkspacePanel.hidden = true;
 document.querySelector('#controlViews').append(storageWorkspacePanel);
+// Telegram has a tab of its own: the bot, the person's account, the linked groups and the report link.
+const telegramWorkspacePanel = makeNode('section', 'control-view team-control team-settings-workspace');
+telegramWorkspacePanel.dataset.testid = 'team-telegram-view';
+telegramWorkspacePanel.hidden = true;
+document.querySelector('#controlViews').append(telegramWorkspacePanel);
 // A phone's Threads and Settings places (team-phone-bar.js); a wide screen has the tabs and the chat's side panel instead.
 const phonePanel = (testid, label) => {
   const panel = makeNode('section', 'control-view team-control team-phone-panel');
@@ -45,7 +50,7 @@ const phonePanel = (testid, label) => {
 const threadsWorkspacePanel = phonePanel('team-threads-view', 'Threads');
 const hubWorkspacePanel = phonePanel('team-hub-view', 'Settings');
 // Tabs drawn in the team workspace itself rather than as control views.
-const workspacePanels = { storage: storageWorkspacePanel, settings: settingsWorkspacePanel, threads: threadsWorkspacePanel, hub: hubWorkspacePanel };
+const workspacePanels = { storage: storageWorkspacePanel, telegram: telegramWorkspacePanel, settings: settingsWorkspacePanel, threads: threadsWorkspacePanel, hub: hubWorkspacePanel };
 
 const settingsPanel = document.querySelector('#settingsPanel-account');
 const select = tagged(makeNode('select'), 'team-select');
@@ -87,6 +92,7 @@ const TAB_DEFS = [
   ['assistants', 'Members & Work'],
   ['memory', 'Memory'],
   ['storage', 'Storage'],
+  ['telegram', 'Telegram'],
   ['settings', 'Channels & Settings'],
 ];
 let activeTeamTab = 'live';
@@ -156,7 +162,7 @@ window.addEventListener('team-phone-back', event => {
 });
 
 let team, stream, work, hubTeams = new Map(), knownClusters = [];
-let generation = 0, refreshGeneration = 0, editingSettings = false;
+let generation = 0, refreshGeneration = 0, editingSettings = false, drawnSettingsKey = '';
 let latestAgents = null, latestRequests = [], selectedMemberRole = null;
 let selectedMemoryKey = null, memoryDirty = false;
 
@@ -791,6 +797,8 @@ async function renderSettingsWorkspace(url, readiness) {
   const sharing = await api(`${url}/sharing`);
   if (!current(mine, url)) return;
 
+  // Drawn again in place: the page keeps where it was scrolled to.
+  const scroll = settingsWorkspacePanel.scrollTop;
   settingsWorkspacePanel.replaceChildren();
   const wrap = makeNode('div', 'team-settings-stack');
   wrap.append(makeNode('h2', '', 'Channels & Team Settings'), error, saved);
@@ -896,13 +904,8 @@ async function renderSettingsWorkspace(url, readiness) {
     linksBox.append(linkRow);
   }
   channelsCard.append(linksBox);
-  const tgHost = makeNode('div', 'team-telegram-host');
-  channelsCard.append(makeNode('h4', '', 'Telegram Group Pairing'), tgHost);
-  const reportHost = makeNode('div', 'team-report-link-host');
-  channelsCard.append(makeNode('h4', '', 'Report link'), reportHost);
+  channelsCard.append(makeNode('p', 'team-muted', "Telegram (the team's bot, your account, its groups and the report link) is in the Telegram tab."));
   wrap.append(channelsCard);
-  void renderTeamTelegram(tgHost, url, fail, () => refresh(true));
-  void renderTeamReportLink(reportHost, url, fail).catch(fail);
 
   // System AI & Danger Zone
   const sysCard = makeNode('section', 'team-card');
@@ -916,7 +919,30 @@ async function renderSettingsWorkspace(url, readiness) {
   wrap.append(sysCard);
 
   settingsWorkspacePanel.append(wrap);
+  settingsWorkspacePanel.scrollTop = scroll;
   settingsMirror.replaceChildren(makeNode('h2', '', 'Shared team settings · open the Channels & Settings tab inside your Team Workspace.'));
+}
+
+/**
+ * The Telegram tab. Its new content is made before the old one is taken away, so a redraw never empties the page or moves
+ * where it is scrolled to.
+ */
+async function renderTelegramWorkspace(url) {
+  const mine = generation;
+  const content = makeNode('div', 'team-settings-stack');
+  content.append(makeNode('h2', '', 'Telegram'));
+  const pairing = makeNode('section', 'team-card');
+  pairing.append(makeNode('h3', '', 'Bot, account and groups'));
+  const reportCard = makeNode('section', 'team-card');
+  reportCard.append(makeNode('h3', '', 'Report link'));
+  const reportHost = makeNode('div', 'team-report-link-host');
+  reportCard.append(reportHost);
+  content.append(pairing, reportCard);
+  await Promise.all([renderTeamTelegram(pairing, url, fail, () => refresh(true)), renderTeamReportLink(reportHost, url, fail)]);
+  if (!current(mine, url)) return;
+  const scroll = telegramWorkspacePanel.scrollTop;
+  telegramWorkspacePanel.replaceChildren(content);
+  telegramWorkspacePanel.scrollTop = scroll;
 }
 
 // A 404 alone does not prove a team is gone: a host that is briefly away can answer the same.
@@ -987,10 +1013,16 @@ async function refresh(force = false) {
     if (!panels.live.contains(work.node)) panels.live.replaceChildren(work.node);
   }
   updateLiveBadges();
+  // The team's live updates (work starting and ending) change nothing in Settings or Telegram: those are drawn again only when
+  // asked to, or when the team itself changed, so the page does not jump while the person reads or fills it.
+  const settingsKey = `${teamId}:${team.revision}`;
+  const redrawSettings = force || drawnSettingsKey !== settingsKey;
+  drawnSettingsKey = settingsKey;
   await Promise.all([
     renderMembersWorkspace(teamId, url, agents, readiness),
     renderMemoryWorkspace(url, agents),
-    renderSettingsWorkspace(url, readiness),
+    redrawSettings ? renderSettingsWorkspace(url, readiness) : null,
+    redrawSettings ? renderTelegramWorkspace(url) : null,
     renderStoragePanel(storageWorkspacePanel, url, fail),
   ]);
   syncWorkspaceTabUi();
@@ -1045,6 +1077,7 @@ select.addEventListener('change', () => {
   panels.assistants.append(makeLoading('Loading members…'));
   panels.memory.append(makeLoading('Loading memory…'));
   settingsWorkspacePanel.append(makeLoading('Loading settings…'));
+  telegramWorkspacePanel.append(makeLoading('Loading Telegram…'));
   storageWorkspacePanel.append(makeLoading('Loading storage…'));
   work = createTeamWork(teamId, hubTeams.get(select.value)?.members ?? [], {
     isCurrent: () => here === generation,
@@ -1075,7 +1108,7 @@ select.addEventListener('change', () => {
   followTeam(teamId, here);
   refresh(true).catch(error => {
     // A spinner left turning would say the screen is still coming.
-    for (const panel of [panels.assistants, panels.memory, settingsWorkspacePanel, storageWorkspacePanel]) {
+    for (const panel of [panels.assistants, panels.memory, settingsWorkspacePanel, telegramWorkspacePanel, storageWorkspacePanel]) {
       panel.querySelector(':scope > [data-testid="team-loading"]')?.replaceWith(makeNode('p', 'team-error-inline', error.message));
     }
     fail(error);
@@ -1084,7 +1117,7 @@ select.addEventListener('change', () => {
 
 window.addEventListener('open-team-workspace', async event => {
   await loadTeams(false);
-  const tab = ['live', 'assistants', 'memory', 'storage', 'settings'].includes(event.detail?.tab) ? event.detail.tab : 'live';
+  const tab = ['live', 'assistants', 'memory', 'storage', 'telegram', 'settings'].includes(event.detail?.tab) ? event.detail.tab : 'live';
   if (event.detail?.teamId) selectTeamById(event.detail.teamId, tab);
 });
 window.addEventListener('exit-team-context', () => exitTeamContext());

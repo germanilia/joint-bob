@@ -11,7 +11,7 @@ test('the Telegram panel saves whether the team answers only messages addressed 
   await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
   await page.goto(`${node.url}/teams/${teamId}`);
   await page.getByTestId('team-work').waitFor({ state: 'visible', timeout: 90_000 });
-  await page.getByTestId('team-tab-settings').click();
+  await page.getByTestId('team-tab-telegram').click();
   const choice = page.getByTestId('team-telegram-listening');
   await choice.waitFor({ state: 'visible', timeout: 60_000 });
   assert.match(await page.locator('.team-telegram').first().innerText(), /Connect the team's bot first/, 'without a bot the panel says what comes first');

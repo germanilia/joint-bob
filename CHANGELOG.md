@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.363.22 — 2026-12-07
+
+- **Telegram has its own tab in a team:** the team's bot, your Telegram account, its groups and the report link moved out of **Channels & Settings** into a **Telegram** tab (also in the phone menu).
+- **A linked Telegram group can be unlinked:** each group has **Unlink** (click twice). The bot says so in the group and leaves it, and the team stops answering there. If it was the team chat, the app's chat goes back to the direct path.
+- **The team's Telegram and settings pages no longer jump to the top or flash empty:** the team's live updates no longer redraw them, and a redraw keeps where the page was scrolled to. The Telegram page shows "Loading Telegram…" while it loads, and a pressed button shows it is working until the action finishes.
+
 ## 2.363.21 — 2026-12-07
 
 - **What automations and teams start has its own place, out of To review:** the Inbox lists one folder per assistant team and one per schedule or webhook under **Automations & teams**, with how many of its conversations are new. Those conversations no longer fill **Running**, **To review** or Home's counts, and opening one reads it, so they need no marking done. They still come to **Needs you** when they wait for you (a step to approve, a question, a stopped auto respond).

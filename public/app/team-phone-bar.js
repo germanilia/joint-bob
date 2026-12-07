@@ -8,7 +8,8 @@ const SECTIONS = [
   ['assistants', 'Members & Work', 'Who is on the team and what each one is doing'],
   ['memory', 'Memory', 'What the team keeps in mind'],
   ['storage', 'Storage', 'Where the memory lives, and its backups'],
-  ['settings', 'Channels & Settings', 'Name, voice, sharing, Telegram and links'],
+  ['telegram', 'Telegram', "The team's bot, your account, its groups and the report link"],
+  ['settings', 'Channels & Settings', 'Name, voice, sharing and links'],
 ];
 
 /** The bar, added to the page. `onPick` gets the place chosen. */

@@ -5,7 +5,7 @@ import { requireTeamMember } from '../../assistant-teams/access.js';
 import { TeamError, announceTeamChange, getTeam, saveTeamSettings } from '../../assistant-teams/store.js';
 import { telegramDatabase, saveTeamTelegramConnection, teamDefaultChat, teamTelegramConnection, teamTelegramHeaderValid } from '../../assistant-teams/telegram-store.js';
 import { issueTeamEnrollment, confirmTeamEnrollment, issueTeamGroupChallenge, confirmTeamGroup, redeemTeamEnrollment, redeemTeamGroupChallenge, ingestTeamTelegramUpdate } from '../../assistant-teams/telegram.js';
-import { sendTelegramReply, telegramBot, telegramDeleteWebhook, telegramSetWebhook, TELEGRAM_TOKEN_VARIABLE } from '../../webhook-telegram.js';
+import { sendTelegramReply, telegramBot, telegramDeleteWebhook, telegramLeaveChat, telegramSetWebhook, TELEGRAM_TOKEN_VARIABLE } from '../../webhook-telegram.js';
 import { saveSecretAccount, deleteSecretAccount, secretAccountVariable } from '../../secrets.js';
 import { urlBases } from './webhooks.js';
 import { listTeamTelegramGroups } from '../../assistant-teams/telegram-posts.js';
@@ -63,6 +63,20 @@ app.put('/api/assistant-teams/:id/telegram/default',wrap(async(req,res)=>{
  await saveTeamSettings(actor,{...team.settings,telegramDefaultChat:chatId},team.revision);
  return {defaultChat:chatId};
 }));
+// Unlinks a group: the team stops answering there, says so in the group and its bot leaves; a group that was the team chat no longer is.
+app.delete('/api/assistant-teams/:id/telegram/group/:chatId',wrap(async(req,res)=>{
+ const actor=await member(req,res),chatId=String(req.params.chatId),db=await telegramDatabase();
+ if(!db.prepare('SELECT 1 FROM assistant_team_telegram_groups WHERE team_id=? AND chat_id=?').get(actor.teamId,chatId))throw new TeamError('That group is not linked to this team',404);
+ await tell(actor.teamId,chatId,'This group is no longer linked to the team, so the team stops answering here. A team member can link it again from Joint Bob.');
+ const known=await teamTelegramConnection(actor.teamId),token=known&&secretAccountVariable([known.token_account_id],TELEGRAM_TOKEN_VARIABLE);
+ // Leaving is a courtesy: the link is removed whatever Telegram answers, and messages from a group that is not linked are refused anyway.
+ if(token)await telegramLeaveChat(token,chatId).catch(error=>console.warn('The team bot could not leave an unlinked group:',error instanceof Error?error.message:error));
+ db.prepare('DELETE FROM assistant_team_telegram_groups WHERE team_id=? AND chat_id=?').run(actor.teamId,chatId);
+ const team=await getTeam(actor.teamId);
+ if(team.settings.telegramDefaultChat===chatId)await saveTeamSettings(actor,{...team.settings,telegramDefaultChat:null},team.revision);
+ announceTeamChange(actor.teamId);
+ return {unlinked:true};
+}));
 app.post('/api/assistant-teams/:id/telegram/enrollment',wrap(async(req,res)=>issueTeamEnrollment(await member(req,res))));
 app.post('/api/assistant-teams/:id/telegram/enrollment/:enrollmentId/confirm',wrap(async(req,res)=>{await confirmTeamEnrollment(await member(req,res),String(req.params.enrollmentId));return {confirmed:true};}));
 app.post('/api/assistant-teams/:id/telegram/group',wrap(async(req,res)=>issueTeamGroupChallenge(await member(req,res))));
@@ -81,7 +95,7 @@ async function tell(teamId:string,chatId:string,text:string):Promise<void> {
  if(!bot)return;
  await sendTelegramReply(bot,chatId,text).catch(error=>console.warn('Team Telegram setup reply failed:',error instanceof Error?error.message:error));
 }
-const SETUP='the team\u2019s Channels & Settings \u2192 Telegram in Joint Bob';
+const SETUP='the team\u2019s Telegram tab in Joint Bob';
 /** Runs a setup step and says in the chat how it went; a refused step still fails as before. */
 async function setupStep(teamId:string,chatId:string,step:()=>Promise<void>,done:string,refused:(error:TeamError)=>string):Promise<void> {
  try{await step();}
