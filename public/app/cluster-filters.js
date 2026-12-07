@@ -13,6 +13,7 @@ import { state } from "./state.js";
 
 const projectFilter = createMultiSelect({ id: "projectClusterFilter", testid: "project-cluster-filter", label: "Clusters", prompt: "All clusters", placeholder: "Search clusters" });
 const sessionFilter = createMultiSelect({ id: "conversationClusterFilter", testid: "conversation-cluster-filter", label: "Clusters", prompt: "All clusters", placeholder: "Search clusters" });
+projectFilter.root.hidden = true;
 document.querySelector("#projectFilterRow").append(projectFilter.root);
 document.querySelector("#conversationFilterRow").append(sessionFilter.root);
 
@@ -37,7 +38,7 @@ function syncOptions() {
   ]);
   // The filters only mean something once this node belongs to a cluster or has a twin.
   const relevant = clusters.length > 0 || state.twinNodeIds.length > 0;
-  document.querySelector("#projectFilterRow").hidden = !relevant;
+  projectFilter.root.hidden = !relevant;
   sessionFilter.root.hidden = !relevant;
 }
 

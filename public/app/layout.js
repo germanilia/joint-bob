@@ -1,3 +1,4 @@
+import { chosenProjects } from "./project-filter.js";
 import { passesMine } from "./mine-filter.js";
 import { savePreferencesInBackground } from "./api.js";
 import { elements } from "./elements.js";
@@ -303,7 +304,7 @@ export function filteredSessions() {
 
 export function filteredProjects() {
   const query = normalizedQuery(elements.projectSearchInput.value || "");
-  return state.projects.filter((project) => projectMatchesClusters(project)
+  return state.projects.filter((project) => (!chosenProjects.size || chosenProjects.has(project.id)) && projectMatchesClusters(project)
     && (!query || `${project.name}\n${project.path}`.toLowerCase().includes(query)));
 }
 

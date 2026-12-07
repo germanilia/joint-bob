@@ -24,8 +24,14 @@ import { shared, state } from "./state.js";
 import { openProjectPathMapping } from "./workspaces.js";
 import { usageBadge } from "./usage-format.js";
 import { holdTreeConversations } from "./nav-tree.js";
+import { chosenProjects, createProjectPicker, onProjectFilterChange } from "./project-filter.js";
+
+const projectsPicker = createProjectPicker("projectListProjects", "project-list-projects", () => state.projects.map(({ id, name }) => [id, name]));
+document.querySelector("#projectFilterRow").prepend(projectsPicker.root);
+onProjectFilterChange(renderProjects);
 
 export function renderProjects() {
+  projectsPicker.update();
   // The badges, the menu count and the inbox read the same per-project counts as these rows,
   // so they redraw with them and never show a different number.
   renderPendingReviews();
@@ -71,7 +77,7 @@ export function renderProjects() {
       entries.push({ make: () => projectRow(project), into: details });
     }
   }
-  drawChunked(elements.projectList, entries, { key: JSON.stringify([elements.projectSearchInput.value || "", [...state.projectClusterFilters]]), ensure: activeAt });
+  drawChunked(elements.projectList, entries, { key: JSON.stringify([elements.projectSearchInput.value || "", [...state.projectClusterFilters], [...chosenProjects]]), ensure: activeAt });
   reseatConversations();
 }
 

@@ -1066,7 +1066,7 @@
 /* ---------- the Inbox's filters and Select (app/inbox-filters.js): the phone's Home and the Show all page ---------- */
 /* The column's project filter: one quiet box above the list (hidden with the list, in Projects and on the rail). */
 .inbox-column-filter { margin: 6px 0 0; }
-.inbox-column-filter .multi-select-trigger { width: 100%; min-height: 32px; padding: 0 10px; border-radius: 10px; font: 550 12.5px var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-column-filter .multi-select-trigger { width: 100%; min-height: 32px; padding: 0 32px 0 10px; border-radius: 10px; font: 550 12.5px var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body:is(.ws-column-projects, .projects-collapsed, .ws-auto-rail, .focus-ui) .inbox-column-filter { display: none; }
 .inbox-tools { display: grid; gap: 8px; margin: 0 0 8px; }
 .ws-group-page > .inbox-tools { margin-inline: auto; }
@@ -1180,7 +1180,8 @@ body.focus-ui .ws-row-top { padding-right: 36px; }
   #workspaceGroups .ws-row-more { position: static; flex: none; visibility: visible; background: none; }
   #workspaceGroups .ws-row-top time { visibility: visible; }
   .ws-side:has(.inbox-select-toggle[aria-pressed="true"]) > :is(.ws-places, .team-sidebar-section) { display: none; }
-  .ws-column-tools :is(.inbox-automation-toggle, .mine-toggle) { flex: 1 0 60%; }
+  .ws-column-tools .inbox-automation-toggle { flex: 1 0 auto; }
+  .ws-column-tools .mine-toggle { flex: 0 0 auto; }
   .ws-column-tools .inbox-tools-bar { flex-basis: 100%; }
   .ws-column-tools :is(.inbox-select-toggle, .inbox-bar-button) { min-height: 30px; padding: 4px 8px; font-size: 12px; }
 }
@@ -1188,7 +1189,7 @@ body.focus-ui .ws-row-top { padding-right: 36px; }
 .ws-kids { cursor: pointer; color: var(--text); }
 body:is(.ws-column-projects, .projects-collapsed, .ws-auto-rail, .focus-ui) .ws-column-tools { display: none; }
 .ws-column-tools { display: flex; align-items: center; gap: 6px; }
-.ws-column-tools .inbox-column-filter { flex: 1; min-width: 0; margin: 0; }
+.ws-column-tools .inbox-column-filter { flex: 1 1 240px; min-width: min(100%, 240px); margin: 0; }
 .ws-mode { flex: none; display: flex; gap: 1px; margin: 0; padding: 2px; border-radius: 11px; background: var(--field); }
 .ws-mode button { min-height: 28px; padding: 0 7px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: 600 12px var(--sans); }
 .ws-mode button[aria-pressed="true"] { background: var(--panel); color: var(--heading, var(--text)); box-shadow: var(--shadow-soft); }
@@ -1220,8 +1221,6 @@ body.focus-ui .ws-project-tool, body.focus-ui .ws-folder-chevron { min-width: 44
 body.focus-ui .ws-project-name, body.focus-ui .ws-folder-name { min-height: 44px; font-size: 15px; }
 body.focus-ui .ws-pill, body.focus-ui .ws-folder-count { font-size: 13px; }
 body.focus-ui .ws-folder-row { min-height: 44px; }
-/* The column's project filter sits beside the grouping switch, so its box is narrow: the list opens wider, to the left, one line per project. */
-.inbox-column-filter .searchable-select-popover { left: auto; right: 0; width: 270px; max-width: calc(100vw - 24px); }
 .inbox-column-filter .multi-select-option-label { overflow: hidden; overflow-wrap: normal; text-overflow: ellipsis; white-space: nowrap; }
 
 /* A header is larger than the rows under it: group, project and folder names. */
