@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.362.17 — 2026-12-07
+
+- **A connection that drops mid-update no longer stops the page with an error:** when the connection to Joint Bob broke while a conversation or the conversation list was receiving an update, for example a laptop going to sleep or changing network, Safari could pass the update on cut short. The page then failed with "JSON Parse error: Unterminated string" and sent an error report. It now reconnects and reloads the conversation, so nothing from the cut update is lost.
+
 ## 2.362.16 — 2026-12-07
 
 - **A team in Telegram marks your message as seen instead of replying "accepted":** when the team takes a request in its Telegram group, it now puts 👀 on your message rather than posting "accepted; queued for … This confirms acceptance, not that work has started." Only the answer is posted.

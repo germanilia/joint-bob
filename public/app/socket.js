@@ -348,7 +348,16 @@ export function openSession(sessionPath, title = "New conversation", preserveCha
   socket.addEventListener("message", (event) => {
     if (state.socket !== socket) return;
     window.dispatchEvent(new Event("joint-bob-server-answered"));
-    const payload = JSON.parse(event.data);
+    let payload;
+    try {
+      payload = JSON.parse(event.data);
+    } catch (error) {
+      // The server sends only JSON. Safari can hand over a message cut short when the connection
+      // breaks (a laptop sleeping, a network change); reopening reloads the conversation, that message included.
+      console.warn("Conversation socket message unreadable; reconnecting", { error: error.message });
+      resumeConnection(true, "unreadable message");
+      return;
+    }
     if (payload.type === "ready") refusedCloses = 0;
     handleSocketPayload(payload, !preserveChat);
     if (payload.type === "ready") {
@@ -988,7 +997,17 @@ export function ensureWatchSocket() {
   socket.addEventListener("message", (event) => {
     if (state.watchSocket !== socket) return;
     window.dispatchEvent(new Event("joint-bob-server-answered"));
-    handleInvalidation(JSON.parse(event.data));
+    let invalidation;
+    try {
+      invalidation = JSON.parse(event.data);
+    } catch (error) {
+      // A message cut short by a breaking connection: a new subscription starts from a fresh snapshot.
+      console.warn("Watch socket message unreadable; reconnecting", { error: error.message });
+      closeWatchSocket();
+      ensureWatchSocket();
+      return;
+    }
+    handleInvalidation(invalidation);
   });
   socket.addEventListener("close", () => {
     if (state.watchSocket !== socket) return;
