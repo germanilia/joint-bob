@@ -61,6 +61,18 @@ function handle(work: (request: Request, response: Response) => Promise<void>) {
   };
 }
 
+/**
+ * An automation runs on its creator's pools. A saved pool that is gone, or one an editor picked
+ * from their own pools, is for the person to change (the form shows "Unavailable pool"), not a server error.
+ */
+function checkPools(input: WebhookInput, creatorAccountId: string | null | undefined): void {
+  for (const poolId of [input.providerPoolId, input.autoRespond?.providerPoolId]) {
+    if (!poolId) continue;
+    if (!creatorAccountId) throw new WebhookError(400, "Sign in to select a pool");
+    if (!listSubscriptionPools(creatorAccountId).some(pool => pool.id === poolId)) throw new WebhookError(400, "The selected pool is not one of the automation creator's pools on this machine; choose another pool");
+  }
+}
+
 /** A webhook may point only at what exists on this machine, because it is delivered here. */
 async function checkTarget(input: WebhookInput): Promise<void> {
   const project = await getProject(input.target.projectId);
@@ -192,6 +204,7 @@ function assertAutomationPeerScope(db: Awaited<ReturnType<typeof clusterV2Databa
   if (input?.target.kind === "assistant") throw new WebhookError(403, "Assistant webhooks stay on their assistant's machine");
   if (input?.secretAccountIds.some(id => !scope.secrets.has(id))) throw new WebhookError(403, "Selected secrets are not attached to a shared project");
   if (input?.providerProfileId && (!creatorAccountId || !listAccessibleProviderProfiles(creatorAccountId, "automation").some(profile => profile.id === input.providerProfileId && profile.shared))) throw new WebhookError(403, "Select a shared automation profile on this machine");
+  if (input) checkPools(input, creatorAccountId);
   for (const assignment of [input, input?.autoRespond]) {
     if (!assignment?.providerPoolId) continue;
     validateAutomationAssignment({ ...assignment, creatorAccountId });
@@ -322,6 +335,7 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
   if (command.action === "transfer") return transferAutomation(command);
   if (command.action === "install-transfer") {
     const input = command.bundle.input;
+    checkPools(input, input.creatorAccountId);
     validateAutomationAssignment(input);
     if (input.autoRespond) validateAutoRespondProfile(input.creatorAccountId ?? null, input.autoRespond);
     await checkTarget(input);
@@ -368,6 +382,7 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
     }
     command.input.creatorAccountId = existing?.creatorAccountId ?? command.input.creatorAccountId ?? null;
     if (command.input.providerProfileId && !command.input.creatorAccountId) throw new WebhookError(400, "Sign in to select a profile");
+    checkPools(command.input, command.input.creatorAccountId);
     validateAutomationAssignment(command.input);
     if (command.input.autoRespond) validateAutoRespondProfile(command.input.creatorAccountId, command.input.autoRespond);
     command.input.providerProfileId ??= null;

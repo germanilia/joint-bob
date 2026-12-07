@@ -40,6 +40,13 @@ test("one automation is created, run, switched between a schedule and a webhook,
     const id = created.body.automation.id;
     const unavailableUpdate = await api(node, session, "PUT", `/automations/${id}`, { name: "Nightly check [date]", target: { ...target, engine: "antigravity" }, context: "Check the build", trigger: "schedule", schedule });
     assert.equal(unavailableUpdate.status, 400, JSON.stringify(unavailableUpdate.body));
+    // A pool the creator does not have here (deleted, or the editor's own) is the person's to change, not a server error.
+    const autoRespond = { harnessId: "claude", provider: "claude", modelId: "claude-sonnet-5-5", thinkingLevel: "default", instructions: "Reply", stopInstructions: "", maxResponses: 3 };
+    for (const assignment of [{ providerPoolId: randomUUID() }, { autoRespond: { ...autoRespond, providerPoolId: randomUUID() } }]) {
+      const missingPool = await api<{ error: string }>(node, session, "PUT", `/automations/${id}`, { name: "Nightly check [date]", target, context: "Check the build", trigger: "schedule", schedule, ...assignment });
+      assert.equal(missingPool.status, 400, JSON.stringify(missingPool.body));
+      assert.match(missingPool.body.error, /choose another pool/);
+    }
 
     // A webhook automation has an address, shown once.
     const hook = await api<{ automation: Item; secret: string }>(node, session, "POST", "/automations", { name: "GitHub issues", target, context: "Triage it", trigger: "webhook" });
