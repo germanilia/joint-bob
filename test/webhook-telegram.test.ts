@@ -24,7 +24,10 @@ test("Markdown becomes the formatting Telegram can show, and nothing else is par
   assert.equal(telegramHtml("`a<b` and ```js\nif (a < b) {}\n```"), "<code>a&lt;b</code> and <pre>if (a &lt; b) {}</pre>");
   assert.equal(telegramHtml("[x](javascript:alert(1))"), "[x](javascript:alert(1))", "only web links become links");
   assert.equal(telegramHtml("<img src=x onerror=alert(1)>"), "&lt;img src=x onerror=alert(1)&gt;");
-  assert.equal(telegramHtml("| a | b |\n| - | - |\n| 1 | 2 |"), "<pre>| a | b |\n| - | - |\n| 1 | 2 |</pre>\n");
+  assert.equal(telegramHtml("| a | b |\n| - | - |\n| 1 | 2 |"), "<b>a · b</b>\n• 1 · 2\n");
+  // A table as an answer writes it: rows become readable lines, with bold and links working inside cells.
+  assert.equal(telegramHtml("Costs:\n\n| Service | Reported cost |\n|---|---:|\n| AWS dev | **$251.82** (includes $38.41 tax) |\n| [OpenAI](https://openai.com) | **$98.19** |\n\nDone."),
+    'Costs:\n\n<b>Service · Reported cost</b>\n• AWS dev · <b>$251.82</b> (includes $38.41 tax)\n• <a href="https://openai.com">OpenAI</a> · <b>$98.19</b>\n\nDone.');
   assert.equal(telegramHtml("*one* 2*3*4"), "<i>one</i> 2*3*4", "a star inside a word stays a star");
 });
 

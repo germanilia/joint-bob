@@ -41,13 +41,20 @@ export function telegramText(data: unknown): string | null {
 
 const escapeHtml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/** Telegram has no tables: the header becomes a bold line and each row a bullet, cells keeping their formatting. */
+function tableLines(table: string): string {
+  const rows = table.trimEnd().split("\n").map(row => row.trim().replace(/^\||\|$/g, "").split("|").map(cell => cell.trim()));
+  const [header, ...body] = rows.filter(cells => !cells.every(cell => /^:?-+:?$/.test(cell)));
+  return [`**${header.map(cell => cell.replace(/\*\*/g, "")).join(" · ")}**`, ...body.map(cells => `- ${cells.join(" · ")}`)].join("\n");
+}
+
 /** Assistants answer in Markdown, which Telegram would show raw. This is the subset its HTML mode can display. */
 export function telegramHtml(markdown: string): string {
   const kept: string[] = [];
   const keep = (html: string): string => `\u0000${kept.push(html) - 1}\u0000`;
   const withoutCode = markdown
     .replace(/```[^\n]*\n([\s\S]*?)```/g, (_match, code: string) => keep(`<pre>${escapeHtml(code.replace(/\n$/, ""))}</pre>`))
-    .replace(/(?:^\|.*\|[ \t]*(?:\n|$))+/gm, table => `${keep(`<pre>${escapeHtml(table.trimEnd())}</pre>`)}\n`)
+    .replace(/(?:^\|.*\|[ \t]*(?:\n|$))+/gm, table => `${tableLines(table)}\n`)
     .replace(/`([^`\n]+)`/g, (_match, code: string) => keep(`<code>${escapeHtml(code)}</code>`));
   return escapeHtml(withoutCode)
     .replace(/^\s*-{3,}\s*$/gm, "")

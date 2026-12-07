@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.1 — 2026-12-07
+
+- **Tables in Telegram answers are readable:** Telegram cannot show tables, so a table in an answer used to arrive as a code block full of `|` and `**`. Each table now becomes a bold header line and one bullet per row, with bold text and links working inside it.
+
 ## 2.363.0 — 2026-12-07
 
 - **A conversation names itself:** after a turn, the agent that ran it gives the conversation a short title and one of your labels, unless you already named or labelled it. It is asked separately, so the conversation never sees the question, and your own title or label is never replaced. Choosing "Unclassified" yourself counts as a choice.
