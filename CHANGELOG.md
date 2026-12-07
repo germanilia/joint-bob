@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.362.13 — 2026-12-07
+
+- **A team request that ends with a text file no longer fails:** when a message to a team ended with an attached text file, or an automation's message ended with a blank line, the member did the work but Joint Bob could not find the message in the conversation afterwards. The request showed as stopped with "Assistant response could not be confirmed" and was sent as an error report. Joint Bob now finds the message as it was sent.
+
 ## 2.362.12 — 2026-12-07
 
 - **Attach files in an assistant's chat:** the assistant page's message box has an Attach button. Pick up to 4 images and 6 other files, 4 MB each, the same as a conversation's message box. They show above the box, where each can be removed, and are sent with the message; files alone are a message too. The assistant gets them as a conversation does, and the chat lists their names under the message.
