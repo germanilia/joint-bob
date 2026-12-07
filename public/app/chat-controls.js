@@ -253,6 +253,7 @@ export function setModels(models, harnessId) {
     ? [...state.models.filter((model) => model.harnessId !== harnessId), ...models]
     : models;
   syncModelButton();
+  syncQuickActionLabels();
 }
 
 let harnessesRequest = null;

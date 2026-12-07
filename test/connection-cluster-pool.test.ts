@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode } from "./dev-nodes.js";
 import { signedNodeRequest } from "./signed-node-request.js";
+import WebSocket from "ws";
 
 test("Connections cluster pool assignments publish a shared rule, not a personal exception", { timeout: 120_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "jb-connection-cluster-pool-"));
@@ -49,6 +50,39 @@ test("Connections cluster pool assignments publish a shared rule, not a personal
     assert.equal(harnesses.kiro, false, "a pool never runs Kiro, so Kiro still needs a sign-in here");
     const memberProfiles = await api<{ profiles: Array<{ id: string }> }>(member, memberSession, "GET", "/provider-profiles");
     assert.equal(memberProfiles.body.profiles.some(item => item.id === profile.body.profile.id), false, "cluster access must not copy the owner's profiles or credentials");
+    const createdProject = await api<{ project: { id: string } }>(member, memberSession, "POST", "/projects", { name: "Pool models", path: path.join(root, "pool-models"), synced: false });
+    assert.equal(createdProject.status, 201, JSON.stringify(createdProject.body));
+    const project = createdProject.body.project;
+    const projectPolicy = await api<{ generation: number }>(member, memberSession, "GET", `/sharing/project/${project.id}`);
+    assert.equal(projectPolicy.status, 200, JSON.stringify(projectPolicy.body));
+    const projectShare = await api(member, memberSession, "PUT", `/sharing/project/${project.id}`, { expectedGeneration: projectPolicy.body.generation, shares: [{ clusterId, projectId: null }] });
+    assert.equal(projectShare.status, 200, JSON.stringify(projectShare.body));
+    const sharedProject = await api<{ shares: Array<{ clusterId: string }> }>(member, memberSession, "GET", `/sharing/project/${project.id}`);
+    assert.ok(sharedProject.body.shares?.some(share => share.clusterId === clusterId), JSON.stringify(sharedProject.body));
+    const socket = new WebSocket(`${member.url.replace("http:", "ws:")}/ws?projectId=${project.id}&sessionPath=new`, { headers: { Cookie: memberSession.cookie, Origin: member.url } });
+    try {
+      const listed = await new Promise<Array<{ provider: string; id: string }>>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Timed out waiting for pool-backed model choices")), 15_000);
+        socket.on("error", reject);
+        socket.on("message", raw => {
+          const event = JSON.parse(raw.toString());
+          if (event.type === "ready") socket.send(JSON.stringify({ type: "models" }));
+          if (event.type === "error") { clearTimeout(timer); reject(new Error(event.error)); }
+          if (event.type === "models") { clearTimeout(timer); resolve(event.models); }
+        });
+      });
+      const selected = listed.find(model => model.provider === "openai-codex");
+      assert.ok(selected, `a remote cluster pool must offer Codex models without a local sign-in: ${JSON.stringify(listed.map(({ provider, id }) => [provider, id]))}`);
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Timed out selecting a pool-backed model")), 15_000);
+        socket.on("message", raw => {
+          const event = JSON.parse(raw.toString());
+          if (event.type === "error") { clearTimeout(timer); reject(new Error(event.error)); }
+          if (event.type === "status" && event.status?.model?.provider === selected.provider && event.status?.model?.id === selected.id) { clearTimeout(timer); resolve(); }
+        });
+        socket.send(JSON.stringify({ type: "setModel", provider: selected.provider, modelId: selected.id }));
+      });
+    } finally { socket.terminate(); }
     assert.equal((await api(manager, managerSession, "PUT", `/provider-profiles/${profile.body.profile.id}/sharing`, { shared: true })).status, 200);
     const probe = await signedNodeRequest(environment, member, manager, "POST", "/api/cluster/v2/subscription-pools/proxy", { clusterId, poolId: pool.body.pool.id, profileId: profile.body.profile.id });
     assert.equal(probe.status, 409, "a granted pool authorizes even a shared profile; the synthetic profile has no login, not a permission denial");

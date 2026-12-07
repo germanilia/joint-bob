@@ -63,6 +63,9 @@ test("dynamic Pi models are listed and selectable using only the active profile'
   assert.deepEqual(alice.map((model) => model.id), ["model-a"]);
   assert.deepEqual(bob.map((model) => model.id), ["model-b"]);
   assert.deepEqual(unauthenticated, []);
+  const { remotePoolPiModels } = await import("../src/pi-service.js");
+  const remoteCatalog = await runAsAccount(actor("fixture-unsigned"), () => remotePoolPiModels("openai-codex"));
+  assert.ok(remoteCatalog.some(model => model.provider === "openai-codex" && model.id), "remote pool models must not depend on local sign-in");
   assert.ok(alice[0].thinkingLevels.includes("high"));
   assert.equal(alice[0].pricing?.rates.input, 1);
   assert.equal(await runAsAccount(actor("fixture-bob"), () => modelIsRunnable(provider, "model-a")), false);

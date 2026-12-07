@@ -328,6 +328,7 @@
     min-width: 44px; min-height: 44px; height: 44px; max-width: 100%; overflow: hidden; padding: 0 22px 0 8px; border: 0; border-radius: 10px; text-overflow: ellipsis; white-space: nowrap; background-color: transparent; background-position: right 6px center;
     box-shadow: none; color: var(--muted); font: 500 13.5px/44px var(--sans);
   }
+  .ph-chips .searchable-select-trigger:focus-visible { outline-offset: -2px; }
   /* Minimalist single-line pill composer: one cohesive Paper surface. */
   body.focus-ui.view-chat #chatPanel .composer { border-top: 0; background: var(--bg); padding: 8px 12px max(12px, env(safe-area-inset-bottom, 0px)); }
   body.focus-ui.view-chat #chatPanel .composer-row {

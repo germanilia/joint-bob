@@ -371,6 +371,13 @@ async function availableModelsWithProfiles(target?: { provider: string; modelId:
   return available;
 }
 
+export async function remotePoolPiModels(provider: "openai-codex" | "anthropic"): Promise<Array<ModelSummary & { thinkingLevels: string[] }>> {
+  await ensurePiProviderCatalog();
+  return modelRuntime.getModels(provider)
+    .filter((model) => !isDeprecatedDefault(model) && !isSupersededGlm(model) && !model.id.startsWith("gpt-5.6-"))
+    .map((model) => ({ ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model) }));
+}
+
 export async function listAvailableModels(): Promise<Array<ModelSummary & { thinkingLevels: string[] }>> {
   const available = await availableModelsWithProfiles();
   const preferred = preferredModel(available);

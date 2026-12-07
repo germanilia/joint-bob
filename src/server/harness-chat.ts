@@ -1607,7 +1607,7 @@ function markRoutingManual(connection: HarnessChatConnection): void {
 
 export async function listConversationPiModels(request: Omit<SubscriptionPoolRequest, "engine" | "provider">) {
   const models = await listHarnessModels("pi");
-  const { piProfileModelKeys } = await import("../pi-service.js");
+  const { piProfileModelKeys, remotePoolPiModels } = await import("../pi-service.js");
   const { localProviderProfile } = await import("../provider-profiles/store.js");
   const local = await getClusterNode();
   const catalogs = new Map<string, ReturnType<typeof piProfileModelKeys>>();
@@ -1616,11 +1616,16 @@ export async function listConversationPiModels(request: Omit<SubscriptionPoolReq
     if (!catalog) { catalog = piProfileModelKeys(profile); catalogs.set(profile.id, catalog); }
     return catalog;
   };
-  const providers = [...new Set(models.map((model) => model.provider))];
+  const providers = [...new Set([...models.map((model) => model.provider), "openai-codex", "anthropic"])];
   const allowed = await Promise.all(providers.map(async (provider) => {
     const preferred = profileProviderForRuntime(provider);
     const pool = await resolveSubscriptionPool({ ...request, engine: "pi", provider });
     const offered = models.filter((model) => model.provider === provider);
+    if ((provider === "openai-codex" || provider === "anthropic") && pool?.candidates.some((candidate) =>
+      candidate.provider === preferred && candidate.poolOwnerNodeId && candidate.poolOwnerNodeId !== local.id)) {
+      const remote = await remotePoolPiModels(provider);
+      for (const model of remote) if (!offered.some((entry) => entry.id === model.id)) offered.push(model);
+    }
     if (!pool) {
       const profile = await projectProviderProfile(request.projectId, request.conversationId, provider, "pi", { allowMissingSignIn: true });
       const keys = profile && await catalogFor(profile);
@@ -1639,8 +1644,8 @@ export async function listConversationPiModels(request: Omit<SubscriptionPoolReq
     }
     return offered.filter((model) => keys.has(`${provider}/${model.id}`));
   }));
-  const visible = new Set(allowed.flat());
-  return models.filter((model) => visible.has(model));
+  const visible = new Map(allowed.flat().map((model) => [`${model.provider}/${model.id}`, model]));
+  return [...visible.values()];
 }
 
 function chatPiModels(connection: HarnessChatConnection) {
@@ -1785,14 +1790,16 @@ async function controls(connection: HarnessChatConnection, message: ReturnType<t
     }
     const provider = message.provider ?? getHarness(connection.engine).configuration?.fixedProvider;
     if (!provider || !message.modelId) throw new Error("Model is required");
-    if (connection.engine === "pi" && !(await chatPiModels(connection)).some((model) => model.provider === provider && model.id === message.modelId)) {
+    const piModel = connection.engine === "pi" ? (await chatPiModels(connection)).find((model) => model.provider === provider && model.id === message.modelId) : undefined;
+    if (connection.engine === "pi" && !piModel) {
       throw new ModelUnavailableError(`Model is not available with this conversation's connections: ${provider}/${message.modelId}`);
     }
     const current = connection.shared.session.settings();
     let settings = { ...current, provider, modelId: message.modelId };
     if (message.level) settings.reasoning = message.level;
-    else if (connection.engine === "pi") settings = await offeredReasoning(settings, current);
-    await (await getHarnessRuntime(connection.engine)).validateSettings(settings);
+    else if (piModel) settings = { ...settings, reasoning: nearestReasoning(piModel.thinkingLevels, settings.reasoning) };
+    if (piModel && !piModel.thinkingLevels.includes(settings.reasoning)) throw new Error("Pi reasoning level is not supported");
+    if (connection.engine !== "pi") await (await getHarnessRuntime(connection.engine)).validateSettings(settings);
     await configureAsPerson(connection, settings);
     recordQueueSettings(queueKey(connection), currentSettings(connection));
     markRoutingManual(connection);
