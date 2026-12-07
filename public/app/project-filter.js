@@ -1,16 +1,16 @@
 import { createMultiSelect } from "./multi-select.js";
 
 // One project selection for the Inbox and Projects, including the choices saved before Projects had a picker.
-const KEY = "joint-bob-inbox-projects";
+const PROJECTS_KEY = "joint-bob-inbox-projects";
 function storedProjects() {
-  try { return new Set(JSON.parse(localStorage.getItem(KEY) ?? "[]")); } catch { return new Set(); }
+  try { return new Set(JSON.parse(localStorage.getItem(PROJECTS_KEY) ?? "[]")); } catch { return new Set(); }
 }
 export let chosenProjects = storedProjects();
 const listeners = new Set();
 export const onProjectFilterChange = (listener) => listeners.add(listener);
 export function chooseProjects(values) {
   chosenProjects = values;
-  try { localStorage.setItem(KEY, JSON.stringify([...values])); } catch { /* private mode: the choice lasts the page */ }
+  try { localStorage.setItem(PROJECTS_KEY, JSON.stringify([...values])); } catch { /* private mode: the choice lasts the page */ }
   for (const listener of listeners) listener();
 }
 

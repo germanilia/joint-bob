@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.363.10 — 2026-12-07
+
+- **An automation's reports have their own place, with instructions:** the Run tab has a **Report each run** card with the team, the Telegram group, and a new **How to report** box. What you write there, such as "post only when there are new errors, as a short list with counts", goes to the team's Chief with every report from that automation, and the Chief follows it when it writes the note.
+- **The project filter fits the sidebar and is shared with Projects:** the Inbox's project picker wraps and keeps its menu inside its column, and Projects uses the same saved choice of projects.
+
 ## 2.363.9 — 2026-12-07
 
 - **An automation's reports go to the Telegram group you choose:** in an automation's Run tab, after choosing the team under "When a run ends, report it to", **In the Telegram group** picks which of the team's linked groups gets the Chief's note about each run. Only that group gets it. The default stays the team chat group, or every group when the team has none.

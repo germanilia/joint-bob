@@ -41,9 +41,13 @@ app.get("/api/control-center/automations/:kind/:id/team-report", route(async (re
   response.json(await automationTeamReportChoice(session(response), kindSchema.parse(request.params.kind), idSchema.parse(request.params.id)));
 }));
 app.put("/api/control-center/automations/:kind/:id/team-report", route(async (request, response) => {
-  const { teamId, chatId = null } = z.object({ teamId: z.string().uuid().nullable(), chatId: z.string().regex(/^-?\d{1,20}$/).nullable().optional() }).strict().parse(request.body);
-  await setAutomationTeamReportChoice(session(response), kindSchema.parse(request.params.kind), idSchema.parse(request.params.id), teamId, chatId);
-  response.json({ teamId, chatId });
+  const { teamId, chatId = null, instructions = null } = z.object({
+    teamId: z.string().uuid().nullable(),
+    chatId: z.string().regex(/^-?\d{1,20}$/).nullable().optional(),
+    instructions: z.string().trim().max(2000).nullable().optional().transform(value => value || null),
+  }).strict().parse(request.body);
+  await setAutomationTeamReportChoice(session(response), kindSchema.parse(request.params.kind), idSchema.parse(request.params.id), teamId, chatId, instructions);
+  response.json({ teamId, chatId, instructions });
 }));
 
 app.delete("/api/control-center/automations/:kind/:id", route(async (request, response) => {

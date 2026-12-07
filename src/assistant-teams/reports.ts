@@ -10,7 +10,8 @@ export const REPORT_MAX_CHARS = 20_000;
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 
 /** `chatId`: the one linked Telegram group the Chief's note goes to. */
-export interface TeamReport { text: string; from?: string; id?: string; chatId?: string }
+/** `instructions`: how the sender wants the note written, set by the person on the automation. */
+export interface TeamReport { text: string; from?: string; id?: string; chatId?: string; instructions?: string }
 
 /** Hands a report to the team's Chief. The same `id` from the same sender is one report, however often it is sent. */
 export async function reportToTeam(teamId: string, report: TeamReport): Promise<TeamRequestView> {
@@ -24,7 +25,8 @@ export async function reportToTeam(teamId: string, report: TeamReport): Promise<
   db.prepare('INSERT OR IGNORE INTO assistant_team_subjects VALUES(?,?,?,?,?)').run(subjectId, teamId, 'browser', null, JSON.stringify({ id: subjectId, teamId, title: 'Reports', summary: '' }));
   const from = report.from?.trim().slice(0, 120);
   const requestId = report.id ? uuidOf(`${teamId}:${from ?? ''}:${report.id}`) : uuidOf(`${teamId}:${randomBytes(16).toString('hex')}`);
-  return startTeamRequest(member, null, `Report${from ? ` from ${from}` : ''}:\n${text}`, requestId, subjectId, false, true, false, report.chatId ?? null);
+  const how = report.instructions?.trim() ? `\n\nHow to write the note (set on the automation by its owner):\n${report.instructions.trim()}` : '';
+  return startTeamRequest(member, null, `Report${from ? ` from ${from}` : ''}:\n${text}${how}`, requestId, subjectId, false, true, false, report.chatId ?? null);
 }
 
 function uuidOf(value: string): string {

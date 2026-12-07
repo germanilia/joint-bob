@@ -104,7 +104,7 @@ test('an automation set to report to a team hands each ended run to the Chief on
   const f = await fixture(), restore = fakeTelegram([]), runs = new DatabaseSync(':memory:');
   try {
     const sourceId = randomUUID(), requestId = randomUUID();
-    await setAutomationTeamReport('scheduled', sourceId, f.team.id);
+    await setAutomationTeamReport('scheduled', sourceId, f.team.id, null, 'Post only the error count.');
     createAutomationExecution(runs, { id: randomUUID(), sourceKind: 'scheduled', sourceId, sourceName: 'Nightly fix', workspaceId: 'w', projectId: 'p', ownerNodeId: randomUUID(), engine: 'pi', requestId, sessionId: null, tags: [], status: 'queued', error: null, acceptedAt: new Date().toISOString(), startedAt: null, finishedAt: null });
     transitionAutomationExecution(runs, requestId, 'running');
     assert.equal((await listTeamRequests(f.member)).length, 0, 'nothing is reported while the run goes on');
@@ -112,7 +112,7 @@ test('an automation set to report to a team hands each ended run to the Chief on
     let requests = await listTeamRequests(f.member);
     for (let i = 0; i < 50 && !requests.length; i++) { await new Promise(resolve => setTimeout(resolve, 20)); requests = await listTeamRequests(f.member); }
     assert.equal(requests.length, 1);
-    assert.match(requests[0].text, /^Report from automation "Nightly fix":\nThe scheduled task "Nightly fix" finished \(failed\)\.\n\nThe run failed: the model was down$/);
+    assert.match(requests[0].text, /^Report from automation "Nightly fix":\nThe scheduled task "Nightly fix" finished \(failed\)\.\n\nThe run failed: the model was down\n\nHow to write the note \(set on the automation by its owner\):\nPost only the error count\.$/, 'the Chief gets the automation\'s instructions with the report');
 
     await setAutomationTeamReport('scheduled', sourceId, null);
     const later = randomUUID();
