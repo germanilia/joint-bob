@@ -10,6 +10,7 @@ import { TEAM_AGENT_TOOL_NAMES } from '../assistant-teams/tools.js';
 import { teamQueuedTurn, teamConversation } from '../assistant-teams/runtime.js';
 import { revokeBrowserAgentTokens } from "../browser-agent.js";
 import { attachMessageAuthors, authoredPromptText, recordMessageAuthor, type MessageAuthor } from "../message-authors.js";
+import { isBobsOwnPrompt } from "../control-center/review-check.js";
 import { internalTaskPrompt } from "../background-task-messages.js";
 import { conversationWaitActive, conversationWaitView } from "../conversation-waits.js";
 import { JOINT_BOB_AGENT_TOOL_NAMES, promptEnded, promptStarted } from "../assistant-collaboration/bridge-tools.js";
@@ -42,7 +43,7 @@ import { nativeSubscriptionModels } from "./subscription-model-catalog.js";
 import { activeRoutingConfig, defaultRoutingConfig, DEFAULT_ROUTING_CONFIG_ID, routingConfigDatabase, routingConfigWarning, type StoredRoutingConfig } from "../routing-configs.js";
 import { applySystemControlDefault, enableSystemControl, type ConversationModel } from "./system-control.js";
 import { blockConversationGoal, cancelConversationGoal, getConversationGoal, goalPrompt, goalStatusMessage, parseBobGoalCommand, recordConversationGoalResponse, startConversationGoal, type ConversationGoal } from "../conversation-goals.js";
-import { attachAutoReplies, recordAutoReply, DEFAULT_AUTO_RESPOND_INSTRUCTIONS, DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, autoRespondInput, autoRespondConfigSchema, autoRespondMessage, disableAutoRespond, enableAutoRespond, getAutoRespond, parseAutoRespondDecision, recordAutoResponse, resetAutoRespondCount, responderPrompt, retryAutoRespond, stopAutoRespond, type AutoRespondConfig, type AutoRespondState, type AutoRespondStopKind, type AutoRespondTurn } from "../conversation-auto-respond.js";
+import { attachAutoReplies, isAutoReply, recordAutoReply, DEFAULT_AUTO_RESPOND_INSTRUCTIONS, DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, autoRespondInput, autoRespondConfigSchema, autoRespondMessage, disableAutoRespond, enableAutoRespond, getAutoRespond, parseAutoRespondDecision, recordAutoResponse, resetAutoRespondCount, responderPrompt, retryAutoRespond, stopAutoRespond, type AutoRespondConfig, type AutoRespondState, type AutoRespondStopKind, type AutoRespondTurn } from "../conversation-auto-respond.js";
 import { automationRunInstruction, completionDecision, COMPLETION_CHECK_RETRIES } from "../automation-completion.js";
 import { AutoResponderStartupTimeoutError, runAutoResponder } from "./auto-respond-run.js";
 import { ConversationOwnershipError } from "../conversation-ownership.js";
@@ -609,7 +610,7 @@ export function refreshHarnessPromptQueue(connection: HarnessChatConnection): vo
   const prompts = listQueuedPrompts(queueKey(connection)).filter((prompt) => !prompt.systemEventId);
   publish(connection, { type: "queuedPrompts", prompts: prompts.map((prompt) => {
     const starting = startingIds.has(prompt.id);
-    return { id: prompt.id, text: prompt.displayText, displayText: prompt.displayText, timestamp: prompt.createdAt, ...(prompt.author ? { author: prompt.author } : {}), scheduled: isScheduledPromptText(prompt.promptText), starting, uncertain: !starting && prompt.dispatchState === "starting", revision: prompt.revision, editableText: prompt.messageText ?? prompt.displayText, settings: prompt.settings, attachments: attachmentList(prompt) };
+    return { id: prompt.id, text: prompt.displayText, displayText: prompt.displayText, timestamp: prompt.createdAt, ...(prompt.author && !isBobsOwnPrompt(prompt.promptText) ? { author: prompt.author } : {}), scheduled: isScheduledPromptText(prompt.promptText), starting, uncertain: !starting && prompt.dispatchState === "starting", revision: prompt.revision, editableText: prompt.messageText ?? prompt.displayText, settings: prompt.settings, attachments: attachmentList(prompt) };
   }) });
   publish(connection, { type: "queueUpdate", pending: prompts.length });
 }
@@ -697,7 +698,7 @@ async function enqueue(connection: HarnessChatConnection, message: string, image
     const controlled = await applySystemControlDefault(connection.project.id, connection.conversationId, conversationModel(connection), connection.author);
     if (controlled) publishAutoRespond(connection, controlled);
   }
-  publish(connection, { type: "userMessage", text: displayText, timestamp: queued.createdAt, ...(queued.author ? { author: queued.author } : {}), scheduled: isScheduledPromptText(message), queued: true, requestId: queued.requestId, queueId: queued.id, revision: queued.revision, editableText: queued.messageText, settings: queued.settings, attachments: absolute.map(({ kind, name, path: attachmentPath }) => ({ kind, name, path: attachmentPath })) });
+  publish(connection, { type: "userMessage", text: displayText, timestamp: queued.createdAt, ...(queued.author && !isBobsOwnPrompt(promptText) ? { author: queued.author } : {}), scheduled: isScheduledPromptText(message), queued: true, requestId: queued.requestId, queueId: queued.id, revision: queued.revision, editableText: queued.messageText, settings: queued.settings, attachments: absolute.map(({ kind, name, path: attachmentPath }) => ({ kind, name, path: attachmentPath })) });
   refreshHarnessPromptQueue(connection);
   void drainHarnessPromptQueue(connection).catch(promptQueueFailed(connection));
   await startQueuedPastBackgroundTasks(connection);
@@ -992,6 +993,16 @@ function turnActor(connection: Pick<HarnessChatConnection, "project">, author: M
   return ownerAsActor(author.homeNodeId ? conversationOwner(connection) : author.accountId);
 }
 
+/**
+ * Who a queued message is recorded under. Bob's own messages and the responder's are queued under the person they act for,
+ * which gives the turn that person's access, but the person did not write them: they name no author, so they neither show
+ * the person's name nor make the conversation one of theirs ("Mine").
+ */
+async function promptWriter(connection: HarnessChatConnection, queued: QueuedPrompt): Promise<MessageAuthor | undefined> {
+  if (!queued.author || isBobsOwnPrompt(queued.promptText)) return undefined;
+  return await isAutoReply(connection.project.id, connection.conversationId, queued.promptText) ? undefined : queued.author;
+}
+
 async function dispatch(connection: HarnessChatConnection, queued: QueuedPrompt & { createdAt?: string }): Promise<void> {
   return withPromptProfile(connection, queued, () => withGuardianBypass(connection.project.id, connection.conversationId,
     queued.bypassGuardian === true, () => dispatchWithProfile(connection, queued)));
@@ -1072,7 +1083,8 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       activeDifficulty = { ...difficulty, occurredAt: startedAt, startedAt, queuedAt: queued.createdAt ?? null, turnKind: isScheduledPromptText(queued.promptText) ? "scheduled" : "normal" };
       saveDifficulty(activeDifficulty, origin);
       // Once a second person writes, the agent sees who wrote each prompt.
-      const authored = queued.systemEventId ? attachments.text : authoredPromptText(connection.project.id, connection.conversationId, attachments.text, queued.author);
+      const writer = queued.systemEventId ? undefined : await promptWriter(connection, queued);
+      const authored = queued.systemEventId ? attachments.text : authoredPromptText(connection.project.id, connection.conversationId, attachments.text, writer);
       const assistantSettings = teamTurn?.profile ?? (queued.author && !queued.systemEventId
         ? await personalAssistantSettings(queued.author.accountId, connection.project.id, connection.engine, connection.shared.session.id)
         : undefined);
@@ -1107,7 +1119,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
         if (claimed) return;
         claimed = claimQueuedPrompt(queued.id, currentSettings(connection));
         if (!claimed) throw new Error("Queued prompt was changed before start");
-        if (queued.author && !queued.systemEventId) recordMessageAuthor(connection.project.id, connection.conversationId, authored, queued.author, origin!);
+        if (writer) recordMessageAuthor(connection.project.id, connection.conversationId, authored, writer, origin!);
         connection.handoffContext = null;
         connection.shared.scheduledTurn = isScheduledPromptText(queued.promptText);
         if (!queued.systemEventId) publish(connection, { type: "promptStarted", queueId: queued.id, scheduled: connection.shared.scheduledTurn });
@@ -1285,7 +1297,7 @@ async function queueAutoReply(connection: HarnessChatConnection, state: AutoResp
   const queued = enqueuePrompt(queueKey(connection), reply, reply, { bypassGuardian: state.bypassGuardian, automationProfile, ...(state.enabledBy ? { author: state.enabledBy } : {}), messageText: reply, promptSuffix: "", displaySuffix: "", attachmentPaths: [], images: [], settings: null });
   markHarnessInput(connection.shared);
   await recordAutoReply(projectId, connection.conversationId, reply, state.modelId, reason);
-  publish(connection, { type: "userMessage", text: reply, timestamp: queued.createdAt, ...(queued.author ? { author: queued.author } : {}), queued: true, queueId: queued.id, revision: queued.revision, editableText: queued.messageText, settings: queued.settings, auto: { modelId: state.modelId, reason } });
+  publish(connection, { type: "userMessage", text: reply, timestamp: queued.createdAt, queued: true, queueId: queued.id, revision: queued.revision, editableText: queued.messageText, settings: queued.settings, auto: { modelId: state.modelId, reason } });
   refreshHarnessPromptQueue(connection);
   publishAutoRespond(connection, await recordAutoResponse(projectId, connection.conversationId, state.revision, key));
 }

@@ -119,6 +119,11 @@ export function isBobPrompt(text: string): boolean {
   return text.includes(PUSH_PREFIX) || text.startsWith(STUCK_PREFIX);
 }
 
+/** Whether Bob alone wrote the message: his push or restart, with none of the person's own instructions before it. */
+export function isBobsOwnPrompt(text: string): boolean {
+  return text.startsWith(PUSH_PREFIX) || text.startsWith(STUCK_PREFIX);
+}
+
 /**
  * What the person last asked for: their latest message, passing over Bob's own pushes. A long conversation's first message was
  * settled long ago; judging the last answer against it pushes finished work on.

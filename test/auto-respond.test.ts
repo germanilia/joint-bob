@@ -9,6 +9,7 @@ import { enableAutoRespond, disableAutoRespond, retryAutoRespond, assistantMessa
 import { addProject } from "../src/store.js";
 import { runAutoResponder } from "../src/server/auto-respond-run.js";
 import { getSettings, updateSettings } from "../src/settings.js";
+import { PUSH_PREFIX } from "../src/control-center/review-check.js";
 import { api, projectNamed, seedDevEnvironment, signIn, startDevNode, stopDevNode, type DevEnvironment, type SeededNode } from "./dev-nodes.js";
 import { openChat, waitFor } from "./queued-prompt-harness.js";
 import { claudeProjectDir } from "../src/session-paths.js";
@@ -230,6 +231,69 @@ async function prepareKiroNode(root: string, responder: string): Promise<{ envir
   configureKiro(node.dataDir, executable, configPath, sessionPath);
   return { environment, node };
 }
+
+test("what Bob or the responder writes names no author, so it does not make the conversation the person's", { timeout: 90_000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "auto-respond-authors-"));
+  let server: Awaited<ReturnType<typeof startDevNode>> | undefined;
+  const sockets: WebSocket[] = [];
+  try {
+    const responder = path.join(root, "responder.mjs");
+    const { environment, node } = await prepareKiroNode(root, responder);
+    server = await startDevNode(environment, node, { JOINT_BOB_AUTO_RESPONDER: responder });
+    const auth = await signIn(environment, node);
+    const project = projectNamed(node, "Joint Bob");
+    const chat = openChat(node.url, auth.cookie, project.id, "kiro:new");
+    sockets.push(chat.socket);
+    await waitFor(chat.messages, () => chat.messages.some((message) => message.type === "ready"));
+    const conversationId = String(chat.messages.find((message) => message.type === "ready")!.conversationId);
+    // What the "Mine" filter reads: the accounts recorded as having written in the conversation.
+    const authorIds = async () => {
+      const response = await fetch(`${node.url}/api/projects/${project.id}/sessions`, { headers: { Cookie: auth.cookie } });
+      const listing = (await response.json()) as { sessions: Array<{ conversationId?: string; id: string; authorIds?: string[] }> };
+      return listing.sessions.find((session) => session.conversationId === conversationId || session.id === conversationId)?.authorIds ?? [];
+    };
+    const sent = () => chat.messages.filter((message) => message.type === "userMessage") as Array<Frame & { text: string; author?: { username: string } }>;
+    const turns = () => chat.messages.filter((message) => message.type === "agent_end").length;
+
+    // Bob's push arrives as the person it acts for (their access), exactly as their own socket would send it.
+    const push = `${PUSH_PREFIX} (nothing was verified). Keep going until it is done, then say what you did.`;
+    chat.socket.send(JSON.stringify({ type: "prompt", message: push }));
+    await waitFor(chat.messages, () => turns() === 1);
+    assert.equal(sent()[0].text, push);
+    assert.equal(sent()[0].author, undefined, "Bob's push is not shown as the person's");
+    assert.deepEqual(await authorIds(), [], "Bob's push does not make the conversation the person's");
+
+    // The responder the person turned on writes for them, twice, and names nobody either.
+    chat.socket.send(JSON.stringify({ type: "autoRespond", autoRespond: { enabled: true, config } }));
+    await waitFor(chat.messages, () => autoStates(chat.messages).some((state) => state?.stopKind === "limit"));
+    const replies = sent().filter((message) => message.auto);
+    assert.deepEqual(replies.map((message) => message.text), ["continue 1", "continue 2"]);
+    assert.deepEqual(replies.map((message) => message.author), [undefined, undefined], "an automatic reply is not shown as the person's");
+    assert.equal(turns(), 3, "the automatic replies still ran");
+    assert.deepEqual(await authorIds(), [], "automatic replies do not make the conversation the person's");
+
+    // Reopened, none of those messages has gained an author.
+    await waitFor(chat.messages, () => chat.messages.some((message) => message.type === "sessionFile"));
+    const reopened = openChat(node.url, auth.cookie, project.id, String(chat.messages.find((message) => message.type === "sessionFile")!.sessionFile));
+    sockets.push(reopened.socket);
+    await waitFor(reopened.messages, () => reopened.messages.some((message) => message.type === "ready"));
+    const history = reopened.messages.find((message) => message.type === "ready")!.messages as Array<{ role: string; text: string; author?: unknown }>;
+    assert.deepEqual(history.filter((message) => message.role === "user").map((message) => message.author), [undefined, undefined, undefined]);
+    reopened.socket.close();
+
+    // The person's own words are theirs, and from then on the conversation is too.
+    chat.socket.send(JSON.stringify({ type: "autoRespond", autoRespond: { enabled: false } }));
+    await waitFor(chat.messages, () => autoStates(chat.messages).at(-1)?.status === "off");
+    chat.socket.send(JSON.stringify({ type: "prompt", message: "my own words" }));
+    await waitFor(chat.messages, () => chat.messages.some((message) => message.type === "textDelta" && message.text === "agent heard: my own words"));
+    assert.equal(sent().at(-1)!.author?.username, environment.username);
+    assert.equal((await authorIds()).length, 1);
+  } finally {
+    for (const socket of sockets) socket.close();
+    if (server) await stopDevNode(server);
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("auto respond judges a native runtime event after the agent's last answer", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "auto-respond-runtime-event-"));

@@ -341,6 +341,12 @@ export async function recordAutoReply(projectId: string, conversationId: string,
     .run(projectId, conversationId, authorTextHash(text), modelId, reason.slice(0, 500));
 }
 
+/** Whether the responder wrote the message with this text. */
+export async function isAutoReply(projectId: string, conversationId: string, text: string): Promise<boolean> {
+  return Boolean((await database()).prepare("SELECT 1 FROM conversation_auto_replies WHERE project_id = ? AND conversation_id = ? AND text_hash = ?")
+    .get(projectId, conversationId, authorTextHash(text)));
+}
+
 /** Marks the user messages the responder wrote, matched by their text. */
 export async function attachAutoReplies<T extends ChatMessage>(projectId: string, conversationId: string, messages: T[]): Promise<Array<T & { auto?: { modelId: string; reason: string } }>> {
   const rows = (await database()).prepare("SELECT text_hash, model_id, reason FROM conversation_auto_replies WHERE project_id = ? AND conversation_id = ?")
