@@ -679,8 +679,9 @@ function installationToken(account: GithubAccount): string {
       input: JSON.stringify(app), encoding: "utf8", timeout: 20_000, stdio: ["pipe", "pipe", "pipe"],
     });
   } catch (error) {
-    // The script's stderr names GitHub's HTTP status or the network error, never the key or GitHub's reply.
-    const reason = String((error as { stderr?: string }).stderr ?? "").trim() || (error as Error).message;
+    // The script's last stderr line names GitHub's HTTP status or the network error, never the key or GitHub's reply.
+    // Node's own warnings come before it: Node 22 warns that the proxy support used with HTTPS_PROXY is experimental.
+    const reason = String((error as { stderr?: string }).stderr ?? "").trim().split("\n").at(-1) || (error as Error).message;
     throw new GithubAppTokenError(`Could not obtain GitHub App installation token for ${account.label}: ${reason}`);
   }
   const issued = JSON.parse(output) as { token: string; expiresAt: number };

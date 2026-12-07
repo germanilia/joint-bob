@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.7 — 2026-12-07
+
+- **A GitHub App token that cannot be issued names the real reason behind a proxy:** on a machine running Node 22 that reaches the internet through a proxy, the message for a refused GitHub App token (for example when creating a worktree) showed Node's "EnvHttpProxyAgent is experimental" warning as the reason. It now shows GitHub's answer or the network error, such as "fetch failed (ECONNREFUSED)".
+
 ## 2.363.6 — 2026-12-07
 
 - **Creating a worktree while GitHub refuses a GitHub App says why instead of failing as a server error:** when a GitHub App account attached to the project cannot get a token, creating a worktree is now refused with the reason, such as `HTTP 401`, instead of failing as a server error and sending an error report. The same applies to other requests that need the token.
