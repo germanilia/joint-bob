@@ -33,6 +33,8 @@ const RETURN_CATCH_UP_MS = 2 * 60_000;
 
 /** What a node answers peers until its startup reconciliation is done (server/routes/core.ts); nothing was started for the request. */
 export const PEER_STARTING = "This node is starting";
+/** What a node answers writes while it prepares to restart for an update (server/routes/core.ts); nothing was started for the request. */
+export const PEER_UPDATING = "Server update in progress";
 
 interface Failure { count: number; failedAt: number; retryAt: number; probedAt: number; contactedAt: number; logged: boolean }
 const failures = new Map<string, Failure>();

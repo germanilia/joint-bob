@@ -12,7 +12,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { z } from "zod";
 import { authenticate, authenticationStatus, AuthError, type AuthSession, type MfaLoginChallenge, beginMfaSetup, cancelMfaSetup, changePassword, setOwnEmail, clearSessionCookieValue, completeMfaLogin, beginGatewayMfaSetup, confirmGatewayMfaSetup, confirmMfaSetup, createAdministrator, listLoginSessions, manageMfa, mfaStatus, revokeSession, revokeUserSession, sessionCookieNameFor, sessionCookieValue, sessionForId } from "../../auth.js";
 import { appVersion } from "../../changelog.js";
-import { PEER_STARTING } from "../../peer-presence.js";
+import { PEER_STARTING, PEER_UPDATING } from "../../peer-presence.js";
 import { captureClusterRawBody, clusterBodyParserError, rejectEncodedClusterBody, requestCookie, requireCsrf, requireHttpAuth, securityHeaders, sendError } from "../http-auth.js";
 import { emailSchema, loginSchema, passwordChangeSchema, setupSchema } from "../schemas.js";
 import { apiRateLimiter, app, clusterWorkAllowed, codemirrorDir, flags, publicDir } from "../state.js";
@@ -234,7 +234,7 @@ app.use("/api/cluster/v2/runtime", twinRuntimeGuard);
 app.use(dispatchSignedRuntime);
 app.use("/api", (request, response, next) => {
   if (flags.updatePreparing && !["GET", "HEAD", "OPTIONS"].includes(request.method) && request.path !== "/cluster/v2/update/prepare") {
-    response.status(503).json({ error: "Server update in progress" });
+    response.status(503).json({ error: PEER_UPDATING });
     return;
   }
   next();
