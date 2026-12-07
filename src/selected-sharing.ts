@@ -28,6 +28,8 @@ export function clusterSharingView(db: DatabaseSync, local: string, clusterId: s
   }
   const projects = (db.prepare(`SELECT p.id,p.name,p.workspace_id workspaceId,o.owner_node_id ownerNodeId FROM projects p
     LEFT JOIN sharing_resource_owners o ON o.kind='project' AND o.resource_id=p.id
+    LEFT JOIN cluster_v2_resource_policy rp ON rp.kind='project' AND rp.resource_id=p.id
+    WHERE COALESCE(rp.deleted, 0) = 0
     ORDER BY p.name,p.id`).all() as unknown as Array<{id:string;name:string;workspaceId:string;ownerNodeId:string|null}>)
     .filter((project) => owns(db, "project", project.id, scope) && (!project.ownerNodeId || project.ownerNodeId === local
       || isTrustedTwin(db, local, project.ownerNodeId) && Boolean(db.prepare("SELECT 1 FROM sharing_memberships WHERE cluster_id=? AND node_id=?").get(clusterId, project.ownerNodeId))));

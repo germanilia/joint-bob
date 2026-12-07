@@ -44,16 +44,17 @@ export function receiveTwinSelection(db: DatabaseSync, local: string, sender: st
   if (!accountId) throw new ResourceSharingError("Node administrator is not configured", 409);
   const scope = { accountId }, view = clusterSharingView(db, local, payload.clusterId, scope);
   const owned = new Set(view.projects.filter(project => !project.ownerNodeId || project.ownerNodeId === local).map(project => project.id));
-  if (payload.projectScopeIds.some(id => !owned.has(id)) || payload.projectIds.some(id => !payload.projectScopeIds.includes(id))
+  if (payload.projectIds.some(id => !owned.has(id)) || payload.projectIds.some(id => !payload.projectScopeIds.includes(id))
     || payload.workspaceIds.some(id => !payload.workspaceScopeIds.includes(id))) {
     throw new ResourceSharingError("Twin selection must contain only the owner's projects and workspaces", 403);
   }
   if (payload.workspaceIds.some(id => !view.workspaces.some(workspace => workspace.id === id))) {
     throw new ResourceSharingError("Selected workspace is not available on its project's owner yet", 409);
   }
-  // Preserve selections outside the sending twin's inventory.
+  // Preserve selections outside the sending twin's inventory, and ignore stale/unowned scope IDs.
+  const projectScope = new Set(payload.projectScopeIds.filter(id => owned.has(id)));
   const workspaceScope = new Set(payload.workspaceScopeIds.filter(id => view.workspaces.some(workspace => workspace.id === id)));
-  const projects = [...view.projectIds.filter(id => !payload.projectScopeIds.includes(id)), ...payload.projectIds];
+  const projects = [...view.projectIds.filter(id => !projectScope.has(id)), ...payload.projectIds];
   const workspaces = [...view.workspaceIds.filter(id => !workspaceScope.has(id)), ...payload.workspaceIds.filter(id => workspaceScope.has(id))];
   updateClusterSelection(db, local, payload.clusterId, projects, workspaces, scope);
 }
