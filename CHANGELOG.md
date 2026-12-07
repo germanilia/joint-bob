@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.5 — 2026-12-07
+
+- **A GitHub App account GitHub refuses no longer breaks Bob or the control center:** reading the decision model's key for Bob, the control center's system messages, its display agent and Guardian's Laya rules also asked GitHub for an App installation token. When GitHub refused one, each of them failed, and the control center's system messages were sent as an error report. Reading one key no longer asks GitHub for anything.
+
 ## 2.363.4 — 2026-12-07
 
 - **"Only conversations I'm in" keeps the notifications you turned on:** with the setting on (the default), a conversation with no recorded author, such as one from before authors were kept, sent no notification even when you had turned its notifications on. Only a conversation other people wrote in and you did not is kept quiet now.

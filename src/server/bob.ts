@@ -17,7 +17,7 @@ import { bobWantsAutoRespond } from "../control-center/auto-respond.js";
 import { chooseConversation, decideForBob, needsAgentDecision, type BobDecision, type BobProjectOption } from "../control-center/decisions.js";
 import { handleBobMoveRequest } from "../control-center/moves-bob.js";
 import { getClusterNode } from "../cluster.js";
-import { genericSecretEnvironment } from "../secrets.js";
+import { storedSecretEnvironment } from "../secrets.js";
 import type { ProjectRecord } from "../types.js";
 import { loadBoard } from "./control-center-board.js";
 import { saveBobAttachments, startBobConversation, titleOf, type BobAttachments } from "./control-center-start.js";
@@ -57,7 +57,7 @@ async function projectOptions(projects: ProjectRecord[], session: AuthSession): 
 export async function bobDecisionModel(projects: ProjectRecord[], settings: BobSettings) {
   const variable = settings.classifier === "typesafe" ? "TYPESAFE_AI_API_KEY" : "LAYA_API_KEY";
   for (const project of projects) {
-    const key = genericSecretEnvironment(project.id)[variable] ?? "";
+    const key = storedSecretEnvironment(project.id)[variable] ?? "";
     if (!key && settings.classifier === "typesafe") continue;
     const target = await decisionModelTarget(settings.classifier, key);
     if (target) return target;

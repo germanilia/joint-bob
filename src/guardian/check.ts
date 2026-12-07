@@ -5,7 +5,7 @@ import { recordAuditEvent } from "../audit.js";
 import { getHarness } from "../harnesses.js";
 import { systemOneFetch } from "../classifiers/relay-key.js";
 import { systemDecisionKeyOrRelay } from "../decision-relay-proxy.js";
-import { genericSecretEnvironment } from "../secrets.js";
+import { genericSecretEnvironment, storedSecretEnvironment } from "../secrets.js";
 import type { HarnessId } from "../types.js";
 import { IMAGE_CONTENTS_MARKER, imageContents } from "./attachments.js";
 import { isInternalSession } from "../internal-sessions.js";
@@ -54,7 +54,7 @@ async function modelRoute(group: GuardianGroup, projectId: string): Promise<{ ta
 
 async function modelTarget(group: GuardianGroup, projectId: string): Promise<GuardianModelTarget> {
   if (group.model === "laya-local") return layaTarget(await localLayaUrl(), undefined, true);
-  return layaTarget(group.layaUrl, genericSecretEnvironment(projectId).LAYA_API_KEY, false);
+  return layaTarget(group.layaUrl, storedSecretEnvironment(projectId).LAYA_API_KEY, false);
 }
 
 /** The state the model judges: the tool call with its arguments, or the content itself. */

@@ -8,7 +8,7 @@ import { getHarness } from "../harnesses.js";
 import { resourceOwner } from "../ownership.js";
 import { activeRoutingConfig, defaultRoutingConfig, routingConfigDatabase } from "../routing-configs.js";
 import type { RoutingMapping } from "../routing-policy.js";
-import { genericSecretEnvironment } from "../secrets.js";
+import { storedSecretEnvironment } from "../secrets.js";
 import type { HarnessId, ProjectRecord } from "../types.js";
 import type { BobSettings } from "../control-center/bob-store.js";
 import { runGitReview } from "./git-review-run.js";
@@ -105,7 +105,7 @@ async function displayRun(projects: ProjectRecord[], settings: BobSettings, mess
     const lighter = lighterLevels(config.policy.harnesses[harnessId]?.levels);
     if (!Object.keys(lighter).length) continue;
     const classifier = getDifficultyClassifier(config.policy.classifierId);
-    const apiKey = classifier ? genericSecretEnvironment(project.id)[classifier.variableName] : undefined;
+    const apiKey = classifier ? storedSecretEnvironment(project.id)[classifier.variableName] : undefined;
     if (!classifier || (!apiKey && !classifier.keyOptional)) { lightest ??= displayRunFrom(harnessId, lighter, null, 1, "", fixedProvider); continue; }
     const options = Object.entries(lighter).map(([level, mapping]) => ({ level: Number(level), description: mapping.description }));
     const classification = await classifier.classify(`${TASK}\n\n${message.slice(0, 2000)}`, apiKey ?? "", { options });

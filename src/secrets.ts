@@ -751,7 +751,11 @@ export const elevenLabsKey = (project: string) => providerKey(project, "elevenla
 /** OpenAI listens and speaks in Hebrew as well as English, with the project's own key. */
 export const openAiKey = (project: string) => providerKey(project, "openai", "OPENAI_API_KEY");
 
-export function genericSecretEnvironment(project: string, conversation?: SecretConversation): NodeJS.ProcessEnv {
+/**
+ * The attached variables without GitHub's. Reading one key (a decision model's) goes through this, so it never waits on
+ * GitHub for an App installation token or fails when GitHub refuses one.
+ */
+export function storedSecretEnvironment(project: string, conversation?: SecretConversation): NodeJS.ProcessEnv {
   const values: NodeJS.ProcessEnv = {};
   const accounts = resolved(project, conversation);
   for (const scope of ["workspace", "project", "conversation"] as const) {
@@ -767,6 +771,11 @@ export function genericSecretEnvironment(project: string, conversation?: SecretC
       for (const variable of variables) values[variable.name] = variable.kind === "value" ? variable.value : secretFilePath(row.id, variable.name, variable.value);
     }
   }
+  return values;
+}
+
+export function genericSecretEnvironment(project: string, conversation?: SecretConversation): NodeJS.ProcessEnv {
+  const values = storedSecretEnvironment(project, conversation);
   const github = resolvedGithubAccounts(project, conversation);
   applyGithubAccounts(values, github, {
     dataDir,
