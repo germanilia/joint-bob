@@ -16,5 +16,7 @@ export async function refreshTeamCommands(teamId: string): Promise<void> {
     return { command: member.role, description: `${name}${member.role === coordinator ? ' (coordinator)' : ''}`.slice(0, 256) };
   }));
   const own = [{ command: 'status', description: 'What the team is doing' }, { command: 'cancel', description: 'Stop a request' }, { command: 'retry', description: 'Run a stopped request again' }, { command: 'help', description: 'What the team can do' }];
+  // A menu set earlier for group chats (by @BotFather or the bot's earlier owner) wins over the default there, so both are set.
   await telegramSetCommands(token, [...commands, ...own]);
+  await telegramSetCommands(token, [...commands, ...own], { type: 'all_group_chats' });
 }

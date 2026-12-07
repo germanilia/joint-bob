@@ -108,7 +108,7 @@ function accept(db:DatabaseSync,r:Root,roles:TeamRole[],requestedBy:string):Team
   db.prepare('INSERT INTO assistant_team_assignments VALUES(?,?,?,?)').run(id,a.teamId,a.requestId,JSON.stringify(a));
   saveWork(db,{assignmentId:id,phase:'queued',message:r.source.text,result:null,conversationId:null,consumed:false,reason:null});result.push(a);
  }
- if(result.length)output(db,r,`${r.id}:ack`,'ack',say(db,r.teamId,`accepted; queued for ${result.map(a=>a.role).join(', ')}. This confirms acceptance, not that work has started.`),result[0].id);
+ if(result.length)output(db,r,`${r.id}:ack`,'ack',say(db,r.teamId,`accepted; queued for ${result.map(a=>a.role).join(', ')}.`),result[0].id);
  return result;
 }
 export async function acceptTeamAssignment(member:TeamMember,message:TeamMessage,roles:TeamRole[],subjectId:string|null):Promise<TeamAssignment[]> {
@@ -667,6 +667,9 @@ export async function startTeamWork():Promise<void> {
  // Guardian's live operation died with the process. No approval is replayed into a new operation.
  db.prepare("UPDATE assistant_team_approvals SET state='blocked_restart' WHERE state='pending'").run();
  for(const row of db.prepare('SELECT id FROM assistant_teams').all())wakeTeamWork(row.id as string);
+ // Each bot's "/" menu is set again, so a menu left from before (or an older version's) gives way to the team's roles.
+ const {refreshTeamCommands}=await import('./telegram-commands.js');
+ for(const row of db.prepare('SELECT id FROM assistant_teams').all())void refreshTeamCommands(row.id as string).catch(error=>console.warn('Telegram commands were not updated:',error instanceof Error?error.message:error));
 }
 /** Runtime receipt callback is a wake hint only; the persisted turn is authoritative after a restart. */
 export async function teamTurnReceipt(assistantId:string):Promise<void> {

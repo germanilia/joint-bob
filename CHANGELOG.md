@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.362.16 — 2026-12-07
+
+- **A team in Telegram marks your message as seen instead of replying "accepted":** when the team takes a request in its Telegram group, it now puts 👀 on your message rather than posting "accepted; queued for … This confirms acceptance, not that work has started." Only the answer is posted.
+- **Typing "/" in a team's Telegram group offers the team's members:** the menu lists each member's role, then /status, /cancel, /retry and /help. A bot that came from an assistant could still show that assistant's old menu (such as /bob) in groups; the team's menu now replaces it there too, and is set again when Joint Bob starts.
+- **Long messages on a phone keep the composer buttons in view:** when a message wraps to several lines, the buttons move to a row below it.
+
 ## 2.362.15 — 2026-12-07
 
 - **A team's Telegram group can be the same chat as the app:** in a team's Telegram settings, choose **Make it the team chat** for a linked group (the first linked group is chosen by itself). What you write in the team's chat in the app is posted to the group as "Your name (app): …" and the team answers it there, exactly as a message written in the group, so "Only messages addressed to it" applies in both places. The app shows what people say in the group with their names. With a team chat group, the answers of the team's automations, such as a daily report, are posted to the group as well; without one they stay in the app. Anyone in a linked group can now talk to the team without enrolling; approving live changes still needs an enrolled member.

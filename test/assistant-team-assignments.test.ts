@@ -28,7 +28,7 @@ test('durable acceptance, one acknowledgment, scoped final receipts and unknown 
  const assignments=await acceptTeamAssignment(f.member,source,['qa','product'],null);
  assert.equal(assignments.length,2); assert.equal(sends.length,0,'accept commits before any send');
  assert.deepEqual(await acceptTeamAssignment(f.member,source,['qa','product'],null),assignments);
- await deliverTeamOutbox(f.team.id); assert.equal(sends.length,1); assert.match(sends[0].text,/Bob.*accepted.*queued/is);
+ await deliverTeamOutbox(f.team.id); assert.equal(sends.length,1); assert.deepEqual(sends[0].reaction,[{type:'emoji',emoji:'👀'}],'the request is marked as seen, not answered with a message'); assert.equal(sends[0].message_id,source.telegramMessageId);
  for(const assignment of assignments) await routeTeamAssignment(assignment.id,{kind:'new'});
  assert.equal((await getTeamAssignment(assignments[0].id))!.subjectId,(await getTeamAssignment(assignments[1].id))!.subjectId);
  // Simulate crash after the runtime persisted its confirmed receipt, before the assignment callback.
@@ -60,7 +60,7 @@ test('durable acceptance, one acknowledgment, scoped final receipts and unknown 
  const clarification=sends.find(send=>send.message_thread_id===99);assert.match(clarification.text,/reply.*question/i);
  for(const send of originalReplies){assert.equal(send.chat_id,'-1');assert.equal(send.reply_parameters.message_id,source.telegramMessageId);}
  await recoverTeamWork(f.team.id);assert.equal(sends.length,sendCountAfterReview);
- assert.ok((await listTeamOutbox(f.team.id)).every(row=>row.state==='sent'&&row.receiptId!>0));
+ assert.ok((await listTeamOutbox(f.team.id)).every(row=>row.state==='sent'&&(row.kind==='ack'||row.receiptId!>0)));
  const [finalInitial]=await acceptTeamAssignment(f.member,await f.message('/bob final timeout'),['bob'],null);
  await deliverTeamOutbox(f.team.id);await routeTeamAssignment(finalInitial.id,{kind:'new'});
  const finalAssignment=(await getTeamAssignment(finalInitial.id))!,finalDestination=await teamAssignmentDestination(finalAssignment);
@@ -75,10 +75,15 @@ test('durable acceptance, one acknowledgment, scoped final receipts and unknown 
  await recoverTeamWork(f.team.id);assert.equal(sends.length,sendsAfterFail,'unknown final is not resent or rerun');
  assert.equal((await readTeamWork(f.team.id)).find(w=>w.assignmentId===finalAssignment.id)!.result,finalText);
  const uncertain=await acceptTeamAssignment(f.member,await f.message('/bob timeout'),['bob'],null);fail=true;
- await deliverTeamOutbox(f.team.id); assert.equal((await listTeamOutbox(f.team.id)).at(-1)!.state,'uncertain');
- const sendsAfterUncertainAck=sends.length;
- fail=false;await recoverTeamWork(f.team.id);assert.equal(sends.length,sendsAfterUncertainAck,'uncertain acknowledgment never resent');
- await publishTeamResult(uncertain[0].id);assert.equal(sends.length,sendsAfterUncertainAck);
+ await deliverTeamOutbox(f.team.id);
+ const lost=(await listTeamOutbox(f.team.id)).at(-1)!;
+ assert.equal(lost.state,'rejected');assert.ok(lost.retryAt!>Date.now(),'a lost seen mark is tried again shortly: marking twice changes nothing');
+ const sendsAfterLostAck=sends.length;
+ fail=false;await publishTeamResult(uncertain[0].id);assert.equal(sends.length,sendsAfterLostAck,'the answer waits for the mark');
+ f.db.prepare('UPDATE assistant_team_outbox SET record=? WHERE id=?').run(JSON.stringify({...lost,retryAt:Date.now()-1}),lost.id);
+ await deliverTeamOutbox(f.team.id);
+ assert.equal((await listTeamOutbox(f.team.id)).find(row=>row.id===lost.id)!.state,'sent');
+ assert.deepEqual(sends[sendsAfterLostAck].reaction,[{type:'emoji',emoji:'👀'}]);
  }finally{globalThis.fetch=original;}
 });
 

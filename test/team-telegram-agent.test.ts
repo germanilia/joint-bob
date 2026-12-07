@@ -51,6 +51,8 @@ test('a Telegram agent assigned to a team lends it its bot, coordinates it, and 
     assert.ok(hook.body.allowed_updates.includes('callback_query'), 'inquiry buttons reach the team');
     const menu = calls.find(entry => entry.method === 'setMyCommands')!;
     assert.deepEqual(menu.body.commands.map((item: any) => item.command), ['qa', 'designer', 'lead_bob', 'status', 'cancel', 'retry', 'help'], 'one command per role, then the group\'s own');
+    const groupMenu = calls.find(entry => entry.method === 'setMyCommands' && entry.body.scope?.type === 'all_group_chats');
+    assert.deepEqual(groupMenu?.body.commands, menu.body.commands, 'groups get the same menu, replacing one set there earlier, such as the bot\'s former /bob');
 
     const members = await call('GET', `/assistant-teams/${team.id}/agents`);
     assert.deepEqual(members.body.agents.map((item: any) => item.role), ['qa', 'designer', 'lead_bob']);

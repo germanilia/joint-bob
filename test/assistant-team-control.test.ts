@@ -8,6 +8,7 @@ import { saveTeamMembers, listTeamAgents, getTeam, TeamError } from '../src/assi
 function telegramOnly(sends: any[]): () => void {
   const original = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/setMessageReaction')) { sends.push({ ...JSON.parse(String(init?.body)), text: '' }); return Response.json({ ok: true, result: true }); }
     if (!String(url).includes('/sendMessage')) throw new Error('synthetic outage');
     sends.push(JSON.parse(String(init?.body)));
     return Response.json({ ok: true, result: { message_id: 7000 + sends.length } });
@@ -40,9 +41,9 @@ test('the group can ask what the team is doing, stop a request, and run a stoppe
     assert.match(sends[mark].text, /\/qa .*\/status.*\/cancel.*\/retry/s);
 
     mark = await say('/retry');
-    await settle(() => sends.slice(mark).some(send => /accepted; queued for qa/.test(send.text)));
+    await settle(() => sends.slice(mark).some(send => send.reaction));
     assert.ok(sends.slice(mark).some(send => /running \w{6} again as \w{6}/.test(send.text)), 'the group is told what the retry became');
-    assert.ok(sends.slice(mark).some(send => /accepted; queued for qa/.test(send.text)), 'the new request is acknowledged like any other');
+    assert.ok(sends.slice(mark).some(send => send.reaction?.[0].emoji === '👀'), 'the new request is marked as seen like any other');
     let requests = await listTeamRequests(f.member);
     for (let i = 0; i < 150 && requests[0].state !== 'stopped'; i++) { await new Promise(resolve => setTimeout(resolve, 20)); requests = await listTeamRequests(f.member); }
     assert.equal(requests.length, 2);

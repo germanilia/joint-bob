@@ -19,6 +19,7 @@ async function until(check: () => boolean | Promise<boolean>, what: string): Pro
 function fakeTelegram() {
   const original = globalThis.fetch, sends: any[] = [];
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (String(url).includes('/setMessageReaction')) { sends.push({ ...JSON.parse(String(init?.body)), text: '' }); return Response.json({ ok: true, result: true }); }
     if (!String(url).includes('/sendMessage')) throw new Error('synthetic outage');
     sends.push(JSON.parse(String(init?.body)));
     return Response.json({ ok: true, result: { message_id: 500 + sends.length } });
@@ -44,9 +45,8 @@ test('an app message goes to the default group with its writer\'s name and is ha
     const asked = await postAppMessageToTeamGroup(f.member, '-1', { role: 'qa', message: 'inspect the outage', requestId: randomUUID(), subjectId: null });
     assert.equal(telegram.sends[1].text, 'assignment (app): /qa inspect the outage', 'a member chosen in the app is called as in the group');
     await recoverTeamWork(f.team.id);
-    await until(() => telegram.sends.some(send => /accepted/.test(send.text)), 'the acknowledgment');
-    const ack = telegram.sends.find(send => /accepted/.test(send.text));
-    assert.equal(ack.reply_parameters.message_id, asked.telegramMessageId, 'the team answers the posted message in the group');
+    await until(() => telegram.sends.some(send => send.reaction), 'the seen mark');
+    assert.equal(telegram.sends.find(send => send.reaction).message_id, asked.telegramMessageId, 'the team marks the posted message as seen in the group');
     const work = await readTeamWork(f.team.id);
     assert.equal(work.length, 1);
 

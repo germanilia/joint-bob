@@ -24,6 +24,7 @@ import { openNodeDatabase } from "../src/node-database.js";
  let finalResolve!:()=>void;const final=new Promise<void>(resolve=>{finalResolve=resolve;});
  const external=createServer(async(req,res)=>{
   let raw='';for await(const part of req)raw+=part;const body=JSON.parse(raw||'{}');
+  if(req.url?.endsWith('/setMessageReaction')||req.url?.endsWith('/setMyCommands')){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:true,result:true}));return;}
   if(req.url?.endsWith('/sendMessage')){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:true,result:{message_id:++receipt}}));if(body.text==='bob: VERIFIED_RESULT')finalResolve();return;}
   if(body.questions){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({answers:Object.fromEntries(Object.keys(body.questions).map(k=>[k,body.questions[k].type==='noul'?{noul:0.01}:{type:'choice',choice:k==='subject'?'new':k==='request'?'separate':'none',confidence:.99}]))}));return;}
   inputs.push(body);res.setHeader('Content-Type','text/event-stream');

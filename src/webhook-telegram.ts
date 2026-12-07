@@ -103,9 +103,9 @@ export async function telegramSetWebhook(token: string, url: string, secretToken
 }
 /** A team bot also needs edits and button presses. */
 export const TEAM_TELEGRAM_UPDATES = ["message", "edited_message", "callback_query", "my_chat_member"];
-/** The menu Telegram shows when someone types "/". */
-export async function telegramSetCommands(token: string, commands: { command: string; description: string }[]): Promise<void> {
-  await requireTelegram(token, "setMyCommands", { commands });
+/** The menu Telegram shows when someone types "/"; a scope replaces only that scope's menu, which wins over the default there. */
+export async function telegramSetCommands(token: string, commands: { command: string; description: string }[], scope?: { type: "all_group_chats" }): Promise<void> {
+  await requireTelegram(token, "setMyCommands", { commands, ...(scope ? { scope } : {}) });
 }
 export async function telegramDeleteWebhook(token: string): Promise<void> { await requireTelegram(token, "deleteWebhook", {}); }
 export async function telegramLeaveChat(token: string, chatId: string): Promise<void> { await requireTelegram(token, "leaveChat", { chat_id: chatId }); }

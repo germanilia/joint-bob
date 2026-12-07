@@ -71,7 +71,7 @@ test('runtime readiness failure is durably held rather than silently queued for 
 // Runtime/HTTP streaming journeys are separately named in docs/assistant-teams.md.
 test('loose confirmation clarifies, accepted classifier outage is explicit, replay sends neither twice', async()=>{
  const f=await fixture(), original=globalThis.fetch;const sends:any[]=[];
- globalThis.fetch=async(url,init)=>{if(!String(url).includes('/sendMessage'))throw new Error('synthetic outage');sends.push(JSON.parse(String(init?.body)));return Response.json({ok:true,result:{message_id:9000+sends.length}});};
+ globalThis.fetch=async(url,init)=>{if(String(url).includes('/setMessageReaction')){sends.push({...JSON.parse(String(init?.body)),text:''});return Response.json({ok:true,result:true});}if(!String(url).includes('/sendMessage'))throw new Error('synthetic outage');sends.push(JSON.parse(String(init?.body)));return Response.json({ok:true,result:{message_id:9000+sends.length}});};
  try {
   await f.message('yes',{message_thread_id:17});await recoverTeamWork(f.team.id);
   assert.equal(sends.length,1);assert.match(sends[0].text,/reply.*exact|specific.*question/i);
@@ -79,7 +79,7 @@ test('loose confirmation clarifies, accepted classifier outage is explicit, repl
   await f.message('/qa inspect outage',{message_thread_id:18});await recoverTeamWork(f.team.id);
   // A call that names its member starts without the decision model; here the fixture host runtime is the next thing to fail.
   for(let i=0;i<100&&sends.length<3;i++)await new Promise(resolve=>setTimeout(resolve,20)); // dispatch runs beside the ledger pass
-  assert.match(sends[1].text,/accepted/);assert.match(sends[2].text,/runtime is unavailable/i);
+  assert.deepEqual(sends[1].reaction,[{type:'emoji',emoji:'👀'}],'the request is marked as seen');assert.match(sends[2].text,/runtime is unavailable/i);
   assert.equal((await readTeamWork(f.team.id))[0].reason,'runtime_unavailable');
   const count=sends.length;await recoverTeamWork(f.team.id);assert.equal(sends.length,count);
   // An unaddressed message needs the model: the group is told once, not once per message.
@@ -134,7 +134,7 @@ test('proactive accepted media retains full extracted source rather than only ca
 });
 
 test('loopback Telegram HTTP → durable queue → Pi tools: four private specialists, final Bob, direct QA and restart', {timeout:120000}, async()=>{
- const root=await mkdtemp(path.join(os.tmpdir(),'team-integrated-'));const sends:any[]=[],requests:any[]=[];
+ const root=await mkdtemp(path.join(os.tmpdir(),'team-integrated-'));const sends:any[]=[],requests:any[]=[],reactions:any[]=[];
  const waiters:Array<{match:(body:any)=>boolean;resolve:(body:any)=>void}>=[];
  const waitSend=(match:(body:any)=>boolean)=>new Promise<any>((resolve,reject)=>{
   const existing=sends.find(match);if(existing){resolve(existing);return;}
@@ -144,6 +144,8 @@ test('loopback Telegram HTTP → durable queue → Pi tools: four private specia
  const roles=['product','designer','qa','pr_reviewer'];
  const fixtureServer=createServer(async(req,res)=>{
   let raw='';for await(const part of req)raw+=part;const input=JSON.parse(raw||'{}');
+  if(req.url?.endsWith('/setMyCommands')){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({ok:true,result:true}));return;}
+  if(req.url?.endsWith('/setMessageReaction')){reactions.push(input);res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({ok:true,result:true}));return;}
   if(req.url?.endsWith('/sendMessage')){
    const body={...input,receipt:10000+sends.length};sends.push(body);
    res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({ok:true,result:{message_id:body.receipt}}));
@@ -233,7 +235,7 @@ test('loopback Telegram HTTP → durable queue → Pi tools: four private specia
   assert.equal(sends.length,1,'quiet learning posts nothing');
   assert.equal((await hook({callback_query:{id:'confirm',from:{id:7},data:question.reply_markup.inline_keyboard[0][0].callback_data,message:{message_id:question.receipt,message_thread_id:42,chat:{id:-1,type:'supergroup'}}}})).status,200);
   const final=await waitSend(body=>body.text==='bob: FINAL_BOB_ONLY');
-  assert.ok(sends.findIndex(b=>/accepted/.test(b.text))<sends.indexOf(final));
+  assert.ok(reactions.some(r=>r.message_id===3&&r.reaction[0].emoji==='👀'),'the request was marked as seen before its answer');
   assert.ok(sends.every(b=>!b.text.includes('PRIVATE_')&&!b.text.includes('INTERMEDIATE_')));
   assert.ok(sends.every(b=>b.chat_id==='-1'&&b.message_thread_id===42&&b.reply_parameters.message_id===3));
   const assignments=db.prepare('SELECT record FROM assistant_team_assignments WHERE team_id=? ORDER BY rowid').all(team.id).map(r=>JSON.parse(String(r.record)));
@@ -259,7 +261,8 @@ test('loopback Telegram HTTP → durable queue → Pi tools: four private specia
   const workRows=db.prepare('SELECT record FROM assistant_team_work').all().map(r=>JSON.parse(String(r.record)));
   assert.equal(workRows.find(w=>w.assignmentId===remote.id).conversationId,workRows.find(w=>w.assignmentId===firstQa.id).conversationId);
   assert.equal(requests.length,20,'one writer, nine Bob completions including tool returns, four children, three direct QA turns, three Bob direct reviews');
-  assert.equal(sends.length,9,'one inquiry and four root acknowledgment/result pairs; no child publications');
+  assert.equal(sends.length,5,'one inquiry and four root results; no child publications');
+  assert.equal(reactions.length,4,'each of the four root requests is marked as seen');
   const count=requests.length,sendCount=sends.length;
   await stopDevNode(child);child=undefined;child=await startDevNode(env,node,extra);
   assert.equal((await hook(message(3,'Investigate this workflow'))).status,200);

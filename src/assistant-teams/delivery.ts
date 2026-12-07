@@ -71,6 +71,7 @@ export async function deliverTeamOutbox(teamId:string):Promise<void> {
    const claimed=db.prepare("UPDATE assistant_team_outbox SET state='sending' WHERE id=? AND state IN ('pending','rejected')").run(row.id);
    if(!claimed.changes)continue;
    row.state='sending';save(db,row);
+   if(row.kind==='ack'){await acknowledge(token,row);save(db,row);scheduleDefiniteRetry(row);continue;}
    try {
     // Answers are Markdown; Telegram shows it raw unless sent as HTML. Formatting it refuses must not cost the answer, so it is sent once more as plain text.
     const replyMarkup = row.kind==='inquiry'
@@ -91,9 +92,21 @@ export async function deliverTeamOutbox(teamId:string):Promise<void> {
   }finally{active.delete(row.id);}
  }
 }
+/** A request is acknowledged with 👀 on the person's message, as seen, rather than a reply of its own. */
+async function acknowledge(token:string,row:TeamOutbox):Promise<void> {
+ try {
+  const response=await fetch(`${process.env.JOINT_BOB_TELEGRAM_API||'https://api.telegram.org'}/bot${token}/setMessageReaction`,{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15_000),body:JSON.stringify({chat_id:row.chatId,message_id:row.replyTo,reaction:[{type:'emoji',emoji:'👀'}]})});
+  const answer=await response.json() as {ok?:boolean;description?:string;parameters?:{retry_after?:number}};
+  const delay=answer.parameters?.retry_after;
+  if(answer.ok===false&&Number.isFinite(delay)&&delay!>0){row.state='rejected';row.retryAt=Date.now()+delay!*1000;return;}
+  // A group that allows no reactions only loses the mark; the answer still follows.
+  if(answer.ok===false)console.warn(`Telegram refused the seen mark in ${row.chatId}: ${answer.description??`status ${response.status}`}`);
+  row.state='sent';
+ }catch{row.state='rejected';row.retryAt=Date.now()+5_000;} // Marking twice changes nothing, so a lost call is simply tried again.
+}
 export async function acknowledgmentConfirmed(teamId:string,rootId:string):Promise<boolean> {
  const rows=(await listTeamOutbox(teamId)).filter(r=>r.rootId===rootId&&r.kind==='ack');
- return rows.length>0&&rows.every(r=>r.state==='sent'&&r.receiptId!==null);
+ return rows.length>0&&rows.every(r=>r.state==='sent');
 }
 async function mapReceipt(row:TeamOutbox) {
  if(!row.receiptId||!row.subjectId||!row.assignmentId)return;
