@@ -104,6 +104,21 @@ async function acknowledge(token:string,row:TeamOutbox):Promise<void> {
   row.state='sent';
  }catch{row.state='rejected';row.retryAt=Date.now()+5_000;} // Marking twice changes nothing, so a lost call is simply tried again.
 }
+/** A tapped button gets an answer: a short toast, and once decided, the buttons give way to who decided. */
+export async function answerTeamButton(teamId:string,tap:{callbackId:string;chatId:string;messageId:number},toast:string,decided?:{text:string;note:string}):Promise<void> {
+ const connection=await teamTelegramConnection(teamId),token=connection&&secretAccountVariable([connection.token_account_id],TELEGRAM_TOKEN_VARIABLE);
+ if(!token)return; // A disconnected bot cannot answer; the decision itself stands.
+ const call=async(method:string,body:object)=>{
+  try{
+   const response=await fetch(`${process.env.JOINT_BOB_TELEGRAM_API||'https://api.telegram.org'}/bot${token}/${method}`,{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15_000),body:JSON.stringify(body)});
+   const answer=await response.json() as {ok?:boolean;description?:string};
+   if(answer.ok===false)console.warn(`Telegram refused ${method} in ${tap.chatId}: ${answer.description??`status ${response.status}`}`);
+  }catch(error){console.warn(`Telegram ${method} failed in ${tap.chatId}:`,error instanceof Error?error.message:error);}
+ };
+ await call('answerCallbackQuery',{callback_query_id:tap.callbackId,text:toast.slice(0,200)});
+ // Editing the text without a keyboard removes the buttons, so the decision cannot be tapped twice.
+ if(decided)await call('editMessageText',{chat_id:tap.chatId,message_id:tap.messageId,text:`${decided.text}\n\n${decided.note}`.slice(0,4096)});
+}
 export async function acknowledgmentConfirmed(teamId:string,rootId:string):Promise<boolean> {
  const rows=(await listTeamOutbox(teamId)).filter(r=>r.rootId===rootId&&r.kind==='ack');
  return rows.length>0&&rows.every(r=>r.state==='sent');

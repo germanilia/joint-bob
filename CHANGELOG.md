@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.16 — 2026-12-07
+
+- **Tapping Approve or Reject in a team's Telegram group now shows that it worked:** Telegram shows a short note ("✅ Approved and applied", "❌ Rejected", or why the tap was refused), and the buttons are replaced by a line naming who decided, so the same choice cannot be tapped twice. Confirm and Dismiss on a team question work the same way.
+
 ## 2.363.15 — 2026-12-07
 
 - **A conversation two machines claim no longer sends an error report when you try to write in it:** sending a message or changing a setting in a conversation whose ownership is in conflict is refused with a warning, and the banner names the other machine so you can choose Take ownership. Before, the same refusal showed as an error and was reported.

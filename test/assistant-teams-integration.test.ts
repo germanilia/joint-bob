@@ -144,7 +144,7 @@ test('loopback Telegram HTTP → durable queue → Pi tools: four private specia
  const roles=['product','designer','qa','pr_reviewer'];
  const fixtureServer=createServer(async(req,res)=>{
   let raw='';for await(const part of req)raw+=part;const input=JSON.parse(raw||'{}');
-  if(req.url?.endsWith('/setMyCommands')){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({ok:true,result:true}));return;}
+  if(/\/(setMyCommands|answerCallbackQuery|editMessageText)$/.test(req.url??'')){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({ok:true,result:true}));return;}
   if(req.url?.endsWith('/setMessageReaction')){reactions.push(input);res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({ok:true,result:true}));return;}
   if(req.url?.endsWith('/sendMessage')){
    const body={...input,receipt:10000+sends.length};sends.push(body);

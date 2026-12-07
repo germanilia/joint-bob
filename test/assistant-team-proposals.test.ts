@@ -147,11 +147,19 @@ test('coordinator inspects node secrets metadata (never values), proposes bundle
     addClusterLocalMember(f.db, f.team.clusterId, secondUser.accountId);
     f.db.prepare('INSERT INTO assistant_team_telegram_members VALUES(?,?,?,?)').run(f.team.id, secondUser.accountId, '77', 'Teammate 2');
 
+    const beforeTap = sends.length;
     await consumeTeamCallback(f.team.id, {
+      id: 'tap-1',
       data: approveBtn.callback_data,
-      from: { id: 77 },
+      from: { id: 77, first_name: 'Dana' },
       message: { message_id: proposalOutbox.receiptId, chat: { id: -1, type: 'supergroup' } },
     });
+    // The tap is answered, and the buttons give way to who decided.
+    const answered = sends.slice(beforeTap);
+    assert.deepEqual(answered.find(s => s.callback_query_id), { callback_query_id: 'tap-1', text: '✅ Approved and applied' });
+    const edited = answered.find(s => s.message_id === proposalOutbox.receiptId && typeof s.text === 'string');
+    assert.equal(edited.text, `${proposalOutbox.text}\n\n✅ Approved and applied by Dana`);
+    assert.equal(edited.reply_markup, undefined);
 
     // Verify proposal applied live immediately!
     const settled = (await getTeamProposal(proposalId))!;

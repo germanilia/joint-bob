@@ -6,7 +6,7 @@ import { scheduleTeamChange, getTeam, getTeamAssignment, listTeamAgents, teamRol
 import { TEAM_COMMANDS, formatTeamRequest, formatTeamStatus, teamHelp, teamRequestStateLabel, type TeamCommand } from './control-text.js';
 import { TEAM_INSTRUCTIONS_MARK, teamExecutionEvidence, bindTeamMessageSubject, saveTeamSubject, updateTeamSubjectSummary, directTeamTargets, getTeamMessage, listPendingTeamEvents, onTeamInbox, type StoredTeamMessage } from './conversations.js';
 import { authorizeEnrolledTeamTelegram, authorizeTeamTelegram } from './telegram.js';
-import { acknowledgmentConfirmed, bindTeamOutputSubject, deliverTeamOutbox, deliveryDatabase, enqueueTeamOutput, listTeamOutbox, noticeSubject } from './delivery.js';
+import { acknowledgmentConfirmed, answerTeamButton, bindTeamOutputSubject, deliverTeamOutbox, deliveryDatabase, enqueueTeamOutput, listTeamOutbox, noticeSubject } from './delivery.js';
 import { decideTeamMessage, listTeamDecisions } from './decisions.js';
 import { runTeamTurn, teamAssignmentDestination, teamAgentReadiness, teamConversation } from './runtime.js';
 import { TURN_RETRY_DELAYS_MS, teamTurnFailure } from './turn-failure.js';
@@ -239,24 +239,35 @@ export async function confirmTeamInquiry(member:TeamMember,inquiryId:string,deci
 }
 /** Callback data is a locator, not authority: bind the enrolled human to the actual sent question or proposal. */
 export async function consumeTeamCallback(teamId:string,input:unknown):Promise<void> {
- const callback=input as {data?:unknown;from?:{id?:unknown;is_bot?:boolean};message?:{message_id?:unknown;message_thread_id?:unknown;chat?:{id?:unknown;type?:string}}};
+ const callback=input as {id?:unknown;data?:unknown;from?:{id?:unknown;is_bot?:boolean;first_name?:unknown};message?:{message_id?:unknown;message_thread_id?:unknown;chat?:{id?:unknown;type?:string}}};
  const inquiryMatch=typeof callback?.data==='string'?/^t([cd]):([A-Za-z0-9_-]{43})$/.exec(callback.data):null;
  const proposalMatch=typeof callback?.data==='string'?/^p([ar]):([A-Za-z0-9_-]{22})$/.exec(callback.data):null;
  const message=callback?.message;
  if((!inquiryMatch&&!proposalMatch)||callback.from?.is_bot||!Number.isSafeInteger(callback.from?.id)||!Number.isSafeInteger(message?.message_id)||!Number.isSafeInteger(message?.chat?.id)||!['group','supergroup'].includes(message?.chat?.type??''))throw new TeamError('Invalid inquiry callback',400);
- const member=await (proposalMatch?authorizeEnrolledTeamTelegram:authorizeTeamTelegram)(teamId,String(message!.chat!.id),String(callback.from!.id));
+ const tap={callbackId:String(callback.id),chatId:String(message!.chat!.id),messageId:message!.message_id as number};
+ const who=typeof callback.from!.first_name==='string'?callback.from!.first_name:'a team member';
+ // A refused tap still gets an answer, so the person sees why nothing happened.
+ const member=await (proposalMatch?authorizeEnrolledTeamTelegram:authorizeTeamTelegram)(teamId,tap.chatId,String(callback.from!.id)).catch(async(error:unknown)=>{
+  if(error instanceof TeamError)await answerTeamButton(teamId,tap,`Not allowed: ${error.message}`);
+  throw error;
+ });
  if(proposalMatch){
   const proposalId=decodeProposalCallbackId(proposalMatch[2]);
   if(!proposalId)throw new TeamError('Invalid proposal callback',400);
   const sent=(await listTeamOutbox(teamId)).find(row=>row.id===`${proposalId}:proposal:0`&&row.kind==='proposal'&&row.state==='sent'&&row.receiptId===message!.message_id&&row.chatId===String(message!.chat!.id)&&row.threadId===(message!.message_thread_id??null));
   if(!sent)throw new TeamError('Callback does not match a delivered proposal',400);
-  await decideTeamProposal(member,proposalId,proposalMatch[1]==='a'?'approve':'reject');wakeTeamWork(teamId);
+  const proposal=await decideTeamProposal(member,proposalId,proposalMatch[1]==='a'?'approve':'reject');wakeTeamWork(teamId);
+  const done=proposal.state==='applied'?'✅ Approved and applied':proposal.state==='rejected'?'❌ Rejected':proposal.state==='failed'?`⚠️ Approved, but applying it failed: ${proposal.error}`:`Already ${proposal.state}`;
+  await answerTeamButton(teamId,tap,done,{text:sent.text,note:proposal.decidedBy===member.accountId?`${done} by ${who}`:done});
   return;
  }
  const inquiryId=Buffer.from(inquiryMatch![2],'base64url').toString('hex');
  const sent=(await listTeamOutbox(teamId)).find(row=>row.id===`${inquiryId}:question:0`&&row.kind==='inquiry'&&row.state==='sent'&&row.receiptId===message!.message_id&&row.chatId===String(message!.chat!.id)&&row.threadId===(message!.message_thread_id??null));
  if(!sent)throw new TeamError('Callback does not match a delivered inquiry',400);
- await confirmTeamInquiry(member,inquiryId,inquiryMatch![1]==='c'?'confirm':'dismiss');wakeTeamWork(teamId);
+ const decision=inquiryMatch![1]==='c'?'confirm':'dismiss';
+ await confirmTeamInquiry(member,inquiryId,decision);wakeTeamWork(teamId);
+ const done=decision==='confirm'?'✅ Confirmed':'❌ Dismissed';
+ await answerTeamButton(teamId,tap,done,{text:sent.text,note:`${done} by ${who}`});
 }
 export async function consumeTeamConfirmation(input:StoredTeamMessage):Promise<boolean> {
  const message=await getTeamMessage(input.teamId,input.id);
