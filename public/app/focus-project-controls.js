@@ -34,6 +34,13 @@ export function syncMobileProjectControls() {
   }
 }
 
+/** On the phone the project's filters open as a sheet; elsewhere this does nothing and returns false. */
+export function openMobileProjectFilters() {
+  if (!mobileFocus()) return false;
+  filtersDialog.showModal();
+  return true;
+}
+
 export function mobileProjectFilterActions(project) {
   return mobileFocus() && project.id === state.activeProjectId
     ? [{ label: "Conversation filters", icon: "sliders", testid: "project-conversation-filters-button", onSelect: () => filtersDialog.showModal() }]

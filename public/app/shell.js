@@ -404,6 +404,10 @@ elements.completionSoundSelect.addEventListener("change", () => {
   state.completionSound = elements.completionSoundSelect.value;
   if (state.preferencesLoaded) savePreferencesInBackground({ completionSound: state.completionSound });
 });
+elements.notifyOnlyMineToggle.addEventListener("change", () => {
+  state.notifyOnlyMine = elements.notifyOnlyMineToggle.checked;
+  if (state.preferencesLoaded) savePreferencesInBackground({ notifyOnlyMine: state.notifyOnlyMine });
+});
 elements.previewSoundButton.addEventListener("click", () => {
   playCompletionSound(elements.completionSoundSelect.value).catch((error) => toast.error(error.message));
 });

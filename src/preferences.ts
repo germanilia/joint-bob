@@ -156,6 +156,8 @@ export interface UserPreferences {
   theme: "light" | "dark" | null;
   notificationsEnabled: boolean;
   completionSound: "off" | "chime" | "bell";
+  /** Notifications and the completion sound only for conversations the person wrote in; on unless they turn it off. */
+  notifyOnlyMine: boolean;
   terminalDock: TerminalDockPreference;
   installDismissed: boolean;
   mobileView: "projects" | "sessions" | "chat" | "control";
@@ -193,6 +195,7 @@ interface PreferenceRow {
   theme: UserPreferences["theme"];
   notifications_enabled: number;
   completion_sound: UserPreferences["completionSound"];
+  notify_only_mine: number;
   terminal_dock: string;
   install_dismissed: number;
   mobile_view: UserPreferences["mobileView"];
@@ -262,6 +265,7 @@ function preferencesDatabase(): DatabaseSync {
   if (!columns.some((column) => column.name === "git_reviewer")) database.exec("ALTER TABLE user_preferences ADD COLUMN git_reviewer TEXT NOT NULL DEFAULT 'null'");
   if (!columns.some((column) => column.name === "project_conversation_visibility")) database.exec("ALTER TABLE user_preferences ADD COLUMN project_conversation_visibility TEXT NOT NULL DEFAULT '{}'");
   if (!columns.some((column) => column.name === "control_center")) database.exec("ALTER TABLE user_preferences ADD COLUMN control_center TEXT NOT NULL DEFAULT '{}'");
+  if (!columns.some((column) => column.name === "notify_only_mine")) database.exec("ALTER TABLE user_preferences ADD COLUMN notify_only_mine INTEGER NOT NULL DEFAULT 1");
   return database;
 }
 
@@ -421,6 +425,7 @@ function preferencesFromRow(row: PreferenceRow): UserPreferences {
     theme: row.theme,
     notificationsEnabled: row.notifications_enabled === 1,
     completionSound: row.completion_sound,
+    notifyOnlyMine: row.notify_only_mine === 1,
     terminalDock: parseTerminalDockPreference(row.terminal_dock),
     installDismissed: row.install_dismissed === 1,
     // The canvas view no longer exists; a saved canvas view opens the control center that replaced it.
@@ -447,7 +452,7 @@ function preferencesFromRow(row: PreferenceRow): UserPreferences {
 
 export function getUserPreferences(userId: string): UserPreferences {
   const select = preferencesDatabase().prepare(`
-    SELECT theme, notifications_enabled, completion_sound, terminal_dock, install_dismissed, mobile_view,
+    SELECT theme, notifications_enabled, completion_sound, notify_only_mine, terminal_dock, install_dismissed, mobile_view,
       active_project_id, active_session_path, active_session_id, active_node_id, legacy_migrated,
       pinned_project_ids, pinned_session_paths, focus_ui_enabled, projects_panel_collapsed, chats_panel_collapsed,
       last_seen_version, canvas_keymap, conversation_last_read, project_conversation_visibility, control_center, git_reviewer
@@ -489,6 +494,7 @@ export function updateUserPreferences(userId: string, partial: Partial<UserPrefe
     ["theme", "theme", (value) => value as string | null],
     ["notificationsEnabled", "notifications_enabled", (value) => value ? 1 : 0],
     ["completionSound", "completion_sound", (value) => value as string],
+    ["notifyOnlyMine", "notify_only_mine", (value) => value ? 1 : 0],
     ["terminalDock", "terminal_dock", (value) => JSON.stringify(normalizeTerminalDockPreference(value))],
     ["installDismissed", "install_dismissed", (value) => value ? 1 : 0],
     ["mobileView", "mobile_view", (value) => value as string],

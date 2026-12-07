@@ -32,6 +32,7 @@ export interface EarlierConversation {
   pinEngine: string;
   parentPath: string | null;
   classification: string | null;
+  authorIds: string[];
 }
 
 const FRESH_DRAFT_MS = 24 * 60 * 60 * 1000;
@@ -122,6 +123,7 @@ export function earlierConversations(groups: BoardProject[], cards: BoardCard[],
       pinEngine: entry.segments?.[0]?.engine ?? entry.harnessId,
       parentPath: entry.parentSessionPath ?? null,
       classification: entry.classification ?? null,
+      authorIds: entry.authorIds ?? [],
       worktree: entry.worktree ? { id: entry.worktree.id, name: entry.worktree.name, color: entry.worktree.color } : null,
     })))
     .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));

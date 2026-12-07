@@ -5,6 +5,7 @@ import { cardListedSession } from "./control-center.js";
 import { clearAttachments } from "./attachments.js";
 import { renderChatSessionControls, setComposerEnabled } from "./chat-controls.js";
 import { clearChat } from "./chat-transcript.js";
+import { mineOnly, onMineChange, setMineOnly } from "./mine-filter.js";
 import { createMultiSelect } from "./multi-select.js";
 import { elements } from "./elements.js";
 import { agentIcon, sessionAgentId } from "./icons.js";
@@ -33,6 +34,10 @@ import { usageBadge } from "./usage-format.js";
 const classificationFilter = createMultiSelect({ id: "conversationClassificationFilter", testid: "conversation-classification-filter", label: "Labels", prompt: "All labels", placeholder: "Search labels" });
 const worktreeFilter = createMultiSelect({ id: "conversationWorktreeFilter", testid: "conversation-worktree-filter", label: "Worktrees", prompt: "All worktrees", placeholder: "Search worktrees" });
 document.querySelector("#conversationFilterRow").prepend(classificationFilter.root, worktreeFilter.root);
+// "Only mine" is the Inbox's Mine filter (mine-filter.js): one choice for both lists.
+const onlyMineToggle = document.querySelector("#showOnlyMineConversations");
+onlyMineToggle.checked = mineOnly();
+onlyMineToggle.addEventListener("change", () => setMineOnly(onlyMineToggle.checked));
 
 function renderWorktreeFilter() {
   const worktrees = new Map(state.worktrees.map((worktree) => [worktree.id, worktree]));
@@ -135,7 +140,7 @@ export function renderSessions() {
     return;
   }
   const sessions = filteredSessions();
-  const narrowed = Boolean(state.classificationFilters.size || state.worktreeFilters.size || state.sessionClusterFilters.size || normalizedQuery(elements.sessionSearchInput.value || ""));
+  const narrowed = Boolean(mineOnly() || state.classificationFilters.size || state.worktreeFilters.size || state.sessionClusterFilters.size || normalizedQuery(elements.sessionSearchInput.value || ""));
   const sessionIsActive = (candidate) => state.activeSessionId ? candidate.id === state.activeSessionId : candidate.path === state.activeSessionPath;
   const rows = nestedSessionRows(sessions, (parent, childSessions) => state.expandedSessionParents.has(parent.path) || childSessions.some(sessionIsActive));
   const list = elements.sessionList;
@@ -169,7 +174,7 @@ export function renderSessions() {
 
 /** What makes the list another list: the project, the search and the filters. A refresh keeps all of them. */
 function listKey(project, narrowed) {
-  return JSON.stringify([project?.id, normalizedQuery(elements.sessionSearchInput.value || ""), narrowed, [...state.chatFilters], [...state.classificationFilters], [...state.worktreeFilters], [...state.sessionClusterFilters], state.showDoneConversations, state.showScheduledConversations]);
+  return JSON.stringify([project?.id, mineOnly(), normalizedQuery(elements.sessionSearchInput.value || ""), narrowed, [...state.chatFilters], [...state.classificationFilters], [...state.worktreeFilters], [...state.sessionClusterFilters], state.showDoneConversations, state.showScheduledConversations]);
 }
 
 /** Another conversation opened (from Home, a shortcut): its row is brought into view once, not on every refresh. */
@@ -747,6 +752,10 @@ elements.showDoneConversations.addEventListener("change", () => {
 elements.showScheduledConversations.addEventListener("change", () => {
   state.showScheduledConversations = elements.showScheduledConversations.checked;
   saveProjectVisibility();
+});
+onMineChange(() => {
+  onlyMineToggle.checked = mineOnly();
+  renderSessions();
 });
 classificationFilter.onChange((values) => {
   state.classificationFilters = values;

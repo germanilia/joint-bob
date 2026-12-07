@@ -101,6 +101,8 @@ export interface SessionSummary {
   path: string;
   color?: ProjectColor;
   classification?: string;
+  /** Everyone who has written in the conversation (account ids): the lists' "Mine" filter and the "only conversations I'm in" notifications. */
+  authorIds?: string[];
   /** When the user closed the conversation out; absent while it is still live. */
   doneAt?: string;
   feedback?: import("./conversation-closeout.js").CloseoutRecord;

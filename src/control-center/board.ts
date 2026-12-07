@@ -55,6 +55,8 @@ export interface BoardCard {
   parentPath: string | null;
   /** The conversation's label, for the Inbox's label filter. */
   classification: string | null;
+  /** Everyone who has written in it, for the Inbox's "Mine" filter. */
+  authorIds: string[];
 }
 
 export interface BoardProject {
@@ -130,6 +132,7 @@ export function buildBoard(projects: BoardProject[], sources: BoardSources, now 
         scheduled: Boolean(session.cronTaskId),
         parentPath: session.parentSessionPath ?? null,
         classification: session.classification ?? null,
+        authorIds: session.authorIds ?? [],
         worktree: session.worktree ? { id: session.worktree.id, name: session.worktree.name, color: session.worktree.color } : null,
       });
     }

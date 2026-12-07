@@ -5,6 +5,7 @@
 //   Show     : how many Earlier conversations: by default the latest 10 of each project; the person can widen it (25 per project,
 //              the last day, week or month, everything). Needs you, Running and To review are never cut: they are live and every
 //              one of them stays in sight.
+//   Mine     : only the conversations the person wrote in (mine-filter.js), shared with a project's list.
 //   Filter   : on the phone the four choices above fold behind one "Filter" button, which counts the ones that narrow the list,
 //              so Home starts with its conversations and not with two rows of boxes.
 //   Select   : turns the rows into a checklist (workspace.js `cardRow`); the bar then marks the chosen ones as read or deletes them.
@@ -17,6 +18,7 @@ import { api } from "./api.js";
 import { chooseConversationFeedback } from "./conversation-feedback.js";
 import { deleteConversations, isKept } from "./control-marks.js";
 import { startMoving } from "./control-moves.js";
+import { createMineToggle, mineOnly, onMineChange, passesMine, setMineOnly } from "./mine-filter.js";
 import { createMultiSelect } from "./multi-select.js";
 import { confirmAction, toast } from "./shell.js";
 import { state } from "./state.js";
@@ -96,12 +98,13 @@ const selectionListeners = new Set();
 /** Filters or select mode changed: the rows are drawn again. */
 export function onInboxView(listener) { viewListeners.add(listener); }
 const emitView = () => { for (const listener of viewListeners) listener(); selectionChanged(); };
+onMineChange(emitView);
 const selectionChanged = () => { for (const listener of selectionListeners) listener(); };
 
 /** What the drawn rows depend on, to tell whether they must be drawn again. */
-export const inboxSignature = () => JSON.stringify([hideAutomations, mode, [...projects], [...sources], [...statuses], [...labels], [...worktrees], range.id, selecting, [...selected]]);
+export const inboxSignature = () => JSON.stringify([hideAutomations, mineOnly(), mode, [...projects], [...sources], [...statuses], [...labels], [...worktrees], range.id, selecting, [...selected]]);
 /** The same without the chosen rows: a list keeps its place while rows are chosen, and starts at the top for other filters. */
-export const inboxFilterKey = () => JSON.stringify([hideAutomations, [...projects], [...sources], [...statuses], [...labels], [...worktrees], range.id, selecting]);
+export const inboxFilterKey = () => JSON.stringify([hideAutomations, mineOnly(), [...projects], [...sources], [...statuses], [...labels], [...worktrees], range.id, selecting]);
 export const isSelecting = () => selecting;
 export const isSelected = (card) => selected.has(keyOf(card));
 
@@ -111,7 +114,7 @@ export function toggleSelected(card) {
   selectionChanged();
 }
 
-/** Clears every choice of the toolbars: all projects, machines, statuses, labels and worktrees, the default Earlier range, automations shown. */
+/** Clears every choice of the toolbars: all projects, machines, statuses, labels and worktrees, the default Earlier range, automations and everyone's conversations shown. */
 export function resetInboxFilters() {
   projects = new Set();
   try { localStorage.setItem(PROJECTS_KEY, "[]"); } catch { /* private mode: the choice lasts the page */ }
@@ -123,6 +126,7 @@ export function resetInboxFilters() {
   try { localStorage.setItem(RANGE_KEY, range.id); } catch { /* private mode: the choice lasts the page */ }
   hideAutomations = false;
   try { localStorage.setItem(AUTOMATIONS_KEY, "0"); } catch { /* private mode: the choice lasts the page */ }
+  setMineOnly(false);
   emitView();
 }
 
@@ -261,7 +265,7 @@ export function createAutomationToggle(testid) {
   sync();
   return toggle;
 }
-export const shownCard = (card) => !(hideAutomations && card.scheduled);
+export const shownCard = (card) => !(hideAutomations && card.scheduled) && passesMine(card);
 export const inChosenProjects = (cards) => cards.filter((card) => shownCard(card) && (!projects.size || projects.has(card.projectId)));
 
 /**
@@ -324,7 +328,7 @@ export function createInboxToolbar({ id, allCards, visibleCards, afterChange, re
     const resetButton = button("inbox-sheet-reset", `${id}-reset`, "Reset", resetInboxFilters);
     sheetHead.append(sheetTitle, resetButton);
     const doneButton = button("primary inbox-sheet-done", `${id}-done`, "Done", closeSheet);
-    filters.append(grab, sheetHead, projectSelect.root, sourceSelect.root, statusSelect.root, labelSelect.root, worktreeSelect.root, createAutomationToggle(`${id}-automations`), rangeSelect, doneButton);
+    filters.append(grab, sheetHead, createMineToggle(`${id}-mine`), projectSelect.root, sourceSelect.root, statusSelect.root, labelSelect.root, worktreeSelect.root, createAutomationToggle(`${id}-automations`), rangeSelect, doneButton);
     scrim.addEventListener("click", closeSheet);
     document.addEventListener("keydown", (event) => {
       if (event.defaultPrevented) return;
@@ -334,7 +338,7 @@ export function createInboxToolbar({ id, allCards, visibleCards, afterChange, re
       }
     });
   } else {
-    filters.append(projectSelect.root, sourceSelect.root, statusSelect.root, labelSelect.root, worktreeSelect.root, createAutomationToggle(`${id}-automations`), rangeSelect);
+    filters.append(createMineToggle(`${id}-mine`), projectSelect.root, sourceSelect.root, statusSelect.root, labelSelect.root, worktreeSelect.root, createAutomationToggle(`${id}-automations`), rangeSelect);
   }
   // Folded (the phone's Home): one quiet row with Filter and Select; Filter opens the choices in a bottom sheet.
   const filterButton = button("inbox-filter-toggle", `${id}-filter`, "Filter", () => {
@@ -373,7 +377,7 @@ export function createInboxToolbar({ id, allCards, visibleCards, afterChange, re
     worktreeSelect.setValues(worktrees);
     statusSelect.setValues(statuses);
     rangeSelect.value = range.id;
-    const narrowing = [projects.size, sources.size, statuses.size, labels.size, worktrees.size, range !== RANGES[0], hideAutomations].filter(Boolean).length;
+    const narrowing = [projects.size, sources.size, statuses.size, labels.size, worktrees.size, range !== RANGES[0], hideAutomations, mineOnly()].filter(Boolean).length;
     filterButton.textContent = narrowing ? `Filter · ${narrowing}` : "Filter";
     filterButton.classList.toggle("narrowing", narrowing > 0);
     filterButton.setAttribute("aria-expanded", String(!filters.hidden));

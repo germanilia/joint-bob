@@ -107,18 +107,18 @@
   .inbox-tools.folded .inbox-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 4px; }
   .inbox-tools.folded .inbox-sheet-head strong { color: var(--heading); font: 400 22px/1.2 var(--serif); }
   .inbox-tools.folded .inbox-sheet-reset { min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; box-shadow: none; color: var(--accent); font: 600 14px var(--sans); }
-  .inbox-tools.folded .inbox-tools-filters > :is(.multi-select, .inbox-automation-toggle, .inbox-range) { flex: none; width: 100%; }
+  .inbox-tools.folded .inbox-tools-filters > :is(.multi-select, .inbox-automation-toggle, .mine-toggle, .inbox-range) { flex: none; width: 100%; }
   .inbox-tools.folded .inbox-tools-filters .multi-select-trigger,
   .inbox-tools.folded .inbox-tools-filters .inbox-range {
     min-height: 46px; padding: 0 32px 0 14px; border: 0; border-radius: 12px; background-color: var(--field); box-shadow: none;
     color: var(--text); font: 500 15px var(--sans); text-align: left;
   }
   .inbox-tools.folded .inbox-tools-filters .searchable-select-popover { z-index: 62; }
-  .inbox-tools.folded .inbox-tools-filters .inbox-automation-toggle {
+  .inbox-tools.folded .inbox-tools-filters :is(.inbox-automation-toggle, .mine-toggle) {
     min-height: 46px; border: 0; border-radius: 12px; background: var(--field); box-shadow: none;
     color: var(--text); font: 500 15px var(--sans); text-align: left;
   }
-  .inbox-tools.folded .inbox-tools-filters .inbox-automation-toggle[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, var(--field)); color: var(--accent); font-weight: 600; }
+  .inbox-tools.folded .inbox-tools-filters :is(.inbox-automation-toggle, .mine-toggle)[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, var(--field)); color: var(--accent); font-weight: 600; }
   .inbox-tools.folded .inbox-sheet-done { flex: none; width: 100%; min-height: 48px; margin-top: 4px; border: 0; border-radius: 14px; background: var(--btn-bg); color: var(--btn-fg); font: 650 15.5px var(--sans); }
   /* Bob's chat: no empty "Background updates (0)" block under it. */
   body.focus-ui .control-chat-updates:has(> #controlChatUpdates:empty) { display: none; }

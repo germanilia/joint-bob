@@ -1,3 +1,4 @@
+import { passesMine } from "./mine-filter.js";
 import { savePreferencesInBackground } from "./api.js";
 import { elements } from "./elements.js";
 import { projectMatchesClusters, sessionMatchesClusters } from "./cluster-filters.js";
@@ -281,7 +282,7 @@ function matchesChatFilters(session) {
 
 export function updateChatFilterCounts() {
   const visible = listVisibility();
-  const sessions = state.sessions.filter((session) => matchesClassification(session) && matchesWorktree(session) && sessionMatchesClusters(session) && visible(session));
+  const sessions = state.sessions.filter((session) => passesMine(session) && matchesClassification(session) && matchesWorktree(session) && sessionMatchesClusters(session) && visible(session));
   const counts = { all: sessions.length, active: 0, review: 0, done: 0, cron: sessions.filter(session => session.cronTaskId || isWebhookRun(session)).length };
   for (const session of sessions) counts[sessionChatState(session)] += 1;
   for (const count of elements.chatFilters.querySelectorAll("[data-filter-count]")) {
@@ -293,7 +294,7 @@ export function filteredSessions() {
   const query = normalizedQuery(elements.sessionSearchInput.value || "");
   const visible = listVisibility();
   return state.sessions.filter((session) => {
-    if (!matchesClassification(session) || !matchesWorktree(session) || !sessionMatchesClusters(session) || !visible(session)) return false;
+    if (!passesMine(session) || !matchesClassification(session) || !matchesWorktree(session) || !sessionMatchesClusters(session) || !visible(session)) return false;
     const searchableText = `${shortSessionTitle(session)}\n${session.firstMessage || ""}\n${session.path || ""}`.toLowerCase();
     if (query && !searchableText.includes(query)) return false;
     return matchesChatFilters(session);
