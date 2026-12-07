@@ -10,7 +10,7 @@ import { clusterV2Database } from "../src/cluster-v2-store.js";
 import { listConversationRecords } from "../src/conversation-records.js";
 import { listProjectWorktrees } from "../src/project-worktrees.js";
 import { server } from "../src/server/state.js";
-import { acceptWebhookCall } from "../src/server/webhooks.js";
+import { acceptWebhookCall, defaultAutomationEngine } from "../src/server/webhooks.js";
 import { addProject } from "../src/store.js";
 import { conversationScopeId, getScopeSecretAccounts, saveSecretAccount, setScopeSecretAccounts } from "../src/secrets.js";
 import { listTurnFailures } from "../src/turn-failures.js";
@@ -119,6 +119,36 @@ test("a webhook call's files reach its fresh conversation workspace", async (con
     const saved = /- shot-4\.png: (\S+)/.exec(prompt.message)?.[1];
     assert.ok(saved?.startsWith(`${workspacePath}/.joint-bob-attachments/`), `the fifth image is saved in the run workspace: ${prompt.message}`);
     assert.equal(await readFile(saved!, "utf8"), "png 4");
+  } finally {
+    for (const socket of endpoint.clients) socket.terminate();
+    await new Promise<void>((resolve) => endpoint.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// A run without its agent cannot be read back, so a team report of it said only that it succeeded.
+test("a webhook that names no agent records the agent its run used", async (context) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-webhook-engine-"));
+  const endpoint = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(endpoint, "listening");
+  context.mock.method(server, "address", () => endpoint.address());
+  endpoint.on("connection", (socket) => {
+    socket.send(JSON.stringify({ type: "ready", status: { model: { provider: "zai", id: "glm-5.3-flash" }, thinkingLevel: "low" } }));
+    socket.on("message", (raw) => {
+      const prompt = JSON.parse(raw.toString());
+      socket.send(JSON.stringify({ type: "userMessage", queued: true, requestId: prompt.requestId, queueId: "queued-1" }));
+      socket.send(JSON.stringify({ type: "promptStarted", queueId: "queued-1" }));
+    });
+  });
+  try {
+    const project = await addProject("Webhook engine", path.join(root, "project"), { writeInstructions: false });
+    const db = await clusterV2Database();
+    const { webhook } = createWebhook(db, webhookInputSchema.parse({ runInWorktree: false, name: "Errors", target: { kind: "project", projectId: project.id } }));
+    acceptWebhookCall(webhook, { method: "POST", headers: {}, query: "", body: "boom" });
+    const run = () => db.prepare("SELECT engine, session_id sessionId FROM automation_executions WHERE source_id=?").get(webhook.id) as { engine: string | null; sessionId: string | null } | undefined;
+    for (let attempt = 0; attempt < 200 && !run()?.sessionId; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.ok(run()?.sessionId, "the run started a conversation");
+    assert.equal(run()?.engine, defaultAutomationEngine());
   } finally {
     for (const socket of endpoint.clients) socket.terminate();
     await new Promise<void>((resolve) => endpoint.close(() => resolve()));

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.17 — 2026-12-07
+
+- **A webhook's team report now carries what the run found:** when a webhook that leaves its agent on the default reported each run to a team, the Chief got no answer to read and could only say the run succeeded with nothing to review. The run now records the agent it used, so the Chief reads the run's answer, such as an error explanation, and writes the note from it.
+
 ## 2.363.16 — 2026-12-07
 
 - **Tapping Approve or Reject in a team's Telegram group now shows that it worked:** Telegram shows a short note ("✅ Approved and applied", "❌ Rejected", or why the tap was refused), and the buttons are replaced by a line naming who decided, so the same choice cannot be tapped twice. Confirm and Dismiss on a team question work the same way.

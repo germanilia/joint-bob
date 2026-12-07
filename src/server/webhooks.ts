@@ -168,7 +168,8 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
       const detail = webhook.target.kind === "project" ? `Started conversation ${activeSessionId}${files}` : `Added to the conversation${files}`;
       const sessionId = activeSessionId;
       void clusterV2Database().then(db => {
-        transitionAutomationExecution(db, call.requestId!, "running", null, sessionId);
+        // The agent too: a run whose webhook names none would otherwise be recorded without one, and its report could not read the answer.
+        transitionAutomationExecution(db, call.requestId!, "running", null, sessionId, engine);
         recordWebhookDelivery(db, webhook.id, "delivered", detail, null, sessionId);
       });
     },
