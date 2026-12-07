@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.8 — 2026-12-07
+
+- **A team asks for a sign-in in Telegram:** when a team member's browser stops at a sign-in page while working on a request from a Telegram group, the team replies to that request in the group, for example "finops needs you to sign in to console.aws.amazon.com", with a link that opens the sign-in in the app. Your password goes to the browser there, never through Telegram. Without an address Telegram can open, the reply says to open the conversation in Joint Bob.
+
 ## 2.363.7 — 2026-12-07
 
 - **A GitHub App token that cannot be issued names the real reason behind a proxy:** on a machine running Node 22 that reaches the internet through a proxy, the message for a refused GitHub App token (for example when creating a worktree) showed Node's "EnvHttpProxyAgent is experimental" warning as the reason. It now shows GitHub's answer or the network error, such as "fetch failed (ECONNREFUSED)".

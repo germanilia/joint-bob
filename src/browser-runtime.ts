@@ -14,7 +14,7 @@ import { accountBrowserDirectory, prepareProfile, profileDirectory, profileLocat
 import { adminAccountId } from "./ownership.js";
 import { runtimeForAccount, runtimeForProject } from "./project-runtime.js";
 import { fileURLToPath } from "node:url";
-import { browserCommandSchema, browserStartSchema, type BrowserAccess, type BrowserActor, type BrowserCapability, type BrowserSessionRecord, type BrowserCommand, type BrowserProfile, type BrowserProfileGrant, type BrowserSessionView, type BrowserStart } from "./browser-types.js";
+import { browserCommandSchema, browserStartSchema, type BrowserAccess, type BrowserActor, type BrowserCapability, type BrowserSessionRecord, type BrowserCommand, type BrowserLoginRequest, type BrowserProfile, type BrowserProfileGrant, type BrowserSessionView, type BrowserStart } from "./browser-types.js";
 import { BrowserCommandQueue } from "./browser-command-queue.js";
 import { detectBrowserLogin, detectBrowserLoginStep } from "./browser-login-detection.js";
 import { agentSignInCodesAllowed } from "./agent-sign-in-codes.js";
@@ -178,6 +178,11 @@ export function accountLaunch(runtime: RuntimeAccount, executable: string): { ex
 
 /** What a listing reads once for all its sessions: profile labels, and which sessions have a login request or downloads at all. */
 interface ListedSessions { labels: Map<string, string | undefined>; withLoginRequest: Set<string>; withDownloads: Set<string> }
+
+/** Told when a browser starts waiting for a person to sign in. */
+export type BrowserLoginListener = (session: { projectId: string; conversationId: string }, request: BrowserLoginRequest) => void;
+const loginListeners = new Set<BrowserLoginListener>();
+export function onBrowserLoginRequest(listener: BrowserLoginListener): void { loginListeners.add(listener); }
 
 export class BrowserRuntime {
   private readonly store = new BrowserStore();
@@ -712,7 +717,7 @@ export class BrowserRuntime {
         if (current) {
           const { id: _id, ...existing } = current;
           if (JSON.stringify(existing) !== JSON.stringify(requested)) throw new Error("A different browser login request is already pending");
-        } else this.store.setLoginRequest(session.id, { id: randomUUID(), ...requested });
+        } else this.askForLogin(session, { id: randomUUID(), ...requested });
         return this.get(session.id);
       }
       case "completeLogin": return this.completeLogin(session, command, actor);
@@ -953,12 +958,21 @@ export class BrowserRuntime {
       // separate identity provider, so the credential for the site the browser was sent to
       // suppresses the handoff as well. A challenge (MFA, CAPTCHA) still needs the human.
       if (result === "credentials" && (session.skipLoginPause || credentialOrigins.includes(current.origin) || (returnOrigin !== undefined && credentialOrigins.includes(returnOrigin)))) return;
-      this.store.setLoginRequest(session.id, { id: randomUUID(), expectedOrigin: current.origin, readySelector: "body", loginSelector: null, label: `Sign in to ${current.hostname}`.slice(0, 80), automatic: true, ...(returnOrigin ? { returnOrigin } : {}) });
+      this.askForLogin(session, { id: randomUUID(), expectedOrigin: current.origin, readySelector: "body", loginSelector: null, label: `Sign in to ${current.hostname}`.slice(0, 80), automatic: true, ...(returnOrigin ? { returnOrigin } : {}) });
       this.broadcastState(session);
     }).catch(error => {
       if (!session.stopped && session.pages.get(pageId) === page && !/Execution context was destroyed|Target page, context or browser has been closed|Navigation/.test(message(error))) console.error("Browser login detection failed");
     }).finally(() => { if (session.loginDetection === observation) session.loginDetection = undefined; });
     session.loginDetection = observation;
+  }
+
+  /** The browser waits for a person to sign in; whoever listens (a team's Telegram group) is told where. */
+  private askForLogin(session: LiveSession, request: BrowserLoginRequest): void {
+    this.store.setLoginRequest(session.id, request);
+    for (const listener of loginListeners) {
+      try { listener({ projectId: session.projectId, conversationId: session.conversationId }, request); }
+      catch (error) { console.error("A sign-in listener failed", message(error)); }
+    }
   }
 
   private detectGmailLogin(session: LiveSession, page: Page): void {
@@ -970,7 +984,7 @@ export class BrowserRuntime {
     let gmail = false;
     try { gmail = new URL(this.store.get(session.id).url ?? "about:blank").origin === "https://mail.google.com"; } catch {}
     if (!gmail) try { gmail = new URL(current.searchParams.get("continue") ?? "about:blank").origin === "https://mail.google.com"; } catch {}
-    if (gmail) this.store.setLoginRequest(session.id, { id: randomUUID(), expectedOrigin: "https://mail.google.com", readySelector: "[role=\"navigation\"]", loginSelector: "input[type=\"password\"], input[type=\"email\"]", label: "Sign in to Gmail" });
+    if (gmail) this.askForLogin(session, { id: randomUUID(), expectedOrigin: "https://mail.google.com", readySelector: "[role=\"navigation\"]", loginSelector: "input[type=\"password\"], input[type=\"email\"]", label: "Sign in to Gmail" });
   }
 
   async attachViewer(id: string, ws: WebSocket, actor: BrowserActor, remote = false): Promise<void> {

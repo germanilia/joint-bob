@@ -11,7 +11,7 @@ import { encodeProposalCallbackId } from './proposals.js';
 export interface TeamOutbox {
  id: string; teamId: string; rootId: string; assignmentId: string | null;
  /** `notice`: a report's answer posted to the group on its own, not as a reply to anyone. */
- kind: 'ack' | 'result' | 'inquiry' | 'clarify' | 'proposal' | 'notice'; text: string;
+ kind: 'ack' | 'result' | 'inquiry' | 'clarify' | 'proposal' | 'notice' | 'signin'; text: string;
  chatId: string; threadId: number | null; replyTo: number; requestedBy: string;
  role: TeamRole; subjectId: string | null;
  state: 'pending' | 'sending' | 'sent' | 'rejected' | 'uncertain' | 'cancelled';

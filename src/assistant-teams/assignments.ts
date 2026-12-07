@@ -8,7 +8,7 @@ import { TEAM_INSTRUCTIONS_MARK, teamExecutionEvidence, bindTeamMessageSubject, 
 import { authorizeEnrolledTeamTelegram, authorizeTeamTelegram } from './telegram.js';
 import { acknowledgmentConfirmed, bindTeamOutputSubject, deliverTeamOutbox, deliveryDatabase, enqueueTeamOutput, listTeamOutbox, noticeSubject } from './delivery.js';
 import { decideTeamMessage, listTeamDecisions } from './decisions.js';
-import { runTeamTurn, teamAssignmentDestination, teamAgentReadiness } from './runtime.js';
+import { runTeamTurn, teamAssignmentDestination, teamAgentReadiness, teamConversation } from './runtime.js';
 import { TURN_RETRY_DELAYS_MS, teamTurnFailure } from './turn-failure.js';
 import { OPEN_CONVERSATION_DAYS, routeAppMessage, type OpenConversation } from './app-routing.js';
 import { getPersonalAssistantById, getPersonalAssistantTurn, personalAssistantDatabase } from '../personal-assistants.js';
@@ -79,7 +79,7 @@ export async function teamWorkStatus(member:TeamMember) {
 const coordinatorOf=(db:DatabaseSync,teamId:string)=>teamRolesSync(db,teamId).coordinator??'team';
 /** Group-facing notes are signed by the coordinator; the text names it, e.g. "lead: accepted". */
 const say=(db:DatabaseSync,teamId:string,text:string)=>`${coordinatorOf(db,teamId)}: ${text}`;
-function output(db:DatabaseSync,r:Root,id:string,kind:'ack'|'inquiry'|'clarify'|'result'|'proposal',text:string,assignmentId:string|null=null,role:TeamRole=coordinatorOf(db,r.teamId)) {
+function output(db:DatabaseSync,r:Root,id:string,kind:'ack'|'inquiry'|'clarify'|'result'|'proposal'|'signin',text:string,assignmentId:string|null=null,role:TeamRole=coordinatorOf(db,r.teamId)) {
  if(r.browser)return;
  enqueueTeamOutput(db,{id,teamId:r.teamId,rootId:r.id,kind,text,assignmentId,role,subjectId:r.subjectId,chatId:r.source.chatId,threadId:r.source.threadId,replyTo:r.source.telegramMessageId,requestedBy:r.source.accountId});
 }
@@ -652,6 +652,22 @@ export function wakeTeamWork(teamId:string):void {
  const pending=(async()=>{while(dirty.delete(teamId))await recoverTeamWork(teamId);})();wakes.set(teamId,pending);
  void pending.catch(()=>{}).finally(()=>{wakes.delete(teamId);if(dirty.has(teamId))wakeTeamWork(teamId);});
 }
+/**
+ * A member's browser waits for a person to sign in. When the request came from Telegram, the group is told, as a reply to
+ * it, with a link that opens the sign-in in the app: the password goes to the browser there, never through Telegram.
+ */
+export async function noticeTeamSignIn(session:{projectId:string;conversationId:string},request:{id:string;expectedOrigin:string}):Promise<void> {
+ const context=await teamConversation(session.projectId,session.conversationId);if(!context)return;
+ const db=await assignmentDatabase();
+ const a=assignments(db,context.teamId).filter(t=>t.subjectId===context.subjectId&&t.role===context.role&&t.state==='running').at(-1);
+ if(!a)return;
+ const appUrl=await (await import('../server/control-center-telegram.js')).appAddress();
+ const link=appUrl?new URL('/',appUrl):null;
+ link?.searchParams.set('projectId',session.projectId);link?.searchParams.set('sessionId',session.conversationId);
+ const where=new URL(request.expectedOrigin).host;
+ output(db,root(db,a.rootId),`${a.id}:signin:${request.id}`,'signin',`${a.role} needs you to sign in to ${where}. ${link?`[Open the sign-in](${link})`:'Open its conversation in Joint Bob to sign in.'}`,a.id,a.role);
+ void deliverTeamOutbox(context.teamId).catch(error=>console.warn('The sign-in notice was not posted:',error instanceof Error?error.message:error));
+}
 /** Real startup plus inbox/receipt events; no periodic polling or retry of unknown work. */
 export async function startTeamWork():Promise<void> {
  if(started)return;
@@ -667,6 +683,7 @@ export async function startTeamWork():Promise<void> {
  // Guardian's live operation died with the process. No approval is replayed into a new operation.
  db.prepare("UPDATE assistant_team_approvals SET state='blocked_restart' WHERE state='pending'").run();
  for(const row of db.prepare('SELECT id FROM assistant_teams').all())wakeTeamWork(row.id as string);
+ (await import('../browser-runtime.js')).onBrowserLoginRequest((session,request)=>{void noticeTeamSignIn(session,request).catch(error=>console.warn('The sign-in notice was not posted:',error instanceof Error?error.message:error));});
  // Each bot's "/" menu is set again, so a menu left from before (or an older version's) gives way to the team's roles.
  const {refreshTeamCommands}=await import('./telegram-commands.js');
  for(const row of db.prepare('SELECT id FROM assistant_teams').all())void refreshTeamCommands(row.id as string).catch(error=>console.warn('Telegram commands were not updated:',error instanceof Error?error.message:error));

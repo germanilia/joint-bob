@@ -53,11 +53,11 @@ async function database() {
   return db;
 }
 /** Only conversations created for team work count; the assistant's personal topics never do. */
-export async function teamConversation(projectId: string, conversationId: string): Promise<{ teamId: string; role: TeamRole } | null> {
+export async function teamConversation(projectId: string, conversationId: string): Promise<{ teamId: string; role: TeamRole; subjectId: string } | null> {
   const db = await database();
-  return db.prepare(`SELECT c.team_id teamId,a.role FROM assistant_team_conversations c
+  return db.prepare(`SELECT c.team_id teamId,a.role,c.subject_id subjectId FROM assistant_team_conversations c
     JOIN assistant_team_agents a ON a.team_id=c.team_id AND a.assistant_id=c.assistant_id
-    WHERE c.project_id=? AND c.conversation_id=?`).get(projectId, conversationId) as { teamId: string; role: TeamRole } | undefined ?? null;
+    WHERE c.project_id=? AND c.conversation_id=?`).get(projectId, conversationId) as { teamId: string; role: TeamRole; subjectId: string } | undefined ?? null;
 }
 export async function validateTeamAssignment(assignment: TeamAssignment) {
   const stored = await getTeamAssignment(assignment.id);

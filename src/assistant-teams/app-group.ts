@@ -62,7 +62,7 @@ export interface TeamChatEntry { id: string; author: string; role: TeamRole | nu
 /** What the app shows beside the requests: the default group, its other messages, and who wrote each request. */
 export interface TeamChatView { defaultChat: string | null; messages: TeamChatEntry[]; authors: Record<string, { name: string | null; mine: boolean }> }
 /** What the team posts that the app does not already show with a request: its own notes and its questions. */
-const SHOWN_OUTPUTS = ['notice', 'clarify', 'inquiry'];
+const SHOWN_OUTPUTS = ['notice', 'clarify', 'inquiry', 'signin'];
 const CHAT_MESSAGES = 200;
 
 export async function teamChatView(member: TeamMember): Promise<TeamChatView> {

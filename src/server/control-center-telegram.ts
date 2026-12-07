@@ -53,7 +53,8 @@ function botToken(known: TelegramConnection): string {
 }
 
 /** Where the app can be opened from outside: this machine's own address or its relay address, when one is secure and public. */
-async function appAddress(): Promise<string | null> {
+/** The app's address Telegram can open: this machine's own, or its relay's. */
+export async function appAddress(): Promise<string | null> {
   const node = await getClusterNode();
   const own = telegramReachableUrl(node.url);
   if (own) return own;
