@@ -50,6 +50,42 @@ test("a sidebar section keeps its count and Show all when collapsed, including a
   assert.equal(await toggle.getAttribute("aria-expanded"), "true");
 });
 
+test("the project picker fits the sidebar and shares its selection with Projects", { timeout: 90_000 }, async (t) => {
+  const { page, project } = await openInbox(t);
+  const inbox = page.getByTestId("inboxColumn-projects-trigger");
+  const side = page.getByTestId("workspace-side");
+  for (const width of [232, 460]) {
+    await page.locator(".shell").evaluate((shell, width) => (shell as HTMLElement).style.setProperty("--ws-side-preferred", `${width}px`), width);
+    assert.ok((await inbox.boundingBox())!.width >= 100, `All projects needs a readable trigger at ${width}px`);
+    await inbox.click();
+    const menu = (await page.getByTestId("inboxColumn-projects").locator(".searchable-select-popover").boundingBox())!;
+    const lane = (await side.boundingBox())!;
+    assert.ok(menu.x >= lane.x && menu.x + menu.width <= lane.x + lane.width + 1, `menu outside sidebar at ${width}px`);
+    await page.keyboard.press("Escape");
+  }
+  await inbox.click();
+  await page.getByTestId("inboxColumn-projects-options").getByRole("option", { name: project, exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("workspace-projects-button").click();
+  const toggle = page.getByTestId("project-filters-toggle");
+  if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+  const picker = page.getByTestId("project-list-projects-trigger");
+  await picker.waitFor();
+  assert.equal(await picker.textContent(), project);
+  assert.deepEqual(await page.locator("#projectList .project-card strong").allTextContents(), [project]);
+  await picker.click();
+  const options = page.getByTestId("project-list-projects-options").getByRole("option");
+  assert.equal(await options.count(), 3, "also offers the project without Inbox cards");
+  const other = page.getByTestId("project-list-projects-options").getByRole("option", { selected: false }).first();
+  const otherName = await other.innerText();
+  await other.click();
+  assert.equal(await page.locator("#projectList .project-card").count(), 2);
+  assert.ok((await inbox.textContent())!.includes(otherName));
+  await page.getByTestId("project-list-projects-clear").click();
+  assert.equal(await page.locator("#projectList .project-card").count(), 3);
+  assert.equal(await inbox.textContent(), "All projects");
+});
+
 test("a narrow sidebar keeps the filtered Needs you heading and actions above the first row", { timeout: 90_000 }, async (t) => {
   const { page, project } = await openInbox(t);
   await page.setViewportSize({ width: 1000, height: 900 });

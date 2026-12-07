@@ -339,7 +339,7 @@ sidebarResize.addEventListener("keydown", (event) => {
   else shell.style.setProperty("--ws-side-preferred", previous);
 });
 
-// The projects' own filter (clusters) folds behind a button beside the search box, as a project's filters do; the
+// The project and cluster filters fold behind a button beside the search box; the
 // button shows only when there is something to filter by, and counts what is chosen.
 const PROJECT_FILTERS_OPEN_KEY = "joint-bob-project-filters-open";
 const projectFiltersToggle = byId("projectFiltersToggle");
@@ -848,7 +848,6 @@ columnTools.append(modeBar, columnFilter.root, createMineToggle("inboxColumn-min
 function placeColumnNotes() {
   if (phoneWidth.matches) { phoneToolbar.root.before(systemStrip, movesJobPanel); return; }
   const side = byId("workspaceSide");
-  // The grouping choice and the project filter share one row, so the column keeps its height for the list.
   side.append(systemStrip, movesJobPanel, columnTools);
   // Bob is the first conversation of the list (bob-page.js puts him here): he stays right above it.
   const bob = side.querySelector(":scope > .ws-place-bob");

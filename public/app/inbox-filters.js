@@ -19,6 +19,7 @@ import { chooseConversationFeedback } from "./conversation-feedback.js";
 import { deleteConversations, isKept } from "./control-marks.js";
 import { startMoving } from "./control-moves.js";
 import { createMineToggle, mineOnly, onMineChange, passesMine, setMineOnly } from "./mine-filter.js";
+import { chosenProjects as projects, chooseProjects, createProjectPicker, onProjectFilterChange } from "./project-filter.js";
 import { createMultiSelect } from "./multi-select.js";
 import { confirmAction, toast } from "./shell.js";
 import { state } from "./state.js";
@@ -59,16 +60,6 @@ export function sourceName(card) {
   return state.clusters.flatMap((cluster) => cluster.members).find((member) => member.nodeId === source)?.name || source.slice(0, 8);
 }
 
-// The chosen projects are kept in this browser: the desktop column lists only them until the person widens it again.
-const PROJECTS_KEY = "joint-bob-inbox-projects";
-function storedProjects() {
-  try { return new Set(JSON.parse(localStorage.getItem(PROJECTS_KEY) ?? "[]")); } catch { return new Set(); }
-}
-function chooseProjects(values) {
-  projects = values;
-  try { localStorage.setItem(PROJECTS_KEY, JSON.stringify([...projects])); } catch { /* private mode: the choice lasts the page */ }
-  emitView();
-}
 // How the desktop column groups its list: by state (Needs you, Running…), by project, or by folder (a mailbox's folders and subfolders).
 const MODE_KEY = "joint-bob-inbox-mode";
 const MODES = ["state", "project", "folder"];
@@ -83,7 +74,6 @@ export function setInboxMode(next) {
   try { localStorage.setItem(MODE_KEY, mode); } catch { /* private mode: the choice lasts the page */ }
   emitView();
 }
-let projects = storedProjects();
 let sources = new Set();
 // Labels ("unclassified" or `label:Name`) and worktrees ("project" for none, else the worktree's id) of the conversations; nothing chosen means all.
 let labels = new Set();
@@ -99,6 +89,7 @@ const selectionListeners = new Set();
 export function onInboxView(listener) { viewListeners.add(listener); }
 const emitView = () => { for (const listener of viewListeners) listener(); selectionChanged(); };
 onMineChange(emitView);
+onProjectFilterChange(emitView);
 const selectionChanged = () => { for (const listener of selectionListeners) listener(); };
 
 /** What the drawn rows depend on, to tell whether they must be drawn again. */
@@ -116,8 +107,6 @@ export function toggleSelected(card) {
 
 /** Clears every choice of the toolbars: all projects, machines, statuses, labels and worktrees, the default Earlier range, automations and everyone's conversations shown. */
 export function resetInboxFilters() {
-  projects = new Set();
-  try { localStorage.setItem(PROJECTS_KEY, "[]"); } catch { /* private mode: the choice lasts the page */ }
   sources = new Set();
   statuses = new Set();
   labels = new Set();
@@ -127,7 +116,7 @@ export function resetInboxFilters() {
   hideAutomations = false;
   try { localStorage.setItem(AUTOMATIONS_KEY, "0"); } catch { /* private mode: the choice lasts the page */ }
   setMineOnly(false);
-  emitView();
+  chooseProjects(new Set());
 }
 
 /** Applies status, project and source choices. Show all skips the phone's Earlier range. */
@@ -215,28 +204,20 @@ function button(className, testid, text, run) {
   return node;
 }
 
-/** Keeps a project multi-select's options (the projects that have conversations) and its chosen values current. */
-function projectOptions(select, allCards) {
-  let drawn = "";
-  return () => {
-    const names = new Map(allCards().map((card) => [card.projectId, card.projectName]));
-    const options = [...names].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
-    // A chosen project that no longer has conversations would hide everything with nothing to untick.
-    if (options.length && [...projects].some((id) => !names.has(id))) chooseProjects(new Set([...projects].filter((id) => names.has(id))));
-    const drawing = JSON.stringify(options);
-    if (drawing !== drawn) { drawn = drawing; select.setOptions(options); }
-    select.setValues(projects);
-  };
+function inboxProjectPicker(id, allCards) {
+  return createProjectPicker(`${id}Projects`, `${id}-projects`, () => new Map([
+    // Keep a choice made in Projects visible even when it has no Inbox conversations.
+    ...state.projects.filter((project) => projects.has(project.id)).map((project) => [project.id, project.name]),
+    ...allCards().map((card) => [card.projectId, card.projectName]),
+  ]));
 }
 
 /** The desktop column's project filter: the same choice as the toolbars', on its own above the list. */
 export function createProjectFilter({ id, allCards }) {
-  const select = createMultiSelect({ id: `${id}Projects`, testid: `${id}-projects`, label: "Projects", prompt: "All projects", placeholder: "Search projects" });
-  select.onChange(chooseProjects);
-  select.root.classList.add("inbox-column-filter");
-  const update = projectOptions(select, allCards);
-  selectionListeners.add(update);
-  return { root: select.root, update };
+  const picker = inboxProjectPicker(id, allCards);
+  picker.root.classList.add("inbox-column-filter");
+  selectionListeners.add(picker.update);
+  return picker;
 }
 /** Only the chosen projects' conversations (all of them when none is chosen). */
 // Conversations the schedules start can be left out of every list of the Inbox (kept in this browser).
@@ -278,8 +259,7 @@ export function createInboxToolbar({ id, allCards, visibleCards, afterChange, re
   root.className = "inbox-tools";
   root.dataset.testid = `${id}-tools`;
 
-  const projectSelect = createMultiSelect({ id: `${id}Projects`, testid: `${id}-projects`, label: "Projects", prompt: "All projects", placeholder: "Search projects" });
-  projectSelect.onChange(chooseProjects);
+  const projectSelect = inboxProjectPicker(id, allCards);
   const sourceSelect = createMultiSelect({ id: `${id}Sources`, testid: `${id}-sources`, label: "Sources", prompt: "All sources", placeholder: "Search machines" });
   sourceSelect.onChange((values) => { sources = values; emitView(); });
   const statusSelect = createMultiSelect({ id: `${id}Statuses`, testid: `${id}-statuses`, label: "Status", prompt: "All statuses", placeholder: "Search statuses" });
@@ -357,11 +337,10 @@ export function createInboxToolbar({ id, allCards, visibleCards, afterChange, re
   if (folded) root.classList.add("folded");
   root.append(...(folded ? [head, scrim] : []), filters, bar);
 
-  const drawProjects = projectOptions(projectSelect, allCards);
   let sourcesDrawn = "";
   let choicesDrawn = "";
   function update() {
-    drawProjects();
+    projectSelect.update();
     const machines = new Map(allCards().map((card) => [sourceOf(card), sourceName(card)]));
     const sourceOptions = [...machines].map(([value, label]) => ({ value, label })).sort((a, b) => (a.value === "local" ? -1 : b.value === "local" ? 1 : a.label.localeCompare(b.label)));
     const sourceDrawing = JSON.stringify(sourceOptions);
