@@ -609,6 +609,7 @@ export function handleSocketPayload(payload, scrollOnReady = false) {
       } else {
         const sentAt = prompt.timestamp ? new Date(prompt.timestamp) : true;
         bubble = markMessageQueued(appendMessage("user", prompt.text, sentAt, prompt.attachments, false, undefined, prompt.author), prompt.id, prompt.editableText, prompt.settings, prompt.revision);
+        if (prompt.auto) markAutoReply(bubble, prompt.auto);
       }
       bubble.toggleAttribute("data-queue-starting", prompt.starting === true);
       bubble.toggleAttribute("data-queue-uncertain", prompt.uncertain === true);

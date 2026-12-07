@@ -272,6 +272,14 @@ test("what Bob or the responder writes names no author, so it does not make the 
     assert.equal(turns(), 3, "the automatic replies still ran");
     assert.deepEqual(await authorIds(), [], "automatic replies do not make the conversation the person's");
 
+    // The queue a browser reads when it connects while one of them still waits says the same: no name, and the reply's badge.
+    const listed = chat.messages.filter((message) => message.type === "queuedPrompts").flatMap((message) => message.prompts as Array<{ text: string; author?: unknown; auto?: { modelId: string } }>);
+    const listedReplies = listed.filter((prompt) => prompt.text.startsWith("continue "));
+    assert.ok(listedReplies.length, "the queue listed a waiting automatic reply");
+    assert.deepEqual(listedReplies.filter((prompt) => prompt.author || prompt.auto?.modelId !== config.modelId), []);
+    assert.ok(listed.some((prompt) => prompt.text === push), "the queue listed Bob's waiting push");
+    assert.deepEqual(listed.filter((prompt) => prompt.text === push && prompt.author), []);
+
     // Reopened, none of those messages has gained an author.
     await waitFor(chat.messages, () => chat.messages.some((message) => message.type === "sessionFile"));
     const reopened = openChat(node.url, auth.cookie, project.id, String(chat.messages.find((message) => message.type === "sessionFile")!.sessionFile));

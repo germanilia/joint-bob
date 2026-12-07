@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { openNodeDatabase } from "./node-database.js";
@@ -81,7 +81,7 @@ interface Row {
 }
 
 const dataDir = resolveDataDirectory();
-let databasePromise: Promise<DatabaseSync> | undefined;
+let opened: DatabaseSync | undefined;
 
 export function ensureAutoRespondSchema(db: DatabaseSync): void {
   db.exec(`CREATE TABLE IF NOT EXISTS conversation_auto_responders (
@@ -97,15 +97,17 @@ export function ensureAutoRespondSchema(db: DatabaseSync): void {
   );`);
 }
 
+function openDatabase(): DatabaseSync {
+  if (opened) return opened;
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const db = openNodeDatabase(path.join(dataDir, "node.db"));
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+  ensureAutoRespondSchema(db);
+  return opened = db;
+}
+
 async function database(): Promise<DatabaseSync> {
-  databasePromise ??= (async () => {
-    await mkdir(dataDir, { recursive: true, mode: 0o700 });
-    const db = openNodeDatabase(path.join(dataDir, "node.db"));
-    db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
-    ensureAutoRespondSchema(db);
-    return db;
-  })();
-  return databasePromise;
+  return openDatabase();
 }
 
 function fromRow(row: Row): AutoRespondState {
@@ -341,10 +343,11 @@ export async function recordAutoReply(projectId: string, conversationId: string,
     .run(projectId, conversationId, authorTextHash(text), modelId, reason.slice(0, 500));
 }
 
-/** Whether the responder wrote the message with this text. */
-export async function isAutoReply(projectId: string, conversationId: string, text: string): Promise<boolean> {
-  return Boolean((await database()).prepare("SELECT 1 FROM conversation_auto_replies WHERE project_id = ? AND conversation_id = ? AND text_hash = ?")
-    .get(projectId, conversationId, authorTextHash(text)));
+/** What the responder recorded for the message with this text, when it wrote it. Read where a queue is listed, which cannot wait. */
+export function autoReplyOf(projectId: string, conversationId: string, text: string): { modelId: string; reason: string } | undefined {
+  const row = openDatabase().prepare("SELECT model_id, reason FROM conversation_auto_replies WHERE project_id = ? AND conversation_id = ? AND text_hash = ?")
+    .get(projectId, conversationId, authorTextHash(text)) as { model_id: string; reason: string } | undefined;
+  return row && { modelId: row.model_id, reason: row.reason };
 }
 
 /** Marks the user messages the responder wrote, matched by their text. */
