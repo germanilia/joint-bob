@@ -21,10 +21,14 @@ function requestFailure(error, path, options, status) {
   const cancelled = cause.name === "AbortError" && Boolean(options.signal?.aborted) && options.signal.reason?.name === "AbortError" && status < 400;
   const timedOut = cause.name === "TimeoutError" || (cause.name === "AbortError" && options.signal?.reason?.name === "TimeoutError") || status === 408 || status === 504;
   const interrupted = cause.name === "AbortError" || cause.message === "This operation was aborted";
-  // No answer arrived, or the connection dropped while it downloaded (see readBody).
-  const noAnswer = status === 0 || Boolean(cause.answerLost);
+  // The node answered, but the caller's time limit ran out while the answer downloaded: the
+  // connection was too slow (a phone opening the app), not the node.
+  const slowDownload = timedOut && status >= 200 && status < 300;
+  // No answer arrived, or the connection dropped or crawled while it downloaded (see readBody).
+  const noAnswer = status === 0 || Boolean(cause.answerLost) || slowDownload;
   let reason = cause.message;
   if (cancelled) reason = "The request was cancelled.";
+  else if (slowDownload) reason = NO_RESPONSE;
   else if (timedOut) reason = "The request timed out.";
   else if (interrupted) reason = "The request was interrupted before completion. No reason was provided.";
   else if (noAnswer && cause.name === "TypeError") reason = NO_RESPONSE;

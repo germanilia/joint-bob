@@ -103,6 +103,24 @@ test("a caller timeout stays visible and retains its error name", async () => {
   assert.equal(request.logs.length, 1);
 });
 
+test("a caller timeout that ends a slow download after the node answered is a connection notice, not an error report", async () => {
+  const timeout = new DOMException("The operation timed out", "TimeoutError");
+  const controller = new AbortController();
+  controller.abort(timeout);
+  const request = client(async () => new Response(new ReadableStream({ start(stream) { stream.error(timeout); } }), {
+    headers: { "Content-Type": "application/json" },
+  }));
+  await assert.rejects(request.api("/api/preferences", { signal: controller.signal }), (failure: any) => {
+    assert.match(failure.message, /GET \/api\/preferences: No response was received/);
+    assert.equal(failure.status, 200);
+    assert.equal(failure.name, "TimeoutError");
+    return true;
+  });
+  assert.equal(request.logs.length, 1, "it still reaches Settings logs");
+  assert.equal(request.alerts.length, 1);
+  assert.doesNotMatch(request.alerts[0].message, /timed out/, "the toast must take the connection notice path, not an error report");
+});
+
 for (const kind of ["api", "apiBlob", "apiLines"]) {
   test(`${kind} preserves request context when the response body is interrupted`, async () => {
     const error = new DOMException("This operation was aborted", "AbortError");

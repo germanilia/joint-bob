@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.362.11 — 2026-12-07
+
+- **A slow phone connection is no longer reported as an error:** when the app opened on a phone with a slow connection, the machine had already answered but the answer took longer than the app waits to download, and this was reported as "The request timed out". It now shows the usual "No connection to Joint Bob" notice and sends no error report. A machine that does not answer in time is still reported.
+
 ## 2.362.10 — 2026-12-06
 
 - **The buttons in a phone's message pill no longer overlap:** in a team's chat the microphone's focus ring ran into the send button and over the edge of the message pill. The ring now stays inside each button and the pill leaves room around them. The new microphone in a conversation's message box on a phone is a quiet round button like Attach, with the same room.
