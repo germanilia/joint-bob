@@ -2031,18 +2031,20 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
   throw new Error(`Unknown chat command: ${message.type}`);
 }
 
-/** A correct refusal (Guardian's included), a relay out of reach or a sign-in the provider refused: the page shows a warning and nothing is reported. */
+/** A correct refusal (Guardian's included), a relay out of reach, a sign-in the provider refused, or a write
+    fenced because the conversation is owned or being moved elsewhere (the ownership frame that follows locks
+    the composer): the page shows a warning and nothing is reported. */
 function expectedChatFailure(error: unknown): boolean {
-  return error instanceof ConversationBusyError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error);
+  return error instanceof ConversationBusyError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error);
 }
 
 function chatErrorFrame(error: unknown): { type: "error"; error: string; warning?: true } {
   return { type: "error", error: chatErrorMessage(error), ...(expectedChatFailure(error) ? { warning: true } : {}) };
 }
 
-/** Besides expected failures, ownership conflicts and malformed commands are answers to the client, not server faults. */
+/** Besides expected failures, malformed commands are answers to the client, not server faults. */
 function logChatFailure(context: string, connection: HarnessChatConnection, error: unknown): void {
-  if (expectedChatFailure(error) || error instanceof ConversationOwnershipError || (error instanceof Error && error.name === "ZodError")) return;
+  if (expectedChatFailure(error) || (error instanceof Error && error.name === "ZodError")) return;
   console.error(`${context} failed in ${connection.engine}:${connection.shared.session.id}`, error);
 }
 

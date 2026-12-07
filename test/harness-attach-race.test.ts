@@ -324,6 +324,35 @@ test("deleting a prompt that has just started is a warning for the page, not a l
   }
 });
 
+test("a prompt fenced because another node took the conversation is a warning with the owner, not a report", async () => {
+  class ConversationOwnershipError extends Error { constructor(readonly ownership: unknown) { super("Conversation is owned by other-node; transfer it before continuing"); } }
+  const owner = { nodeId: "other-node", nodeName: "Other Mac", status: "owned" };
+  const f = fixture({
+    ConversationOwnershipError, QueuedPromptEditorError: class extends Error {}, chatErrorMessage: (error: Error) => error.message,
+    parseBobGoalCommand: () => undefined,
+    // The page opened the conversation here; another node took it over before this prompt.
+    requireLocalConversationOwner: async () => { throw new ConversationOwnershipError({ ownerNodeId: "other-node", status: "owned" }); },
+    describeConversationOwner: async () => owner,
+  });
+  const logged: unknown[][] = [];
+  const consoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    if (typeof args[0] === "string" && args[0].startsWith("Chat command failed in ")) logged.push(args);
+    else consoleError(...args);
+  };
+  try {
+    await f.exports.attachHarnessChat(f.options);
+    f.receive({ type: "prompt", message: "Continue" });
+    for (let turn = 0; turn < 100 && !f.frames.some(frame => frame.type === "ownership"); turn++) await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(f.frames.filter(frame => frame.type === "error"), [{ type: "error", error: "Conversation is owned by other-node; transfer it before continuing", warning: true }]);
+    assert.deepEqual(f.frames.find(frame => frame.type === "ownership"), { type: "ownership", ownership: owner }, "the page locks its composer and names the owner");
+    assert.deepEqual(logged, [], "a fenced write must not reach the error reports");
+  } finally {
+    console.error = consoleError;
+    f.closeSocket();
+  }
+});
+
 test("already attached client keeps one prompt through starting and claim", async () => {
   const f = fixture();
   await f.exports.attachHarnessChat(f.options);
