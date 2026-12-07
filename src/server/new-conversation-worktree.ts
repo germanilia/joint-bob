@@ -11,6 +11,11 @@ import type { ProjectRecord } from "../types.js";
 
 const pending = new Map<string, Promise<ProjectWorktree | undefined>>();
 
+/** The saved worktree has no copy here yet, or its deletion arrived before the record's: the browser retries. */
+export class WorktreeNotSynchronizedError extends Error {
+  constructor() { super("Worktree is not synchronized on this node"); }
+}
+
 /** Every launch path uses the socket, so the default belongs here, not in a particular form. */
 export async function newConversationWorktree(project: ProjectRecord, engine: ConversationEngine, sessionId: string, choice: "new" | "project" | null): Promise<ProjectWorktree | undefined> {
   const key = `${project.id}:${engine}:${sessionId}`;
@@ -30,7 +35,7 @@ async function createConversationWorktree(project: ProjectRecord, engine: Conver
   if (record.worktreeAt !== undefined) {
     if (!record.worktree) return undefined;
     const worktree = await getProjectWorktree(project.id, record.worktree.id);
-    if (!worktree) throw new Error("Worktree is not synchronized on this node");
+    if (!worktree) throw new WorktreeNotSynchronizedError();
     return worktree;
   }
   if (choice === "project" || choice !== "new" && !getSettings().newConversationWorktree) {

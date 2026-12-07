@@ -1,5 +1,5 @@
 import { guardTeamSocket } from './team-socket-access.js';
-import { newConversationWorktree } from "./new-conversation-worktree.js";
+import { newConversationWorktree, WorktreeNotSynchronizedError } from "./new-conversation-worktree.js";
 import { queuedAutomationProfileSchema } from "../prompt-queue.js";
 import { isTrustedTwin } from "../cluster-sharing-policy.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
@@ -481,6 +481,11 @@ async function handleBrowserConnection(socket: WebSocket, request: IncomingMessa
       worktree = await newConversationWorktree(project, sessionRequest.engine, ownershipSessionId, worktreeChoice);
       if (worktree) broadcastToProject(project.id, { type: "worktreesChanged" });
     } catch (error) {
+      // Refused like the requested worktree above: the browser retries with a backoff instead of reporting an error.
+      if (error instanceof WorktreeNotSynchronizedError) {
+        socket.close(1008, error.message);
+        return;
+      }
       const message = error instanceof Error ? error.message : "Could not create conversation worktree";
       send(socket, { type: "error", error: message });
       socket.close(1011, webSocketCloseReason(message));
