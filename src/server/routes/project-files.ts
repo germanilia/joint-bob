@@ -118,6 +118,26 @@ async function searchProjectFile(projectRoot: string, requestedPath: string): Pr
   return best[0];
 }
 
+async function existingRealpath(file: string): Promise<string | null> {
+  try { return await realpath(file); }
+  catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+    throw error;
+  }
+}
+
+/** `<any root>/<projectId>/<worktreeId>/<rest>` mapped into this machine's worktree root, or null when the path names no worktree. */
+function localWorktreeCopy(projectId: string, absolute: string): string | null {
+  const parts = portablePathParts(absolute);
+  const at = parts.lastIndexOf(projectId);
+  if (at < 0 || parts.length < at + 3) return null;
+  try { return path.join(expectedWorktreePath(projectId, parts[at + 1]), ...parts.slice(at + 2)); }
+  catch (error) {
+    if (error instanceof ProjectWorktreeError) return null;
+    throw error;
+  }
+}
+
 /** The project's worktree folder that holds `file`, or null when it is in none of them. */
 async function worktreeContaining(projectId: string, file: string): Promise<string | null> {
   const base = path.resolve(worktreeRoot());
@@ -151,12 +171,12 @@ async function resolveProjectFile(projectId: string, requestedPath: string): Pro
   // through verifiedProjectFile, which 403s symlink escapes.
   let direct: Awaited<ReturnType<typeof verifiedProjectFile>> = null;
   if (path.isAbsolute(directPath)) {
-    const absolute = path.resolve(directPath);
-    let resolvedAbsolute: string | null = null;
-    try { resolvedAbsolute = await realpath(absolute); }
-    catch (error) {
-      if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-    }
+    const named = path.resolve(directPath);
+    let resolvedAbsolute = await existingRealpath(named);
+    // A path recorded on another machine (its home differs) names the same file in this machine's copy of the worktree.
+    const local = resolvedAbsolute ? null : localWorktreeCopy(projectId, named);
+    if (local) resolvedAbsolute = await existingRealpath(local);
+    const absolute = local ?? named;
     if (resolvedAbsolute && projectPathInside(projectRoot, resolvedAbsolute)) direct = await verifiedProjectFile(projectRoot, absolute);
     else if (resolvedAbsolute) {
       // A conversation that runs in a worktree keeps its attachments there, outside the project folder.

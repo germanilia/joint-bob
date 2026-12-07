@@ -289,6 +289,17 @@ test("a never-ignored name protects only itself, not what is inside it or above 
   ]);
 });
 
+test("attachments sync in worktrees, binaries included, while secrets and temps inside stay out", () => {
+  const rules = matcher("worktrees");
+  expectClasses(rules, [
+    [".joint-bob-attachments/1796-shot.png", false, null], [".joint-bob-attachments/report.PDF", false, null],
+    [".joint-bob-attachments/secret.key", false, "regenerable"], [`.joint-bob-attachments/notes.md.${uuid}.tmp`, false, "regenerable"],
+    ["assets/logo.png", false, "regenerable"], ["assets/.joint-bob-attachments-old/logo.png", false, "regenerable"],
+  ]);
+  assert.equal(rules.explain(".joint-bob-attachments/1796-shot.png", false), null);
+  assert.equal(rules.explain("assets/logo.png", false)?.rule, "(?i)*.png");
+});
+
 test("* stays within one name while ** crosses directories", () => {
   expectClasses(matcher("project", { userRules: ["/reports/*.csv", "/exports/**.csv"] }), [
     ["reports/a.csv", false, "user"], ["reports/2026/a.csv", false, null], ["exports/a.csv", false, "user"], ["exports/2026/10/a.csv", false, "user"],
