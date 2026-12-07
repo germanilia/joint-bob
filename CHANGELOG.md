@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.20 — 2026-12-07
+
+- **A cluster can have more than one assistant team:** **+ New team** now offers every cluster you are in, even one that already has a team on this or another machine, and the team picker lists them all. Each team gets its own project, members, Telegram bot and memory. Before, a cluster held one team per machine, and asking for another said "Every cluster you joined already has a team". Existing teams are kept as they are.
+
 ## 2.363.19 — 2026-12-07
 
 - **Saving a cluster's sharing on a twin no longer fails because of a team's project:** when one machine hosts an assistant team, its twin listed the team's project among the projects it could share, so every save on the twin ended with "twin … could not finish sharing: Peer returned 403". The machine that owns the projects now ignores its team projects and projects it has deleted when a twin saves, and still refuses a twin that tries to share one of them.

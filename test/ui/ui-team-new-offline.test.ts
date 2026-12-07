@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { nativeUiFixture } from './native-ui-fixture.js';
 import { api, signIn } from '../dev-nodes.js';
-// A cluster whose other machine is offline is still offered for a new team, after a warning that it may already have one.
-test('an offline machine does not stop a new team: the person is warned and chooses', { timeout: 120_000 }, async t => {
+// A cluster can have several teams, so one whose other machine is offline goes straight to the new team's steps, without a warning.
+test('an offline machine does not stop a new team: the steps open at once', { timeout: 120_000 }, async t => {
   const { page, environment, node } = await nativeUiFixture(t);
   const auth = await signIn(environment, node);
   const cluster = await api<any>(node, auth, 'POST', '/clusters', { name: 'Ninjas' });
@@ -14,10 +14,8 @@ test('an offline machine does not stop a new team: the person is warned and choo
   await page.waitForFunction(() => !document.body.classList.contains('booting'));
   await page.getByTestId('projects-open-control-center-button').click();
   await page.getByTestId('team-sidebar-new').click();
-  const dialog = page.getByTestId('confirm-dialog');
-  await dialog.waitFor({ state: 'visible', timeout: 30_000 });
-  assert.equal(await page.locator('#confirmTitle').innerText(), 'A machine of this cluster is offline');
-  await page.getByTestId('confirm-cancel-button').click();
-  await dialog.waitFor({ state: 'hidden' });
-  assert.deepEqual(await page.locator('.toast-error').allInnerTexts(), [], 'no "already has a team" error');
+  await page.getByTestId('team-wizard-back').waitFor({ state: 'visible', timeout: 30_000 });
+  assert.equal(await page.getByTestId('confirm-dialog').isVisible(), false, 'no offline warning');
+  await page.getByTestId('team-wizard-back').click();
+  assert.deepEqual(await page.locator('.toast-error').allInnerTexts(), [], 'no error');
 });

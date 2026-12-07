@@ -47,7 +47,7 @@ export function teamDatabase(): Promise<DatabaseSync> {
   return prepared ??= clusterV2Database().then(db => {
     db.exec(`CREATE TABLE IF NOT EXISTS assistant_teams (
       id TEXT PRIMARY KEY, cluster_id TEXT NOT NULL, host_node_id TEXT NOT NULL, project_id TEXT NOT NULL UNIQUE,
-      executor_account_id TEXT NOT NULL, settings TEXT NOT NULL, revision INTEGER NOT NULL, UNIQUE(cluster_id,host_node_id));
+      executor_account_id TEXT NOT NULL, settings TEXT NOT NULL, revision INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS assistant_team_agents (team_id TEXT NOT NULL REFERENCES assistant_teams(id), role TEXT NOT NULL, assistant_id TEXT NOT NULL UNIQUE, PRIMARY KEY(team_id,role));
     CREATE TABLE IF NOT EXISTS assistant_team_assignments (id TEXT PRIMARY KEY, team_id TEXT NOT NULL REFERENCES assistant_teams(id), request_id TEXT NOT NULL, record TEXT NOT NULL, UNIQUE(team_id,request_id));
     CREATE TABLE IF NOT EXISTS assistant_team_projects (project_id TEXT PRIMARY KEY, cluster_id TEXT NOT NULL, executor_account_id TEXT NOT NULL);
@@ -65,8 +65,29 @@ export function teamDatabase(): Promise<DatabaseSync> {
     if (!columns.includes('name')) {
       db.exec('ALTER TABLE assistant_teams ADD COLUMN name TEXT');
     }
+    allowSeveralTeamsPerCluster(db);
     return db;
   }).catch(error => { prepared = undefined; throw error; });
+}
+/** A cluster once had one team per host: the table is rebuilt without that rule, keeping every team as it was. */
+function allowSeveralTeamsPerCluster(db: DatabaseSync): void {
+  const table = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='assistant_teams'").get() as { sql: string } | undefined;
+  if (!table?.sql.replace(/\s/g, '').includes('UNIQUE(cluster_id,host_node_id)')) return;
+  // Foreign keys stay off across the swap so dropping the old table does not touch the tables that refer to it.
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(`CREATE TABLE assistant_teams_rebuilt (
+          id TEXT PRIMARY KEY, cluster_id TEXT NOT NULL, host_node_id TEXT NOT NULL, project_id TEXT NOT NULL UNIQUE,
+          executor_account_id TEXT NOT NULL, settings TEXT NOT NULL, revision INTEGER NOT NULL, coordinator_role TEXT, name TEXT);
+        INSERT INTO assistant_teams_rebuilt (id, cluster_id, host_node_id, project_id, executor_account_id, settings, revision, coordinator_role, name)
+          SELECT id, cluster_id, host_node_id, project_id, executor_account_id, settings, revision, coordinator_role, name FROM assistant_teams ORDER BY rowid;
+        DROP TABLE assistant_teams;
+        ALTER TABLE assistant_teams_rebuilt RENAME TO assistant_teams;`);
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+  } finally { db.exec('PRAGMA foreign_keys = ON'); }
 }
 const teamColumns = 'id, cluster_id clusterId, host_node_id hostNodeId, project_id projectId, executor_account_id executorAccountId, name, settings, revision, coordinator_role coordinatorRole';
 function decode(row: unknown): AssistantTeam { const value = row as Omit<AssistantTeam, 'settings'> & { settings: string }; return { ...value, settings: JSON.parse(value.settings) }; }
@@ -187,7 +208,7 @@ export async function createTeam(member: ClusterMember, input: { projectId: stri
   const settings: TeamSettings = { askThreshold: .8, actThreshold: .95, ...(input.allowBob !== undefined ? { allowBob: input.allowBob } : {}) };
   const team: AssistantTeam = { id: randomUUID(), clusterId: member.clusterId, hostNodeId: host, projectId: input.projectId, executorAccountId: input.executorAccountId, name: cleanName, settings, revision: 1, coordinatorRole: null };
   try { db.prepare('INSERT INTO assistant_teams (id,cluster_id,host_node_id,project_id,executor_account_id,name,settings,revision,coordinator_role) VALUES(?,?,?,?,?,?,?,?,NULL)').run(team.id, team.clusterId, host, team.projectId, team.executorAccountId, cleanName, JSON.stringify(team.settings), 1); }
-  catch (error) { if (String(error).includes('UNIQUE')) throw new TeamError('Team already exists for this cluster and host', 409); throw error; }
+  catch (error) { if (String(error).includes('UNIQUE')) throw new TeamError('This project already holds a team', 409); throw error; }
   announceTeamChange(team.id); return team;
 }
 const OPEN_STATES: AssignmentState[] = ['accepted', 'queued', 'running', 'waiting_for_human'];

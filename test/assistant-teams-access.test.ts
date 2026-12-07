@@ -134,7 +134,12 @@ test('HTTP and signed peer facade authenticate the selected cluster and account,
     const peerList = await peer('list', { member: claim });
     assert.equal(peerList.status, 200);
     assert.deepEqual((await peerList.json()).teams, localList.body.teams);
-    assert.equal((await peer('create', { member: claim })).status, 409);
+    // A cluster can have several teams: a member on another machine makes a second one here, in its own project.
+    const second = await peer('create', { member: claim });
+    assert.equal(second.status, 200, await second.clone().text());
+    const secondTeam = (await second.json()).team;
+    assert.notEqual(secondTeam.id, teamId);
+    assert.notEqual(secondTeam.projectId, created.body.team.projectId);
     assert.equal((await peer('get', { member: { ...claim, clusterId: otherCluster }, teamId })).status, 403);
     assert.equal((await peer('get', { member: { ...claim, homeNodeId: a.nodeId }, teamId })).status, 403);
     assert.equal((await peer('get', { member: { ...claim, accountId: accountIdFor(a.nodeId, envA.username) }, teamId })).status, 403);

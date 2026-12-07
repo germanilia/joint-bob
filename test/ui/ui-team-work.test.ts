@@ -105,7 +105,7 @@ test('a team on this machine takes work from the app: send it, stop a request, r
   assert.equal(await page.getByTestId('team-work-message').inputValue(), '', 'the box is emptied once the work is sent');
 });
 
-// A team that another machine of the cluster hosts: the picker offers it, and no second team is offered on this machine.
+// A team that another machine of the cluster hosts: the picker offers it, and a new team can still be made here.
 test('a team hosted on another machine is in the picker and takes work from here', { timeout: 240_000 }, async t => {
   const { page, environment, node } = await nativeUiFixture(t);
   const auth = await signIn(environment, node);
@@ -123,14 +123,8 @@ test('a team hosted on another machine is in the picker and takes work from here
   await openTeams(page, environment, node);
   const options = await page.getByTestId('team-select').locator('option').allInnerTexts();
   assert.ok(options.includes('Contigos — on Contigos EC2'), options.join(' | '));
-  assert.equal(await page.getByTestId('team-new').count(), 0, 'the cluster already has a team, on another machine');
-  // Asking for a team anyway is guidance: a warning, and nothing is reported as an error.
-  const reports: any[] = [];
-  await page.route('**/api/client-errors', route => { reports.push(route.request().postDataJSON()); return route.fulfill({ json: {} }); });
-  await page.getByTestId('team-sidebar-new').click();
-  await page.locator('.toast-warning .toast-message', { hasText: 'Every cluster you joined already has a team.' }).waitFor();
-  assert.deepEqual(await page.locator('.toast-error').allInnerTexts(), [], 'no error toast');
-  assert.deepEqual(reports, [], 'no error report');
+  // A cluster can have several teams: another machine's team does not stop one being made here.
+  assert.equal(await page.getByTestId('team-new').count(), 1, 'a new team is still offered for the cluster');
   await page.getByTestId('team-select').selectOption('remote:remote-team');
   await page.getByTestId('team-assistants-view').getByText(/Hosted on Contigos EC2/).waitFor();
   assert.match(await page.getByTestId('team-assistants-view').innerText(), /coordinator \(lead\) — Bob/);
@@ -146,24 +140,6 @@ test('a team hosted on another machine is in the picker and takes work from here
   await page.getByTestId('team-work-send').click();
   await page.waitForFunction(() => document.querySelector('[data-testid="team-work-message"]')?.value === '');
   assert.deepEqual(posts.at(-1), { role: 'qa', message: 'Check it' });
-});
-
-// A machine that could not be reached may host the cluster's team: no one is offered a second one on this machine meanwhile.
-test('no second team is offered for a cluster whose machines could not all be reached', { timeout: 240_000 }, async t => {
-  const { page, environment, node } = await nativeUiFixture(t);
-  const auth = await signIn(environment, node);
-  const cluster = await api<any>(node, auth, 'POST', '/clusters', { name: 'Contigos' });
-  const clusterId = cluster.body.snapshot.body.clusterId;
-  let unreachable: string[] = [clusterId];
-  await page.route('**/api/team-hub', route => route.fulfill({ json: { teams: [], unreachable } }));
-  await openTeams(page, environment, node);
-  const options = await page.getByTestId('team-select').locator('option').allInnerTexts();
-  assert.equal(await page.getByTestId('team-new').count(), 0, options.join(' | '));
-  unreachable = [];
-  await page.reload();
-  await page.waitForFunction(() => !document.body.classList.contains('booting'));
-  // The control center comes back by itself after a reload, and the team list fills again.
-  await page.getByTestId('team-new').waitFor({ state: 'attached' });
 });
 
 // A team's conversations live in the team's own folder in the Inbox, not mixed into Needs you, Running and To review.
@@ -215,7 +191,7 @@ test('a team\'s conversations are in its own Inbox folder, which opens to all of
 });
 
 // A team is made by its own button, not by choosing an entry in the Context selector.
-test('a team is created with the New team button, and the selector has no create entry', { timeout: 240_000 }, async t => {
+test('teams are created with the New team button, two in the same cluster, and the selector has no create entry', { timeout: 240_000 }, async t => {
   const { page, environment, node } = await nativeUiFixture(t);
   const auth = await signIn(environment, node);
   await api<any>(node, auth, 'POST', '/clusters', { name: 'Button team' });
@@ -224,5 +200,10 @@ test('a team is created with the New team button, and the selector has no create
   await page.getByTestId('team-new').click();
   for (const step of ['team-wizard-next', 'team-wizard-next', 'team-wizard-create']) await page.getByTestId(step).click();
   await page.waitForFunction(() => document.querySelector('[data-testid="team-select"]')?.selectedOptions[0]?.textContent === 'Button team');
-  assert.equal(await page.getByTestId('team-new').count(), 0, 'the cluster has its team now');
+  // A cluster can have more than one team: the button stays, and a second team is made the same way.
+  assert.equal(await page.getByTestId('team-new').count(), 1, 'another team can still be made');
+  await page.getByTestId('team-new').click();
+  for (const step of ['team-wizard-next', 'team-wizard-next', 'team-wizard-create']) await page.getByTestId(step).click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="team-select"] option').length === 3);
+  assert.deepEqual(await page.getByTestId('team-select').locator('option').allInnerTexts(), ['Select a team', 'Button team', 'Button team']);
 });

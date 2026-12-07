@@ -155,7 +155,7 @@ window.addEventListener('team-phone-back', event => {
   switchTeamTab(['threads', 'hub'].includes(activeTeamTab) ? 'live' : 'hub');
 });
 
-let team, stream, work, hubTeams = new Map(), knownClusters = [], knownUnreachable = [];
+let team, stream, work, hubTeams = new Map(), knownClusters = [];
 let generation = 0, refreshGeneration = 0, editingSettings = false;
 let latestAgents = null, latestRequests = [], selectedMemberRole = null;
 let selectedMemoryKey = null, memoryDirty = false;
@@ -322,20 +322,18 @@ async function startNewTeam(clusterId = null) {
   creatingTeam = true;
   try {
     await loadTeams(true);
-    // A machine that is offline cannot say whether it hosts a team, so its clusters are still offered, with a warning.
-    const creatable = knownClusters.filter(c => ![...hubTeams.values()].some(t => t.clusterId === c.id && !t.shared));
-    const offline = id => knownUnreachable.includes(id);
+    // A cluster can have as many teams as it needs, so every cluster you joined is offered.
+    const creatable = knownClusters;
     // Nothing to create is guidance for the person, so it is a warning, not a reported error.
     if (!creatable.length) {
-      toast(knownClusters.length ? 'Every cluster you joined already has a team. Open it from the Teams list.' : 'Create a cluster in Settings → Clusters first.', 8000, 'warning');
+      toast('Create a cluster in Settings → Clusters first.', 8000, 'warning');
       return;
     }
     let chosenId = clusterId ?? (creatable.length === 1 ? creatable[0].id : null);
     if (!chosenId) {
-      chosenId = await chooseOption({ eyebrow: 'New team', title: 'Which cluster should host the team?', confirmLabel: 'Start', options: creatable.map(c => ({ value: c.id, label: offline(c.id) ? `${c.name} (a machine is offline)` : c.name })) });
+      chosenId = await chooseOption({ eyebrow: 'New team', title: 'Which cluster should host the team?', confirmLabel: 'Start', options: creatable.map(c => ({ value: c.id, label: c.name })) });
       if (!chosenId) return;
     }
-    if (offline(chosenId) && !await confirmAction({ eyebrow: 'New team', title: 'A machine of this cluster is offline', message: 'It may already host a team for this cluster. Create a team on this machine anyway?', confirmLabel: 'Create team' })) return;
     const plan = await openNewTeamWizard({ clusterId: chosenId, clusterName: knownClusters.find(c => c.id === chosenId)?.name ?? '' });
     if (!plan) return;
     showTeamCreating(true);
@@ -355,12 +353,11 @@ async function loadTeams(force = false, { fresh = force } = {}) {
   if (!force && teamsLoadPromise) return teamsLoadPromise;
   const run = (async () => {
     const previous = select.value;
-    const [{ clusters }, { teams, unreachable }] = await Promise.all([
+    const [{ clusters }, { teams }] = await Promise.all([
       api('/api/clusters'),
       api(fresh ? '/api/team-hub?fresh=1' : '/api/team-hub'),
     ]);
     knownClusters = clusters ?? [];
-    knownUnreachable = unreachable ?? [];
     hubTeams = new Map((teams ?? []).map(item => [item.id, item]));
     teamsLoaded = true;
     const options = [new Option(teams.length || clusters.length ? 'Select a team' : 'No cluster yet', '')];
@@ -370,7 +367,7 @@ async function loadTeams(force = false, { fresh = force } = {}) {
     }
     select.replaceChildren(...options);
     if (previous && [...select.options].some(o => o.value === previous)) select.value = previous;
-    const creatable = clusters.filter(cluster => !teams.some(item => item.clusterId === cluster.id && !item.shared) && !unreachable.includes(cluster.id));
+    const creatable = clusters;
     newTeamButtons.replaceChildren(...creatable.map(cluster => button(`+ New team (${cluster.name})`, 'team-new', () => startNewTeam(cluster.id))));
     syncMobile();
   })().finally(() => { if (teamsLoadPromise === run) teamsLoadPromise = null; });

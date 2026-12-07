@@ -89,9 +89,7 @@ export async function operate(member: ClusterMember, operation: Operation, body:
   if (operation === 'list') return { teams: await listTeams(member), snapshotRevision };
   if (operation === 'create') {
     const createInput = operations.create.parse(input);
-    // A team shared with this cluster from another one does not stand in the way of the cluster's own.
-    const existing = (await listTeams(member)).find(team => team.clusterId === member.clusterId);
-    if (existing) throw new TeamError('Team already exists for this cluster and host', 409);
+    // A cluster can have as many teams as it needs: each gets its own project and workspace.
     const executorAccountId = await resolveTeamExecutor();
     const projectId = await prepareTeamProject(member);
     const team = await createTeam(member, { projectId, executorAccountId, name: createInput.name, allowBob: createInput.allowBob });
