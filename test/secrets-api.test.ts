@@ -121,6 +121,15 @@ test("every secrets endpoint returns metadata only and the three scopes round-tr
     });
     assert.equal(cloudflareToken.status, 400);
     assert.match((await cloudflareToken.json() as { error: string }).error, /supported Cloudflare environment variables as values: CLOUDFLARE_API_KEY, CLOUDFLARE_STREAM_API_TOKEN.*Custom account/);
+    // So is an edit that adds a variable without its value, which the form lets through.
+    const edited = (await (await fetch(`${node.baseUrl}/api/secrets/accounts`, {
+      method: "POST", headers, body: JSON.stringify({ label: "Edited", provider: "custom", variables: [{ name: "KEPT", kind: "value", value: "kept" }] }),
+    })).json() as { account: { id: string } }).account;
+    const missingValue = await fetch(`${node.baseUrl}/api/secrets/accounts/${edited.id}`, {
+      method: "PUT", headers, body: JSON.stringify({ label: "Edited", provider: "custom", variables: [{ name: "KEPT", kind: "value" }, { name: "ADDED", kind: "value" }] }),
+    });
+    assert.equal(missingValue.status, 400);
+    assert.match((await missingValue.json() as { error: string }).error, /New secret variables require a value/);
 
     // The removed scope tier is rejected by the route schema, not silently accepted.
     assert.equal((await fetch(`${node.baseUrl}/api/secrets/scopes/project_type/personal`, { headers: { Cookie: cookie } })).status, 400);

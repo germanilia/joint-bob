@@ -678,7 +678,8 @@ async function saveSecretAccount() {
     try { JSON.parse(item.value); } catch { throw new Error("Google credentials must be valid JSON. Paste the whole service account file."); }
   }
   const payload = { label: elements.secretAccountLabelInput.value.trim(), provider, websiteOrigin: websiteOrigin || null, replicate: elements.secretAccountReplicateInput.checked, variables, ...(creatingForProjectId ? { projectId: creatingForProjectId } : {}) };
-  const saved = await api(editingSecretAccountId ? `/api/secrets/accounts/${encodeURIComponent(editingSecretAccountId)}` : "/api/secrets/accounts", { method: editingSecretAccountId ? "PUT" : "POST", body: JSON.stringify(payload) });
+  // A refused form (400) shows its reason beside Save, so it raises no toast or error report.
+  const saved = await api(editingSecretAccountId ? `/api/secrets/accounts/${encodeURIComponent(editingSecretAccountId)}` : "/api/secrets/accounts", { method: editingSecretAccountId ? "PUT" : "POST", body: JSON.stringify(payload), quietStatuses: [400] });
   // Created from a picker: it stays open underneath, keeps the user's ticks, and shows
   // the new account already ticked.
   const notify = onAccountSaved;

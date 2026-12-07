@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.362.20 — 2026-12-07
+
+- **A refused secret account form no longer raises an error report:** when the server refuses a secret account (for example a Cloudflare account with a variable Cloudflare accounts do not take), the reason shows beside Save as before, without an extra error toast and without sending an error report. The remaining refusals while saving an account (a missing website origin, a new variable added without its value while editing, a certificate that does not match its key) are also refused with their message instead of failing as a server error.
+
 ## 2.362.19 — 2026-12-07
 
 - **A turn on a relay's Claude or ChatGPT sign-in waits while the relay updates:** when the machine holding a shared subscription was getting ready to restart for an update, a turn that used it failed at once with "Could not use … through the relay: Server update in progress" and was sent as an error report. The turn now waits for the relay to come back, the same way it already waited while the relay was restarting, for up to five minutes.

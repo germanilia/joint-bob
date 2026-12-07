@@ -75,12 +75,13 @@ test("secret account save errors show on the dialog on top and leave a trace in 
     await page.waitForFunction(() => document.querySelector('[data-testid="secret-account-error"]')?.textContent?.includes("64"));
     assert.ok(await onTop(error));
     assert.ok(await dialog.isVisible(), "the form stays open so the user can correct it");
+    assert.equal(await page.locator(".toast", { hasText: "Could not complete" }).count(), 0, "a refused form raises no toast and no error report");
     const logged = await page.evaluate(`window.jointBobClientLogs.entries().filter((entry) => entry.includes("Could not save secret account"))`) as string[];
     assert.equal(logged.length, 2, logged.join("\n"));
     assert.match(logged[1], /"method":"POST","status":400/);
     const deadline = Date.now() + 5_000;
     while (!serverLog.includes("Rejected POST /api/secrets/accounts") && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.match(serverLog, /Rejected POST \/api\/secrets\/accounts \(400\): label: String must contain at most 64 character/);
+    assert.match(serverLog, /Rejected POST \/api\/secrets\/accounts \(400\): label: Too big: expected string to have <=64 characters/);
     assert.ok(![...logged, serverLog].some((text) => text.includes("synthetic-secret-value-123")), "secret values never reach either log");
 
     // Correcting it saves, closes the dialog and clears the error for next time.

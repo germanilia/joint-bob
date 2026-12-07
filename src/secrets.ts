@@ -443,12 +443,12 @@ export async function saveSecretAccount(input: SecretAccountInput): Promise<Secr
   if (!old && input.projectId !== undefined && !scopeVisible("project", canonicalScopeId("project", input.projectId))) throw new NotFoundError("Secret project not found");
   if (old && (old.origin_node_id && hasTable('cluster_node') && old.origin_node_id !== (db().prepare('SELECT id FROM cluster_node LIMIT 1').get() as {id:string}|undefined)?.id || hasTable('cluster_v2_scoped_secret_copies') && db().prepare('SELECT 1 FROM cluster_v2_scoped_secret_copies WHERE account_id=?').get(id))) throw new ClusterV2HttpError(403, 'Shared secret accounts are read-only on this node');
   const websiteOrigin = input.websiteOrigin === undefined ? old?.website_origin ?? null : input.websiteOrigin === null ? null : normalizeWebsiteOrigin(input.websiteOrigin);
-  if (input.provider === "website" && !websiteOrigin) throw new Error("Website secret accounts require a website origin");
-  if ((input.provider === "ssh" || input.provider === "certificate") && websiteOrigin) throw new Error("SSH and certificate accounts cannot be bound to a website origin");
-  if (websiteOrigin && input.variables.some((variable) => variable.kind === "file")) throw new Error("Website credential accounts cannot contain file variables");
+  if (input.provider === "website" && !websiteOrigin) throw new SecretAccountInputError("Website secret accounts require a website origin");
+  if ((input.provider === "ssh" || input.provider === "certificate") && websiteOrigin) throw new SecretAccountInputError("SSH and certificate accounts cannot be bound to a website origin");
+  if (websiteOrigin && input.variables.some((variable) => variable.kind === "file")) throw new SecretAccountInputError("Website credential accounts cannot contain file variables");
   // Ownership is fixed at creation: an edit keeps the stored owner and ignores any other.
   const projectId = old ? old.project_id : input.projectId === undefined ? null : canonicalScopeId("project", input.projectId);
-  if (projectId && input.replicate) throw new Error("Project-scoped secret accounts cannot replicate");
+  if (projectId && input.replicate) throw new SecretAccountInputError("Project-scoped secret accounts cannot replicate");
   if (old && websiteOrigin) {
     const duplicate = db().prepare("SELECT 1 FROM secret_assignments own JOIN secret_assignments other ON other.scope_type = own.scope_type AND other.scope_id = own.scope_id AND other.account_id <> own.account_id JOIN secret_accounts account ON account.id = other.account_id WHERE own.account_id = ? AND account.website_origin = ? LIMIT 1").get(id, websiteOrigin);
     if (duplicate) throw new Error("Selected website accounts have duplicate origins");
@@ -456,7 +456,7 @@ export async function saveSecretAccount(input: SecretAccountInput): Promise<Secr
   const oldValues = new Map((old ? storedVariables(old) : []).map((item) => [`${item.name}:${item.kind}`, item.value]));
   const merged = input.variables.map((item) => {
     const value = item.value === undefined || item.value === "" ? oldValues.get(`${item.name}:${item.kind}`) : item.value;
-    if (value === undefined) throw new Error("New secret variables require a value");
+    if (value === undefined) throw new SecretAccountInputError("New secret variables require a value");
     return { name: item.name, kind: item.kind, value };
   });
   const variables = input.provider === "github" ? finalizeGithubVariables(merged) : merged;
@@ -466,7 +466,7 @@ export async function saveSecretAccount(input: SecretAccountInput): Promise<Secr
       const cert = new X509Certificate(variables.find((item) => item.name === "TLS_CERTIFICATE")!.value);
       const privateKey = createPrivateKey(variables.find((item) => item.name === "TLS_PRIVATE_KEY")!.value);
       if (!cert.publicKey.equals(createPublicKey(privateKey))) throw new Error("Certificate and private key do not match");
-    } catch (error) { throw new Error(`Invalid certificate account: ${error instanceof Error ? error.message : String(error)}`); }
+    } catch (error) { throw new SecretAccountInputError(`Invalid certificate account: ${error instanceof Error ? error.message : String(error)}`); }
   }
   const replicate = input.replicate ? 1 : 0;
   const now = new Date().toISOString();
