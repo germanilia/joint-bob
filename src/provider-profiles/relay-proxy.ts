@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { z } from "zod";
 import { getClusterNode } from "../cluster.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
-import { isPeerUnreachable, onPeerReturned, PEER_STARTING, PeerUnreachableError } from "../peer-presence.js";
+import { isPeerUnreachable, onPeerReturned, PEER_STARTING, PEER_UPDATING, PeerUnreachableError } from "../peer-presence.js";
 import { streamBody } from "../response-stream.js";
 import type { PoolProfileContext } from "./context.js";
 import { PoolAttemptFailure } from "./pool-execution.js";
@@ -120,7 +120,7 @@ async function sendToRelay(context: PoolProfileContext, request: RelayProxiedReq
 }
 
 /**
- * A relay that does not answer, or answers that it is still starting, is waited for: requests back off from one second to thirty and go
+ * A relay that does not answer, or answers that it is preparing an update or still starting, is waited for: requests back off from one second to thirty and go
  * again at once when the relay answers anything else, for up to five minutes. A service update
  * restarts the relay in a minute or two; a turn used to fail on the first ten-second timeout
  * (Mac, 2026-11-18: "The relay holding claude cannot be reached" right after an update).
@@ -180,19 +180,25 @@ function untilRetry(relay: string, ms: number, signal: AbortSignal): Promise<voi
   });
 }
 
-/** Whether the relay refused because it is restarting. A provider's own 503 is the turn's answer and is passed on. */
-async function isStarting(answer: Response): Promise<boolean> {
-  return answer.status === 503 && (await answer.clone().text()) === JSON.stringify({ error: PEER_STARTING });
+/**
+ * The relay's refusal when it is about to restart for an update or is still starting, or undefined. A provider's own 503 is
+ * the turn's answer and is passed on. A relay preparing an update refused a Codex turn on the Mac (2026-12-07).
+ */
+async function restartRefusal(answer: Response): Promise<string | undefined> {
+  if (answer.status !== 503) return undefined;
+  const body = await answer.clone().text();
+  return [PEER_STARTING, PEER_UPDATING].find((refusal) => body === JSON.stringify({ error: refusal }));
 }
 
-/** `sendToRelay`, retried while the relay cannot be reached or is starting (see `timing`). `attemptMs` limits each try. */
+/** `sendToRelay`, retried while the relay cannot be reached or is restarting (see `timing`). `attemptMs` limits each try. */
 async function relayAnswer(context: PoolProfileContext, request: RelayProxiedRequest | undefined, signal: AbortSignal, attemptMs?: number): Promise<Response> {
   const relay = context.poolOwnerNodeId!;
   watchReturns();
   for (let attempt = 0; ; attempt += 1) {
     try {
       const answer = await sendToRelay(context, request, attemptMs ? AbortSignal.any([signal, AbortSignal.timeout(attemptMs)]) : signal);
-      if (await isStarting(answer)) throw new PeerUnreachableError(relay, PEER_STARTING);
+      const refusal = await restartRefusal(answer);
+      if (refusal) throw new PeerUnreachableError(relay, refusal);
       if (outages.delete(relay)) console.log(`The relay holding ${context.label} answers again`);
       return answer;
     } catch (error) {

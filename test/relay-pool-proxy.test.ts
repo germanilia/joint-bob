@@ -198,6 +198,28 @@ function describeMemberProxy(): void {
     } finally { undo(); restore(); await starting.close(); }
   });
 
+  test("a relay preparing an update is waited for, before a turn and inside one", async () => {
+    const { profile, context } = member("claude");
+    const restore = relayOutageTimingForTests({ firstRetryMs: 50, maxRetryMs: 50 });
+    let refusals = 0;
+    const updating = await serve((seen, response) => {
+      if (refusals > 0) { refusals -= 1; response.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({ error: "Server update in progress" })); return; }
+      answerAsRelay(seen, response);
+    });
+    const undo = await pointRelayAt(updating.url);
+    try {
+      refusals = 2;
+      const credential = await relayProxyCredential(profile, context);
+      assert.equal(updating.seen.length, 3, "the check was repeated until the relay answered");
+      refusals = 2;
+      const answer = await fetch(`${credential.proxyBaseUrl}/v1/messages`, { method: "POST", body: "{}",
+        headers: { authorization: `Bearer ${credential.access}`, "content-type": "application/json" } });
+      assert.equal(answer.status, 200, "the harness never saw the relay's update");
+      assert.equal(await answer.text(), "event: message_start\n\nevent: message_stop\n\n");
+      assert.equal(updating.seen.length, 6);
+    } finally { undo(); restore(); await updating.close(); }
+  });
+
   test("a relay still starting after the whole wait fails the turn as a relay that gave no answer", async () => {
     const { profile, context } = member("claude");
     const restore = relayOutageTimingForTests({ waitMs: 200, firstRetryMs: 50, maxRetryMs: 50 });

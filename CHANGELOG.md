@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.362.19 — 2026-12-07
+
+- **A turn on a relay's Claude or ChatGPT sign-in waits while the relay updates:** when the machine holding a shared subscription was getting ready to restart for an update, a turn that used it failed at once with "Could not use … through the relay: Server update in progress" and was sent as an error report. The turn now waits for the relay to come back, the same way it already waited while the relay was restarting, for up to five minutes.
+
 ## 2.362.18 — 2026-12-07
 
 - **A secret account with a variable its type does not take says what to fix:** saving, for example, a Cloudflare account with a variable name Cloudflare accounts do not support failed as a server error and was sent as an error report. The save is now refused with a message that lists the variables a Cloudflare account takes and points any other variable to a Custom account. Every other rejected secret account (a wrong label, variable name or variable for its type) is likewise refused with its message instead of failing as a server error.
