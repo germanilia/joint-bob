@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.18 — 2026-12-07
+
+- **Opening a file link no longer fails while an agent is clearing temporary folders:** when a file link has to be found by name across the project, a folder that an agent removed during the search is skipped. Before, the search failed with a server error and sent an error report.
+
 ## 2.363.17 — 2026-12-07
 
 - **A webhook's team report now carries what the run found:** when a webhook that leaves its agent on the default reported each run to a team, the Chief got no answer to read and could only say the run succeeded with nothing to review. The run now records the agent it used, so the Chief reads the run's answer, such as an error explanation, and writes the note from it.
