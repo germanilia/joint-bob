@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.12 — 2026-12-07
+
+- **Saving an automation with a pool this machine no longer has says so instead of failing as a server error:** when an automation's saved pool was deleted, or someone other than its creator picks one of their own pools for it, saving is now refused with "choose another pool" instead of failing as a server error and sending an error report. The same applies to the auto reply pool and to moving an automation to another machine.
+
 ## 2.363.11 — 2026-12-07
 
 - Phone model menus keep their borders visible and refresh when models arrive; Pi models shared through a relay pool can be picked without signing in on this machine.
