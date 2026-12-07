@@ -6,7 +6,8 @@ import { assignmentDatabase, publishTeamResult, readTeamWork, recoverTeamWork, s
 import { postAppMessageToTeamGroup, teamChatView } from '../src/assistant-teams/app-group.js';
 import { listTeamOutbox } from '../src/assistant-teams/delivery.js';
 import { ingestTeamTelegramUpdate } from '../src/assistant-teams/telegram.js';
-import { teamDefaultChat } from '../src/assistant-teams/telegram-store.js';
+import { teamDefaultChat, telegramDatabase } from '../src/assistant-teams/telegram-store.js';
+import { reportToTeam } from '../src/assistant-teams/reports.js';
 import { getTeam, listTeamAgents, saveTeamSettings, teamRolesSync } from '../src/assistant-teams/store.js';
 
 // With a default Telegram group, the team's chat in the app and the group are one conversation.
@@ -85,5 +86,25 @@ test('an automation\'s answer is posted to the default group, and a team without
     assert.equal(notice?.chatId, '-1');
     assert.equal(notice?.text, `Daily report · 7 Dec\n\n${coordinator}: All green.`);
     assert.equal(notice?.state, 'sent');
+  } finally { telegram.restore(); }
+});
+
+test('a report sent to one chosen group is posted only there, even with a team chat group', async () => {
+  const f = await fixture(), telegram = fakeTelegram();
+  try {
+    (await telegramDatabase()).prepare('INSERT INTO assistant_team_telegram_groups VALUES(?,?)').run(f.team.id, '-2');
+    const team = await getTeam(f.team.id);
+    await saveTeamSettings(f.member, { ...team.settings, telegramDefaultChat: '-1' }, team.revision);
+    const db = await assignmentDatabase();
+    const finish = async (view: { id: string }) => {
+      const row = db.prepare('SELECT id,record FROM assistant_team_assignments WHERE team_id=? AND json_extract(record,\'$.rootId\')=?').get(f.team.id, view.id) as { id: string; record: string };
+      db.prepare('UPDATE assistant_team_assignments SET record=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(row.record), state: 'completed' }), row.id);
+      const work = JSON.parse((db.prepare('SELECT record FROM assistant_team_work WHERE assignment_id=?').get(row.id) as { record: string }).record);
+      db.prepare("UPDATE assistant_team_work SET phase='done',record=? WHERE assignment_id=?").run(JSON.stringify({ ...work, phase: 'done', result: 'Three errors in the API logs.', reason: null, error: undefined }), row.id);
+      await publishTeamResult(row.id);
+      return (await listTeamOutbox(f.team.id)).filter(entry => entry.assignmentId === row.id && entry.kind === 'notice').map(entry => entry.chatId);
+    };
+    assert.deepEqual(await finish(await reportToTeam(f.team.id, { text: 'Log errors found', id: 'run-1', from: 'automation "Log errors"', chatId: '-2' })), ['-2'], 'only the chosen group gets it');
+    assert.deepEqual(await finish(await reportToTeam(f.team.id, { text: 'Log errors found', id: 'run-2', from: 'automation "Log errors"' })), ['-1'], 'without a choice the team chat group gets it');
   } finally { telegram.restore(); }
 });

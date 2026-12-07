@@ -13,17 +13,21 @@ export type ReportedKind = "scheduled" | "webhook";
 async function reportsDatabase() {
   const db = await teamDatabase();
   db.exec("CREATE TABLE IF NOT EXISTS automation_team_reports (source_kind TEXT NOT NULL, source_id TEXT NOT NULL, team_id TEXT NOT NULL, PRIMARY KEY(source_kind, source_id))");
+  // The Telegram group the note goes to; none means the team chat group, or every group without one.
+  if (!(db.prepare("PRAGMA table_info(automation_team_reports)").all() as { name: string }[]).some(column => column.name === "chat_id")) db.exec("ALTER TABLE automation_team_reports ADD COLUMN chat_id TEXT");
   return db;
 }
 
-export async function automationTeamReport(kind: ReportedKind, automationId: string): Promise<string | null> {
-  const row = (await reportsDatabase()).prepare("SELECT team_id teamId FROM automation_team_reports WHERE source_kind=? AND source_id=?").get(kind, automationId) as { teamId: string } | undefined;
-  return row?.teamId ?? null;
+export interface AutomationTeamReport { teamId: string; chatId: string | null }
+
+export async function automationTeamReport(kind: ReportedKind, automationId: string): Promise<AutomationTeamReport | null> {
+  const row = (await reportsDatabase()).prepare("SELECT team_id teamId, chat_id chatId FROM automation_team_reports WHERE source_kind=? AND source_id=?").get(kind, automationId) as AutomationTeamReport | undefined;
+  return row ?? null;
 }
 
-export async function setAutomationTeamReport(kind: ReportedKind, automationId: string, teamId: string | null): Promise<void> {
+export async function setAutomationTeamReport(kind: ReportedKind, automationId: string, teamId: string | null, chatId: string | null = null): Promise<void> {
   const db = await reportsDatabase();
-  if (teamId) db.prepare("INSERT OR REPLACE INTO automation_team_reports VALUES(?,?,?)").run(kind, automationId, teamId);
+  if (teamId) db.prepare("INSERT OR REPLACE INTO automation_team_reports (source_kind, source_id, team_id, chat_id) VALUES(?,?,?,?)").run(kind, automationId, teamId, chatId);
   else db.prepare("DELETE FROM automation_team_reports WHERE source_kind=? AND source_id=?").run(kind, automationId);
 }
 
@@ -39,11 +43,11 @@ async function runAnswer(ended: EndedAutomationExecution): Promise<string> {
 }
 
 export async function reportEndedRun(ended: EndedAutomationExecution): Promise<void> {
-  const teamId = await automationTeamReport(ended.sourceKind, ended.sourceId);
-  if (!teamId) return;
+  const choice = await automationTeamReport(ended.sourceKind, ended.sourceId);
+  if (!choice) return;
   const answer = await asNode(() => runAnswer(ended));
   const text = `The ${ended.sourceKind === "webhook" ? "webhook" : "scheduled task"} "${ended.sourceName}" finished (${ended.status}).\n\n${answer}`;
-  await reportToTeam(teamId, { text: text.slice(0, REPORT_MAX_CHARS), from: `automation "${ended.sourceName}"`, id: ended.requestId });
+  await reportToTeam(choice.teamId, { text: text.slice(0, REPORT_MAX_CHARS), from: `automation "${ended.sourceName}"`, id: ended.requestId, ...(choice.chatId ? { chatId: choice.chatId } : {}) });
 }
 
 onAutomationExecutionEnded(ended => {

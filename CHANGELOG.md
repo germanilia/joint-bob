@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.9 — 2026-12-07
+
+- **An automation's reports go to the Telegram group you choose:** in an automation's Run tab, after choosing the team under "When a run ends, report it to", **In the Telegram group** picks which of the team's linked groups gets the Chief's note about each run. Only that group gets it. The default stays the team chat group, or every group when the team has none.
+
 ## 2.363.8 — 2026-12-07
 
 - **A team asks for a sign-in in Telegram:** when a team member's browser stops at a sign-in page while working on a request from a Telegram group, the team replies to that request in the group, for example "finops needs you to sign in to console.aws.amazon.com", with a link that opens the sign-in in the app. Your password goes to the browser there, never through Telegram. Without an address Telegram can open, the reply says to open the conversation in Joint Bob.

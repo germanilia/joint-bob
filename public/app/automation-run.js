@@ -51,15 +51,30 @@ export function createRunTab(ctx) {
   const reportTeam = select();
   const reportField = field("When a run ends, report it to", reportTeam, "automation-team-report", "The team's Chief gets the run's answer and posts a short note about it to the team's Telegram group.");
   reportField.hidden = true;
+  // Which of the team's linked Telegram groups gets the note: by default the team chat group, or every group without one.
+  const reportGroup = select();
+  const groupField = field("In the Telegram group", reportGroup, "automation-team-report-group", "Only this group gets the note.");
+  groupField.hidden = true;
+  let reportTeams = [];
   let reportSaved = null;
-  const after = card("After the run", "", cleanup.row, pauseOnFailure.row, markForReview.row, hideFromHistory.row, bypass.row, reportField);
+  const reportChoice = () => JSON.stringify([reportTeam.value || null, reportTeam.value && reportGroup.value || null]);
+  function showGroups(chatId) {
+    const groups = reportTeams.find((team) => team.id === reportTeam.value)?.groups ?? [];
+    reportGroup.replaceChildren(new Option("The team chat group, or every group", ""), ...groups.map((group) => new Option(group.title ?? `Group ${group.chatId}`, group.chatId)));
+    reportGroup.value = groups.some((group) => group.chatId === chatId) ? chatId : "";
+    groupField.hidden = !groups.length;
+  }
+  reportTeam.addEventListener("change", () => showGroups(null));
+  const after = card("After the run", "", cleanup.row, pauseOnFailure.row, markForReview.row, hideFromHistory.row, bypass.row, reportField, groupField);
   const reportUrl = (item) => `/api/control-center/automations/${item.trigger}/${encodeURIComponent(item.id)}/team-report`;
   async function loadTeamReport(item) {
-    const { teamId, teams, here } = await ctx.api(reportUrl(item));
+    const { teamId, chatId, teams, here } = await ctx.api(reportUrl(item));
     if (ctx.state.item?.id !== item.id || !here || !teams.length) return;
+    reportTeams = teams;
     reportTeam.replaceChildren(new Option("No team", ""), ...teams.map((team) => new Option(team.name, team.id)));
     reportTeam.value = teamId ?? "";
-    reportSaved = reportTeam.value;
+    showGroups(chatId);
+    reportSaved = reportChoice();
     reportField.hidden = false;
   }
 
@@ -249,6 +264,7 @@ export function createRunTab(ctx) {
       bypass.input.checked = item?.bypassGuardian ?? false;
       syncKind();
       reportField.hidden = true;
+      groupField.hidden = true;
       reportSaved = null;
       if (item && !assistantId) loadTeamReport(item).catch((error) => ctx.say(error.message, "error"));
       autoReady = false;
@@ -276,9 +292,10 @@ export function createRunTab(ctx) {
     },
     /** Saved on its own after the automation itself: it lives on the machine that runs it. */
     async saveTeamReport(item) {
-      if (reportSaved === null || reportTeam.value === reportSaved) return;
-      await ctx.api(reportUrl(item), { method: "PUT", body: JSON.stringify({ teamId: reportTeam.value || null }) });
-      reportSaved = reportTeam.value;
+      if (reportSaved === null || reportChoice() === reportSaved) return;
+      const [teamId, chatId] = JSON.parse(reportChoice());
+      await ctx.api(reportUrl(item), { method: "PUT", body: JSON.stringify({ teamId, chatId }) });
+      reportSaved = reportChoice();
     },
     onShow: syncKind,
     /** Resolves when the machine's pools are in, so a save pressed right after a machine change sees them. */
