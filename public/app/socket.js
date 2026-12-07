@@ -225,7 +225,8 @@ export function openSession(sessionPath, title = "New conversation", preserveCha
   if (pending) sessionPath = pending.sessionPath;
   rememberDraft();
   // Opening a conversation that already exists drops the picks made for a new one.
-  if (sessionPath && !state.harnesses.some(({ newSessionPath }) => newSessionPath === sessionPath)) {
+  const newConversation = state.harnesses.some(({ newSessionPath }) => newSessionPath === (sessionPath || "new"));
+  if (sessionPath && !newConversation) {
     state.newSessionSecretAccountIds = [];
     state.newSessionWorktreeId = null;
     state.newSessionRoutingScope = null;
@@ -283,8 +284,13 @@ export function openSession(sessionPath, title = "New conversation", preserveCha
   // A worktree draft can queue prompts until the socket is ready. Keep the input enabled through the handoff.
   setComposerEnabled(Boolean(pending && !pending.error));
 
+  // Let the user type the first message while connecting; sending still waits for the socket.
+  if (focusComposerWhenReady && newConversation && !pending?.error) {
+    elements.messageInput.disabled = false;
+    elements.messageInput.focus({ preventScroll: true });
+  }
+
   if (pending) {
-    if (!preserveChat && !pending.error) elements.messageInput.focus({ preventScroll: true });
     state.pendingSessionTitle = pending.title;
     state.pendingSessionColor = pending.color;
     state.activeNodeId = pending.nodeId;
@@ -421,8 +427,7 @@ export function handleSocketPayload(payload, scrollOnReady = false) {
     }
     setComposerEnabled(true);
     renderConversationLock();
-    if (openingDraft && !pendingWorktree && scrollOnReady) elements.messageInput.focus({ preventScroll: true });
-    else if (!openingDraft && scrollOnReady && focusComposerWhenReady && matchMedia("(pointer: fine)").matches && !elements.messageInput.disabled) elements.messageInput.focus({ preventScroll: true });
+    if (!openingDraft && scrollOnReady && focusComposerWhenReady && matchMedia("(pointer: fine)").matches && !elements.messageInput.disabled) elements.messageInput.focus({ preventScroll: true });
     focusComposerWhenReady = false;
     state.activeSessionId = payload.sessionId || state.activeSessionId;
     state.activeConversationId = payload.conversationId || payload.sessionId || null;
