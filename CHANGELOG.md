@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.363.11 — 2026-12-07
+
+- Phone model menus keep their borders visible and refresh when models arrive; Pi models shared through a relay pool can be picked without signing in on this machine.
+- Removing a folder in the app no longer makes late file events flood its watcher and force a full rescan.
+
 ## 2.363.10 — 2026-12-07
 
 - **An automation's reports have their own place, with instructions:** the Run tab has a **Report each run** card with the team, the Telegram group, and a new **How to report** box. What you write there, such as "post only when there are new errors, as a short list with counts", goes to the team's Chief with every report from that automation, and the Chief follows it when it writes the note.
