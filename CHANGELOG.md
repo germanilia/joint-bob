@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.19 — 2026-12-07
+
+- **Saving a cluster's sharing on a twin no longer fails because of a team's project:** when one machine hosts an assistant team, its twin listed the team's project among the projects it could share, so every save on the twin ended with "twin … could not finish sharing: Peer returned 403". The machine that owns the projects now ignores its team projects and projects it has deleted when a twin saves, and still refuses a twin that tries to share one of them.
+
 ## 2.363.18 — 2026-12-07
 
 - **Opening a file link no longer fails while an agent is clearing temporary folders:** when a file link has to be found by name across the project, a folder that an agent removed during the search is skipped. Before, the search failed with a server error and sent an error report.
