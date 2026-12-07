@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.363.3 — 2026-12-07
+
+- **A GitHub account filled in wrong says what to fix:** saving a GitHub account whose App private key was not an RSA key failed as a server error and was sent as an error report. The save is now refused beside the Save button with "GitHub App private key must be a valid RSA private key: paste the whole .pem file GitHub downloaded for the app, including its BEGIN and END lines". The other GitHub account checks (App and installation IDs, SSH key format, owners, SSH host, git access) are refused with their message the same way.
+- **Conversations another machine runs can be marked reviewed or done from the Inbox:** Select → Mark reviewed and Mark done skipped them, and their row had no menu. Both actions now work from Select and from the row's menu; renaming, deleting, moving, pinning and filing them stay with their own machine.
+
 ## 2.363.2 — 2026-12-07
 
 - **A GitHub App that GitHub refuses says why:** when GitHub would not issue a token for a GitHub App secret account, or could not be reached, conversations using it failed with only "Could not obtain GitHub App installation token for …" and the failure was sent as an error report. The message now ends with GitHub's answer or the network error, for example "GitHub App token request failed (HTTP 404)" when the App is no longer installed on the account, or "fetch failed (ENOTFOUND)" when the machine is offline. It is logged as a warning rather than reported, because the fix is in the App's settings on GitHub or in the secret account, not in Joint Bob.

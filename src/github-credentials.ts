@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { SecretAccountInputError } from "./secret-account-input-error.js";
 
 export type GitProtocol = "ssh" | "https";
 type Kind = "value" | "file";
@@ -33,20 +34,20 @@ export interface GithubAccountSummary { sshHost: string; owners: string[]; proto
 
 export function assertGithubVariableNames(variables: Array<{ name: string; kind: Kind }>): void {
   for (const variable of variables) {
-    if (GITHUB_VARIABLES[variable.name] !== variable.kind) throw new Error(`GitHub secret accounts hold only a ${GITHUB_TOKEN_VARIABLE} value and SSH key settings`);
+    if (GITHUB_VARIABLES[variable.name] !== variable.kind) throw new SecretAccountInputError(`GitHub secret accounts hold only a ${GITHUB_TOKEN_VARIABLE} value and SSH key settings`);
   }
 }
 
 function parseOwners(value: string | undefined): string[] {
   const owners = (value ?? "").split(/[\s,]+/).filter(Boolean);
-  for (const owner of owners) if (!OWNER_PATTERN.test(owner)) throw new Error(`GitHub owner "${owner}" is invalid`);
+  for (const owner of owners) if (!OWNER_PATTERN.test(owner)) throw new SecretAccountInputError(`GitHub owner "${owner}" is invalid`);
   return [...new Set(owners)];
 }
 
 function normalizePrivateKey(value: string): string {
   const key = value.replace(/\r\n?/g, "\n").trim();
-  if (!/^-----BEGIN [A-Z ]*PRIVATE KEY-----\n[\s\S]+\n-----END [A-Z ]*PRIVATE KEY-----$/.test(key)) throw new Error("Paste the whole private SSH key, including its BEGIN and END lines");
-  if (/ENCRYPTED/.test(key)) throw new Error("SSH keys protected by a passphrase cannot be used unattended. Use a key without a passphrase");
+  if (!/^-----BEGIN [A-Z ]*PRIVATE KEY-----\n[\s\S]+\n-----END [A-Z ]*PRIVATE KEY-----$/.test(key)) throw new SecretAccountInputError("Paste the whole private SSH key, including its BEGIN and END lines");
+  if (/ENCRYPTED/.test(key)) throw new SecretAccountInputError("SSH keys protected by a passphrase cannot be used unattended. Use a key without a passphrase");
   return `${key}\n`;
 }
 
@@ -96,21 +97,21 @@ export function finalizeGithubVariables(variables: Variable[]): Variable[] {
   const installationId = values.get(INSTALLATION_ID);
   const appKey = variables.find((variable) => variable.name === APP_KEY)?.value.trim();
   if (appId || installationId || appKey) {
-    if (!appId || !installationId || !appKey) throw new Error("GitHub App needs an App ID, installation ID and private key");
-    if (!/^[1-9]\d*$/.test(appId) || !/^[1-9]\d*$/.test(installationId)) throw new Error("GitHub App and installation IDs must be positive integers");
+    if (!appId || !installationId || !appKey) throw new SecretAccountInputError("GitHub App needs an App ID, installation ID and private key");
+    if (!/^[1-9]\d*$/.test(appId) || !/^[1-9]\d*$/.test(installationId)) throw new SecretAccountInputError("GitHub App and installation IDs must be positive integers");
     try { if (createPrivateKey(appKey).asymmetricKeyType !== "rsa") throw new Error(); }
-    catch { throw new Error("GitHub App private key must be a valid RSA private key"); }
-    if (token) throw new Error("Choose either a GitHub App or an API token");
+    catch { throw new SecretAccountInputError("GitHub App private key must be a valid RSA private key: paste the whole .pem file GitHub downloaded for the app, including its BEGIN and END lines"); }
+    if (token) throw new SecretAccountInputError("Choose either a GitHub App or an API token");
   }
-  if (!token && !appKey && !rawKey?.trim()) throw new Error("GitHub accounts need an API token, a GitHub App, or an SSH key");
+  if (!token && !appKey && !rawKey?.trim()) throw new SecretAccountInputError("GitHub accounts need an API token, a GitHub App, or an SSH key");
   const sshKey = rawKey?.trim() ? normalizePrivateKey(rawKey) : undefined;
   const sshHost = values.get(SSH_HOST);
-  if (sshHost && !HOST_PATTERN.test(sshHost)) throw new Error("SSH host alias may contain only letters, digits, dots, dashes and underscores");
+  if (sshHost && !HOST_PATTERN.test(sshHost)) throw new SecretAccountInputError("SSH host alias may contain only letters, digits, dots, dashes and underscores");
   const owners = parseOwners(values.get(OWNERS));
   const protocol = values.get(PROTOCOL) || (sshKey ? "ssh" : "https");
-  if (protocol !== "ssh" && protocol !== "https") throw new Error("Git access must be ssh or https");
-  if (protocol === "ssh" && !sshKey) throw new Error("Git over SSH needs an SSH key");
-  if (protocol === "https" && !token && !appKey) throw new Error("Git over HTTPS needs an API token or GitHub App");
+  if (protocol !== "ssh" && protocol !== "https") throw new SecretAccountInputError("Git access must be ssh or https");
+  if (protocol === "ssh" && !sshKey) throw new SecretAccountInputError("Git over SSH needs an SSH key");
+  if (protocol === "https" && !token && !appKey) throw new SecretAccountInputError("Git over HTTPS needs an API token or GitHub App");
   const result: Variable[] = [];
   if (token) result.push({ name: GITHUB_TOKEN_VARIABLE, kind: "value", value: token });
   if (appId && installationId && appKey) result.push({ name: APP_ID, kind: "value", value: appId }, { name: INSTALLATION_ID, kind: "value", value: installationId }, { name: APP_KEY, kind: "file", value: `${appKey}\n` });

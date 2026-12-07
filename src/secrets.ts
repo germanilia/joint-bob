@@ -16,6 +16,7 @@ import { isHarnessId, type HarnessId } from "./types.js";
 import { isTrustedTwin, mayReceiveResource } from "./cluster-sharing-policy.js";
 import { ClusterV2HttpError } from "./cluster-v2-errors.js";
 import { applyGithubAccounts, assertGithubAccountsDistinct, assertGithubVariableNames, finalizeGithubVariables, githubAccount, githubAccountContext, githubAccountSummary, githubOwnerFromRemote, GITHUB_TOKEN_VARIABLE, type GithubAccount, type GithubAccountSummary } from "./github-credentials.js";
+import { SecretAccountInputError } from "./secret-account-input-error.js";
 
 /** Every provider a secret account can have. Anything that checks a provider (saving, replication, scoped sharing) uses this list, so a new provider cannot be missing from one of them. */
 export const SECRET_PROVIDERS = ["aws", "azure", "google", "github", "stripe", "cloudflare", "openai", "typesafe", "tavily", "elevenlabs", "zai", "grafana", "datadog", "jira", "gitlab", "postgres", "mssql", "mongodb", "custom", "website", "ssh", "certificate"] as const;
@@ -134,12 +135,6 @@ export function conversationScopeId(engine: ConversationEngineId, sessionId: str
 function assertScope(scopeType: string, scopeId: string): asserts scopeType is SecretScopeType {
   if (scopeType !== "workspace" && scopeType !== "project" && scopeType !== "conversation") throw new Error("Secret scope type must be workspace, project, or conversation");
   if (!scopeId.trim() || scopeId.trim().length > 300) throw new Error("Secret scope ID must be between 1 and 300 characters");
-}
-
-/** A secret account filled in wrong: answered as a 400 with this message, not reported as a server error. */
-export class SecretAccountInputError extends Error {
-  readonly expose = true;
-  readonly status = 400;
 }
 
 const CLOUDFLARE_VARIABLES = ["CLOUDFLARE_API_KEY", "CLOUDFLARE_STREAM_API_TOKEN", "CLOUDFLARE_STREAM_ACCOUNT_ID", "CLOUDFLARE_STREAM_CUSTOMER_CODE", "CLOUDFLARE_STREAM_SIGNING_KEY_ID", "CLOUDFLARE_STREAM_SIGNING_PRIVATE_KEY"];

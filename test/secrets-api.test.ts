@@ -130,6 +130,17 @@ test("every secrets endpoint returns metadata only and the three scopes round-tr
     });
     assert.equal(missingValue.status, 400);
     assert.match((await missingValue.json() as { error: string }).error, /New secret variables require a value/);
+    // A GitHub App key that is not an RSA key is the person's mistake too: a 400 saying what to paste.
+    const githubAppKey = await fetch(`${node.baseUrl}/api/secrets/accounts`, {
+      method: "POST", headers,
+      body: JSON.stringify({ label: "GitHub App", provider: "github", variables: [
+        { name: "GITHUB_APP_ID", kind: "value", value: "123" },
+        { name: "GITHUB_APP_INSTALLATION_ID", kind: "value", value: "456" },
+        { name: "GITHUB_APP_PRIVATE_KEY", kind: "file", value: "SHA256:not-the-key" },
+      ] }),
+    });
+    assert.equal(githubAppKey.status, 400);
+    assert.match((await githubAppKey.json() as { error: string }).error, /valid RSA private key.*\.pem file.*BEGIN and END lines/);
 
     // The removed scope tier is rejected by the route schema, not silently accepted.
     assert.equal((await fetch(`${node.baseUrl}/api/secrets/scopes/project_type/personal`, { headers: { Cookie: cookie } })).status, 400);
