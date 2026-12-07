@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.362.14 — 2026-12-07
+
+- **Deleting a conversation two machines both claim tells you what to do:** when two machines had each taken the same conversation, deleting it failed as a server error ("Conversation ownership is conflicted; writes are fenced") and was sent as an error report. The delete is now refused with a warning: open the conversation and choose Take ownership, then delete it. Nothing is removed until then.
+
 ## 2.362.13 — 2026-12-07
 
 - **A team request that ends with a text file no longer fails:** when a message to a team ended with an attached text file, or an automation's message ended with a blank line, the member did the work but Joint Bob could not find the message in the conversation afterwards. The request showed as stopped with "Assistant response could not be confirmed" and was sent as an error report. Joint Bob now finds the message as it was sent.

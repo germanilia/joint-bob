@@ -13,7 +13,7 @@ import { createByTheWayLease, deleteByTheWayLease, getByTheWayLease, getByTheWay
 import { type ClusterPeer, getClusterNode } from "../../cluster.js";
 import { acceptOwnerTranscript, assertSharedTranscriptReady } from '../shared-transcripts.js';
 import { getRuntimePeer, listRuntimePeers, runtimeFetch } from "../runtime-peers.js";
-import { beginConversationRecovery, compareAndSetConversationOwnership, type ConversationEngine, type ConversationOwnership, finishConversationRecovery, getConversationOwnership, type OwnershipApplyResult, sameConversationOwnership } from "../../conversation-ownership.js";
+import { beginConversationRecovery, compareAndSetConversationOwnership, type ConversationEngine, type ConversationOwnership, ConversationOwnershipError, finishConversationRecovery, getConversationOwnership, type OwnershipApplyResult, sameConversationOwnership } from "../../conversation-ownership.js";
 import { deletedConversationKeys, getConversationRecord } from "../../conversation-records.js";
 import { deleteConversationCompletely, type ConversationSegment, type FilesByHarness } from "../conversation-delete.js";
 import { dropBrowserConversationGrants } from "../../browser-store.js";
@@ -1002,6 +1002,9 @@ export class ConversationDeleteError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
+/** The page shows this refusal as a warning (public/app/api.js), so the text must stay the same there. */
+export const CONFLICTED_DELETE_REFUSAL = "Two machines claim this conversation: open it and choose Take ownership, then delete it";
+
 export async function deleteLocalConversation(project: ProjectRecord, engine: ConversationEngine, sessionId: string): Promise<void> {
   await assertProjectEditable(project);
   // The Inbox lists every conversation (no cap on roots), so the lookup must not stop at the newest ones either.
@@ -1028,7 +1031,12 @@ export async function deleteLocalConversation(project: ProjectRecord, engine: Co
  * `files` is a reading of the harness folders the caller already has.
  */
 export async function deleteOwnedConversation(project: ProjectRecord, engine: ConversationEngine, sessionId: string, segments: ConversationSegment[] = [], files?: FilesByHarness): Promise<void> {
-  await requireLocalConversationOwner(engine, sessionId);
+  // A fenced conversation is refused like a running one, as an answer the person can act on: a conflict
+  // two machines both claim is settled from the conversation's Take ownership banner, not by a delete.
+  await requireLocalConversationOwner(engine, sessionId).catch((error: unknown) => {
+    if (!(error instanceof ConversationOwnershipError)) throw error;
+    throw new ConversationDeleteError(409, error.ownership.status === "conflict" ? CONFLICTED_DELETE_REFUSAL : error.message);
+  });
   const targets = [...new Map([{ engine, sessionId }, ...segments].map((target) => [`${target.engine}:${target.sessionId}`, target])).values()];
   const open = targets.flatMap((target) => { const shared = findHarnessSession(project.id, target.engine, target.sessionId); return shared ? [shared] : []; });
   if (open.some(harnessSessionBusy)) throw new ConversationDeleteError(409, "Wait for the current turn to finish before deleting");

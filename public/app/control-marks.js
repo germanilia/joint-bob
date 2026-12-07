@@ -133,9 +133,11 @@ export async function deleteConversations(cards, { redraw, refresh }) {
   // Already gone (a cleanup or another machine deleted it first) is what was asked for: nothing to tell.
   const failed = results.filter((result) => result.status === "rejected" && result.reason.status !== 404);
   const running = failed.filter((result) => result.reason.turnRunning);
-  const errors = failed.filter((result) => !result.reason.turnRunning);
+  const conflicted = failed.filter((result) => result.reason.ownershipConflict);
+  const errors = failed.filter((result) => !result.reason.turnRunning && !result.reason.ownershipConflict);
   if (errors.length) toast.error(cards.length === 1 ? `Could not delete “${cards[0].title}”: ${errors[0].reason.message}` : `Could not delete ${errors.length} of ${cards.length}: ${errors[0].reason.message}`);
   if (running.length) toast(cards.length === 1 ? `“${cards[0].title}” was not deleted. Wait for its current turn to finish.` : `Not deleted: ${running.length} of ${cards.length}. Wait for the current turn to finish.`, 8000, "warning");
+  if (conflicted.length) toast(cards.length === 1 ? `“${cards[0].title}” was not deleted. Two machines claim it: open it and choose Take ownership, then delete it.` : `Not deleted: ${conflicted.length} of ${cards.length}. Two machines claim them: open each one and choose Take ownership, then delete it.`, 8000, "warning");
   for (const card of cards) hidden.delete(cardKey(card));
   await refresh();
 }
