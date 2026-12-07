@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.362.18 — 2026-12-07
+
+- **A secret account with a variable its type does not take says what to fix:** saving, for example, a Cloudflare account with a variable name Cloudflare accounts do not support failed as a server error and was sent as an error report. The save is now refused with a message that lists the variables a Cloudflare account takes and points any other variable to a Custom account. Every other rejected secret account (a wrong label, variable name or variable for its type) is likewise refused with its message instead of failing as a server error.
+
 ## 2.362.17 — 2026-12-07
 
 - **A connection that drops mid-update no longer stops the page with an error:** when the connection to Joint Bob broke while a conversation or the conversation list was receiving an update, for example a laptop going to sleep or changing network, Safari could pass the update on cut short. The page then failed with "JSON Parse error: Unterminated string" and sent an error report. It now reconnects and reloads the conversation, so nothing from the cut update is lost.

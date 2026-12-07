@@ -114,6 +114,13 @@ test("every secrets endpoint returns metadata only and the three scopes round-tr
     });
     assert.equal(leaky.status, 400);
     assert.match(await leaky.text(), /cannot replicate/);
+    // A variable a provider does not take is the person's mistake: a 400 naming what it takes, not a server error.
+    const cloudflareToken = await fetch(`${node.baseUrl}/api/secrets/accounts`, {
+      method: "POST", headers,
+      body: JSON.stringify({ label: "Cloudflare", provider: "cloudflare", variables: [{ name: "CLOUDFLARE_API_TOKEN", kind: "value", value: "x" }] }),
+    });
+    assert.equal(cloudflareToken.status, 400);
+    assert.match((await cloudflareToken.json() as { error: string }).error, /supported Cloudflare environment variables as values: CLOUDFLARE_API_KEY, CLOUDFLARE_STREAM_API_TOKEN.*Custom account/);
 
     // The removed scope tier is rejected by the route schema, not silently accepted.
     assert.equal((await fetch(`${node.baseUrl}/api/secrets/scopes/project_type/personal`, { headers: { Cookie: cookie } })).status, 400);
