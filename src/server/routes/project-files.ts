@@ -1,7 +1,7 @@
 import { multiUserEnabled } from "../../account-runtime.js";
 import { projectFolderConfined, runtimeForProject } from "../../project-runtime.js";
 import { createHash, randomUUID } from "node:crypto";
-import { constants, createReadStream } from "node:fs";
+import { constants, createReadStream, type Dirent } from "node:fs";
 import { copyFile, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Request, Response } from "express";
@@ -70,10 +70,34 @@ async function verifiedProjectFile(projectRoot: string, candidate: string): Prom
   return { resolved, info };
 }
 
+/**
+ * Every entry under `root`, read folder by folder. Agents create and remove temporary folders while they work:
+ * one removed between being listed and being read is skipped, where `readdir(root, { recursive: true })` fails
+ * the whole search with ENOENT.
+ */
+async function projectEntries(root: string): Promise<Dirent[]> {
+  const entries: Dirent[] = [];
+  const pending = [root];
+  while (pending.length) {
+    const folder = pending.pop()!;
+    let listed: Dirent[];
+    try { listed = await readdir(folder, { withFileTypes: true }); }
+    catch (error) {
+      if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) continue;
+      throw error;
+    }
+    for (const entry of listed) {
+      entries.push(entry);
+      if (entry.isDirectory()) pending.push(path.join(folder, entry.name));
+    }
+  }
+  return entries;
+}
+
 async function searchProjectFile(projectRoot: string, requestedPath: string): Promise<{ resolved: string; relativePath: string; info: Awaited<ReturnType<typeof stat>> }> {
   const requestedParts = portablePathParts(requestedPath);
   const basename = requestedParts.at(-1);
-  const entries = await readdir(projectRoot, { recursive: true, withFileTypes: true });
+  const entries = await projectEntries(projectRoot);
   const matches: Array<{ resolved: string; relativePath: string; info: Awaited<ReturnType<typeof stat>>; score: number }> = [];
   for (const entry of entries) {
     if (!entry.isFile() || entry.name !== basename) continue;

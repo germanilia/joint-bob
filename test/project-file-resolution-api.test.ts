@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -46,6 +48,26 @@ test("project file references resolve only within their project", async () => {
     for (const url of [body.viewUrl, body.downloadUrl, body.contentUrl]) assert.match(url, new RegExp(`^/api/projects/${project.id}/`));
     const content = await fetch(`${baseUrl}${body.contentUrl}`, { headers });
     assert.equal((await content.json() as { content: string }).content, "export const config = true;\n");
+
+    // An agent's temporary folder removed while the search walks the project is skipped, not a server error.
+    const vanishing = path.join(await realpath(projectPath), ".tmp", "dev-db-tools", "bin");
+    await mkdir(vanishing, { recursive: true });
+    const originalReaddir = fs.promises.readdir;
+    let removedMidWalk = false;
+    fs.promises.readdir = (async (...args: Parameters<typeof originalReaddir>) => {
+      if (String(args[0]) === vanishing) { await rm(vanishing, { recursive: true }); removedMidWalk = true; }
+      return originalReaddir(...args);
+    }) as typeof fs.promises.readdir;
+    syncBuiltinESMExports();
+    try {
+      const searched = await fetch(`${baseUrl}/api/projects/${project.id}/file-resolution?path=${encodeURIComponent("/old/checkout/src/config.ts")}`, { headers });
+      assert.equal(searched.status, 200);
+      assert.equal((await searched.json() as { path: string }).path, "src/config.ts");
+      assert.equal(removedMidWalk, true, "the search reached the folder after listing it");
+    } finally {
+      fs.promises.readdir = originalReaddir;
+      syncBuiltinESMExports();
+    }
 
     // An HTML file opens as its own page, sandboxed away from the app's origin; a
     // non-HTML file ignores the browser flag and keeps the rendered view.
