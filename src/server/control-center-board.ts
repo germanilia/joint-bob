@@ -61,8 +61,8 @@ async function fillFromOtherMachines(cards: BoardCard[]): Promise<void> {
 
 /** The board for one signed-in person: running and review-ready conversations across every project they can see. */
 /**
- * `othersMachines`: the Inbox also lists conversations other people's machines run, read-only and never under Needs you (nothing
- * here can answer them). Bob, reports and the control center leave them to the Clusters tab.
+ * `othersMachines`: the Inbox also lists conversations other people's machines run. They can be marked reviewed or done from
+ * here, and are never under Needs you (nothing here can answer them). Bob, reports and the control center leave them to the Clusters tab.
  */
 export async function loadBoard(session: AuthSession, options: { earlier?: boolean; othersMachines?: boolean } = {}): Promise<LoadedBoard> {
   const [projects, autoResponders, bobStarted] = await Promise.all([
@@ -78,7 +78,7 @@ export async function loadBoard(session: AuthSession, options: { earlier?: boole
   const db = await bobDatabase();
   const snoozes = new Map(listSnoozes(db, session.accountId).map((snooze) => [`${snooze.projectId}:${snooze.conversationId}`, snooze]));
   const checks = new Map(listReviewChecks(db).map(({ projectId, conversationId, verdict, reason, by, pushes, pushPending, needsYou, checkedAt }) => [`${projectId}:${conversationId}`, { verdict, reason, by, pushes, pushPending, needsYou, checkedAt }]));
-  // Other people's agents are read-only and have their own tab (Clusters); nothing on this board can act on them.
+  // Other people's agents have their own tab (Clusters); nothing on this board can answer or run them.
   const theirs = await otherPersonsMachine();
   const groups = await Promise.all(projects.map(async (project) => ({
     projectId: project.id,
