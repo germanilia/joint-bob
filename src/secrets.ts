@@ -136,41 +136,49 @@ function assertScope(scopeType: string, scopeId: string): asserts scopeType is S
   if (!scopeId.trim() || scopeId.trim().length > 300) throw new Error("Secret scope ID must be between 1 and 300 characters");
 }
 
+/** A secret account filled in wrong: answered as a 400 with this message, not reported as a server error. */
+export class SecretAccountInputError extends Error {
+  readonly expose = true;
+  readonly status = 400;
+}
+
+const CLOUDFLARE_VARIABLES = ["CLOUDFLARE_API_KEY", "CLOUDFLARE_STREAM_API_TOKEN", "CLOUDFLARE_STREAM_ACCOUNT_ID", "CLOUDFLARE_STREAM_CUSTOMER_CODE", "CLOUDFLARE_STREAM_SIGNING_KEY_ID", "CLOUDFLARE_STREAM_SIGNING_PRIVATE_KEY"];
+
 function assertInput(input: SecretAccountInput): void {
-  if (!(SECRET_PROVIDERS as readonly string[]).includes(input.provider)) throw new Error("Secret provider is invalid");
-  if (!input.label.trim() || input.label.trim().length > 64 || /[\x00-\x1f\x7f]/.test(input.label)) throw new Error("Secret account label must be between 1 and 64 characters without control characters");
-  if (input.variables.length < 1 || input.variables.length > 20) throw new Error("Secret accounts need between 1 and 20 variables");
+  if (!(SECRET_PROVIDERS as readonly string[]).includes(input.provider)) throw new SecretAccountInputError("Secret provider is invalid");
+  if (!input.label.trim() || input.label.trim().length > 64 || /[\x00-\x1f\x7f]/.test(input.label)) throw new SecretAccountInputError("Secret account label must be between 1 and 64 characters without control characters");
+  if (input.variables.length < 1 || input.variables.length > 20) throw new SecretAccountInputError("Secret accounts need between 1 and 20 variables");
   const names = new Set<string>();
   for (const variable of input.variables) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(variable.name)) throw new Error("Secret variable name is invalid");
-    if (names.has(variable.name)) throw new Error("Secret variable names must be unique");
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(variable.name)) throw new SecretAccountInputError("Secret variable name is invalid");
+    if (names.has(variable.name)) throw new SecretAccountInputError("Secret variable names must be unique");
     names.add(variable.name);
-    if (variable.kind !== "value" && variable.kind !== "file") throw new Error("Secret variable kind must be value or file");
-    if (variable.value !== undefined && variable.value.length > 100000) throw new Error("Secret value must be at most 100000 characters");
+    if (variable.kind !== "value" && variable.kind !== "file") throw new SecretAccountInputError("Secret variable kind must be value or file");
+    if (variable.value !== undefined && variable.value.length > 100000) throw new SecretAccountInputError("Secret value must be at most 100000 characters");
   }
   if (input.provider === "ssh") {
     const fields = new Map(input.variables.map((variable) => [variable.name, variable]));
-    for (const variable of input.variables) if (!(["SSH_HOST", "SSH_PORT", "SSH_USERNAME", "SSH_PRIVATE_KEY", "SSH_PASSWORD", "SSH_EXPIRES_AT"].includes(variable.name)) || variable.kind !== (variable.name === "SSH_PRIVATE_KEY" ? "file" : "value")) throw new Error("SSH account fields or kinds are invalid");
-    if (!fields.has("SSH_HOST") || !fields.has("SSH_USERNAME") || !(fields.has("SSH_PRIVATE_KEY") || fields.has("SSH_PASSWORD"))) throw new Error("SSH needs a host, username and private key or password");
-    if (fields.get("SSH_HOST")?.value && !/^[a-zA-Z0-9.:[\]-]+$/.test(fields.get("SSH_HOST")!.value!)) throw new Error("SSH host must be a hostname or IP address");
-    if (fields.get("SSH_PORT")?.value && (!/^\d+$/.test(fields.get("SSH_PORT")!.value!) || Number(fields.get("SSH_PORT")!.value) < 1 || Number(fields.get("SSH_PORT")!.value) > 65535)) throw new Error("SSH port must be between 1 and 65535");
+    for (const variable of input.variables) if (!(["SSH_HOST", "SSH_PORT", "SSH_USERNAME", "SSH_PRIVATE_KEY", "SSH_PASSWORD", "SSH_EXPIRES_AT"].includes(variable.name)) || variable.kind !== (variable.name === "SSH_PRIVATE_KEY" ? "file" : "value")) throw new SecretAccountInputError("SSH account fields or kinds are invalid");
+    if (!fields.has("SSH_HOST") || !fields.has("SSH_USERNAME") || !(fields.has("SSH_PRIVATE_KEY") || fields.has("SSH_PASSWORD"))) throw new SecretAccountInputError("SSH needs a host, username and private key or password");
+    if (fields.get("SSH_HOST")?.value && !/^[a-zA-Z0-9.:[\]-]+$/.test(fields.get("SSH_HOST")!.value!)) throw new SecretAccountInputError("SSH host must be a hostname or IP address");
+    if (fields.get("SSH_PORT")?.value && (!/^\d+$/.test(fields.get("SSH_PORT")!.value!) || Number(fields.get("SSH_PORT")!.value) < 1 || Number(fields.get("SSH_PORT")!.value) > 65535)) throw new SecretAccountInputError("SSH port must be between 1 and 65535");
     const expiry = fields.get("SSH_EXPIRES_AT")?.value;
-    if (expiry && (!/^\d{4}-\d{2}-\d{2}$/.test(expiry) || Number.isNaN(Date.parse(expiry)) || new Date(expiry).toISOString().slice(0, 10) !== expiry)) throw new Error("SSH access expiry must be a valid date");
+    if (expiry && (!/^\d{4}-\d{2}-\d{2}$/.test(expiry) || Number.isNaN(Date.parse(expiry)) || new Date(expiry).toISOString().slice(0, 10) !== expiry)) throw new SecretAccountInputError("SSH access expiry must be a valid date");
   }
   if (input.provider === "certificate") {
-    if (input.variables.length !== 2 || input.variables.some((variable) => !["TLS_CERTIFICATE", "TLS_PRIVATE_KEY"].includes(variable.name) || variable.kind !== "file")) throw new Error("Certificate accounts need TLS_CERTIFICATE and TLS_PRIVATE_KEY files");
+    if (input.variables.length !== 2 || input.variables.some((variable) => !["TLS_CERTIFICATE", "TLS_PRIVATE_KEY"].includes(variable.name) || variable.kind !== "file")) throw new SecretAccountInputError("Certificate accounts need TLS_CERTIFICATE and TLS_PRIVATE_KEY files");
   }
   if ((input.provider === "typesafe" || input.provider === "tavily" || input.provider === "elevenlabs")
     && (input.variables.length !== 1 || input.variables[0].name !== ({ typesafe: "TYPESAFE_AI_API_KEY", tavily: "TAVILY_API_KEY", elevenlabs: "ELEVENLABS_API_KEY" } as const)[input.provider] || input.variables[0].kind !== "value")) {
-    throw new Error(`${input.provider} secret accounts need their matching API key value`);
+    throw new SecretAccountInputError(`${input.provider} secret accounts need their matching API key value`);
   }
   // The GitHub provider owns its variable names, so a typo cannot silently disable git push.
   if (input.provider === "github") assertGithubVariableNames(input.variables);
   if (input.provider === "stripe" && (input.variables.length !== 1 || input.variables[0].name !== "STRIPE_API_KEY" || input.variables[0].kind !== "value")) {
-    throw new Error("Stripe secret accounts hold exactly one STRIPE_API_KEY value");
+    throw new SecretAccountInputError("Stripe secret accounts hold exactly one STRIPE_API_KEY value");
   }
-  if (input.provider === "cloudflare" && input.variables.some((variable) => !["CLOUDFLARE_API_KEY", "CLOUDFLARE_STREAM_API_TOKEN", "CLOUDFLARE_STREAM_ACCOUNT_ID", "CLOUDFLARE_STREAM_CUSTOMER_CODE", "CLOUDFLARE_STREAM_SIGNING_KEY_ID", "CLOUDFLARE_STREAM_SIGNING_PRIVATE_KEY"].includes(variable.name) || variable.kind !== "value")) {
-    throw new Error("Cloudflare accounts accept only supported Cloudflare environment variables as values");
+  if (input.provider === "cloudflare" && input.variables.some((variable) => !CLOUDFLARE_VARIABLES.includes(variable.name) || variable.kind !== "value")) {
+    throw new SecretAccountInputError(`Cloudflare accounts accept only supported Cloudflare environment variables as values: ${CLOUDFLARE_VARIABLES.join(", ")}. Save any other variable in a Custom account.`);
   }
 }
 
