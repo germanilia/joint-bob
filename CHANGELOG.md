@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.2 — 2026-12-07
+
+- **A GitHub App that GitHub refuses says why:** when GitHub would not issue a token for a GitHub App secret account, or could not be reached, conversations using it failed with only "Could not obtain GitHub App installation token for …" and the failure was sent as an error report. The message now ends with GitHub's answer or the network error, for example "GitHub App token request failed (HTTP 404)" when the App is no longer installed on the account, or "fetch failed (ENOTFOUND)" when the machine is offline. It is logged as a warning rather than reported, because the fix is in the App's settings on GitHub or in the secret account, not in Joint Bob.
+
 ## 2.363.1 — 2026-12-07
 
 - **Tables in Telegram answers are readable:** Telegram cannot show tables, so a table in an answer used to arrive as a code block full of `|` and `**`. Each table now becomes a bold header line and one bullet per row, with bold text and links working inside it.

@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { openNodeDatabase } from "../src/node-database.js";
 
 const exec = promisify(execFile);
@@ -337,6 +338,37 @@ test("GitHub App accounts validate and redact installation credentials", async (
     await assert.rejects(() => secrets.saveSecretAccount({ label: "Bad ID", provider: "github", variables: [{ ...variables[0], value: "0" }, ...variables.slice(1)] }), /positive integers/);
     await assert.rejects(() => secrets.saveSecretAccount({ label: "Bad key", provider: "github", variables: [{ ...variables[0] }, variables[1], { ...variables[2], value: "not a key" }] }), /valid RSA private key/);
     await assert.rejects(() => secrets.saveSecretAccount({ label: "Conflict", provider: "github", variables: [...variables, { name: "GH_TOKEN", kind: "value", value: "test-token" }] }), /either a GitHub App or an API token/);
+  });
+});
+
+test("a GitHub App token GitHub refuses or never answers fails with the reason, as a GithubAppTokenError", async () => {
+  await withSecrets("github-app-failure", async (secrets) => {
+    const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const account = await secrets.saveSecretAccount({ label: "Org App", provider: "github", variables: [
+      { name: "GITHUB_APP_ID", kind: "value", value: "123" },
+      { name: "GITHUB_APP_INSTALLATION_ID", kind: "value", value: "456" },
+      { name: "GITHUB_APP_PRIVATE_KEY", kind: "file", value: privateKey },
+    ] });
+    await secrets.setScopeSecretAccounts("project", "project-a", [account.id]);
+    // The token script runs in a child process; NODE_OPTIONS replaces its fetch so no request leaves the machine.
+    const previous = process.env.NODE_OPTIONS;
+    const failWith = async (name: string, fetchStub: string) => {
+      const stub = path.join(secrets.dataDir, `${name}.mjs`);
+      await writeFile(stub, `globalThis.fetch = ${fetchStub};\n`);
+      process.env.NODE_OPTIONS = `--import ${pathToFileURL(stub).href}`;
+      try { secrets.genericSecretEnvironment("project-a"); } catch (error) { return error as Error; }
+      assert.fail("the environment must not build without the App's token");
+    };
+    try {
+      const offline = await failWith("offline", `async () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error("getaddrinfo ENOTFOUND api.github.com"), { code: "ENOTFOUND" }) }); }`);
+      assert.ok(offline instanceof secrets.GithubAppTokenError);
+      assert.equal(offline.message, "Could not obtain GitHub App installation token for Org App: fetch failed (ENOTFOUND)");
+      const refused = await failWith("refused", `async () => ({ ok: false, status: 404 })`);
+      assert.ok(refused instanceof secrets.GithubAppTokenError);
+      assert.equal(refused.message, "Could not obtain GitHub App installation token for Org App: GitHub App token request failed (HTTP 404)");
+    } finally {
+      if (previous === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = previous;
+    }
   });
 });
 

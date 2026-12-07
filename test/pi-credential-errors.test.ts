@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { agentCapabilities } from "../src/agent-capabilities.js";
 import { piSessionHooks } from "../src/pi-service.js";
+import { GithubAppTokenError } from "../src/secrets.js";
 import { addProject } from "../src/store.js";
 
 test("Pi logs the original credential-refresh exception and still rejects the refresh", async (context) => {
@@ -19,5 +20,23 @@ test("Pi logs the original credential-refresh exception and still rejects the re
     const entry = logged.mock.calls.find(({ arguments: args }) => args.includes(failure));
     assert.ok(entry, "the server log must retain the original Error, including its SQLite code and stack");
     assert.match(String(entry.arguments[0]), /Pi.*credential/i);
+  } finally { agentCapabilities.splice(agentCapabilities.indexOf(capability), 1); }
+});
+
+test("GitHub refusing an App token fails the refresh with a warning, not an error report", async (context) => {
+  const project = await addProject("GitHub App failure", process.env.PI_WEB_DATA_DIR!);
+  const failure = new GithubAppTokenError("Could not obtain GitHub App installation token for Org App: fetch failed (ENOTFOUND)");
+  const reported = context.mock.method(console, "error", () => {});
+  const warned = context.mock.method(console, "warn", () => {});
+  const capability = {
+    id: "github-app-failure-fixture", instructions: { path: "/fixture.md", content: "" },
+    environment: () => { throw failure; },
+  };
+  agentCapabilities.push(capability);
+  try {
+    const hooks = piSessionHooks({ projectId: project.id, cwd: project.path });
+    assert.throws(() => hooks.credentialsNow!("session-b", "conversation-b"), (error) => error === failure);
+    assert.equal(reported.mock.callCount(), 0);
+    assert.ok(warned.mock.calls.some(({ arguments: args }) => String(args[0]).includes("fetch failed (ENOTFOUND)")));
   } finally { agentCapabilities.splice(agentCapabilities.indexOf(capability), 1); }
 });

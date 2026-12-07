@@ -23,7 +23,9 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
     const result = await installationToken(JSON.parse(input));
     process.stdout.write(JSON.stringify(result));
   } catch (error) {
-    process.stderr.write(`${error.message}\n`);
+    // fetch says only "fetch failed"; its cause carries the network error code (ENOTFOUND, ECONNRESET, …).
+    const code = error.cause?.code;
+    process.stderr.write(`${error.message}${code ? ` (${code})` : ""}\n`);
     process.exitCode = 1;
   }
 }

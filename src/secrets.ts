@@ -662,6 +662,9 @@ function mintInstallationTokenLater(cacheKey: string, account: GithubAccount): v
   appTokenRefreshes.set(cacheKey, refresh);
 }
 
+/** GitHub refused the App or could not be reached: the person settles that, so it is not a code fault to report. */
+export class GithubAppTokenError extends Error {}
+
 function installationToken(account: GithubAccount): string {
   const app = account.app!;
   const cacheKey = createHash("sha256").update(JSON.stringify([account.id, app.appId, app.installationId, app.privateKey])).digest("hex");
@@ -671,12 +674,17 @@ function installationToken(account: GithubAccount): string {
     return cached.token;
   }
   const script = fileURLToPath(new URL("../scripts/github-app-token.mjs", import.meta.url));
-  let issued: { token: string; expiresAt: number };
+  let output: string;
   try {
-    issued = JSON.parse(execFileSync(process.execPath, [script], {
-      input: JSON.stringify(app), encoding: "utf8", timeout: 20_000, stdio: ["pipe", "pipe", "ignore"],
-    }));
-  } catch { throw new Error(`Could not obtain GitHub App installation token for ${account.label}`); }
+    output = execFileSync(process.execPath, [script], {
+      input: JSON.stringify(app), encoding: "utf8", timeout: 20_000, stdio: ["pipe", "pipe", "pipe"],
+    });
+  } catch (error) {
+    // The script's stderr names GitHub's HTTP status or the network error, never the key or GitHub's reply.
+    const reason = String((error as { stderr?: string }).stderr ?? "").trim() || (error as Error).message;
+    throw new GithubAppTokenError(`Could not obtain GitHub App installation token for ${account.label}: ${reason}`);
+  }
+  const issued = JSON.parse(output) as { token: string; expiresAt: number };
   if (issued.expiresAt <= Date.now() + APP_TOKEN_MIN_LIFE_MS) throw new Error("GitHub App installation token expires too soon");
   appTokens.set(cacheKey, issued);
   return issued.token;

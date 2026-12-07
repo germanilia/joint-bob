@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path, { basename } from "node:path";
 import type { AgentSession, Skill, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { createAgentSession, DefaultResourceLoader, getAgentDir, readStoredCredential, ModelRuntime, SessionManager, SettingsManager, createBashTool, loadSkills } from "./pi-sdk.js";
-import { agentCredentialContext, agentEnvironment, persistConversationSecretAccounts, type SecretConversation } from "./secrets.js";
+import { agentCredentialContext, agentEnvironment, GithubAppTokenError, persistConversationSecretAccounts, type SecretConversation } from "./secrets.js";
 import { agentCapabilityEnvironment, agentCapabilityInstructionFiles } from "./agent-capabilities.js";
 import { getConversationRecord } from "./conversation-records.js";
 import { stripHandoffEnvelope } from "./claude-service.js";
@@ -780,8 +780,10 @@ export function piSessionHooks(options: PiSessionOptions): PiCoreHooks {
         credentialContext: agentCredentialContext(options.projectId, conversation(sessionId)),
       };
     } catch (error) {
+      // GitHub refusing or not answering is shown to the person in the failed turn; it is not a fault to report.
+      if (error instanceof GithubAppTokenError) console.warn(`Pi credential refresh failed in ${sessionId}: ${error.message}`);
       // Pi turns this exception into an assistant message and drops its original stack.
-      console.error(`Pi credential refresh failed in ${sessionId}`, error);
+      else console.error(`Pi credential refresh failed in ${sessionId}`, error);
       throw error;
     }
   });
