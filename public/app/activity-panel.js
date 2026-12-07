@@ -99,9 +99,13 @@ function rowWidth() {
   return elements.messagesWrap.clientWidth || elements.messagesWrap.parentElement?.clientWidth || window.innerWidth;
 }
 
+// The panel starts collapsed, except on a window at least this wide: on a laptop it took the room the thread and the
+// conversation header needed.
+const OPEN_BY_DEFAULT_WIDTH = 1920;
+
 function storedOpen() {
   if (chosenOpen !== null) return chosenOpen;
-  return window.innerWidth >= 1280;
+  return window.innerWidth >= OPEN_BY_DEFAULT_WIDTH;
 }
 
 export function activityPanelOpen() {

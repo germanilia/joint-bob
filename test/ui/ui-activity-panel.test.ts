@@ -158,6 +158,8 @@ test("activity panel width is draggable and survives browser reopen", async () =
   await page.locator(".project-card", { hasText: PROJECT_NAME }).first().click();
   await page.locator(".session-card", { hasText: CONVERSATION_TITLE }).first().click();
   const panel = page.getByTestId("activity-panel");
+  // The panel starts collapsed below 1920 px.
+  await page.getByTestId("chat-activity-toggle").click();
   await panel.waitFor({ state: "visible" });
   const handle = page.getByTestId("activity-panel-resize");
   await handle.waitFor({ state: "visible", timeout: 3000 });
@@ -181,11 +183,10 @@ test("activity panel width is draggable and survives browser reopen", async () =
     await fresh.goto(node.url, { waitUntil: "domcontentloaded" });
     await fresh.locator(".project-card", { hasText: PROJECT_NAME }).first().click();
     await fresh.locator(".session-card", { hasText: CONVERSATION_TITLE }).first().click();
-    // Beside the two columns of Projects the widened details may no longer fit; a page that opens that way has them
-    // put away, and their button in the header shows them (workspace.js syncDetailsFloat).
+    // A reopened page starts with the details collapsed below 1920 px; their button in the header shows them.
     await fresh.locator("body.view-chat").waitFor();
     await fresh.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    if (await fresh.locator("body.ws-details-tucked").count()) await fresh.getByTestId("chat-activity-toggle").click();
+    await fresh.getByTestId("chat-activity-toggle").click();
     await fresh.getByTestId("activity-panel").waitFor({ state: "visible" });
     assert.ok(Math.abs((await fresh.getByTestId("activity-panel").boundingBox())!.width - savedWidth) < 2);
     await fresh.setViewportSize({ width: 390, height: 844 });
@@ -227,8 +228,9 @@ test("tool calls live in the activity panel, the thread keeps a marker, and the 
   assert.match(await skillsChip.innerText(), /skill\s*cert-tools/);
   assert.equal(await skillsChip.evaluate((chip) => chip.previousElementSibling?.getAttribute("data-testid")), "assistant-attribution");
 
-  // A wide window opens the panel beside the thread, not over it.
+  // The panel starts collapsed below 1920 px; opened on a wide window it sits beside the thread, not over it.
   const panel = page.getByTestId("activity-panel");
+  await page.getByTestId("chat-activity-toggle").click();
   await panel.waitFor({ state: "visible" });
   assert.equal(await page.getByTestId("chat-activity-toggle").getAttribute("aria-expanded"), "true");
   assert.equal(await panel.locator(".tool-output").count(), 3);
