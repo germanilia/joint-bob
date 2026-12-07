@@ -2008,6 +2008,15 @@ textarea { flex: 1; resize: none; max-height: 160px; min-height: 46px; border: 1
 .send { display: inline-grid; place-items: center; min-width: 46px; width: 46px; min-height: 46px; padding: 0; border-radius: 14px; color: var(--on-ink); background: var(--accent); border-color: transparent; }
 .send:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
 .send svg { width: 20px; height: 20px; }
+@media (max-width: 700px) {
+  .composer-row.multiline { display: grid; grid-template-columns: 42px minmax(0, 1fr) 46px 46px; align-items: center; }
+  .composer-row.multiline #messageInput { grid-column: 1 / -1; grid-row: 1; width: 100%; min-width: 0; }
+  .composer-row.multiline #attachButton { grid-column: 1; grid-row: 2; }
+  .composer-row.multiline #savedCommandsButton { grid-column: 3; grid-row: 2; }
+  .composer-row.multiline:has(#composerMic) { grid-template-columns: 42px minmax(0, 1fr) 46px 46px 46px; }
+  .composer-row.multiline #composerMic { grid-column: 4; grid-row: 2; }
+  .composer-row.multiline #sendButton { grid-column: -2 / -1; grid-row: 2; }
+}
 
 /* ---- Bottom navigation ---- */
 .mobile-nav {

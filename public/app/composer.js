@@ -94,10 +94,19 @@ elements.messageInput.after(inputMeasure);
 function autoGrowInput() {
   const input = elements.messageInput;
   const style = getComputedStyle(input);
-  // Measure wrapping outside the flex row, so typing a character does not shrink and relayout the transcript.
-  if (inputMeasure.style.width !== style.width) inputMeasure.style.width = style.width;
+  // Measure at the compact width even after expanding, so wrapping cannot flip the layout back and forth.
+  const row = input.closest(".composer-row");
+  const phone = matchMedia("(max-width: 700px)").matches;
+  const gap = parseFloat(getComputedStyle(row).columnGap);
+  const buttons = [...row.querySelectorAll(":scope > button")].filter(button => button.getClientRects().length);
+  const compactWidth = row.clientWidth - buttons.reduce((width, button) => width + button.offsetWidth, 0) - buttons.length * gap;
+  inputMeasure.style.width = phone ? `${compactWidth}px` : style.width;
   inputMeasure.value = input.value;
-  const height = Math.ceil(inputMeasure.scrollHeight + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth));
+  const border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+  const compactHeight = Math.ceil(inputMeasure.scrollHeight + border);
+  row.classList.toggle("multiline", phone && compactHeight > parseFloat(style.minHeight) + 1);
+  inputMeasure.style.width = getComputedStyle(input).width;
+  const height = Math.ceil(inputMeasure.scrollHeight + border);
   const maxHeight = matchMedia("(min-width: 1024px)").matches ? Math.min(innerHeight * 0.4, 360) : 160;
   const nextHeight = `${Math.min(height, maxHeight)}px`;
   const overflowY = height > maxHeight ? "auto" : "hidden";

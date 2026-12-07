@@ -2,6 +2,45 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
 
+test("phone composer puts controls below multiline text without shrinking icons", { timeout: 120_000 }, async t => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(node.url);
+  await page.getByTestId("login-username-input").fill(environment.username);
+  await page.getByTestId("login-password-input").fill(environment.password);
+  await page.getByTestId("login-submit-button").click();
+  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
+  await page.locator(".session-card", { hasText: "Thread-Based Agent Builder" }).first().click();
+  const input = page.getByTestId("chat-message-input");
+  await page.waitForFunction(() => !document.querySelector<HTMLTextAreaElement>("#messageInput")!.disabled);
+  const geometry = () => page.evaluate(() => {
+    const input = document.querySelector("#messageInput")!.getBoundingClientRect();
+    const attach = document.querySelector("#attachButton")!.getBoundingClientRect();
+    const commands = document.querySelector("#savedCommandsButton")!.getBoundingClientRect();
+    const send = document.querySelector("#sendButton")!.getBoundingClientRect();
+    return {
+      input: { x: input.x, y: input.y, width: input.width, height: input.height },
+      attach: { x: attach.x, y: attach.y, width: attach.width, height: attach.height },
+      commands: { x: commands.x, y: commands.y, width: commands.width, height: commands.height },
+      send: { x: send.x, y: send.y, width: send.width, height: send.height },
+    };
+  });
+  await input.fill("Short draft");
+  const short = await geometry();
+  assert.ok(short.attach.y < short.input.y + short.input.height, "short input shares the controls row");
+  await input.fill("A long draft that wraps on a phone screen and must leave enough room to read and edit the whole message. ".repeat(3));
+  await page.waitForFunction(() => document.querySelector(".composer-row")!.classList.contains("multiline"));
+  const long = await geometry();
+  assert.ok(long.input.y + long.input.height <= long.attach.y, "text occupies its own row");
+  assert.ok(long.input.width > short.input.width, "text gains the width previously used by controls");
+  assert.ok(long.attach.width >= 40 && long.commands.width >= 40 && long.send.width >= 40, "controls retain touch width");
+  assert.ok(long.commands.x + long.commands.width <= long.send.x, "controls do not overlap");
+  await input.fill("Short draft");
+  await page.waitForFunction(() => !document.querySelector(".composer-row")!.classList.contains("multiline"));
+  const back = await geometry();
+  assert.ok(back.attach.y < back.input.y + back.input.height, "short text returns to one row");
+});
+
 test("the composer fits empty and wrapped text when appearance size changes", { timeout: 120_000 }, async t => {
   const { page, environment, node } = await nativeUiFixture(t);
   const errors: string[] = [];
