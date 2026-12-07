@@ -4,6 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 
 const REFUSAL = "Wait for the current turn to finish before deleting";
+const CONFLICTED = "Two machines claim this conversation: open it and choose Take ownership, then delete it";
 const load = async (file: string) => (await readFile(file, "utf8")).replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
 const apiSource = await load("public/app/api.js");
 const marksSource = await load("public/app/control-marks.js");
@@ -42,8 +43,20 @@ test("a delete refused because the turn is running is a warning, with no error r
   assert.deepEqual(one.warnings, ["“busy” was not deleted. Wait for its current turn to finish."]);
 });
 
+test("a delete refused because two machines claim the conversation is a warning, with no error report", async () => {
+  const one = client({ claimed: { status: 409, error: CONFLICTED } });
+  await one.remove("claimed");
+  assert.deepEqual(one.reported, []);
+  assert.deepEqual(one.errors, []);
+  assert.deepEqual(one.warnings, ["“claimed” was not deleted. Two machines claim it: open it and choose Take ownership, then delete it."]);
+  const bulk = client({ claimed: { status: 409, error: CONFLICTED }, busy: { status: 409, error: REFUSAL } });
+  await bulk.remove("claimed", "busy", "fine");
+  assert.deepEqual(bulk.reported, []);
+  assert.deepEqual(bulk.warnings, ["Not deleted: 1 of 3. Wait for the current turn to finish.", "Not deleted: 1 of 3. Two machines claim them: open each one and choose Take ownership, then delete it."]);
+});
+
 test("other delete failures are still reported", async () => {
-  for (const answer of [{ status: 409, error: "Conversation owner is unavailable" }, { status: 500, error: "Disk full" }, { status: 500, error: REFUSAL }]) {
+  for (const answer of [{ status: 409, error: "Conversation owner is unavailable" }, { status: 500, error: "Disk full" }, { status: 500, error: REFUSAL }, { status: 500, error: CONFLICTED }]) {
     const failing = client({ broken: answer });
     await failing.remove("broken");
     assert.equal(failing.reported.length, 1, answer.error);
