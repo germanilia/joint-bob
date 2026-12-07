@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.363.4 — 2026-12-07
+
+- **"Only conversations I'm in" keeps the notifications you turned on:** with the setting on (the default), a conversation with no recorded author, such as one from before authors were kept, sent no notification even when you had turned its notifications on. Only a conversation other people wrote in and you did not is kept quiet now.
+- **Fewer agent runs in tests:** test machines no longer ask an agent to name each conversation after a turn, so tests that count agent runs see only the runs they made.
+
 ## 2.363.3 — 2026-12-07
 
 - **A GitHub account filled in wrong says what to fix:** saving a GitHub account whose App private key was not an RSA key failed as a server error and was sent as an error report. The save is now refused beside the Save button with "GitHub App private key must be a valid RSA private key: paste the whole .pem file GitHub downloaded for the app, including its BEGIN and END lines". The other GitHub account checks (App and installation IDs, SSH key format, owners, SSH host, git access) are refused with their message the same way.

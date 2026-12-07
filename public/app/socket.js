@@ -1,4 +1,4 @@
-import { isMine } from "./mine-filter.js";
+import { isOthers } from "./mine-filter.js";
 import { reloadTravellingPreferences } from "./roaming.js";
 import { isTranscriptConflict, reconcileTranscriptConflict } from "./transcript-conflict.js";
 import { loadWorktrees, refreshWorktreesSoon } from "./worktrees.js";
@@ -908,7 +908,7 @@ async function refreshSessionSnapshot(projectId, poll = false) {
     listedRevision = body.revision ? { projectId, revision: body.revision } : null;
     const sessions = withPendingSessionChanges(projectId, body.sessions, askedAt);
     // "Only conversations I'm in" (Settings → Notifications) keeps other people's conversations quiet.
-    const newlyNeedsReview = sessions.some((session) => session.reviewState === "needs_review" && previousStates.get(session.path) !== "needs_review" && (!state.notifyOnlyMine || isMine(session)));
+    const newlyNeedsReview = sessions.some((session) => session.reviewState === "needs_review" && previousStates.get(session.path) !== "needs_review" && (!state.notifyOnlyMine || !isOthers(session)));
     state.sessions = sessions;
     state.sessionsProjectId = projectId;
     if (sessions.some((session) => session.cronTaskId && !state.knownCronTaskIds.has(session.cronTaskId))) {

@@ -202,10 +202,11 @@ export async function notifyPendingReviews(projectId: string): Promise<void> {
     if (!username) continue;
     const sessions = await listProjectSessionsWithReviewState(project, userId, username);
     const preferences = conversationNotifications(username, projectId);
-    // "Only conversations I'm in" (Settings → Notifications, on unless turned off): a conversation the person never wrote in stays quiet.
+    // "Only conversations I'm in" (Settings → Notifications, on unless turned off): a conversation others wrote in and the person
+    // did not stays quiet. One with no recorded author is nobody else's, so a notification turned on for it still comes.
     const onlyMine = getUserPreferences(userId).notifyOnlyMine;
     for (const session of sessions.filter((candidate) => candidate.reviewState === "needs_review" && !candidate.running && candidate.updatedAt)) {
-      if (onlyMine && !session.authorIds?.includes(username)) continue;
+      if (onlyMine && session.authorIds?.length && !session.authorIds.includes(username)) continue;
       const conversationId = notificationConversationId(session);
       const preference = preferences.get(conversationId);
       if (!preference?.enabled) continue;

@@ -10,6 +10,9 @@ const listeners = new Set();
 
 export const mineOnly = () => onlyMine;
 export const isMine = (entry) => Boolean(state.accountId && entry.authorIds?.includes(state.accountId));
+/** Other people wrote in it and the person did not: what "Only conversations I'm in" keeps quiet. A conversation with no
+    recorded author is nobody else's, so a notification the person turned on for it still comes. */
+export const isOthers = (entry) => Boolean(entry.authorIds?.length && !isMine(entry));
 /** What a list keeps: everything, or only mine. */
 export const passesMine = (entry) => !onlyMine || isMine(entry);
 export function onMineChange(listener) { listeners.add(listener); }

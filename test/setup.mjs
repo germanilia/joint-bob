@@ -54,6 +54,7 @@ process.env.JOINT_BOB_BIND_HOST = "127.0.0.1";
 // summary never opens an agent session (and an extra engine run) the test did not ask for;
 // tests about summaries pass their own writer.
 process.env.JOINT_BOB_DIGEST_GENERATOR ??= path.resolve("test/fixtures/digest-generator.mjs");
+process.env.JOINT_BOB_CONVERSATION_NAMING_AGENT ??= path.resolve("test/fixtures/naming-agent.mjs");
 // Nodes start without workspaces; test fixtures create projects in these two.
 process.env.JOINT_BOB_TEST_DEFAULT_WORKSPACES = "1";
 // Native-service launch settings must not leak into disposable test fixtures.
