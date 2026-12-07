@@ -187,8 +187,12 @@ export const state = {
   installDismissed: false,
   notificationsEnabled: false,
   completionSound: "chime",
+  /** Notifications and the completion sound only for conversations the person wrote in (Settings → Notifications). */
+  notifyOnlyMine: true,
   authenticated: false,
   username: "",
+  /** The signed-in person's account id: their own conversations are the ones it wrote in (mine-filter.js). */
+  accountId: "",
   email: "",
   role: null,
   needsEmail: false,

@@ -176,6 +176,7 @@ export const elements = {
   saveAutoRespondButton: document.querySelector("#saveAutoRespondButton"),
   notificationToggleButton: document.querySelector("#notificationToggleButton"),
   completionSoundSelect: document.querySelector("#completionSoundSelect"),
+  notifyOnlyMineToggle: document.querySelector("#notifyOnlyMineToggle"),
   previewSoundButton: document.querySelector("#previewSoundButton"),
   renameSessionButton: document.querySelector("#renameSessionButton"),
   projectRenameDialog: document.querySelector("#projectRenameDialog"),

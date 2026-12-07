@@ -36,6 +36,8 @@ import { markSessionReviewed } from "./reviews.js";
 import { elements } from "./elements.js";
 import { currentMobileView, setMobileView } from "./layout.js";
 import { startGlobalConversation } from "./new-session.js";
+import { openMobileProjectFilters } from "./focus-project-controls.js";
+import { createMineToggle } from "./mine-filter.js";
 import { createAutomationToggle, shownCard, createInboxSelection, createInboxToolbar, createProjectFilter, filterInbox, inChosenProjects, inboxFilterKey, inboxMode, inboxSignature, isSelected, isSelecting, onInboxView, resetInboxFilters, setInboxMode, sourceName, toggleSelected } from "./inbox-filters.js";
 import { drawChunked } from "./long-scroll.js";
 import { openQuickNote } from "./quick-notes.js";
@@ -842,7 +844,7 @@ const phoneWidth = matchMedia("(max-width: 700px)");
 // The desktop column lists every project unless some are chosen here (the board's project chips, as one box).
 const columnFilter = createProjectFilter({ id: "inboxColumn", allCards });
 const columnSelection = createInboxSelection({ id: "inboxColumn", allCards, afterChange: refreshAfterChange, redraw: redrawBoard });
-columnTools.append(modeBar, columnFilter.root, createAutomationToggle("inboxColumn-automations"), columnSelection.selectButton, columnSelection.bar);
+columnTools.append(modeBar, columnFilter.root, createMineToggle("inboxColumn-mine"), createAutomationToggle("inboxColumn-automations"), columnSelection.selectButton, columnSelection.bar);
 function placeColumnNotes() {
   if (phoneWidth.matches) { phoneToolbar.root.before(systemStrip, movesJobPanel); return; }
   const side = byId("workspaceSide");
@@ -1466,14 +1468,15 @@ async function loadMachine() {
 // The state chips, the label and cluster lists, Show done, Show scheduled and Mark all reviewed took half of the
 // column, leaving room for one or two conversations. On the desktop they sit behind the Filters button beside the
 // search box (styles: #conversationListPane.filters-open); the button counts the filters that are on, so a narrowed
-// list never looks like the whole list. The choice is kept. The phone keeps its own filter sheet.
+// list never looks like the whole list. The choice is kept. On the phone the same button opens the filter sheet.
 const FILTERS_OPEN_KEY = "joint-bob-conversation-filters-open";
 const filtersPane = byId("conversationListPane");
 const filtersToggle = byId("conversationFiltersToggle");
 const filtersCount = byId("conversationFiltersCount");
 
 function filtersOn() {
-  return filtersPane.querySelectorAll("#chatFilters button.active:not([data-filter='all']), #conversationFilterRow .multi-select:not([hidden]) > .multi-select-trigger:not(.empty), .done-filter input:checked").length;
+  // On a phone the controls wait in the filter sheet (focus-project-controls.js), so they are found wherever they are.
+  return document.querySelectorAll("#chatFilters button.active:not([data-filter='all']), #conversationFilterRow .multi-select:not([hidden]) > .multi-select-trigger:not(.empty), :is(#conversationListPane, #focusProjectFilters) .done-filter input:checked").length;
 }
 let filtersShown = -1;
 function syncFilters() {
@@ -1492,6 +1495,7 @@ function setFiltersOpen(open) {
   filtersToggle.setAttribute("aria-expanded", String(open));
 }
 filtersToggle.addEventListener("click", () => {
+  if (openMobileProjectFilters()) return;
   const open = !filtersPane.classList.contains("filters-open");
   setFiltersOpen(open);
   try { localStorage.setItem(FILTERS_OPEN_KEY, open ? "1" : "0"); } catch { /* private mode: the choice lasts the page */ }

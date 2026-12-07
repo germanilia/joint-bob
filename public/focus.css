@@ -43,6 +43,12 @@ body.focus-ui #abortButton:disabled { display: none; }
 body.focus-ui .conversation-search-row { display: flex; align-items: center; gap: 8px; margin: 10px 16px 4px; }
 body.focus-ui .conversation-search-row .conversation-search { display: flex; flex: 1; min-width: 0; margin: 0; }
 body.focus-ui #conversationSearchCreateButton { display: inline-grid; flex: 0 0 44px; height: 44px; color: var(--accent); font-size: 26px; }
+/* The project's filters wait in a sheet on the phone; this button beside the search opens it and counts the ones that are on. */
+body.focus-ui #conversationFiltersToggle { position: relative; display: inline-grid; flex: 0 0 44px; place-items: center; height: 44px; color: var(--muted); }
+body.focus-ui #conversationFiltersToggle svg { width: 20px; height: 20px; }
+body.focus-ui #conversationFiltersToggle.on { color: var(--accent); }
+body.focus-ui #conversationFiltersToggle .conversation-filters-count { position: absolute; top: 4px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 99px; background: var(--accent); color: var(--surface); font: 600 11px/16px var(--sans); }
+body.focus-ui #conversationFiltersToggle .conversation-filters-count[hidden] { display: none; }
 body.focus-ui #chatsPanel .panel-bar { min-height: 52px; padding-block: 4px; }
 body.focus-ui :is(#projectPath, #chatsRecentSessionsButton, #chatsRunningConversationsButton),
 body.focus-ui #conversationListPane .live-row { display: none; }

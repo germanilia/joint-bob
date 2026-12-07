@@ -584,6 +584,7 @@ async function loadSettings() {
   elements.settingsEndConversationPrompt.value = settings.conversationCommands.end.prompt;
   renderSavedCommands(settings.conversationCommands.presets || []);
   elements.completionSoundSelect.value = state.completionSound;
+  elements.notifyOnlyMineToggle.checked = state.notifyOnlyMine;
   syncNotifyButton();
   if (!admin) return;
   elements.settingsRemoteTerminalTwins.checked = settings.remoteTerminal.twins;

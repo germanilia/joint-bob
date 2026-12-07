@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.363.0 — 2026-12-07
+
+- **A conversation names itself:** after a turn, the agent that ran it gives the conversation a short title and one of your labels, unless you already named or labelled it. It is asked separately, so the conversation never sees the question, and your own title or label is never replaced. Choosing "Unclassified" yourself counts as a choice.
+- **Only mine:** the Inbox's filters (on the phone, the desktop column and Show all) and a project's conversation list have an "Only mine" choice that keeps only the conversations you wrote in. Both lists share the one choice, and the phone's Filter counts it.
+- **Filters on a phone's project list:** a project's conversations on a phone have a Filter button beside the search, with a count of the filters in use. It opens the project's filters, which were only reachable from the project's ⋯ menu before.
+- **Notifications only for conversations you're in:** Settings → Notifications has "Only conversations I'm in", on unless you turn it off. Notifications and the completion sound then come only from conversations you wrote in, not from other people's. A conversation's "Notify me" switch says so when this keeps it quiet.
+- **Ready to type:** a conversation opened with a mouse or trackpad puts the cursor in the message box, so you can type without clicking it first. On a touch screen the keyboard stays closed until you tap the box.
+
 ## 2.362.20 — 2026-12-07
 
 - **A refused secret account form no longer raises an error report:** when the server refuses a secret account (for example a Cloudflare account with a variable Cloudflare accounts do not take), the reason shows beside Save as before, without an extra error toast and without sending an error report. The remaining refusals while saving an account (a missing website origin, a new variable added without its value while editing, a certificate that does not match its key) are also refused with their message instead of failing as a server error.

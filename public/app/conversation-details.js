@@ -3,6 +3,7 @@
 // Ask (side chat, renamed from btw), Git (all-on-screen pipelines/PRs/changed files + sub-tabs,
 // no separate modal needed), and Story (promoted to top level).
 // Files moved out to the conversation top header ⋯ menu; Podcast playback moved to the top bar.
+import { isMine } from "./mine-filter.js";
 import { fetchBackgroundTaskOutput, stopBackgroundTaskInline, subscribeBackgroundTasks } from "./background-tasks.js";
 import { initDetailsGit, refreshDetailsGit, resetDetailsGit, setGitSubtab } from "./details-git.js";
 import { initDetailsStory, refreshDetailsStory, resetDetailsStory } from "./details-story.js";
@@ -224,6 +225,11 @@ function syncSwitches() {
   autoSwitch.setAttribute("aria-checked", String(elements.autoRespondButton.classList.contains("active")));
   autoSwitch.disabled = elements.autoRespondButton.disabled;
   notifySwitch.setAttribute("aria-checked", String(elements.notifyButton.getAttribute("aria-pressed") === "true"));
+  // Settings → Notifications can keep conversations the person never wrote in quiet; the switch says so rather than staying silent.
+  const session = state.sessions?.find((item) => item.id === state.activeSessionId || item.path === state.activeSessionPath);
+  notifySwitch.title = state.notifyOnlyMine && session && !isMine(session)
+    ? "You have not written in this conversation, and Settings → Notifications notifies only conversations you're in"
+    : "A notification on this device when a conversation needs review";
 }
 // Auto respond needs instructions, so its switch opens the same dialog its menu item does.
 autoSwitch.addEventListener("click", () => elements.autoRespondButton.click());

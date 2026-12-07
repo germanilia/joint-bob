@@ -53,7 +53,8 @@ import { sessionDoneOverrides, setSessionTitle } from "../names.js";
 import { conversationScopeId, genericSecretEnvironment, getScopeSecretAccounts } from "../secrets.js";
 import { getProjectLock } from "../project-locks.js";
 import { catchUpGitHead } from "../git-catch-up.js";
-import { getSettings } from "../settings.js";
+import { getSettings, personalSettings } from "../settings.js";
+import { nameConversationAfterTurn } from "./conversation-naming.js";
 import { promptQueuePaused, setPromptQueuePaused, assertQueuedPromptEditor, QueuedPromptEditorError, takesOverQueuedPrompt, beginQueuedPrompt, bumpRoutingPromptCount, cancelQueuedPrompt, claimQueuedPrompt, editQueuedPrompt, enqueuePrompt, initializeRoutingScope, listQueuedPrompts, mergeQueuedPrompts, prioritizeQueuedPrompt, queuedSettingsSchema, readQueueSettings, readRoutingState, recordQueueSettings, recordRoutingEval, resetQueuedPromptAttempt, setRoutingMode, swapQueuedPrompts, type QueuedPrompt, type QueuedSettings, type RoutingScope } from "../prompt-queue.js";
 import { queuedAttachments } from "../queued-attachments.js";
 import { describeImage } from "../attachment-digest.js";
@@ -410,6 +411,24 @@ export async function resolveSubscriptionPool(request: SubscriptionPoolRequest):
   return { id: pool.id, name: pool.name, nodeName: local.name, harnessId: engine, fallbackModels: pool.fallbackModels, sameProviderOnly: engine === "claude" || engine === "antigravity",
     candidates: profiles.map((profile) => ({ profileId: profile.id, provider: profile.provider, label: profile.label, poolId: pool.id, profile })) };
 }
+/**
+ * Lets the turn's own agent and model title and classify the conversation when nobody has (conversation-naming.ts).
+ * A side job after the turn has ended: whatever goes wrong in it is logged, and never fails or holds up the turn.
+ */
+function nameAfterTurn(connection: HarnessChatConnection): void {
+  Promise.resolve().then(() => {
+    const messages = connection.shared.session.messages;
+    const request = messages.find((message) => message.role === "user" && message.source !== "runtime")?.text ?? "";
+    const answer = [...messages].reverse().find((message) => message.role === "assistant" && message.source !== "runtime")?.text ?? "";
+    const { provider, modelId } = connection.shared.session.settings();
+    return nameConversationAfterTurn({
+      projectId: connection.project.id, conversationId: connection.conversationId, cwd: connection.cwd, harnessId: connection.engine,
+      provider, modelId, request, answer, labels: personalSettings().conversationLabels,
+    });
+  }).then((saved) => { if (saved) broadcastToProject(connection.project.id, { type: "sessionsChanged" }); })
+    .catch((error) => console.warn("Conversation naming failed", chatErrorMessage(error)));
+}
+
 function resolveTurnSubscriptionPool(connection: HarnessChatConnection, queued: { settings?: QueuedSettings | null; automationProfile?: QueuedPrompt["automationProfile"]; author?: MessageAuthor },
   engine = queued.settings?.harnessId ?? connection.engine, provider = queued.settings?.provider ?? connection.shared.session.settings().provider): Promise<TurnSubscriptionPool | undefined> {
   return resolveSubscriptionPool({
@@ -1111,6 +1130,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       if (finishSilentReview) await finishSilentReview();
       outcome = "completed";
       completed = true;
+      if (!queued.systemEventId) nameAfterTurn(connection);
     } catch (error) {
       // Another turn (an update recovery, a compaction) started on the harness while this prompt was being
       // prepared. This one never reached it, so it stays queued and the drain starts it once that turn ends.

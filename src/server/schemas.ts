@@ -419,6 +419,7 @@ export const userPreferencesSchema = z.object({
   theme: z.enum(["light", "dark"]).nullable().optional(),
   notificationsEnabled: z.boolean().optional(),
   completionSound: z.enum(["off", "chime", "bell"]).optional(),
+  notifyOnlyMine: z.boolean().optional(),
   terminalDock: z.object({
     orientation: z.enum(["horizontal", "vertical"]),
     horizontalSize: z.number().int().min(180).max(2500),

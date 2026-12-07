@@ -4,6 +4,7 @@ import { visibleTaskMessages } from "../background-task-messages.js";
 import WebSocket from "ws";
 import { accountIdForUser } from "../auth.js";
 import { getClusterNode } from "../cluster.js";
+import { getUserPreferences } from "../preferences.js";
 import { claimConversationNotification, conversationNotifications, finishConversationNotification, notificationConversationId } from "../conversation-notifications.js";
 import { listPushSubscriberUserIds, notifyConversationReview, reviewNotificationBody } from "../push.js";
 import { type ReplicationBatch, replicationInvalidations } from "../replication.js";
@@ -150,7 +151,7 @@ export function wakeQueuedConversations(): void {
    event that change a conversation list (or which conversations a person's list includes)
    mark the lists kept in session-listing-revisions.ts, and most of them name their project;
    one that names none marks them all. Pages are told as before. */
-const LISTING_EVENTS = new Set(["name.override", "conversation.ownership", "conversation.record", "conversation.queue", "conversation.goal", "conversation.review", "conversation.notification", "user.pin", "user.recent"]);
+const LISTING_EVENTS = new Set(["name.override", "conversation.ownership", "conversation.record", "conversation.author", "conversation.queue", "conversation.goal", "conversation.review", "conversation.notification", "user.pin", "user.recent"]);
 export function broadcastReplicationInvalidations(events: ReplicationBatch["events"]): void {
   for (const event of events) {
     if (!LISTING_EVENTS.has(event.entityType)) continue;
@@ -201,7 +202,10 @@ export async function notifyPendingReviews(projectId: string): Promise<void> {
     if (!username) continue;
     const sessions = await listProjectSessionsWithReviewState(project, userId, username);
     const preferences = conversationNotifications(username, projectId);
+    // "Only conversations I'm in" (Settings → Notifications, on unless turned off): a conversation the person never wrote in stays quiet.
+    const onlyMine = getUserPreferences(userId).notifyOnlyMine;
     for (const session of sessions.filter((candidate) => candidate.reviewState === "needs_review" && !candidate.running && candidate.updatedAt)) {
+      if (onlyMine && !session.authorIds?.includes(username)) continue;
       const conversationId = notificationConversationId(session);
       const preference = preferences.get(conversationId);
       if (!preference?.enabled) continue;

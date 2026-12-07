@@ -99,6 +99,15 @@ export function conversationAuthors(projectId: string, conversationId: string): 
   return (db.prepare("SELECT DISTINCT account_id FROM conversation_message_authors WHERE project_id = ? AND conversation_id = ?").all(resolveProjectAlias(db, projectId), conversationId) as unknown as Array<{ account_id: string }>).map((row) => row.account_id);
 }
 
+/** Everyone who has written in each of a project's conversations, by conversation id. */
+export function projectConversationAuthors(projectId: string): Map<string, string[]> {
+  const db = authorDatabase();
+  const rows = db.prepare("SELECT DISTINCT conversation_id, account_id FROM conversation_message_authors WHERE project_id = ?").all(resolveProjectAlias(db, projectId)) as unknown as Array<{ conversation_id: string; account_id: string }>;
+  const authors = new Map<string, string[]>();
+  for (const row of rows) authors.set(row.conversation_id, [...authors.get(row.conversation_id) ?? [], row.account_id]);
+  return authors;
+}
+
 /** The text the agent receives: tagged with its author once a second person writes. */
 export function authoredPromptText(projectId: string, conversationId: string, text: string, author: MessageAuthor | undefined): string {
   if (!author) return text;

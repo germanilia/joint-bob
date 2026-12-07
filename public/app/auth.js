@@ -73,6 +73,7 @@ export function showSignedOut() {
   state.authenticated = false;
   state.preferencesLoaded = false;
   state.username = "";
+  state.accountId = "";
   state.csrfToken = "";
   state.mustChangePassword = false;
   state.activeProjectId = null;
@@ -142,6 +143,7 @@ function applyAuthStatus(status) {
   elements.loginUsernameInput.required = true;
   state.authenticated = status.authenticated;
   state.username = status.username || "";
+  state.accountId = status.accountId || "";
   state.email = status.email || "";
   state.role = status.role || null;
   state.needsEmail = status.authenticated === true && status.needsEmail === true;
@@ -208,6 +210,7 @@ export async function initializeApplication() {
   state.installDismissed = preferences.installDismissed;
   state.notificationsEnabled = preferences.notificationsEnabled;
   state.completionSound = preferences.completionSound;
+  state.notifyOnlyMine = preferences.notifyOnlyMine;
   state.activeProjectId = preferences.activeProjectId;
   state.activeSessionPath = preferences.activeSessionPath;
   state.activeSessionId = preferences.activeSessionId;

@@ -1,3 +1,4 @@
+import { isMine } from "./mine-filter.js";
 import { reloadTravellingPreferences } from "./roaming.js";
 import { isTranscriptConflict, reconcileTranscriptConflict } from "./transcript-conflict.js";
 import { loadWorktrees, refreshWorktreesSoon } from "./worktrees.js";
@@ -208,7 +209,12 @@ function websocketUrl(sessionPath) {
   return url.toString();
 }
 
+/* A conversation the person opened is ready for typing as soon as it connects, without a click in the message box. Not after
+   a reconnect or an open done behind another view (keepView), and not on a touch screen, where the keyboard would cover it. */
+let focusComposerWhenReady = false;
+
 export function openSession(sessionPath, title = "New conversation", preserveChat = false, reviewHighlightAfter = null, keepView = false) {
+  focusComposerWhenReady = !preserveChat && !keepView;
   // The list renders before harness metadata arrives, and the engine is resolved from it below.
   // Opening without it threw after "Connecting…" was already on screen, with nothing left to retry.
   if (!state.harnesses.length) {
@@ -416,6 +422,8 @@ export function handleSocketPayload(payload, scrollOnReady = false) {
     setComposerEnabled(true);
     renderConversationLock();
     if (openingDraft && !pendingWorktree && scrollOnReady) elements.messageInput.focus({ preventScroll: true });
+    else if (!openingDraft && scrollOnReady && focusComposerWhenReady && matchMedia("(pointer: fine)").matches && !elements.messageInput.disabled) elements.messageInput.focus({ preventScroll: true });
+    focusComposerWhenReady = false;
     state.activeSessionId = payload.sessionId || state.activeSessionId;
     state.activeConversationId = payload.conversationId || payload.sessionId || null;
     state.newSessionRoutingScope = null;
@@ -899,7 +907,8 @@ async function refreshSessionSnapshot(projectId, poll = false) {
     if (body.unchanged) return;
     listedRevision = body.revision ? { projectId, revision: body.revision } : null;
     const sessions = withPendingSessionChanges(projectId, body.sessions, askedAt);
-    const newlyNeedsReview = sessions.some((session) => session.reviewState === "needs_review" && previousStates.get(session.path) !== "needs_review");
+    // "Only conversations I'm in" (Settings → Notifications) keeps other people's conversations quiet.
+    const newlyNeedsReview = sessions.some((session) => session.reviewState === "needs_review" && previousStates.get(session.path) !== "needs_review" && (!state.notifyOnlyMine || isMine(session)));
     state.sessions = sessions;
     state.sessionsProjectId = projectId;
     if (sessions.some((session) => session.cronTaskId && !state.knownCronTaskIds.has(session.cronTaskId))) {

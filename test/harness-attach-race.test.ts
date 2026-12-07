@@ -89,6 +89,8 @@ function fixture(overrides: Record<string, any> = {}) {
     summaryPolicyView: () => ({ updates: "manual", writer: "automatic", from: "this machine" }),
     storedDigest: () => undefined, requestDigestQuietly: () => {}, conversationLiveModel: () => ({ harnessId: "pi" }),
     getSettings: () => ({ conversationCommands: [], digestAttachments: false }),
+    // Naming the conversation after a turn is its own job (conversation-naming.ts); here nobody's labels and nothing to name.
+    personalSettings: () => ({ conversationLabels: [] }), nameConversationAfterTurn: async () => false,
     listConversationSegments: async () => [],
     send: (client: any, frame: any) => { if (client.readyState === 1) client.frames.push(structuredClone(frame)); },
     promptQueuePaused: () => false,

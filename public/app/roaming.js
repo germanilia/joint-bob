@@ -15,6 +15,7 @@ export async function reloadTravellingPreferences() {
   try {
     applyTerminalDockPreference(preferences.terminalDock);
     state.completionSound = preferences.completionSound;
+    state.notifyOnlyMine = preferences.notifyOnlyMine;
     state.gitReviewer = preferences.gitReviewer;
     setPanelCollapsed("projects", Boolean(preferences.projectsPanelCollapsed));
     setPanelCollapsed("chats", Boolean(preferences.chatsPanelCollapsed));

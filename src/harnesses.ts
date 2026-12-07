@@ -3,6 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { isInternalSession } from "./internal-sessions.js";
 import { titleCase } from "./session-title.js";
+import { projectConversationAuthors } from "./message-authors.js";
 import { sessionClassificationOverrides, sessionColorOverrides, sessionDoneOverrides, sessionFeedbackOverrides, sessionTitleOverrides } from "./names.js";
 import { privateConversationVisible } from "./conversation-privacy.js";
 import { actingAccount } from "./account-context.js";
@@ -397,11 +398,12 @@ interface ConversationLabels {
   doneMarks: Record<string, string>;
   feedback: Awaited<ReturnType<typeof sessionFeedbackOverrides>>;
   autoResponders: Awaited<ReturnType<typeof autoRespondListing>>;
+  authors: Map<string, string[]>;
 }
 
 function conversationLabels(projectId: string): Promise<ConversationLabels> {
   return Promise.all([sessionTitleOverrides(), sessionColorOverrides(), sessionClassificationOverrides(), sessionDoneOverrides(), autoRespondListing(projectId), sessionFeedbackOverrides()])
-    .then(([overrides, colors, classifications, doneMarks, autoResponders, feedback]) => ({ overrides, colors, classifications, doneMarks, autoResponders, feedback }));
+    .then(([overrides, colors, classifications, doneMarks, autoResponders, feedback]) => ({ overrides, colors, classifications, doneMarks, autoResponders, feedback, authors: projectConversationAuthors(projectId) }));
 }
 
 /**
@@ -435,6 +437,7 @@ function groupConversation(conversationId: string, segments: Array<{ session: Se
     ...(classifications[conversationId] ? { classification: classifications[conversationId] } : {}),
     ...(doneMarks[conversationId] ? { doneAt: doneMarks[conversationId] } : {}),
     ...(labels.feedback[conversationId] ? { feedback: labels.feedback[conversationId] } : {}),
+    ...(labels.authors.has(conversationId) ? { authorIds: labels.authors.get(conversationId) } : {}),
     ...(autoResponders[conversationId] ? { autoRespond: autoResponders[conversationId] } : {}),
     ...(createdAt ? { createdAt } : {}),
   };

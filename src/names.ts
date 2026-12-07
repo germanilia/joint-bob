@@ -286,6 +286,18 @@ export async function setSessionColor(conversationId: string, color: ProjectColo
   await setEntry("session_colors", conversationId, color ?? "");
 }
 
+/**
+ * What the person (or an automation) already chose for a conversation. A title is chosen
+ * while it is set; clearing it asks for the automatic one again. A classification is also
+ * chosen once it was cleared: "Unclassified" picked on purpose stays.
+ */
+export async function sessionNamingChoices(conversationId: string): Promise<{ titled: boolean; classified: boolean }> {
+  const db = await namesDatabase();
+  const set = (scope: OverrideScope) => Boolean(db.prepare("SELECT 1 FROM name_overrides WHERE scope = ? AND key = ?").get(scope, conversationId));
+  const cleared = (scope: OverrideScope) => Boolean(db.prepare("SELECT 1 FROM name_override_tombstones WHERE scope = ? AND key = ?").get(scope, conversationId));
+  return { titled: set("sessions"), classified: set("session_classifications") || cleared("session_classifications") };
+}
+
 /** Names a conversation the first time something owns it, without overwriting a rename. */
 export async function ensureSessionTitle(conversationId: string, title: string): Promise<void> {
   const overrides = await sessionTitleOverrides();
