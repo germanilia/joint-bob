@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.14 — 2026-12-07
+
+- **A form the automation editor refuses is said in the editor, without an error report:** when saving an automation is refused, for example a conversation title with an empty or unclosed `[placeholder]`, the reason still shows under the form, but the app no longer also raises an error toast and sends an error report.
+
 ## 2.363.13 — 2026-12-07
 
 - **A table an agent sends as code is readable in Telegram too:** when an answer wrapped its table in a code block, Telegram still showed it as raw `|` and `**`. A code block that holds only a table now becomes a bold header line and one bullet per row, like any other table.
