@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.6 — 2026-12-07
+
+- **Creating a worktree while GitHub refuses a GitHub App says why instead of failing as a server error:** when a GitHub App account attached to the project cannot get a token, creating a worktree is now refused with the reason, such as `HTTP 401`, instead of failing as a server error and sending an error report. The same applies to other requests that need the token.
+
 ## 2.363.5 — 2026-12-07
 
 - **A GitHub App account GitHub refuses no longer breaks Bob or the control center:** reading the decision model's key for Bob, the control center's system messages, its display agent and Guardian's Laya rules also asked GitHub for an App installation token. When GitHub refused one, each of them failed, and the control center's system messages were sent as an error report. Reading one key no longer asks GitHub for anything.

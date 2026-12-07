@@ -657,8 +657,12 @@ function mintInstallationTokenLater(cacheKey: string, account: GithubAccount): v
   appTokenRefreshes.set(cacheKey, refresh);
 }
 
-/** GitHub refused the App or could not be reached: the person settles that, so it is not a code fault to report. */
-export class GithubAppTokenError extends Error {}
+/** GitHub refused the App or could not be reached: the person settles that, so it is not a code fault to report.
+    A route that needs the token, such as creating a worktree, answers 400 with the reason. */
+export class GithubAppTokenError extends Error {
+  readonly expose = true;
+  readonly status = 400;
+}
 
 function installationToken(account: GithubAccount): string {
   const app = account.app!;
