@@ -133,6 +133,23 @@ test("ignored paths are dropped before they count", () => {
   assert.equal(h.watcher.state, "watching", "ignored events must not degrade the share");
 });
 
+test("muted folder removals do not exhaust the worker-wide burst limit", () => {
+  const clock = manualClock();
+  const h = harness({ clock, burst: new BurstMonitor(1, clock) });
+  h.watcher.start();
+  h.watcher.mute("wt");
+  h.watcher.handle("rename", "wt/src/0.txt");
+  h.watcher.handle("rename", "wt/src/1.txt");
+  assert.equal(h.watcher.state, "watching");
+  h.watcher.unmute("wt");
+  h.watcher.handle("rename", "wt/src/2.txt");
+  h.watcher.handle("rename", "wt/src/3.txt");
+  assert.equal(h.watcher.state, "watching", "late removal events must remain ignored");
+  h.watcher.handle("change", "live.txt");
+  h.watcher.handle("change", "other.txt");
+  assert.equal(h.watcher.state, "degraded", "unmuted events still count toward a real burst");
+});
+
 test("a rename event lists its parent folder", () => {
   const h = harness();
   h.watcher.start();

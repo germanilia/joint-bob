@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, watch as fsWatch, type FSWatcher, type Stats } from "node:fs";
+import { existsSync, lstatSync, readFileSync, watch as fsWatch, type FSWatcher, type Stats } from "node:fs";
 import path from "node:path";
 import { isSameOrInside, normalizeRelativePath, parentKey } from "./paths.js";
 import type { Clock } from "./types.js";
@@ -129,6 +129,7 @@ export class ShareWatcher {
   private dirty = new Map<string, "change" | "rename">();
   private listings = new Set<string>();
   private readonly muted = new Set<string>();
+  private readonly removed = new Set<string>();
   private perDirectory = new Map<string, number>();
   private events = 0;
   private firstAt = 0;
@@ -193,10 +194,17 @@ export class ShareWatcher {
     this.unwatchDirectory(key);
   }
 
-  unmute(key: string): void { this.muted.delete(key); }
+  unmute(key: string): void {
+    this.muted.delete(key);
+    if (!existsSync(this.abs(key))) this.removed.add(key);
+  }
 
   private isMuted(key: string): boolean {
     for (const prefix of this.muted) if (isSameOrInside(key, prefix)) return true;
+    for (const prefix of this.removed) {
+      if (existsSync(this.abs(prefix))) { this.removed.delete(prefix); continue; }
+      if (isSameOrInside(key, prefix)) return true;
+    }
     return false;
   }
 
@@ -237,8 +245,6 @@ export class ShareWatcher {
   /** One fs.watch event. Public so tests can drive the classification, counting and debounce directly. */
   handle(eventType: string, relative: string | null): void {
     if (this.stateValue !== "watching") return;
-    this.options.burst.record(this);
-    if (this.stateValue !== "watching") return;
     // FSEvents without a name means it could not say what changed.
     if (relative === null || relative === "") { if (relative === null) this.degrade("The folder watcher lost track of changes"); return; }
     const spelled = path.sep === "/" ? relative : relative.split(path.sep).join("/");
@@ -248,6 +254,8 @@ export class ShareWatcher {
     if (this.options.suppression.matches(this.options.key, key, () => {
       try { return lstatSync(this.abs(spelled)); } catch (error) { if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return null; throw error; }
     })) return;
+    this.options.burst.record(this);
+    if (this.stateValue !== "watching") return;
     const now = this.options.clock.now();
     if (!this.timer) { this.firstAt = now; this.arm(this.tuning.debounceMs); }
     this.lastAt = now;
