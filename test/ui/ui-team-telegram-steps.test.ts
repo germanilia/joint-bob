@@ -44,7 +44,20 @@ test('the Telegram panel guides enrollment and group linking step by step', { ti
   await panel.getByText(`/bind ${code}`, { exact: true }).waitFor();
   assert.equal((await hook(`/bind@steps_bot ${code}`, { id: -5, type: 'supergroup' })).status, 200);
   await page.getByRole('button', { name: 'Confirm group -5' }).click({ timeout: 30_000 });
-  await panel.getByText('Linked: Group -5', { exact: true }).waitFor({ timeout: 30_000 });
+  const linked = panel.getByTestId('team-telegram-group--5');
+  await linked.getByText('· the team chat', { exact: true }).waitFor({ timeout: 30_000 });
+  assert.match(await linked.innerText(), /^Linked: Group -5/, 'the first linked group becomes the team chat by itself');
+  assert.match(await panel.innerText(), /one conversation[\s\S]*Anyone in the group can talk to the team/);
+  await page.getByTestId('team-tab-live').click();
+  await page.getByPlaceholder('Message the team and its Telegram group…').waitFor({ timeout: 30_000 });
+  assert.equal(await page.getByTestId('team-work-role').inputValue(), '', 'a message in the shared chat tags no one unless chosen, as in the group');
+  assert.deepEqual(await page.getByTestId('team-work-role').locator('option').first().innerText(), 'No one tagged');
+  await page.getByTestId('team-tab-settings').click();
+  await page.getByTestId('team-group-default--5').click();
+  await linked.getByRole('button', { name: 'Make it the team chat' }).waitFor({ timeout: 30_000 });
+  assert.equal((await api<any>(node, auth, 'GET', `/assistant-teams/${teamId}/telegram`)).body.defaultChat, null, 'the group is kept apart from the app');
+  await page.getByTestId('team-group-default--5').click();
+  await linked.getByText('· the team chat', { exact: true }).waitFor({ timeout: 30_000 });
   // The panel settles: nothing is drawn again once no answer from Telegram is awaited.
   const drawn = await panel.evaluate(node => new Promise<number>(resolve => {
     let changes = 0; const watch = new MutationObserver(list => { changes += list.length; });

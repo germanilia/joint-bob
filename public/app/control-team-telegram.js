@@ -44,7 +44,7 @@ export async function renderTeamTelegram(parent, base, fail, refresh) {
 function listeningChoice(current, choose) {
   const field = makeNode('fieldset', 'team-telegram-listening');
   field.dataset.testid = 'team-telegram-listening';
-  field.append(makeNode('legend', '', 'In the group, the team answers'));
+  field.append(makeNode('legend', '', "In the group, and in the app's chat when a group is the team chat, the team answers"));
   for (const [mode, title, detail] of [
     ['addressed', 'Only messages addressed to it', 'A /role call, a mention of the bot, or a reply to one of its messages. Everything else is left alone.'],
     ['all', 'The whole conversation', 'The team reads every message and decides what needs it. The bot needs privacy mode off in BotFather.'],
@@ -96,8 +96,8 @@ function connectedSteps(status, base, run, redraw, refresh) {
   }
   const you = step('2. Your Telegram account',
     makeNode('p', 'team-muted', status.enrolled
-      ? `Enrolled${me ? ` as ${me.name}` : ''}. The team answers you in Telegram, and you can link groups.`
-      : 'The team only answers Telegram accounts it knows, and only an enrolled account can link a group. Do this once per person.'),
+      ? `Enrolled${me ? ` as ${me.name}` : ''}. The team knows your messages in its groups are yours, and you can link groups.`
+      : 'Enroll once to link groups and so the team knows your messages are yours. Anyone in a linked group can talk to the team, enrolled or not.'),
     makeButton(status.enrolled ? 'Enroll a different Telegram account' : 'Enroll my Telegram identity', 'team-enroll', run(async () => {
       challenges.set(base, await api(`${base}/telegram/enrollment`, { method: 'POST', body: {} })); await redraw();
     })), ...enrollment, ...waiting('member'));
@@ -116,8 +116,20 @@ function connectedSteps(status, base, run, redraw, refresh) {
     })), ...binding, ...waiting('group'));
   if (!status.enrolled) groups.querySelector('[data-testid="team-group"]').disabled = true;
   const linked = makeNode('ul', 'team-telegram-groups');
-  for (const group of status.groups) linked.append(makeNode('li', '', `Linked: ${groupName(group)}`));
+  for (const group of status.groups) {
+    const shared = group.chatId === status.defaultChat;
+    const item = makeNode('li', '', `Linked: ${groupName(group)}`);
+    item.dataset.testid = `team-telegram-group-${group.chatId}`;
+    if (shared) item.append(' ', makeNode('strong', 'team-telegram-default', '· the team chat'));
+    item.append(' ', makeButton(shared ? 'Keep apart from the app' : 'Make it the team chat', `team-group-default-${group.chatId}`, run(async () => {
+      await api(`${base}/telegram/default`, { method: 'PUT', body: { chatId: shared ? null : group.chatId } }); await redraw(); refresh();
+    })));
+    linked.append(item);
+  }
   groups.append(status.groups.length ? linked : makeNode('p', 'team-muted', 'No group is linked yet.'));
+  if (status.groups.length) groups.append(makeNode('p', 'team-muted', status.defaultChat
+    ? "The team chat group and the team's chat in the app are one conversation: what is written in either shows in both, the answer too, and automation results are posted there. Anyone in the group can talk to the team."
+    : "Make a group the team chat to have it show the same conversation as the team's chat in the app."));
 
   const others = status.members.filter(member => !member.mine);
   const people = others.length ? [makeNode('p', 'team-muted', `Also enrolled: ${others.map(member => member.name).join(', ')}`)] : [];

@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { fixture } from './assistant-team-fixture.js';
+import { assignmentDatabase, publishTeamResult, readTeamWork, recoverTeamWork, startTeamAutomationRequest } from '../src/assistant-teams/assignments.js';
+import { postAppMessageToTeamGroup, teamChatView } from '../src/assistant-teams/app-group.js';
+import { listTeamOutbox } from '../src/assistant-teams/delivery.js';
+import { ingestTeamTelegramUpdate } from '../src/assistant-teams/telegram.js';
+import { teamDefaultChat } from '../src/assistant-teams/telegram-store.js';
+import { getTeam, listTeamAgents, saveTeamSettings, teamRolesSync } from '../src/assistant-teams/store.js';
+
+// With a default Telegram group, the team's chat in the app and the group are one conversation.
+
+async function until(check: () => boolean | Promise<boolean>, what: string): Promise<void> {
+  for (let i = 0; i < 100; i++) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 20)); }
+  assert.fail(`timed out waiting for ${what}`);
+}
+
+function fakeTelegram() {
+  const original = globalThis.fetch, sends: any[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (!String(url).includes('/sendMessage')) throw new Error('synthetic outage');
+    sends.push(JSON.parse(String(init?.body)));
+    return Response.json({ ok: true, result: { message_id: 500 + sends.length } });
+  }) as typeof fetch;
+  return { sends, restore: () => { globalThis.fetch = original; } };
+}
+
+test('an app message goes to the default group with its writer\'s name and is handled as a group message', async () => {
+  const f = await fixture(), telegram = fakeTelegram();
+  try {
+    const team = await getTeam(f.team.id);
+    await saveTeamSettings(f.member, { ...team.settings, telegramListening: 'addressed', telegramDefaultChat: '-1' }, team.revision);
+    assert.equal(await teamDefaultChat(f.team.id), '-1');
+
+    const chatting = randomUUID();
+    const posted = await postAppMessageToTeamGroup(f.member, '-1', { role: null, message: 'Lunch at one?', requestId: chatting, subjectId: null });
+    assert.deepEqual(telegram.sends[0], { chat_id: '-1', text: 'assignment (app): Lunch at one?' });
+    assert.equal((await postAppMessageToTeamGroup(f.member, '-1', { role: null, message: 'Lunch at one?', requestId: chatting, subjectId: null })).telegramMessageId, posted.telegramMessageId);
+    assert.equal(telegram.sends.length, 1, 'the same request is posted once');
+    await recoverTeamWork(f.team.id);
+    assert.equal((await readTeamWork(f.team.id)).length, 0, 'untagged, a team that answers only what is addressed to it leaves it alone, as in the group');
+
+    const asked = await postAppMessageToTeamGroup(f.member, '-1', { role: 'qa', message: 'inspect the outage', requestId: randomUUID(), subjectId: null });
+    assert.equal(telegram.sends[1].text, 'assignment (app): /qa inspect the outage', 'a member chosen in the app is called as in the group');
+    await recoverTeamWork(f.team.id);
+    await until(() => telegram.sends.some(send => /accepted/.test(send.text)), 'the acknowledgment');
+    const ack = telegram.sends.find(send => /accepted/.test(send.text));
+    assert.equal(ack.reply_parameters.message_id, asked.telegramMessageId, 'the team answers the posted message in the group');
+    const work = await readTeamWork(f.team.id);
+    assert.equal(work.length, 1);
+
+    // Someone in the group who never enrolled is part of the conversation too.
+    await ingestTeamTelegramUpdate(f.team.id, { update_id: 9001, message: { message_id: 9001, chat: { id: -1, type: 'supergroup' }, from: { id: 8, first_name: 'Dana' }, date: 2, text: 'I can do lunch' } });
+    const view = await teamChatView(f.member);
+    assert.equal(view.defaultChat, '-1');
+    assert.deepEqual(view.messages.filter(entry => !entry.role).map(entry => [entry.author, entry.mine, entry.text]), [['assignment', true, 'Lunch at one?'], ['Dana', false, 'I can do lunch']]);
+    assert.ok(!view.messages.some(entry => entry.text.includes('inspect the outage')), 'a request shows once, as a request');
+    const rootId = (await assignmentDatabase()).prepare("SELECT id FROM assistant_team_roots WHERE team_id=? AND json_extract(record,'$.source.id')=?").get(f.team.id, asked.id) as { id: string };
+    assert.deepEqual(view.authors[rootId.id], { name: 'assignment', mine: true });
+  } finally { telegram.restore(); }
+});
+
+test('an automation\'s answer is posted to the default group, and a team without one keeps it in the app', async () => {
+  const f = await fixture(), telegram = fakeTelegram();
+  try {
+    const db = await assignmentDatabase(), coordinator = teamRolesSync(db, f.team.id).coordinator!;
+    const assistantId = (await listTeamAgents(f.team.id)).find(agent => agent.role === coordinator)!.assistantId;
+    const finish = async (requestId: string) => {
+      const view = (await startTeamAutomationRequest(assistantId, f.member.accountId, 'Daily report · 7 Dec', 'Write the daily report', requestId))!;
+      const row = db.prepare('SELECT id,record FROM assistant_team_assignments WHERE team_id=? AND json_extract(record,\'$.rootId\')=?').get(f.team.id, view.id) as { id: string; record: string };
+      // Team work is not started here, so nothing runs it: the turn is finished as a model would.
+      db.prepare('UPDATE assistant_team_assignments SET record=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(row.record), state: 'completed' }), row.id);
+      const work = JSON.parse((db.prepare('SELECT record FROM assistant_team_work WHERE assignment_id=?').get(row.id) as { record: string }).record);
+      db.prepare("UPDATE assistant_team_work SET phase='done',record=? WHERE assignment_id=?").run(JSON.stringify({ ...work, phase: 'done', result: 'All green.', reason: null, error: undefined }), row.id);
+      await publishTeamResult(row.id);
+      return row.id;
+    };
+    const kept = await finish(randomUUID());
+    assert.ok(!(await listTeamOutbox(f.team.id)).some(row => row.assignmentId === kept), 'without a default group the answer stays in the app');
+    const team = await getTeam(f.team.id);
+    await saveTeamSettings(f.member, { ...team.settings, telegramDefaultChat: '-1' }, team.revision);
+    const posted = await finish(randomUUID());
+    const notice = (await listTeamOutbox(f.team.id)).find(row => row.assignmentId === posted);
+    assert.equal(notice?.chatId, '-1');
+    assert.equal(notice?.text, `Daily report · 7 Dec\n\n${coordinator}: All green.`);
+    assert.equal(notice?.state, 'sent');
+  } finally { telegram.restore(); }
+});

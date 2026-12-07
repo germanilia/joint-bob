@@ -83,6 +83,8 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   const text = makeNode('textarea'); text.dataset.testid = 'team-work-message'; text.rows = 1; text.placeholder = 'Message your team…';
   let timer;
   let lastRequests = [];
+  /** The chat around the requests, from a host that has it: the default Telegram group, its other messages, and who wrote what. */
+  let chat = { defaultChat: null, messages: [], authors: {} };
   let roster = [];
   /** The conversation the page is showing and replies go to; null shows all and lets the team file each message. */
   let focus = null;
@@ -386,7 +388,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     const chosen = conversations().find(item => item.id === id);
     replyTo.replaceChildren(...(chosen ? [makeNode('span', '', `In: ${chosen.title}`), makeButton('Show all', 'team-reply-all', () => focusOn(null))] : []));
     replyTo.hidden = !chosen;
-    text.placeholder = chosen ? `Reply in “${chosen.title}”…` : 'Message your team…';
+    text.placeholder = chosen ? `Reply in “${chosen.title}”…` : chat.defaultChat ? 'Message the team and its Telegram group…' : 'Message your team…';
     refresh().catch(fail);
   }
 
@@ -484,13 +486,16 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   function renderThread() {
     dropDelivered();
     const shown = lastRequests.filter(view => !focus || view.subject?.id === focus).slice(0, 30).reverse();
-    const signature = JSON.stringify([shown, roster, focus, conversations().length]);
+    // The group's other messages belong to no conversation: they show with everything, not in one thread.
+    const oldest = lastRequests.length > 30 ? shown[0]?.createdAt : null;
+    const said = focus ? [] : chat.messages.filter(entry => !oldest || entry.createdAt >= oldest);
+    const signature = JSON.stringify([shown, said, chat.authors, roster, focus, conversations().length]);
     if (signature === threadSignature) return false;
     threadSignature = signature;
     const empty = makeNode('p', 'team-muted team-thread-empty');
     if (roster.length > 1) empty.textContent = 'Say what you want the team to do.';
     else empty.append(makeNode('span', 'team-spinner'), `${coordinatorName()} is joining…`);
-    list.replaceChildren(...(shown.length ? timeline(shown) : [empty]));
+    list.replaceChildren(...(shown.length || said.length ? timeline(shown, said) : [empty]));
     return true;
   }
 
@@ -513,9 +518,12 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       return;
     }
     away.hidden = true;
-    const [{ requests }, proposalsRes, automationsRes, accessRes] = loaded;
+    const [{ requests, chat: around }, proposalsRes, automationsRes, accessRes] = loaded;
     if (!isCurrent()) return;
     lastRequests = requests ?? [];
+    const shared = Boolean(around?.defaultChat) !== Boolean(chat.defaultChat);
+    chat = around ?? { defaultChat: null, messages: [], authors: {} };
+    if (shared) setMembers(roster);
     onRequestsUpdated?.(lastRequests);
     const atBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
     const allAccess = [...(accessRes.requests ?? [])].reverse();
@@ -624,14 +632,26 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   }
 
   /** Requests where they were asked and answers where they arrived: a long answer lands at the bottom, not above later messages. */
-  function timeline(views) {
+  function timeline(views, said = []) {
     const entries = views.flatMap(view => {
       const { asked, answer } = turn(view);
       return [{ at: view.createdAt, node: asked, key: `${view.id}:asked` }, ...(answer ? [{ ...answer, key: `${view.id}:answer` }] : [])];
     });
+    for (const entry of said) entries.push({ at: entry.createdAt, node: groupMessage(entry), key: `said:${entry.id}` });
     if (seenEntries) for (const entry of entries) if (!seenEntries.has(entry.key)) entry.node.classList.add('team-enter');
     seenEntries = new Set([...(seenEntries ?? []), ...entries.map(entry => entry.key)]);
     return entries.sort((left, right) => Date.parse(left.at) - Date.parse(right.at)).map(entry => entry.node);
+  }
+
+  /** Something said in the default group that is not a request: a person talking, or a note the team posted. */
+  function groupMessage(entry) {
+    const item = makeNode('article', 'team-turn team-group-said'); item.dataset.testid = 'team-group-message';
+    const who = entry.role ? nameOf(entry.role) : entry.mine ? (state.username || 'You') : entry.author;
+    const box = bubble(entry.mine ? null : who, entry.mine ? 'team-msg-me' : entry.role ? 'team-msg-reply' : 'team-msg-other');
+    if (entry.role) { const body = makeNode('div', 'markdown'); renderMarkdown(body, entry.text); box.append(body); }
+    else box.append(makeNode('div', '', entry.text));
+    item.append(withAvatar(box, who, entry.mine), timeNode(entry.createdAt, `team-muted team-msg-time${entry.mine ? ' team-msg-time-me' : ''}`));
+    return item;
   }
 
   /** The player of a spoken request's answer, read aloud on the team's machine. */
@@ -644,14 +664,16 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   function turn(view) {
     const item = makeNode('article', 'team-turn'); item.dataset.state = view.state; item.title = `#${view.shortId} · ${ago(view.createdAt)}`;
     if (view.text !== SETUP_OPENER) {
-      const mine = bubble(null, 'team-msg-me');
-      mine.textContent = view.text;
+      // Someone else's request, from the group or another person in the app, is on the left with their name.
+      const author = chat.authors[view.id] ?? { name: null, mine: true };
+      const mine = bubble(author.mine ? null : author.name || 'Someone', author.mine ? 'team-msg-me' : 'team-msg-other');
+      mine.append(makeNode('div', '', view.text));
       if (view.voice) {
         const mark = makeNode('span', 'team-voice-mark', 'Voice message');
         mark.dataset.testid = 'team-voice-mark';
         mine.prepend(mark);
       }
-      item.append(withAvatar(mine, state.username || 'You', true), timeNode(view.createdAt, 'team-muted team-msg-time team-msg-time-me'));
+      item.append(withAvatar(mine, author.mine ? state.username || 'You' : author.name || '?', author.mine), timeNode(view.createdAt, `team-muted team-msg-time${author.mine ? ' team-msg-time-me' : ''}`));
     }
     const publisher = view.assignments.find(part => !part.delegated && part.result) ?? view.assignments.find(part => !part.delegated);
     const who = publisher ? nameOf(publisher.role) : coordinatorName();
@@ -703,10 +725,15 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   function setMembers(next) {
     roster = next;
     const chosen = target.value;
-    target.replaceChildren(...next.map(member => new Option(`${member.coordinator ? `Chief (/${member.role})` : `/${member.role}`}${member.name ? ` — ${member.name}` : ''}${member.ready ? '' : ' (not ready)'}`, member.coordinator ? '' : member.role)));
+    const label = member => `${member.coordinator ? `Chief (/${member.role})` : `/${member.role}`}${member.name ? ` — ${member.name}` : ''}${member.ready ? '' : ' (not ready)'}`;
+    // Shared with the group, a message names who it is for as it would there; untagged, the team's reply setting decides.
+    target.replaceChildren(...(chat.defaultChat
+      ? [new Option('No one tagged', ''), ...next.map(member => new Option(label(member), member.role))]
+      : next.map(member => new Option(label(member), member.coordinator ? '' : member.role))));
     if ([...target.options].some(option => option.value === chosen)) target.value = chosen;
-    // A team that is only its Chief has nobody to choose between.
-    target.hidden = next.length < 2;
+    // A team that is only its Chief has nobody to choose between, unless the message may be for no one.
+    target.hidden = next.length < 2 && !chat.defaultChat;
+    text.placeholder = focus ? text.placeholder : chat.defaultChat ? 'Message the team and its Telegram group…' : 'Message your team…';
   }
 
   /**
@@ -730,9 +757,9 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     const pending = showPending(message, 'Sending…');
     text.value = '';
     try {
-      const { request } = await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role: target.value || null, message, ...(focus ? { subjectId: focus } : {}) } });
-      pending.dataset.requestId = request.id;
-      dropDelivered();
+      const { request } = await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role: target.value || null, message, ...(focus ? { subjectId: focus } : {}), ...(chat.defaultChat ? { chat: true } : {}) } });
+      // Posted to the group, it shows as soon as the chat is read again; a request shows as its own entry.
+      if (request) { pending.dataset.requestId = request.id; dropDelivered(); }
       await refresh();
       thread.scrollTop = thread.scrollHeight;
     } catch (error) {

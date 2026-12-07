@@ -41,7 +41,8 @@ test('enrollment is expiring, single-use, pending until same-account confirmatio
  await confirmTeamGroup(member,group.id);
  assert.equal((await authorizeTeamTelegram(team.id,'-1','7')).accountId,accountId);
  await assert.rejects(authorizeTeamTelegram(team.id,'-2','7'));
- await assert.rejects(authorizeTeamTelegram(team.id,'-1','8'));
+ // Anyone in a linked group talks to the team; someone who never enrolled does so for the team's owner.
+ assert.equal((await authorizeTeamTelegram(team.id,'-1','8')).accountId,team.executorAccountId);
  const expired=await issueTeamEnrollment(member);
  db.prepare('UPDATE assistant_team_telegram_challenges SET expires_at=0 WHERE id=?').run(expired.id);
  await assert.rejects(redeemTeamEnrollment(new URL(expired.link).searchParams.get('start')!,{id:'9',name:'late'}));
@@ -52,6 +53,7 @@ test('enrollment is expiring, single-use, pending until same-account confirmatio
  assert.equal(telegramBotIsBobs(db,'123'),true);
  const {telegramBotInUse}=await import('../src/assistant-telegram.js');assert.equal(telegramBotInUse(db,'123'),true);assert.equal(telegramBotInUse(db,'999'),true);
  const replacement=await issueTeamEnrollment(member);await redeemTeamEnrollment(new URL(replacement.link).searchParams.get('start')!,{id:'10',name:'replacement'});await confirmTeamEnrollment(member,replacement.id);
- await assert.rejects(authorizeTeamTelegram(team.id,'-1','7'));assert.equal((await authorizeTeamTelegram(team.id,'-1','10')).accountId,accountId);
+ // The replaced Telegram account is now just someone in the group, who talks for the team's owner.
+ assert.equal((await authorizeTeamTelegram(team.id,'-1','7')).accountId,team.executorAccountId);assert.equal((await authorizeTeamTelegram(team.id,'-1','10')).accountId,accountId);
  removeClusterLocalMember(db,clusterId,accountId);await assert.rejects(authorizeTeamTelegram(team.id,'-1','10'));
 });

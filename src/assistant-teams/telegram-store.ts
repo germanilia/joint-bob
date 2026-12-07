@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { teamDatabase, TeamError } from './store.js';
+import { getTeam, teamDatabase, TeamError } from './store.js';
 export const tokenHash = (value: string): string => createHash('sha256').update(value).digest('hex');
 export async function telegramDatabase(): Promise<DatabaseSync> {
  const db = await teamDatabase();
@@ -30,3 +30,11 @@ export async function teamTelegramHeaderValid(teamId:string, header:unknown): Pr
  const row=await teamTelegramConnection(teamId);
  return !!row && typeof header==='string' && timingSafeEqual(Buffer.from(row.header_hash),Buffer.from(tokenHash(header)));
 }
+/** The linked group that is the same conversation as the team's chat in the app, or null when the team has none. */
+export async function teamDefaultChat(teamId:string): Promise<string | null> {
+ const chatId=(await getTeam(teamId)).settings.telegramDefaultChat;
+ if(!chatId)return null;
+ return (await telegramDatabase()).prepare('SELECT 1 FROM assistant_team_telegram_groups WHERE team_id=? AND chat_id=?').get(teamId,chatId) ? chatId : null;
+}
+/** A message typed in the team's chat in the app and posted to its group by the bot: its sender is the writer's account. */
+export const APP_SENDER='app:';

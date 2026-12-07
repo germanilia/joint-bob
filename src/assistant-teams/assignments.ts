@@ -5,7 +5,7 @@ import { recheckTeamActor, requireTeamExecution, teamAdmitsCluster, type TeamMem
 import { scheduleTeamChange, getTeam, getTeamAssignment, listTeamAgents, teamRolesSync, TeamError, type AssignmentState, type TeamAssignment, type TeamMessage, type TeamRole, type TeamRoute } from './store.js';
 import { TEAM_COMMANDS, formatTeamRequest, formatTeamStatus, teamHelp, teamRequestStateLabel, type TeamCommand } from './control-text.js';
 import { TEAM_INSTRUCTIONS_MARK, teamExecutionEvidence, bindTeamMessageSubject, saveTeamSubject, updateTeamSubjectSummary, directTeamTargets, getTeamMessage, listPendingTeamEvents, onTeamInbox, type StoredTeamMessage } from './conversations.js';
-import { authorizeTeamTelegram } from './telegram.js';
+import { authorizeEnrolledTeamTelegram, authorizeTeamTelegram } from './telegram.js';
 import { acknowledgmentConfirmed, bindTeamOutputSubject, deliverTeamOutbox, deliveryDatabase, enqueueTeamOutput, listTeamOutbox, noticeSubject } from './delivery.js';
 import { decideTeamMessage, listTeamDecisions } from './decisions.js';
 import { runTeamTurn, teamAssignmentDestination, teamAgentReadiness } from './runtime.js';
@@ -30,7 +30,8 @@ import {
 
 /** `voice`: the person spoke the request in the app, so the answer is read back to them. */
 /** `announce`: a report to the team; the coordinator's answer is also posted to the team's Telegram groups. */
-interface Root { id:string; teamId:string; source:TeamMessage; browser:boolean; subjectId:string|null; voice?:boolean; announce?:boolean }
+/** `automation`: a member's scheduled automation; its answer is also posted to the team's default Telegram group. */
+interface Root { id:string; teamId:string; source:TeamMessage; browser:boolean; subjectId:string|null; voice?:boolean; announce?:boolean; automation?:boolean }
 export interface TeamWork { originalMaterial?:string; assignmentId:string; phase:'queued'|'dispatched'|'done'|'held'; message:string; result:string|null; conversationId:string|null; consumed:boolean; reason:string|null; error?:string; retries?:number; retryAt?:string; startedAt?:string; finishedAt?:string }
 export interface TeamInquiry { id:string; teamId:string; source:TeamMessage; roles:TeamRole[]; route:TeamRoute; state:'pending'|'confirmed'|'dismissed'; approvedBy?:string }
 export async function assignmentDatabase() {
@@ -242,7 +243,7 @@ export async function consumeTeamCallback(teamId:string,input:unknown):Promise<v
  const proposalMatch=typeof callback?.data==='string'?/^p([ar]):([A-Za-z0-9_-]{22})$/.exec(callback.data):null;
  const message=callback?.message;
  if((!inquiryMatch&&!proposalMatch)||callback.from?.is_bot||!Number.isSafeInteger(callback.from?.id)||!Number.isSafeInteger(message?.message_id)||!Number.isSafeInteger(message?.chat?.id)||!['group','supergroup'].includes(message?.chat?.type??''))throw new TeamError('Invalid inquiry callback',400);
- const member=await authorizeTeamTelegram(teamId,String(message!.chat!.id),String(callback.from!.id));
+ const member=await (proposalMatch?authorizeEnrolledTeamTelegram:authorizeTeamTelegram)(teamId,String(message!.chat!.id),String(callback.from!.id));
  if(proposalMatch){
   const proposalId=decodeProposalCallbackId(proposalMatch[2]);
   if(!proposalId)throw new TeamError('Invalid proposal callback',400);
@@ -488,18 +489,24 @@ export async function publishTeamResult(assignmentId:string):Promise<void> {
  if(assignments(db,a.teamId).some(c=>c.parentId===a.id&&(!work(db,c.id)?.consumed||work(db,c.id)?.phase!=='done')))return;
  try{await requireTeamExecution(a.teamId,a.requestedBy);}catch{w.reason='membership_removed_before_publication';saveWork(db,w);return;}
  const r=root(db,a.rootId);
- if(r.browser){if(r.announce)await announceTeamResult(db,r,a,w.result||'(No text result)');return;}
+ if(r.browser){if(r.announce||r.automation)await announceTeamResult(db,r,a,w.result||'(No text result)');return;}
  if(!await acknowledgmentConfirmed(a.teamId,a.rootId))return;
  transaction(db,()=>output(db,r,`${a.id}:result`,'result',`${a.role}: ${w.result||'(No text result)'}`,a.id,a.role));
  await deliverTeamOutbox(a.teamId);
 }
-/** A report's answer, posted to each Telegram group bound to the team; it stays in the team's chat in the app as well. */
+/**
+ * A report's or an automation's answer, posted to the team's default Telegram group; it stays in the team's chat in the
+ * app as well. Without a default group a report goes to every linked group, and an automation's answer stays in the app.
+ */
 async function announceTeamResult(db:DatabaseSync,r:Root,a:TeamAssignment,result:string):Promise<void> {
- const {telegramDatabase}=await import('./telegram-store.js');
- const groups=(await telegramDatabase()).prepare('SELECT chat_id chatId FROM assistant_team_telegram_groups WHERE team_id=?').all(a.teamId) as {chatId:string}[];
+ const {telegramDatabase,teamDefaultChat}=await import('./telegram-store.js');
+ const chosen=await teamDefaultChat(a.teamId);
+ const groups=chosen?[{chatId:chosen}]:r.announce?(await telegramDatabase()).prepare('SELECT chat_id chatId FROM assistant_team_telegram_groups WHERE team_id=?').all(a.teamId) as {chatId:string}[]:[];
  if(!groups.length)return;
+ const title=r.automation&&r.subjectId?(db.prepare('SELECT record FROM assistant_team_subjects WHERE team_id=? AND id=?').get(a.teamId,r.subjectId) as {record:string}|undefined):undefined;
+ const heading=title?`${(JSON.parse(title.record) as {title:string}).title}\n\n`:'';
  transaction(db,()=>{
-  for(const {chatId} of groups){const id=`${a.id}:notice:${chatId}`,text=`${a.role}: ${result}`;enqueueTeamOutput(db,{id,teamId:a.teamId,rootId:r.id,kind:'notice',text,assignmentId:a.id,role:a.role,subjectId:noticeSubject(db,a.teamId,id,chatId,text),chatId,threadId:null,replyTo:0,requestedBy:r.source.accountId});}
+  for(const {chatId} of groups){const id=`${a.id}:notice:${chatId}`,text=`${heading}${a.role}: ${result}`;enqueueTeamOutput(db,{id,teamId:a.teamId,rootId:r.id,kind:'notice',text,assignmentId:a.id,role:a.role,subjectId:noticeSubject(db,a.teamId,id,chatId,text),chatId,threadId:null,replyTo:0,requestedBy:r.source.accountId});}
  });
  await deliverTeamOutbox(a.teamId);
 }
@@ -859,7 +866,7 @@ async function runTeamCommand(db:DatabaseSync,member:TeamMember,message:StoredTe
 const SPOKEN_ANSWER='The person spoke this request in the app, so your final answer is read aloud to them: write plain spoken sentences, keep it short, and leave anything that has to be read, such as code or links, for the end.';
 /** Told to the coordinator about a report: its answer goes to the team's group as it is. */
 const ANNOUNCED_ANSWER='This is a report sent to the team by Joint Bob, an automation or another agent, not a question from a person here. Check it if needed, then write a short note for the team about what happened and anything they need to do. Your answer is posted to the team\'s Telegram group as it is, so write only the note.';
-export async function startTeamRequest(member:TeamMember,role:TeamRole|null,message:string,requestId:string,subjectId:string|null=null,voice=false,announce=false):Promise<TeamRequestView> {
+export async function startTeamRequest(member:TeamMember,role:TeamRole|null,message:string,requestId:string,subjectId:string|null=null,voice=false,announce=false,automation=false):Promise<TeamRequestView> {
  await recheckTeamActor(member);await requireTeamExecution(member.teamId,member.accountId);
  if(!message.trim()||message.length>20000)throw new TeamError('Invalid team message',400);
  const db=await assignmentDatabase(),{roles,coordinator}=teamRolesSync(db,member.teamId),target=role??coordinator;
@@ -870,7 +877,7 @@ export async function startTeamRequest(member:TeamMember,role:TeamRole|null,mess
  if(existing){const r=root(db,id);if(existing.requestedBy!==member.accountId||existing.role!==target||r.source.text!==message)throw new TeamError('Request ID belongs to another assignment',409);}
  else transaction(db,()=>{
   const source:TeamMessage={id:requestId,teamId:member.teamId,accountId:member.accountId,chatId:'browser',telegramMessageId:0,threadId:null,replyToMessageId:null,text:message,revision:1,createdAt:new Date().toISOString()};
-  const accepted=accept(db,{id,teamId:member.teamId,source,browser:true,subjectId,...(voice?{voice}:{}),...(announce?{announce}:{})},[target],member.accountId)[0];accepted.requestId=requestId;saveAssignment(db,accepted);
+  const accepted=accept(db,{id,teamId:member.teamId,source,browser:true,subjectId,...(voice?{voice}:{}),...(announce?{announce}:{}),...(automation?{automation}:{})},[target],member.accountId)[0];accepted.requestId=requestId;saveAssignment(db,accepted);
   const w=work(db,accepted.id)!;
   if(voice)w.message=`${message}${TEAM_INSTRUCTIONS_MARK}${SPOKEN_ANSWER}`;
   if(announce)w.message=`${message}${TEAM_INSTRUCTIONS_MARK}${ANNOUNCED_ANSWER}`;
@@ -890,7 +897,7 @@ export async function startTeamAutomationRequest(assistantId:string,accountId:st
  if(!row)return null;
  const member=await requireTeamExecution(row.teamId,accountId);
  db.prepare('INSERT OR IGNORE INTO assistant_team_subjects VALUES(?,?,?,?,?)').run(requestId,row.teamId,'browser',null,JSON.stringify({id:requestId,teamId:row.teamId,title:title.slice(0,160),summary:''}));
- return startTeamRequest(member,row.role===teamRolesSync(db,row.teamId).coordinator?null:row.role,message,requestId,requestId);
+ return startTeamRequest(member,row.role===teamRolesSync(db,row.teamId).coordinator?null:row.role,message,requestId,requestId,false,false,true);
 }
 /** The app's open conversations, newest activity first, with what was last asked and answered in each. */
 function openAppConversations(db:DatabaseSync,teamId:string):OpenConversation[] {

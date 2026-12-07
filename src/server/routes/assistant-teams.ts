@@ -11,6 +11,8 @@ import { app } from '../state.js';
 import { requireClusterMember, requirePeerClusterMember, requireTeamMember, teamMemberFromCluster, teamMembershipRevision, type ClusterMember, type TeamMember } from '../../assistant-teams/access.js';
 import { createTeam, deleteTeam, getTeam, getTeamAssignment, listTeamAgents, listTeams, prepareTeamProject, resolveTeamExecutor, saveTeamSettings, announceTeamChange, onTeamChange, teamDatabase, TeamError } from '../../assistant-teams/store.js';
 import { disconnectTeamTelegram } from './assistant-team-telegram.js';
+import { postAppMessageToTeamGroup, teamChatView } from '../../assistant-teams/app-group.js';
+import { teamDefaultChat } from '../../assistant-teams/telegram-store.js';
 import { runBrowserTeamAssignment, confirmTeamInquiry, wakeTeamWork, resolveTeamApproval, teamWorkStatus, routeTeamAssignment, listTeamRequests, startTeamRequest, cancelTeamRequest, retryTeamRequest, cancelAllTeamWork } from '../../assistant-teams/assignments.js';
 import { decideTeamProposal, listAssistantAttachedSecrets, listTeamProposals } from '../../assistant-teams/proposals.js';
 import { listTeamAccessRequests } from '../../assistant-teams/access-requests.js';
@@ -43,8 +45,13 @@ const settings = z.object({
   openaiVoice: z.enum(OPENAI_VOICES).optional(),
   kokoroVoice: z.string().min(1).max(40).optional(),
   telegramListening: z.enum(['addressed', 'all']).optional(),
+  telegramDefaultChat: z.string().regex(/^-?\d{1,20}$/).nullable().optional(),
 }).strict();
 const revision = z.number().int().positive();
+/** A conversation that lives in the app rather than in a Telegram group. */
+async function isAppConversation(teamId: string, subjectId: string): Promise<boolean> {
+  return !!(await teamDatabase()).prepare("SELECT 1 FROM assistant_team_subjects WHERE team_id=? AND id=? AND chat_id='browser'").get(teamId, subjectId);
+}
 const operations = {
   list: z.object({}).strict(),
   create: z.object({ name: teamNameSchema, allowBob: z.boolean().optional() }).strict(),
@@ -53,7 +60,8 @@ const operations = {
   // Steering a team from another machine (a member's Bob or app): its members, its requests, and work for it.
   roster: z.object({ teamId: id }).strict(),
   requests: z.object({ teamId: id, limit: z.number().int().min(1).max(100).optional() }).strict(),
-  assign: z.object({ teamId: id, role: z.string().regex(TEAM_ROLE_PATTERN).nullable(), message: z.string().trim().min(1).max(20000), requestId: z.string().uuid(), subjectId: id.optional() }).strict(),
+  // `chat`: typed in the team's chat in the app, which is the default group's conversation when the team has one.
+  assign: z.object({ teamId: id, role: z.string().regex(TEAM_ROLE_PATTERN).nullable(), message: z.string().trim().min(1).max(20000), requestId: z.string().uuid(), subjectId: id.optional(), chat: z.literal(true).optional() }).strict(),
   route: z.object({ teamId: id, assignmentId: id, route: z.discriminatedUnion('kind', [z.object({ kind: z.literal('new') }).strict(), z.object({ kind: z.literal('continue'), subjectId: id }).strict()]) }).strict(),
   cancel: z.object({ teamId: id, ref: z.string().max(64).nullable() }).strict(),
   retry: z.object({ teamId: id, ref: z.string().max(64).nullable() }).strict(),
@@ -97,9 +105,16 @@ export async function operate(member: ClusterMember, operation: Operation, body:
   }
   if (operation === 'delete') { await removeTeam(actor); return { deleted: target.teamId, snapshotRevision }; }
   if (operation === 'roster') return { ...await teamRoster(target.teamId), snapshotRevision };
-  if (operation === 'requests') return { requests: await listTeamRequests(actor, operations.requests.parse(input).limit), snapshotRevision };
+  if (operation === 'requests') return { requests: await listTeamRequests(actor, operations.requests.parse(input).limit), chat: await teamChatView(actor), snapshotRevision };
   if (operation === 'assign') {
-    const work = operations.assign.parse(input), request = await startTeamRequest(actor, work.role, work.message, work.requestId, work.subjectId ?? null);
+    const work = operations.assign.parse(input);
+    // With a default group the app's chat is that group: the message goes there and is handled as if written there.
+    // A conversation started in the app before the group was chosen stays in the app.
+    const groupChat = work.chat ? await teamDefaultChat(work.teamId) : null;
+    if (groupChat && !(work.subjectId && await isAppConversation(work.teamId, work.subjectId))) {
+      return { message: await postAppMessageToTeamGroup(actor, groupChat, { role: work.role, message: work.message, requestId: work.requestId, subjectId: work.subjectId ?? null }), snapshotRevision };
+    }
+    const request = await startTeamRequest(actor, work.role, work.message, work.requestId, work.subjectId ?? null);
     await watchTeamRequest(actor, work.teamId, request.id);
     return { request, snapshotRevision };
   }

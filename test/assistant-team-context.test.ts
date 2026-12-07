@@ -34,7 +34,9 @@ test('durable full history, edit versions, pending dedup, scoped reply routing a
  const edit=update(500,'edited');const edited=await ingestTeamTelegramUpdate(team.id,{update_id:500,edited_message:{...edit.message,message_id:1,edit_date:2}});
  assert.equal(edited!.message.revision,2);assert.equal((await teamMessageHistory(first!.message.id)).length,2);assert.equal((await listPendingTeamEvents(team.id,300)).length,205);
  assert.equal((await listTeamHistory(team.id,'-1',10,300)).length,205);
- assert.equal(await ingestTeamTelegramUpdate(team.id,update(600,'/qa',{from:{id:8}})),null);
+ // Being in a linked group is the permission; a group that is not linked is never read.
+ assert.equal(await ingestTeamTelegramUpdate(team.id,update(600,'/qa',{chat:{id:-99,type:'supergroup'}})),null);
+ assert.equal((await ingestTeamTelegramUpdate(team.id,update(602,'hello from someone new',{from:{id:8,first_name:'Dana',last_name:'Levi'}})))!.message.senderName,'Dana Levi','someone who never enrolled is heard, by name');
  assert.equal(await ingestTeamTelegramUpdate(team.id,update(601,'/qa',{from:{id:7,is_bot:true}})),null);
  for(const [text,entities,targets] of [
  ['/qa check',[],['qa']],['@product @designer work',[],['product','designer']],['@fixture_bot help',[],['bob']],['/unknown help',[],[]],['quoted /qa',[],[]],['`@qa`',[],[]],['@qa', [{type:'code',offset:0,length:3}],[]],['@qa',[{type:'blockquote',offset:0,length:3}],[]]
@@ -65,7 +67,7 @@ test('durable full history, edit versions, pending dedup, scoped reply routing a
  const fileUpdate=update(952,'file',{document:{file_id:'small',file_unique_id:'small',file_name:'small.txt',mime_type:'text/plain',file_size:5}});
  const file=await ingestTeamTelegramUpdate(team.id,fileUpdate);assert.equal(file!.message.attachments[0].extractedText,'hello');assert.ok(file!.message.attachments[0].path);assert.equal(downloads,2);
  await ingestTeamTelegramUpdate(team.id,fileUpdate);assert.equal(downloads,2,'duplicate does not download again');
- const before=downloads;assert.equal(await ingestTeamTelegramUpdate(team.id,update(953,'/qa',{from:{id:99},document:{file_id:'no',file_unique_id:'no'}})),null);assert.equal(downloads,before,'unauthorized input causes no external call');
+ const before=downloads;assert.equal(await ingestTeamTelegramUpdate(team.id,update(953,'/qa',{chat:{id:-99,type:'supergroup'},document:{file_id:'no',file_unique_id:'no'}})),null);assert.equal(downloads,before,'unauthorized input causes no external call');
  }finally{globalThis.fetch=fetchBefore;}
  stop();
 });
@@ -97,6 +99,6 @@ test('real HTTP enrollment and webhook persist before acknowledgment; startup co
  while(Date.now()<deadline&&db!.prepare("SELECT 1 FROM assistant_team_inbox WHERE team_id=? AND state='pending'").get(teamId))await new Promise(resolve=>setTimeout(resolve,20));
  assert.equal(db!.prepare('SELECT state FROM assistant_team_inbox WHERE team_id=?').get(teamId)!.state,'decided','real startup/event dispatcher consumed the durable event');
  assert.equal(db!.prepare('SELECT COUNT(*) n FROM assistant_team_assignments WHERE team_id=?').get(teamId)!.n,1,'one durable acceptance survives restart');
- const unauthorized=msg(4,'/qa outsider');unauthorized.message.from.id=88;assert.equal((await hook(unauthorized)).status,200);assert.equal(count(),1);
+ const unlinked=msg(4,'/qa outsider');unlinked.message.chat.id=-99;assert.equal((await hook(unlinked)).status,200);assert.equal(count(),1,'a group that is not linked is not read');
  }finally{if(server)await stopDevNode(server);db?.close();await rm(root,{recursive:true,force:true});}
 });

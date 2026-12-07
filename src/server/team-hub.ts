@@ -1,3 +1,4 @@
+import type { TeamAppMessage, TeamChatView } from '../assistant-teams/app-group.js';
 import type { AuthSession } from '../auth.js';
 import { getClusterNode } from '../cluster.js';
 import { getSharingCluster } from '../cluster-sharing-policy.js';
@@ -115,8 +116,13 @@ async function teamFor(session: AuthSession, teamId: string): Promise<{ team: Hu
 }
 
 export async function hubRequests(session: AuthSession, teamId: string, limit?: number): Promise<TeamRequestView[]> {
+  return (await hubChat(session, teamId, limit)).requests;
+}
+/** The requests and, from a host that has it, the chat around them: the default group's other messages and who wrote what. */
+export async function hubChat(session: AuthSession, teamId: string, limit?: number): Promise<{ requests: TeamRequestView[]; chat?: TeamChatView }> {
   const { team, member } = await teamFor(session, teamId);
-  return (await call<{ requests: TeamRequestView[] }>(member, team.hostNodeId, 'requests', { teamId, ...(limit ? { limit } : {}) })).requests;
+  const { requests, chat } = await call<{ requests: TeamRequestView[]; chat?: TeamChatView }>(member, team.hostNodeId, 'requests', { teamId, ...(limit ? { limit } : {}) });
+  return { requests, ...(chat ? { chat } : {}) };
 }
 /** A team's place, for work that must find it again after a restart. */
 export interface TeamRef { clusterId: string; hostNodeId: string; teamId: string }
@@ -133,6 +139,15 @@ export async function hubAssign(session: AuthSession, teamId: string, role: stri
   const { team, member } = await teamFor(session, teamId);
   // Sent only when chosen: a host on an older version refuses fields it does not know.
   return (await call<{ request: TeamRequestView }>(member, team.hostNodeId, 'assign', { teamId, role, message, requestId, ...(subjectId ? { subjectId } : {}) })).request;
+}
+/**
+ * A message typed in the team's chat in the app. A team with a default Telegram group posts it there and returns the
+ * posted `message`; otherwise it starts a `request`. `chat` is sent only once the host has said it has a default group.
+ */
+export async function hubSay(session: AuthSession, teamId: string, role: string | null, message: string, requestId: string, subjectId: string | null, chat: boolean): Promise<{ request?: TeamRequestView; message?: TeamAppMessage }> {
+  const { team, member } = await teamFor(session, teamId);
+  const { request, message: posted } = await call<{ request?: TeamRequestView; message?: TeamAppMessage }>(member, team.hostNodeId, 'assign', { teamId, role, message, requestId, ...(subjectId ? { subjectId } : {}), ...(chat ? { chat: true } : {}) });
+  return posted ? { message: posted } : { request };
 }
 export async function hubRoute(session: AuthSession, teamId: string, assignmentId: string, route: { kind: 'new' } | { kind: 'continue'; subjectId: string }): Promise<void> {
   const { team, member } = await teamFor(session, teamId);

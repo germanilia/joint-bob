@@ -3,7 +3,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { app, requestInterceptors } from '../state.js';
 import { requireTeamMember } from '../../assistant-teams/access.js';
 import { TeamError, announceTeamChange, getTeam, saveTeamSettings } from '../../assistant-teams/store.js';
-import { telegramDatabase, saveTeamTelegramConnection, teamTelegramConnection, teamTelegramHeaderValid } from '../../assistant-teams/telegram-store.js';
+import { telegramDatabase, saveTeamTelegramConnection, teamDefaultChat, teamTelegramConnection, teamTelegramHeaderValid } from '../../assistant-teams/telegram-store.js';
 import { issueTeamEnrollment, confirmTeamEnrollment, issueTeamGroupChallenge, confirmTeamGroup, redeemTeamEnrollment, redeemTeamGroupChallenge, ingestTeamTelegramUpdate } from '../../assistant-teams/telegram.js';
 import { sendTelegramReply, telegramBot, telegramDeleteWebhook, telegramSetWebhook, TELEGRAM_TOKEN_VARIABLE } from '../../webhook-telegram.js';
 import { saveSecretAccount, deleteSecretAccount, secretAccountVariable } from '../../secrets.js';
@@ -13,7 +13,7 @@ const wrap=(fn:(req:Request,res:Response)=>Promise<unknown>)=>(req:Request,res:R
 const member=(req:Request,res:Response)=>requireTeamMember(res.locals.authSession,String(req.params.id));
 app.get('/api/assistant-teams/:id/telegram',wrap(async(req,res)=>{
  const actor=await member(req,res), row=await teamTelegramConnection(actor.teamId), db=await telegramDatabase();
- return {members:(db.prepare('SELECT account_id accountId,telegram_id telegramId,name FROM assistant_team_telegram_members WHERE team_id=?').all(actor.teamId) as {accountId:string;telegramId:string;name:string}[]).map(person=>({...person,mine:person.accountId===actor.accountId})),groups:row?await listTeamTelegramGroups(actor.teamId):[],enrolled:!!db.prepare('SELECT 1 FROM assistant_team_telegram_members WHERE team_id=? AND account_id=?').get(actor.teamId,actor.accountId),connected:!!row,botUsername:row?.bot_username,ready:row?.reads_all===1,visibility:row?.reads_all ? 'Whole-group visibility enabled' : 'Disable BotFather privacy mode and refresh visibility', confidentiality:'Telegram group members can see delivered replies. App enrollment does not hide Telegram history.',pending:db.prepare("SELECT id,kind,target,name,expires_at expiresAt FROM assistant_team_telegram_challenges WHERE team_id=? AND account_id=? AND state='pending'").all(actor.teamId,actor.accountId),listening:(await getTeam(actor.teamId)).settings.telegramListening??'all'};
+ return {members:(db.prepare('SELECT account_id accountId,telegram_id telegramId,name FROM assistant_team_telegram_members WHERE team_id=?').all(actor.teamId) as {accountId:string;telegramId:string;name:string}[]).map(person=>({...person,mine:person.accountId===actor.accountId})),groups:row?await listTeamTelegramGroups(actor.teamId):[],defaultChat:await teamDefaultChat(actor.teamId),enrolled:!!db.prepare('SELECT 1 FROM assistant_team_telegram_members WHERE team_id=? AND account_id=?').get(actor.teamId,actor.accountId),connected:!!row,botUsername:row?.bot_username,ready:row?.reads_all===1,visibility:row?.reads_all ? 'Whole-group visibility enabled' : 'Disable BotFather privacy mode and refresh visibility', confidentiality:'Telegram group members can see delivered replies. App enrollment does not hide Telegram history.',pending:db.prepare("SELECT id,kind,target,name,expires_at expiresAt FROM assistant_team_telegram_challenges WHERE team_id=? AND account_id=? AND state='pending'").all(actor.teamId,actor.accountId),listening:(await getTeam(actor.teamId)).settings.telegramListening??'all'};
 }));
 app.post('/api/assistant-teams/:id/telegram/connect',wrap(async(req,res)=>{
  const actor=await member(req,res); const token=req.body?.token;
@@ -55,11 +55,21 @@ app.put('/api/assistant-teams/:id/telegram/listening',wrap(async(req,res)=>{
  await saveTeamSettings(actor,{...team.settings,telegramListening:mode},team.revision);
  return {listening:mode};
 }));
+// The group that is the same conversation as the team's chat in the app; null keeps them apart.
+app.put('/api/assistant-teams/:id/telegram/default',wrap(async(req,res)=>{
+ const actor=await member(req,res),chatId=req.body?.chatId;
+ if(chatId!==null&&(typeof chatId!=='string'||!(await telegramDatabase()).prepare('SELECT 1 FROM assistant_team_telegram_groups WHERE team_id=? AND chat_id=?').get(actor.teamId,chatId)))throw new TeamError('Choose one of the linked groups',400);
+ const team=await getTeam(actor.teamId);
+ await saveTeamSettings(actor,{...team.settings,telegramDefaultChat:chatId},team.revision);
+ return {defaultChat:chatId};
+}));
 app.post('/api/assistant-teams/:id/telegram/enrollment',wrap(async(req,res)=>issueTeamEnrollment(await member(req,res))));
 app.post('/api/assistant-teams/:id/telegram/enrollment/:enrollmentId/confirm',wrap(async(req,res)=>{await confirmTeamEnrollment(await member(req,res),String(req.params.enrollmentId));return {confirmed:true};}));
 app.post('/api/assistant-teams/:id/telegram/group',wrap(async(req,res)=>issueTeamGroupChallenge(await member(req,res))));
 app.post('/api/assistant-teams/:id/telegram/group/:challengeId/confirm',wrap(async(req,res)=>{
  const actor=await member(req,res),chatId=await confirmTeamGroup(actor,String(req.params.challengeId)),known=await teamTelegramConnection(actor.teamId);
+ // The first group linked becomes the team's chat in Telegram.
+ if(!await teamDefaultChat(actor.teamId)){const team=await getTeam(actor.teamId);await saveTeamSettings(actor,{...team.settings,telegramDefaultChat:chatId},team.revision);}
  await tell(actor.teamId,chatId,`This group is now linked to the team. ${known?.reads_all?'The team reads the conversation and answers what needs it.':`To ask the team, mention @${known?.bot_username} or reply to one of its messages.`}`);
  return {confirmed:true};
 }));

@@ -100,7 +100,6 @@ test('inquiry buttons authenticate exact chat/thread/receipt and reject outsider
   assert.ok(buttons.every((b:any)=>Buffer.byteLength(b.callback_data)<=64));
   const callback=(data:string,user=7,receipt=9101,thread=12)=>({callback_query:{id:'synthetic',from:{id:user},data,message:{message_id:receipt,message_thread_id:thread,chat:{id:-1,type:'supergroup'}}}});
   await assert.rejects(handleTeamTelegramWebhook(f.team.id,'wrong',callback(buttons[0].callback_data)));
-  await assert.rejects(handleTeamTelegramWebhook(f.team.id,'secret',callback(buttons[0].callback_data,999)));
   for(const value of [callback('bad'),callback(buttons[0].callback_data,7,999),callback(buttons[0].callback_data,7,9101,99)])await assert.rejects(handleTeamTelegramWebhook(f.team.id,'secret',value));
   assert.equal((await readTeamWork(f.team.id)).length,0);
   await handleTeamTelegramWebhook(f.team.id,'secret',callback(buttons[1].callback_data));

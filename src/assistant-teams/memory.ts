@@ -11,7 +11,7 @@ import { runTeamKnowledgeWriter } from './runtime.js';
 import { recheckTeamActor, teamMemberFromCluster, type TeamMember } from './access.js';
 import { getTeam, TeamError, announceTeamChange, TEAM_ROLE_PATTERN } from './store.js';
 import { conversationDatabase, getTeamMessage, type StoredTeamMessage } from './conversations.js';
-import { authorizeTeamTelegram } from './telegram.js';
+import { authorizeEnrolledTeamTelegram } from './telegram.js';
 import { decideTeamMessage, listTeamDecisions } from './decisions.js';
 
 export function teamMemoryRoot(teamId:string):string {
@@ -73,7 +73,7 @@ async function sources(teamId:string,ids:string[]){
  const db=await database();const evidence:StoredTeamMessage[]=[];const lines:string[]=[];
  for(const id of [...new Set(ids)]){
   const m=await getTeamMessage(teamId,id);if(!m||m.output)throw new TeamError('Evidence outside authorized team discussion',403);
-  const actor=await authorizeTeamTelegram(teamId,m.chatId,m.telegramUserId);if(actor.accountId!==m.accountId)throw new TeamError('Evidence sender no longer authorized',403);
+  const actor=await authorizeEnrolledTeamTelegram(teamId,m.chatId,m.telegramUserId);if(actor.accountId!==m.accountId)throw new TeamError('Evidence sender no longer authorized',403);
   evidence.push(m);
   lines.push(`- [message ${m.id}](/api/assistant-teams/${teamId}/messages/${m.id}) · account ${m.accountId} · Telegram ${m.chatId}/${m.telegramMessageId} · revision ${m.revision}`);
   const rows=db.prepare(`SELECT c.project_id,c.conversation_id FROM assistant_team_message_subjects s JOIN assistant_team_conversations c ON c.team_id=s.team_id AND c.subject_id=s.subject_id WHERE s.team_id=? AND s.message_id=?`).all(teamId,id);
@@ -203,7 +203,7 @@ export function learnTeamMessage(teamId:string,messageId:string):Promise<void>{r
  if(prior?.status==='learned'||prior?.status==='file_pending'||prior?.status==='nothing')return;
  const status=(value:string)=>{db.prepare('INSERT INTO assistant_team_memory_learning VALUES(?,?,?,?) ON CONFLICT(team_id,message_id,revision) DO UPDATE SET status=excluded.status').run(teamId,messageId,m.revision,value);announceTeamChange(teamId);};
  try{
-  const member=await authorizeTeamTelegram(teamId,m.chatId,m.telegramUserId);if(member.accountId!==m.accountId)return;
+  const member=await authorizeEnrolledTeamTelegram(teamId,m.chatId,m.telegramUserId);if(member.accountId!==m.accountId)return;
   status('waiting');
   let stored=(await listTeamDecisions(teamId,1000)).find(d=>d.messageId===messageId&&d.messageRevision===m.revision&&d.status==='decided');
   const decision=stored?.result??await decideTeamMessage(await getTeam(teamId),m);

@@ -30,6 +30,8 @@ export interface TeamSettings {
   kokoroVoice?: string;
   /** In a Telegram group: answer only messages addressed to the team, or read the whole conversation (the default). */
   telegramListening?: 'addressed' | 'all';
+  /** The linked group that is the same conversation as the team's chat in the app; null or unset keeps them apart. */
+  telegramDefaultChat?: string | null;
 }
 export interface AssistantTeam { id: string; clusterId: string; hostNodeId: string; projectId: string; executorAccountId: string; name: string | null; settings: TeamSettings; revision: number; coordinatorRole: string | null }
 export interface TeamAgent { teamId: string; role: TeamRole; assistantId: string }

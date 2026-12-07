@@ -3,7 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import type { AuthSession } from '../../auth.js';
 import { TeamError } from '../../assistant-teams/store.js';
-import { hubAccessRequests, hubAssign, hubAutomations, hubRoute, hubCancel, hubDecideAutomation, hubDecideProposal, hubDelete, hubOverview, hubProposals, hubRequests, hubRetry } from '../team-hub.js';
+import { hubAccessRequests, hubAssign, hubAutomations, hubRoute, hubCancel, hubDecideAutomation, hubDecideProposal, hubDelete, hubOverview, hubProposals, hubRequests, hubChat, hubSay, hubRetry } from '../team-hub.js';
 import { app } from '../state.js';
 
 // The app's view of the teams of the person's clusters, wherever they run: see ../team-hub.ts.
@@ -27,10 +27,10 @@ app.get('/api/team-hub', route(async (request, session) => {
   const { teams, unreachable } = await hubOverview(session, request.query.fresh === '1');
   return { teams, unreachable };
 }));
-app.get('/api/team-hub/:teamId/requests', route(async (request, session) => ({ requests: await hubRequests(session, teamId.parse(request.params.teamId)) })));
+app.get('/api/team-hub/:teamId/requests', route(async (request, session) => hubChat(session, teamId.parse(request.params.teamId))));
 app.post('/api/team-hub/:teamId/assign', route(async (request, session) => {
-  const body = z.object({ role: z.string().nullable(), message: z.string().trim().min(1).max(20000), subjectId: teamId.optional() }).strict().parse(request.body);
-  return { request: await hubAssign(session, teamId.parse(request.params.teamId), body.role, body.message, randomUUID(), body.subjectId ?? null) };
+  const body = z.object({ role: z.string().nullable(), message: z.string().trim().min(1).max(20000), subjectId: teamId.optional(), chat: z.literal(true).optional() }).strict().parse(request.body);
+  return hubSay(session, teamId.parse(request.params.teamId), body.role, body.message, randomUUID(), body.subjectId ?? null, body.chat === true);
 }));
 app.post('/api/team-hub/:teamId/route', route(async (request, session) => {
   const body = z.object({ assignmentId: teamId, route: z.discriminatedUnion('kind', [z.object({ kind: z.literal('new') }).strict(), z.object({ kind: z.literal('continue'), subjectId: teamId }).strict()]) }).strict().parse(request.body);

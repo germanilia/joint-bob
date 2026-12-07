@@ -7,7 +7,8 @@ import { announceTeamChange, getTeam, listTeamAgents, teamRolesSync, TeamError, 
 import type { TelegramFile } from '../assistant-telegram.js';
 export interface TeamEntity {type:string;offset:number;length:number;url?:string;user?:unknown;language?:string;custom_emoji_id?:string}
 export interface TeamAttachment extends TelegramFile {path?:string;detectedMimeType?:string;extractedText?:string;problem?:string}
-export interface StoredTeamMessage extends TeamMessage {editedAt?:string;telegramUserId:string;entities:TeamEntity[];attachments:TeamAttachment[];albumId:string|null;unsupported:string[];output:boolean}
+/** `senderName`: who wrote it, as Telegram names them, or the app user's name for a message typed in the app (`origin`). */
+export interface StoredTeamMessage extends TeamMessage {editedAt?:string;telegramUserId:string;entities:TeamEntity[];attachments:TeamAttachment[];albumId:string|null;unsupported:string[];output:boolean;senderName?:string;origin?:'app'}
 export interface TeamInboxEvent {id:string;teamId:string;updateId:number;messageId:string;state:'pending'|'decided'|'failed';error:string|null}
 const listeners=new Set<(event:TeamInboxEvent)=>void>();
 export function onTeamInbox(listener:(event:TeamInboxEvent)=>void):()=>void {listeners.add(listener);return ()=>{listeners.delete(listener);};}
