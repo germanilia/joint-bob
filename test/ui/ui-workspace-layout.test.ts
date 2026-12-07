@@ -416,7 +416,7 @@ test("Projects shows two columns: the projects under the places, and the chosen 
   assert.ok(conversations.top <= side.top + 8, "the conversations column starts at the top of the window");
   assert.equal(await page.locator("#chatsPanel #projectName").innerText(), "Internal Assistant", "the conversations column is headed by its project");
   for (const id of ["project-list-search-input", "all-project-issues-button", "project-create-button", "projects-panel-collapse-button", "chats-panel-collapse-button"]) assert.equal(await visible(id), true, `${id} is in the columns`);
-  for (const id of ["conversation-list-search-input", "conversation-filters-toggle", "chats-filter-all-button", "show-done-conversations-toggle", "show-scheduled-conversations-toggle", "conversations-tab", "notes-tab", "chats-mark-all-reviewed-button", "session-create-button", "session-create-claude-button"]) {
+  for (const id of ["conversation-list-search-input", "conversation-filters-toggle", "chats-filter-all-button", "show-done-conversations-toggle", "conversations-tab", "notes-tab", "chats-mark-all-reviewed-button", "session-create-button", "session-create-claude-button"]) {
     assert.equal(await visible(id), true, `${id} is in the project's list`);
   }
   // The places are one column of rows with their whole names.
@@ -472,7 +472,7 @@ test("Projects shows two columns: the projects under the places, and the chosen 
   await page.getByTestId("show-done-conversations-toggle").check();
   await filters.click();
   assert.equal(await filters.getAttribute("aria-expanded"), "false");
-  for (const id of ["chats-filter-all-button", "show-done-conversations-toggle", "show-scheduled-conversations-toggle", "chats-mark-all-reviewed-button"]) {
+  for (const id of ["chats-filter-all-button", "show-done-conversations-toggle", "chats-mark-all-reviewed-button"]) {
     assert.equal(await visible(id), false, `${id} folds away`);
   }
   assert.equal(await visible("conversation-list-search-input"), true, "the search box stays");
@@ -812,7 +812,6 @@ test("the left columns hold their width at every window width and in every theme
 
   // Filters on, and a three-digit count in every chip: the chips wrap, nothing leaves its column or scrolls sideways.
   await page.getByTestId("show-done-conversations-toggle").check();
-  await page.getByTestId("show-scheduled-conversations-toggle").check();
   await page.locator("#chatFilters [data-filter-count]").evaluateAll((counts) => counts.forEach((count) => { count.textContent = "999"; }));
   for (const width of [701, 800, 1000, 1100, 1280, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });

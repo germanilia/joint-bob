@@ -346,7 +346,6 @@
   body:not(.focus-ui) #conversationListPane .chat-filters button.active { color: var(--text); }
   body:not(.focus-ui) #conversationListPane > #conversationFilterRow { grid-area: labels; margin-right: 0; }
   body:not(.focus-ui) #conversationListPane > .done-filter[for="showDoneConversations"] { grid-area: done; }
-  body:not(.focus-ui) #conversationListPane > .done-filter[for="showScheduledConversations"] { grid-area: sched; }
   body:not(.focus-ui) #conversationListPane .done-filter { grid-column: auto; margin: 2px 2px 6px 8px; font-size: 12px; white-space: nowrap; }
   body:not(.focus-ui) #conversationListPane > #sessionList { grid-area: list; min-height: 0; }
   body:not(.focus-ui) #conversationListPane:not(.filters-open) > :is(.chat-filters, #conversationFilterRow, .done-filter),

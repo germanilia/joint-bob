@@ -51,6 +51,8 @@ export interface BoardCard {
   pinEngine: string;
   /** A run of a scheduled automation, for the Inbox's Hide automations switch. */
   scheduled: boolean;
+  /** The automation that started it, if one did: the Inbox files it in that automation's folder, out of the person's groups. */
+  automation: BoardAutomation | null;
   /** The transcript of the conversation that started this one (a sub-agent's parent), so the Inbox can fold it under the parent. */
   parentPath: string | null;
   /** The conversation's label, for the Inbox's label filter. */
@@ -79,6 +81,16 @@ export interface BoardSources {
 
 /** The conversation has activity after the moment given: someone wrote to it, or it ran. */
 const movedOnSince = (updatedAt: string | undefined, since: string): boolean => Boolean(updatedAt) && Date.parse(updatedAt!) > Date.parse(since);
+
+/** A schedule or a webhook that started a conversation; the name is added where the automations are known. */
+export interface BoardAutomation { kind: "schedule" | "webhook"; id: string; name?: string | null }
+
+/** Started by a schedule or a webhook, not by a person. A webhook to an assistant is its chat with a person, so it is not one. */
+export function automationOf(session: Pick<SessionSummary, "cronTaskId" | "webhookHistory">): BoardAutomation | null {
+  if (session.cronTaskId) return { kind: "schedule", id: session.cronTaskId };
+  if (session.webhookHistory && !session.webhookHistory.assistant) return { kind: "webhook", id: session.webhookHistory.webhookId };
+  return null;
+}
 
 /** Running conversations and finished ones waiting for review, newest activity first. */
 export function buildBoard(projects: BoardProject[], sources: BoardSources, now = Date.now()): BoardCard[] {
@@ -130,6 +142,7 @@ export function buildBoard(projects: BoardProject[], sources: BoardSources, now 
         snooze: snoozed && snooze ? { until: snooze.until, snoozedAt: snooze.snoozedAt } : null,
         pinEngine: session.segments?.[0]?.engine ?? session.harnessId,
         scheduled: Boolean(session.cronTaskId),
+        automation: automationOf(session),
         parentPath: session.parentSessionPath ?? null,
         classification: session.classification ?? null,
         authorIds: session.authorIds ?? [],

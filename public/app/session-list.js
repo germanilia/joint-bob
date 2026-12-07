@@ -9,7 +9,7 @@ import { mineOnly, onMineChange, setMineOnly } from "./mine-filter.js";
 import { createMultiSelect } from "./multi-select.js";
 import { elements } from "./elements.js";
 import { agentIcon, sessionAgentId } from "./icons.js";
-import { conversationListView, filteredSessions, normalizedQuery, selectedProject, sessionDisplayState, sessionDisplayTitle, setMobileView, shortSessionTitle, updateChatFilterCounts } from "./layout.js";
+import { conversationListView, filteredSessions, isAutomationRun, normalizedQuery, selectedProject, sessionDisplayState, sessionDisplayTitle, setMobileView, shortSessionTitle, updateChatFilterCounts } from "./layout.js";
 import { toggleSessionNtfy } from "./ntfy.js";
 import { announceDoneChange, changeSessionOptimistically } from "./optimistic-sessions.js";
 import { keepListScroll } from "./list-scroll.js";
@@ -126,7 +126,6 @@ export function renderSessions() {
   renderClassificationFilter();
   renderWorktreeFilter();
   elements.showDoneConversations.checked = state.showDoneConversations;
-  elements.showScheduledConversations.checked = state.showScheduledConversations;
   updateChatFilterCounts();
   elements.markAllReviewedButton.disabled = !project || !reviewableSessions().length;
 
@@ -167,9 +166,54 @@ export function renderSessions() {
     draw();
     return;
   }
-  for (const row of rows) addRow(row);
+  // What a schedule or a webhook started is one group at the end, closed until opened; a sub-agent stays with its parent.
+  const automationRows = [];
+  let root = null;
+  for (const row of rows) {
+    if (!row.depth) root = row.session;
+    if (root && isAutomationRun(root)) automationRows.push(row);
+    else addRow(row);
+  }
+  if (automationRows.length) {
+    const open = automationsOpen.has(project.id) || state.chatFilters.has("cron") || automationRows.some((row) => sessionIsActive(row.session));
+    entries.push(automationsHeading(project.id, automationRows, open));
+    if (open) for (const row of automationRows) {
+      const active = sessionIsActive(row.session);
+      if (active && activeAt < 0) activeAt = entries.length;
+      entries.push(() => readOnOpen(sessionRow(row, active), row.session));
+    }
+  }
   draw();
   showOpenConversation(list);
+}
+
+/** The projects whose Automations group is open, for this page's life. */
+const automationsOpen = new Set();
+
+function automationsHeading(projectId, rows, open) {
+  const fresh = rows.filter((row) => !row.depth && canMarkReviewed(row.session) && !row.session.running).length;
+  const heading = document.createElement("button");
+  heading.type = "button";
+  heading.className = "ghost session-automations-heading";
+  heading.dataset.testid = "session-automations-group";
+  heading.setAttribute("aria-expanded", String(open));
+  const runs = rows.filter((row) => !row.depth).length;
+  heading.textContent = `${open ? "▾" : "▸"} Automations · ${runs}${fresh ? ` · ${fresh} new` : ""}`;
+  heading.title = "Conversations that schedules and webhooks started. Opening one marks it read.";
+  heading.addEventListener("click", () => {
+    if (!automationsOpen.delete(projectId)) automationsOpen.add(projectId);
+    renderSessions();
+  });
+  return heading;
+}
+
+/** An automation's run waits for no review: opening it is reading it. */
+function readOnOpen(row, session) {
+  row.querySelector(".session-card")?.addEventListener("click", () => {
+    if (!canMarkReviewed(session) || session.running) return;
+    markSessionReviewed(state.activeProjectId, session).catch((error) => console.warn("Could not mark a run read", error));
+  });
+  return row;
 }
 
 /** What makes the list another list: the project, the search and the filters. A refresh keeps all of them. */
@@ -747,10 +791,6 @@ function saveProjectVisibility() {
 }
 elements.showDoneConversations.addEventListener("change", () => {
   state.showDoneConversations = elements.showDoneConversations.checked;
-  saveProjectVisibility();
-});
-elements.showScheduledConversations.addEventListener("change", () => {
-  state.showScheduledConversations = elements.showScheduledConversations.checked;
   saveProjectVisibility();
 });
 onMineChange(() => {

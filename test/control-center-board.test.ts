@@ -154,3 +154,20 @@ test("a conversation that waits for the person stays under Needs you after they 
   assert.equal(byId.answered, undefined, "answered after Bob's check, and looked at since: it has left the board");
   assert.equal(byId.closed, undefined, "marked done: it has left the board");
 });
+
+// The Inbox files these in their automation's folder, out of To review; an assistant's chat is with a person and stays.
+test("a run says which schedule or webhook started it; an assistant's chat does not", () => {
+  const finished = { reviewState: "needs_review" as const, updatedAt: "2026-12-07T10:00:00.000Z" };
+  const cards = buildBoard([{ projectId: "p", projectName: "P", sessions: [
+    session({ id: "s-cron", conversationId: "c-cron", cronTaskId: "nightly", ...finished }),
+    session({ id: "s-hook", conversationId: "c-hook", webhookHistory: { webhookId: "errors", hidden: false, updatedAt: finished.updatedAt }, ...finished }),
+    session({ id: "s-chat", conversationId: "c-chat", webhookHistory: { webhookId: "telegram", hidden: false, updatedAt: finished.updatedAt, assistant: true }, ...finished }),
+    session({ id: "s-mine", conversationId: "c-mine", ...finished }),
+  ] }], sources);
+  assert.deepEqual(Object.fromEntries(cards.map((card) => [card.conversationId, card.automation])), {
+    "c-cron": { kind: "schedule", id: "nightly" },
+    "c-hook": { kind: "webhook", id: "errors" },
+    "c-chat": null,
+    "c-mine": null,
+  });
+});

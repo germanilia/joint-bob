@@ -225,19 +225,25 @@ function isDoneConversation(session) {
   return Boolean(session.doneAt);
 }
 
-/** Project lists and badges share visibility, including saved settings for unopened projects. */
-export function sessionIsVisible(session, projectId = state.activeProjectId) {
+/**
+ * Project lists and badges share visibility, including saved settings for unopened projects. Automation runs are only in the
+ * list's own Automations group (`automations`): they never count in a project's badges.
+ */
+export function sessionIsVisible(session, projectId = state.activeProjectId, automations = false) {
   const active = projectId === state.activeProjectId;
-  const visibility = active
-    ? { done: state.showDoneConversations, scheduled: state.showScheduledConversations }
-    : state.projectConversationVisibility[projectId] || {};
+  const visibility = active ? { done: state.showDoneConversations } : state.projectConversationVisibility[projectId] || {};
   // Other projects' snapshots already exclude schedules hidden from history on the server.
   return (session.guardianPending || visibility.done === true || !isDoneConversation(session))
-    && (!session.cronTaskId || (visibility.scheduled === true
+    && (!session.cronTaskId || (automations
       && (!active || (state.knownCronTaskIds.has(session.cronTaskId) && !state.hiddenCronTaskIds.has(session.cronTaskId)))))
     // A conversation a webhook started is an automation run like a scheduled one. An assistant
     // chat is a conversation with a person, so it stays. Hidden webhooks never reach the page.
-    && (!isWebhookRun(session) || visibility.scheduled === true);
+    && (!isWebhookRun(session) || automations);
+}
+
+/** Started by a schedule or a webhook, not by a person: the project list keeps it in its Automations group. */
+export function isAutomationRun(session) {
+  return Boolean(session.cronTaskId) || isWebhookRun(session);
 }
 
 /** Started by a webhook delivery, not by a person. */
@@ -258,7 +264,7 @@ function listVisibility() {
   const byPath = new Map(state.sessions.map((session) => [session.path, session]));
   const byName = new Map(state.sessions.map((session) => [transcriptName(session.path), session]));
   const shown = (session, seen) => {
-    if (!sessionIsVisible(session)) return false;
+    if (!sessionIsVisible(session, state.activeProjectId, true)) return false;
     if (!session.parentSessionPath || session.guardianPending || seen.has(session.path)) return true;
     const parent = byPath.get(session.parentSessionPath) || byName.get(transcriptName(session.parentSessionPath));
     return !parent || parent === session || shown(parent, new Set([...seen, session.path]));

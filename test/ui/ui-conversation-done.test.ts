@@ -83,22 +83,17 @@ test("conversation visibility toggles follow each project and survive reload", {
     await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
     await page.locator("#sessionList .session-card").first().waitFor();
     await page.getByTestId("show-done-conversations-toggle").check();
-    await page.getByTestId("show-scheduled-conversations-toggle").check();
     await page.locator(".project-card", { hasText: "Joint Bob" }).first().click();
     await page.locator("#sessionList .session-card").first().waitFor();
     assert.equal(await page.getByTestId("show-done-conversations-toggle").isChecked(), false);
-    assert.equal(await page.getByTestId("show-scheduled-conversations-toggle").isChecked(), false);
     await page.getByTestId("show-done-conversations-toggle").check();
     await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
     assert.equal(await page.getByTestId("show-done-conversations-toggle").isChecked(), true);
-    assert.equal(await page.getByTestId("show-scheduled-conversations-toggle").isChecked(), true);
     await page.goto(node.url);
     await page.locator("#sessionList .session-card").first().waitFor();
     assert.equal(await page.getByTestId("show-done-conversations-toggle").isChecked(), true);
-    assert.equal(await page.getByTestId("show-scheduled-conversations-toggle").isChecked(), true);
     await page.locator(".project-card", { hasText: "Joint Bob" }).first().click();
     assert.equal(await page.getByTestId("show-done-conversations-toggle").isChecked(), true);
-    assert.equal(await page.getByTestId("show-scheduled-conversations-toggle").isChecked(), false);
   } finally {
     await browser?.close();
     await stopDevNode(server);

@@ -16,6 +16,7 @@ import { bobDatabase, countBobMessages, rememberBobAccount, type BobMessage } fr
 import { asideNow, conversationsOfMessage, listSnoozes, writeSnooze } from "../../control-center/snoozes.js";
 import { overviewConversations } from "../../control-center/overview.js";
 import { bobStartedKeys } from "../../control-center/started.js";
+import type { BoardAutomation } from "../../control-center/board.js";
 import { cardDetail } from "../../control-center/card-detail.js";
 import { createMoveEnvironment } from "../../control-center/moves-runtime.js";
 import { loadConversationMessages } from "../conversation-turns.js";
@@ -61,6 +62,12 @@ app.get("/api/control-center/summary", async (_request, response, next) => {
   } catch (error) { next(error); }
 });
 
+/** The names of the schedules and webhooks this machine keeps, by id. */
+async function knownAutomationNames(): Promise<Map<string, string>> {
+  const [{ cronStore }, { listWebhooks }, { clusterV2Database }] = await Promise.all([import("../../cron.js"), import("../../webhooks.js"), import("../../cluster-v2-store.js")]);
+  return new Map([...cronStore().list().map((task) => [task.id, task.name] as const), ...listWebhooks(await clusterV2Database()).map((webhook) => [webhook.id, webhook.name] as const)]);
+}
+
 app.get("/api/control-center/board", async (request, response, next) => {
   try {
     const session = response.locals.authSession as AuthSession;
@@ -72,7 +79,13 @@ app.get("/api/control-center/board", async (request, response, next) => {
     const { cards, projects, earlier } = await loadBoard(session, { earlier: request.query.earlier === "1", othersMachines: request.query.look === "1" });
     // A conversation of an assistant team says so: the Inbox keeps those in the team's own folder.
     const teamOf = await (await import("../team-follows.js")).teamOfProjects(session);
-    const withTeam = <T extends { projectId: string }>(row: T) => ({ ...row, team: teamOf.get(row.projectId) ?? null });
+    // A run of an automation is filed in that automation's folder, under its name when this machine knows it.
+    const automationNames = await knownAutomationNames();
+    const withTeam = <T extends { projectId: string; automation: BoardAutomation | null }>(row: T) => ({
+      ...row,
+      team: teamOf.get(row.projectId) ?? null,
+      automation: row.automation ? { ...row.automation, name: automationNames.get(row.automation.id) ?? null } : null,
+    });
     // The project's own color goes along: the board and Bob's chat draw each project in it.
     response.json({ cards: cards.map(withTeam), earlier: earlier?.map(withTeam), projects: projects.map((project) => ({ id: project.id, name: project.name, color: project.color ?? null })) });
   } catch (error) {

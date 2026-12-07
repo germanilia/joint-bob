@@ -1,6 +1,7 @@
 import { api } from "./api.js";
 import { briefStatus, cardActionList, questionOf } from "./control-cards.js";
 import { openConversation, refreshControlCenter } from "./control-center.js";
+import { forThePerson } from "./control-marks.js";
 import { currentControlView, showControlView } from "./control-views.js";
 import { elements } from "./elements.js";
 import { setMobileView } from "./layout.js";
@@ -254,7 +255,8 @@ function renderSheet() {
 
 renderStrip();
 window.addEventListener("control-center-rendered", (event) => {
-  cards = event.detail.cards;
+  // A team's or an automation's conversation is in its folder; it comes here only when it needs the person.
+  cards = event.detail.cards.filter(forThePerson);
   renderStrip();
   renderSheet();
 });

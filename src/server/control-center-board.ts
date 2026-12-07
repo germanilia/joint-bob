@@ -1,5 +1,5 @@
 import type { AuthSession } from "../auth.js";
-import { buildBoard, type BoardCard, type BoardProject } from "../control-center/board.js";
+import { automationOf, buildBoard, type BoardAutomation, type BoardCard, type BoardProject } from "../control-center/board.js";
 import { otherPersonsMachine } from "../control-center/clusters-data.js";
 import { bobStartedKeys } from "../control-center/started.js";
 import { listAutoResponders } from "../conversation-auto-respond.js";
@@ -24,6 +24,8 @@ export interface EarlierConversation {
   agentLabel: string; agentModel: string | null; title: string; updatedAt: string | null; done: boolean; executionNodeId: string | null;
   /** A run of a scheduled automation: the Inbox's Scheduled group. */
   scheduled: boolean;
+  /** The automation that started it: the Inbox files it in that automation's folder. */
+  automation: BoardAutomation | null;
   /** A copy this person can read but not write in. */
   readOnly: boolean;
   /** Nothing written in it yet. */
@@ -119,7 +121,7 @@ export function earlierConversations(groups: BoardProject[], cards: BoardCard[],
     .map((entry): EarlierConversation => ({
       projectId: group.projectId, projectName: group.projectName, conversationId: entry.conversationId ?? entry.id, sessionId: entry.id, path: entry.path,
       harnessId: entry.harnessId, agentLabel: entry.agentLabel, agentModel: entry.agentModel ?? null, title: entry.title, updatedAt: entry.updatedAt ?? null, done: Boolean(entry.doneAt),
-      executionNodeId: entry.executionNodeId ?? null, scheduled: Boolean(entry.cronTaskId), readOnly: Boolean(entry.readOnly), fresh: !written(entry),
+      executionNodeId: entry.executionNodeId ?? null, scheduled: Boolean(entry.cronTaskId), automation: automationOf(entry), readOnly: Boolean(entry.readOnly), fresh: !written(entry),
       pinEngine: entry.segments?.[0]?.engine ?? entry.harnessId,
       parentPath: entry.parentSessionPath ?? null,
       classification: entry.classification ?? null,

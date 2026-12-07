@@ -1,10 +1,10 @@
 // The Inbox's folders, as a mailbox has them: a folder is a path, and "Clients/Contigos" is a subfolder of "Clients".
 // A conversation is in one folder or none (state.controlCenter.folders, keyed `engine:sessionId`); the folders the person made
 // are also kept as a list (state.controlCenter.folderList) so a folder can be empty. A team's conversations are in the team's
-// folder without being moved there (control-marks.js `folderOf`).
+// folder, and an automation's runs in its folder under Automations, without being moved there (control-marks.js `folderOf`).
 
 import { saveControlCenter } from "./control-center.js";
-import { folderOf, markKey, popMenu, setFolder, teamFolderName } from "./control-marks.js";
+import { folderOf, markKey, ownFolderOf, popMenu, setFolder } from "./control-marks.js";
 import { confirmAction } from "./shell.js";
 import { state } from "./state.js";
 
@@ -22,7 +22,7 @@ export function folderPaths(cards = []) {
   };
   for (const path of state.controlCenter.folderList) add(path);
   for (const path of Object.values(state.controlCenter.folders)) add(path);
-  for (const card of cards) if (card.team) add(teamFolderName(card.team));
+  for (const card of cards) if (ownFolderOf(card)) add(ownFolderOf(card));
   return [...found].sort((a, b) => a.localeCompare(b));
 }
 export const childFolders = (paths, parent) => paths.filter((path) => parentOf(path) === parent);
@@ -31,8 +31,8 @@ export function isInFolder(card, path, deep = false) {
   const folder = folderOf(card);
   return Boolean(folder) && (deep ? within(folder, path) : folder === path);
 }
-/** A team's folder belongs to the team, not to the person: it cannot be renamed or deleted. */
-export const isTeamFolder = (path, cards) => cards.some((card) => card.team && teamFolderName(card.team) === path.split("/")[0]);
+/** A team's or an automation's folder (and Automations above them) belongs to it, not to the person: it cannot be renamed or deleted. */
+export const isTeamFolder = (path, cards) => cards.some((card) => ownFolderOf(card)?.split("/")[0] === path.split("/")[0]);
 
 const cleanName = (name) => name.trim().replace(/\//g, "-").slice(0, 100);
 

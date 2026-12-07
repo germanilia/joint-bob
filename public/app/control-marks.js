@@ -22,9 +22,21 @@ export const isPinned = (card) => state.pinnedConversations.some((pin) => samePi
 export const isStarred = (card) => state.controlCenter.stars.includes(markKey(card));
 /** An assistant team's conversation is in the team's own folder (the card says which team), unless the person moved it. */
 export const teamFolderName = (team) => `${team.name} team`;
-export const folderOf = (card) => state.controlCenter.folders[markKey(card)] ?? (card.team ? teamFolderName(card.team) : null);
-/** The person's folders, and a folder for each team that has conversations among `cards`. */
-export const folderNames = (cards = []) => [...new Set([...Object.values(state.controlCenter.folders), ...cards.flatMap((card) => (card.team ? [teamFolderName(card.team)] : []))])].sort((a, b) => a.localeCompare(b));
+/** An automation's runs are in its own folder under Automations; one this machine does not know by name is named by its kind. */
+export const automationName = (automation) => automation.name || (automation.kind === "schedule" ? "Unnamed schedule" : "Unnamed webhook");
+export const automationFolderName = (automation) => `Automations/${automationName(automation).replace(/\//g, "-")}`;
+/** The folder a team's or an automation's conversation is in without being moved there. */
+export const ownFolderOf = (card) => (card.team ? teamFolderName(card.team) : card.automation ? automationFolderName(card.automation) : null);
+export const folderOf = (card) => state.controlCenter.folders[markKey(card)] ?? ownFolderOf(card);
+/** The person's folders, and a folder for each team and automation that has conversations among `cards`. */
+export const folderNames = (cards = []) => [...new Set([...Object.values(state.controlCenter.folders), ...cards.flatMap((card) => (ownFolderOf(card) ? [ownFolderOf(card)] : []))])].sort((a, b) => a.localeCompare(b));
+/** Started by a team or an automation, not by the person. */
+export const isBackground = (card) => Boolean(card.team || card.automation);
+/**
+ * Whether a conversation belongs in the person's own groups (Needs you, Running, To review and the rest). A team's or an
+ * automation's is in its folder instead, so its runs do not crowd them, but it still comes to Needs you when it waits for the person.
+ */
+export const forThePerson = (card) => !isBackground(card) || card.column === "needs-you" || card.column === "snoozed" || Boolean(card.pendingReviews?.length);
 /** Pinned or starred: nothing automatic may delete it. */
 export const isKept = (card) => isPinned(card) || isStarred(card);
 

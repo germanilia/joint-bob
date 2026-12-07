@@ -17,7 +17,7 @@ import { openAppearance, themeLabel } from "./appearance.js";
 import { currentControlView, showControlView } from "./control-views.js";
 import { cardActionList, projectActionList } from "./control-cards.js";
 import { isControlCenterOpen, openConversation, saveControlCenter } from "./control-center.js";
-import { deleteConversations, folderOf, isHidden, isPinned, isStarred, togglePin, toggleStar } from "./control-marks.js";
+import { automationName, deleteConversations, folderOf, forThePerson, isBackground, isHidden, isPinned, isStarred, togglePin, toggleStar } from "./control-marks.js";
 import { endDrag, openMoveMenu, startDrag } from "./inbox-folders.js";
 import { byUrgency, drawByFolder, drawByProject, kidCount, kidDepth, kidsFolded, modeSignature, nestRows, toggleKids } from "./inbox-modes.js";
 import { openProjectMenu } from "./project-list.js";
@@ -547,21 +547,30 @@ function cardsIn(groupId) {
   const marked = MARK_GROUPS.find((group) => group.id === groupId);
   if (marked) return allCards().filter(marked.mark);
   const listed = OFF_BOARD.includes(groupId) ? earlierRows.filter((card) => card.column === groupId && !folderOf(card)) : cards.filter((card) => card.column === groupId);
-  return listed.filter((card) => !card.team);
+  return listed.filter(forThePerson);
 }
 const TEAM_PAGE = "team:";
-/** The team folders: one per team that has conversations, with everything of it, newest first. */
+/**
+ * The folders of what the person did not start: one per team and one per automation that has conversations, with everything of
+ * it, newest first. Their conversations are listed there, not in the person's groups, unless they need the person.
+ */
 function teamFolders() {
   const folders = new Map();
   for (const card of [...cards, ...earlierRows]) {
-    if (!card.team) continue;
-    const folder = folders.get(card.team.id) ?? { id: card.team.id, name: card.team.name, host: card.team.host, cards: [] };
+    if (!isBackground(card)) continue;
+    const id = card.team ? card.team.id : `auto:${card.automation.id}`;
+    const folder = folders.get(id) ?? (card.team
+      ? { id, name: `${card.team.name} team`, line: card.team.host ? `on ${card.team.host}` : "", cards: [] }
+      : { id, name: automationName(card.automation), line: card.automation.kind === "schedule" ? "Schedule" : "Webhook", cards: [] });
     folder.cards.push(card);
-    folders.set(card.team.id, folder);
+    folders.set(id, folder);
   }
   for (const folder of folders.values()) folder.cards.sort((a, b) => String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")));
-  return [...folders.values()].sort((a, b) => a.name.localeCompare(b.name));
+  // Teams first, then the automations, each by name.
+  return [...folders.values()].sort((a, b) => Number(a.id.startsWith("auto:")) - Number(b.id.startsWith("auto:")) || a.name.localeCompare(b.name));
 }
+/** A team's or an automation's conversation not yet read: opening it from its folder marks it read. */
+const unread = (card) => card.column === "review";
 /** The group a team conversation would be in: its dot in the folder says where it stands. */
 const groupOfCard = (card) => (card.column === "snoozed" ? SNOOZED : GROUPS.find((group) => group.id === (card.column ?? "earlier")) ?? GROUPS[GROUPS.length - 1]);
 
@@ -699,6 +708,7 @@ function cardRow(card, group, testid, selectable = false, nested = true) {
   row.addEventListener("click", () => {
     closeGroupPage();
     openConversation(card).catch((error) => toast.error(error.message));
+    markReadOnOpen(card);
   });
   row.addEventListener("contextmenu", (event) => {
     event.preventDefault();
@@ -707,6 +717,12 @@ function cardRow(card, group, testid, selectable = false, nested = true) {
     else openCardMenu(card, row);
   });
   return row;
+}
+
+/** A team's or an automation's conversation waits for no review: opening it is reading it. */
+function markReadOnOpen(card) {
+  if (!isBackground(card) || card.column !== "review" || card.readOnly || !card.path || !card.updatedAt) return;
+  markSessionReviewed(card.projectId, card).then(() => readBoard()).catch((error) => console.warn("Could not mark a run read", error));
 }
 
 /** A row's own menu (right click, or the context-menu key): put it aside or bring it back, star it, pin it, or open one of its tools. */
@@ -1062,7 +1078,7 @@ function renderGroups(refit = true) {
     section.dataset.testid = "workspace-team-folders";
     const label = document.createElement("div");
     label.className = "ws-lab";
-    label.append(Object.assign(document.createElement("span"), { textContent: "Team folders" }));
+    label.append(Object.assign(document.createElement("span"), { textContent: "Automations & teams" }));
     section.append(label);
     for (const folder of folders) {
       const row = document.createElement("button");
@@ -1071,20 +1087,21 @@ function renderGroups(refit = true) {
       row.dataset.testid = "workspace-team-folder";
       row.dataset.team = folder.id;
       const needs = folder.cards.filter((card) => card.column === "needs-you").length;
+      const fresh = folder.cards.filter(unread).length;
       const dot = document.createElement("i");
-      dot.className = `ws-dot ${needs ? "need" : folder.cards.some((card) => card.column === "running") ? "run" : "old"}`;
+      dot.className = `ws-dot ${needs ? "need" : folder.cards.some((card) => card.column === "running") ? "run" : fresh ? "rev" : "old"}`;
       dot.setAttribute("aria-hidden", "true");
       const copy = document.createElement("span");
       copy.className = "ws-row-copy";
       const top = document.createElement("span");
       top.className = "ws-row-top";
-      top.append(Object.assign(document.createElement("b"), { textContent: `${folder.name} team` }), Object.assign(document.createElement("time"), { textContent: String(folder.cards.length) }));
+      top.append(Object.assign(document.createElement("b"), { textContent: folder.name }), Object.assign(document.createElement("time"), { textContent: String(folder.cards.length) }));
       const line = document.createElement("span");
       line.className = "ws-row-line";
-      line.textContent = [folder.host && `on ${folder.host}`, needs && `${needs} need${needs === 1 ? "s" : ""} you`].filter(Boolean).join(" · ");
+      line.textContent = [folder.line, needs && `${needs} need${needs === 1 ? "s" : ""} you`, fresh && `${fresh} new`].filter(Boolean).join(" · ");
       copy.append(top, line);
       row.append(dot, copy);
-      row.title = `${folder.name} team: ${folder.cards.length} conversation${folder.cards.length === 1 ? "" : "s"}`;
+      row.title = `${folder.name}: ${folder.cards.length} conversation${folder.cards.length === 1 ? "" : "s"}${fresh ? `, ${fresh} new` : ""}`;
       row.addEventListener("click", () => openGroupPage(`${TEAM_PAGE}${folder.id}`));
       section.append(row);
     }
@@ -1124,7 +1141,7 @@ function renderModeList() {
   columnFilter.update();
   if (!loaded) return;
   // By folder every conversation is listed, in its folder; by project a filed one is out of Scheduled, Earlier and Done as in the state groups.
-  const visible = inChosenProjects(allCards()).filter((card) => inboxMode() === "folder" || !OFF_BOARD.includes(card.column) || card.team || !folderOf(card));
+  const visible = inChosenProjects(allCards()).filter((card) => inboxMode() === "folder" || !OFF_BOARD.includes(card.column) || isBackground(card) || !folderOf(card));
   const pins = visiblePins();
   const signature = JSON.stringify([inboxMode(), inboxSignature(), modeSignature(), pins.map(rowSignature), visible.map(rowSignature)]);
   if (groupsHost.childElementCount && groupsHost.dataset.signature === signature) { syncInboxNote(); return; }
@@ -1285,9 +1302,9 @@ pageSearch.addEventListener("input", () => {
 });
 pageToolbar.root.prepend(pageSearch);
 pageList.before(pageToolbar.root);
-/** Home (home.js) draws the cards in the middle: the same ones the column lists, without the automations when they are hidden. */
+/** Home (home.js) draws the cards in the middle: the same ones the column's groups list, so a team's or an automation's only when it needs the person. */
 function announceCards() {
-  window.dispatchEvent(new CustomEvent("workspace-cards", { detail: { cards: cards.filter(shownCard) } }));
+  window.dispatchEvent(new CustomEvent("workspace-cards", { detail: { cards: cards.filter(shownCard).filter(forThePerson) } }));
 }
 onInboxView(() => {
   announceCards();
@@ -1320,9 +1337,12 @@ function renderListingPage(id, { title, crumb, cards: listed }) {
   pageList.scrollTop = scroll;
 }
 
+/** The page of one team or automation, or with `project:ID` every team and automation conversation of that project. */
 function renderTeamPage(teamId) {
-  const folder = teamFolders().find((item) => item.id === teamId);
-  byId("workspaceGroupTitle").textContent = folder ? `${folder.name} team` : "Team";
+  const projectId = teamId.startsWith("project:") ? teamId.slice("project:".length) : null;
+  const projectCards = projectId ? allCards().filter((card) => card.projectId === projectId && isBackground(card)).sort((a, b) => String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? ""))) : null;
+  const folder = projectCards ? { name: `${projectCards[0]?.projectName ?? "Project"}: automations & teams`, cards: projectCards } : teamFolders().find((item) => item.id === teamId);
+  byId("workspaceGroupTitle").textContent = folder ? folder.name : "Automations & teams";
   byId("workspaceGroupTabs").replaceChildren();
   const scroll = pageList.scrollTop;
   pageList.replaceChildren();
@@ -1331,7 +1351,7 @@ function renderTeamPage(teamId) {
     row.classList.add("wide");
     return row;
   });
-  if (!entries.length) entries.push(() => Object.assign(document.createElement("p"), { className: "ws-empty", textContent: loaded ? "This team has no conversations yet." : "Loading…" }));
+  if (!entries.length) entries.push(() => Object.assign(document.createElement("p"), { className: "ws-empty", textContent: loaded ? "No conversations here yet." : "Loading…" }));
   drawChunked(pageList, entries, { key: `team-page-${teamId}` });
   pageList.scrollTop = scroll;
 }

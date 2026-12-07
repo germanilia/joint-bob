@@ -4,7 +4,15 @@ The control center is one screen for everything that is running. It replaces the
 
 ## One shell with the Inbox
 
-Bob's page shares the app's shell: the left column (the places, the system messages and the Inbox) stays beside it, so a conversation, a project, Automations or Costs is one click away from any of Bob's pages. The board that used to list the conversations is gone: the Inbox in the column is that list (**Needs you**, **Running**, **To review**, **Earlier**, and team folders). A conversation stays under **To review** until you mark it done (or press **Mark all reviewed** in its project): opening it to read does not review it.
+Bob's page shares the app's shell: the left column (the places, the system messages and the Inbox) stays beside it, so a conversation, a project, Automations or Costs is one click away from any of Bob's pages. The board that used to list the conversations is gone: the Inbox in the column is that list (**Needs you**, **Running**, **To review**, **Earlier**, and **Automations & teams**). A conversation stays under **To review** until you mark it done (or press **Mark all reviewed** in its project): opening it to read does not review it.
+
+What you did not start yourself has its own place, so its runs do not crowd your groups:
+
+- **Automations & teams** lists one folder per assistant team and one per automation (schedule or webhook), with how many of its conversations are new. Their conversations are there, not under **Running** or **To review**. They still come to **Needs you** when they wait for you: a Guardian step to approve, a question, or a stopped auto respond.
+- They need no review: opening one from its folder reads it.
+- In the Inbox grouped by project, a project's automation and team conversations are one line at its end (**Automations & teams · 12 · 3 new**), which opens them.
+- In a project's conversation list, what schedules and webhooks started is one **Automations** group at the end, closed until you open it; opening a run there reads it too. They never count in the project's running and review badges. (This replaces the old **Show automations** switch.)
+- A conversation of an assistant's chat with a person (through Telegram, say) is not an automation run and stays with yours.
 
 - **Bob** is the first conversation of the column's list, with the Joint Bob mark where a row has its dot. It opens his chat, which fills the page beside the column. Beside the chat are his **Background updates**: what he and the system raise on their own (a check that found work waiting, Guardian holding a step, a stuck conversation), with their buttons. Opening Bob's page also shows the Inbox as the column's list.
 - **His pages** are places of the column, beside Projects, Automations and Costs: **Dashboard**, **Dashboards** and **Assistants**. **Memory** in his chat's head opens what he remembers; pressing Bob in the column comes back to the chat. The head names the page that is open. On these pages Bob's chat folds into the round **Ask Bob** button.

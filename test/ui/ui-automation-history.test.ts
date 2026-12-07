@@ -51,7 +51,7 @@ test("a legacy webhook call opens the original hidden transcript after worktree 
   });
 });
 
-test("a webhook's conversations and their sub-agent runs stay out of the list until Show automations is on", { timeout: 180_000 }, async t => {
+test("a webhook's conversations stay in their own group and folder, out of To review, and opening one reads it", { timeout: 180_000 }, async t => {
   const { page, environment, node } = await nativeUiFixture(t);
   const project = node.projects.find(item => item.name === "Internal Assistant")!;
   const auth = await signIn(environment, node);
@@ -79,8 +79,31 @@ test("a webhook's conversations and their sub-agent runs stay out of the list un
   await page.locator("#sessionList .session-card").first().waitFor();
   const run = page.locator("#sessionList .session-card", { hasText: "Log Error Payment Webhook" });
   const subagent = page.locator("#sessionList .session-card", { hasText: "Repository Audit For The Log Error" });
-  assert.equal(await run.count(), 0, "a webhook run is an automation run");
+  assert.equal(await run.count(), 0, "a webhook run is an automation run, in the closed Automations group");
   assert.equal(await subagent.count(), 0, "a sub-agent run is not shown without the conversation that started it");
-  await page.getByTestId("show-scheduled-conversations-toggle").check();
+  assert.match(await page.getByTestId("session-automations-group").innerText(), /Automations · 1/);
+  await page.getByTestId("session-automations-group").click();
   await run.first().waitFor();
+
+  // The Inbox files it in the webhook's folder, not under To review; opening it from there reads it.
+  const card = async () => {
+    const board = (await api<any>(node, auth, "GET", "/control-center/board?look=1&earlier=1")).body;
+    return [...board.cards, ...(board.earlier ?? [])].find((item: any) => item.sessionId === sessionId);
+  };
+  const before = await card();
+  assert.deepEqual(before?.automation, { kind: "webhook", id: created.body.automation.id, name: "Log reports" });
+  await page.locator("#workspaceInboxButton").click();
+  const folder = page.locator('[data-testid="workspace-team-folder"]', { hasText: "Log reports" });
+  await folder.waitFor();
+  const inGroups = await page.locator('[data-testid="workspace-group-row"]').allInnerTexts();
+  assert.ok(!inGroups.some(text => /Log error payment/i.test(text)), `not in the person's groups: ${inGroups.join(" | ")}`);
+  await folder.click();
+  const row = page.locator('[data-testid="workspace-team-page-row"]', { hasText: /Log error payment/i });
+  await row.waitFor();
+  if (before.column === "review") {
+    await row.click();
+    let after = before;
+    for (let attempt = 0; attempt < 50 && after?.column === "review"; attempt += 1) { await new Promise(resolve => setTimeout(resolve, 200)); after = await card(); }
+    assert.notEqual(after?.column, "review", "opening it from its folder reads it");
+  }
 });

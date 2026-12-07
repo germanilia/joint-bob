@@ -476,7 +476,6 @@ export const elements = {
   chatPanel: document.querySelector("#chatPanel"),
   chatFilters: document.querySelector("#chatFilters"),
   showDoneConversations: document.querySelector("#showDoneConversations"),
-  showScheduledConversations: document.querySelector("#showScheduledConversations"),
   folderPickerDialog: document.querySelector("#folderPickerDialog"),
   folderPickerTitle: document.querySelector("#folderPickerTitle"),
   folderPickerParentButton: document.querySelector("#folderPickerParentButton"),

@@ -3,7 +3,7 @@
 //   By project : a section per project (pinned first, then the latest), its most urgent conversations, and the project's own menu.
 //   By folder  : Starred, then the person's folders and subfolders as a tree that opens in place; drag a row onto a folder to file it.
 
-import { folderOf, isPinned, isStarred, popMenu } from "./control-marks.js";
+import { folderOf, forThePerson, isPinned, isStarred, popMenu } from "./control-marks.js";
 import { childFolders, depthOf, draggedCard, endDrag, folderPaths, isInFolder, isTeamFolder, leafOf, moveToFolder, openFolderMenu, createFolder } from "./inbox-folders.js";
 import { isProjectPinned } from "./session-rows.js";
 import { state } from "./state.js";
@@ -107,7 +107,9 @@ export function drawByProject(host, { cards, makeRow, groupOf, openPage, newIn, 
     section.dataset.project = project.id;
     const head = el("div", "ws-lab ws-project-head");
     const name = button("ws-project-name", `${project.name}: every conversation`, "workspace-project-name", () => openPage(`project:${project.id}`), project.name);
-    head.append(name, pills(project.cards));
+    // A team's or an automation's runs are one line at the end of the project: they need the person only when they say so.
+    const background = project.cards.filter((card) => !forThePerson(card));
+    head.append(name, pills(project.cards.filter(forThePerson)));
     if (project.record) {
       head.append(
         button("ws-project-tool", `New conversation in ${project.name}`, "workspace-project-new", () => newIn(project.record), "+"),
@@ -115,11 +117,16 @@ export function drawByProject(host, { cards, makeRow, groupOf, openPage, newIn, 
       );
     }
     section.append(head);
-    const unpinned = project.cards.filter((card) => !isPinned(card));
+    const unpinned = project.cards.filter((card) => !isPinned(card) && forThePerson(card));
     for (const card of nestRows(unpinned).slice(0, PROJECT_ROWS)) section.append(makeRow(card, groupOf(card), "workspace-group-row"));
     if (unpinned.length > PROJECT_ROWS) {
       const all = button("ws-show-all ws-project-all", `Show all ${project.cards.length} of ${project.name}`, "workspace-project-show-all", () => openPage(`project:${project.id}`), `Show all ${project.cards.length}`);
       section.append(all);
+    }
+    if (background.length) {
+      const fresh = background.filter((card) => card.column === "review").length;
+      const words = `Automations & teams · ${background.length}${fresh ? ` · ${fresh} new` : ""}`;
+      section.append(button("ws-show-all ws-project-background", `${project.name}: ${words}`, "workspace-project-background", () => openPage(`team:project:${project.id}`), words));
     }
     return section;
   }));

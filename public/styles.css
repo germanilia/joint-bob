@@ -4972,6 +4972,8 @@ li.git-hosting-step .git-hosting-note { margin: 0; }
 .worktree-section-header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 4px 0 2px; border-left: 3px solid var(--worktree-hue); border-radius: 6px; background: color-mix(in srgb, var(--worktree-hue) 12%, transparent); }
 .worktree-cleanup-note { flex-basis: 100%; padding: 0 8px 6px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .other-worktrees > summary { padding: 6px 2px; color: var(--muted); font-size: 12px; cursor: pointer; }
+/* What schedules and webhooks started: one group at the end of a project's list (session-list.js). */
+.session-automations-heading { display: block; width: 100%; margin-top: 8px; padding: 6px 2px; border: 0; border-top: 1px solid var(--line); border-radius: 0; color: var(--muted); font-size: 12px; text-align: left; }
 .other-worktrees > p { margin: 4px 2px; color: var(--muted); font-size: 11px; }
 .worktree-section-label { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; min-height: 30px; padding: 4px 8px; color: var(--heading); font-size: 12.5px; font-weight: 600; }
 .worktree-section-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

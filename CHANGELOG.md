@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.363.21 — 2026-12-07
+
+- **What automations and teams start has its own place, out of To review:** the Inbox lists one folder per assistant team and one per schedule or webhook under **Automations & teams**, with how many of its conversations are new. Those conversations no longer fill **Running**, **To review** or Home's counts, and opening one reads it, so they need no marking done. They still come to **Needs you** when they wait for you (a step to approve, a question, a stopped auto respond).
+- **In a project's conversation list, automation runs are one Automations group at the end,** closed until you open it, and they no longer count in the project's running and review badges. It replaces the **Show automations** switch. In the Inbox grouped by project, a project's automation and team conversations are one line at its end.
+
 ## 2.363.20 — 2026-12-07
 
 - **A cluster can have more than one assistant team:** **+ New team** now offers every cluster you are in, even one that already has a team on this or another machine, and the team picker lists them all. Each team gets its own project, members, Telegram bot and memory. Before, a cluster held one team per machine, and asking for another said "Every cluster you joined already has a team". Existing teams are kept as they are.
