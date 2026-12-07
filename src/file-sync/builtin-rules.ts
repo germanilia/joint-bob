@@ -28,7 +28,10 @@ export interface BuiltinRule {
 }
 
 /** Bump when a rule changes meaning without its pattern changing; pattern changes already move rulesHash. */
-export const BUILTIN_RULES_VERSION = 1;
+export const BUILTIN_RULES_VERSION = 2;
+
+/** Where conversations keep what a person attached. Its files sync in worktrees too, binaries included (version 2). */
+export const ATTACHMENTS_DIRECTORY = ".joint-bob-attachments";
 
 export const RULE_GROUPS: ReadonlyArray<{ id: RuleGroup; label: string }> = [
   { id: "sync-internal", label: "Sync and Joint Bob internals" },
@@ -160,7 +163,7 @@ const SYNC_TEMP = /^\.joint-bob-sync\..*\.tmp$/s;
 
 export function isNeverIgnored(name: string, kind: ShareKind): boolean {
   if (name.startsWith(".joint-bob-")) {
-    if (name === ".joint-bob-worktree" || name === ".joint-bob-attachments" || name.startsWith(".joint-bob-baseline")) return true;
+    if (name === ".joint-bob-worktree" || name === ATTACHMENTS_DIRECTORY || name.startsWith(".joint-bob-baseline")) return true;
     if (name === ".joint-bob-merge") return kind !== "worktrees";
   }
   return name.includes(".sync-conflict-") && !SYNC_TEMP.test(name);

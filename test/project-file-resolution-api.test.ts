@@ -121,6 +121,13 @@ test("project file references resolve only within their project", async () => {
     await writeFile(path.join(otherProject, "secret.txt"), "secret\n");
     const foreign = await fetch(`${baseUrl}/api/projects/${project.id}/file?path=${encodeURIComponent(path.join(otherProject, "secret.txt"))}`, { headers });
     assert.equal(foreign.status, 404);
+    // The transcript keeps the path of the machine that received the attachment; another machine opens its own synced copy.
+    const elsewhere = (worktreePart: string) => `/Users/someone/JointBob/worktrees/${project.id}/${worktreePart}/.joint-bob-attachments/shot.txt`;
+    const synced = await fetch(`${baseUrl}/api/projects/${project.id}/file?path=${encodeURIComponent(elsewhere("c2ebc82a-29a7-49e3-824b-1e7a8d964c9e"))}`, { headers });
+    assert.equal(synced.status, 200);
+    assert.match(await synced.text(), /shot/);
+    const missingWorktree = await fetch(`${baseUrl}/api/projects/${project.id}/file?path=${encodeURIComponent(elsewhere("0b9e3c2a-0000-4000-8000-000000000000"))}`, { headers });
+    assert.equal(missingWorktree.status, 404);
 
     // A conversation in a worktree names files relative to it: a file only the worktree has opens from there, by
     // name alone too. A worktree without the file, or one already removed after its run, falls back to the project.

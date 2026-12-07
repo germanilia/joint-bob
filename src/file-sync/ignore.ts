@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  BUILTIN_RULES, BUILTIN_RULES_VERSION, builtinRule, builtinRulesFor, isNeverIgnored,
+  ATTACHMENTS_DIRECTORY, BUILTIN_RULES, BUILTIN_RULES_VERSION, builtinRule, builtinRulesFor, isNeverIgnored,
   type BuiltinRule,
 } from "./builtin-rules.js";
 import type { RuleSettings, ShareKind } from "./types.js";
@@ -282,6 +282,8 @@ export class IgnoreMatcher {
   private readonly localChildren = new PatternIndex();
   private readonly regenerableSelf = new PatternIndex();
   private readonly regenerableChildren = new PatternIndex();
+  /** Worktree binary rules: they never apply to what a person attached to a conversation. */
+  private readonly binarySelf = new PatternIndex();
   private readonly builtins: Array<{ rule: BuiltinRule; pattern: Pattern }> = [];
   private readonly user: CompiledUserRule[];
   private readonly userSelf = new PatternIndex();
@@ -300,9 +302,10 @@ export class IgnoreMatcher {
       this.builtins.push({ rule, pattern });
       // Worktree shares are disposable copies: every built-in is regenerable there.
       const local = rule.class === "local" && !this.worktrees;
+      if (rule.group === "worktree-binaries" && !pattern.childrenOnly) { this.binarySelf.add(pattern); continue; }
       (pattern.childrenOnly ? (local ? this.localChildren : this.regenerableChildren) : (local ? this.localSelf : this.regenerableSelf)).add(pattern);
     }
-    for (const index of [this.localSelf, this.localChildren, this.regenerableSelf, this.regenerableChildren]) index.finish();
+    for (const index of [this.localSelf, this.localChildren, this.regenerableSelf, this.regenerableChildren, this.binarySelf]) index.finish();
     this.user = parseUserRules(this.rules.userRules).rules.map((rule) => ({ ...rule, re: levelRegExp(rule) }));
     for (const rule of this.user) (rule.childrenOnly ? this.userChildren : this.userSelf).add(rule);
     this.userSelf.finish();
@@ -320,7 +323,7 @@ export class IgnoreMatcher {
     if (!path) return null;
     const kind = this.rules.kind;
     const length = path.length;
-    let carryLocal = false, carryRegenerable = false;
+    let carryLocal = false, carryRegenerable = false, inAttachments = false;
     for (let start = 0, depth = 1; ; depth++) {
       let end = path.indexOf("/", start);
       if (end < 0) end = length;
@@ -330,8 +333,10 @@ export class IgnoreMatcher {
       if (!isNeverIgnored(name, kind)) {
         if (carryLocal || this.localSelf.test(path, end, name, depth, directory)) return "local";
         if (carryRegenerable || this.regenerableSelf.test(path, end, name, depth, directory)) return "regenerable";
+        if (!inAttachments && this.binarySelf.test(path, end, name, depth, directory)) return "regenerable";
       }
       if (last) break;
+      inAttachments ||= name === ATTACHMENTS_DIRECTORY;
       // A "dir/**" match covers every deeper level, also past a never-ignored name.
       carryLocal ||= this.localChildren.test(path, end, name, depth, true);
       carryRegenerable ||= this.regenerableChildren.test(path, end, name, depth, true);
@@ -378,7 +383,8 @@ export class IgnoreMatcher {
     for (const [index, level] of levels.entries()) {
       if (isNeverIgnored(level.slice(level.lastIndexOf("/") + 1), kind)) continue;
       const directory = index < levels.length - 1 || isDirectory;
-      const matches = compiled.filter(({ pattern, re }) => (directory || !pattern.dirOnly) && re.test(level));
+      const attached = levels.slice(0, index).some((ancestor) => ancestor.slice(ancestor.lastIndexOf("/") + 1) === ATTACHMENTS_DIRECTORY);
+      const matches = compiled.filter(({ rule, pattern, re }) => (directory || !pattern.dirOnly) && !(attached && rule.group === "worktree-binaries") && re.test(level));
       const decisive = matches.find(({ rule }) => rule.class === "local" && !this.worktrees) ?? matches[0];
       if (decisive) return { class: decisive.rule.class === "local" && !this.worktrees ? "local" : "regenerable", rule: decisive.rule.id, level };
     }
