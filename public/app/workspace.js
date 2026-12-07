@@ -655,7 +655,7 @@ function cardRow(card, group, testid, selectable = false, nested = true) {
   copy.append(top, line);
   row.append(dot, copy);
   // The row's own menu is one press away as well as on the right button (a menu as a mailbox's rows have).
-  if (!card.othersMachine && !(selectable && isSelecting())) {
+  if (!(selectable && isSelecting())) {
     const more = document.createElement("span");
     more.className = "ws-row-more";
     more.setAttribute("role", "button");
@@ -672,9 +672,11 @@ function cardRow(card, group, testid, selectable = false, nested = true) {
     more.textContent = "⋯";
     more.addEventListener("click", (event) => { event.stopPropagation(); openCardMenu(card, more); });
     row.append(more);
-    row.draggable = true;
-    row.addEventListener("dragstart", (event) => { startDrag(card); event.dataTransfer.setData("text/plain", row.dataset.key); });
-    row.addEventListener("dragend", endDrag);
+    if (!card.othersMachine) {
+      row.draggable = true;
+      row.addEventListener("dragstart", (event) => { startDrag(card); event.dataTransfer.setData("text/plain", row.dataset.key); });
+      row.addEventListener("dragend", endDrag);
+    }
   }
   if (selectable && isSelecting()) {
     const box = document.createElement("i");
@@ -721,13 +723,14 @@ function openCardMenu(card, anchor) {
       items.push({ label: action.label, icon: action.icon, testid: `inbox-row-${action.id}`, title: action.title, onSelect: () => Promise.resolve(action.run(card, anchor)).catch((error) => toast.error(error.message)) });
     }
   }
-  // Reviewing from the Inbox doesn't open the conversation.
-  if (!card.othersMachine && !card.readOnly) {
+  // Reviewing from the Inbox doesn't open the conversation. One another machine runs can be marked reviewed or done; the rest is that machine's.
+  if (!card.readOnly) {
     // Mark reviewed shares its row with Mark done (the first of SESSION_ACTIONS); it is greyed when nothing waits for review.
     const reviewable = card.column === "review" && Boolean(card.path && card.updatedAt);
     items.push({ label: "Mark reviewed", icon: "check", testid: "inbox-row-mark-reviewed", title: reviewable ? "Clear the review requirement without closing this conversation" : "Nothing waits for review", disabled: !reviewable, pairNext: true, onSelect: () => markSessionReviewed(card.projectId, card).catch((error) => toast.error(error.message)) });
     for (const action of SESSION_ACTIONS) {
       if (action.when && !action.when(card)) continue;
+      if (card.othersMachine && action.id !== "done") continue;
       items.push({ label: action.label(card), icon: action.icon, testid: `inbox-row-${action.id}`, title: action.title, danger: action.danger, onSelect: () => (action.id === "delete" ? deleteFromRow(card) : openSessionAction(card, action.id, openConversation).then(refreshAfterChange)).catch((error) => toast.error(error.message)) });
     }
   }

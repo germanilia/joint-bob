@@ -258,6 +258,49 @@ test("the desktop sidebar marks only checked conversations done", async () => {
   assert.deepEqual(pageErrors, []);
 });
 
+test("conversations another machine runs can be marked reviewed and done, and nothing else", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // The board says which conversations other people's machines run; here it says so of every one.
+  await page.route("**/api/control-center/board*", async (route) => {
+    const response = await route.fetch();
+    const board = await response.json() as { cards: object[] };
+    await route.fulfill({ response, json: { ...board, cards: board.cards.map((card) => ({ ...card, othersMachine: true })) } });
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  const review = rows("review");
+  await review.nth(1).waitFor();
+  const before = await review.count();
+  assert.match(await review.first().locator(".ws-row-line").innerText(), / · on /, "the row says it runs on another machine");
+
+  await review.first().getByTestId("inbox-row-menu").click();
+  await page.getByTestId("inbox-row-mark-reviewed").waitFor();
+  assert.equal(await page.getByTestId("inbox-row-done").count(), 1);
+  for (const id of ["rename", "delete", "folder", "pin"]) assert.equal(await page.getByTestId(`inbox-row-${id}`).count(), 0, `${id} stays with its own machine`);
+  await page.keyboard.press("Escape");
+
+  const [reviewedKey, doneKey] = await review.evaluateAll((nodes) => nodes.slice(0, 2).map((row) => (row as HTMLElement).dataset.key!));
+  await page.getByTestId("inboxColumn-select").click();
+  await review.and(page.locator(`[data-key="${reviewedKey}"]`)).click();
+  await textOf("inboxColumn-selected-count", "1 selected");
+  const marked = page.waitForResponse((response) => response.url().includes("/sessions/reviewed-all") && response.ok());
+  await page.getByTestId("inboxColumn-mark-read").click();
+  await marked;
+  await page.waitForFunction((count) => document.querySelectorAll('[data-testid="workspace-group-review"] [data-testid="workspace-group-row"]').length < count, before);
+
+  await page.getByTestId("inboxColumn-select").click();
+  await review.and(page.locator(`[data-key="${doneKey}"]`)).click();
+  await textOf("inboxColumn-selected-count", "1 selected");
+  const closed = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().endsWith("/sessions/done") && response.ok());
+  await page.getByTestId("inboxColumn-mark-done").click();
+  await page.getByTestId("conversation-feedback-submit").click();
+  await closed;
+  await rows("done").and(page.locator(`[data-key="${doneKey}"]`)).waitFor();
+
+  await page.unroute("**/api/control-center/board*");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  assert.deepEqual(pageErrors, []);
+});
+
 test("the Show all page on the desktop has the same filters and Select", async () => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByTestId("workspace-side").waitFor();

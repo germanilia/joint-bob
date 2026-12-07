@@ -152,8 +152,11 @@ export function filterInbox(groupId, cards, allEarlier = false) {
 
 /* ---------- the actions on the chosen ones ---------- */
 
+// Reviewed and done are marks, kept by this machine and sent to the others: they also take a conversation another machine runs.
+// Deleting and moving one stay with its own machine.
+
 async function markRead(cards, afterChange) {
-  const targets = cards.filter((card) => card.column === "review" && !card.othersMachine && !card.readOnly && card.path && card.updatedAt);
+  const targets = cards.filter((card) => card.column === "review" && !card.readOnly && card.path && card.updatedAt);
   if (!targets.length) { toast("No selected conversation can be marked reviewed."); return; }
   const projectIds = [...new Set(targets.map((card) => card.projectId))];
   const results = await Promise.allSettled(projectIds.map((projectId) => api(`/api/projects/${encodeURIComponent(projectId)}/sessions/reviewed-all`, {
@@ -167,7 +170,7 @@ async function markRead(cards, afterChange) {
 }
 
 async function markChosenDone(cards, afterChange, finish) {
-  const targets = cards.filter((card) => !card.done && card.column !== "done" && card.column !== "running" && !card.turnRunning && !card.readOnly && !card.othersMachine);
+  const targets = cards.filter((card) => !card.done && card.column !== "done" && card.column !== "running" && !card.turnRunning && !card.readOnly);
   if (!targets.length) { toast("Running, read-only and already done conversations are left unchanged."); return; }
   const skipped = cards.length - targets.length;
   const feedback = await chooseConversationFeedback({ title: `Apply this feedback to ${plural(targets.length, "selected conversation")}.${skipped ? ` ${skipped} will be left unchanged.` : ""}` });
