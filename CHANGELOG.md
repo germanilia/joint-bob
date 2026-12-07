@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.15 — 2026-12-07
+
+- **A conversation two machines claim no longer sends an error report when you try to write in it:** sending a message or changing a setting in a conversation whose ownership is in conflict is refused with a warning, and the banner names the other machine so you can choose Take ownership. Before, the same refusal showed as an error and was reported.
+
 ## 2.363.14 — 2026-12-07
 
 - **A form the automation editor refuses is said in the editor, without an error report:** when saving an automation is refused, for example a conversation title with an empty or unclosed `[placeholder]`, the reason still shows under the form, but the app no longer also raises an error toast and sends an error report.

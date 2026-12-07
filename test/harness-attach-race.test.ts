@@ -324,6 +324,27 @@ test("deleting a prompt that has just started is a warning for the page, not a l
   }
 });
 
+test("a write fenced by an ownership conflict is a warning beside the ownership banner, not an error report", async () => {
+  class ConversationOwnershipError extends Error {
+    constructor(readonly ownership: unknown) { super("Conversation ownership is conflicted; writes are fenced"); }
+  }
+  // Two machines claim the conversation at the same epoch, so this node refuses every write.
+  const conflict = { engine: "pi", sessionId: "conversation", ownerNodeId: "local", epoch: 1, status: "conflict", transferToNodeId: "peer" };
+  const f = fixture({
+    ConversationOwnershipError, QueuedPromptEditorError: class extends Error {}, chatErrorMessage: (error: Error) => error.message,
+    requireLocalConversationOwner: async () => { throw new ConversationOwnershipError(conflict); },
+    describeConversationOwner: async () => ({ nodeId: "peer", nodeName: "Homeserver", status: "conflict" }),
+    // A plain message, not a goal command.
+    parseBobGoalCommand: () => null,
+  });
+  await f.exports.attachHarnessChat(f.options);
+  f.receive({ type: "prompt", message: "Continue" });
+  for (let turn = 0; turn < 100 && !f.frames.some(frame => frame.type === "ownership"); turn++) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.frames.filter(frame => frame.type === "error"), [{ type: "error", error: "Conversation ownership is conflicted; writes are fenced", warning: true }]);
+  assert.deepEqual(f.frames.filter(frame => frame.type === "ownership"), [{ type: "ownership", ownership: { nodeId: "peer", nodeName: "Homeserver", status: "conflict" } }]);
+  f.closeSocket();
+});
+
 test("already attached client keeps one prompt through starting and claim", async () => {
   const f = fixture();
   await f.exports.attachHarnessChat(f.options);
