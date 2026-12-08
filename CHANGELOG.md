@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.41 — 2026-12-08
+
+- **A change sent while the relay is briefly down says to check it, without an error report:** when the relay or a proxy in front of a machine could not reach it for a moment (as during a restart) and answered a change such as **Run again** on a team request with a bare "HTTP 502", the app showed an error toast and sent an automatic error report. It now shows the connection notice and asks you to check whether the change took effect. The change is never sent twice.
+
 ## 2.363.40 — 2026-12-08
 
 - **A rate-limited model no longer raises an error report from the Git dialog either:** when the Git dialog asks the model which pending files a conversation changed and the provider refuses with a rate limit (or the model stalls), the dialog already said so in its status line, but the app also raised an error toast and sent an automatic error report. It now only says it in the dialog.

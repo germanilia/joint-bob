@@ -177,7 +177,7 @@ test("a read that never gets an answer is reported once, after the retries", asy
   assert.equal(request.alerts.length, 1);
 });
 
-test("a proxy that cannot reach the app is treated like no answer for reads", async () => {
+test("a proxy that cannot reach the app is treated like no answer, and a write is never sent again", async () => {
   let calls = 0;
   const restarting = client(async () => {
     if (++calls < 3) return new Response("The machine did not answer through the relay.", { status: 502, headers: { "Content-Type": "text/plain; charset=utf-8" } });
@@ -197,8 +197,13 @@ test("a proxy that cannot reach the app is treated like no answer for reads", as
 
   let writes = 0;
   const write = client(async () => { writes++; return new Response("Bad Gateway", { status: 502 }); });
-  await assert.rejects(write.api("/api/preferences", { method: "PUT" }), /HTTP 502|Bad Gateway/);
-  assert.equal(writes, 1);
+  await assert.rejects(write.api("/api/team-hub/t1/retry", { method: "POST" }), (failure: any) => {
+    assert.match(failure.message, /POST \/api\/team-hub\/t1\/retry: No response was received\. Check your connection\. Check whether the change took effect/);
+    assert.equal(failure.status, 0);
+    return true;
+  });
+  assert.equal(writes, 1, "a write is never sent again");
+  assert.equal(write.waits.length, 0);
 
   let appCalls = 0;
   const app = client(async () => { appCalls++; return Response.json({ error: "The machine that hosts the team refused it (500)" }, { status: 502 }); });
