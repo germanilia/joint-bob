@@ -2078,6 +2078,16 @@ function promptQueueFailed(connection: HarnessChatConnection): (error: unknown) 
   };
 }
 
+/** The drain an opening page starts reports its failure to that page; a stop to run the next queued prompt is not one. */
+// fix: "Prompt queue failed ... Stopped its background tasks to run your next message" (Mac, 2026-12-08).
+function attachedDrainFailed(connection: HarnessChatConnection, socket: WebSocket): (error: unknown) => void {
+  return (error) => {
+    if (pausedDrains.has(queueKey(connection))) return;
+    logChatFailure("Prompt queue", connection, error);
+    send(socket, chatErrorFrame(error));
+  };
+}
+
 export async function attachHarnessChat(options: AttachOptions): Promise<void> {
   let record = await getConversationRecord(options.project.id, options.engine, options.sessionId);
   const conversationId = record?.conversationId ?? options.sessionId;
@@ -2179,5 +2189,5 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
   if (options.autoStartPrompt && !shared.session.messages.length && !listQueuedPrompts(queueKey(connection)).length) {
     await serializeMutation(connection, () => enqueue(connection, options.autoStartPrompt!, [], []));
   }
-  if (!options.ownership && !options.readOnly) void drainHarnessPromptQueue(connection).catch((error) => { logChatFailure("Prompt queue", connection, error); send(options.socket, chatErrorFrame(error)); });
+  if (!options.ownership && !options.readOnly) void drainHarnessPromptQueue(connection).catch(attachedDrainFailed(connection, options.socket));
 }

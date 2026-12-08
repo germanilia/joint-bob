@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.38 — 2026-12-08
+
+- **Starting your next message past a finished answer's background tasks no longer raises an error report:** when Claude had answered but kept running background tasks, Joint Bob stops them so your queued message starts at once. If the conversation had just been opened, that deliberate stop was reported as "Prompt queue failed … Stopped its background tasks to run your next message". It is now treated like every other stop that makes way for a queued message.
+
 ## 2.363.37 — 2026-12-08
 
 - **Merging a worktree of a project that has symlinks no longer fails with a server error:** the merge check copies the project's Git files to a separate folder to run the tests, and that copy cannot hold symlinks or submodules. It stopped with an unhandled error, after it had already marked the merge as running, so a retry then said verification was running or interrupted. The merge now refuses before it starts, with a message telling the agent to finish with a pull request instead, and the same merge can be tried again.
