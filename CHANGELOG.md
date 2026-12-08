@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.47 — 2026-12-08
+
+- **A machine that stops waiting for the relay's decision model no longer causes an error report:** when a machine asked its relay for a decision-model or Guardian answer and then gave up (its own time limit or a dropped relay connection), the relay cancelled the request and reported "Unhandled POST /api/cluster/v2/decision-model/ask AbortError: This operation was aborted". The relay now ends the request quietly. Answers that reach the machine are unchanged.
+
 ## 2.363.46 — 2026-12-08
 
 - **"I'm signed in" before the sign-in finished no longer sends an error report:** when you confirmed a browser sign-in while the website still showed its login form or had not reached the signed-in page, Joint Bob correctly kept the browser paused and said so in the panel, but it also showed an error toast and sent an automatic "Login could not be verified; browser remains paused" error report. The sign-in card and the browser panel still explain what happened; the toast and the report are gone.
