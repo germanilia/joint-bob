@@ -225,6 +225,23 @@ export function projectHasQueuedPrompts(projectId: string): boolean {
   return Boolean(db.prepare("SELECT 1 FROM queued_prompts WHERE queue_key >= ? AND queue_key < ? LIMIT 1").get(`${project}:`, `${project};`));
 }
 
+/** Who wrote each conversation's waiting messages, by conversation id: a message still queued is already the person's,
+    though message-authors records it only once it starts (a conversation whose first message waited was not "mine"). */
+export function projectQueuedAuthors(projectId: string): Map<string, string[]> {
+  const db = queueDatabase();
+  const project = resolveProjectAlias(db, projectId);
+  const rows = db.prepare("SELECT queue_key, prompt FROM queued_prompts WHERE queue_key >= ? AND queue_key < ?").all(`${project}:`, `${project};`) as Array<{ queue_key: string; prompt: string }>;
+  const authors = new Map<string, string[]>();
+  for (const row of rows) {
+    const accountId = promptSchema.parse(JSON.parse(row.prompt)).author?.accountId;
+    if (!accountId) continue;
+    const conversationId = row.queue_key.slice(project.length + 1);
+    const known = authors.get(conversationId) ?? [];
+    if (!known.includes(accountId)) authors.set(conversationId, [...known, accountId]);
+  }
+  return authors;
+}
+
 export function listQueuedPrompts(queueKey: string): Array<QueuedPrompt & { createdAt: string }> {
   return (queueDatabase().prepare("SELECT prompt, created_at FROM queued_prompts WHERE queue_key = ? ORDER BY sequence, id").all(logicalQueueKey(queueKey)) as Array<{ prompt: string; created_at: string }>).map((row) => ({ ...promptSchema.parse(JSON.parse(row.prompt)), createdAt: row.created_at }));
 }
