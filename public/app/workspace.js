@@ -53,18 +53,17 @@ const desktop = matchMedia("(min-width: 701px)");
 const COLUMN_KEY = "joint-bob-workspace-column";
 const COLLAPSED_GROUPS_KEY = "joint-bob-inbox-collapsed-groups";
 const TEAM_FOLDERS_GROUP = "team-folders";
-const TEAM_FOLDERS_SEEDED_KEY = "joint-bob-inbox-team-folders-seeded";
+const TEAM_FOLDERS_SEEDED = "team-folders-seeded";
 const collapsedGroups = new Set();
 try {
   const saved = JSON.parse(localStorage.getItem(COLLAPSED_GROUPS_KEY) ?? "[]");
   if (Array.isArray(saved)) saved.forEach((id) => collapsedGroups.add(id));
-  // Automations & teams start folded; once that start is recorded, the person's own choice is kept.
-  if (!localStorage.getItem(TEAM_FOLDERS_SEEDED_KEY)) {
-    collapsedGroups.add(TEAM_FOLDERS_GROUP);
-    localStorage.setItem(TEAM_FOLDERS_SEEDED_KEY, "1");
-    localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify([...collapsedGroups]));
-  }
-} catch { collapsedGroups.add(TEAM_FOLDERS_GROUP); /* storage is unavailable or the saved choice is invalid: the choice lasts the page */ }
+} catch { /* storage is unavailable or the saved choice is invalid */ }
+// Automations & teams start folded. The marker is saved with the person's first fold or unfold, so their choice is kept after it.
+if (!collapsedGroups.has(TEAM_FOLDERS_SEEDED)) {
+  collapsedGroups.add(TEAM_FOLDERS_SEEDED);
+  collapsedGroups.add(TEAM_FOLDERS_GROUP);
+}
 const body = document.body;
 const byId = (id) => document.getElementById(id);
 
