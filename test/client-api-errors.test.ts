@@ -229,6 +229,36 @@ test("a starting app's 503 with Retry-After is treated like no answer for reads"
   assert.equal(unavailableCalls, 1, "the app's other 503 answers are explanations, not a restart");
 });
 
+// Node answers this on a connection opened before a sleep or a stall longer than headersTimeout.
+const nodeRequestTimeout = () => new Response(null, { status: 408, statusText: "Request Timeout" });
+
+test("Node's 408 on a connection opened before a sleep is treated like no answer for reads", async () => {
+  let calls = 0;
+  const waking = client(async () => (++calls < 2 ? nodeRequestTimeout() : Response.json({ projects: [] })));
+  assert.deepEqual(await waking.api("/api/running"), { projects: [] });
+  assert.equal(calls, 2);
+  assert.deepEqual([...waking.logs, ...waking.alerts], []);
+
+  const away = client(async () => nodeRequestTimeout());
+  await assert.rejects(away.api("/api/running"), (failure: any) => {
+    assert.match(failure.message, /GET \/api\/running: No response was received/);
+    assert.equal(failure.status, 0);
+    return true;
+  });
+  assert.equal(away.waits.length, 3);
+
+  let writes = 0;
+  const write = client(async () => { writes++; return nodeRequestTimeout(); });
+  await assert.rejects(write.api("/api/preferences", { method: "PUT" }), /PUT \/api\/preferences: The request timed out/);
+  assert.equal(writes, 1);
+
+  let cleanups = 0;
+  const background = client(async () => { cleanups++; return nodeRequestTimeout(); });
+  await assert.rejects(background.api("/api/projects/p1/worktrees/cleanup", { method: "POST", background: true }), /No response was received/);
+  assert.equal(cleanups, 1, "a background write is never sent again");
+  assert.deepEqual(background.alerts, []);
+});
+
 test("a write that gets no answer is never sent again", async () => {
   let calls = 0;
   const request = client(async () => { calls++; throw new TypeError("Load failed"); });

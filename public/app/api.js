@@ -65,8 +65,11 @@ const RETRY_DELAYS_MS = [1_000, 3_000, 8_000];
 
 // The relay or a reverse proxy answers 502/503 in plain text or HTML when it cannot reach the app,
 // as during an update restart. The app's own errors are JSON, except that a starting or updating
-// app answers 503 with Retry-After.
+// app answers 503 with Retry-After. The app never answers 408: Node itself does, when the request
+// came on a connection opened more than a minute earlier (headersTimeout), as when a Mac slept
+// between opening it and sending; the app never saw the request.
 function appNotAnsweringYet(response) {
+  if (response.status === 408) return true;
   if (response.status === 503 && response.headers.has("Retry-After")) return true;
   return [502, 503].includes(response.status) && !(response.headers.get("Content-Type") || "").includes("application/json");
 }

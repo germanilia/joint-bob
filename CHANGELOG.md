@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.24 — 2026-12-08
+
+- **A Mac waking from sleep no longer reports "The request timed out":** a browser could send a request on a connection it opened just before the Mac slept. On waking, the server closed that connection as stale and answered "Request Timeout" without the app ever seeing the request. Reads now treat that answer like no answer yet and ask again, and background housekeeping stays quiet, instead of raising an error message and an error report.
+
 ## 2.363.23 — 2026-12-07
 
 - **Opening a conversation whose worktree has not reached this machine yet no longer reports an error:** a worktree's files and its conversation's details travel to each machine separately, so for a moment a machine can know the conversation's worktree without having its files. The conversation now shows "Can't open this conversation: Worktree is not synchronized on this node. Trying again…" and opens once the files arrive, instead of raising an error message and an error report on every retry.
