@@ -13,7 +13,7 @@ for (const name of ["GH_TOKEN", "GITHUB_TOKEN", "PI_GITHUB_TOKEN", "JOINT_BOB_BR
 const { addProject } = await import("../src/store.js");
 const { getSettings, updateSettings } = await import("../src/settings.js");
 const settings = getSettings();
-updateSettings({ ...settings, conversationDefaults: { ...settings.conversationDefaults, pi: { provider: "anthropic", modelId: "claude-sonnet-4-5", thinkingLevel: "medium" } } });
+updateSettings({ ...settings, conversationDefaults: { ...settings.conversationDefaults, pi: { provider: "zai", modelId: "glm-5.4", thinkingLevel: "low" } } });
 const { createPiSession, reloadPiSkills } = await import("../src/pi-service.js");
 const { browserAgentCredential, browserAgentIdentity } = await import("../src/browser-agent.js");
 const secrets = await import("../src/secrets.js");
@@ -29,7 +29,7 @@ const { setResourceOwner } = await import("../src/ownership.js");
   const owner = actor.accountId;
   const profile = createProviderProfile(owner, { provider: "pi", label: "Fixture account" });
   await mkdir(path.dirname(openAIAuthPath(profile)), { recursive: true });
-  await writeFile(openAIAuthPath(profile), JSON.stringify({ anthropic: { type: "api_key", key: "test-model-key" } }), { mode: 0o600 });
+  await writeFile(openAIAuthPath(profile), JSON.stringify({ zai: { type: "api_key", key: "test-model-key" } }), { mode: 0o600 });
   setProviderProfileSelection(owner, { provider: "pi", scope: "default", scopeId: "", profileId: profile.id });
 }
 
@@ -89,7 +89,7 @@ async function fixture(t: test.TestContext, accountIds: string[] = []) {
   });
   const prompt = async (text: string) => {
     const previous = inspected;
-    await runAsAccount(actor, () => handle.withModelProfile!("anthropic", () => handle.session.prompt(text)));
+    await runAsAccount(actor, () => handle.withModelProfile!("zai", () => handle.session.prompt(text)));
     assert.ok(inspected > previous, "each prompt must reach the model inspection");
     const errors = handle.session.messages.filter((message) => message.role === "assistant" && message.stopReason === "error");
     assert.deepEqual(errors, [], "model inspection and shell assertions must succeed");

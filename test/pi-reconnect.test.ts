@@ -58,11 +58,11 @@ async function savedConversation(queueTools = ["read", "bash"]): Promise<{ id: s
   const file = path.join(root, "pi", "sessions", `${id}.jsonl`);
   const timestamp = new Date().toISOString();
   const records = [
-    { type: "model_change", provider: "anthropic", modelId: "claude-sonnet-4-5" },
+    { type: "model_change", provider: "zai", modelId: "glm-5-turbo" },
     { type: "thinking_level_change", thinkingLevel: "low" },
     { type: "custom", customType: "joint-bob:tools", data: { enabledTools: ["read", "bash"] } },
     { type: "message", message: { role: "user", content: "Reconnect fixture", timestamp: Date.now() } },
-    { type: "message", message: { role: "assistant", content: [{ type: "text", text: "Saved response" }], api: "anthropic-messages", provider: "anthropic", model: "claude-sonnet-4-5", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "stop", timestamp: Date.now() } },
+    { type: "message", message: { role: "assistant", content: [{ type: "text", text: "Saved response" }], api: "openai-completions", provider: "zai", model: "glm-5-turbo", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "stop", timestamp: Date.now() } },
   ];
   watch.messages.length = 0;
   await writeFile(file, [
@@ -70,7 +70,7 @@ async function savedConversation(queueTools = ["read", "bash"]): Promise<{ id: s
     ...records.map((record, index) => ({ ...record, id: `entry-${index}`, parentId: index ? `entry-${index - 1}` : null, timestamp })),
   ].map(record => JSON.stringify(record)).join("\n") + "\n");
   const { recordQueueSettings } = await import("../src/prompt-queue.js");
-  recordQueueSettings(`${fixture.projectId}:${id}`, { harnessId: "pi", provider: "anthropic", modelId: "claude-sonnet-4-5", reasoning: "low", enabledTools: queueTools });
+  recordQueueSettings(`${fixture.projectId}:${id}`, { harnessId: "pi", provider: "zai", modelId: "glm-5-turbo", reasoning: "low", enabledTools: queueTools });
   const { refreshHarnessSessions } = await import("../src/harnesses.js");
   await refreshHarnessSessions(fixture.projectId, [file]);
   await waitFor(watch.messages, () => watch.messages.some(({ type }) => type === "sessionsChanged"));
@@ -138,7 +138,7 @@ test("picking GLM in a Pi chat adapts inherited reasoning but rejects an explici
   assert.equal(opened.shared.session.settings().reasoning, "medium");
   const rejection = await sendControl({ ...pick, level: "medium" });
   assert.match(String(rejection?.error), /Pi reasoning level is not supported/);
-  assert.equal(opened.shared.session.settings().provider, "anthropic");
+  assert.equal(opened.shared.session.settings().modelId, "glm-5-turbo");
   assert.equal(await sendControl(pick), undefined);
   assert.equal(opened.shared.session.settings().modelId, "glm-5.4");
   assert.equal(opened.shared.session.settings().reasoning, "high");

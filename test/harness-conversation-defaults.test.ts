@@ -11,8 +11,8 @@ test("new Pi sessions ignore last-used SDK model and thinking, and honor node ov
   const project = await addProject("Defaults test", root);
   const previous = getSettings();
   const configPath = path.join(root, "agent");
-  const previousApiKey = process.env.ANTHROPIC_API_KEY;
-  process.env.ANTHROPIC_API_KEY = "test-only-not-a-real-key";
+  const previousApiKey = process.env.ZAI_API_KEY;
+  process.env.ZAI_API_KEY = "test-only-not-a-real-key";
   await mkdir(configPath);
   await writeFile(path.join(configPath, "settings.json"), JSON.stringify({ defaultProvider: "anthropic", defaultModel: "claude-sonnet-4-5", defaultThinkingLevel: "high" }));
   updateSettings({ ...previous, pi: { ...previous.pi, configPath, sessionPath: path.join(root, "sessions") } });
@@ -23,27 +23,27 @@ test("new Pi sessions ignore last-used SDK model and thinking, and honor node ov
       assert.equal(first.session.model?.id, "gpt-6-sol");
       assert.equal(first.session.thinkingLevel, "medium");
     } finally { first.dispose(); }
-    updateSettings({ ...getSettings(), conversationDefaults: { pi: { provider: "anthropic", modelId: "claude-sonnet-4-5", thinkingLevel: "low" }, claude: { provider: "claude", modelId: "sonnet", thinkingLevel: "high" } } });
+    updateSettings({ ...getSettings(), conversationDefaults: { pi: { provider: "zai", modelId: "glm-5.4", thinkingLevel: "low" }, claude: { provider: "claude", modelId: "sonnet", thinkingLevel: "high" } } });
     const second = await createPiSession({ cwd: root, projectId: project.id });
     try {
-      assert.equal(second.session.model?.id, "claude-sonnet-4-5");
+      assert.equal(second.session.model?.id, "glm-5.4");
       assert.equal(second.session.thinkingLevel, "low");
     } finally { second.dispose(); }
     const sessionPath = path.join(root, "restored.jsonl");
     const timestamp = new Date().toISOString();
     await writeFile(sessionPath, [
       { type: "session", version: 3, id: "restored", cwd: root, timestamp },
-      { type: "model_change", id: "model", parentId: null, timestamp, provider: "anthropic", modelId: "claude-opus-4-5" },
+      { type: "model_change", id: "model", parentId: null, timestamp, provider: "zai", modelId: "glm-5-turbo" },
       { type: "thinking_level_change", id: "thinking", parentId: "model", timestamp, thinkingLevel: "low" },
     ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
     const restored = await createPiSession({ cwd: root, projectId: project.id, sessionPath });
     try {
-      assert.equal(restored.session.model?.id, "claude-opus-4-5", "empty restore must not use last SDK model");
+      assert.equal(restored.session.model?.id, "glm-5-turbo", "empty restore must not use last SDK model");
       assert.equal(restored.session.thinkingLevel, "low", "empty restore must not use last SDK thinking");
     } finally { restored.dispose(); }
   } finally {
-    if (previousApiKey === undefined) delete process.env.ANTHROPIC_API_KEY;
-    else process.env.ANTHROPIC_API_KEY = previousApiKey;
+    if (previousApiKey === undefined) delete process.env.ZAI_API_KEY;
+    else process.env.ZAI_API_KEY = previousApiKey;
     updateSettings(previous);
     await rm(root, { recursive: true, force: true });
   }
