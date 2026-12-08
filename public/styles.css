@@ -1697,8 +1697,10 @@ select.chat-toolbar-control {
 .message-skills { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; max-width: 100%; min-height: 24px; padding: 4px 7px; border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--muted); font-family: var(--mono); font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
 .message-skills-label { flex: none; color: var(--accent); }
 .message-attribution-icon.pi { color: var(--accent); }
-.message-copy { display: inline-grid; place-items: center; min-width: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--muted); opacity: 0.6; transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease; }
+.message-copy, .message-delete { display: inline-grid; place-items: center; min-width: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--muted); opacity: 0.6; transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease; }
 .message-copy:hover, .message-copy:focus-visible { opacity: 1; color: var(--text); background: var(--field); }
+.message-delete:hover, .message-delete:focus-visible { opacity: 1; color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.message-delete.tool-delete { flex: none; min-width: 24px; min-height: 24px; }
 .message-copy.copied { opacity: 1; color: var(--accent); }
 .message-copy-icon { width: 15px; height: 15px; }
 .message.tool { align-self: center; color: var(--heading-soft); font-family: var(--mono); font-size: 11px; padding: 6px 11px; border-radius: 999px; border-color: transparent; background: color-mix(in srgb, var(--accent) 10%, transparent); }
@@ -1914,7 +1916,8 @@ textarea.activity-rule-text { min-height: 54px; }
 .activity-group-prompt { margin: 0; padding: 0 2px; overflow: hidden; color: var(--text); font-size: 12px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
 /* Earlier answers in a turn drop their model line; their copy button sits in the timestamp row, shown on hover. */
 .message.quiet-answer > .message-meta .message-copy { min-width: 24px; min-height: 24px; margin-left: auto; opacity: 0; }
-.message.quiet-answer:hover > .message-meta .message-copy, .message.quiet-answer > .message-meta .message-copy:focus-visible { opacity: 1; }
+.message.quiet-answer > .message-meta .message-delete { min-width: 24px; min-height: 24px; opacity: 0; }
+.message.quiet-answer:hover > .message-meta :is(.message-copy, .message-delete), .message.quiet-answer > .message-meta :is(.message-copy, .message-delete):focus-visible { opacity: 1; }
 .activity-toggle.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 @media (max-width: 900px) {
   .messages-wrap.activity-open { flex-direction: column; }

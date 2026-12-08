@@ -1,6 +1,6 @@
 import { harnessLabel } from "../harness-metadata.js";
 import { attachmentsFromFiles, renderAttachmentChips } from "./attachments.js";
-import { savePreferencesInBackground } from "./api.js";
+import { api, savePreferencesInBackground } from "./api.js";
 import { completedConversationDuration, formatDateTime, formatDuration } from "./chat-time.js";
 import { openQueuedModelPicker, queuedReasoningLevels } from "./composer-dialogs.js";
 import { renderMarkdown } from "../markdown.js";
@@ -388,6 +388,8 @@ function quietEarlierAnswers(bubble) {
       }
       const copy = node.querySelector(".message-copy");
       if (copy) meta.append(copy);
+      const remove = node.querySelector(".message-delete");
+      if (remove) meta.append(remove);
       node.remove();
       answer.classList.add("quiet-answer");
     }
@@ -602,6 +604,91 @@ function copyGlyph(name) {
   return icon;
 }
 
+function fallbackRoleForBubble(bubble) {
+  const role = bubble.dataset.role;
+  if (role === "tool-output") return "toolResult";
+  if (role === "user" || role === "assistant" || role === "error") return role;
+  return null;
+}
+
+function buildDeletePayload(bubble) {
+  const payload = { engine: state.engine, sessionId: state.activeSessionId };
+  if (bubble.dataset.messageId) {
+    payload.messageId = bubble.dataset.messageId;
+    if (bubble.dataset.messageSegment !== undefined && bubble.dataset.messageSegment !== "") {
+      payload.segmentIndex = Number(bubble.dataset.messageSegment);
+    }
+    return payload;
+  }
+  const role = fallbackRoleForBubble(bubble);
+  if (!role) return null;
+  const text = String(bubble._raw ?? bubble.querySelector(".message-content")?.textContent ?? "");
+  const selector = role === "toolResult" ? '.message.tool-output' : `.message.${role}:not(.queued)`;
+  const all = [...elements.messages.querySelectorAll(selector)];
+  const bubbleIndex = all.indexOf(bubble);
+  let occurrenceFromEnd = 0;
+  if (bubbleIndex >= 0) {
+    const trimmed = text.trim();
+    for (let index = all.length - 1; index > bubbleIndex; index -= 1) {
+      const candidateText = String(all[index]._raw ?? all[index].querySelector(".message-content")?.textContent ?? "");
+      if (candidateText === text || candidateText.trim() === trimmed) occurrenceFromEnd += 1;
+    }
+  }
+  payload.match = { role, text, occurrenceFromEnd };
+  return payload;
+}
+
+function createDeleteButton(bubble, className = "message-delete") {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = className;
+  button.title = "Delete message";
+  button.setAttribute("aria-label", "Delete message");
+  button.dataset.testid = "message-delete-button";
+  button.append(copyGlyph("trash"));
+  button.addEventListener("click", async (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!state.activeProjectId || !state.activeSessionId || !state.engine) return;
+    if (state.conversationReadOnly || state.conversationLock) {
+      toast("This conversation is read-only", 4000, "warning");
+      return;
+    }
+    if (state.sessionBusy) {
+      toast("Wait for the current response to finish before deleting messages", 4000, "warning");
+      return;
+    }
+    const payload = buildDeletePayload(bubble);
+    if (!payload) return;
+    const confirmed = await confirmAction({
+      eyebrow: "Delete message",
+      title: "Delete this message?",
+      message: "This permanently removes the message from conversation history and future model context.",
+      confirmLabel: "Delete message",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    button.disabled = true;
+    try {
+      await api(`/api/projects/${encodeURIComponent(state.activeProjectId)}/sessions/messages`, {
+        method: "DELETE",
+        body: JSON.stringify(payload),
+      });
+      if (!state.socket || state.socket.readyState !== WebSocket.OPEN) {
+        if (bubble.nextElementSibling?.classList.contains("message-actions")) bubble.nextElementSibling.remove();
+        const group = bubble._activityGroup;
+        bubble.remove();
+        if (group) syncActivityGroup(group);
+      }
+      toast("Message deleted", 2000);
+    } catch (error) {
+      button.disabled = false;
+      toast.error(error.message || "Could not delete message");
+    }
+  });
+  return button;
+}
+
 // The button reads bubble._raw when clicked rather than when built, so copying a
 // streamed assistant message yields its finished text and not its first delta.
 function appendCopyButton(bubble, attribution = null) {
@@ -629,6 +716,7 @@ function appendCopyButton(bubble, attribution = null) {
     }
   });
   actions.append(button);
+  if (!state.conversationReadOnly && !state.conversationLock) actions.append(createDeleteButton(bubble));
   bubble.after(actions);
 }
 
@@ -801,6 +889,7 @@ export function appendWorktreeWaitingMessage(prompt) {
   const text = prompt.message + (names.length ? `\n\nAttached: ${names.join(", ")}` : "");
   const bubble = appendMessage("user", text);
   bubble.dataset.testid = "worktree-waiting-message";
+  bubble.nextElementSibling?.querySelector(".message-delete")?.remove();
   const status = document.createElement("span");
   status.textContent = "Waiting for worktree";
   bubble.querySelector(".message-meta").append(status);
@@ -1212,6 +1301,9 @@ export function appendToolMessage(toolName, toolCallId, startedAt = Date.now(), 
   chevron.textContent = "›";
   summary.append(indicator, label, ...(detail ? [detail] : []), status);
   if (recordedAt) summary.append(messageTimestamp(new Date(recordedAt)));
+  if (toolCallId !== "history-transcript-trimmed" && !state.conversationReadOnly && !state.conversationLock) {
+    summary.append(createDeleteButton(bubble, "message-delete tool-delete"));
+  }
   summary.append(chevron);
 
   const content = document.createElement("pre");
@@ -1275,11 +1367,25 @@ function appendTranscript(messages, segments, conversationStartedAt) {
     const recorded = at && Number.isFinite(at.getTime()) ? at : false;
     if (message.role === "toolResult" || message.role === "toolCall") {
       const bubble = markPendingReview(appendToolMessage(message.toolName || "tool", `history-${message.id}`, 0, recorded || 0, message.toolTarget), recorded);
+      if (message.id && message.id !== "transcript-trimmed") {
+        bubble.dataset.messageId = message.id;
+        bubble.dataset.messageSegment = String(segment);
+      }
       updateToolMessage(bubble, message.text, message.isError ? "Failed" : "Done", message.isError === true, message.durationMs);
       continue;
     }
     if (message.role === "error") {
-      markPendingReview(appendErrorMessage(message.text, recorded, message.turnFailure), recorded);
+      const bubble = markPendingReview(appendErrorMessage(message.text, recorded, message.turnFailure), recorded);
+      if (message.id) {
+        bubble.dataset.messageId = message.id;
+        bubble.dataset.messageSegment = String(segment);
+        if (!state.conversationReadOnly && !state.conversationLock) {
+          const actions = document.createElement("div");
+          actions.className = "message-actions";
+          actions.append(createDeleteButton(bubble));
+          bubble.after(actions);
+        }
+      }
       continue;
     }
     const role = message.role === "user" ? "user" : "assistant";
@@ -1290,6 +1396,10 @@ function appendTranscript(messages, segments, conversationStartedAt) {
     const currentSegment = !segments?.length || segment === segments.length - 1;
     const attribution = role === "assistant" ? message.attribution || (currentSegment ? undefined : { harnessId: engine }) : undefined;
     const bubble = appendMessage(role, message.text, recorded, [], read, attribution, role === "user" ? message.author : undefined);
+    if (message.id) {
+      bubble.dataset.messageId = message.id;
+      bubble.dataset.messageSegment = String(segment);
+    }
     if (role === "user" && message.auto) markAutoReply(bubble, message.auto);
     markPendingReview(bubble, recorded);
   }

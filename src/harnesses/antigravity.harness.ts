@@ -24,6 +24,7 @@ export default defineHarness({
   id: "antigravity", label: "Google Antigravity", order: 40, defaults: antigravityConversationDefault, configuration,
   runtime: async () => (await import("./antigravity/runtime.js")).default,
   models: async () => (await import("./antigravity/models.js")).antigravityModels(),
+  deleteMessage: async () => (await import("./antigravity/delete-message.js")).deleteAntigravityMessage,
   paths: {
     newSession: "antigravity:new",
     ownsSession: (value) => value.startsWith("antigravity:") || value.startsWith("draft:antigravity:"),
