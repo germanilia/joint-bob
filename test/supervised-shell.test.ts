@@ -215,6 +215,15 @@ test("a command that prints nothing for too long is stopped as hung, and one tha
   }
 });
 
+test("a timeout notice follows all output produced while stopping the shell", { timeout: 30_000 }, async () => {
+  const f = await fixture();
+  try {
+    const hung = await wrapper(f, "printf starte; trap 'printf d' TERM; while :; do sleep 60; done", { JOINT_BOB_SHELL_SILENCE_MS: "3000" });
+    assert.equal(hung.code, 124);
+    assert.match(hung.stdout, /^starte[\s\S]*d\nJoint Bob stopped this command: it printed nothing for 3 seconds and looked hung\./);
+  } finally { await f.runtime.close(); await rm(f.root, { recursive: true, force: true }); }
+});
+
 test("an invalid time limit is ignored rather than cutting commands short", { timeout: 30_000 }, async () => {
   const f = await fixture();
   try {

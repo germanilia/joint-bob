@@ -157,6 +157,7 @@ export async function runSupervisedShell({ args, cwd, env, onData, signal, timeo
     let renewAt = visibleAt;
     const deadline = limit === undefined ? Infinity : started + limit;
     let timedOut = false;
+    let timeoutNotice;
     // Once the shell has exited, give the supervisor a moment to see the task end
     // normally; only a task kept alive by background children outlasts this grace.
     let shellCode;
@@ -172,12 +173,12 @@ export async function runSupervisedShell({ args, cwd, env, onData, signal, timeo
       if (!timedOut && now >= deadline) {
         timedOut = true;
         stop();
-        onData?.(Buffer.from(`\nJoint Bob stopped this command after ${describeSeconds(limit)}: the node's shell command time limit was reached.\n`));
+        timeoutNotice = `\nJoint Bob stopped this command after ${describeSeconds(limit)}: the node's shell command time limit was reached.\n`;
       }
       if (!timedOut && shellCode === undefined && now - lastOutputAt >= silenceLimit) {
         timedOut = true;
         stop();
-        onData?.(Buffer.from(`\nJoint Bob stopped this command: it printed nothing for ${describeSeconds(silenceLimit)} and looked hung. Check what it was waiting for before running it again, and run a long quiet job in the background with the task CLI.\n`));
+        timeoutNotice = `\nJoint Bob stopped this command: it printed nothing for ${describeSeconds(silenceLimit)} and looked hung. Check what it was waiting for before running it again, and run a long quiet job in the background with the task CLI.\n`;
       }
       const status = await request({ action: "task", id });
       await drain();
@@ -185,7 +186,10 @@ export async function runSupervisedShell({ args, cwd, env, onData, signal, timeo
         for (let count = 0; count < 4 && !(await drain()); count++) await pause(25);
         shellExit();
         if (!visible) await tasks.setState(id, "returned", 0);
-        if (timedOut) return { exitCode: TIMEOUT_EXIT_CODE, taskId: id };
+        if (timedOut) {
+          onData?.(Buffer.from(timeoutNotice));
+          return { exitCode: TIMEOUT_EXIT_CODE, taskId: id };
+        }
         return { exitCode: status.status === "stopped" ? 130 : (Number.isInteger(status.exitCode) ? status.exitCode : 1), taskId: id };
       }
       if (shellCode === undefined && !timedOut) {
