@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.3 — 2026-12-08
+
+- **Switching a conversation to another AI keeps it in its folder:** switching a conversation to another AI starts a new part of it. With "new conversations get a worktree" on, opening that part made a fresh worktree, which leaves out the attachments folder, so the conversation quietly moved out of the folder it ran in, and its waiting message failed with "no such file or directory" for its picture (2.366.1 now finds such pictures in the project folder). The new part now stays in the folder the conversation already ran in.
+
 ## 2.366.2 — 2026-12-08
 
 - **Releases publish again after the team alerts update:** the Alerts bell in the Teams sidebar is now built as SVG nodes instead of markup, and the per-browser marker of the last team message read uses a named key like the other display preferences. Neither changes what you see; 2.366.0 and 2.366.1 were not published because these two checks failed.

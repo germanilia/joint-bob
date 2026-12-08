@@ -140,6 +140,11 @@ test("a harness switch keeps one conversation with embedded, ordered segments", 
     assert.equal(engineChanged.engine, "claude");
     assert.equal(engineChanged.conversationId, piSessionId, "the switch continues the Pi conversation's identity");
     const claudeSessionId = engineChanged.sessionId;
+    // The new segment keeps the old one's folder, so opening it never starts a new worktree without the queued attachments.
+    const { getConversationRecord } = await import("../src/conversation-records.ts");
+    const claudeRecord = await getConversationRecord(project.id, "claude", claudeSessionId);
+    assert.ok(claudeRecord?.worktreeAt, "the switched segment has a saved folder choice");
+    assert.equal(claudeRecord.worktree, null, "the switched segment stays in the project folder");
 
     // Before the first Claude turn, reopening the conversation still shows the seam:
     // the Pi history in segment 0 and an empty Claude segment ahead of it.

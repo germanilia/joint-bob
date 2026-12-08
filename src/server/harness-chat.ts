@@ -30,7 +30,7 @@ import { withPoolProfile, type PoolProfileContext } from "../provider-profiles/c
 import { classifyPoolAttemptFailure, memberModelLadder, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts } from "../provider-profiles/pool-execution.js";
 import { relayGaveNoAnswer, relayWaitsEndOn } from "../provider-profiles/relay-proxy.js";
 import type { ProfileProvider } from "../provider-profiles/store.js";
-import { getConversationRecord, ensureConversationRecord, listConversationSegments } from "../conversation-records.js";
+import { getConversationRecord, ensureConversationRecord, listConversationSegments, setConversationWorktree } from "../conversation-records.js";
 import { updateRecoveryPending } from "../update-recovery.js";
 import type { UsageDifficulty } from "../usage-types.js";
 import { inheritedDifficulty, latestDifficultyForConversation, saveDifficulty } from "../usage-ledger.js";
@@ -1549,9 +1549,8 @@ async function switchHarness(connection: HarnessChatConnection, engine: HarnessI
   await writable(connection);
   const old = connection.shared;
   const local = await getClusterNode();
-  if (!await getConversationRecord(connection.project.id, connection.engine, old.session.id)) {
-    await ensureConversationRecord(connection.project.id, connection.engine, old.session.id, local.id, undefined, { conversationId: connection.conversationId, segmentIndex: 0 });
-  }
+  const oldRecord = await getConversationRecord(connection.project.id, connection.engine, old.session.id)
+    ?? await ensureConversationRecord(connection.project.id, connection.engine, old.session.id, local.id, undefined, { conversationId: connection.conversationId, segmentIndex: 0 });
   const transcript = await conversationTranscriptPayload(connection.project.id, connection.engine, old.session.id, await listHarnessSessions(connection.project), old.session.messages);
   const id = randomUUID();
   const privacy = conversationPrivacy(connection.conversationId);
@@ -1568,6 +1567,9 @@ async function switchHarness(connection: HarnessChatConnection, engine: HarnessI
     await writable(connection);
     const segments = await listConversationSegments(connection.project.id, connection.conversationId);
     await ensureConversationRecord(connection.project.id, engine, id, local.id, undefined, { conversationId: connection.conversationId, segmentIndex: (segments.at(-1)?.segmentIndex ?? 0) + 1 });
+    // The new segment runs in the old one's folder; without a saved choice, opening it would start a new worktree.
+    // fix: "Prompt queue failed … ENOENT … realpath '…/.joint-bob-attachments/…'" after a switch moved the queue into a new worktree (homeserver, 2026-12-08).
+    await setConversationWorktree(connection.project.id, engine, id, oldRecord.worktree ?? null, local.id);
   } catch (error) {
     if (internal) shared.turnInFlight -= 1;
     if (!shared.clients.size && !harnessSessionBusy(shared)) disposeHarnessSession(shared);
