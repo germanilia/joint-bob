@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { listLocalUsers, replicatedUserByAccount } from '../auth.js';
 import { secretAccountVariable } from '../secrets.js';
-import { TELEGRAM_TOKEN_VARIABLE } from '../webhook-telegram.js';
+import { TELEGRAM_TOKEN_VARIABLE, telegramParts } from '../webhook-telegram.js';
 import { recheckTeamActor, requireTeamExecution, type TeamMember } from './access.js';
 import { conversationDatabase, getTeamMessage, persistTeamMessage, type StoredTeamMessage } from './conversations.js';
 import { APP_SENDER, teamDefaultChat, teamTelegramConnection } from './telegram-store.js';
@@ -25,8 +25,18 @@ function latestInSubject(chatId: string, teamId: string, subjectId: string, db: 
 
 /** Telegram's updates are positive; a message from the app gets a negative one, the same for the same request. */
 const appUpdateId = (requestId: string): number => -Number.parseInt(createHash('sha256').update(requestId).digest('hex').slice(0, 13), 16);
-/** Telegram refuses a text message longer than this (counted in UTF-16 code units, like String.length). */
-const TELEGRAM_TEXT_LIMIT = 4096;
+
+/** Sends one message to the group, as a reply when given one; its Telegram message ID. */
+async function sendToGroup(token: string, chatId: string, text: string, replyTo: number | null): Promise<number> {
+  const response = await fetch(`${process.env.JOINT_BOB_TELEGRAM_API || 'https://api.telegram.org'}/bot${token}/sendMessage`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15_000),
+    body: JSON.stringify({ chat_id: chatId, text, ...(replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}) }),
+  });
+  const answer = await response.json().catch(() => ({})) as { ok?: boolean; description?: string; result?: { message_id?: number } };
+  const messageId = answer.result?.message_id;
+  if (!answer.ok || !Number.isSafeInteger(messageId) || messageId! <= 0) throw new TeamError(`Telegram did not take the message: ${answer.description ?? `status ${response.status}`}`, 502);
+  return messageId!;
+}
 
 /** Posts the person's message to the group and hands it to the team. The same request ID is posted once. */
 export async function postAppMessageToTeamGroup(member: TeamMember, chatId: string, input: TeamAppMessageInput): Promise<TeamAppMessage> {
@@ -40,18 +50,16 @@ export async function postAppMessageToTeamGroup(member: TeamMember, chatId: stri
   const replyTo = input.subjectId ? latestInSubject(chatId, member.teamId, input.subjectId, db) : null;
   // A member chosen in the app is called as it would be in the group.
   const text = `${input.role ? `/${input.role} ` : ''}${input.message}`;
-  const posted = `${member.username} (app): ${text}`;
-  if (posted.length > TELEGRAM_TEXT_LIMIT) throw new TeamError(`This message is too long for the team's Telegram group: ${posted.length} characters, the most is ${TELEGRAM_TEXT_LIMIT}. Shorten it or send it in parts.`, 413);
   const connection = await teamTelegramConnection(member.teamId);
   const token = connection && secretAccountVariable([connection.token_account_id], TELEGRAM_TOKEN_VARIABLE);
   if (!token) throw new TeamError("The team's Telegram bot is not connected, so the message could not reach its group", 409);
-  const response = await fetch(`${process.env.JOINT_BOB_TELEGRAM_API || 'https://api.telegram.org'}/bot${token}/sendMessage`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15_000),
-    body: JSON.stringify({ chat_id: chatId, text: posted, ...(replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}) }),
-  });
-  const answer = await response.json().catch(() => ({})) as { ok?: boolean; description?: string; result?: { message_id?: number } };
-  const messageId = answer.result?.message_id;
-  if (!answer.ok || !Number.isSafeInteger(messageId) || messageId! <= 0) throw new TeamError(`Telegram did not take the message: ${answer.description ?? `status ${response.status}`}`, 502);
+  // fix: Telegram takes at most 4096 characters, so a long app message was refused ("message is too long", Contigos
+  // 2026-12-08). It goes in parts; the team reads the whole text, kept on the first part, which later replies answer.
+  let messageId: number | undefined;
+  for (const part of telegramParts(`${member.username} (app): ${text}`)) {
+    const sent = await sendToGroup(token, chatId, part, messageId ?? replyTo);
+    messageId ??= sent;
+  }
   const message: StoredTeamMessage = {
     id: input.requestId, teamId: member.teamId, accountId: member.accountId, telegramUserId: `${APP_SENDER}${member.accountId}`, chatId,
     telegramMessageId: messageId!, threadId: null, replyToMessageId: replyTo, text, revision: 1, createdAt: new Date().toISOString(),

@@ -7,6 +7,7 @@ import { confirmAction, toast } from './shell.js';
 import { createBrowserViewer } from './browser-viewer.js';
 import { blobBase64, canRecord, createVoiceRecorder, voiceReply } from './team-voice.js';
 import { state } from './state.js';
+import { attachMentionPicker, leadingMention } from './team-mentions.js';
 
 /** Initials on a colour that is always the same for the same name. */
 function avatar(name) {
@@ -754,19 +755,21 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   async function send() {
     const message = text.value.trim();
     if (!message) throw new Error('Write what the team should do.');
+    // "@qa …" with no one chosen above goes to that member, as choosing it would; the Chief is chosen by leaving it empty.
+    const mention = target.value ? null : leadingMention(message, roster);
+    if (mention && !mention.rest) throw new Error(`Write what @${mention.member.role} should do.`);
+    const role = target.value || (mention && !(mention.member.coordinator && !chat.defaultChat) ? mention.member.role : null);
     const pending = showPending(message, 'Sending…');
     text.value = '';
     try {
-      const { request } = await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', quietStatuses: [413], body: { role: target.value || null, message, ...(focus ? { subjectId: focus } : {}), ...(chat.defaultChat ? { chat: true } : {}) } });
+      const { request } = await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role, message: mention ? mention.rest : message, ...(focus ? { subjectId: focus } : {}), ...(chat.defaultChat ? { chat: true } : {}) } });
       // Posted to the group, it shows as soon as the chat is read again; a request shows as its own entry.
       if (request) { pending.dataset.requestId = request.id; dropDelivered(); }
       await refresh();
       thread.scrollTop = thread.scrollHeight;
     } catch (error) {
       if (!text.value.trim()) text.value = message;
-      // Too long for the team's Telegram group: the person shortens it, nothing to report.
-      if (error.status !== 413) throw error;
-      toast(error.cause.message, 8000, 'warning');
+      throw error;
     } finally {
       pending.remove();
       sending.hidden = !sending.childElementCount;
@@ -798,6 +801,8 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   const sendBtn = makeButton('Send', 'team-work-send', () => { send().catch(fail); });
   sendBtn.className = 'primary compact';
   // Enter sends from a keyboard; on a touch screen it stays a new line.
+  // Registered before the Enter-to-send listener: picking a member with Enter does not send.
+  const mentions = attachMentionPicker(text, () => roster);
   text.addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing || window.matchMedia('(pointer: coarse)').matches) return;
     event.preventDefault();
@@ -814,7 +819,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     sendRow.append(recorder.line, recorder.mic);
   }
   sendRow.append(sendBtn);
-  form.append(away, replyTo, target, sendRow);
+  form.append(away, replyTo, target, mentions, sendRow);
   thread.append(list, sending, proposalsList, accessList, signInList, automationsList);
   const column = makeNode('div', 'team-thread-column');
   column.append(thread, form);

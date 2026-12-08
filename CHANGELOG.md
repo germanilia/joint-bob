@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.363.43 — 2026-12-08
+
+- **Call a team member with @ in the team chat:** typing `@` in a team's message box lists its members, and the list narrows as you type. Arrow keys move, Enter or Tab picks and Escape closes. A message that starts with `@role` goes to that member, as choosing it in the picker above the box does, and `@chief` reaches the Chief.
+- **A long message from the app reaches the team's Telegram group in parts:** Telegram takes at most 4096 characters, so 2.363.42 refused a longer message. It is now posted to the group in several messages, and the team reads it whole.
+
 ## 2.363.42 — 2026-12-08
 
 - **A team message too long for Telegram says so, without an error report:** a team with a default Telegram group posts every message you send from the app to that group, and Telegram takes at most 4096 characters per message. A longer message failed with "Telegram did not take the message: Bad Request: message is too long" and an automatic error report. Joint Bob now checks the length first: the message stays in the box and a warning says how long it is and asks you to shorten it or send it in parts.

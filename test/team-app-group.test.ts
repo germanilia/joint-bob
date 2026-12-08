@@ -109,16 +109,24 @@ test('a report sent to one chosen group is posted only there, even with a team c
   } finally { telegram.restore(); }
 });
 
-test('an app message too long for a Telegram message is refused before anything is posted', async () => {
+test('an app message longer than Telegram allows goes to the group in parts, and the team reads it whole', async () => {
   const f = await fixture(), telegram = fakeTelegram();
   try {
     const team = await getTeam(f.team.id);
     await saveTeamSettings(f.member, { ...team.settings, telegramDefaultChat: '-1' }, team.revision);
-    const signed = 'assignment (app): '.length;
-    await assert.rejects(postAppMessageToTeamGroup(f.member, '-1', { role: null, message: 'x'.repeat(4097 - signed), requestId: randomUUID(), subjectId: null }),
-      (error: any) => error.status === 413 && /too long for the team's Telegram group: 4097 characters, the most is 4096/.test(error.message));
-    assert.equal(telegram.sends.length, 0, 'Telegram is not asked');
-    await postAppMessageToTeamGroup(f.member, '-1', { role: null, message: 'x'.repeat(4096 - signed), requestId: randomUUID(), subjectId: null });
-    assert.equal(telegram.sends[0].text.length, 4096, 'a message at the limit is posted');
+    const long = Array.from({ length: 120 }, (_, i) => `Line ${i}: ${'detail '.repeat(10)}`).join('\n');
+    assert.ok(long.length > 4096);
+    const posted = await postAppMessageToTeamGroup(f.member, '-1', { role: null, message: long, requestId: randomUUID(), subjectId: null });
+    const parts = telegram.sends.filter(send => send.text);
+    assert.ok(parts.length >= 2, 'sent in parts');
+    for (const part of parts) assert.ok(part.text.length <= 4096);
+    assert.equal(parts.map(part => part.text).join('\n').replace(/^assignment \(app\): /, '').replace(/\s+/g, ' '), long.replace(/\s+/g, ' ').trim(), 'nothing is lost between the parts');
+    assert.equal(posted.telegramMessageId, 501, 'the first part is the message replies answer');
+    assert.ok(parts.slice(1).every(part => part.reply_parameters.message_id === 501), 'later parts follow the first');
+    const view = await teamChatView(f.member);
+    assert.equal(view.messages.find(entry => entry.id === posted.id)?.text, long, 'the team keeps the whole text');
+    // One word longer than a part is cut rather than refused.
+    await postAppMessageToTeamGroup(f.member, '-1', { role: null, message: 'x'.repeat(9000), requestId: randomUUID(), subjectId: null });
+    assert.ok(telegram.sends.slice(parts.length).every(send => send.text.length <= 4096));
   } finally { telegram.restore(); }
 });
