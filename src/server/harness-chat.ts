@@ -7,7 +7,7 @@ import { actingAccount, runAsAccount, type ActingAccount } from "../account-cont
 import { withoutAutomationProfile } from "../provider-profiles/context.js";
 import { filterPersonalAssistantTools, personalAssistantContext, personalAssistantSettings, personalAssistantToolBaseline } from "../personal-assistants.js";
 import { TEAM_AGENT_TOOL_NAMES } from '../assistant-teams/tools.js';
-import { teamQueuedTurn, teamConversation } from '../assistant-teams/runtime.js';
+import { teamQueuedTurn, teamConversation, AssignmentCancelledError } from '../assistant-teams/runtime.js';
 import { revokeBrowserAgentTokens } from "../browser-agent.js";
 import { attachMessageAuthors, authoredPromptText, recordMessageAuthor, type MessageAuthor } from "../message-authors.js";
 import { isBobsOwnPrompt } from "../control-center/review-check.js";
@@ -2070,7 +2070,7 @@ function usageLimitReached(error: unknown): boolean {
 }
 
 function expectedChatFailure(error: unknown): boolean {
-  return error instanceof ConversationBusyError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error) || usageLimitReached(error);
+  return error instanceof ConversationBusyError || error instanceof AssignmentCancelledError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error) || usageLimitReached(error);
 }
 
 function chatErrorFrame(error: unknown): { type: "error"; error: string; warning?: true } {
