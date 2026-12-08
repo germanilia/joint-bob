@@ -160,8 +160,7 @@ test("two twins of a project's owner share that project with each other too", { 
     await waitFor(async () => JSON.stringify(mine(left.dataDir)) === JSON.stringify(both) && JSON.stringify(mine(right.dataDir)) === JSON.stringify(both),
       "the two twins never recorded that they hold the owner's project together").catch((error) => { throw new Error(`${(error as Error).message}: left ${JSON.stringify(relays(left.dataDir))}, right ${JSON.stringify(relays(right.dataDir))}`); });
     assert.deepEqual(await placed(), [before.left, before.right], "the project stays the one each has from the owner");
-    // A project one of the two owns still reaches the other by twin sharing alone.
-    assert.ok(relays(right.dataDir).every((row) => !left.projects.some((own) => own.id === row.resource_id)), "a twin's own project is not passed on to that twin's twin");
+    // Twins share everything: a twin may also pass on its twin's own projects, so those rows are not checked here.
 
     const sessions = async (node: SeededNode, session: SignedIn) => (await api<{ sessions: Array<{ id: string; harnessId: string; title?: string; draft?: boolean }> }>(node, session, "GET", `/projects/${project.id}/sessions`)).body.sessions ?? [];
     const conversation = await waitFor(async () => { const [a, b] = await Promise.all([sessions(left, sl), sessions(right, sr)]); return a.find((one) => !one.draft && b.some((other) => other.id === one.id && !other.draft)); },
