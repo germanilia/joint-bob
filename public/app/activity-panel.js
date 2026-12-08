@@ -31,9 +31,6 @@ let groupCount = 0;
 // The open conversation's summary and the policy that keeps it, as its node reported them.
 const summary = { digest: null, policy: null, writing: false };
 
-// Whether the person last opened or collapsed the panel this session. Browser storage is not used
-// for it; a reload falls back to the width default.
-let chosenOpen = null;
 // The panel was collapsed for the Browser panel rather than by the person, so it comes back with the row.
 let collapsedForBrowser = false;
 let browserShown = false;
@@ -99,15 +96,6 @@ function rowWidth() {
   return elements.messagesWrap.clientWidth || elements.messagesWrap.parentElement?.clientWidth || window.innerWidth;
 }
 
-// The panel starts collapsed, except on a window at least this wide: on a laptop it took the room the thread and the
-// conversation header needed.
-const OPEN_BY_DEFAULT_WIDTH = 1920;
-
-function storedOpen() {
-  if (chosenOpen !== null) return chosenOpen;
-  return window.innerWidth >= OPEN_BY_DEFAULT_WIDTH;
-}
-
 export function activityPanelOpen() {
   return !elements.activityPanel.hidden;
 }
@@ -149,7 +137,7 @@ export function setActivityPanelOpen(open, remember = true) {
   elements.messagesWrap.classList.toggle("activity-open", open);
   elements.activityToggleButton.setAttribute("aria-expanded", String(open));
   elements.activityToggleButton.classList.toggle("active", open);
-  if (remember) { chosenOpen = open; collapsedForBrowser = false; }
+  if (remember) collapsedForBrowser = false;
   // Opening the panel yourself asks for the summary to catch up, whatever the policy.
   if (opening && remember) requestSummary();
 }
@@ -814,7 +802,7 @@ elements.activityPanel.addEventListener("keydown", (event) => {
   setActivityPanelOpen(false);
   elements.activityToggleButton.focus();
 });
-setActivityPanelOpen(storedOpen(), false);
+setActivityPanelOpen(false, false);
 new MutationObserver(fitBesideBrowser).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 const rowObserver = new ResizeObserver(fitBesideBrowser);
 rowObserver.observe(elements.messagesWrap);
