@@ -171,6 +171,9 @@
 .team-conn-method-card strong { font-size: 13.5px; }
 .team-conn-method-card small { font-size: 12px; line-height: 1.4; }
 .team-conn-method-card.selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+.team-conn-search { width: 100%; padding: 8px 11px; margin: 10px 0 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); color: var(--text); font: 13.5px/1.3 var(--sans); }
+.team-conn-search::placeholder { color: var(--muted); }
+.team-check-row[hidden], .team-conn-row[hidden] { display: none; }
 .team-browser-login-dialog { width: min(1140px, calc(100vw - 24px)); }
 .team-browser-login-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); font-size: 13px; }
 .team-browser-viewer-host { min-height: 540px; height: 64dvh; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }

@@ -223,17 +223,48 @@ export async function openMemberConnectionsModal(teamId, role, { onSaved } = {})
       }
     };
 
+    let searchQuery = '';
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'team-conn-search';
+    search.placeholder = 'Search secrets, MCP servers, skills, or logins…';
+    search.setAttribute('aria-label', 'Search services');
+    search.dataset.testid = 'team-conn-search';
+    const applySearch = () => {
+      const q = searchQuery.trim().toLowerCase();
+      for (const list of content.querySelectorAll('.team-check-list')) {
+        let shown = 0;
+        for (const row of list.querySelectorAll('.team-check-row')) {
+          const hit = !q || row.textContent.toLowerCase().includes(q);
+          row.hidden = !hit;
+          if (hit) shown++;
+        }
+        let empty = list.querySelector('.team-conn-search-empty');
+        if (!shown && q) {
+          if (!empty) { empty = makeNode('p', 'team-muted team-conn-search-empty', 'No matching items.'); list.append(empty); }
+          empty.hidden = false;
+        } else if (empty) {
+          empty.hidden = true;
+        }
+      }
+      for (const row of content.querySelectorAll('.team-conn-section > .team-conn-row')) {
+        row.hidden = Boolean(q && !row.textContent.toLowerCase().includes(q));
+      }
+    };
+    search.addEventListener('input', () => { searchQuery = search.value; applySearch(); });
+
     for (const [id, title, sub] of methodDefs) {
       const btn = makeNode('button', 'team-conn-method-card');
       btn.type = 'button';
       btn.dataset.method = id;
       btn.dataset.testid = `team-conn-tab-${id}`;
       btn.append(makeNode('strong', '', title), makeNode('small', 'team-muted', sub));
-      btn.addEventListener('click', () => { activeMethod = id; drawMethod(); });
+      btn.addEventListener('click', () => { activeMethod = id; drawMethod(); applySearch(); });
       picker.append(btn);
     }
-    body.replaceChildren(prompt, picker, content);
+    body.replaceChildren(prompt, picker, search, content);
     drawMethod();
+    applySearch();
   };
 
   await render();

@@ -205,7 +205,7 @@ window.addEventListener('team-phone-back', event => {
 
 let team, stream, work, hubTeams = new Map(), knownClusters = [];
 let generation = 0, refreshGeneration = 0, editingSettings = false, drawnSettingsKey = '';
-let latestAgents = null, latestRequests = [], selectedMemberRole = null;
+let latestAgents = null, latestRequests = [], selectedMemberRole = null, lastMemberDetailSig = '';
 let selectedMemoryKey = null, memoryDirty = false;
 
 const base = () => `/api/assistant-teams/${encodeURIComponent(select.value)}`;
@@ -536,7 +536,7 @@ async function renderMembersWorkspace(teamId, url, agents, readiness) {
       ? `Working: ${clip(active[0].part.prompt || active[0].req.text, 64)}`
       : `Idle · ${past.length} past task${past.length === 1 ? '' : 's'} · ${row.readiness.length ? 'needs attention' : 'ready'}`;
     btn.append(top, makeNode('small', active.length ? 'team-working-line' : 'team-muted', statusText));
-    btn.addEventListener('click', () => { selectedMemberRole = row.role; drawMemberDetail(detail, teamId, rows, readiness); for (const el of rail.querySelectorAll('.team-member-item')) el.classList.toggle('selected', el === btn); });
+    btn.addEventListener('click', () => { selectedMemberRole = row.role; lastMemberDetailSig = ''; drawMemberDetail(detail, teamId, rows, readiness); for (const el of rail.querySelectorAll('.team-member-item')) el.classList.toggle('selected', el === btn); });
     rail.append(btn);
   }
   for (const sub of subteams) {
@@ -596,12 +596,33 @@ async function renderMembersWorkspace(teamId, url, agents, readiness) {
   panels.assistants.append(rosterDetails);
 }
 
-function drawMemberDetail(container, teamId, rows, readiness) {
-  container.replaceChildren();
-  const member = rows.find(r => r.role === selectedMemberRole);
-  if (!member) { container.append(makeNode('p', 'team-muted', 'No members in this team yet. Ask Chief in Team Chat to set up the team.')); return; }
+function memberDetailSignature(teamId, member, readiness, active, past) {
+  return JSON.stringify([
+    teamId,
+    member?.role ?? null,
+    member?.profile?.name ?? null,
+    member?.profile?.uses ?? [],
+    member?.readiness ?? [],
+    readiness?.host?.name ?? null,
+    active.map(({ req, part }) => [req.id, part.id, part.state, part.prompt]),
+    past.slice(0, 15).map(({ req, part }) => [req.id, part.id, part.state, part.result?.length ?? 0]),
+  ]);
+}
 
+function drawMemberDetail(container, teamId, rows, readiness, { skipIfUnchanged = false } = {}) {
+  const member = rows.find(r => r.role === selectedMemberRole);
+  if (!member) {
+    lastMemberDetailSig = '';
+    container.replaceChildren(makeNode('p', 'team-muted', 'No members in this team yet. Ask Chief in Team Chat to set up the team.'));
+    return;
+  }
   const { active, past } = memberWorkGroups(member.role);
+  const sig = memberDetailSignature(teamId, member, readiness, active, past);
+  if (skipIfUnchanged && sig === lastMemberDetailSig) return;
+  if (skipIfUnchanged && document.activeElement instanceof HTMLElement && container.contains(document.activeElement) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+  lastMemberDetailSig = sig;
+  const scroll = container.scrollTop;
+  container.replaceChildren();
   const head = makeNode('div', 'team-detail-head');
   const headCopy = makeNode('div', '');
   const titleRow = makeNode('div', 'team-detail-title-row');
@@ -631,9 +652,13 @@ function drawMemberDetail(container, teamId, rows, readiness) {
       const top = makeNode('div', 'team-row-head');
       top.append(makeNode('span', `team-pill state-${part.state}`, part.state.replaceAll('_', ' ')), makeNode('code', 'team-short-id', `#${req.shortId}`));
       const actions = makeNode('div', 'team-row-actions');
+      const waiting = part.state === 'waiting_for_human';
+      const respondBtn = makeButton('Respond in Chat →', `team-member-respond-${req.shortId}`, () => switchTeamTab('live'));
+      respondBtn.className = waiting ? 'primary compact' : 'ghost compact';
+      actions.append(respondBtn);
       if (part.id) {
         const inspect = makeButton('Inspect live execution →', `team-member-inspect-${part.id}`, () => void openExecutionDetailModal(teamId, part.id, { openConversation }));
-        inspect.className = 'primary compact';
+        inspect.className = waiting ? 'ghost compact' : 'primary compact';
         actions.append(inspect);
       }
       const stopBtn = makeButton('Stop', `team-member-stop-${req.shortId}`, async () => {
@@ -686,6 +711,7 @@ function drawMemberDetail(container, teamId, rows, readiness) {
     }
   }
   container.append(pastSec);
+  container.scrollTop = scroll;
 }
 
 let memoryQuery = '';
@@ -1154,7 +1180,7 @@ function syncTeamManifest(teamId) {
 }
 
 select.addEventListener('change', () => {
-  ++generation; stream?.close(); stream = undefined; team = undefined; latestAgents = null; latestRequests = [];
+  ++generation; stream?.close(); stream = undefined; team = undefined; latestAgents = null; latestRequests = []; lastMemberDetailSig = '';
   editingSettings = false; memoryDirty = false; memoryQuery = ''; error.textContent = ''; gone.hidden = true;
   work?.stop(); work = undefined;
   syncMobile();
@@ -1216,7 +1242,7 @@ select.addEventListener('change', () => {
         const detail = panels.assistants.querySelector('.team-detail');
         if (detail && !document.querySelector('.team-modal-dialog[open]')) {
           const rows = latestAgents.agents.map(a => ({ role: a.role, assistantId: a.assistantId, profile: a.profile, readiness: a.readiness, coordinator: a.coordinator }));
-          drawMemberDetail(detail, teamId, rows, { host: { name: hubTeams.get(teamId)?.hostName ?? 'Host' } });
+          drawMemberDetail(detail, teamId, rows, { host: { name: hubTeams.get(teamId)?.hostName ?? 'Host' } }, { skipIfUnchanged: true });
         }
       }
     },
