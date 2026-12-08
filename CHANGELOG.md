@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.364.0 — 2026-12-08
+
+- **Attach files in a team's chat:** the paperclip beside a team's message box attaches up to 5 files of at most 10 MB each. The team's machine keeps them in the team's project, and the member who takes the message reads each file, including the full text of a text file such as `.md`. With a Telegram group, the group sees the files by name only. A file sent to the group on Telegram reaches the team the same way, and a `.md` document is now read as text even when Telegram labels it only as bytes. You can hand a setup guide to the Chief and it proposes the members it describes.
+
 ## 2.363.49 — 2026-12-08
 
 - **A team's Chief no longer shows "thinking" for hours after a restart:** when a restart cut off the start of a message an automation or team had sent to a conversation, that message waited for a person to edit or cancel it. Nobody watches a team member's own conversation, so every later team request queued behind it and showed "Chief is thinking…" indefinitely. Such a message is now set aside with a note in the conversation, never sent again, and the next one runs. A message a person typed still waits for them.

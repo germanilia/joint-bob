@@ -6,12 +6,13 @@ import { listLocalUsers, replicatedUserByAccount } from '../auth.js';
 import { secretAccountVariable } from '../secrets.js';
 import { TELEGRAM_TOKEN_VARIABLE, telegramParts } from '../webhook-telegram.js';
 import { recheckTeamActor, requireTeamExecution, type TeamMember } from './access.js';
-import { conversationDatabase, getTeamMessage, persistTeamMessage, type StoredTeamMessage } from './conversations.js';
+import { conversationDatabase, getTeamMessage, persistTeamMessage, type StoredTeamMessage, type TeamAttachment } from './conversations.js';
+import { attachmentLabel } from './app-files.js';
 import { APP_SENDER, teamDefaultChat, teamTelegramConnection } from './telegram-store.js';
 import { TeamError, type TeamRole } from './store.js';
 
 export interface TeamAppMessage { id: string; chatId: string; telegramMessageId: number }
-export interface TeamAppMessageInput { role: TeamRole | null; message: string; requestId: string; subjectId: string | null }
+export interface TeamAppMessageInput { role: TeamRole | null; message: string; requestId: string; subjectId: string | null; attachments?: TeamAttachment[] }
 
 /** The newest message of a conversation in the group, so a reply from the app continues that conversation there. */
 function latestInSubject(chatId: string, teamId: string, subjectId: string, db: Awaited<ReturnType<typeof conversationDatabase>>): number {
@@ -49,7 +50,9 @@ export async function postAppMessageToTeamGroup(member: TeamMember, chatId: stri
   const db = await conversationDatabase();
   const replyTo = input.subjectId ? latestInSubject(chatId, member.teamId, input.subjectId, db) : null;
   // A member chosen in the app is called as it would be in the group.
-  const text = `${input.role ? `/${input.role} ` : ''}${input.message}`;
+  // The group sees a file by name; the team reads it whole from the stored attachment.
+  const attachments = input.attachments ?? [];
+  const text = [`${input.role ? `/${input.role} ` : ''}${input.message}`, ...attachments.map(attachmentLabel)].join('\n');
   const connection = await teamTelegramConnection(member.teamId);
   const token = connection && secretAccountVariable([connection.token_account_id], TELEGRAM_TOKEN_VARIABLE);
   if (!token) throw new TeamError("The team's Telegram bot is not connected, so the message could not reach its group", 409);
@@ -63,7 +66,7 @@ export async function postAppMessageToTeamGroup(member: TeamMember, chatId: stri
   const message: StoredTeamMessage = {
     id: input.requestId, teamId: member.teamId, accountId: member.accountId, telegramUserId: `${APP_SENDER}${member.accountId}`, chatId,
     telegramMessageId: messageId!, threadId: null, replyToMessageId: replyTo, text, revision: 1, createdAt: new Date().toISOString(),
-    entities: [], attachments: [], albumId: null, unsupported: [], output: false, senderName: member.username, origin: 'app',
+    entities: [], attachments, albumId: null, unsupported: [], output: false, senderName: member.username, origin: 'app',
   };
   await persistTeamMessage(message, appUpdateId(input.requestId), false);
   return { id: message.id, chatId, telegramMessageId: messageId! };

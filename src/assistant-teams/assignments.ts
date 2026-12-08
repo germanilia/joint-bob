@@ -4,7 +4,8 @@ import { asNode } from '../account-context.js';
 import { recheckTeamActor, requireTeamExecution, teamAdmitsCluster, type TeamMember } from './access.js';
 import { scheduleTeamChange, getTeam, getTeamAssignment, listTeamAgents, teamRolesSync, TeamError, type AssignmentState, type TeamAssignment, type TeamMessage, type TeamRole, type TeamRoute } from './store.js';
 import { TEAM_COMMANDS, formatTeamRequest, formatTeamStatus, teamHelp, teamRequestStateLabel, type TeamCommand } from './control-text.js';
-import { TEAM_INSTRUCTIONS_MARK, teamExecutionEvidence, bindTeamMessageSubject, saveTeamSubject, updateTeamSubjectSummary, directTeamTargets, getTeamMessage, listPendingTeamEvents, onTeamInbox, type StoredTeamMessage } from './conversations.js';
+import { TEAM_INSTRUCTIONS_MARK, teamExecutionEvidence, bindTeamMessageSubject, saveTeamSubject, updateTeamSubjectSummary, directTeamTargets, getTeamMessage, listPendingTeamEvents, onTeamInbox, type StoredTeamMessage, type TeamAttachment } from './conversations.js';
+import { attachmentLabel, attachmentText } from './app-files.js';
 import { authorizeEnrolledTeamTelegram, authorizeTeamTelegram } from './telegram.js';
 import { acknowledgmentConfirmed, answerTeamButton, bindTeamOutputSubject, deliverTeamOutbox, deliveryDatabase, enqueueTeamOutput, listTeamOutbox, noticeSubject } from './delivery.js';
 import { decideTeamMessage, listTeamDecisions } from './decisions.js';
@@ -239,7 +240,7 @@ export async function attachTeamRequestEvidence(member:TeamMember,message:TeamMe
  });
 }
 function mediaText(messages:StoredTeamMessage[]):string {
- return messages.map(m=>[m.text,...m.attachments.map(file=>[file.name,file.path,file.extractedText,file.problem].filter(Boolean).join(': '))].filter(Boolean).join('\n')).join('\n');
+ return messages.map(m=>[m.text,...m.attachments.map(attachmentText)].filter(Boolean).join('\n')).join('\n');
 }
 export async function confirmTeamInquiry(member:TeamMember,inquiryId:string,decision:'confirm'|'dismiss'):Promise<void> {
  await recheckTeamActor(member);await requireTeamExecution(member.teamId,member.accountId);
@@ -986,7 +987,9 @@ async function runTeamCommand(db:DatabaseSync,member:TeamMember,message:StoredTe
 const SPOKEN_ANSWER='The person spoke this request in the app, so your final answer is read aloud to them: write plain spoken sentences, keep it short, and leave anything that has to be read, such as code or links, for the end.';
 /** Told to the coordinator about a report: its answer goes to the team's group as it is. */
 const ANNOUNCED_ANSWER='This is a report sent to the team by Joint Bob, an automation or another agent, not a question from a person here. Check it if needed, then write a short note for the team about what happened and anything they need to do. Your answer is posted to the team\'s Telegram group as it is, so write only the note.';
-export async function startTeamRequest(member:TeamMember,role:TeamRole|null,message:string,requestId:string,subjectId:string|null=null,voice=false,announce=false,automation=false,announceChat:string|null=null,fromTeam:FromTeam|null=null):Promise<TeamRequestView> {
+export async function startTeamRequest(member:TeamMember,role:TeamRole|null,typed:string,requestId:string,subjectId:string|null=null,voice=false,announce=false,automation=false,announceChat:string|null=null,fromTeam:FromTeam|null=null,files:TeamAttachment[]=[]):Promise<TeamRequestView> {
+ // Files attached in the app show by name in the request; the member reads them in full.
+ const message=files.length?[typed,...files.map(attachmentLabel)].join('\n'):typed;
  await recheckTeamActor(member);await requireTeamExecution(member.teamId,member.accountId);
  if(!message.trim()||message.length>20000)throw new TeamError('Invalid team message',400);
  const db=await assignmentDatabase(),{roles,coordinator}=teamRolesSync(db,member.teamId),target=role??coordinator;
@@ -999,6 +1002,7 @@ export async function startTeamRequest(member:TeamMember,role:TeamRole|null,mess
   const source:TeamMessage={id:requestId,teamId:member.teamId,accountId:member.accountId,chatId:'browser',telegramMessageId:0,threadId:null,replyToMessageId:null,text:message,revision:1,createdAt:new Date().toISOString()};
   const accepted=accept(db,{id,teamId:member.teamId,source,browser:true,subjectId,...(voice?{voice}:{}),...(announce?{announce}:{}),...(automation?{automation}:{}),...(announceChat?{announceChat}:{}),...(fromTeam?{fromTeam}:{})},[target],member.accountId)[0];accepted.requestId=requestId;saveAssignment(db,accepted);
   const w=work(db,accepted.id)!;
+  if(files.length)w.message=[message,...files.map(attachmentText)].join('\n');
   if(fromTeam)w.message=`${message}${TEAM_INSTRUCTIONS_MARK}${handedDownAnswer(fromTeam)}`;
   if(voice)w.message=`${message}${TEAM_INSTRUCTIONS_MARK}${SPOKEN_ANSWER}`;
   if(announce)w.message=`${message}${TEAM_INSTRUCTIONS_MARK}${ANNOUNCED_ANSWER}`;

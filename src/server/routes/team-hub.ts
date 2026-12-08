@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { teamAppFileSchema, TEAM_APP_FILES } from '../../assistant-teams/app-files.js';
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import type { AuthSession } from '../../auth.js';
@@ -29,8 +30,8 @@ app.get('/api/team-hub', route(async (request, session) => {
 }));
 app.get('/api/team-hub/:teamId/requests', route(async (request, session) => hubChat(session, teamId.parse(request.params.teamId))));
 app.post('/api/team-hub/:teamId/assign', route(async (request, session) => {
-  const body = z.object({ role: z.string().nullable(), message: z.string().trim().min(1).max(20000), subjectId: teamId.optional(), chat: z.literal(true).optional() }).strict().parse(request.body);
-  return hubSay(session, teamId.parse(request.params.teamId), body.role, body.message, randomUUID(), body.subjectId ?? null, body.chat === true);
+  const body = z.object({ role: z.string().nullable(), message: z.string().trim().min(1).max(20000), subjectId: teamId.optional(), chat: z.literal(true).optional(), files: z.array(teamAppFileSchema).max(TEAM_APP_FILES).optional() }).strict().parse(request.body);
+  return hubSay(session, teamId.parse(request.params.teamId), body.role, body.message, randomUUID(), body.subjectId ?? null, body.chat === true, body.files);
 }));
 app.post('/api/team-hub/:teamId/route', route(async (request, session) => {
   const body = z.object({ assignmentId: teamId, route: z.discriminatedUnion('kind', [z.object({ kind: z.literal('new') }).strict(), z.object({ kind: z.literal('continue'), subjectId: teamId }).strict()]) }).strict().parse(request.body);

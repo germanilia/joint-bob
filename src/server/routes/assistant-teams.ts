@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import { saveTeamAppFiles, teamAppFileSchema, TEAM_APP_FILES } from '../../assistant-teams/app-files.js';
 import { OPENAI_VOICES } from '../../voice-settings.js';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -63,7 +64,7 @@ const operations = {
   roster: z.object({ teamId: id }).strict(),
   requests: z.object({ teamId: id, limit: z.number().int().min(1).max(100).optional() }).strict(),
   // `chat`: typed in the team's chat in the app, which is the default group's conversation when the team has one.
-  assign: z.object({ teamId: id, role: z.string().regex(TEAM_ROLE_PATTERN).nullable(), message: z.string().trim().min(1).max(20000), requestId: z.string().uuid(), subjectId: id.optional(), chat: z.literal(true).optional() }).strict(),
+  assign: z.object({ teamId: id, role: z.string().regex(TEAM_ROLE_PATTERN).nullable(), message: z.string().trim().min(1).max(20000), requestId: z.string().uuid(), subjectId: id.optional(), chat: z.literal(true).optional(), files: z.array(teamAppFileSchema).max(TEAM_APP_FILES).optional() }).strict(),
   route: z.object({ teamId: id, assignmentId: id, route: z.discriminatedUnion('kind', [z.object({ kind: z.literal('new') }).strict(), z.object({ kind: z.literal('continue'), subjectId: id }).strict()]) }).strict(),
   cancel: z.object({ teamId: id, ref: z.string().max(64).nullable() }).strict(),
   retry: z.object({ teamId: id, ref: z.string().max(64).nullable() }).strict(),
@@ -111,10 +112,11 @@ export async function operate(member: ClusterMember, operation: Operation, body:
     // With a default group the app's chat is that group: the message goes there and is handled as if written there.
     // A conversation started in the app before the group was chosen stays in the app.
     const groupChat = work.chat ? await teamDefaultChat(work.teamId) : null;
+    const attachments = work.files?.length ? await saveTeamAppFiles(work.teamId, work.requestId, work.files) : [];
     if (groupChat && !(work.subjectId && await isAppConversation(work.teamId, work.subjectId))) {
-      return { message: await postAppMessageToTeamGroup(actor, groupChat, { role: work.role, message: work.message, requestId: work.requestId, subjectId: work.subjectId ?? null }), snapshotRevision };
+      return { message: await postAppMessageToTeamGroup(actor, groupChat, { role: work.role, message: work.message, requestId: work.requestId, subjectId: work.subjectId ?? null, attachments }), snapshotRevision };
     }
-    const request = await startTeamRequest(actor, work.role, work.message, work.requestId, work.subjectId ?? null);
+    const request = await startTeamRequest(actor, work.role, work.message, work.requestId, work.subjectId ?? null, false, false, false, null, null, attachments);
     await watchTeamRequest(actor, work.teamId, request.id);
     return { request, snapshotRevision };
   }

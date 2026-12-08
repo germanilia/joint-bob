@@ -1,4 +1,5 @@
 import type { TeamAppMessage, TeamChatView } from '../assistant-teams/app-group.js';
+import type { TeamAppFile } from '../assistant-teams/app-files.js';
 import type { AuthSession } from '../auth.js';
 import { getClusterNode } from '../cluster.js';
 import { getSharingCluster } from '../cluster-sharing-policy.js';
@@ -144,9 +145,9 @@ export async function hubAssign(session: AuthSession, teamId: string, role: stri
  * A message typed in the team's chat in the app. A team with a default Telegram group posts it there and returns the
  * posted `message`; otherwise it starts a `request`. `chat` is sent only once the host has said it has a default group.
  */
-export async function hubSay(session: AuthSession, teamId: string, role: string | null, message: string, requestId: string, subjectId: string | null, chat: boolean): Promise<{ request?: TeamRequestView; message?: TeamAppMessage }> {
+export async function hubSay(session: AuthSession, teamId: string, role: string | null, message: string, requestId: string, subjectId: string | null, chat: boolean, files: TeamAppFile[] = []): Promise<{ request?: TeamRequestView; message?: TeamAppMessage }> {
   const { team, member } = await teamFor(session, teamId);
-  const { request, message: posted } = await call<{ request?: TeamRequestView; message?: TeamAppMessage }>(member, team.hostNodeId, 'assign', { teamId, role, message, requestId, ...(subjectId ? { subjectId } : {}), ...(chat ? { chat: true } : {}) });
+  const { request, message: posted } = await call<{ request?: TeamRequestView; message?: TeamAppMessage }>(member, team.hostNodeId, 'assign', { teamId, role, message, requestId, ...(subjectId ? { subjectId } : {}), ...(chat ? { chat: true } : {}), ...(files.length ? { files } : {}) });
   return posted ? { message: posted } : { request };
 }
 export async function hubRoute(session: AuthSession, teamId: string, assignmentId: string, route: { kind: 'new' } | { kind: 'continue'; subjectId: string }): Promise<void> {

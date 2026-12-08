@@ -9,6 +9,7 @@ import { getTeam } from './store.js';
 import { authorizeTeamTelegram } from './telegram.js';
 import { teamTelegramConnection } from './telegram-store.js';
 import { conversationDatabase, type StoredTeamMessage } from './conversations.js';
+import { isTeamTextFile } from './app-files.js';
 const active=new Map<string,Promise<StoredTeamMessage>>();
 /** Durable descriptors are saved first. Pending consumers can call this again after restart. */
 export async function prepareTeamMessageMedia(message:StoredTeamMessage):Promise<StoredTeamMessage>{
@@ -38,7 +39,8 @@ async function prepare(message:StoredTeamMessage):Promise<StoredTeamMessage>{
      try{file.extractedText=await transcribeAudio(team.projectId,bytes,file.name,file.mimeType) ?? undefined;}catch{file.problem='Audio transcription failed; original recording retained.';}
     }
     if(!file.extractedText&&!file.problem)file.problem='No transcription available; original recording retained.';
-   }else if(file.mimeType.startsWith('text/'))file.extractedText=bytes.toString('utf8');
+   // A .md file sent as a document often arrives labelled only as bytes; its name says it is text.
+   }else if(isTeamTextFile(file.name,file.mimeType))file.extractedText=bytes.toString('utf8');
    else if(!file.mimeType.startsWith('image/'))file.problem='File retained; text extraction is not supported for this format.';
   }catch{file.problem='Media download or local storage failed.';}
  }

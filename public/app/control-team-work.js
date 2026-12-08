@@ -8,6 +8,7 @@ import { createBrowserViewer } from './browser-viewer.js';
 import { blobBase64, canRecord, createVoiceRecorder, voiceReply } from './team-voice.js';
 import { state } from './state.js';
 import { attachMentionPicker, leadingMention } from './team-mentions.js';
+import { createTeamFilePicker } from './team-files.js';
 
 /** Initials on a colour that is always the same for the same name. */
 function avatar(name) {
@@ -753,22 +754,27 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   }
 
   async function send() {
-    const message = text.value.trim();
-    if (!message) throw new Error('Write what the team should do.');
+    const typed = text.value.trim(), attached = files.chosen();
+    if (!typed && !attached.length) throw new Error('Write what the team should do.');
+    // A file sent on its own still needs words for the team: they name the file.
+    const message = typed || `See the attached ${attached.length > 1 ? 'files' : 'file'}.`;
     // "@qa …" with no one chosen above goes to that member, as choosing it would; the Chief is chosen by leaving it empty.
     const mention = target.value ? null : leadingMention(message, roster);
     if (mention && !mention.rest) throw new Error(`Write what @${mention.member.role} should do.`);
     const role = target.value || (mention && !(mention.member.coordinator && !chat.defaultChat) ? mention.member.role : null);
-    const pending = showPending(message, 'Sending…');
+    const pending = showPending([message, ...attached.map(file => `📎 ${file.name}`)].join('\n'), 'Sending…');
     text.value = '';
+    files.clear();
     try {
-      const { request } = await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role, message: mention ? mention.rest : message, ...(focus ? { subjectId: focus } : {}), ...(chat.defaultChat ? { chat: true } : {}) } });
+      const sent = attached.length ? await files.read(attached) : [];
+      const { request } = await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role, message: mention ? mention.rest : message, ...(sent.length ? { files: sent } : {}), ...(focus ? { subjectId: focus } : {}), ...(chat.defaultChat ? { chat: true } : {}) } });
       // Posted to the group, it shows as soon as the chat is read again; a request shows as its own entry.
       if (request) { pending.dataset.requestId = request.id; dropDelivered(); }
       await refresh();
       thread.scrollTop = thread.scrollHeight;
     } catch (error) {
-      if (!text.value.trim()) text.value = message;
+      if (!text.value.trim()) text.value = typed;
+      if (!files.chosen().length) files.restore(attached);
       throw error;
     } finally {
       pending.remove();
@@ -811,15 +817,16 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   setMembers(members);
   list.replaceChildren(makeLoading('Loading the conversation…'));
   const replyTo = makeNode('div', 'team-reply-to'); replyTo.hidden = true;
+  const files = createTeamFilePicker(fail);
   const sendRow = makeNode('div', 'team-send-row');
-  sendRow.append(text);
+  sendRow.append(files.button, files.input, text);
   // The team's own machine turns speech into words and back; a team on another machine is reached in text only.
   if (isLocal && canRecord()) {
     const recorder = createVoiceRecorder(sendRow, { onRecorded: blob => run(() => sendVoice(blob))(), fail });
     sendRow.append(recorder.line, recorder.mic);
   }
   sendRow.append(sendBtn);
-  form.append(away, replyTo, target, mentions, sendRow);
+  form.append(away, replyTo, target, mentions, files.list, sendRow);
   thread.append(list, sending, proposalsList, accessList, signInList, automationsList);
   const column = makeNode('div', 'team-thread-column');
   column.append(thread, form);
