@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import * as worktreeGit from "../src/worktree-git.ts";
 import * as worktrees from "../src/project-worktrees.ts";
+import { worktreeIntegrationPending } from "../src/worktree-integration.ts";
 import type { ProjectRecord } from "../src/types.ts";
 
 function git(cwd: string, ...args: string[]): string {
@@ -421,6 +422,24 @@ test("verification sees committed binary assets as well as task text", async t =
   await writeFile(path.join(worktree.path, "app.txt"), "changed\n");
   const result = await worktrees.integrateProjectWorktree(project, worktree.id, { operationId: "55555555-5555-4555-8555-555555555555", title: "fix: asset check", check: `node -e "if(require('fs').readFileSync('asset.bin').length!==4)process.exit(1)"` }, worktreeRoot);
   assert.equal(result.status, "committed");
+});
+
+test("a project with a committed symlink refuses local merge as a conflict and leaves the operation retryable", async t => {
+  const { root, base } = await fixture(t);
+  await filesystem.symlink("app.txt", path.join(root, "link.txt")); git(root, "add", "link.txt"); git(root, "commit", "-qm", "symlink");
+  const linked = git(root, "rev-parse", "HEAD");
+  const worktreeRoot = await mkdtemp(path.join(os.tmpdir(), "jb-integration-symlink-"));
+  t.after(() => rm(worktreeRoot, { recursive: true, force: true }));
+  const project = { id: path.basename(root), path: root, name: "Fixture" } as ProjectRecord;
+  const worktree = await worktrees.createProjectWorktree(project, { name: "Symlink task" }, worktreeRoot);
+  await writeFile(path.join(worktree.path, "app.txt"), "task\n");
+  const input = { operationId: "77777777-7777-4777-8777-777777777777", title: "fix: symlink task", check: "node -e 'process.exit(0)'" };
+  const refusal = (error: unknown) => error instanceof worktreeGit.LocalIntegrationRefusal && /symlinks or submodules.*pr --merge/.test(error.message);
+  await assert.rejects(worktrees.integrateProjectWorktree(project, worktree.id, input, worktreeRoot), refusal);
+  await assert.rejects(worktrees.integrateProjectWorktree(project, worktree.id, input, worktreeRoot), refusal, "a refused export must not leave the operation reserved as verifying");
+  assert.equal(worktreeIntegrationPending(project.id, worktree.id), false);
+  assert.equal(git(root, "rev-parse", "HEAD"), linked);
+  assert.notEqual(linked, base);
 });
 
 test("failed verification never commits or deletes a worktree", async t => {

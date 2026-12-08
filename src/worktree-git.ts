@@ -150,7 +150,7 @@ export async function exportWorktreeCommit(projectPath: string, env: NodeJS.Proc
   const git = projectGit(projectPath, env);
   const files = await commitFiles(git, commit);
   if (files.some(file => path.isAbsolute(file.path) || file.path.split("/").some(part => !part || part === "." || part === ".." || part.toLowerCase() === ".git"))) throw new Error("Candidate contains an unsafe Git path");
-  if (files.some(file => !["100644", "100755"].includes(file.mode)) || /^160000 commit /m.test(await output(git, ["ls-tree", "-r", commit]))) throw new Error("Candidate verification requires regular Git files; symlinks and submodules need explicit support");
+  if (files.some(file => !["100644", "100755"].includes(file.mode)) || /^160000 commit /m.test(await output(git, ["ls-tree", "-r", commit]))) throw new LocalIntegrationRefusal(`Local merge cannot verify this project: its Git files include symlinks or submodules, which the verification copy does not support. ${BLOCKED_MAIN_NEXT_STEP}`);
   const manifest: Array<{ path: string; hash: string; executable: boolean }> = [];
   await readBlobs(projectPath, env, files.map(file => file.blob), async (index, content) => {
     const file = files[index];

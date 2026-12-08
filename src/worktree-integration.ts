@@ -14,6 +14,8 @@ import { captureBaseline, TICKET_BASELINE_DIR, TICKET_MERGE_DIR } from "./task-w
 import type { ProjectRecord } from "./types.js";
 import { exportWorktreeCommit, installLocalWorktreeCommit, prepareLocalWorktreeCommit, worktreeChangesDigest, type LocalWorktreeCandidate, type MergedWorktreeBase } from "./worktree-git.js";
 
+type CandidateManifest = Awaited<ReturnType<typeof exportWorktreeCommit>>;
+
 export interface WorktreeIntegrationInput { operationId: string; title: string; check: string; resolutionTarget?: string; ownerId?: string; deferCleanup?: boolean; mergedBase?: MergedWorktreeBase }
 export interface WorktreeIntegrationResult {
   operationId: string;
@@ -91,8 +93,8 @@ export async function integrateProjectWorktree(project: ProjectRecord, worktreeI
   return operation;
 }
 
-async function checkSnapshot(project: ProjectRecord, candidate: LocalWorktreeCandidate, folder: string, command: string, env: NodeJS.ProcessEnv): Promise<number> {
-  const manifest = await exportWorktreeCommit(project.path, env, candidate.commit, folder);
+/** `manifest` is the candidate exported into `folder` before the operation was reserved. */
+async function checkSnapshot(project: ProjectRecord, manifest: CandidateManifest, folder: string, command: string, env: NodeJS.ProcessEnv): Promise<number> {
   await ensureWorktreeLocalFiles(project.path, folder);
   const excluded = [WORKTREE_META_DIR, TICKET_BASELINE_DIR, TICKET_MERGE_DIR];
   const before = await captureBaseline(folder, worktreePathAllowed, excluded);
@@ -148,13 +150,16 @@ async function integrate(project: ProjectRecord, worktreeId: string, input: Work
     if (candidate.status === "blocked") throw new ProjectWorktreeError(409, candidate.message);
     if (candidate.status === "conflict") return { operationId: input.operationId, status: "conflict", worktreeDeleted: false, conflicts: candidate.conflicts, targetCommit: candidate.targetCommit };
     receipt = { projectId: project.id, worktreeId, ownerId: input.ownerId, requestHash, candidate, phase: "verifying", result: null };
-    const reserved = db().prepare("INSERT INTO worktree_integrations VALUES(?,?,?,?) ON CONFLICT(operation_id) DO NOTHING")
-      .run(input.operationId, project.id, worktreeId, JSON.stringify(receipt));
-    if (reserved.changes !== 1) throw new ProjectWorktreeError(409, "Integration operation is already reserved; verification was not repeated");
     const snapshot = await fs.mkdtemp(path.join(os.tmpdir(), "joint-bob-verification-"));
     let exitCode: number;
-    try { exitCode = await checkSnapshot(project, candidate, snapshot, input.check, env); }
-    finally { await fs.rm(snapshot, { recursive: true, force: true }); }
+    try {
+      // Export before reserving: a candidate that cannot be exported must not leave the operation stuck in "verifying".
+      const manifest = await exportWorktreeCommit(project.path, env, candidate.commit, snapshot);
+      const reserved = db().prepare("INSERT INTO worktree_integrations VALUES(?,?,?,?) ON CONFLICT(operation_id) DO NOTHING")
+        .run(input.operationId, project.id, worktreeId, JSON.stringify(receipt));
+      if (reserved.changes !== 1) throw new ProjectWorktreeError(409, "Integration operation is already reserved; verification was not repeated");
+      exitCode = await checkSnapshot(project, manifest, snapshot, input.check, env);
+    } finally { await fs.rm(snapshot, { recursive: true, force: true }); }
     if (exitCode !== 0) {
       receipt.phase = "finished";
       receipt.result = { operationId: input.operationId, status: "verification-failed", checkExitCode: exitCode, worktreeDeleted: false };

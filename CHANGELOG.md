@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.37 — 2026-12-08
+
+- **Merging a worktree of a project that has symlinks no longer fails with a server error:** the merge check copies the project's Git files to a separate folder to run the tests, and that copy cannot hold symlinks or submodules. It stopped with an unhandled error, after it had already marked the merge as running, so a retry then said verification was running or interrupted. The merge now refuses before it starts, with a message telling the agent to finish with a pull request instead, and the same merge can be tried again.
+
 ## 2.363.36 — 2026-12-08
 
 - **Stopping a Claude turn on a Mac no longer fails with "kill EPERM":** when a queued message interrupted a Claude turn that had just finished, macOS refused the stop signal because the finished Claude process was not cleaned up yet, and the queued message failed with an error report. Joint Bob now treats that answer as a process group that has already stopped.
