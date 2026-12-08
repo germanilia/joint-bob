@@ -76,7 +76,8 @@ export function createBrowserLoginCard(host, { api, session: initial, isCurrent,
     if (!current() || busy || completed) return;
     clear(); done.hidden = true; lock(true);
     try {
-      const response = await api(`/api/browser/sessions/${encodeURIComponent(session.id)}?${new URLSearchParams({ nodeId: session.nodeId })}`);
+      // An offline browser machine (503) is shown in the card's status line: no toast, no error report.
+      const response = await api(`/api/browser/sessions/${encodeURIComponent(session.id)}?${new URLSearchParams({ nodeId: session.nodeId })}`, { quietStatuses: [503] });
       if (disposed) return;
       onSession?.(response.session);
       if (!current()) return;

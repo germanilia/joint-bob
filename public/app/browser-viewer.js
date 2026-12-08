@@ -608,7 +608,8 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
         const path = `/api/browser/sessions/${encodeURIComponent(session?.id || sessionId)}`;
         const ownerId = session?.nodeId || nodeId;
         try {
-          const result = await api(ownerId ? browserUrl(path, ownerId) : path);
+          // An offline browser machine (503) is shown in the panel's error line: no toast, no error report.
+          const result = await api(ownerId ? browserUrl(path, ownerId) : path, { quietStatuses: [503] });
           if (disposed) return;
           if (version === sessionVersion) acceptSession(result.session);
           retry = 0; connect();
@@ -656,7 +657,7 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
   get("session-select").addEventListener("change", () => operation(async () => {
     const id = get("session-select").value;
     const selected = sessions.find((candidate) => candidate.id === id);
-    const result = await api(browserUrl(`/api/browser/sessions/${encodeURIComponent(id)}`, selected.nodeId));
+    const result = await api(browserUrl(`/api/browser/sessions/${encodeURIComponent(id)}`, selected.nodeId), { quietStatuses: [503] });
     if (!disposed) selectSession(result.session);
   }));
   async function forgetSession(target) {
