@@ -40,7 +40,8 @@ export interface TeamSubject { id: string; teamId: string; title: string; summar
 export type TeamRoute = { kind: 'new' } | { kind: 'continue'; subjectId: string } | { kind: 'clarify' };
 export type AssignmentState = 'accepted' | 'queued' | 'running' | 'waiting_for_human' | 'completed' | 'failed' | 'cancelled' | 'uncertain';
 export type ResultDestination = { kind: 'group'; sourceMessageId: string } | { kind: 'bob'; parentAssignmentId: string };
-export interface TeamAssignment { id: string; teamId: string; rootId: string; parentId: string | null; subjectId: string | null; role: TeamRole; requestedBy: string; sourceMessageId: string; destination: ResultDestination; state: AssignmentState; requestId: string }
+/** `subteamId`: work handed to a sub-team; its Chief runs it there, and its answer completes this assignment. */
+export interface TeamAssignment { id: string; teamId: string; rootId: string; parentId: string | null; subjectId: string | null; role: TeamRole; requestedBy: string; sourceMessageId: string; destination: ResultDestination; state: AssignmentState; requestId: string; subteamId?: string }
 export class TeamError extends Error { constructor(message: string, readonly status: number) { super(message); } }
 let prepared: Promise<DatabaseSync> | undefined;
 export function teamDatabase(): Promise<DatabaseSync> {
@@ -234,6 +235,8 @@ export async function deleteTeam(member: TeamMember, beforeDelete: (teamId: stri
     if (tables.includes('assistant_team_work')) db.prepare('DELETE FROM assistant_team_work WHERE assignment_id IN (SELECT id FROM assistant_team_assignments WHERE team_id=?)').run(team.id);
     if (tables.includes('assistant_team_approvals')) db.prepare('DELETE FROM assistant_team_approvals WHERE assignment_id IN (SELECT id FROM assistant_team_assignments WHERE team_id=?)').run(team.id);
     if (tables.includes('assistant_team_message_versions')) db.prepare('DELETE FROM assistant_team_message_versions WHERE message_id IN (SELECT id FROM assistant_team_messages WHERE team_id=?)').run(team.id);
+    // A deleted team is no longer anyone's sub-team; its own links go with its other team rows below.
+    if (tables.includes('assistant_team_subteams')) db.prepare('DELETE FROM assistant_team_subteams WHERE subteam_id=?').run(team.id);
     for (const table of tables.filter(name => name !== 'assistant_teams' && hasTeamColumn(name))) db.prepare(`DELETE FROM ${table} WHERE team_id=?`).run(team.id);
     db.prepare('DELETE FROM assistant_team_projects WHERE project_id=?').run(team.projectId);
     db.prepare('DELETE FROM assistant_teams WHERE id=?').run(team.id);

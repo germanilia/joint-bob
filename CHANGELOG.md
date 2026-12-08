@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.31 — 2026-12-08
+
+- **Teams can have sub-teams:** in a team's **Channels & Settings**, **Sub-teams** links another team on the same machine, for example an RnD team under your main team. The main Chief can then hand work to the sub-team's Chief, who runs it with its own members and memory and answers back. The main Chief reviews the answer and replies to you, and a copy goes to the sub-team's own Telegram group. A question from the sub-team reaches you through the main Chief, and your answer goes back to it in the same conversation. The main Chief can also read the sub-team's memory. A sub-team stays a team of its own: what you ask it directly is answered in its own chat and groups. Links go one way only, so work can never go round in a loop.
+
 ## 2.363.30 — 2026-12-08
 
 - **A Mac whose Xcode license is not accepted gets a clear worktree message instead of a server error:** macOS's git refuses to run until `sudo xcodebuild -license` is accepted, and sending a worktree's changes then failed as an unhandled server error. It now answers with a message telling the person to accept the license in Terminal on that Mac and try again.

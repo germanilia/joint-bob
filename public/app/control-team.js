@@ -4,6 +4,7 @@ import { makeNode, makeButton, copyText } from './relay-ui.js';
 import { currentControlView, registerContextView, setControlContext, showControlView } from './control-views.js';
 import { renderTeamTelegram } from './control-team-telegram.js';
 import { renderTeamReportLink } from './control-team-report-link.js';
+import { subteamsCard } from './control-team-subteams.js';
 import { createTeamWork, SETUP_OPENER } from './control-team-work.js';
 import { makeLoading, openExecutionDetailModal, openMemberConnectionsModal } from './control-team-modals.js';
 import { applyNewTeamStorage, openNewTeamWizard, renderStoragePanel, shortTermBlock } from './control-team-storage.js';
@@ -879,7 +880,7 @@ async function renderSettingsWorkspace(url, readiness) {
   });
   saveBtn.className = 'primary compact';
   coreCard.append(saveBtn);
-  wrap.append(coreCard, sharedWithCard(url, sharing));
+  wrap.append(coreCard, sharedWithCard(url, sharing), subteamsCard(url, fail));
 
   // Channels: Joint Bob UI + Direct Phone/Relay Links + Telegram Group
   const channelsCard = makeNode('section', 'team-card');

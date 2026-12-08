@@ -32,7 +32,9 @@ import {
 /** `announce`: a report to the team; the coordinator's answer is also posted to the team's Telegram groups. */
 /** `automation`: a member's scheduled automation; its answer is also posted to the team's default Telegram group. */
 /** `announceChat`: the linked group a report's note goes to instead of the team chat group or every group. */
-interface Root { id:string; teamId:string; source:TeamMessage; browser:boolean; subjectId:string|null; voice?:boolean; announce?:boolean; automation?:boolean; announceChat?:string }
+/** `fromTeam`: work handed down by the Chief of the team above: its answer goes back to that team's waiting assignment. */
+interface FromTeam { teamId:string; teamName:string; subteamName:string; assignmentId:string; rootId:string }
+interface Root { id:string; teamId:string; source:TeamMessage; browser:boolean; subjectId:string|null; voice?:boolean; announce?:boolean; automation?:boolean; announceChat?:string; fromTeam?:FromTeam }
 export interface TeamWork { originalMaterial?:string; assignmentId:string; phase:'queued'|'dispatched'|'done'|'held'; message:string; result:string|null; conversationId:string|null; consumed:boolean; reason:string|null; error?:string; retries?:number; retryAt?:string; startedAt?:string; finishedAt?:string }
 export interface TeamInquiry { id:string; teamId:string; source:TeamMessage; roles:TeamRole[]; route:TeamRoute; state:'pending'|'confirmed'|'dismissed'; approvedBy?:string }
 export async function assignmentDatabase() {
@@ -88,6 +90,31 @@ function output(db:DatabaseSync,r:Root,id:string,kind:'ack'|'inquiry'|'clarify'|
 export function enqueueProposalApprovalOutput(db:DatabaseSync,proposal:TeamProposal,text:string):void {
  const r=root(db,proposal.rootId);
  output(db,r,`${proposal.id}:proposal`,'proposal',text,proposal.assignmentId,proposal.proposedByRole);
+ // Work handed down from another team: the person hears about it where they asked, and approves it in this team's conversation.
+ if(r.fromTeam){
+  const from=r.fromTeam;
+  output(db,root(db,from.rootId),`${proposal.id}:subteam-approval`,'clarify',say(db,from.teamId,`${from.subteamName} needs your approval before it goes on: ${proposal.summary}. Approve or reject it in ${from.subteamName}'s conversation "From ${from.teamName}" in the app.`));
+  wakeTeamWork(from.teamId);
+ }
+}
+/**
+ * Completes the waiting assignment of the team above with the sub-team's answer, once; its Chief then goes on with it.
+ * Runs inside the caller's transaction. Returns the team to wake, or null when it was already answered or dropped.
+ */
+function settleSubteamWork(db:DatabaseSync,assignmentId:string,text:string):string|null {
+ const row=db.prepare('SELECT record FROM assistant_team_assignments WHERE id=?').get(assignmentId) as {record:string}|undefined;
+ if(!row)return null;
+ const a=JSON.parse(row.record) as TeamAssignment,w=work(db,a.id);
+ if(!w||w.phase!=='queued'||a.state!=='queued')return null;
+ w.phase='done';w.result=text;w.reason=null;w.finishedAt=new Date().toISOString();a.state='completed';
+ saveWork(db,w);saveAssignment(db,a);
+ return a.teamId;
+}
+/** A sub-team's request that ended without an answer still answers the team above, so its Chief never waits forever. */
+function settleSubteamRoot(db:DatabaseSync,r:Root,text:string):void {
+ if(!r.fromTeam)return;
+ const teamId=settleSubteamWork(db,r.fromTeam.assignmentId,`${r.fromTeam.subteamName}: ${text}`);
+ if(teamId)wakeTeamWork(teamId);
 }
 async function canonical(member:TeamMember,message:TeamMessage):Promise<StoredTeamMessage> {
  await recheckTeamActor(member);if(member.teamId!==message.teamId)throw new TeamError('Wrong team',403);
@@ -100,7 +127,7 @@ function accept(db:DatabaseSync,r:Root,roles:TeamRole[],requestedBy:string):Team
  // A person's new request answers whatever proposal still waits for them: it is closed rather than left on screen.
  // An automation's run or report is filed under its owner's account but is not the person answering, so it closes nothing.
  const fresh=db.prepare('INSERT OR IGNORE INTO assistant_team_roots VALUES(?,?,?)').run(r.id,r.teamId,JSON.stringify(r)).changes;
- if(fresh&&!r.announce&&!r.automation)closeProposalsAwaitingPerson(db,r.teamId,requestedBy,r.id);
+ if(fresh&&!r.announce&&!r.automation&&!r.fromTeam)closeProposalsAwaitingPerson(db,r.teamId,requestedBy,r.id);
  if(!r.browser)db.prepare('INSERT OR IGNORE INTO assistant_team_request_evidence VALUES(?,?,?,?)').run(r.id,r.teamId,r.source.id,r.source.accountId);
  r=root(db,r.id);
  const result:TeamAssignment[]=[];
@@ -305,6 +332,54 @@ export async function delegateTeamAssignment(parentId:string,role:TeamRole,messa
  if(!child)throw new TeamError('Ten delegated turns reached; human continuation required',409);
  wakeTeamWork(parent.teamId);return child;
 }
+const firstLine=(text:string)=>{const line=text.trim().split('\n')[0];return line.length>120?`${line.slice(0,117)}…`:line;};
+/** A request ID for the sub-team's request, the same each time for the same handed-down work. */
+const uuidFrom=(value:string)=>{const h=key(value);return `${h.slice(0,8)}-${h.slice(8,12)}-4${h.slice(13,16)}-8${h.slice(17,20)}-${h.slice(20,32)}`;};
+/**
+ * The coordinator hands work to a linked sub-team on this machine. It waits like a member's delegated work and counts
+ * toward the same ten; the sub-team's Chief runs it with its own members, and its answer comes back here.
+ */
+export async function delegateToSubteam(parentId:string,name:string,message:string):Promise<TeamAssignment> {
+ const {assignment:parent}=await requireLiveTeamBob(parentId),db=await assignmentDatabase();
+ const {findSubteam,teamLabel}=await import('./subteams.js'),subteam=await findSubteam(parent.teamId,name),label=teamLabel(subteam);
+ if(!message.trim()||message.length>18000)throw new TeamError('A nonempty request is required',400);
+ const id=key(parent.id,parent.requestId,'subteam',subteam.id,message);
+ const child=transaction(db,()=>{
+  const all=assignments(db,parent.teamId),existing=all.find(a=>a.id===id);if(existing)return existing;
+  if(all.filter(a=>a.rootId===parent.rootId&&a.parentId).length>=10){const w=work(db,parent.id)!;w.reason='delegation_limit';saveWork(db,w);return null;}
+  const a:TeamAssignment={...parent,id,parentId:parent.id,role:`team:${label}`,destination:{kind:'bob',parentAssignmentId:parent.id},state:'queued',requestId:randomUUID(),subteamId:subteam.id};
+  db.prepare('INSERT INTO assistant_team_assignments VALUES(?,?,?,?)').run(id,a.teamId,a.requestId,JSON.stringify(a));
+  saveWork(db,{assignmentId:id,phase:'queued',message,result:null,conversationId:null,consumed:false,reason:'subteam_working'});
+  output(db,root(db,parent.rootId),`${id}:handed`,'clarify',say(db,parent.teamId,`handed to ${label}: ${firstLine(message)}`),id);
+  return a;
+ });
+ if(!child)throw new TeamError('Ten delegated turns reached; human continuation required',409);
+ await deliverTeamOutbox(parent.teamId);
+ await startSubteamWork(child);
+ return child;
+}
+/** Told to the sub-team's coordinator about work handed down: where its answer goes, and how a question reaches the person. */
+const handedDownAnswer=(from:FromTeam)=>`This request was handed to your team by the ${from.teamName} team's Chief, not typed by a person here. Do it with your team as usual. Your final answer goes back to that Chief, who replies to the person, and a copy is posted to your team's Telegram group. If you need the person to decide or clarify something first, end your answer with the question: it reaches them through the ${from.teamName} Chief, and their reply comes back to you in this same conversation.`;
+/** Starts the handed-down work as a request in the sub-team, once. It cannot start (no members, unlinked): the team above hears why. */
+async function startSubteamWork(a:TeamAssignment):Promise<void> {
+ const db=await assignmentDatabase(),w=work(db,a.id);
+ if(!w||w.phase!=='queued'||!a.subteamId)return;
+ const requestId=uuidFrom(a.id);
+ if(db.prepare('SELECT 1 FROM assistant_team_roots WHERE id=?').get(key(a.subteamId,'browser',requestId)))return;
+ const {teamLabel}=await import('./subteams.js');
+ try{
+  const [above,subteam]=[await getTeam(a.teamId),await getTeam(a.subteamId)],from=teamLabel(above),label=teamLabel(subteam);
+  const member=await requireTeamExecution(subteam.id,subteam.executorAccountId);
+  // One conversation in the sub-team per conversation above, so a follow-up continues where it left off.
+  const subjectId=`from-${key(a.teamId,a.subjectId??a.rootId,subteam.id).slice(0,32)}`;
+  db.prepare('INSERT OR IGNORE INTO assistant_team_subjects VALUES(?,?,?,?,?)').run(subjectId,subteam.id,'browser',null,JSON.stringify({id:subjectId,teamId:subteam.id,title:`From ${from}: ${firstLine(w.message)}`.slice(0,160),summary:''}));
+  await startTeamRequest(member,null,`${from}'s Chief asks:\n${w.message}`,requestId,subjectId,false,false,false,null,{teamId:a.teamId,teamName:from,subteamName:label,assignmentId:a.id,rootId:a.rootId});
+ }catch(error){
+  const reason=error instanceof Error?error.message:String(error);
+  const teamId=transaction(db,()=>settleSubteamWork(db,a.id,`The sub-team could not take this work: ${reason}`));
+  if(teamId)wakeTeamWork(teamId);
+ }
+}
 const executing=new Set<string>();
 /** The conversations each member has a turn under way in, by `teamId:role`. */
 const memberTurns=new Map<string,Set<string>>();
@@ -318,6 +393,7 @@ async function complete(a:TeamAssignment,text:string,conversationId:string) {
 /** The group learns that a member stopped; an unknown outcome is never replayed, so the way on is a new request (/retry). */
 function reportStopped(db:DatabaseSync,a:TeamAssignment):void {
  const r=root(db,a.rootId);
+ if(!a.parentId)settleSubteamRoot(db,r,`its ${a.role} stopped without a result; whatever it already did stays done.`);
  output(db,r,`${a.id}:stopped`,'clarify',say(db,a.teamId,`${a.role} stopped without a result${a.parentId?' (delegated work)':''}. Whatever it already did stays done. Send /retry ${r.id.slice(0,6)} to run the request again as a new one, or /cancel ${r.id.slice(0,6)} to drop it.`),a.id);
 }
 /** A busy provider's turn is run again by itself; any other turn without a result stays held for the person. */
@@ -354,6 +430,8 @@ async function requeueRetry(assignmentId:string):Promise<void> {
 }
 /** False when nothing was started, because the conversation is taken or the member is at its limit: only a turn that ran wakes the queue again. */
 async function dispatch(a:TeamAssignment):Promise<boolean> {
+ // Work handed to a sub-team is run by that team; here it only waits for the answer.
+ if(a.subteamId)return false;
  const member=`${a.teamId}:${a.role}`,turns=memberTurns.get(member)??new Set<string>(),conversation=a.subjectId??a.id;
  if(executing.has(a.id)||turns.has(conversation)||turns.size>=MEMBER_TURN_LIMIT)return false;
  executing.add(a.id);memberTurns.set(member,turns.add(conversation));
@@ -374,6 +452,7 @@ async function dispatch(a:TeamAssignment):Promise<boolean> {
   if(w?.phase==='queued'){
    transaction(db,()=>{a.state='failed';w.phase='held';w.reason='runtime_unavailable';saveAssignment(db,a);saveWork(db,w);
     output(db,root(db,a.rootId),`${a.id}:runtime-failed`,'clarify',say(db,a.teamId,'the selected host runtime is unavailable. No alternative host or model was used. Check team readiness before submitting a new request.'),a.id);
+    if(!a.parentId)settleSubteamRoot(db,root(db,a.rootId),`could not start: its ${a.role} is not ready on this machine.`);
    });
    await deliverTeamOutbox(a.teamId);
   }
@@ -503,7 +582,11 @@ export async function publishTeamResult(assignmentId:string):Promise<void> {
  if(assignments(db,a.teamId).some(c=>c.parentId===a.id&&(!work(db,c.id)?.consumed||work(db,c.id)?.phase!=='done')))return;
  try{await requireTeamExecution(a.teamId,a.requestedBy);}catch{w.reason='membership_removed_before_publication';saveWork(db,w);return;}
  const r=root(db,a.rootId);
- if(r.browser){if(r.announce||r.automation)await announceTeamResult(db,r,a,w.result||'(No text result)');return;}
+ if(r.browser){
+  if(r.fromTeam)transaction(db,()=>settleSubteamRoot(db,r,w.result||'(No text result)'));
+  if(r.announce||r.automation||r.fromTeam)await announceTeamResult(db,r,a,w.result||'(No text result)');
+  return;
+ }
  if(!await acknowledgmentConfirmed(a.teamId,a.rootId))return;
  transaction(db,()=>output(db,r,`${a.id}:result`,'result',`${a.role}: ${w.result||'(No text result)'}`,a.id,a.role));
  await deliverTeamOutbox(a.teamId);
@@ -517,9 +600,9 @@ async function announceTeamResult(db:DatabaseSync,r:Root,a:TeamAssignment,result
  const chosen=await teamDefaultChat(a.teamId);
  // A group chosen for this report wins while it is still linked.
  const pinned=r.announceChat&&(await telegramDatabase()).prepare('SELECT 1 FROM assistant_team_telegram_groups WHERE team_id=? AND chat_id=?').get(a.teamId,r.announceChat)?r.announceChat:null;
- const groups=pinned?[{chatId:pinned}]:chosen?[{chatId:chosen}]:r.announce?(await telegramDatabase()).prepare('SELECT chat_id chatId FROM assistant_team_telegram_groups WHERE team_id=?').all(a.teamId) as {chatId:string}[]:[];
+ const groups=pinned?[{chatId:pinned}]:chosen?[{chatId:chosen}]:r.announce||r.fromTeam?(await telegramDatabase()).prepare('SELECT chat_id chatId FROM assistant_team_telegram_groups WHERE team_id=?').all(a.teamId) as {chatId:string}[]:[];
  if(!groups.length)return;
- const title=r.automation&&r.subjectId?(db.prepare('SELECT record FROM assistant_team_subjects WHERE team_id=? AND id=?').get(a.teamId,r.subjectId) as {record:string}|undefined):undefined;
+ const title=(r.automation||r.fromTeam)&&r.subjectId?(db.prepare('SELECT record FROM assistant_team_subjects WHERE team_id=? AND id=?').get(a.teamId,r.subjectId) as {record:string}|undefined):undefined;
  const heading=title?`${(JSON.parse(title.record) as {title:string}).title}\n\n`:'';
  transaction(db,()=>{
   for(const {chatId} of groups){const id=`${a.id}:notice:${chatId}`,text=`${heading}${a.role}: ${result}`;enqueueTeamOutput(db,{id,teamId:a.teamId,rootId:r.id,kind:'notice',text,assignmentId:a.id,role:a.role,subjectId:noticeSubject(db,a.teamId,id,chatId,text),chatId,threadId:null,replyTo:0,requestedBy:r.source.accountId});}
@@ -541,6 +624,7 @@ async function recoverTeamWorkOnce(teamId:string):Promise<void> {
  await deliverTeamOutbox(teamId);
  for(let a of assignments(db,teamId)) {
   if(executing.has(a.id))continue;const w=work(db,a.id);if(!w)continue;
+  if(a.subteamId){if(w.phase==='queued'&&a.state==='queued')await startSubteamWork(a);continue;}
   // Also how a waiting retry survives a restart.
   if(w.phase==='held'&&w.reason==='provider_busy'){scheduleRetry(a.id,w.retryAt!);continue;}
   if(a.state==='accepted'&&w.reason==='routing'){void routeAppRequest(teamId,a.rootId);continue;}
@@ -832,7 +916,7 @@ async function cancelAssignments(db:DatabaseSync,teamId:string,picked:(a:TeamAss
    a.state='cancelled';saveAssignment(db,a);
    const w=work(db,a.id);if(w&&w.phase!=='done'){w.phase='held';w.reason='cancelled_by_human';saveWork(db,w);}
   }
-  for(const rootId of new Set(assignments(db,teamId).filter(picked).map(a=>a.rootId)))cancelPendingProposalsForRoot(db,teamId,rootId);
+  for(const rootId of new Set(assignments(db,teamId).filter(picked).map(a=>a.rootId))){cancelPendingProposalsForRoot(db,teamId,rootId);settleSubteamRoot(db,root(db,rootId),'its work on this was cancelled there.');}
  });
  let stopFailures=0;
  for(const {role,turn} of running){
@@ -902,7 +986,7 @@ async function runTeamCommand(db:DatabaseSync,member:TeamMember,message:StoredTe
 const SPOKEN_ANSWER='The person spoke this request in the app, so your final answer is read aloud to them: write plain spoken sentences, keep it short, and leave anything that has to be read, such as code or links, for the end.';
 /** Told to the coordinator about a report: its answer goes to the team's group as it is. */
 const ANNOUNCED_ANSWER='This is a report sent to the team by Joint Bob, an automation or another agent, not a question from a person here. Check it if needed, then write a short note for the team about what happened and anything they need to do. Your answer is posted to the team\'s Telegram group as it is, so write only the note.';
-export async function startTeamRequest(member:TeamMember,role:TeamRole|null,message:string,requestId:string,subjectId:string|null=null,voice=false,announce=false,automation=false,announceChat:string|null=null):Promise<TeamRequestView> {
+export async function startTeamRequest(member:TeamMember,role:TeamRole|null,message:string,requestId:string,subjectId:string|null=null,voice=false,announce=false,automation=false,announceChat:string|null=null,fromTeam:FromTeam|null=null):Promise<TeamRequestView> {
  await recheckTeamActor(member);await requireTeamExecution(member.teamId,member.accountId);
  if(!message.trim()||message.length>20000)throw new TeamError('Invalid team message',400);
  const db=await assignmentDatabase(),{roles,coordinator}=teamRolesSync(db,member.teamId),target=role??coordinator;
@@ -913,8 +997,9 @@ export async function startTeamRequest(member:TeamMember,role:TeamRole|null,mess
  if(existing){const r=root(db,id);if(existing.requestedBy!==member.accountId||existing.role!==target||r.source.text!==message)throw new TeamError('Request ID belongs to another assignment',409);}
  else transaction(db,()=>{
   const source:TeamMessage={id:requestId,teamId:member.teamId,accountId:member.accountId,chatId:'browser',telegramMessageId:0,threadId:null,replyToMessageId:null,text:message,revision:1,createdAt:new Date().toISOString()};
-  const accepted=accept(db,{id,teamId:member.teamId,source,browser:true,subjectId,...(voice?{voice}:{}),...(announce?{announce}:{}),...(automation?{automation}:{}),...(announceChat?{announceChat}:{})},[target],member.accountId)[0];accepted.requestId=requestId;saveAssignment(db,accepted);
+  const accepted=accept(db,{id,teamId:member.teamId,source,browser:true,subjectId,...(voice?{voice}:{}),...(announce?{announce}:{}),...(automation?{automation}:{}),...(announceChat?{announceChat}:{}),...(fromTeam?{fromTeam}:{})},[target],member.accountId)[0];accepted.requestId=requestId;saveAssignment(db,accepted);
   const w=work(db,accepted.id)!;
+  if(fromTeam)w.message=`${message}${TEAM_INSTRUCTIONS_MARK}${handedDownAnswer(fromTeam)}`;
   if(voice)w.message=`${message}${TEAM_INSTRUCTIONS_MARK}${SPOKEN_ANSWER}`;
   if(announce)w.message=`${message}${TEAM_INSTRUCTIONS_MARK}${ANNOUNCED_ANSWER}`;
   if(!subjectId)w.reason='routing';

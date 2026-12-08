@@ -32,6 +32,8 @@ import { isNodeAdmin } from '../admin.js';
 import { disconnectRevokedRuntimeSockets } from '../runtime-peers.js';
 import { announceWorkspaceChanges } from '../shared-workspaces.js';
 import { registerAssistantTeamStorageRoutes } from './assistant-team-storage.js';
+import { linkSubteam, listSubteams, teamLabel, teamsAbove, unlinkSubteam } from '../../assistant-teams/subteams.js';
+import { getClusterNode } from '../../cluster.js';
 
 const id = z.string().min(1).max(200).regex(/^[a-zA-Z0-9_-]+$/);
 const clusterId = z.string().uuid();
@@ -183,6 +185,34 @@ app.put('/api/assistant-teams/:id/settings', route(async (request, response) => 
   const input = z.object({ settings, expectedRevision: revision, name: teamNameSchema }).strict().parse(request.body);
   const teamId = id.parse(request.params.id);
   return operate(await requireTeamMember(session(response), teamId), 'settings', { ...input, teamId });
+}));
+
+// Sub-teams: other teams on this machine the Chief can hand work to. Linking one needs a member of both teams.
+async function subteamView(session: AuthSession, teamId: string) {
+  const linked = await listSubteams(teamId), above = await teamsAbove(teamId), local = (await getClusterNode()).id;
+  const hosted = (await teamDatabase()).prepare('SELECT id FROM assistant_teams WHERE host_node_id=? AND id<>? ORDER BY rowid').all(local, teamId) as { id: string }[];
+  const candidates: { id: string; name: string }[] = [];
+  for (const { id: other } of hosted) {
+    if (linked.some(team => team.id === other) || above.includes(other)) continue;
+    const reachable = await requireTeamMember(session, other).then(() => true, () => false);
+    if (reachable) candidates.push({ id: other, name: teamLabel(await getTeam(other)) });
+  }
+  return { subteams: linked.map(team => ({ id: team.id, name: teamLabel(team) })), candidates };
+}
+app.get('/api/assistant-teams/:id/subteams', route(async (request, response) => {
+  const teamId = id.parse(request.params.id); await requireTeamMember(session(response), teamId);
+  return subteamView(session(response), teamId);
+}));
+app.post('/api/assistant-teams/:id/subteams', route(async (request, response) => {
+  const teamId = id.parse(request.params.id), body = z.object({ subteamId: id }).strict().parse(request.body);
+  await requireTeamMember(session(response), teamId); await requireTeamMember(session(response), body.subteamId);
+  await linkSubteam(teamId, body.subteamId);
+  return subteamView(session(response), teamId);
+}));
+app.delete('/api/assistant-teams/:id/subteams/:subteamId', route(async (request, response) => {
+  const teamId = id.parse(request.params.id); await requireTeamMember(session(response), teamId);
+  await unlinkSubteam(teamId, id.parse(request.params.subteamId));
+  return subteamView(session(response), teamId);
 }));
 
 // Which clusters see the team. Any member reads it; only the administrator of the team's machine changes it.
