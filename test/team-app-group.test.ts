@@ -108,3 +108,17 @@ test('a report sent to one chosen group is posted only there, even with a team c
     assert.deepEqual(await finish(await reportToTeam(f.team.id, { text: 'Log errors found', id: 'run-2', from: 'automation "Log errors"' })), ['-1'], 'without a choice the team chat group gets it');
   } finally { telegram.restore(); }
 });
+
+test('an app message too long for a Telegram message is refused before anything is posted', async () => {
+  const f = await fixture(), telegram = fakeTelegram();
+  try {
+    const team = await getTeam(f.team.id);
+    await saveTeamSettings(f.member, { ...team.settings, telegramDefaultChat: '-1' }, team.revision);
+    const signed = 'assignment (app): '.length;
+    await assert.rejects(postAppMessageToTeamGroup(f.member, '-1', { role: null, message: 'x'.repeat(4097 - signed), requestId: randomUUID(), subjectId: null }),
+      (error: any) => error.status === 413 && /too long for the team's Telegram group: 4097 characters, the most is 4096/.test(error.message));
+    assert.equal(telegram.sends.length, 0, 'Telegram is not asked');
+    await postAppMessageToTeamGroup(f.member, '-1', { role: null, message: 'x'.repeat(4096 - signed), requestId: randomUUID(), subjectId: null });
+    assert.equal(telegram.sends[0].text.length, 4096, 'a message at the limit is posted');
+  } finally { telegram.restore(); }
+});

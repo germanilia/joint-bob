@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.42 — 2026-12-08
+
+- **A team message too long for Telegram says so, without an error report:** a team with a default Telegram group posts every message you send from the app to that group, and Telegram takes at most 4096 characters per message. A longer message failed with "Telegram did not take the message: Bad Request: message is too long" and an automatic error report. Joint Bob now checks the length first: the message stays in the box and a warning says how long it is and asks you to shorten it or send it in parts.
+
 ## 2.363.41 — 2026-12-08
 
 - **A change sent while the relay is briefly down says to check it, without an error report:** when the relay or a proxy in front of a machine could not reach it for a moment (as during a restart) and answered a change such as **Run again** on a team request with a bare "HTTP 502", the app showed an error toast and sent an automatic error report. It now shows the connection notice and asks you to check whether the change took effect. The change is never sent twice.
