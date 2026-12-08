@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.8 — 2026-12-09
+
+- **A webhook with its own model keeps working after the background agent changes:** a webhook that names no agent ran on whatever the background agent was at the time of the call, even when its chosen model belonged to another agent. After a machine's background agent became Claude, a webhook saved with a Pi model failed every call with "Provider must be claude". A webhook or schedule that names no agent now runs on the agent its model belongs to (the background agent first, when it offers the model), and says plainly when no agent here offers it.
+
 ## 2.366.7 — 2026-12-09
 
 - **Deleting or editing a waiting message with an attachment works after a move:** a message queued with a picture or file before its conversation moved into a worktree (or queued on another machine) keeps the attachment's old path. Deleting it, or a failed edit that added attachments, refused with "Queued attachment path is invalid". The attachment is now removed by name from this machine's attachment folders, the conversation's and the project's; a path outside an attachments folder is still refused.

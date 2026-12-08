@@ -10,7 +10,8 @@ import { clusterV2Database } from "../src/cluster-v2-store.js";
 import { listConversationRecords } from "../src/conversation-records.js";
 import { listProjectWorktrees } from "../src/project-worktrees.js";
 import { server } from "../src/server/state.js";
-import { acceptWebhookCall, defaultAutomationEngine } from "../src/server/webhooks.js";
+import { acceptWebhookCall, automationEngineFor, defaultAutomationEngine } from "../src/server/webhooks.js";
+import { listDiscoveredHarnesses } from "../src/harnesses/registry.js";
 import { addProject } from "../src/store.js";
 import { conversationScopeId, getScopeSecretAccounts, saveSecretAccount, setScopeSecretAccounts } from "../src/secrets.js";
 import { listTurnFailures } from "../src/turn-failures.js";
@@ -154,6 +155,22 @@ test("a webhook that names no agent records the agent its run used", async (cont
     await new Promise<void>((resolve) => endpoint.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
   }
+});
+
+// A webhook saved with a Pi model kept running on the background agent after it became Claude:
+// Claude rejected the model with "Provider must be claude" on every call.
+test("an automation that names no agent runs on the harness its model belongs to", async (context) => {
+  const background = defaultAutomationEngine();
+  const other = listDiscoveredHarnesses().find((adapter) => adapter.runtime && adapter.models && adapter.id !== background)!;
+  for (const adapter of listDiscoveredHarnesses()) {
+    if (!adapter.models) continue;
+    const models = adapter.id === other.id ? [{ provider: "owned", id: "chosen-model", label: "Chosen" }] : [{ provider: "owned", id: "background-model", label: "Background" }];
+    context.mock.method(adapter, "models", async () => models);
+  }
+  assert.equal(await automationEngineFor(null), background);
+  assert.equal(await automationEngineFor({ provider: "owned", modelId: "background-model" }), background);
+  assert.equal(await automationEngineFor({ provider: "owned", modelId: "chosen-model" }), other.id);
+  await assert.rejects(automationEngineFor({ provider: "owned", modelId: "missing" }), /owned\/missing is unavailable on this machine/);
 });
 
 // Dropping queueSettings would silently use project defaults instead of the webhook choices.

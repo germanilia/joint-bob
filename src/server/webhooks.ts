@@ -19,7 +19,8 @@ import { getPersonalAssistant } from "../personal-assistants.js";
 import { getProjectLock } from "../project-locks.js";
 import { getProject } from "../store.js";
 import { recordTurnFailure } from "../turn-failures.js";
-import { isHarnessId } from "../types.js";
+import { isHarnessId, type HarnessId } from "../types.js";
+import { listHarnessModels } from "../harnesses.js";
 import {
   MAX_PAYLOAD_CHARS, PAYLOAD_FILE_NAME, disableAutomation, getWebhook, recordWebhookDelivery, WebhookError, webhookMessage, type Webhook, type WebhookAttachment, type WebhookCall, type WebhookInput,
 } from "../webhooks.js";
@@ -48,9 +49,24 @@ export function defaultAutomationEngine(): string {
   return backgroundAgent().harnessId;
 }
 
-/** The harness a scheduled automation is saved with: its assistant's own, the one its target names, or the background agent. */
-export async function scheduleEngine(input: Pick<WebhookInput, "target" | "creatorAccountId">): Promise<string> {
-  if (input.target.kind !== "assistant") return input.target.engine ?? defaultAutomationEngine();
+/**
+ * The harness an automation that names no agent runs on: the background agent, unless its chosen model
+ * belongs to another harness. The background agent can change after the model was picked.
+ */
+export async function automationEngineFor(model: WebhookInput["model"]): Promise<string> {
+  const background = defaultAutomationEngine();
+  if (!model) return background;
+  const runnable = listDiscoveredHarnesses().filter((candidate) => candidate.runtime && candidate.models).map((candidate) => candidate.id);
+  const ordered = [background, ...runnable.filter((id) => id !== background)];
+  for (const id of ordered) {
+    if ((await listHarnessModels(id as HarnessId)).some((entry) => entry.provider === model.provider && entry.id === model.modelId)) return id;
+  }
+  throw new WebhookError(409, `The automation's model ${model.provider}/${model.modelId} is unavailable on this machine`);
+}
+
+/** The harness a scheduled automation is saved with: its assistant's own, the one its target names, or the one its model runs on. */
+export async function scheduleEngine(input: Pick<WebhookInput, "target" | "creatorAccountId" | "model">): Promise<string> {
+  if (input.target.kind !== "assistant") return input.target.engine ?? await automationEngineFor(input.model);
   const assistant = input.creatorAccountId ? await getPersonalAssistant(input.creatorAccountId, input.target.assistantId) : undefined;
   return assistant?.executionSettings?.harnessId ?? defaultAutomationEngine();
 }
@@ -154,7 +170,7 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
     await call.telegram?.answer(turn.response ?? "");
     return activeSessionId;
   }
-  const engine = webhook.target.engine ?? defaultAutomationEngine();
+  const engine = webhook.target.engine ?? await automationEngineFor(webhook.model);
   let activeSessionId = webhook.target.kind === "conversation" ? webhook.target.sessionId : null;
   const prompt = {
     bypassGuardian: webhook.bypassGuardian,

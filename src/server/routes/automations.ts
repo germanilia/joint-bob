@@ -35,7 +35,7 @@ import { Feature, requireFeature, sendError } from "../http-auth.js";
 import { hasFeature } from "../../features.js";
 import { listProjectSessionsWithReviewState } from "../sessions-helpers.js";
 import { app, flags } from "../state.js";
-import { acceptWebhookCall, defaultAutomationEngine, scheduleEngine, webhookDeliveryPending } from "../webhooks.js";
+import { acceptWebhookCall, automationEngineFor, defaultAutomationEngine, scheduleEngine, webhookDeliveryPending } from "../webhooks.js";
 import { cronConversationReady } from "../cron.js";
 import { broadcastToProject } from "../realtime.js";
 import { exportWebhookTransfer, installWebhookTransfer, removeTransferredWebhook, webhookTransferSchema } from "../../webhook-transfer.js";
@@ -82,7 +82,7 @@ async function checkTarget(input: WebhookInput): Promise<void> {
     catch { throw new WebhookError(400, "Selected secret accounts are unavailable for this project or conflict"); }
   }
   if (input.reply) throw new WebhookError(400, "Connect Telegram from the assistant's Resources");
-  let selectedEngine = input.target.kind === "assistant" ? defaultAutomationEngine() : input.target.engine ?? defaultAutomationEngine();
+  let selectedEngine = input.target.kind === "assistant" ? defaultAutomationEngine() : input.target.engine ?? await automationEngineFor(input.model);
   if (input.target.kind === "assistant") {
     const assistant = input.creatorAccountId ? await getPersonalAssistant(input.creatorAccountId, input.target.assistantId) : undefined;
     if (!assistant || assistant.projectId !== project.id || assistant.nodeId && assistant.nodeId !== (await getClusterNode()).id) throw new WebhookError(404, "Assistant not found on this machine");
