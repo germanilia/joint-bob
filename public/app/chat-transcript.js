@@ -1,5 +1,5 @@
 import { harnessLabel } from "../harness-metadata.js";
-import { attachmentsFromFiles, renderAttachmentChips } from "./attachments.js";
+import { attachmentsFromFiles, renderAttachmentChips, showAttachmentError } from "./attachments.js";
 import { api, savePreferencesInBackground } from "./api.js";
 import { completedConversationDuration, formatDateTime, formatDuration } from "./chat-time.js";
 import { openQueuedModelPicker, queuedReasoningLevels } from "./composer-dialogs.js";
@@ -1099,7 +1099,7 @@ function queuedEditor(bubble, queueId, footer, edit) {
     if (!pasted.length) return;
     if (!event.clipboardData.getData("text/plain")) event.preventDefault();
     try { added = await attachmentsFromFiles(pasted, added); showAdded(); }
-    catch (error) { toast.error(error.message); }
+    catch (error) { showAttachmentError(error); }
   });
   editor.append(queuedEditorHeader(discard), note, input, chips, settings.container, hints, save, discard);
 

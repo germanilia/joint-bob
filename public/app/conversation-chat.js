@@ -2,7 +2,7 @@ import { harnessOption } from "../harness-metadata.js";
 import { renderMarkdown } from "../markdown.js";
 import { setActivityPanelOpen } from "./activity-panel.js";
 import { api } from "./api.js";
-import { attachmentsFromFiles, renderAttachmentChips } from "./attachments.js";
+import { attachmentsFromFiles, renderAttachmentChips, showAttachmentError } from "./attachments.js";
 import { fillModelOptions, fillThinkingOptions, selectedModel } from "./git-reviewer-options.js";
 import { openSecretScope } from "./secrets.js";
 import { toast } from "./shell.js";
@@ -337,7 +337,7 @@ input.addEventListener("paste", async (event) => {
   try {
     attachments = await attachmentsFromFiles(images, attachments);
     renderAttachments();
-  } catch (error) { toast.error(error.message); }
+  } catch (error) { showAttachmentError(error); }
 });
 input.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.45 — 2026-12-08
+
+- **Going over an attachment limit is a warning, without an error report:** picking, pasting or dropping a fifth image, a seventh file or a file over 4MB showed "Attach no more than 4 images." (or the matching message) as an error toast and sent an automatic error report. It now shows the same message as a warning, and nothing is reported. A file the browser cannot read is still an error.
+
 ## 2.363.44 — 2026-12-08
 
 - **A long Telegram message split in parts no longer breaks an emoji at the cut:** when a long answer or app message had no space or line break near Telegram's limit, the cut landed at a fixed position and could fall inside an emoji, leaving a broken character at the end of one part and the start of the next. The cut now moves back to the start of that character, so 😀, 👩‍💻 or a flag reaches the group whole.

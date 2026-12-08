@@ -1,5 +1,5 @@
 import { dispatchComposerInput, executeComposerCommand } from "../composer-commands.js";
-import { addAttachments, clearAttachments } from "./attachments.js";
+import { addAttachments, clearAttachments, showAttachmentError } from "./attachments.js";
 import { sendSocket } from "./chat-controls.js";
 import { commandAutocompleteOpen, composerCommandHandlers, hideCommandAutocomplete, renderCommandAutocomplete, selectCommandSuggestion } from "./composer-dialogs.js";
 import { elements } from "./elements.js";
@@ -280,7 +280,7 @@ elements.messageInput.addEventListener("paste", async (event) => {
   try {
     await addAttachments(images);
   } catch (error) {
-    toast.error(error.message);
+    showAttachmentError(error);
   }
 });
 
@@ -304,7 +304,7 @@ elements.composer.addEventListener("drop", async (event) => {
   try {
     await addAttachments(event.dataTransfer.files);
   } catch (error) {
-    toast.error(error.message);
+    showAttachmentError(error);
   }
 });
 
