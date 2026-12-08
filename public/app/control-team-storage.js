@@ -99,7 +99,9 @@ export function storeChooser(draft, { accounts, test, onReady }) {
       box.addEventListener('change', () => { draft.git = box.checked; changed(); paint(); });
       gitRow.append(box, makeNode('span', '', 'Also keep it in git: every change is committed and pushed'));
       fields.append(gitRow);
-      if (draft.git) fields.append(textInput('Repository URL (new and empty, or existing)', draft.repo, set('repo'), 'https://github.com/owner/team-memory.git', 'team-store-repo'), accountPicker(accounts, 'git', draft.secretAccountId, set('secretAccountId'), 'team-store-account'));
+      if (draft.git) fields.append(textInput('Repository URL (new, or one other teams use too)', draft.repo, set('repo'), 'https://github.com/owner/team-memory.git', 'team-store-repo'),
+        makeNode('p', 'team-muted', 'The team’s files go in its own folder, teams/<team id>/, so several teams can share one repository.'),
+        accountPicker(accounts, 'git', draft.secretAccountId, set('secretAccountId'), 'team-store-account'));
     } else if (draft.kind === 's3') {
       draft.region ??= 'us-east-1';
       fields.append(textInput('Bucket', draft.bucket, set('bucket'), 'my-team-memory', 'team-store-bucket'), textInput('Folder in the bucket', draft.prefix, set('prefix'), 'team', 'team-store-prefix'),
@@ -136,6 +138,7 @@ function openBackupDialog(accounts, onSave) {
     body.replaceChildren(
       choice('Copy to', Object.fromEntries(Object.entries(BACKUPS).map(([id, kind]) => [id, `${kind.icon} ${kind.name}`])), draft.kind, value => { draft.kind = value; draft.secretAccountId = null; paint(); }, 'team-backup-kind'),
       textInput('Where', draft.target, value => { draft.target = value; }, BACKUPS[draft.kind].placeholder, 'team-backup-target'),
+      ...(draft.kind === 'github' ? [makeNode('p', 'team-muted', 'Copies go in the team’s own folder, teams/<team id>/, so several teams can back up to one repository.')] : []),
       accountPicker(accounts, BACKUPS[draft.kind].secret, draft.secretAccountId, value => { draft.secretAccountId = value; }, 'team-backup-account'),
       choice('When', SCHEDULES, draft.schedule, value => { draft.schedule = value; }, 'team-backup-schedule'),
       add,

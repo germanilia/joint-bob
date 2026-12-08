@@ -40,7 +40,7 @@ test('New team asks where memory lives; Storage shows the place and the check; M
     storage = await api<any>(node, auth, 'GET', `/assistant-teams/${teamId}/storage`);
   }
   assert.equal(storage.body.storage.store.git?.repo, repo, JSON.stringify(storage.body));
-  assert.match(execFileSync('git', ['--git-dir', repo, 'show', 'main:memory/INDEX.md'], { encoding: 'utf8' }), /memory/, 'the folder was pushed to the repository');
+  assert.match(execFileSync('git', ['--git-dir', repo, 'show', `main:teams/${teamId}/memory/INDEX.md`], { encoding: 'utf8' }), /memory/, 'the folder was pushed to the repository');
 
   await page.getByTestId('team-tab-memory').click();
   const memory = page.getByTestId('team-memory-view').getByTestId('team-short-term');

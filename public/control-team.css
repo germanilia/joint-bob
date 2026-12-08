@@ -133,6 +133,8 @@
 .team-modal-titles h2 { margin: 0; font-size: 19px; }
 .team-modal-sub { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
 .team-modal-body { padding: 16px 20px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+/* The body scrolls; its sections keep their full height, or a short screen squeezes them and they spill over the footer. */
+.team-modal-body > * { flex-shrink: 0; }
 .team-modal-tabs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
 .team-modal-tab { padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; font-size: 13px; font-weight: 600; }
 .team-modal-tab.active { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }

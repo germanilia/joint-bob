@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.363.26 — 2026-12-08
+
+- **Several teams can keep their memory in one git repository:** each team now writes only its own folder, `teams/<team id>/`, and GitHub backups go there too. When another team pushed in between, the change is made again on top of it instead of being refused or overwriting it. A team that kept its memory at the repository's top level moves it into its folder with its next change.
+- **The New team dialog no longer covers its fields on a phone:** the memory step's fields and **Test connection** slid under **Back** and **Next** on a short screen; the dialog now scrolls instead.
+
 ## 2.363.25 — 2026-12-08
 
 - **An automation's report no longer closes a team approval that waits for you:** a webhook or schedule reporting to the team runs under its owner's account, and the team took it as the owner sending new instructions. That closed the approval card still waiting for you, so the Chief posted a wrap-up and pressing **Approve** afterwards did nothing. Only a message from you now closes it.

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fixture } from './assistant-team-fixture.js';
 import { saveSecretAccount } from '../src/secrets.js';
 import { deleteTeamMemory, listTeamMemoryTopics, teamMemoryDigest, teamMemoryRoot, writeTeamMemory } from '../src/assistant-teams/memory.js';
-import { addTeamBackup, readTeamStorage, retryTeamMemoryPending, runDueTeamStorageWork, runTeamIndexCheck, saveShortTermLimits, saveTeamStore, teamStorageView, testTeamStore } from '../src/assistant-teams/memory-storage.js';
+import { addTeamBackup, readTeamStorage, teamDirectory, retryTeamMemoryPending, runDueTeamStorageWork, runTeamIndexCheck, saveShortTermLimits, saveTeamStore, teamStorageView, testTeamStore } from '../src/assistant-teams/memory-storage.js';
 import { postgresConnection } from '../src/assistant-teams/memory-stores.js';
 import { addShortTermNote, dropShortTermNote, listShortTermNotes } from '../src/assistant-teams/short-term-memory.js';
 import { conversationDatabase } from '../src/assistant-teams/conversations.js';
@@ -25,10 +25,10 @@ test('folder with git: every commit is committed and pushed; a failed push stays
   const token = await saveSecretAccount({ label: 'memory repo', provider: 'github', variables: [{ name: 'GH_TOKEN', kind: 'value', value: 'synthetic-gh-token' }] });
   await writeTeamMemory(f.member, topic('before-git', 'Written before git was chosen'));
   await saveTeamStore(f.team.id, { kind: 'folder', path: null, git: { repo, secretAccountId: token.id } });
-  assert.match(gitShow(repo, 'memory/before-git.md'), /Written before git was chosen/, 'switching copies every current topic');
+  assert.match(gitShow(repo, `teams/${f.team.id}/memory/before-git.md`), /Written before git was chosen/, 'switching copies every current topic');
   await writeTeamMemory(f.member, topic('clients', 'Acme pays on the 5th', { folder: 'billing' }));
-  assert.match(gitShow(repo, 'memory/billing/clients.md'), /Acme pays/);
-  assert.match(gitShow(repo, 'memory/billing/INDEX.md'), /\[\[clients\]\] — clients notes/);
+  assert.match(gitShow(repo, `teams/${f.team.id}/memory/billing/clients.md`), /Acme pays/);
+  assert.match(gitShow(repo, `teams/${f.team.id}/memory/billing/INDEX.md`), /\[\[clients\]\] — clients notes/);
   const commits = execFileSync('git', ['--git-dir', repo, 'rev-list', '--count', 'main'], { encoding: 'utf8' }).trim();
   assert.equal(commits, '2', 'one commit for the copy, one for the change');
 
@@ -38,7 +38,30 @@ test('folder with git: every commit is committed and pushed; a failed push stays
   assert.equal(await retryTeamMemoryPending(f.team.id), 1, 'still pending while the remote is away');
   renameSync(`${repo}.away`, repo);
   assert.equal(await retryTeamMemoryPending(f.team.id), 0);
-  assert.match(gitShow(repo, 'memory/offline.md'), /while the remote was away/);
+  assert.match(gitShow(repo, `teams/${f.team.id}/memory/offline.md`), /while the remote was away/);
+});
+
+test('teams share one git repository, each in its own folder; a team that kept memory at the top level moves into its folder', async () => {
+  const first = await fixture(), second = await fixture(), repo = path.join(scratch, 'shared.git'), git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' });
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', repo]);
+  const token = await saveSecretAccount({ label: 'shared repo', provider: 'github', variables: [{ name: 'GH_TOKEN', kind: 'value', value: 'synthetic-shared-token' }] });
+  // The first team pushed before teams had folders: its memory is at the top level, next to someone's README.
+  const outside = mkdtempSync(path.join(scratch, 'outside-'));
+  git(outside, 'init', '-q', '-b', 'main'); mkdirSync(path.join(outside, 'memory')); writeFileSync(path.join(outside, 'memory', 'old.md'), 'old layout'); writeFileSync(path.join(outside, 'README.md'), 'shared');
+  git(outside, 'add', '-A'); git(outside, 'commit', '-q', '-m', 'old'); git(outside, 'push', '-q', repo, 'main');
+  const own = teamDirectory(first.team.id); mkdirSync(own, { recursive: true });
+  git(own, 'init', '-q', '-b', 'main'); git(own, 'commit', '-q', '--allow-empty', '-m', 'old layout');
+
+  await writeTeamMemory(first.member, topic('first-note', 'Kept by the first team'));
+  await saveTeamStore(first.team.id, { kind: 'folder', path: null, git: { repo, secretAccountId: token.id } });
+  await writeTeamMemory(second.member, topic('second-note', 'Kept by the second team'));
+  await saveTeamStore(second.team.id, { kind: 'folder', path: null, git: { repo, secretAccountId: token.id } });
+  await writeTeamMemory(first.member, topic('later', 'Written after the second team joined'));
+
+  const files = execFileSync('git', ['--git-dir', repo, 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' }).trim().split('\n');
+  assert.deepEqual(files.filter(file => !file.endsWith('INDEX.md')).sort(), ['README.md', `teams/${first.team.id}/memory/first-note.md`, `teams/${first.team.id}/memory/later.md`, `teams/${second.team.id}/memory/second-note.md`].sort(),
+    'each team in its own folder, the old top-level memory moved, others\' files kept');
+  assert.match(gitShow(repo, `teams/${second.team.id}/memory/second-note.md`), /Kept by the second team/);
 });
 
 /** A stand-in for Amazon S3 on this machine: it keeps objects in memory, reports the bucket's versioning and logs each request. */
@@ -257,7 +280,7 @@ test('backups run when due: a dated snapshot of every topic, not again before th
     let storage = await readTeamStorage(f.team.id);
     assert.deepEqual(storage.backups.map(b => [b.kind, b.lastRunAt, b.lastOk]), [['s3', now.toISOString(), true], ['github', now.toISOString(), true]], storage.backups.map(b => b.lastMessage).join(' | '));
     assert.match(aws.object('backups/team/2026-12-05T03-00/memory/legal/contracts.md'), /Renewals are in June/);
-    assert.match(gitShow(repo, '2026-12-05T03-00/memory/legal/contracts.md'), /Renewals are in June/);
+    assert.match(gitShow(repo, `teams/${f.team.id}/2026-12-05T03-00/memory/legal/contracts.md`), /Renewals are in June/);
     assert.equal(storage.check?.at, now.toISOString(), 'the daily index check ran too');
 
     await runDueTeamStorageWork(new Date(now.getTime() + 30 * 60_000));

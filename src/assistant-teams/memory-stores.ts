@@ -117,10 +117,10 @@ function gitEnv(token: string | null): NodeJS.ProcessEnv {
   if (token) Object.assign(env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.extraHeader', GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}` });
   return env;
 }
-const git = (root: string, remote: GitRemote, args: string[]) => run('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Joint Bob', '-c', 'user.email=team-memory@joint-bob.local', ...args], gitEnv(remote.token), '', root);
+const git = (root: string, remote: GitRemote, args: string[], input = '', index?: string) => run('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Joint Bob', '-c', 'user.email=team-memory@joint-bob.local', ...args], { ...gitEnv(remote.token), ...(index ? { GIT_INDEX_FILE: index } : {}) }, input, root);
 const exists = (file: string) => stat(file).then(() => true, () => false);
 
-/** A folder starts on the remote's history when it has one, so the first push adds to it. Choosing another repository starts again on its history. */
+/** The local repository and the branch the team pushes to: the remote's default branch, or main for an empty repository. */
 async function gitPrepare(root: string, remote: GitRemote): Promise<string> {
   if (!await exists(path.join(root, '.git'))) await git(root, remote, ['init', '-q', '-b', 'main']);
   const remotes = await git(root, remote, ['remote']);
@@ -129,18 +129,42 @@ async function gitPrepare(root: string, remote: GitRemote): Promise<string> {
   const savedRepo = await git(root, remote, ['config', '--get', 'joint-bob.repo']).catch(() => '');
   if (saved.trim() && savedRepo.trim() === remote.repo) return saved.trim();
   const head = /ref: refs\/heads\/(\S+)\s+HEAD/.exec(await git(root, remote, ['ls-remote', '--symref', 'origin', 'HEAD']))?.[1];
-  if (head) { await git(root, remote, ['fetch', '-q', 'origin', head]); await git(root, remote, ['reset', '-q', '--mixed', 'FETCH_HEAD']); }
   const branch = head ?? 'main';
   await git(root, remote, ['config', 'joint-bob.branch', branch]);
   await git(root, remote, ['config', 'joint-bob.repo', remote.repo]);
   return branch;
 }
-async function gitCommit(root: string, remote: GitRemote, pathspecs: string[], message: string): Promise<void> {
+/**
+ * The repository is shared: each team keeps its files under its own folder (`teams/<team id>/`), so several teams can use
+ * one repository. Each commit is made on the remote's latest history and replaces only this team's paths; when another
+ * team pushed in between, the push is refused and made again on the new history.
+ */
+async function gitCommit(root: string, remote: GitRemote, pathspecs: string[], message: string, folder: string): Promise<void> {
   const branch = await gitPrepare(root, remote);
-  const present = (await Promise.all(pathspecs.map(async spec => await exists(path.join(root, spec)) ? spec : ''))).filter(Boolean);
-  if (present.length) await git(root, remote, ['add', '-A', '--', ...present]);
-  if ((await git(root, remote, ['diff', '--cached', '--name-only'])).trim()) await git(root, remote, ['commit', '-q', '-m', message]);
-  if (await git(root, remote, ['rev-parse', '--verify', '-q', 'HEAD']).then(() => true, () => false)) await git(root, remote, ['push', '-q', 'origin', `HEAD:refs/heads/${branch}`]);
+  // A repository this team used before teams had folders keeps the team's memory at its top level: the first commit moves it.
+  const legacy = !(await git(root, remote, ['config', '--get', 'joint-bob.folder']).catch(() => '')).trim() && (await git(root, remote, ['rev-parse', '--verify', '-q', 'HEAD']).then(() => true, () => false));
+  const index = path.join(root, '.git', `joint-bob-index-${randomUUID()}`);
+  try {
+    const present = (await Promise.all(pathspecs.map(async spec => await exists(path.join(root, spec)) ? spec : ''))).filter(Boolean);
+    if (present.length) await git(root, remote, ['add', '-A', '--', ...present], '', index);
+    const own = (await git(root, remote, ['ls-tree', '-r', '-z', (await git(root, remote, ['write-tree'], '', index)).trim()])).split('\0').filter(Boolean)
+      .map(line => { const [meta, file] = line.split('\t'); const [mode, , hash] = meta.split(' '); return `${mode} ${hash}\t${folder}/${file}\0`; }).join('');
+    for (let attempt = 1; ; attempt++) {
+      await rm(index, { force: true });
+      const known = (await git(root, remote, ['ls-remote', 'origin', `refs/heads/${branch}`])).trim();
+      if (known) { await git(root, remote, ['fetch', '-q', 'origin', branch]); await git(root, remote, ['read-tree', 'FETCH_HEAD'], '', index); }
+      const base = known ? (await git(root, remote, ['rev-parse', 'FETCH_HEAD'])).trim() : null;
+      const replaced = [...pathspecs.map(spec => `${folder}/${spec}`), ...(legacy ? pathspecs : [])];
+      await git(root, remote, ['rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', ...replaced], '', index);
+      if (own) await git(root, remote, ['update-index', '-z', '--index-info'], own, index);
+      const tree = (await git(root, remote, ['write-tree'], '', index)).trim();
+      if (base && tree === (await git(root, remote, ['rev-parse', `${base}^{tree}`])).trim()) break;
+      const commit = (await git(root, remote, ['commit-tree', tree, ...(base ? ['-p', base] : []), '-m', message])).trim();
+      const pushed = await git(root, remote, ['push', '-q', 'origin', `${commit}:refs/heads/${branch}`]).then(() => true, error => { if (attempt >= 5) throw error; return false; });
+      if (pushed) break;
+    }
+    await git(root, remote, ['config', 'joint-bob.folder', folder]);
+  } finally { await rm(index, { force: true }); }
 }
 
 async function writeAtomically(file: string, text: string): Promise<void> {
@@ -160,7 +184,8 @@ async function walk(root: string, rel: string): Promise<string[]> {
   return found;
 }
 const OWN_NAMES = new Set(['memory', 'member-memory', '.git', 'backups']);
-export function folderFiles(root: string, remote: GitRemote | null, pathspecs = ['memory', 'member-memory']): Files {
+/** `folder` is where the team's files go inside the git repository. */
+export function folderFiles(root: string, remote: (GitRemote & { folder: string }) | null, pathspecs = ['memory', 'member-memory']): Files {
   return {
     list: async () => [...await walk(root, 'memory'), ...await walk(root, 'member-memory')],
     read: rel => readFile(path.join(root, rel), 'utf8').catch(() => null),
@@ -169,7 +194,7 @@ export function folderFiles(root: string, remote: GitRemote | null, pathspecs = 
         if (text === null) await rm(path.join(root, rel), { force: true });
         else await writeAtomically(path.join(root, rel), text);
       }
-      if (remote) await gitCommit(root, remote, pathspecs, message);
+      if (remote) await gitCommit(root, remote, pathspecs, message, remote.folder);
     },
     async test() {
       // A folder that holds anything else is refused: git would take it over.
@@ -294,18 +319,21 @@ function postgresStore(teamId: string, accountId: string): TeamStore {
   };
 }
 
+/** The team's own folder in a git repository that several teams may share. */
+export const teamRepositoryFolder = (teamId: string) => `teams/${teamId}`;
+
 /** The store a configuration names. teamDirectory is where the working copy lives, the default folder. */
 export function openTeamStore(teamId: string, teamDirectory: string, config: TeamStoreConfig): TeamStore {
-  if (config.kind === 'folder') return fileStore(folderFiles(config.path ?? teamDirectory, config.git ? { repo: config.git.repo, token: config.git.secretAccountId ? secret(config.git.secretAccountId, 'GH_TOKEN') : null } : null));
+  if (config.kind === 'folder') return fileStore(folderFiles(config.path ?? teamDirectory, config.git ? { repo: config.git.repo, token: config.git.secretAccountId ? secret(config.git.secretAccountId, 'GH_TOKEN') : null, folder: teamRepositoryFolder(teamId) } : null));
   if (config.kind === 's3') return fileStore(s3Files(config.bucket, config.prefix, config.region, config.secretAccountId));
   if (config.kind === 'gdrive') return fileStore(driveFiles(config.folderId, config.secretAccountId));
   return postgresStore(teamId, config.secretAccountId);
 }
 
 /** A backup target holds dated snapshots: each run copies every topic under its own date folder. */
-export function openBackupStore(kind: 'github' | 's3' | 'gdrive', target: string, accountId: string, workDirectory: string, stamp: string): TeamStore {
+export function openBackupStore(teamId: string, kind: 'github' | 's3' | 'gdrive', target: string, accountId: string, workDirectory: string, stamp: string): TeamStore {
   const prefix = `${stamp}/`;
-  if (kind === 'github') return fileStore(folderFiles(workDirectory, { repo: target, token: secret(accountId, 'GH_TOKEN') }, [stamp]), prefix);
+  if (kind === 'github') return fileStore(folderFiles(workDirectory, { repo: target, token: secret(accountId, 'GH_TOKEN'), folder: teamRepositoryFolder(teamId) }, [stamp]), prefix);
   if (kind === 's3') {
     const match = /^s3:\/\/([a-z0-9][a-z0-9.-]{1,62})\/?(.*)$/.exec(target);
     if (!match) throw new TeamError('An S3 backup target looks like s3://bucket/folder', 400);

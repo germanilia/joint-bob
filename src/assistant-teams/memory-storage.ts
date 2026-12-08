@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { listSecretAccounts } from '../secrets.js';
 import { conversationDatabase } from './conversations.js';
 import { latestTeamMemory, teamMemoryRoot, withTeamMemoryLock, type TeamMemoryEntry } from './memory.js';
-import { openBackupStore, openTeamStore, STORE_SECRET, teamStoreSchema, entryPath, type EntryKey, type TeamStore, type TeamStoreConfig } from './memory-stores.js';
+import { openBackupStore, openTeamStore, teamRepositoryFolder, STORE_SECRET, teamStoreSchema, entryPath, type EntryKey, type TeamStore, type TeamStoreConfig } from './memory-stores.js';
 import { announceTeamChange, teamDatabase, TeamError } from './store.js';
 
 export const backupInputSchema = z.object({ kind: z.enum(['github', 's3', 'gdrive']), target: z.string().trim().min(1).max(500), secretAccountId: z.string().min(1).max(200), schedule: z.enum(['hourly', 'daily', 'weekly']) }).strict();
@@ -150,9 +150,9 @@ export async function runTeamBackup(teamId: string, backupId: string, now = new 
   let ok = true, message: string;
   try {
     const all = await latestTeamMemory(teamId);
-    const store = openBackupStore(backup.kind, backup.target, backup.secretAccountId, path.join(teamDirectory(teamId), 'backups', backup.id), stamp);
+    const store = openBackupStore(teamId, backup.kind, backup.target, backup.secretAccountId, path.join(teamDirectory(teamId), 'backups', backup.id), stamp);
     await store.apply(all.map(entry => ({ key: entry, text: entry.text })), all, `Backup ${stamp}`, true);
-    message = `${all.length} topic${all.length === 1 ? '' : 's'} copied to ${stamp}/`;
+    message = `${all.length} topic${all.length === 1 ? '' : 's'} copied to ${backup.kind === 'github' ? `${teamRepositoryFolder(teamId)}/` : ''}${stamp}/`;
   } catch (error) { ok = false; message = error instanceof Error ? error.message : 'Backup failed'; }
   const saved = await updateTeamStorage(teamId, storage => {
     const item = storage.backups.find(entry => entry.id === backupId);
