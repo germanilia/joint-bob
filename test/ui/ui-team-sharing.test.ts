@@ -19,6 +19,7 @@ test('Channels & Settings lists the host’s clusters under “Shared with”; t
   await page.getByTestId('projects-open-control-center-button').click();
   await page.getByTestId(`team-sidebar-item-${teamId}`).click();
   await page.getByTestId('team-tab-settings').click();
+  await page.getByTestId('team-settings-subtab-sharing').click();
 
   const card = page.getByTestId('team-settings-view').getByTestId('team-sharing');
   await card.waitFor({ state: 'visible' });
@@ -40,6 +41,7 @@ test('Channels & Settings lists the host’s clusters under “Shared with”; t
   await page.getByTestId('projects-open-control-center-button').click();
   await page.getByTestId(`team-sidebar-item-${teamId}`).click();
   await page.getByTestId('team-tab-settings').click();
+  await page.getByTestId('team-settings-subtab-sharing').click();
   await otherBox.waitFor({ state: 'visible' });
   assert.equal(await otherBox.isChecked(), true);
   await otherBox.uncheck();

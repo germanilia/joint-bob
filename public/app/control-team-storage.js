@@ -239,8 +239,10 @@ export function shortTermBlock(url, roles, { only = null, onTyping = () => {} } 
   let who = only ?? roles[0];
   const paint = async () => {
     if (!who) { box.replaceChildren(); return; }
+    const header = [makeNode('span', 'team-section-eyebrow', only ? 'Short-term memory' : 'Short-term memory · each member’s own'), makeNode('p', 'team-muted', `Only /${who} gets these, with every request it works on.`)];
+    if (!box.childElementCount) box.replaceChildren(...header);
     const { notes } = await api(`${url}/memory/short-term?role=${encodeURIComponent(who)}`);
-    const parts = [makeNode('span', 'team-section-eyebrow', only ? 'Short-term memory' : 'Short-term memory · each member’s own'), makeNode('p', 'team-muted', `Only /${who} gets these, with every request it works on.`)];
+    const parts = [...header];
     if (!only) {
       const chips = makeNode('div', 'team-member-chips');
       for (const role of roles) {

@@ -16,6 +16,7 @@ test('Sub-teams in Channels & Settings: add a team on this machine, then remove 
   await page.getByTestId('projects-open-control-center-button').click();
   await page.getByTestId(`team-sidebar-item-${main}`).click();
   await page.getByTestId('team-tab-settings').click();
+  await page.getByTestId('team-settings-subtab-sharing').click();
 
   const card = page.getByTestId('team-settings-view').getByTestId('team-subteams');
   await card.getByText('No sub-team yet.').waitFor({ timeout: 60_000 });

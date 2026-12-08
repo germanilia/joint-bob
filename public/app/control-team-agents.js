@@ -1,4 +1,4 @@
-// The Settings tab's "Members' agents" card: the harness, model and effort each member, the Chief included, runs on.
+// Agent (harness, model and effort) selector used in Settings → Agents and in Members & Work.
 // Auto leaves the choice to Bob's routing. The choices come from the team machine's catalog.
 import { makeNode, makeButton } from './relay-ui.js';
 
@@ -17,52 +17,133 @@ function fillEfforts(effort, harness, modelKey, chosen = effort.value) {
   else if (levels.includes('medium')) effort.value = 'medium';
 }
 
-function memberRow(agent, harnesses, save, fail) {
-  const current = agent.profile.executionSettings;
-  const row = makeNode('div', 'team-agent-row');
+function fieldBox(labelText, control, extraClass = '') {
+  const wrap = makeNode('label', `team-agent-field${extraClass ? ` ${extraClass}` : ''}`);
+  wrap.append(makeNode('span', 'team-agent-field-label', labelText), control);
+  return wrap;
+}
+
+/** Reusable harness/model/effort editor for one member (used in Members & Work and Settings → Agents). */
+export function memberAgentEditor(agent, harnesses, save, fail, { showIdentity = true } = {}) {
+  const current = agent.profile?.executionSettings ?? null;
+  const readyHarnesses = harnesses.filter(item => item.ready);
+  const row = makeNode('div', `team-agent-row${showIdentity ? '' : ' is-embedded'}`);
   row.dataset.testid = `team-agent-${agent.role}`;
-  const name = makeNode('div', 'team-link-info');
-  name.append(makeNode('strong', '', agent.profile.name), makeNode('code', 'team-inline-code', `/${agent.role}${agent.coordinator ? ' · Chief' : ''}`));
+
+  const top = makeNode('div', 'team-agent-top');
+  if (showIdentity) {
+    const name = makeNode('div', 'team-agent-who');
+    name.append(
+      makeNode('strong', '', agent.profile?.name ?? agent.role),
+      makeNode('code', 'team-inline-code', `/${agent.role}`),
+      ...(agent.coordinator ? [makeNode('span', 'team-pill state-done', 'Chief')] : []),
+    );
+    top.append(name);
+  } else {
+    const summary = makeNode('div', 'team-agent-who');
+    summary.append(makeNode('strong', '', 'Agent & model'));
+    top.append(summary);
+  }
+
+  const modeGroup = makeNode('div', 'team-segmented');
+  modeGroup.setAttribute('role', 'group');
+  modeGroup.setAttribute('aria-label', `Mode for /${agent.role}`);
+  const autoBtn = makeNode('button', 'team-seg-btn', 'Auto');
+  autoBtn.type = 'button';
+  autoBtn.dataset.testid = 'team-agent-mode-auto';
+  const specificBtn = makeNode('button', 'team-seg-btn', 'Specific');
+  specificBtn.type = 'button';
+  specificBtn.dataset.testid = 'team-agent-mode-specific';
+  specificBtn.disabled = !readyHarnesses.length && !current;
+  modeGroup.append(autoBtn, specificBtn);
+  top.append(modeGroup);
+
   const harness = makeNode('select');
   harness.dataset.testid = 'team-agent-harness';
   harness.setAttribute('aria-label', `Harness for /${agent.role}`);
-  harness.append(new Option('Auto (Bob chooses)', AUTO), ...harnesses.filter(item => item.ready).map(item => new Option(item.label, item.harnessId)));
-  if (current && ![...harness.options].some(option => option.value === current.harnessId)) harness.append(new Option(`${current.harnessId} (unavailable)`, current.harnessId));
+  harness.append(new Option('Auto (Bob chooses)', AUTO), ...readyHarnesses.map(item => new Option(item.label, item.harnessId)));
+  if (current && ![...harness.options].some(option => option.value === current.harnessId)) {
+    harness.append(new Option(`${current.harnessId} (unavailable)`, current.harnessId));
+  }
   harness.value = current?.harnessId ?? AUTO;
+
   const model = makeNode('select');
   model.dataset.testid = 'team-agent-model';
   model.setAttribute('aria-label', `Model for /${agent.role}`);
+
   const effort = makeNode('select');
   effort.dataset.testid = 'team-agent-effort';
   effort.setAttribute('aria-label', `Effort for /${agent.role}`);
-  const picked = () => harnesses.find(item => item.harnessId === harness.value);
-  const sync = () => { model.hidden = effort.hidden = harness.value === AUTO; };
-  fillModels(model, effort, picked(), current ? `${current.provider}|${current.modelId}` : '');
-  if (current) fillEfforts(effort, picked(), model.value, current.reasoning);
-  sync();
-  harness.addEventListener('change', () => { fillModels(model, effort, picked(), ''); sync(); });
-  model.addEventListener('change', () => fillEfforts(effort, picked(), model.value));
+
+  const harnessWrap = fieldBox('Harness', harness);
+  const modelWrap = fieldBox('Model', model);
+  const effortWrap = fieldBox('Effort', effort);
+  const autoNote = makeNode('div', 'team-agent-auto-note', 'Bob chooses the best harness, model, and effort for each request.');
+
+  const savedSig = current ? `${current.harnessId}|${current.provider}|${current.modelId}|${current.reasoning}` : AUTO;
+  const currentSig = () => (harness.value === AUTO ? AUTO : `${harness.value}|${model.value}|${effort.value}`);
+
   const saveButton = makeButton('Save', 'team-agent-save', () => Promise.resolve().then(() => {
     if (harness.value === AUTO) return save(agent.role, null);
     const [provider, ...rest] = model.value.split('|');
     if (!rest.length || !effort.value) throw new Error(`Choose a model and effort for /${agent.role}.`);
     return save(agent.role, { harnessId: harness.value, provider, modelId: rest.join('|'), reasoning: effort.value });
   }).catch(fail));
-  saveButton.className = 'ghost compact';
-  const pickers = makeNode('div', 'team-inline-bar');
-  pickers.append(harness, model, effort, saveButton);
-  row.append(name, pickers);
+
+  const picked = () => harnesses.find(item => item.harnessId === harness.value);
+  const sync = () => {
+    const isAuto = harness.value === AUTO;
+    modelWrap.hidden = effortWrap.hidden = model.hidden = effort.hidden = isAuto;
+    autoNote.hidden = !isAuto;
+    autoBtn.classList.toggle('active', isAuto);
+    autoBtn.setAttribute('aria-pressed', String(isAuto));
+    specificBtn.classList.toggle('active', !isAuto);
+    specificBtn.setAttribute('aria-pressed', String(!isAuto));
+    const dirty = currentSig() !== savedSig;
+    saveButton.className = dirty ? 'primary compact team-agent-save-btn' : 'ghost compact team-agent-save-btn';
+  };
+
+  fillModels(model, effort, picked(), current ? `${current.provider}|${current.modelId}` : '');
+  if (current) fillEfforts(effort, picked(), model.value, current.reasoning);
+  sync();
+
+  autoBtn.addEventListener('click', () => {
+    if (harness.value === AUTO) return;
+    harness.value = AUTO;
+    fillModels(model, effort, undefined, '');
+    sync();
+  });
+  specificBtn.addEventListener('click', () => {
+    if (harness.value !== AUTO) return;
+    const first = readyHarnesses[0]?.harnessId;
+    if (!first) return;
+    harness.value = first;
+    fillModels(model, effort, picked(), '');
+    sync();
+  });
+  harness.addEventListener('change', () => { fillModels(model, effort, picked(), ''); sync(); });
+  model.addEventListener('change', () => { fillEfforts(effort, picked(), model.value); sync(); });
+  effort.addEventListener('change', () => sync());
+
+  const grid = makeNode('div', 'team-agent-grid');
+  grid.append(harnessWrap, modelWrap, effortWrap, autoNote, saveButton);
+  row.append(top, grid);
   return row;
 }
 
 /** `save(role, settings)` stores one member's choice; `fail` shows why it was refused. */
 export function memberAgentsCard(agents, harnesses, save, fail) {
-  const card = makeNode('section', 'team-card');
+  const card = makeNode('section', 'team-card team-agents-card');
   card.dataset.testid = 'team-agents-card';
-  card.append(makeNode('h3', '', "Members' agents"), makeNode('p', 'team-muted', 'The harness, model and effort each member runs on. Auto lets Bob choose for every request. A change takes effect from the member\'s next turn.'));
+  card.append(
+    makeNode('h3', '', "Members' agents"),
+    makeNode('p', 'team-muted', 'Choose Auto to let Bob pick per request, or pin a specific harness, model, and effort. Changes take effect on the member\'s next turn.'),
+  );
   const members = agents.filter(agent => agent.profile).sort((a, b) => Number(b.coordinator) - Number(a.coordinator));
   if (!members.length) card.append(makeNode('p', 'team-muted', 'No members yet.'));
   if (!harnesses.length) card.append(makeNode('p', 'team-muted', 'The team machine reported no harnesses, so only Auto is offered.'));
-  for (const agent of members) card.append(memberRow(agent, harnesses, save, fail));
+  const list = makeNode('div', 'team-agent-list');
+  for (const agent of members) list.append(memberAgentEditor(agent, harnesses, save, fail));
+  card.append(list);
   return card;
 }

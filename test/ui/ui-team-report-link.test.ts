@@ -11,7 +11,7 @@ test('the report link is made, shown once, takes a report, and is turned off', {
   await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
   await page.goto(`${node.url}/teams/${teamId}`);
   await page.getByTestId('team-work').waitFor({ state: 'visible', timeout: 90_000 });
-  await page.getByTestId('team-tab-settings').click();
+  await page.getByTestId('team-tab-channels').click();
   await page.getByTestId('team-report-link-make').click();
   const url = page.locator('[data-testid="team-report-link"] .team-link-url').first();
   await url.waitFor({ state: 'visible', timeout: 30_000 });

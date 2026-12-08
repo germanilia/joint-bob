@@ -17,9 +17,12 @@ test("a member's agent is chosen in the team's Settings", { timeout: 300_000 }, 
   await page.getByTestId('team-telegram-view').locator('.team-card').first().waitFor({ state: 'visible', timeout: 30_000 });
   assert.equal(await page.getByTestId('team-telegram-view').getByTestId('team-report-link-make').count(), 0, 'the report link is not in the Telegram tab');
 
+  await page.getByTestId('team-tab-channels').click();
+  await page.getByTestId('team-channels-view').getByTestId('team-report-link-make').waitFor({ state: 'visible', timeout: 30_000 });
+
   await page.getByTestId('team-tab-settings').click();
   const settings = page.getByTestId('team-settings-view');
-  await settings.getByTestId('team-report-link-make').waitFor({ state: 'visible', timeout: 30_000 });
+  await settings.getByTestId('team-settings-subtab-agents').click();
   const row = settings.getByTestId('team-agent-chief');
   await row.waitFor({ state: 'visible', timeout: 30_000 });
   assert.equal(await row.getByTestId('team-agent-harness').inputValue(), '', 'a new member starts on Auto');
@@ -38,4 +41,15 @@ test("a member's agent is chosen in the team's Settings", { timeout: 300_000 }, 
   assert.deepEqual(saved, { harnessId: 'pi', provider, modelId, reasoning: effort });
   await settings.getByTestId('team-agent-chief').getByTestId('team-agent-harness').waitFor({ state: 'visible' });
   assert.equal(await settings.getByTestId('team-agent-chief').getByTestId('team-agent-harness').inputValue(), 'pi', 'the saved choice is shown after the redraw');
+
+  // The same selector is also available in Members & Work, and switching back to Auto clears executionSettings.
+  await page.getByTestId('team-tab-assistants').click();
+  const memberAgent = page.getByTestId('team-member-agent-section').getByTestId('team-agent-chief');
+  await memberAgent.waitFor({ state: 'visible', timeout: 30_000 });
+  assert.equal(await memberAgent.getByTestId('team-agent-harness').inputValue(), 'pi');
+  await memberAgent.getByTestId('team-agent-mode-auto').click();
+  assert.equal(await memberAgent.getByTestId('team-agent-harness').inputValue(), '', 'Auto toggle switches back to Auto');
+  await memberAgent.getByTestId('team-agent-save').click();
+  for (let i = 0; i < 50 && (await settingsOf()) !== null; i++) await page.waitForTimeout(200);
+  assert.equal(await settingsOf(), null, 'Auto mode saved from Members & Work clears executionSettings');
 });

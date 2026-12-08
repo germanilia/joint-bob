@@ -4,7 +4,7 @@ import { makeNode, makeButton, copyText } from './relay-ui.js';
 import { currentControlView, registerContextView, setControlContext, showControlView } from './control-views.js';
 import { renderTeamTelegram } from './control-team-telegram.js';
 import { renderTeamReportLink } from './control-team-report-link.js';
-import { memberAgentsCard } from './control-team-agents.js';
+import { memberAgentsCard, memberAgentEditor } from './control-team-agents.js';
 import { subteamsCard } from './control-team-subteams.js';
 import { createTeamWork, SETUP_OPENER, TEAM_READ_KEY } from './control-team-work.js';
 import { makeLoading, openExecutionDetailModal, openMemberConnectionsModal } from './control-team-modals.js';
@@ -27,6 +27,10 @@ const panels = Object.fromEntries(['assistants', 'live', 'memory'].map(id => {
   registerContextView(id, panel);
   return [id, panel];
 }));
+const channelsWorkspacePanel = makeNode('section', 'control-view team-control team-settings-workspace');
+channelsWorkspacePanel.dataset.testid = 'team-channels-view';
+channelsWorkspacePanel.hidden = true;
+document.querySelector('#controlViews').append(channelsWorkspacePanel);
 const settingsWorkspacePanel = makeNode('section', 'control-view team-control team-settings-workspace');
 settingsWorkspacePanel.dataset.testid = 'team-settings-view';
 settingsWorkspacePanel.hidden = true;
@@ -52,7 +56,7 @@ const phonePanel = (testid, label) => {
 const threadsWorkspacePanel = phonePanel('team-threads-view', 'Threads');
 const hubWorkspacePanel = phonePanel('team-hub-view', 'Settings');
 // Tabs drawn in the team workspace itself rather than as control views.
-const workspacePanels = { storage: storageWorkspacePanel, telegram: telegramWorkspacePanel, settings: settingsWorkspacePanel, threads: threadsWorkspacePanel, hub: hubWorkspacePanel };
+const workspacePanels = { storage: storageWorkspacePanel, telegram: telegramWorkspacePanel, channels: channelsWorkspacePanel, settings: settingsWorkspacePanel, threads: threadsWorkspacePanel, hub: hubWorkspacePanel };
 
 const settingsPanel = document.querySelector('#settingsPanel-account');
 const select = tagged(makeNode('select'), 'team-select');
@@ -135,7 +139,8 @@ const TAB_DEFS = [
   ['memory', 'Memory'],
   ['storage', 'Storage'],
   ['telegram', 'Telegram'],
-  ['settings', 'Channels & Settings'],
+  ['channels', 'Channels'],
+  ['settings', 'Settings'],
 ];
 let activeTeamTab = 'live';
 const tabButtons = new Map();
@@ -205,8 +210,9 @@ window.addEventListener('team-phone-back', event => {
 
 let team, stream, work, hubTeams = new Map(), knownClusters = [];
 let generation = 0, refreshGeneration = 0, editingSettings = false, drawnSettingsKey = '';
-let latestAgents = null, latestRequests = [], selectedMemberRole = null, lastMemberDetailSig = '';
-let selectedMemoryKey = null, memoryDirty = false;
+let latestAgents = null, latestRequests = [], latestCatalog = null, selectedMemberRole = null, lastMemberDetailSig = '';
+let selectedMemoryKey = null, memoryDirty = false, activeSettingsSubtab = 'general';
+let mountedShortTerm = { teamId: null, role: null, node: null };
 
 const base = () => `/api/assistant-teams/${encodeURIComponent(select.value)}`;
 const current = (mine, url) => mine === generation && select.value && base() === url;
@@ -503,6 +509,38 @@ function memberWorkGroups(role) {
   return { active, past };
 }
 
+async function saveMemberAgent(role, executionSettings) {
+  await api(`${base()}/members/${encodeURIComponent(role)}/connections`, { method: 'PUT', body: { executionSettings } });
+  toast(`/${role} agent saved`);
+  lastMemberDetailSig = '';
+  await refresh(true);
+}
+
+function updateMemberRail(rail, rows, detail, teamId, readiness) {
+  const buttons = new Map([...rail.querySelectorAll('.team-member-item[data-role]')].map(el => [el.dataset.role, el]));
+  for (const row of rows) {
+    const btn = buttons.get(row.role);
+    if (!btn) continue;
+    const { active, past } = memberWorkGroups(row.role);
+    btn.classList.toggle('selected', selectedMemberRole === row.role);
+    const dot = btn.querySelector('.team-live-dot');
+    if (dot) dot.classList.toggle('working', active.length > 0);
+    const statusEl = btn.querySelector('small');
+    if (statusEl) {
+      statusEl.className = active.length ? 'team-working-line' : 'team-muted';
+      statusEl.textContent = active.length
+        ? `Working: ${clip(active[0].part.prompt || active[0].req.text, 64)}`
+        : `Idle · ${past.length} past task${past.length === 1 ? '' : 's'} · ${row.readiness.length ? 'needs attention' : 'ready'}`;
+    }
+    btn.onclick = () => {
+      selectedMemberRole = row.role;
+      lastMemberDetailSig = '';
+      drawMemberDetail(detail, teamId, rows, readiness);
+      for (const el of rail.querySelectorAll('.team-member-item')) el.classList.toggle('selected', el === btn);
+    };
+  }
+}
+
 async function renderMembersWorkspace(teamId, url, agents, readiness) {
   const mine = generation;
   const [{ assistants }, { subteams = [] }] = await Promise.all([
@@ -514,16 +552,30 @@ async function renderMembersWorkspace(teamId, url, agents, readiness) {
   const rows = agents.agents.map(agent => ({ role: agent.role, assistantId: agent.assistantId, profile: agent.profile, readiness: agent.readiness, coordinator: agent.coordinator }));
   if (!selectedMemberRole || !rows.some(r => r.role === selectedMemberRole)) selectedMemberRole = rows.find(r => r.coordinator)?.role ?? rows[0]?.role ?? null;
 
+  const rosterKey = `${teamId}:${rows.map(r => `${r.role}:${r.assistantId}:${r.coordinator}`).join(',')}:${subteams.map(s => s.id).join(',')}`;
+  const existingSplit = panels.assistants.querySelector('.team-split');
+  if (existingSplit && existingSplit.dataset.rosterKey === rosterKey) {
+    const rail = existingSplit.querySelector('.team-rail');
+    const detail = existingSplit.querySelector('.team-detail');
+    if (rail && detail) {
+      updateMemberRail(rail, rows, detail, teamId, readiness);
+      drawMemberDetail(detail, teamId, rows, readiness, { skipIfUnchanged: true });
+      return;
+    }
+  }
+
   panels.assistants.replaceChildren();
   const split = makeNode('div', 'team-split');
+  split.dataset.rosterKey = rosterKey;
   const rail = makeNode('aside', 'team-rail');
   const detail = makeNode('div', 'team-detail');
 
-  rail.append(makeNode('p', 'team-rail-hint', 'Select a member to inspect live work, past tasks & service connections:'));
+  rail.append(makeNode('p', 'team-rail-hint', 'Select a member to inspect live work, agent model & service connections:'));
   for (const row of rows) {
     const { active, past } = memberWorkGroups(row.role);
     const btn = makeNode('button', `team-member-item${selectedMemberRole === row.role ? ' selected' : ''}`);
     btn.type = 'button';
+    btn.dataset.role = row.role;
     btn.dataset.testid = `team-member-select-${row.role}`;
     const top = makeNode('div', 'team-member-item-top');
     top.append(
@@ -536,7 +588,7 @@ async function renderMembersWorkspace(teamId, url, agents, readiness) {
       ? `Working: ${clip(active[0].part.prompt || active[0].req.text, 64)}`
       : `Idle · ${past.length} past task${past.length === 1 ? '' : 's'} · ${row.readiness.length ? 'needs attention' : 'ready'}`;
     btn.append(top, makeNode('small', active.length ? 'team-working-line' : 'team-muted', statusText));
-    btn.addEventListener('click', () => { selectedMemberRole = row.role; lastMemberDetailSig = ''; drawMemberDetail(detail, teamId, rows, readiness); for (const el of rail.querySelectorAll('.team-member-item')) el.classList.toggle('selected', el === btn); });
+    btn.onclick = () => { selectedMemberRole = row.role; lastMemberDetailSig = ''; drawMemberDetail(detail, teamId, rows, readiness); for (const el of rail.querySelectorAll('.team-member-item')) el.classList.toggle('selected', el === btn); };
     rail.append(btn);
   }
   for (const sub of subteams) {
@@ -597,11 +649,14 @@ async function renderMembersWorkspace(teamId, url, agents, readiness) {
 }
 
 function memberDetailSignature(teamId, member, readiness, active, past) {
+  const es = member?.profile?.executionSettings;
   return JSON.stringify([
     teamId,
     member?.role ?? null,
     member?.profile?.name ?? null,
     member?.profile?.uses ?? [],
+    es ? [es.harnessId, es.provider, es.modelId, es.reasoning] : null,
+    (latestCatalog?.catalog?.harnesses ?? []).map(h => `${h.harnessId}:${h.ready}:${h.models.length}`),
     member?.readiness ?? [],
     readiness?.host?.name ?? null,
     active.map(({ req, part }) => [req.id, part.id, part.state, part.prompt]),
@@ -613,6 +668,7 @@ function drawMemberDetail(container, teamId, rows, readiness, { skipIfUnchanged 
   const member = rows.find(r => r.role === selectedMemberRole);
   if (!member) {
     lastMemberDetailSig = '';
+    mountedShortTerm = { teamId: null, role: null, node: null };
     container.replaceChildren(makeNode('p', 'team-muted', 'No members in this team yet. Ask Chief in Team Chat to set up the team.'));
     return;
   }
@@ -621,13 +677,23 @@ function drawMemberDetail(container, teamId, rows, readiness, { skipIfUnchanged 
   if (skipIfUnchanged && sig === lastMemberDetailSig) return;
   if (skipIfUnchanged && document.activeElement instanceof HTMLElement && container.contains(document.activeElement) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
   lastMemberDetailSig = sig;
-  const scroll = container.scrollTop;
+  const scroll = panels.assistants.scrollTop;
+
+  // Keep the mounted short-term memory node across live updates for the same member so it never collapses and reappears.
+  let shortTermNode = mountedShortTerm.teamId === teamId && mountedShortTerm.role === member.role ? mountedShortTerm.node : null;
+  if (!shortTermNode) {
+    shortTermNode = shortTermBlock(base(), [member.role], { only: member.role, onTyping: typing => { memoryDirty = typing; } });
+    mountedShortTerm = { teamId, role: member.role, node: shortTermNode };
+  }
+
   container.replaceChildren();
   const head = makeNode('div', 'team-detail-head');
   const headCopy = makeNode('div', '');
   const titleRow = makeNode('div', 'team-detail-title-row');
   titleRow.append(makeNode('h2', '', member.profile?.name ?? member.role), makeNode('code', 'team-inline-code', `/${member.role}`), ...(member.coordinator ? [makeNode('span', 'team-pill state-done', 'Chief')] : []));
-  headCopy.append(titleRow, makeNode('p', 'team-muted', `${(member.profile?.uses ?? []).join(' · ') || 'No extra services attached'} · Host: ${readiness.host.name}`));
+  const es = member.profile?.executionSettings;
+  const agentSummary = es ? `${es.harnessId} · ${es.modelId} (${es.reasoning})` : 'Auto (Bob chooses)';
+  headCopy.append(titleRow, makeNode('p', 'team-muted', `${agentSummary} · ${(member.profile?.uses ?? []).join(' · ') || 'No extra services attached'} · Host: ${readiness.host.name}`));
   const memBtn = makeButton(`View /${member.role} memory →`, `team-member-view-memory-${member.role}`, () => {
     selectedMemoryKey = `member:${member.role}:playbook`;
     switchTeamTab('memory');
@@ -639,7 +705,7 @@ function drawMemberDetail(container, teamId, rows, readiness, { skipIfUnchanged 
   if (member.readiness.length) {
     container.append(makeNode('p', 'team-error-inline', `Readiness: ${member.readiness.join(' · ')}`));
   }
-  container.append(shortTermBlock(base(), [member.role], { only: member.role, onTyping: typing => { memoryDirty = typing; } }));
+  container.append(shortTermNode);
 
   // Currently Working On
   const activeSec = makeNode('section', 'team-detail-section');
@@ -662,8 +728,18 @@ function drawMemberDetail(container, teamId, rows, readiness, { skipIfUnchanged 
         actions.append(inspect);
       }
       const stopBtn = makeButton('Stop', `team-member-stop-${req.shortId}`, async () => {
-        await api(`/api/team-hub/${encodeURIComponent(teamId)}/cancel`, { method: 'POST', body: { ref: req.shortId } });
-        await work?.refresh();
+        stopBtn.disabled = true;
+        stopBtn.textContent = 'Stopping…';
+        try {
+          await api(`/api/team-hub/${encodeURIComponent(teamId)}/cancel`, { method: 'POST', body: { ref: req.id || req.shortId } });
+          lastMemberDetailSig = '';
+          toast(`Stopped #${req.shortId}`);
+          await work?.refresh();
+        } catch (err) {
+          stopBtn.disabled = false;
+          stopBtn.textContent = 'Stop';
+          fail(err);
+        }
       });
       stopBtn.className = 'ghost compact';
       actions.append(stopBtn);
@@ -673,6 +749,14 @@ function drawMemberDetail(container, teamId, rows, readiness, { skipIfUnchanged 
     }
   }
   container.append(activeSec);
+
+  // Agent & Model selector (Auto or specific harness/model/effort)
+  const agentSec = tagged(makeNode('section', 'team-detail-section'), 'team-member-agent-section');
+  agentSec.append(makeNode('span', 'team-section-eyebrow', 'AGENT & MODEL'));
+  const agentBox = makeNode('div', 'team-card team-member-agent-card');
+  agentBox.append(memberAgentEditor(member, latestCatalog?.catalog?.harnesses ?? [], saveMemberAgent, fail, { showIdentity: false }));
+  agentSec.append(agentBox);
+  container.append(agentSec);
 
   // Service Connections (stays inside team!)
   const connSec = makeNode('section', 'team-detail-section');
@@ -711,7 +795,7 @@ function drawMemberDetail(container, teamId, rows, readiness, { skipIfUnchanged 
     }
   }
   container.append(pastSec);
-  container.scrollTop = scroll;
+  panels.assistants.scrollTop = scroll;
 }
 
 let memoryQuery = '';
@@ -929,21 +1013,95 @@ function sharedWithCard(url, sharing) {
   return card;
 }
 
+async function renderChannelsWorkspace(url) {
+  const mine = generation;
+  const reportHost = makeNode('div', 'team-report-link-host');
+  await renderTeamReportLink(reportHost, url, fail);
+  if (!current(mine, url)) return;
+
+  const scroll = channelsWorkspacePanel.scrollTop;
+  channelsWorkspacePanel.replaceChildren();
+  const wrap = makeNode('div', 'team-settings-stack');
+  wrap.append(makeNode('h2', '', 'Channels & Links'));
+
+  const channelsCard = makeNode('section', 'team-card');
+  channelsCard.append(makeNode('h3', '', 'Direct Phone Links'));
+  const uiRow = makeNode('div', 'team-conn-row');
+  uiRow.append(makeNode('span', '', 'Joint Bob UI · Desktop & mobile workspace'), makeNode('span', 'team-pill state-done', 'Active'));
+  channelsCard.append(uiRow);
+  const chatDirectUrl = `${location.origin}/team/${encodeURIComponent(team.id)}`;
+  const settingsDirectUrl = `${location.origin}/team/${encodeURIComponent(team.id)}/settings`;
+  const linksBox = makeNode('div', 'team-direct-links');
+  linksBox.append(makeNode('p', 'team-muted', 'Works over Relay, Tailscale, or localhost (no subdomain needed). Open the Chat link on your phone and tap Share → Add to Home Screen for a 1-tap app icon.'));
+  for (const [label, href, testid] of [
+    ['Team Chat', chatDirectUrl, 'team-copy-chat-link'],
+    ['Team Settings', settingsDirectUrl, 'team-copy-settings-link'],
+  ]) {
+    const linkRow = makeNode('div', 'team-link-row');
+    const info = makeNode('div', 'team-link-info');
+    info.append(makeNode('strong', '', label), makeNode('code', 'team-link-url', href));
+    const copyBtn = makeButton('Copy link', testid, () => { void copyText(href, `${label} link copied`); });
+    copyBtn.className = 'ghost compact';
+    linkRow.append(info, copyBtn);
+    linksBox.append(linkRow);
+  }
+  channelsCard.append(linksBox);
+  const tgRow = makeNode('div', 'team-conn-row');
+  tgRow.append(makeNode('span', '', 'Telegram · Bot, account & linked groups'), makeButton('Open Telegram tab →', 'team-channels-open-telegram', () => switchTeamTab('telegram'), 'ghost compact'));
+  channelsCard.append(tgRow);
+
+  const reportCard = makeNode('section', 'team-card');
+  reportCard.append(makeNode('h3', '', 'Report link'), reportHost);
+  wrap.append(channelsCard, reportCard);
+
+  channelsWorkspacePanel.append(wrap);
+  channelsWorkspacePanel.scrollTop = scroll;
+}
+
 async function renderSettingsWorkspace(url, readiness) {
   const mine = generation;
-  let catalogRes = null;
-  try { catalogRes = await api(`${url}/catalog`); } catch { /* optional */ }
-  const reportHost = makeNode('div', 'team-report-link-host');
-  const [sharing] = await Promise.all([api(`${url}/sharing`), renderTeamReportLink(reportHost, url, fail)]);
+  const catalogRes = latestCatalog;
+  const sharing = await api(`${url}/sharing`);
   if (!current(mine, url)) return;
 
   // Drawn again in place: the page keeps where it was scrolled to.
   const scroll = settingsWorkspacePanel.scrollTop;
   settingsWorkspacePanel.replaceChildren();
   const wrap = makeNode('div', 'team-settings-stack');
-  wrap.append(makeNode('h2', '', 'Channels & Team Settings'), error, saved);
+  wrap.append(makeNode('h2', '', 'Team Settings'), error, saved);
 
-  // Core Team Settings + Personal Bob Integration + Voice Engine
+  // Clean sub-tabs inside Settings so General, Agents, and Sharing/Sub-teams don't crowd one wall.
+  const subBar = makeNode('div', 'team-subtabs');
+  subBar.dataset.testid = 'team-settings-subtabs';
+  subBar.setAttribute('role', 'tablist');
+  const subPanes = new Map();
+  const SUB_DEFS = [
+    ['general', 'General'],
+    ['agents', "Members' agents"],
+    ['sharing', 'Sharing & Sub-teams'],
+  ];
+  const syncSubtabs = () => {
+    for (const [id, { btn, pane }] of subPanes) {
+      const on = activeSettingsSubtab === id;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', String(on));
+      pane.hidden = !on;
+    }
+  };
+  for (const [id, label] of SUB_DEFS) {
+    const btn = makeNode('button', 'team-subtab', label);
+    btn.type = 'button';
+    btn.setAttribute('role', 'tab');
+    btn.dataset.testid = `team-settings-subtab-${id}`;
+    const pane = makeNode('div', 'team-settings-pane');
+    pane.dataset.testid = `team-settings-pane-${id}`;
+    btn.addEventListener('click', () => { activeSettingsSubtab = id; syncSubtabs(); });
+    subBar.append(btn);
+    subPanes.set(id, { btn, pane });
+  }
+  wrap.append(subBar);
+
+  // 1. General pane: Identity, Bob Integration & Thresholds, Voice, Host & Danger Zone
   const coreCard = makeNode('section', 'team-card');
   coreCard.append(makeNode('h3', '', 'Identity, Bob Integration & Thresholds'));
   const nameField = input(coreCard, 'Team Name', 'team-name-input', team.name || hubTeams.get(team.id)?.clusterName || '');
@@ -1019,42 +1177,7 @@ async function renderSettingsWorkspace(url, readiness) {
   });
   saveBtn.className = 'primary compact';
   coreCard.append(saveBtn);
-  const saveAgent = async (role, executionSettings) => {
-    await api(`${url}/members/${encodeURIComponent(role)}/connections`, { method: 'PUT', body: { executionSettings } });
-    toast(`/${role} agent saved`);
-    await refresh(true);
-  };
-  wrap.append(coreCard, memberAgentsCard(latestAgents?.agents ?? [], catalogRes?.catalog?.harnesses ?? [], saveAgent, fail), sharedWithCard(url, sharing), subteamsCard(url, fail));
 
-  // Channels: Joint Bob UI + Direct Phone/Relay Links + Telegram Group
-  const channelsCard = makeNode('section', 'team-card');
-  channelsCard.append(makeNode('h3', '', 'Channels & Direct Phone Links'));
-  const uiRow = makeNode('div', 'team-conn-row');
-  uiRow.append(makeNode('span', '', 'Joint Bob UI · Desktop & mobile workspace'), makeNode('span', 'team-pill state-done', 'Active'));
-  channelsCard.append(uiRow);
-  const chatDirectUrl = `${location.origin}/team/${encodeURIComponent(team.id)}`;
-  const settingsDirectUrl = `${location.origin}/team/${encodeURIComponent(team.id)}/settings`;
-  const linksBox = makeNode('div', 'team-direct-links');
-  linksBox.append(makeNode('p', 'team-muted', 'Works over Relay, Tailscale, or localhost (no subdomain needed). Open the Chat link on your phone and tap Share → Add to Home Screen for a 1-tap app icon.'));
-  for (const [label, href, testid] of [
-    ['Team Chat', chatDirectUrl, 'team-copy-chat-link'],
-    ['Team Settings', settingsDirectUrl, 'team-copy-settings-link'],
-  ]) {
-    const linkRow = makeNode('div', 'team-link-row');
-    const info = makeNode('div', 'team-link-info');
-    info.append(makeNode('strong', '', label), makeNode('code', 'team-link-url', href));
-    const copyBtn = makeButton('Copy link', testid, () => { void copyText(href, `${label} link copied`); });
-    copyBtn.className = 'ghost compact';
-    linkRow.append(info, copyBtn);
-    linksBox.append(linkRow);
-  }
-  channelsCard.append(linksBox);
-  channelsCard.append(makeNode('p', 'team-muted', "Telegram (the team's bot, your account and its groups) is in the Telegram tab."));
-  const reportCard = makeNode('section', 'team-card');
-  reportCard.append(makeNode('h3', '', 'Report link'), reportHost);
-  wrap.append(channelsCard, reportCard);
-
-  // System AI & Danger Zone
   const sysCard = makeNode('section', 'team-card');
   sysCard.append(makeNode('h3', '', 'Host & Danger Zone'), makeNode('p', 'team-muted', `Host: ${readiness.host.name} · Decision model: ${readiness.decision.model ?? 'not selected'} (${readiness.decision.ready ? 'ready' : 'unavailable'})`));
   const rowActions = makeNode('div', 'team-row-actions');
@@ -1063,11 +1186,20 @@ async function renderSettingsWorkspace(url, readiness) {
     deleteButton(team.id, team.name || hubTeams.get(team.id)?.clusterName || 'this team'),
   );
   sysCard.append(rowActions);
-  wrap.append(sysCard);
+  subPanes.get('general').pane.append(coreCard, sysCard);
+
+  // 2. Agents pane: Members' agents
+  subPanes.get('agents').pane.append(memberAgentsCard(latestAgents?.agents ?? [], catalogRes?.catalog?.harnesses ?? [], saveMemberAgent, fail));
+
+  // 3. Sharing & Sub-teams pane
+  subPanes.get('sharing').pane.append(sharedWithCard(url, sharing), subteamsCard(url, fail));
+
+  for (const { pane } of subPanes.values()) wrap.append(pane);
+  syncSubtabs();
 
   settingsWorkspacePanel.append(wrap);
   settingsWorkspacePanel.scrollTop = scroll;
-  settingsMirror.replaceChildren(makeNode('h2', '', 'Shared team settings · open the Channels & Settings tab inside your Team Workspace.'));
+  settingsMirror.replaceChildren(makeNode('h2', '', 'Shared team settings · open the Settings tab inside your Team Workspace.'));
 }
 
 /**
@@ -1137,15 +1269,23 @@ async function refresh(force = false) {
   }
   const teamId = select.value, url = base(), quiet = { quietStatuses: [404] };
   let loaded;
-  try { loaded = await Promise.all([api(url, quiet), api(`${url}/agents`, quiet), api(`${url}/readiness`, quiet)]); }
+  try {
+    loaded = await Promise.all([
+      api(url, quiet),
+      api(`${url}/agents`, quiet),
+      api(`${url}/readiness`, quiet),
+      api(`${url}/catalog`, quiet).catch(() => null),
+    ]);
+  }
   catch (e) {
     if (e.status === 404 && (mine !== generation || await noticeIfGone(teamId))) return;
     throw e;
   }
-  const [record, agents, readiness] = loaded;
+  const [record, agents, readiness, catalogRes] = loaded;
   if (mine !== generation || refreshRequest !== refreshGeneration) return;
   team = record.team;
   latestAgents = agents;
+  if (catalogRes) latestCatalog = catalogRes;
   const displayName = team.name || hubTeams.get(team.id)?.clusterName || 'Assistant Team';
   document.body.dataset.teamName = displayName;
   document.body.dataset.teamSubtitle = `${agents.agents.length} member${agents.agents.length === 1 ? '' : 's'} · Host: ${readiness.host.name}`;
@@ -1164,6 +1304,7 @@ async function refresh(force = false) {
   await Promise.all([
     renderMembersWorkspace(teamId, url, agents, readiness),
     renderMemoryWorkspace(url, agents),
+    redrawSettings ? renderChannelsWorkspace(url) : null,
     redrawSettings ? renderSettingsWorkspace(url, readiness) : null,
     redrawSettings ? renderTelegramWorkspace(url) : null,
     renderStoragePanel(storageWorkspacePanel, url, fail),
@@ -1180,8 +1321,9 @@ function syncTeamManifest(teamId) {
 }
 
 select.addEventListener('change', () => {
-  ++generation; stream?.close(); stream = undefined; team = undefined; latestAgents = null; latestRequests = []; lastMemberDetailSig = '';
+  ++generation; stream?.close(); stream = undefined; team = undefined; latestAgents = null; latestRequests = []; latestCatalog = null; lastMemberDetailSig = '';
   editingSettings = false; memoryDirty = false; memoryQuery = ''; error.textContent = ''; gone.hidden = true;
+  activeSettingsSubtab = 'general'; mountedShortTerm = { teamId: null, role: null, node: null };
   work?.stop(); work = undefined;
   syncMobile();
   const inTeam = Boolean(select.value);
@@ -1222,6 +1364,7 @@ select.addEventListener('change', () => {
   const here = generation, teamId = select.value;
   panels.assistants.append(makeLoading('Loading members…'));
   panels.memory.append(makeLoading('Loading memory…'));
+  channelsWorkspacePanel.append(makeLoading('Loading channels…'));
   settingsWorkspacePanel.append(makeLoading('Loading settings…'));
   telegramWorkspacePanel.append(makeLoading('Loading Telegram…'));
   storageWorkspacePanel.append(makeLoading('Loading storage…'));
@@ -1240,9 +1383,12 @@ select.addEventListener('change', () => {
       renderSidebarTeams();
       if (activeTeamTab === 'assistants' && latestAgents && team) {
         const detail = panels.assistants.querySelector('.team-detail');
+        const rail = panels.assistants.querySelector('.team-rail');
         if (detail && !document.querySelector('.team-modal-dialog[open]')) {
           const rows = latestAgents.agents.map(a => ({ role: a.role, assistantId: a.assistantId, profile: a.profile, readiness: a.readiness, coordinator: a.coordinator }));
-          drawMemberDetail(detail, teamId, rows, { host: { name: hubTeams.get(teamId)?.hostName ?? 'Host' } }, { skipIfUnchanged: true });
+          const hostReadiness = { host: { name: hubTeams.get(teamId)?.hostName ?? 'Host' } };
+          if (rail) updateMemberRail(rail, rows, detail, teamId, hostReadiness);
+          drawMemberDetail(detail, teamId, rows, hostReadiness, { skipIfUnchanged: true });
         }
       }
     },
@@ -1255,7 +1401,7 @@ select.addEventListener('change', () => {
   followTeam(teamId, here);
   refresh(true).catch(error => {
     // A spinner left turning would say the screen is still coming.
-    for (const panel of [panels.assistants, panels.memory, settingsWorkspacePanel, telegramWorkspacePanel, storageWorkspacePanel]) {
+    for (const panel of [panels.assistants, panels.memory, channelsWorkspacePanel, settingsWorkspacePanel, telegramWorkspacePanel, storageWorkspacePanel]) {
       panel.querySelector(':scope > [data-testid="team-loading"]')?.replaceWith(makeNode('p', 'team-error-inline', error.message));
     }
     fail(error);
@@ -1264,7 +1410,7 @@ select.addEventListener('change', () => {
 
 window.addEventListener('open-team-workspace', async event => {
   await loadTeams(false);
-  const tab = ['live', 'assistants', 'memory', 'storage', 'telegram', 'settings'].includes(event.detail?.tab) ? event.detail.tab : 'live';
+  const tab = ['live', 'assistants', 'memory', 'storage', 'telegram', 'channels', 'settings'].includes(event.detail?.tab) ? event.detail.tab : 'live';
   if (event.detail?.teamId) selectTeamById(event.detail.teamId, tab);
 });
 window.addEventListener('exit-team-context', () => exitTeamContext());

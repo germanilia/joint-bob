@@ -5,11 +5,12 @@ import { makeNode } from './relay-ui.js';
 const PLACES = [['teams', 'Teams'], ['threads', 'Threads'], ['chat', 'Chat'], ['settings', 'Settings']];
 /** The team sections reached from Settings, with what each one holds. */
 const SECTIONS = [
-  ['assistants', 'Members & Work', 'Who is on the team and what each one is doing'],
+  ['assistants', 'Members & Work', 'Who is on the team, their agent model, and what each one is doing'],
   ['memory', 'Memory', 'What the team keeps in mind'],
   ['storage', 'Storage', 'Where the memory lives, and its backups'],
   ['telegram', 'Telegram', "The team's bot, your account and its groups"],
-  ['settings', 'Channels & Settings', "Name, voice, members' agents, sharing, links and the report link"],
+  ['channels', 'Channels', 'Direct phone links and the report link'],
+  ['settings', 'Settings', "Name, voice, members' agents, sharing and sub-teams"],
 ];
 
 /** The bar, added to the page. `onPick` gets the place chosen. */
