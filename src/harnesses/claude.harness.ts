@@ -46,6 +46,7 @@ export default defineHarness({
   runtime: async () => (await import("./claude/runtime.js")).default,
   models: async () => (await import("./claude/models.js")).claudeModels(),
   fork: async () => (await import("./claude/fork.js")).snapshotClaudeFork,
+  deleteMessage: async () => (await import("./claude/delete-message.js")).deleteClaudeMessage,
   resources: async () => (await import("./claude/resources.js")).default,
   paths: {
     newSession: "claude:new",

@@ -34,6 +34,7 @@ import { sendError } from "../http-auth.js";
 import { flushReplicationOutbox } from "../maintenance.js";
 import { flushPushSubscriptionOutbox } from "../push-flush.js";
 import { ConversationForkError, forkLocalConversation } from "../conversation-fork.js";
+import { ConversationDeleteMessageError, deleteLocalConversationMessage } from "../conversation-delete-message.js";
 import { waitForOwnerTakeback } from "../conversation-takeback.js";
 import { assertProjectEditable, projectsWithSharedNames } from "../projects.js";
 import { broadcastToAllClients, broadcastToProject, scheduleReviewNotifications, send } from "../realtime.js";
@@ -227,6 +228,62 @@ app.post(["/api/cluster/sessions/fork", "/api/cluster/v2/runtime/sessions/fork"]
     response.status(201).json({ session });
   } catch (error) {
     if (error instanceof ConversationForkError) { sendError(response, error.status, error.message); return; }
+    next(error);
+  }
+});
+
+const sessionDeleteMessageSchema = z.object({
+  engine: registeredHarnessIdSchema,
+  sessionId: z.string().min(1).max(240),
+  messageId: z.string().min(1).max(240).optional(),
+  segmentIndex: z.number().int().min(0).optional(),
+  match: z.object({
+    role: z.enum(["user", "assistant", "toolResult", "error"]),
+    text: z.string().max(200_000),
+    occurrenceFromEnd: z.number().int().min(0).optional(),
+  }).strict().optional(),
+}).strict().refine((value) => Boolean(value.messageId || value.match), { message: "messageId or match is required" });
+
+app.delete("/api/projects/:projectId/sessions/messages", async (request, response, next) => {
+  try {
+    const project = await getProject(request.params.projectId);
+    if (!project) { sendError(response, 404, "Project not found"); return; }
+    const payload = sessionDeleteMessageSchema.parse(request.body);
+    const local = await getClusterNode();
+    const ownership = await getConversationOwnership(payload.engine, payload.sessionId);
+    if (ownership && ownership.ownerNodeId !== local.id) {
+      const peer = await getRuntimePeer(ownership.ownerNodeId);
+      if (!peer) throw new ConversationDeleteMessageError(409, "Conversation owner is unavailable");
+      let routed: globalThis.Response;
+      try {
+        routed = await runtimeFetch(`${peer.url}/api/cluster/sessions/delete-message`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...payload, projectId: project.id }), signal: AbortSignal.timeout(30_000),
+        });
+      } catch { throw new ConversationDeleteMessageError(409, "Conversation owner is unavailable; message delete was not confirmed"); }
+      response.status(routed.status).json(await routed.json());
+      if (routed.ok) broadcastToProject(project.id, { type: "sessionsChanged" });
+      return;
+    }
+    const authSession = response.locals.authSession as AuthSession;
+    const result = await deleteLocalConversationMessage(project, payload, { userId: authSession.userId, username: authSession.accountId });
+    response.json(result);
+  } catch (error) {
+    if (error instanceof ConversationDeleteMessageError) { sendError(response, error.status, error.message); return; }
+    next(error);
+  }
+});
+
+app.post(["/api/cluster/sessions/delete-message", "/api/cluster/v2/runtime/sessions/delete-message"], async (request, response, next) => {
+  try {
+    if (!response.locals.machineAuth) { sendError(response, 401, "Unauthorized"); return; }
+    const payload = sessionDeleteMessageSchema.safeExtend({ projectId: z.string().min(1) }).parse(request.body);
+    const project = await getProject(payload.projectId);
+    if (!project) { sendError(response, 404, "Project not found"); return; }
+    const result = await deleteLocalConversationMessage(project, payload);
+    response.json(result);
+  } catch (error) {
+    if (error instanceof ConversationDeleteMessageError) { sendError(response, error.status, error.message); return; }
     next(error);
   }
 });

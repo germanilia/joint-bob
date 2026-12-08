@@ -28,6 +28,7 @@ export default defineHarness({
   runtime: async () => (await import("./pi/runtime.js")).default,
   models: async () => (await import("./pi/models.js")).piModels(),
   fork: async () => (await import("./pi/fork.js")).snapshotPiFork,
+  deleteMessage: async () => (await import("./pi/delete-message.js")).deletePiMessage,
   resources: async () => (await import("./pi/resources.js")).default,
   paths: {
     newSession: "new",

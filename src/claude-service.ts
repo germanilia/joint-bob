@@ -77,7 +77,7 @@ function asRecord(value: unknown): UnknownRecord {
   return typeof value === "object" && value !== null ? (value as UnknownRecord) : {};
 }
 
-function blockText(content: unknown): string {
+export function blockText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   return content
@@ -211,11 +211,11 @@ export function appendLiveEvent(buffer: UnknownRecord[], payload: UnknownRecord)
   buffer.push({ ...payload });
 }
 
-function claudeMessageText(record: UnknownRecord): string {
+export function claudeMessageText(record: UnknownRecord): string {
   return blockText(asRecord(record.message).content);
 }
 
-function isClaudeLocalCommandMessage(text: string): boolean {
+export function isClaudeLocalCommandMessage(text: string): boolean {
   return /^<(?:local-command-[^>]+|command-(?:message|name|args))>/.test(text.trimStart());
 }
 
