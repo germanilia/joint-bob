@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.5 — 2026-12-09
+
+- **"Only mine" no longer hides a conversation whose message is still waiting:** a conversation counted as yours only once one of your messages had started, so a conversation whose first message was queued (or kept being retried) disappeared under **Only mine**. A waiting message now makes it yours straight away.
+
 ## 2.366.4 — 2026-12-08
 
 - **Cleaner team chat header, sub-team chiefs in Members & Work, threads loader, and scroll-to-bottom button:**

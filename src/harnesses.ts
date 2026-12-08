@@ -4,6 +4,7 @@ import os from "node:os";
 import { isInternalSession } from "./internal-sessions.js";
 import { titleCase } from "./session-title.js";
 import { projectConversationAuthors } from "./message-authors.js";
+import { projectQueuedAuthors } from "./prompt-queue.js";
 import { sessionClassificationOverrides, sessionColorOverrides, sessionDoneOverrides, sessionFeedbackOverrides, sessionTitleOverrides } from "./names.js";
 import { privateConversationVisible } from "./conversation-privacy.js";
 import { actingAccount } from "./account-context.js";
@@ -403,7 +404,14 @@ interface ConversationLabels {
 
 function conversationLabels(projectId: string): Promise<ConversationLabels> {
   return Promise.all([sessionTitleOverrides(), sessionColorOverrides(), sessionClassificationOverrides(), sessionDoneOverrides(), autoRespondListing(projectId), sessionFeedbackOverrides()])
-    .then(([overrides, colors, classifications, doneMarks, autoResponders, feedback]) => ({ overrides, colors, classifications, doneMarks, autoResponders, feedback, authors: projectConversationAuthors(projectId) }));
+    .then(([overrides, colors, classifications, doneMarks, autoResponders, feedback]) => ({ overrides, colors, classifications, doneMarks, autoResponders, feedback, authors: conversationAuthorIds(projectId) }));
+}
+
+/** Everyone who wrote in each conversation: recorded messages and messages still waiting to start. */
+function conversationAuthorIds(projectId: string): Map<string, string[]> {
+  const authors = projectConversationAuthors(projectId);
+  for (const [conversationId, queued] of projectQueuedAuthors(projectId)) authors.set(conversationId, [...new Set([...authors.get(conversationId) ?? [], ...queued])]);
+  return authors;
 }
 
 /**
