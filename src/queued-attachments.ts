@@ -4,19 +4,40 @@ import { fileText, type ImageDescriber } from "./attachment-digest.js";
 import type { QueuedPrompt } from "./prompt-queue.js";
 
 /**
+ * The stored attachment in the first folder that has it. A conversation's first message can be
+ * queued in the project folder before the conversation moves into its new worktree, and a worktree
+ * copy can leave out the attachments folder, so the file may still sit in the project folder.
+ * fix: "ENOENT … realpath …/worktrees/…/.joint-bob-attachments/…-image.png" (homeserver, 2026-12-08).
+ */
+async function storedAttachment(folders: string[], name: string): Promise<string> {
+  let missing: unknown;
+  for (const folder of folders) {
+    try {
+      const root = await realpath(path.join(folder, ".joint-bob-attachments"));
+      const local = await realpath(path.join(root, name));
+      if (path.dirname(local) !== root) throw new Error("Queued attachment escapes attachment directory");
+      return local;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      missing = error;
+    }
+  }
+  throw missing;
+}
+
+/**
  * Resolves a queued prompt's attachments for the harness. Without a describer the
  * images travel as bytes. With one, each image becomes a description and each
  * text file its contents, so the harness never holds the raw image in its history;
- * the paths stay in the prompt for an agent that needs the original.
+ * the paths stay in the prompt for an agent that needs the original. `folders` are
+ * searched in order: the conversation's folder first, then the project folder.
  */
-export async function queuedAttachments(cwd: string, prompt: QueuedPrompt, describe?: ImageDescriber) {
+export async function queuedAttachments(folders: string[], prompt: QueuedPrompt, describe?: ImageDescriber) {
   let text = prompt.promptText;
   const localPaths = new Map<string, string>();
   for (const original of prompt.attachmentPaths) {
     if (path.basename(path.dirname(original)) !== ".joint-bob-attachments") throw new Error("Queued attachment path is invalid");
-    const root = await realpath(path.join(cwd, ".joint-bob-attachments"));
-    const local = await realpath(path.join(root, path.basename(original)));
-    if (path.dirname(local) !== root) throw new Error("Queued attachment escapes attachment directory");
+    const local = await storedAttachment(folders, path.basename(original));
     localPaths.set(original, local);
     text = text.replaceAll(original, local);
   }
