@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.30 — 2026-12-08
+
+- **A Mac whose Xcode license is not accepted gets a clear worktree message instead of a server error:** macOS's git refuses to run until `sudo xcodebuild -license` is accepted, and sending a worktree's changes then failed as an unhandled server error. It now answers with a message telling the person to accept the license in Terminal on that Mac and try again.
+
 ## 2.363.29 — 2026-12-08
 
 - **The server log names why a Claude or Codex sign-in could not be checked, without quoting the provider:** 2.363.28 logged the failure's message, which can carry text from the provider's answer. The log now gives only a fixed reason such as `network`, `http-500`, `token-too-short` or `authority-busy`, and a test checks that the provider's answer stays out of the log.
