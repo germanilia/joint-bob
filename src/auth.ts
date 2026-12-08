@@ -135,6 +135,12 @@ function authDatabase(): DatabaseSync {
       secret_encrypted TEXT NOT NULL,
       expires_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS remote_mfa_enrollments (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      sender_node_id TEXT NOT NULL,
+      secret_encrypted TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS mfa_recovery_codes (
       user_id TEXT NOT NULL REFERENCES user_mfa(user_id) ON DELETE CASCADE,
       code_hash TEXT NOT NULL,
@@ -387,7 +393,7 @@ export function deleteLocalUser(userId: string, actorId?: string): void {
   db.exec("BEGIN IMMEDIATE");
   try {
     ended = endSessions(db, userId);
-    for (const table of ["user_mfa", "mfa_recovery_codes", "mfa_login_challenges", "mfa_enrollments"]) {
+    for (const table of ["user_mfa", "mfa_recovery_codes", "mfa_login_challenges", "mfa_enrollments", "remote_mfa_enrollments"]) {
       if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId);
     }
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'admin_transfers'").get()) db.prepare("DELETE FROM admin_transfers WHERE to_user_id = ?").run(userId);
@@ -547,9 +553,6 @@ export function authenticate(username: string, password: string, options: Authen
     throw new Error("Invalid username or password");
   }
   if (row.disabled === 1) throw new AuthError(403, "This account is disabled");
-  if (row.home_node_id !== null && options.requireMfa && row.remote_mfa !== 1) {
-    throw new AuthError(403, "Set up two-factor authentication on your home node before signing in here from a phone");
-  }
   rememberRoamingProof(db, row, password, row.password_salt);
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -659,6 +662,7 @@ export function changePassword(session: AuthSession, currentPassword: string, ne
     rememberRoamingProof(db, row, newPassword, salt);
     db.prepare("DELETE FROM mfa_login_challenges WHERE user_id = ?").run(session.userId);
     db.prepare("DELETE FROM mfa_enrollments WHERE user_id = ?").run(session.userId);
+    db.prepare("DELETE FROM remote_mfa_enrollments WHERE user_id = ?").run(session.userId);
     appendAuditEvent(db, { eventType: "auth.password.changed", actorType: "user", actorId: session.userId, entityType: "user", entityId: session.userId });
     db.exec("COMMIT");
   } catch (error) {
@@ -820,6 +824,80 @@ export async function completeMfaLogin(challenge: string, code: string, verifyRe
   });
 }
 
+export function gatewaySetupHomeNodeId(challenge: string): string | null {
+  const row = authDatabase().prepare(`SELECT users.home_node_id FROM mfa_login_challenges JOIN users ON users.id = user_id
+    WHERE challenge_hash = ? AND expires_at > ? AND users.disabled = 0`)
+    .get(digest(challenge), new Date().toISOString()) as { home_node_id: string | null } | undefined;
+  if (!row) throw new AuthError(401, "Sign-in expired. Go back and enter your password again");
+  return row.home_node_id;
+}
+
+export function remoteGatewaySetup(challenge: string, requireStarted = false): { userId: string; homeNodeId: string; accountId: string; proof: string } {
+  const db = authDatabase();
+  const row = db.prepare(`SELECT users.*, mfa_login_challenges.setup_secret_encrypted AS pending_secret FROM mfa_login_challenges JOIN users ON users.id = user_id
+    WHERE challenge_hash = ? AND expires_at > ? AND users.disabled = 0 AND users.home_node_id IS NOT NULL
+      AND users.remote_mfa = 0`).get(digest(challenge), new Date().toISOString()) as (UserRow & { pending_secret: string | null }) | undefined;
+  const proof = row && visitorSignInProof(row.id);
+  if (!row || !proof || (requireStarted && !row.pending_secret)) throw new AuthError(401, "Sign-in expired. Go back and enter your password again");
+  return { userId: row.id, homeNodeId: row.home_node_id!, accountId: accountIdForRow(db, row), proof };
+}
+
+export function saveRemoteGatewaySetup(challenge: string, secret: string): void {
+  remoteGatewaySetup(challenge);
+  authDatabase().prepare("UPDATE mfa_login_challenges SET setup_secret_encrypted = ? WHERE challenge_hash = ?")
+    .run(encryptSecretValue(secret), digest(challenge));
+}
+
+export function beginAccountMfaEnrollment(userId: string, proof: string, sender: string): { secret: string } {
+  return mfaAction(userId, db => {
+    const row = db.prepare("SELECT 1 FROM users WHERE id = ? AND home_node_id IS NULL AND disabled = 0").get(userId);
+    if (!row || !roamingProofValid(userId, proof)) throw new AuthError(401, "Sign-in expired. Go back and enter your password again");
+    if (mfaStatus(userId).enabled) throw new AuthError(409, "MFA is already enabled");
+    const secret = generateTotpSecret();
+    db.prepare("INSERT INTO remote_mfa_enrollments (user_id, sender_node_id, secret_encrypted, expires_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET sender_node_id = excluded.sender_node_id, secret_encrypted = excluded.secret_encrypted, expires_at = excluded.expires_at")
+      .run(userId, sender, encryptSecretValue(secret), new Date(Date.now() + 5 * 60_000).toISOString());
+    return { secret };
+  });
+}
+
+export function confirmAccountMfaEnrollment(userId: string, proof: string, sender: string, code: string): { recoveryCodes: string[] } {
+  const result = mfaAction(userId, db => {
+    if (!roamingProofValid(userId, proof)) throw new AuthError(401, "Sign-in expired. Go back and enter your password again");
+    const pending = db.prepare("SELECT secret_encrypted FROM remote_mfa_enrollments WHERE user_id = ? AND sender_node_id = ? AND expires_at > ?")
+      .get(userId, sender, new Date().toISOString()) as { secret_encrypted: string } | undefined;
+    if (!pending || mfaStatus(userId).enabled) throw new AuthError(401, "MFA setup expired. Start again");
+    const step = verifyTotp(decryptSecretValue(pending.secret_encrypted), code.replace(/\s/g, ""));
+    if (step === undefined) throw new AuthError(400, "Invalid authenticator code");
+    db.prepare("INSERT INTO user_mfa (user_id, secret_encrypted, last_used_step) VALUES (?, ?, ?)").run(userId, pending.secret_encrypted, step);
+    const recoveryCodes = replaceRecoveryCodes(db, userId);
+    const revoked = endSessions(db, userId);
+    db.prepare("DELETE FROM remote_mfa_enrollments WHERE user_id = ?").run(userId);
+    appendAuditEvent(db, { eventType: "auth.mfa.enabled", actorType: "user", actorId: userId, entityType: "user", entityId: userId });
+    return { recoveryCodes, revoked };
+  });
+  if (result.revoked.length) authSessionEvents.emit("revoked", result.revoked);
+  return { recoveryCodes: result.recoveryCodes };
+}
+
+export function completeRemoteGatewaySetup(challenge: string, code: string, recoveryCodes: string[]): { session: AuthSession; recoveryCodes: string[] } {
+  const visitor = remoteGatewaySetup(challenge);
+  const db = authDatabase();
+  return mfaAction(visitor.userId, db => {
+    const pending = db.prepare("SELECT setup_secret_encrypted FROM mfa_login_challenges WHERE challenge_hash = ? AND expires_at > ?")
+      .get(digest(challenge), new Date().toISOString()) as { setup_secret_encrypted: string | null } | undefined;
+    if (!pending?.setup_secret_encrypted) throw new AuthError(401, "MFA setup expired. Start again");
+    const step = verifyTotp(decryptSecretValue(pending.setup_secret_encrypted), code.replace(/\s/g, ""));
+    if (step === undefined) throw new AuthError(400, "Invalid authenticator code");
+    const claimed = db.prepare("DELETE FROM mfa_login_challenges WHERE challenge_hash = ? AND expires_at > ?").run(digest(challenge), new Date().toISOString());
+    if (claimed.changes !== 1) throw new AuthError(401, "Sign-in expired. Go back and enter your password again");
+    db.prepare("INSERT INTO user_mfa (user_id, secret_encrypted, last_used_step) VALUES (?, ?, ?)").run(visitor.userId, pending.setup_secret_encrypted, step);
+    db.prepare("UPDATE users SET remote_mfa = 1 WHERE id = ?").run(visitor.userId);
+    const row = db.prepare("SELECT * FROM users WHERE id = ? AND disabled = 0").get(visitor.userId) as UserRow | undefined;
+    if (!row) throw new AuthError(401, "Sign-in expired. Go back and enter your password again");
+    return { session: createLoginSession(db, row), recoveryCodes };
+  });
+}
+
 // A gateway password proof can enroll MFA, but cannot open an app session until TOTP is proven.
 function pendingGatewaySetup(db: DatabaseSync, challenge: string): UserRow {
   const row = db.prepare(`SELECT users.* FROM mfa_login_challenges JOIN users ON users.id = user_id
@@ -890,6 +968,7 @@ function invalidateOtherLogins(db: DatabaseSync, session: AuthSession): string[]
   db.prepare("DELETE FROM login_sessions WHERE user_id = ? AND id <> ?").run(session.userId, session.id);
   db.prepare("DELETE FROM mfa_login_challenges WHERE user_id = ?").run(session.userId);
   db.prepare("DELETE FROM mfa_enrollments WHERE user_id = ?").run(session.userId);
+  db.prepare("DELETE FROM remote_mfa_enrollments WHERE user_id = ?").run(session.userId);
   return revoked.map(row => row.id);
 }
 

@@ -22,6 +22,61 @@ function gatewayPost(port: number, host: string, endpoint: string, body: unknown
   });
 }
 
+test("a visitor enrolls MFA on their home node through the phone gateway before receiving a session", { timeout: 150_000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "remote-mfa-enroll-"));
+  const envA = await seedDevEnvironment(path.join(root, "a"), 1, { username: "ana" });
+  const envB = await seedDevEnvironment(path.join(root, "b"), 1, { username: "ben" });
+  const a = envA.nodes[0], b = envB.nodes[0];
+  const home = await startDevNode(envA, a), visitor = await startDevNode(envB, b);
+  const dbB = fixtureDatabase(b), dbA = fixtureDatabase(a);
+  try {
+    const sa = await signIn(envA, a), sb = await signIn(envB, b);
+    const created = await api<{ snapshot: { body: { clusterId: string } } }>(a, sa, "POST", "/clusters", { name: "MFA enrollment" });
+    const invitation = await api<{ link: string }>(a, sa, "POST", `/clusters/${created.body.snapshot.body.clusterId}/invitations`, { expectedEpoch: 1 });
+    assert.equal((await api(b, sb, "POST", "/clusters/join", { link: invitation.body.link, requestId: randomUUID() })).status, 201);
+    const deadline = Date.now() + 45_000;
+    while (!dbB.prepare("SELECT 1 FROM users WHERE username='ana' AND home_node_id IS NOT NULL").get()) {
+      assert.ok(Date.now() < deadline, "visitor receives account");
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    assert.equal((await fetch(`${b.url}/api/relay/serving`, { method: "PUT", headers: { Cookie: sb.cookie, "X-CSRF-Token": sb.csrfToken, "Content-Type": "application/json" }, body: JSON.stringify({ enabled: true, origin: `http://localhost:${b.port}`, environment: "test", requestsEnabled: true, maxMachines: 10, monthlyCapGb: 0, alertTopic: "" }) })).status, 204);
+    const relays = await api<{ local: { name: string } }>(b, sb, "GET", "/relays");
+    const host = `${relays.body.local.name}.localhost:${b.port}`;
+    assert.equal((await gatewayPost(b.port, host, "/login", { username: "ana@example.test", password: "wrong" })).status, 401);
+    const login = await gatewayPost(b.port, host, "/login", { username: "ana@example.test", password: envA.password });
+    assert.equal(login.status, 200, JSON.stringify(login.body));
+    assert.equal(login.body.mfaSetupRequired, true);
+    assert.equal(login.cookie, undefined, "password alone grants no session");
+    const accountId = dbB.prepare("SELECT account_id FROM users WHERE username='ana'").get() as { account_id: string };
+    assert.equal((await signedNodeRequest(envB, b, a, "POST", "/api/cluster/v2/accounts/mfa/enroll", { accountId: accountId.account_id, proof: "0".repeat(64) })).status, 401, "machine identity cannot enroll without password proof");
+    assert.equal((await gatewayPost(b.port, host, "/login/mfa/confirm", { challenge: login.body.challenge, code: "123456" })).status, 401, "confirmation cannot start before enrollment");
+    assert.equal((await api(b, sb, "PUT", "/relays/settings", { otherUsersPhoneSignIn: false })).status, 200);
+    assert.equal((await gatewayPost(b.port, host, "/login/mfa/setup", { challenge: login.body.challenge })).status, 403, "phone opt-out also blocks enrollment");
+    assert.equal((await api(b, sb, "PUT", "/relays/settings", { otherUsersPhoneSignIn: true })).status, 200);
+    const setup = await gatewayPost(b.port, host, "/login/mfa/setup", { challenge: login.body.challenge });
+    assert.equal(setup.status, 200, JSON.stringify(setup.body));
+    assert.equal((await gatewayPost(b.port, host, "/login/mfa/confirm", { challenge: login.body.challenge, code: "00000" })).status, 400);
+    const beforeSync = (dbB.prepare("SELECT updated_at FROM users WHERE username='ana'").get() as { updated_at: string }).updated_at;
+    const confirmed = await gatewayPost(b.port, host, "/login/mfa/confirm", { challenge: login.body.challenge, code: fixtureTotp(setup.body.secret) });
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+    assert.equal(confirmed.body.recoveryCodes.length, 10);
+    assert.match(String(confirmed.cookie), /__Host-/, "only proven TOTP grants a session");
+    assert.equal(dbA.prepare("SELECT count(*) n FROM user_mfa").get()!.n, 1, "factor belongs to home");
+    assert.equal(dbA.prepare("SELECT count(*) n FROM mfa_recovery_codes").get()!.n, 10, "recovery codes belong to home");
+    assert.equal(dbB.prepare("SELECT count(*) n FROM mfa_recovery_codes").get()!.n, 0);
+    while ((dbB.prepare("SELECT updated_at FROM users WHERE username='ana'").get() as { updated_at: string }).updated_at === beforeSync) {
+      assert.ok(Date.now() < deadline + 45_000, "home factor syncs to visitor");
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    assert.equal((dbB.prepare("SELECT remote_mfa FROM users WHERE username='ana'").get() as { remote_mfa: number }).remote_mfa, 1);
+    assert.equal(dbB.prepare("SELECT count(*) n FROM login_sessions WHERE user_id=(SELECT id FROM users WHERE username='ana')").get()!.n, 1, "factor sync preserves the new visitor session");
+  } finally {
+    dbA.close(); dbB.close();
+    await stopDevNode(home); await stopDevNode(visitor);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("legacy visitors without a synced key use home verification; recovery codes and opt-outs stay authoritative", { timeout: 150_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "remote-mfa-"));
   const envA = await seedDevEnvironment(path.join(root, "a"), 1, { username: "ana" });
