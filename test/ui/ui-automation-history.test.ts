@@ -94,7 +94,28 @@ test("a webhook's conversations stay in their own group and folder, out of To re
   assert.deepEqual(before?.automation, { kind: "webhook", id: created.body.automation.id, name: "Log reports" });
   await page.locator("#workspaceInboxButton").click();
   const folder = page.locator('[data-testid="workspace-team-folder"]', { hasText: "Log reports" });
+  // Automations & teams start folded: the heading counts the folders, and opening it is kept over a reload.
+  const foldersToggle = page.getByTestId("workspace-group-toggle-team-folders");
+  await foldersToggle.waitFor();
+  assert.equal(await foldersToggle.getAttribute("aria-expanded"), "false");
+  assert.match(await foldersToggle.innerText(), /Automations & teams\s*\d+/);
+  assert.equal(await page.locator('[data-testid="workspace-team-folder"]').count(), 0, "folded by default");
+  await foldersToggle.click();
   await folder.waitFor();
+  await foldersToggle.click();
+  await page.waitForFunction(() => !document.querySelector('[data-testid="workspace-team-folder"]'));
+  await page.reload();
+  await page.waitForFunction(() => !document.body.classList.contains("booting"));
+  await page.locator("#workspaceInboxButton").click();
+  await foldersToggle.waitFor();
+  assert.equal(await page.locator('[data-testid="workspace-team-folder"]').count(), 0, "a folded choice is kept");
+  await foldersToggle.click();
+  await folder.waitFor();
+  await page.reload();
+  await page.waitForFunction(() => !document.body.classList.contains("booting"));
+  await page.locator("#workspaceInboxButton").click();
+  await folder.waitFor();
+  assert.equal(await foldersToggle.getAttribute("aria-expanded"), "true", "the opened choice is kept");
   const inGroups = await page.locator('[data-testid="workspace-group-row"]').allInnerTexts();
   assert.ok(!inGroups.some(text => /Log error payment/i.test(text)), `not in the person's groups: ${inGroups.join(" | ")}`);
   await folder.click();

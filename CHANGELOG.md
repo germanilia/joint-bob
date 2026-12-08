@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.365.0 — 2026-12-08
+
+- **Automations & teams start folded in the Inbox:** the group at the bottom of the Inbox list, which holds one folder per team and automation, is now folded by default, so a long list of schedules no longer pushes down under your own conversations. Its heading shows how many folders it holds and opens or folds it like Scheduled, Earlier and Done; once you open or fold it, this browser keeps your choice.
+
 ## 2.364.3 — 2026-12-08
 
 - **A team turn whose message the Guardian redacted no longer fails:** when the Guardian removed a secret value from a team request before the agent saw it (for example a secret label that matched a stored value), the agent answered normally, but Joint Bob looked for the original wording in the conversation, did not find it and stopped the team with "Assistant response could not be confirmed". The turn is now also confirmed by the message as the Guardian redacted it.

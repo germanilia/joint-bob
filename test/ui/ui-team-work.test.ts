@@ -174,6 +174,8 @@ test('a team\'s conversations are in its own Inbox folder, which opens to all of
   await page.waitForFunction(() => !document.body.classList.contains('booting'));
   await page.locator('#workspaceInboxButton').click();
   const folder = page.locator('[data-testid="workspace-team-folder"]');
+  // Automations & teams start folded.
+  await page.getByTestId('workspace-group-toggle-team-folders').click();
   await folder.waitFor();
   assert.match(await folder.innerText(), /Folder team/);
   const inGroups = await page.locator('[data-testid="workspace-group-row"]').allInnerTexts();
