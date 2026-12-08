@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.364.1 — 2026-12-08
+
+- **Cancelling a team request no longer sends an error report:** when a person cancelled team work while that member's message still waited in its conversation queue, the waiting message was refused with "Assignment is not executable" and an automatic server error report was sent. The cancelled message is now dropped with a warning and nothing is reported. If team work is refused for another reason, the message now names the assignment's state.
+
 ## 2.364.0 — 2026-12-08
 
 - **Attach files in a team's chat:** the paperclip beside a team's message box attaches up to 5 files of at most 10 MB each. The team's machine keeps them in the team's project, and the member who takes the message reads each file, including the full text of a text file such as `.md`. With a Telegram group, the group sees the files by name only. A file sent to the group on Telegram reaches the team the same way, and a `.md` document is now read as text even when Telegram labels it only as bytes. You can hand a setup guide to the Chief and it proposes the members it describes.

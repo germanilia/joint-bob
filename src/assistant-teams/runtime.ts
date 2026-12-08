@@ -59,11 +59,15 @@ export async function teamConversation(projectId: string, conversationId: string
     JOIN assistant_team_agents a ON a.team_id=c.team_id AND a.assistant_id=c.assistant_id
     WHERE c.project_id=? AND c.conversation_id=?`).get(projectId, conversationId) as { teamId: string; role: TeamRole; subjectId: string } | undefined ?? null;
 }
+export class AssignmentCancelledError extends TeamError {}
 export async function validateTeamAssignment(assignment: TeamAssignment) {
   const stored = await getTeamAssignment(assignment.id);
   if (!stored || !isDeepStrictEqual(stored, assignment)) throw new TeamError('Invalid or stale team assignment', 403);
   const member = await requireTeamExecution(stored.teamId, stored.requestedBy);
-  if (!stored.subjectId || !['accepted', 'queued', 'running'].includes(stored.state)) throw new TeamError('Assignment is not executable', 409);
+  // A person cancelled the work while its prompt still waited in the conversation queue: the prompt is dropped, nothing failed.
+  // fix: "Prompt queue failed in pi:… Assignment is not executable" (Contigos, 2026-12-08).
+  if (stored.state === 'cancelled') throw new AssignmentCancelledError('Team assignment was cancelled', 409);
+  if (!stored.subjectId || !['accepted', 'queued', 'running'].includes(stored.state)) throw new TeamError(`Assignment is not executable (${stored.state})`, 409);
   const team = await getTeam(stored.teamId);
   const agent = (await listTeamAgents(team.id)).find(a => a.role === stored.role);
   // A member is the picked assistant itself, on the team's machine, with everything it has.

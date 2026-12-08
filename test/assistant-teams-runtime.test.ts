@@ -15,7 +15,7 @@ import { addClusterLocalMember } from '../src/cluster-accounts.js';
 import { createMembershipCluster } from '../src/cluster-membership.js';
 import { requireClusterMember } from '../src/assistant-teams/access.js';
 import { teamDatabase, createTeam, prepareTeamProject, insertTeamAssignment } from '../src/assistant-teams/store.js';
-import { runTeamTurn, teamConversation, teamAssignmentDestination, teamQueuedTurn } from '../src/assistant-teams/runtime.js';
+import { runTeamTurn, teamConversation, teamAssignmentDestination, teamQueuedTurn, AssignmentCancelledError } from '../src/assistant-teams/runtime.js';
 import { getPersonalAssistant, getPersonalAssistantSourceHistory, savePersonalAssistant, beginPersonalAssistantTurn } from '../src/personal-assistants.js';
 import { DEFAULT_GUARDIAN_SETTINGS } from '../src/guardian/rules.js';
 import { PRODUCTION_RULE } from '../src/guardian/production-rule.js';
@@ -68,10 +68,10 @@ test('picked members with free roles keep their own settings; assignment and mac
   await assert.rejects(teamQueuedTurn(team.projectId, resolved.destination.sessionId, assignment.requestId, second.accountId), /member mismatch/);
   await assert.rejects(teamQueuedTurn(team.projectId, resolved.destination.sessionId, assignment.requestId, second.accountId, account, 'different'), /server-issued/);
   await assert.rejects(runTeamTurn({ assignment: { ...assignment, role: 'bob' }, message: 'hello' }), /assignment/i);
-  for (const change of [{ subjectId: null }, { state: 'cancelled' as const }]) {
+  for (const [change, refusal] of [[{ subjectId: null }, /not executable \(accepted\)/], [{ state: 'waiting_for_human' as const }, /not executable \(waiting_for_human\)/], [{ state: 'cancelled' as const }, AssignmentCancelledError]] as const) {
     const blocked = { ...assignment, ...change, id: randomUUID(), requestId: randomUUID() };
     await insertTeamAssignment(blocked);
-    await assert.rejects(runTeamTurn({ assignment: blocked, message: 'must not run' }), /not executable/);
+    await assert.rejects(runTeamTurn({ assignment: blocked, message: 'must not run' }), refusal);
   }
   db.prepare('UPDATE assistant_teams SET host_node_id=? WHERE id=?').run(randomUUID(), team.id);
   await assert.rejects(runTeamTurn({ assignment, message: 'hello' }), /host|machine/i);
