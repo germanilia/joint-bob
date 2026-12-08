@@ -10,6 +10,9 @@ import { state } from './state.js';
 import { attachMentionPicker, leadingMention } from './team-mentions.js';
 import { createTeamFilePicker } from './team-files.js';
 
+/** Per-browser marker of the last team message read here; it draws the Unread divider and counters. */
+export const TEAM_READ_KEY = 'jb.team.readAt.';
+
 /** Initials on a colour that is always the same for the same name. */
 function avatar(name) {
   const words = String(name).replace(/\s*\([^)]*\)\s*$/, '').replace(/^\//, '').trim().split(/[\s._-]+/).filter(Boolean);
@@ -504,7 +507,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     sending.hidden = !sending.childElementCount;
   }
 
-  const getReadAt = () => { try { return localStorage.getItem(`jb.team.readAt.${teamId}`); } catch { return null; } };
+  const getReadAt = () => { try { return localStorage.getItem(TEAM_READ_KEY + teamId); } catch { return null; } };
   let readAt = getReadAt();
   let newestAt = null;
   let replyTarget = null;
@@ -529,7 +532,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   }
   function markAllRead(at = newestAt || new Date().toISOString()) {
     readAt = at;
-    try { localStorage.setItem(`jb.team.readAt.${teamId}`, at); } catch { /* ignore private mode */ }
+    try { localStorage.setItem(TEAM_READ_KEY + teamId, at); } catch { /* ignore private mode */ }
     window.dispatchEvent(new CustomEvent('team-read-updated', { detail: { teamId, readAt: at } }));
     renderThread();
   }

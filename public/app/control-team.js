@@ -6,7 +6,7 @@ import { renderTeamTelegram } from './control-team-telegram.js';
 import { renderTeamReportLink } from './control-team-report-link.js';
 import { memberAgentsCard } from './control-team-agents.js';
 import { subteamsCard } from './control-team-subteams.js';
-import { createTeamWork, SETUP_OPENER } from './control-team-work.js';
+import { createTeamWork, SETUP_OPENER, TEAM_READ_KEY } from './control-team-work.js';
 import { makeLoading, openExecutionDetailModal, openMemberConnectionsModal } from './control-team-modals.js';
 import { applyNewTeamStorage, openNewTeamWizard, renderStoragePanel, shortTermBlock } from './control-team-storage.js';
 import { openConversation } from './control-center.js';
@@ -76,7 +76,17 @@ sidebarAlerts.dataset.testid = 'team-sidebar-alerts';
 const alertsHeader = makeNode('div', 'team-sidebar-alerts-head');
 const alertsIcon = makeNode('span', 'team-sidebar-alerts-icon');
 alertsIcon.setAttribute('aria-hidden', 'true');
-alertsIcon.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
+{
+  // Built as real SVG nodes, never from markup strings.
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  for (const [name, value] of Object.entries({ viewBox: '0 0 24 24', width: '14', height: '14', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) svg.setAttribute(name, value);
+  for (const d of ['M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9', 'M13.73 21a2 2 0 0 1-3.46 0']) {
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    line.setAttribute('d', d);
+    svg.append(line);
+  }
+  alertsIcon.append(svg);
+}
 const alertsCount = makeNode('span', 'team-sidebar-alerts-badge');
 alertsCount.dataset.testid = 'team-sidebar-alerts-count';
 alertsCount.hidden = true;
@@ -270,7 +280,7 @@ export async function openTeamPicker() {
   if (teamId) selectTeamById(teamId);
 }
 
-const readAtOf = teamId => { try { return localStorage.getItem(`jb.team.readAt.${teamId}`); } catch { return null; } };
+const readAtOf = teamId => { try { return localStorage.getItem(TEAM_READ_KEY + teamId); } catch { return null; } };
 const unreadCountOf = item => {
   const times = item.status?.activityTimes ?? [];
   if (!times.length) return 0;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.2 — 2026-12-08
+
+- **Releases publish again after the team alerts update:** the Alerts bell in the Teams sidebar is now built as SVG nodes instead of markup, and the per-browser marker of the last team message read uses a named key like the other display preferences. Neither changes what you see; 2.366.0 and 2.366.1 were not published because these two checks failed.
+
 ## 2.366.1 — 2026-12-08
 
 - **A message sent with an image as a conversation starts in a new worktree now runs:** the first message was saved, with its image, in the project folder before the conversation moved into its worktree. The worktree copy leaves out a large attachments folder, so the image was not there and the message failed with "ENOENT: no such file or directory, realpath …" each time it was tried. A queued message now also finds its attachments in the project folder.
