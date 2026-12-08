@@ -178,3 +178,18 @@ test("failed Pi stop preserves recovery and forces a bounded service restart", a
     for (const record of await listPendingUpdateRecoveries()) await completeUpdateRecovery(record.id);
   }
 });
+
+test("macOS EPERM for a group of zombies counts as a stopped group", async (t) => {
+  const child = { pid: 424242, exitCode: null as number | null, signalCode: null };
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  t.after(() => Object.defineProperty(process, "platform", platform));
+  const signals: Array<string | number | undefined> = [];
+  t.mock.method(process, "kill", (_pid: number, signal?: string | number) => {
+    signals.push(signal);
+    child.exitCode = 0;
+    throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+  });
+  await stopProcessGroup(child as never, "Claude");
+  assert.deepEqual(signals, ["SIGTERM", 0]);
+});

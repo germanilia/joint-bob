@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.36 — 2026-12-08
+
+- **Stopping a Claude turn on a Mac no longer fails with "kill EPERM":** when a queued message interrupted a Claude turn that had just finished, macOS refused the stop signal because the finished Claude process was not cleaned up yet, and the queued message failed with an error report. Joint Bob now treats that answer as a process group that has already stopped.
+
 ## 2.363.35 — 2026-12-08
 
 - **Merging a worktree no longer fails with "no such file or directory" while a test run in it cleans up:** the merge lists the worktree's files and then reads each one. When a command in the worktree removed a file in between, such as a test build folder it deletes when it finishes, the merge stopped with a server error. A file that disappears during the scan now counts as gone, the same as a file that was not there.

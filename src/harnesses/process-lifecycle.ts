@@ -10,7 +10,11 @@ function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
     process.kill(-pid, signal);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ESRCH") return false;
+    // macOS answers EPERM, not ESRCH, when every process left in the group is
+    // a zombie, such as a leader that just exited and is not reaped yet.
+    if (code === "EPERM" && process.platform === "darwin") return false;
     throw error;
   }
 }
