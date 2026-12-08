@@ -93,14 +93,16 @@ app.get("/api/guardian/laya", requireAdmin, async (_request, response, next) => 
 
 /** An admitted machine's Jev check for this relay's rules, asked here with this relay's own key. */
 app.post(GUARDIAN_ASK_PATH, async (request, response, next) => {
+  const abort = new AbortController();
+  response.on("close", () => abort.abort());
   try {
     if (response.locals.machineProtocol !== 2 || typeof response.locals.machineNodeId !== "string") { sendError(response, 401, "Unauthorized"); return; }
     const { body } = guardianAskSchema.parse(request.body);
-    const abort = new AbortController();
-    response.on("close", () => abort.abort());
     const answer = await answerRelayGuardian(await clusterV2Database(), response.locals.machineNodeId, body, abort.signal);
     response.status(answer.status).type("json").send(await answer.text());
   } catch (error) {
+    // The asking machine hung up, which cancelled the Jev call: nobody is left to answer.
+    if (abort.signal.aborted) return;
     if (error instanceof RelayGuardianRefused) { sendError(response, error.statusCode, error.message); return; }
     failed(response, next, error);
   }
