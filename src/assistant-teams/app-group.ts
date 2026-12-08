@@ -25,6 +25,8 @@ function latestInSubject(chatId: string, teamId: string, subjectId: string, db: 
 
 /** Telegram's updates are positive; a message from the app gets a negative one, the same for the same request. */
 const appUpdateId = (requestId: string): number => -Number.parseInt(createHash('sha256').update(requestId).digest('hex').slice(0, 13), 16);
+/** Telegram refuses a text message longer than this (counted in UTF-16 code units, like String.length). */
+const TELEGRAM_TEXT_LIMIT = 4096;
 
 /** Posts the person's message to the group and hands it to the team. The same request ID is posted once. */
 export async function postAppMessageToTeamGroup(member: TeamMember, chatId: string, input: TeamAppMessageInput): Promise<TeamAppMessage> {
@@ -38,12 +40,14 @@ export async function postAppMessageToTeamGroup(member: TeamMember, chatId: stri
   const replyTo = input.subjectId ? latestInSubject(chatId, member.teamId, input.subjectId, db) : null;
   // A member chosen in the app is called as it would be in the group.
   const text = `${input.role ? `/${input.role} ` : ''}${input.message}`;
+  const posted = `${member.username} (app): ${text}`;
+  if (posted.length > TELEGRAM_TEXT_LIMIT) throw new TeamError(`This message is too long for the team's Telegram group: ${posted.length} characters, the most is ${TELEGRAM_TEXT_LIMIT}. Shorten it or send it in parts.`, 413);
   const connection = await teamTelegramConnection(member.teamId);
   const token = connection && secretAccountVariable([connection.token_account_id], TELEGRAM_TOKEN_VARIABLE);
   if (!token) throw new TeamError("The team's Telegram bot is not connected, so the message could not reach its group", 409);
   const response = await fetch(`${process.env.JOINT_BOB_TELEGRAM_API || 'https://api.telegram.org'}/bot${token}/sendMessage`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15_000),
-    body: JSON.stringify({ chat_id: chatId, text: `${member.username} (app): ${text}`, ...(replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}) }),
+    body: JSON.stringify({ chat_id: chatId, text: posted, ...(replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}) }),
   });
   const answer = await response.json().catch(() => ({})) as { ok?: boolean; description?: string; result?: { message_id?: number } };
   const messageId = answer.result?.message_id;

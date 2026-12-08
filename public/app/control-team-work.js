@@ -757,14 +757,16 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     const pending = showPending(message, 'Sending…');
     text.value = '';
     try {
-      const { request } = await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role: target.value || null, message, ...(focus ? { subjectId: focus } : {}), ...(chat.defaultChat ? { chat: true } : {}) } });
+      const { request } = await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', quietStatuses: [413], body: { role: target.value || null, message, ...(focus ? { subjectId: focus } : {}), ...(chat.defaultChat ? { chat: true } : {}) } });
       // Posted to the group, it shows as soon as the chat is read again; a request shows as its own entry.
       if (request) { pending.dataset.requestId = request.id; dropDelivered(); }
       await refresh();
       thread.scrollTop = thread.scrollHeight;
     } catch (error) {
       if (!text.value.trim()) text.value = message;
-      throw error;
+      // Too long for the team's Telegram group: the person shortens it, nothing to report.
+      if (error.status !== 413) throw error;
+      toast(error.cause.message, 8000, 'warning');
     } finally {
       pending.remove();
       sending.hidden = !sending.childElementCount;
