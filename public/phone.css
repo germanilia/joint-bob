@@ -437,11 +437,11 @@
 
   /* ---------- Teams: the same Paper page as Bob's, a tab of its own ---------- */
   /* The title is Teams (control-phone.js); Teams is a tab, so the head has no Back, and the team picker is one pill under it. */
-  body.focus-ui.team-context-active .phone-view-bar { padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 0; border-bottom: 0; background: var(--panel); }
+  body.focus-ui.team-context-active .phone-view-bar { padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 6px; border-bottom: 0; background: var(--panel); }
   body.focus-ui.team-context-active .phone-view-bar > button { display: none; }
-  body.focus-ui.team-context-active .phone-view-bar > b { font: 400 24px/1.15 var(--serif); color: var(--heading); }
-  body.focus-ui .team-phone-context { padding: 8px 16px 4px; background: var(--panel); font-size: 0; }
-  body.focus-ui .team-phone-context select { min-height: 44px; padding: 0 36px 0 16px; border-radius: 22px; font-size: 15px; }
+  body.focus-ui.team-context-active .phone-view-bar > b { display: inline-flex; align-items: baseline; gap: 10px; min-width: 0; font: 400 24px/1.15 var(--serif); color: var(--heading); }
+  body.focus-ui.team-context-active .phone-view-team { font: 500 15px/1.2 var(--sans); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  body.focus-ui .team-phone-context { display: none !important; }
   /* The sections of a team are a quiet row of tabs; the way back to Personal Bob is Bob's own tab below. */
   body.focus-ui .team-workspace-tabs { gap: 2px; padding: 0 10px; background: var(--panel); scrollbar-width: none; }
   body.focus-ui .team-workspace-tabs::-webkit-scrollbar { display: none; }

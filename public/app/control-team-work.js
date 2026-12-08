@@ -84,13 +84,13 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   const automationsList = makeNode('div', 'team-work-automations'); automationsList.dataset.testid = 'team-work-automations';
   const signInList = makeNode('div', 'team-work-signins'); signInList.dataset.testid = 'team-work-signins';
   const form = makeNode('div', 'team-work-form');
-  const target = makeNode('select'); target.dataset.testid = 'team-work-role'; target.setAttribute('aria-label', 'Send to');
   const text = makeNode('textarea'); text.dataset.testid = 'team-work-message'; text.rows = 1; text.placeholder = 'Message your team…';
   let timer;
   let lastRequests = [];
   /** The chat around the requests, from a host that has it: the default Telegram group, its other messages, and who wrote what. */
   let chat = { defaultChat: null, messages: [], authors: {} };
   let roster = [];
+  let subteams = [];
   /** The conversation the page is showing and replies go to; null shows all and lets the team file each message. */
   let focus = null;
   let access = [];
@@ -107,6 +107,9 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   let seenEntries = null;
   /** The phone's Threads place: every conversation, to pick the one the chat shows. */
   const threads = makeNode('div', 'team-threads'); threads.dataset.testid = 'team-threads';
+  const threadsLoading = makeLoading('Loading threads…');
+  threadsLoading.classList.add('team-loading-center');
+  threads.append(threadsLoading);
   let threadsSignature = '';
   /** Each spoken answer's player, kept so redrawing the thread neither fetches the audio again nor stops it. */
   const players = new Map();
@@ -440,7 +443,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   function renderSide(allAccess) {
     const proposed = proposals.flatMap(proposal => proposal.changes);
     const name = teamName() || proposed.find(change => change.kind === 'rename_team')?.name;
-    const signature = JSON.stringify([name, roster, proposals.map(p => p.id), allAccess.map(r => [r.id, r.state]), automations, conversations(), focus]);
+    const signature = JSON.stringify([name, roster, subteams, proposals.map(p => p.id), allAccess.map(r => [r.id, r.state]), automations, conversations(), focus]);
     if (signature === sideSignature) return;
     sideSignature = signature;
     sideSummary.replaceChildren(makeNode('span', '', name || 'Your team'), makeNode('small', 'team-muted', setupStatus()));
@@ -449,6 +452,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       ...sideSection('Members', [
         ...roster.map(member => sideMember(member.name || `/${member.role}`, member.coordinator ? 'Coordinates the team' : `/${member.role}`,
           allAccess.filter(req => req.targetRole === member.role && req.state !== 'declined'))),
+        ...subteams.map(sub => sideMember(sub.chief?.name?.trim() || (sub.chief?.role ? `/${sub.chief.role}` : 'Chief'), `Chief of ${sub.name}`)),
         ...proposed.filter(change => change.kind === 'create_member').map(change => sideMember(change.name, 'proposed')),
       ]),
       ...sideSection('Automations', automations.map(entry => sideMember(entry.name, `${entry.trigger === 'schedule' ? 'Schedule' : 'Webhook'} · ${entry.enabled ? 'active' : 'paused'}`))),
@@ -813,16 +817,11 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
 
   function setMembers(next) {
     roster = next;
-    const chosen = target.value;
-    const label = member => `${member.coordinator ? `Chief (/${member.role})` : `/${member.role}`}${member.name ? ` — ${member.name}` : ''}${member.ready ? '' : ' (not ready)'}`;
-    // Shared with the group, a message names who it is for as it would there; untagged, the team's reply setting decides.
-    target.replaceChildren(...(chat.defaultChat
-      ? [new Option('No one tagged', ''), ...next.map(member => new Option(label(member), member.role))]
-      : next.map(member => new Option(label(member), member.coordinator ? '' : member.role))));
-    if ([...target.options].some(option => option.value === chosen)) target.value = chosen;
-    // A team that is only its Chief has nobody to choose between, unless the message may be for no one.
-    target.hidden = next.length < 2 && !chat.defaultChat;
     text.placeholder = focus ? text.placeholder : chat.defaultChat ? 'Message the team and its Telegram group…' : 'Message your team…';
+  }
+  function setSubteams(next) {
+    subteams = next ?? [];
+    sideSignature = '';
   }
 
   /**
@@ -845,10 +844,10 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     if (!typed && !attached.length) throw new Error('Write what the team should do.');
     // A file sent on its own still needs words for the team: they name the file.
     const message = typed || `See the attached ${attached.length > 1 ? 'files' : 'file'}.`;
-    // "@qa …" with no one chosen above goes to that member, as choosing it would; the Chief is chosen by leaving it empty.
-    const mention = target.value ? null : leadingMention(message, roster);
+    // "@qa …" addresses that member; otherwise the Chief (or the group's reply setting) handles it.
+    const mention = leadingMention(message, roster);
     if (mention && !mention.rest) throw new Error(`Write what @${mention.member.role} should do.`);
-    const role = target.value || (mention && !(mention.member.coordinator && !chat.defaultChat) ? mention.member.role : null);
+    const role = mention && !(mention.member.coordinator && !chat.defaultChat) ? mention.member.role : null;
     const quote = replyTarget;
     const bodyText = mention ? mention.rest : message;
     const wireMessage = quote ? `> ${quote.author}: ${clip(quote.excerpt, 160)}\n\n${bodyText}` : bodyText;
@@ -881,7 +880,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   async function sendVoice(blob) {
     const pending = showPending('Voice message', 'Listening…');
     try {
-      const body = { audio: await blobBase64(blob), mimeType: blob.type, role: target.value || null, requestId: crypto.randomUUID(), ...(focus ? { subjectId: focus } : {}) };
+      const body = { audio: await blobBase64(blob), mimeType: blob.type, role: null, requestId: crypto.randomUUID(), ...(focus ? { subjectId: focus } : {}) };
       const { request } = await api(`/api/assistant-teams/${encodeURIComponent(teamId)}/voice-requests`, { method: 'POST', quietStatuses: [409, 422], body });
       spokenHere.add(request.id);
       pending.dataset.requestId = request.id;
@@ -924,16 +923,26 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     sendRow.append(recorder.line, recorder.mic);
   }
   sendRow.append(sendBtn);
-  form.append(away, unreadBar, replyTo, replyQuote, target, mentions, files.list, sendRow);
+  form.append(away, unreadBar, replyTo, replyQuote, mentions, files.list, sendRow);
   thread.append(list, sending, proposalsList, accessList, signInList, automationsList);
+  const scrollBottomBtn = makeButton('↓', 'team-scroll-bottom', () => {
+    thread.scrollTo({ top: thread.scrollHeight, behavior: 'smooth' });
+  }, 'team-scroll-bottom');
+  scrollBottomBtn.title = 'Scroll to bottom';
+  scrollBottomBtn.setAttribute('aria-label', 'Scroll to bottom');
+  scrollBottomBtn.hidden = true;
+  const syncScrollBottom = () => {
+    scrollBottomBtn.hidden = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 120;
+  };
+  thread.addEventListener('scroll', syncScrollBottom, { passive: true });
   const column = makeNode('div', 'team-thread-column');
-  column.append(thread, form);
+  column.append(thread, scrollBottomBtn, form);
   node.append(side, column);
   let loaded = false, polling = null;
   // A slow host is asked again only once it has answered, so waiting requests never pile up behind each other.
   const poll = () => {
     if (polling) return polling;
-    polling = refresh().then(() => { loaded = true; }, error => {
+    polling = refresh().then(() => { loaded = true; syncScrollBottom(); }, error => {
       // The first load failing says so in place of the spinner; the next poll tries again by itself.
       if (!loaded) list.replaceChildren(makeNode('p', 'team-muted team-load-failed', `The conversation did not load: ${error.message}. Trying again…`));
       fail(error);
@@ -943,5 +952,5 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   poll();
   timer = setInterval(poll, 4000);
   function stop() { clearInterval(timer); signInViewer?.dispose(); signInViewer = null; }
-  return { node, threads, setMembers, refresh, stop, latestRequests: () => lastRequests };
+  return { node, threads, setMembers, setSubteams, refresh, stop, latestRequests: () => lastRequests };
 }

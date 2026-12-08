@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.366.4 — 2026-12-08
+
+- **Cleaner team chat header, sub-team chiefs in Members & Work, threads loader, and scroll-to-bottom button:**
+  - Removed the redundant top team selector on phone and the role selector dropdown above the chat input (members are still addressed with `@role`).
+  - Placed the active team name right next to the **Teams** title on phone.
+  - Added a centered loading indicator when Threads are loading, and a floating scroll-to-bottom (`↓`) button in the chat when scrolled up.
+  - Linked sub-teams' Chiefs now appear under the parent team's **Members & Work** list (and Chat side panel) so you can see who leads each sub-team and jump straight to it.
+
 ## 2.366.3 — 2026-12-08
 
 - **Switching a conversation to another AI keeps it in its folder:** switching a conversation to another AI starts a new part of it. With "new conversations get a worktree" on, opening that part made a fresh worktree, which leaves out the attachments folder, so the conversation quietly moved out of the folder it ran in, and its waiting message failed with "no such file or directory" for its picture (2.366.1 now finds such pictures in the project folder). The new part now stays in the folder the conversation already ran in.

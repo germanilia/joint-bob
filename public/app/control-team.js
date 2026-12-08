@@ -505,8 +505,12 @@ function memberWorkGroups(role) {
 
 async function renderMembersWorkspace(teamId, url, agents, readiness) {
   const mine = generation;
-  const { assistants } = await api(`${url}/available-assistants`);
+  const [{ assistants }, { subteams = [] }] = await Promise.all([
+    api(`${url}/available-assistants`),
+    api(`${url}/subteams`).catch(() => ({ subteams: [] })),
+  ]);
   if (!current(mine, url)) return;
+  work?.setSubteams?.(subteams);
   const rows = agents.agents.map(agent => ({ role: agent.role, assistantId: agent.assistantId, profile: agent.profile, readiness: agent.readiness, coordinator: agent.coordinator }));
   if (!selectedMemberRole || !rows.some(r => r.role === selectedMemberRole)) selectedMemberRole = rows.find(r => r.coordinator)?.role ?? rows[0]?.role ?? null;
 
@@ -534,6 +538,22 @@ async function renderMembersWorkspace(teamId, url, agents, readiness) {
     btn.append(top, makeNode('small', active.length ? 'team-working-line' : 'team-muted', statusText));
     btn.addEventListener('click', () => { selectedMemberRole = row.role; drawMemberDetail(detail, teamId, rows, readiness); for (const el of rail.querySelectorAll('.team-member-item')) el.classList.toggle('selected', el === btn); });
     rail.append(btn);
+  }
+  for (const sub of subteams) {
+    const subBtn = makeNode('button', 'team-member-item team-subteam-member');
+    subBtn.type = 'button';
+    subBtn.dataset.testid = `team-subteam-member-${sub.id}`;
+    const top = makeNode('div', 'team-member-item-top');
+    const chiefName = sub.chief?.name?.trim() || (sub.chief?.role ? `/${sub.chief.role}` : 'Chief');
+    top.append(
+      makeNode('span', 'team-live-dot'),
+      makeNode('strong', '', chiefName),
+      ...(sub.chief?.role ? [makeNode('code', '', `/${sub.chief.role}`)] : []),
+      makeNode('span', 'team-pill', 'Sub-team chief'),
+    );
+    subBtn.append(top, makeNode('small', 'team-muted', `Leads sub-team ${sub.name} · Open team →`));
+    subBtn.addEventListener('click', () => selectTeamById(sub.id, 'live'));
+    rail.append(subBtn);
   }
 
   drawMemberDetail(detail, teamId, rows, readiness);
@@ -1144,6 +1164,9 @@ select.addEventListener('change', () => {
   if (!inTeam) {
     delete document.body.dataset.teamName;
     delete document.body.dataset.teamSubtitle;
+  } else {
+    const chosen = hubTeams.get(select.value.replace(/^remote:/, ''));
+    if (chosen) document.body.dataset.teamName = chosen.name || chosen.clusterName;
   }
   for (const panel of [...Object.values(panels), ...Object.values(workspacePanels)]) panel.replaceChildren();
   setControlContext(select.value);

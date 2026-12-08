@@ -199,7 +199,17 @@ async function subteamView(session: AuthSession, teamId: string) {
     const reachable = await requireTeamMember(session, other).then(() => true, () => false);
     if (reachable) candidates.push({ id: other, name: teamLabel(await getTeam(other)) });
   }
-  return { subteams: linked.map(team => ({ id: team.id, name: teamLabel(team) })), candidates };
+  const subteams = await Promise.all(linked.map(async subteam => {
+    const coordinator = await teamCoordinator(subteam);
+    const chiefAgent = coordinator ? (await listTeamAgents(subteam.id)).find(agent => agent.role === coordinator) : null;
+    const profile = chiefAgent ? await getPersonalAssistantById(chiefAgent.assistantId) : null;
+    return {
+      id: subteam.id,
+      name: teamLabel(subteam),
+      chief: coordinator ? { role: coordinator, name: profile?.name ?? null } : null,
+    };
+  }));
+  return { subteams, candidates };
 }
 app.get('/api/assistant-teams/:id/subteams', route(async (request, response) => {
   const teamId = id.parse(request.params.id); await requireTeamMember(session(response), teamId);

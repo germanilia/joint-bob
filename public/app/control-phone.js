@@ -280,7 +280,12 @@ document.querySelector("#controlViews").prepend(viewBar);
 let viewId = "live";
 // A team's pages are the Teams tab: they are called Teams, not by the control center tab they borrow.
 function syncViewTitle() {
-  viewTitle.textContent = document.body.classList.contains("team-context-active") ? "Teams" : document.querySelector(`#controlTabs [data-view="${viewId}"]`)?.firstChild.textContent ?? "";
+  if (document.body.classList.contains("team-context-active")) {
+    const activeName = document.body.dataset.teamName?.trim();
+    viewTitle.replaceChildren("Teams", ...(activeName ? [element("span", "phone-view-team", activeName)] : []));
+    return;
+  }
+  viewTitle.textContent = document.querySelector(`#controlTabs [data-view="${viewId}"]`)?.firstChild.textContent ?? "";
 }
 window.addEventListener("control-view-changed", (event) => {
   viewId = event.detail.id;

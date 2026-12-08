@@ -52,7 +52,7 @@ test('the team chat shows its Telegram group with each writer and sends to it', 
   assert.equal(order, true, 'the group and the requests are one timeline');
 
   assert.equal(await page.getByTestId('team-work-message').getAttribute('placeholder'), 'Message the team and its Telegram group…');
-  assert.equal(await page.getByTestId('team-work-role').inputValue(), '');
+  assert.equal(await page.getByTestId('team-work-role').count(), 0, 'the role dropdown above the input is removed');
   await page.getByTestId('team-work-message').fill('Lunch at one?');
   await page.getByTestId('team-work-send').click();
   for (let i = 0; i < 100 && !sent.length; i++) await page.waitForTimeout(100);

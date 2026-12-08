@@ -45,7 +45,7 @@ test('team sidebar shows alerts, unread counts, working animation, search, and c
   await page.route('**/api/team-hub/**', hubHandler);
   await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
   await page.goto(`${node.url}/teams`);
-  await page.getByTestId('team-sidebar-alerts').waitFor({ state: 'visible', timeout: 60_000 });
+  await page.getByTestId('team-sidebar-alert-proposal:p1').waitFor({ state: 'visible', timeout: 60_000 });
 
   // 1. Alerts section shows pending alert with count badge.
   assert.equal(await page.getByTestId('team-sidebar-alerts-count').innerText(), '1');
@@ -81,4 +81,8 @@ test('team sidebar shows alerts, unread counts, working animation, search, and c
   assert.equal(sent.length, 1);
   assert.equal(sent[0].subjectId, 'sub-1');
   assert.match(sent[0].message, /^> Donatello \(chief\): Found two mismatched records\.\n\nPlease inspect record 22$/);
+
+  // 6. Role dropdown above input is removed, top phone selector is hidden, and scroll-to-bottom button is present.
+  assert.equal(await page.getByTestId('team-work-role').count(), 0);
+  assert.equal(await page.getByTestId('team-scroll-bottom').count(), 1);
 });
