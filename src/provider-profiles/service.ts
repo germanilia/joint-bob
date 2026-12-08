@@ -287,6 +287,14 @@ export async function localProfileCredential(profile: ProviderProfile, announce 
   const notify = (readiness: ClaudeReadiness) => {
     if (announce) claudeReadiness.emit("changed", profile, { readiness, message: claudeReadinessMessages[readiness] });
   };
+  // fix: every Claude turn, summary and status check took the authority lock, even with a token valid for hours; on a
+  // busy node the lock was held 96% of the time and waiters gave up after 15 s (Contigos, 2026-12-08). Reading a token
+  // that already lasts the turn changes nothing, so it needs no lock; only migration and refresh do.
+  const stored = readStoredCredential(providerId, openAIAuthPath(profile));
+  if (stored?.type === "oauth" && stored.access && stored.expires >= Date.now() + turnTokenValidityMs(profile)) {
+    notify("ready");
+    return stored;
+  }
   let credential: ProfileOAuthCredential | undefined;
   try {
     credential = await withProfileAuthority(openAIAuthPath(profile), async () => {
@@ -399,6 +407,8 @@ export async function profileLoginState(profile: ProviderProfile): Promise<{ sig
     const credential = readStoredCredential("openai-codex", openAIAuthPath(profile));
     return { signedIn: credential?.type === "oauth", message: credential?.type === "oauth" ? "Signed in. Tokens refresh automatically on this node." : "Sign in on this node" };
   }
+  // A saved sign-in is already migrated: reading it needs no lock (see localProfileCredential).
+  if (readStoredCredential("anthropic", openAIAuthPath(profile))?.type === "oauth") return { signedIn: true, message: "Signed in. Tokens refresh automatically on this node." };
   try {
     return await withProfileAuthority(openAIAuthPath(profile), async () => {
       await migrateClaudeProfile(profile);

@@ -121,6 +121,27 @@ test("Claude readiness distinguishes rejected refresh, temporary failure and a r
   assert.ok(readStoredCredential("anthropic", authPath)!.expires > Date.now());
 });
 
+test("a Claude token that lasts the turn is handed out while the authority lock is held", async () => {
+  const { withProfileAuthority } = await import("../src/provider-profiles/broker.js");
+  const { profileLoginState } = await import("../src/provider-profiles/service.js");
+  const profile = createProviderProfile("claude-busy-owner", { label: "Busy", provider: "claude" });
+  const authPath = openAIAuthPath(profile);
+  await mkdir(path.dirname(authPath), { recursive: true });
+  const valid = { type: "oauth", access: "fixture-valid", refresh: "fixture-refresh", expires: Date.now() + 3 * 60 * 60_000 };
+  await writeFile(authPath, JSON.stringify({ anthropic: valid }), { mode: 0o600 });
+  let release!: () => void;
+  let entered!: () => void;
+  const holding = new Promise<void>((resolve) => { entered = resolve; });
+  const held = withProfileAuthority(authPath, () => new Promise<void>((resolve) => { release = resolve; entered(); }));
+  await holding;
+  try {
+    const started = Date.now();
+    assert.deepEqual(await localProfileCredential(profile), valid);
+    assert.equal((await profileLoginState(profile)).signedIn, true);
+    assert.ok(Date.now() - started < 1_000, "no wait for the lock");
+  } finally { release(); await held; }
+});
+
 test("simultaneous Pi runtimes use their own profile callbacks during model authentication", async () => {
   const credential = (name: string) => ({ type: "oauth" as const, access: `fixture-${name}`, refresh: `fixture-refresh-${name}`, expires: Date.now() + 3_600_000, accountId: `fixture-account-${name}` });
   const list = async () => [{ providerId: "openai-codex", type: "oauth" as const }];
