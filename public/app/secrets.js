@@ -296,7 +296,7 @@ function secretAccountRow(account) {
   meta.append(name, variables);
   const status = document.createElement("span"); status.className = "long-row-tag";
   if (account.shared) {
-    status.textContent = account.ownerTwin ? `From ${account.ownerNodeName || "your other machine"} · edit it there` : account.readOnly ? "Shared with me · read-only" : "Shared with other nodes";
+    status.textContent = account.ownerTwin ? `From ${account.ownerNodeName || "your other machine"} · edit it there` : account.readOnly ? "Shared with me · read-only" : account.sharedWith.length ? `Shared with ${account.sharedWith.join(", ")}` : "Shared with other nodes";
     status.title = status.textContent;
     status.dataset.testid = "secret-account-share-status";
   }
