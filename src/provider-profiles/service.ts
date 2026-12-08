@@ -233,6 +233,31 @@ function claudeRefreshRejected(error: unknown): boolean {
   return false;
 }
 
+// Fixed labels for why a sign-in could not be refreshed. Error texts can quote the provider's
+// answer, so they are only matched here and never logged.
+const credentialFailureCategories: Array<[RegExp, string]> = [
+  [/\bfetch failed\b|\bECONN[A-Z]*\b|\bETIMEDOUT\b|\bENOTFOUND\b|\bEAI_AGAIN\b|\bUND_ERR_[A-Z_]+\b/, "network"],
+  [/expires too soon|No usable token after refresh/, "token-too-short"],
+  [/Profile authority busy/, "authority-busy"],
+  [/Profile authority unavailable/, "authority-unavailable"],
+  [/Invalid legacy Claude credential/, "legacy-credential-invalid"],
+  [/Credential store modify failed/, "store-write"],
+  [/Credential store read failed/, "store-read"],
+];
+function credentialFailureCategory(error: unknown): string {
+  const messages: string[] = [];
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (cause.name === "AbortError" || cause.name === "TimeoutError") return "network";
+    const status = /\bstatus=(\d{3})\b/.exec(cause.message);
+    if (status) return `http-${status[1]}`;
+    messages.push(cause.message);
+  }
+  for (const [pattern, category] of credentialFailureCategories) {
+    if (messages.some(message => pattern.test(message))) return category;
+  }
+  return "unknown";
+}
+
 /**
  * This node's own sign-in, refreshed under its lock to last as long as a turn needs (see
  * turnTokenValidityMs), or undefined when the user never signed in here (or signed out).
@@ -253,8 +278,7 @@ export async function localProfileCredential(profile: ProviderProfile, announce 
     } catch (error) {
       // The provider's answer may quote the sign-in: only this code is read from it, and none of it is passed on.
       const rejected = claudeRefreshRejected(error);
-      // Only the top-level message: its causes can carry the provider's response body.
-      if (!rejected) console.warn(`Could not refresh ${profile.label}: ${error instanceof Error ? error.message : String(error)}`);
+      if (!rejected) console.warn(`Could not refresh ${profile.label} (${credentialFailureCategory(error)})`);
       if (profile.provider === "openai-codex") throw rejected ? new ProfileSignInRejected(message) : new Error(message);
       throw new PoolAttemptFailure(rejected ? "auth" : "unavailable", false, message, rejected ? { cause: new ProfileSignInRejected(message) } : undefined);
     }
@@ -273,7 +297,7 @@ export async function localProfileCredential(profile: ProviderProfile, announce 
     const rejected = error instanceof PoolAttemptFailure && error.reason === "auth";
     notify(rejected ? "reauthenticate" : "unverified");
     if (rejected) throw error;
-    if (!(error instanceof PoolAttemptFailure)) console.warn(`Could not prepare ${profile.label}: ${error instanceof Error ? error.message : String(error)}`);
+    if (!(error instanceof PoolAttemptFailure)) console.warn(`Could not prepare ${profile.label} (${credentialFailureCategory(error)})`);
     throw new PoolAttemptFailure("unavailable", false, `Could not verify ${profile.label} on this node. No other account was used.`);
   }
   if (credential) notify("ready");

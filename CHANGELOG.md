@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.29 — 2026-12-08
+
+- **The server log names why a Claude or Codex sign-in could not be checked, without quoting the provider:** 2.363.28 logged the failure's message, which can carry text from the provider's answer. The log now gives only a fixed reason such as `network`, `http-500`, `token-too-short` or `authority-busy`, and a test checks that the provider's answer stays out of the log.
+
 ## 2.363.28 — 2026-12-08
 
 - **A Claude or Codex sign-in that cannot be checked now leaves its reason in the server log:** when a sign-in could not be refreshed for a reason other than a rejected sign-in, for example a network failure or a token that expires too soon, the conversation showed "Could not verify … on this node" and the real reason was lost. The server log now keeps that reason.

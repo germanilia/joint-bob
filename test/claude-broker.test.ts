@@ -65,6 +65,32 @@ test("revoked Claude refresh fails closed without leaking provider errors", asyn
   });
 });
 
+test("a refresh that could not be checked logs only a fixed category, never the provider's answer", async () => {
+  const profile = createProviderProfile("broker-logged", { label: "Logged", provider: "claude" });
+  await canonical(profile, { anthropic: { ...credential(), expires: 1 } });
+  const runtime = await profileModelRuntime(profile), provider = runtime.getProvider("anthropic")!;
+  let failure: Error = new Error("unset");
+  runtime.registerNativeProvider({ ...provider, auth: { ...provider.auth, oauth: { ...provider.auth!.oauth!, refresh: async () => { throw failure; } } } });
+  const logged: string[] = [];
+  const warn = console.warn, log = console.log, error = console.error;
+  console.warn = console.log = console.error = (...args: unknown[]) => { logged.push(args.map(String).join(" ")); };
+  try {
+    for (const [thrown, category] of [
+      [new Error("private-refresh-response"), "unknown"],
+      [new Error("Anthropic token refresh request failed. details=HTTP request failed. status=500; body=private-refresh-response"), "http-500"],
+      [new Error("private-refresh-response", { cause: new TypeError("fetch failed") }), "network"],
+    ] as const) {
+      failure = thrown;
+      logged.length = 0;
+      await assert.rejects(claudeProfileAccess(profile), /Could not verify Logged on this node/);
+      assert.ok(logged.includes(`Could not refresh Logged (${category})`), logged.join("\n"));
+      assert.ok(logged.every(line => !line.includes("private-refresh-response")), logged.join("\n"));
+    }
+  } finally {
+    Object.assign(console, { warn, log, error });
+  }
+});
+
 test("only a sign-in the provider refused counts as rejected, and a pool keeps that", async () => {
   const profile = createProviderProfile("broker-rejected", { label: "Rejected", provider: "claude" });
   await canonical(profile, { anthropic: { ...credential(), expires: 1 } });
