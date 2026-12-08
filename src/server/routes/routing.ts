@@ -30,7 +30,7 @@ async function routingModels(): Promise<Array<{ id: string; label: string; think
   for (const adapter of listHarnesses()) {
     if (!adapter.models || !adapter.configuration) continue;
     let models: Array<{ provider: string; id: string; label: string; providerLabel?: string }> = [];
-    try { models = (await listHarnessModels(adapter.id)).filter((model) => automaticRoutingModelAllowed(model.provider, model.id)).map((model) => ({ provider: model.provider, id: model.id, label: model.label, ...(model.providerLabel ? { providerLabel: model.providerLabel } : {}) })); }
+    try { models = (await listHarnessModels(adapter.id)).filter((model) => automaticRoutingModelAllowed(model.provider, model.id, adapter.id)).map((model) => ({ provider: model.provider, id: model.id, label: model.label, ...(model.providerLabel ? { providerLabel: model.providerLabel } : {}) })); }
     catch { /* A node without that runtime ready still shows the configuration, just without its model list. */ }
     groups.push({ id: adapter.id, label: adapter.label, thinkingLevels: adapter.configuration.thinkingLevels as string[], ...(adapter.configuration.fixedProvider ? { fixedProvider: adapter.configuration.fixedProvider } : {}), models });
   }

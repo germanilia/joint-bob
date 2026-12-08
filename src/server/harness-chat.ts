@@ -952,7 +952,7 @@ async function applyFirstAvailableCandidate(connection: HarnessChatConnection, c
       modelId: candidate.modelId,
       reasoning: candidate.thinkingLevel,
     };
-    if (!automaticRoutingModelAllowed(settings.provider, settings.modelId)) continue;
+    if (!automaticRoutingModelAllowed(settings.provider, settings.modelId, connection.engine)) continue;
     if (!routingCandidateListed(listed, settings.provider, settings.modelId)) continue;
     try {
       await applyRoutedSettings(connection, settings, poolActive);

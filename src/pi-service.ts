@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isInternalSession } from "./internal-sessions.js";
+import { piModelAllowed } from "./pi-model-policy.js";
 import { isRetiredModel } from "./retired-models.js";
 import { assertClusterResourcesPresent, clusterPolicySkillPaths, prepareClusterPolicySkills } from "./cluster-agent-resources.js";
 import { withResourcePass } from "./resource-pass.js";
@@ -304,7 +305,8 @@ export async function piProfileModelKeys(profile: import("./provider-profiles/st
   await ensurePiProviderCatalog();
   const { openAIAuthPath } = await import("./provider-profiles/service.js");
   if (profile.provider !== "pi") {
-    const provider = profile.provider === "claude" ? "anthropic" : profile.provider;
+    if (profile.provider === "claude") return new Set();
+    const provider = profile.provider;
     return new Set(readStoredCredential(provider, openAIAuthPath(profile))?.type === "oauth"
       ? modelRuntime.getModels(provider).map((model) => `${provider}/${model.id}`) : []);
   }
@@ -336,12 +338,12 @@ async function availablePiProfileModels(profile: import("./provider-profiles/sto
     const configured = modelRuntime.getModel(provider, model.id);
     if (configured) models.push(configured);
   }
-  return models;
+  return models.filter(model => piModelAllowed(model.provider, model.id));
 }
 
 async function availableModelsWithProfiles(target?: { provider: string; modelId: string }) {
   await ensurePiProviderCatalog();
-  const available = [...await modelRuntime.getAvailable(target?.provider)];
+  const available = (await modelRuntime.getAvailable(target?.provider)).filter(model => piModelAllowed(model.provider, model.id));
   const found = () => target && available.some((model) => model.provider === target.provider && model.id === target.modelId);
   if (found()) return available;
   const { actingAccount } = await import("./account-context.js");
@@ -352,11 +354,10 @@ async function availableModelsWithProfiles(target?: { provider: string; modelId:
   const { openAIAuthPath } = await import("./provider-profiles/service.js");
   const profiles = listProviderProfiles(owner);
   // A signed-in subscription profile backs Pi models of its provider even when the node itself has no login.
-  for (const [profileProvider, piProvider] of [["openai-codex", "openai-codex"], ["claude", "anthropic"]] as const) {
-    if (target && target.provider !== piProvider || available.some((model) => model.provider === piProvider)) continue;
-    if (profiles.some((profile) => profile.provider === profileProvider && readStoredCredential(piProvider, openAIAuthPath(profile))?.type === "oauth")) {
-      available.push(...modelRuntime.getModels(piProvider));
-    }
+  const codex = "openai-codex";
+  if ((!target || target.provider === codex) && !available.some(model => model.provider === codex)
+    && profiles.some(profile => profile.provider === codex && readStoredCredential(codex, openAIAuthPath(profile))?.type === "oauth")) {
+    available.push(...modelRuntime.getModels(codex));
   }
   // A specific model that is already available must not wait for other Pi profiles to discover their catalogs.
   if (found()) return available;
@@ -374,7 +375,7 @@ async function availableModelsWithProfiles(target?: { provider: string; modelId:
 export async function remotePoolPiModels(provider: "openai-codex" | "anthropic"): Promise<Array<ModelSummary & { thinkingLevels: string[] }>> {
   await ensurePiProviderCatalog();
   return modelRuntime.getModels(provider)
-    .filter((model) => !isDeprecatedDefault(model) && !isSupersededGlm(model) && !model.id.startsWith("gpt-5.6-"))
+    .filter((model) => !isDeprecatedDefault(model) && !isSupersededGlm(model) && piModelAllowed(provider, model.id) && !model.id.startsWith("gpt-5.6-"))
     .map((model) => ({ ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model) }));
 }
 
@@ -413,6 +414,7 @@ function thinkingLevels(model: AvailableModel): string[] {
 
 /** A model from the catalog a switch reads, signed in or not. */
 export async function catalogModelSummary(provider: string, modelId: string) {
+  if (!piModelAllowed(provider, modelId)) return undefined;
   await ensurePiProviderCatalog();
   if (modelRuntime.getRegisteredNativeProvider(provider)?.refreshModels) return runnablePiModel(provider, modelId);
   const model = modelRuntime.getModel(provider, modelId);
@@ -423,7 +425,7 @@ export async function catalogModelSummary(provider: string, modelId: string) {
 export async function catalogProviderModels(provider: string): Promise<Array<ModelSummary & { thinkingLevels: string[] }>> {
   await ensurePiProviderCatalog();
   return modelRuntime.getModels(provider)
-    .filter((model) => !isDeprecatedDefault(model) && !isSupersededGlm(model) && !isRetiredModel(model.provider, model.id))
+    .filter((model) => piModelAllowed(provider, model.id) && !isDeprecatedDefault(model) && !isSupersededGlm(model) && !isRetiredModel(model.provider, model.id))
     .sort((left, right) => left.id.localeCompare(right.id))
     .map((model) => ({ ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model) }));
 }

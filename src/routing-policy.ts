@@ -9,6 +9,7 @@ import { listDiscoveredHarnesses } from "./harnesses/registry.js";
 import type { HarnessModel } from "./harnesses/runtime.js";
 import { resolveDataDirectory } from "./data-directory.js";
 import { type ReplicationEvent } from "./replication.js";
+import { piModelAllowed } from "./pi-model-policy.js";
 import { isRetiredModel } from "./retired-models.js";
 
 /** The routing policy of the implicit legacy cluster, where every peer sees every project. */
@@ -17,7 +18,8 @@ export const ROUTING_LEVELS = 10;
 export const CODEX_ROUTING_MODELS = ["gpt-6.2-sol", "gpt-6.2-astra"] as const;
 const codexRoutingModels = new Set<string>(CODEX_ROUTING_MODELS);
 
-export function automaticRoutingModelAllowed(provider: string | undefined, modelId: string): boolean {
+export function automaticRoutingModelAllowed(provider: string | undefined, modelId: string, harness?: string): boolean {
+  if (harness === "pi" && !piModelAllowed(provider, modelId)) return false;
   if (isRetiredModel(provider ?? "", modelId)) return false;
   return provider !== "openai-codex" || codexRoutingModels.has(modelId);
 }
@@ -115,7 +117,7 @@ export function validateRoutingPolicy(policy: unknown): RoutingPolicy {
         }
         if (!adapter.configuration?.fixedProvider && !candidate.provider) throw new RoutingPolicyError(400, `${adapter.label} level ${level} mapping needs a provider`);
         const provider = candidate.provider ?? adapter.configuration?.fixedProvider;
-        if (!automaticRoutingModelAllowed(provider, candidate.modelId)) throw new RoutingPolicyError(400, `${candidate.modelId} is not allowed for automatic routing`);
+        if (!automaticRoutingModelAllowed(provider, candidate.modelId, adapter.id)) throw new RoutingPolicyError(400, `${candidate.modelId} is not allowed for automatic routing`);
         if (adapter.configuration && !adapter.configuration.thinkingLevels.includes(candidate.thinkingLevel as never)) {
           throw new RoutingPolicyError(400, `${adapter.label} does not support thinking level ${candidate.thinkingLevel}`);
         }
@@ -278,7 +280,7 @@ const ZAI_ROUTING_MODELS = ["glm-5.5", "glm-5.4"];
 /** Rank the node's authorized subscription catalog, not the global benchmark catalog. */
 export function rankAutomaticModels<T extends HarnessModel & { harness: string }>(defaults: RoutingDefaults, level: string,
   available: readonly T[], current: { harness: string; provider: string; modelId: string } | null) {
-  const ranked = available.filter((model) => automaticRoutingModelAllowed(model.provider, model.id)
+  const ranked = available.filter((model) => automaticRoutingModelAllowed(model.provider, model.id, model.harness)
     && (model.provider !== "zai" || ZAI_ROUTING_MODELS.includes(model.id))).map((model) => {
     const sameHarness = current?.harness === model.harness;
     const sameModel = sameHarness && current.provider === model.provider && current.modelId === model.id;
@@ -303,7 +305,7 @@ export function rankAutomaticModels<T extends HarnessModel & { harness: string }
 export function scoredCandidates(defaults: RoutingDefaults, harness: string, level: string): ScoredRoutingCandidate[] {
   const category = defaults.categories.find((item) => item.level === level);
   if (!category) return [];
-  const scored = (defaults.models[harness] ?? []).filter((model) => !isRetiredModel(model.provider, model.modelId)).flatMap((model) => {
+  const scored = (defaults.models[harness] ?? []).filter((model) => (harness !== "pi" || piModelAllowed(model.provider, model.modelId)) && !isRetiredModel(model.provider, model.modelId)).flatMap((model) => {
     const entry = model.levels[level];
     if (model.provider === "zai" && !ZAI_ROUTING_MODELS.includes(model.modelId)) return [];
     return entry ? [{ model, candidate: { provider: model.provider, modelId: model.modelId, thinkingLevel: entry.thinkingLevel, score: entry.score, billing: model.billing, adequate: entry.score >= category.minimumScore } }] : [];

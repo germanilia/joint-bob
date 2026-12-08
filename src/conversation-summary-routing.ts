@@ -17,6 +17,6 @@ export function routedSummaryModel(levels: Record<string, RoutingMapping | null>
   const mapping = levels?.[String(classification.level)] ?? null;
   if (!mapping) return null;
   const provider = mapping.provider ?? fixedProvider ?? own.provider ?? "";
-  if (!automaticRoutingModelAllowed(provider, mapping.modelId)) return null;
+  if (!automaticRoutingModelAllowed(provider, mapping.modelId, own.harnessId)) return null;
   return { harnessId: own.harnessId, provider, modelId: mapping.modelId, thinkingLevel: mapping.thinkingLevel, source: "classifier" };
 }

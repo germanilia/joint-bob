@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { defaultRoutingPolicy, readRoutingDefaults, routingDefaultsSchema, routingPolicySchema, scoredCandidates, subscriptionFirst, validateRoutingPolicy, type RoutingPolicy } from "../src/routing-policy.js";
+import { automaticRoutingModelAllowed, defaultRoutingPolicy, readRoutingDefaults, routingDefaultsSchema, routingPolicySchema, scoredCandidates, subscriptionFirst, validateRoutingPolicy, type RoutingPolicy } from "../src/routing-policy.js";
+
+test("Pi routing excludes Claude even through a third-party provider", () => {
+  assert.equal(automaticRoutingModelAllowed("openrouter", "anthropic/claude-sonnet-5.5", "pi"), false);
+  assert.equal(automaticRoutingModelAllowed("anthropic", "sonnet", "pi"), false);
+  assert.equal(automaticRoutingModelAllowed("claude", "sonnet", "claude"), true);
+});
 
 test("routing-defaults.json parses, every model cites its evidence, and the generated policy validates", () => {
   const defaults = readRoutingDefaults();
