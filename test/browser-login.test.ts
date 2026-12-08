@@ -317,7 +317,18 @@ test("pending login rejects admission immediately and fences work queued before 
   } finally { firstGate.release.resolve(); await cleanup(runtime, session.id, "cleanup"); }
 });
 
-test("completion validates request, page, origin, readiness and clears only on verified success", async t => {
+test("explicit sign-in handoff returns control at MFA even before sign-in completes", async t => {
+  const f = fixture(t), runtime = f.runtime(); const session = await runtime.create(start()); const page = f.pages.at(-1)!;
+  try {
+    const pending = await controlledPending(runtime, page, session.id);
+    page.setUrl("https://mail.google.com/challenge"); page.visible.set("#ready", false); page.visible.set("#login", true);
+    const returned = await runtime.execute(session.id, { action: "completeLogin", requestId: pending.id, expectedPageId: session.activePageId! }, human("owner")) as any;
+    assert.equal(returned.owner, "agent"); assert.equal(returned.loginRequest, null);
+    await runtime.execute(session.id, { action: "snapshot" }, agent);
+  } finally { await cleanup(runtime, session.id); }
+});
+
+test("explicit handoff validates request, page and origin without requiring sign-in", async t => {
   const f = fixture(t), runtime = f.runtime(); const session = await runtime.create(start()); const page = f.pages.at(-1)!;
   try {
     const pending = await controlledPending(runtime, page, session.id); const pageId = (await runtime.get(session.id)).activePageId!;
@@ -325,11 +336,7 @@ test("completion validates request, page, origin, readiness and clears only on v
     const assertPending = async () => { const state = await runtime.get(session.id); assert.equal(state.loginRequest?.id, pending.id); assert.equal(state.owner, "human"); };
     page.visible.set("#ready", true); page.visible.set("#login", false); page.setUrl("https://example.com");
     await assert.rejects(done(), /could not be verified/); await assertPending();
-    page.setUrl("https://mail.google.com/inbox"); page.visible.set("#ready", false);
-    await assert.rejects(done(), /could not be verified/); await assertPending();
-    page.visible.set("#ready", true); page.visible.set("#login", true);
-    await assert.rejects(done(), /could not be verified/); await assertPending();
-    page.visible.set("#login", false);
+    page.setUrl("https://mail.google.com/inbox"); page.visible.set("#ready", false); page.visible.set("#login", true);
     await assert.rejects(done(randomUUID()), /could not be verified/); await assertPending();
     await assert.rejects(done(pending.id, randomUUID()), /could not be verified/); await assertPending();
     await done(); assert.equal((await runtime.get(session.id)).loginRequest, null); assert.equal((await runtime.get(session.id)).owner, "agent");
@@ -337,13 +344,17 @@ test("completion validates request, page, origin, readiness and clears only on v
   } finally { await cleanup(runtime, session.id, "cleanup"); }
 });
 
-test("delayed completion is fenced by navigation, silent URL changes, and control ABA", async t => {
+test("delayed automatic completion is fenced by navigation, silent URL changes, and control ABA", async t => {
   for (const mutation of ["navigation", "silent-url", "control-aba"] as const) {
     const f = fixture(t), runtime = f.runtime(); const session = await runtime.create(start()); const page = f.pages.at(-1)!;
     const gate = { entered: deferred(), release: deferred() };
     try {
-      const pending = await controlledPending(runtime, page, session.id); const pageId = (await runtime.get(session.id)).activePageId!;
-      page.visible.set("#ready", true); page.visible.set("#login", false);
+      page.detectionResult = "credentials"; page.setUrl("https://mail.google.com/signin");
+      const paused = await waitForAssertion(async () => { const view = await runtime.get(session.id); assert.ok(view.loginRequest?.automatic); return view; });
+      await runtime.execute(session.id, { action: "takeControl", force: true }, human("owner"));
+      page.detectionResult = null; page.setUrl("https://mail.google.com/inbox");
+      const pending = paused.loginRequest!; const pageId = (await runtime.get(session.id)).activePageId!;
+      page.visible.set("body", true);
       page.visibilityGate = gate;
       const completing = runtime.execute(session.id, { action: "completeLogin", requestId: pending.id, expectedPageId: pageId }, human("owner")); await gate.entered.promise;
       try {
