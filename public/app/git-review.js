@@ -43,8 +43,9 @@ const git = {
 // Expected refusals the dialog says in its status line, without a toast or an error report.
 // 400: the project is not a Git repository. 503: the machine that holds it is away.
 const SAID_IN_PLACE = [400, 503];
-// 413: too many pending paths to tell which belong to the conversation.
-const SCOPE_SAID_IN_PLACE = [413, 503];
+// 413: too many pending paths to tell which belong to the conversation. 502/504: the coding agent's
+// turn failed (a provider rate limit, for example) or timed out.
+const SCOPE_SAID_IN_PLACE = [413, 502, 503, 504];
 
 function gitApiUrl(route, params = {}) {
   return projectGitUrl(git.target, route, params);

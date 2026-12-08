@@ -119,11 +119,12 @@ test("the Git dialog says the same refusals in its status line only", async () =
   refusal = { status: 400, message: "Project is not a Git repository" };
   await assert.rejects(dialog.ensureStatus(), /not a Git repository/);
   assert.deepEqual(Array.from(reads.pop()!.options!.quietStatuses!), [400, 503]);
-  for (const expected of [{ status: 413, message: "Too many pending paths to identify safely" }, { status: 503, message: "The machine that holds this project did not answer" }]) {
+  const rateLimited = `429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your account's rate limit. Please try again later."}}`;
+  for (const expected of [{ status: 413, message: "Too many pending paths to identify safely" }, { status: 503, message: "The machine that holds this project did not answer" }, { status: 502, message: rateLimited }, { status: 504, message: "Review timed out after five minutes without model progress" }]) {
     refusal = expected;
     await dialog.loadConversationScope();
     assert.equal(status, `Could not identify conversation files: ${expected.message}`);
-    assert.deepEqual(Array.from(reads.pop()!.options!.quietStatuses!), [413, 503]);
+    assert.deepEqual(Array.from(reads.pop()!.options!.quietStatuses!), [413, 502, 503, 504]);
   }
   assert.deepEqual(toasts, []);
   refusal = { status: 500, message: "git command failed" };

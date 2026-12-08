@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.40 — 2026-12-08
+
+- **A rate-limited model no longer raises an error report from the Git dialog either:** when the Git dialog asks the model which pending files a conversation changed and the provider refuses with a rate limit (or the model stalls), the dialog already said so in its status line, but the app also raised an error toast and sent an automatic error report. It now only says it in the dialog.
+
 ## 2.363.39 — 2026-12-08
 
 - **A rate-limited model no longer raises an error report from the Git tab:** when you open a conversation's Git tab, Joint Bob asks the model which pending files that conversation changed. If the provider refused with a rate limit (or the model stalled), the tab already fell back to showing every pending change, but the app also raised an error toast and sent an automatic error report each time the tab refreshed. That failure is now quiet; the tab simply shows all pending changes.
