@@ -253,6 +253,8 @@ export async function localProfileCredential(profile: ProviderProfile, announce 
     } catch (error) {
       // The provider's answer may quote the sign-in: only this code is read from it, and none of it is passed on.
       const rejected = claudeRefreshRejected(error);
+      // Only the top-level message: its causes can carry the provider's response body.
+      if (!rejected) console.warn(`Could not refresh ${profile.label}: ${error instanceof Error ? error.message : String(error)}`);
       if (profile.provider === "openai-codex") throw rejected ? new ProfileSignInRejected(message) : new Error(message);
       throw new PoolAttemptFailure(rejected ? "auth" : "unavailable", false, message, rejected ? { cause: new ProfileSignInRejected(message) } : undefined);
     }
@@ -271,6 +273,7 @@ export async function localProfileCredential(profile: ProviderProfile, announce 
     const rejected = error instanceof PoolAttemptFailure && error.reason === "auth";
     notify(rejected ? "reauthenticate" : "unverified");
     if (rejected) throw error;
+    if (!(error instanceof PoolAttemptFailure)) console.warn(`Could not prepare ${profile.label}: ${error instanceof Error ? error.message : String(error)}`);
     throw new PoolAttemptFailure("unavailable", false, `Could not verify ${profile.label} on this node. No other account was used.`);
   }
   if (credential) notify("ready");
