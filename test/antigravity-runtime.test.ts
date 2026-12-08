@@ -9,6 +9,7 @@ import { addProject } from "../src/store.js";
 import { runAsAccount } from "../src/account-context.js";
 import { createProviderProfile, setProviderProfileSelection } from "../src/provider-profiles/store.js";
 import { antigravityProfileHome } from "../src/antigravity-profiles/native.js";
+import { ProfileSignInRejected } from "../src/provider-profiles/service.js";
 import runtime from "../src/harnesses/antigravity/runtime.js";
 import { readAntigravitySession } from "../src/harnesses/antigravity/storage.js";
 import { managedMcpStore } from "../src/mcp/agent.js";
@@ -301,7 +302,7 @@ test("Antigravity turns use the selected profile home and do not resume another 
     assert.equal(workSession.nativeSessionId, `native-${work.id}`);
 
     setProviderProfileSelection(owner, { provider: "antigravity", scope: "default", scopeId: "", profileId: personal.id });
-    await assert.rejects(runAsAccount(actor, () => session!.prompt({ text: "personal turn before sign-in" })), /Sign in to Antigravity profile Google personal/);
+    await assert.rejects(runAsAccount(actor, () => session!.prompt({ text: "personal turn before sign-in" })), (error) => error instanceof ProfileSignInRejected && /Sign in to Antigravity profile Google personal/.test(error.message));
     const personalHome = antigravityProfileHome(personal);
     await mkdir(personalHome, { recursive: true, mode: 0o700 });
     await writeFile(path.join(personalHome, "signed-in"), "fixture");

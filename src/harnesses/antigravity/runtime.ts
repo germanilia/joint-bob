@@ -20,7 +20,7 @@ import { spawnAntigravity, antigravityEnvironment } from "./process.js";
 import { antigravityLogins } from "./login.js";
 import { antigravityResources, type AntigravityMcpServer } from "./resources.js";
 import { assertClusterResourceSupport } from "../../cluster-agent-resources.js";
-import { projectProviderProfile } from "../../provider-profiles/service.js";
+import { ProfileSignInRejected, projectProviderProfile } from "../../provider-profiles/service.js";
 import { useProviderProfile } from "../../provider-profiles/execution.js";
 import type { ProviderProfile } from "../../provider-profiles/store.js";
 import { actingAccount } from "../../account-context.js";
@@ -149,7 +149,8 @@ class AntigravitySession implements HarnessSession {
     const profile = await projectProviderProfile(this.options.projectId, this.options.conversationId ?? this.id, "antigravity", "antigravity");
     return useProviderProfile(profile, () => this.profileContext.run(profile, async () => {
       if (antigravityLogins.busy(profile)) throw new Error("Finish Google Antigravity sign-in before starting a turn");
-      if (profile && !(await antigravityProfileLoginState(profile)).signedIn) throw new Error(`Sign in to Antigravity profile ${profile.label} on this node. No other account was used.`);
+      // fix: a signed-out profile is the person's to sign in again, not a fault, so it is a warning and no error report (Mac, 2026-12-08).
+      if (profile && !(await antigravityProfileLoginState(profile)).signedIn) throw new ProfileSignInRejected(`Sign in to Antigravity profile ${profile.label} on this node. No other account was used.`);
       return work();
     }));
   }

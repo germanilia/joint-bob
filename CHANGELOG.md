@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.365.3 — 2026-12-08
+
+- **A signed-out Google Antigravity profile no longer sends an error report:** when a turn's Antigravity profile was not signed in on this node, the page showed "Sign in to Antigravity profile … on this node" as an error and reported it. It is now a warning, as for a Claude or Codex sign-in the provider refused; the message stays queued until the person signs in again.
+
 ## 2.365.2 — 2026-12-08
 
 - **The team chat's Send button is an arrow icon:** on a wide screen it was a "Send" text button beside the round microphone and paperclip. It is now a round arrow, as on a phone, and still reads "Send" to screen readers and on hover.
