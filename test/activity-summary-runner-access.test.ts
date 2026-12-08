@@ -27,7 +27,7 @@ function stub(): any {
   });
 }
 
-/** The real activity panel module, open on a wide window, on a conversation that opened for the given reason. */
+/** The real activity panel module, already open (it starts closed), on a conversation that opened for the given reason. */
 function panel(readOnlyReason: string | null, api: (path: string, options?: any) => Promise<unknown> = () => new Promise(() => {})) {
   const sent: string[] = [];
   const elements = stub();
@@ -42,6 +42,8 @@ function panel(readOnlyReason: string | null, api: (path: string, options?: any)
     api, toast: stub(), renderMarkdown: stub(), formatDateTime: () => "", formatDuration: () => "", isNodeAdmin: () => false,
     MutationObserver: stub(), ResizeObserver: stub(), WebSocket: { OPEN: 1 }, CustomEvent: class {}, URLSearchParams,
   });
+  // Not remembered as the person's choice, so opening it here asks for nothing.
+  module.setActivityPanelOpen(true, false);
   const summaryRequests = () => sent.filter((message) => JSON.parse(message).type === "refreshDigest").length;
   return { ...module, elements, summaryRequests };
 }
