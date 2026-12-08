@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { conversationProjects, conversationsChanged, placeConversationsWith, resetSharedProjectListings, SHARED_LISTING_MAX_AGE_MS, sessionListingChanged, sharedProjectListing } from "../src/session-listing-revisions.js";
+import { conversationIdProjects, conversationProjects, conversationsChanged, listingsChanged, onSessionListingChange, placeConversationsWith, resetSharedProjectListings, SHARED_LISTING_MAX_AGE_MS, sessionListingChanged, sharedProjectListing } from "../src/session-listing-revisions.js";
 
 function counter() {
   const computed: string[] = [];
@@ -90,4 +90,32 @@ test("a change to one conversation recomputes only the project it belongs to", a
   conversationsChanged([]);
   await Promise.all([list("a"), list("b"), list("c")]);
   assert.equal(computed.length, 9, "nothing changed, nothing recomputed");
+});
+
+test("a conversation named by its logical id alone is placed in its projects", (t) => {
+  placeConversationsWith(() => [], (conversationId) => conversationId === "conv-b" ? ["b"] : []);
+  t.after(() => placeConversationsWith(undefined));
+  assert.deepEqual([...conversationIdProjects(["conv-b"]) ?? []], ["b"]);
+  assert.equal(conversationIdProjects(["conv-b", "unknown"]), undefined, "one that cannot be placed makes the answer every project");
+  placeConversationsWith(() => []);
+  assert.equal(conversationIdProjects(["conv-b"]), undefined, "no resolver places nothing");
+});
+
+test("a batch of changes marks each list once, and listeners hear why", async (t) => {
+  resetSharedProjectListings();
+  const heard: Array<[string | undefined, string]> = [];
+  t.after(onSessionListingChange((projectId, cause) => heard.push([projectId, cause])));
+  const { computed, list } = counter();
+  await Promise.all([list("a"), list("b"), list("c")]);
+
+  listingsChanged(["a", "b", "a", "a"], false, "replicated");
+  assert.deepEqual(heard, [["a", "replicated"], ["b", "replicated"]]);
+  await Promise.all([list("a"), list("b"), list("c")]);
+  assert.deepEqual(computed.slice(3).sort(), ["a:ilia", "b:ilia"]);
+
+  heard.length = 0;
+  listingsChanged(["a"], true, "notice");
+  assert.deepEqual(heard, [[undefined, "notice"]], "every project once, not each project as well");
+  sessionListingChanged("c");
+  assert.deepEqual(heard.at(-1), ["c", "local"], "a change is local unless said otherwise");
 });

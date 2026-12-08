@@ -221,7 +221,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     void clusterV2Database().then((db) => {
       ensureConversationRecordSchema(db);
       const placed = db.prepare("SELECT DISTINCT project_id FROM conversation_records WHERE engine=? AND session_id=?");
-      placeConversationsWith((engine, sessionId) => (placed.all(engine, sessionId) as Array<{ project_id: string }>).map((row) => row.project_id));
+      // A logical conversation id is its first segment's session id, or the conversation_id its later segments carry.
+      const placedById = db.prepare("SELECT DISTINCT project_id FROM conversation_records WHERE conversation_id=? OR session_id=?");
+      placeConversationsWith(
+        (engine, sessionId) => (placed.all(engine, sessionId) as Array<{ project_id: string }>).map((row) => row.project_id),
+        (conversationId) => (placedById.all(conversationId, conversationId) as Array<{ project_id: string }>).map((row) => row.project_id),
+      );
     }).catch((error) => console.warn("Conversations cannot be placed in their projects; every change will reload every list", error));
     // Cluster work waits for startup reconciliation: run alongside it, it kept a restarting
     // node too busy to become ready within its release health check.

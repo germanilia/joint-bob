@@ -15,7 +15,7 @@ import { UpdateRefusalError } from "../updater.js";
 import { harnessChatConnections, drainHarnessPromptQueue } from "./harness-chat.js";
 import { disposeHarnessSession, harnessSessionBusy, harnessSessions, refreshHarnessTranscripts, sendHarnessStatus, type SharedHarnessSession } from "./harness-sessions.js";
 import { listProjectSessionsWithReviewState } from "./sessions-helpers.js";
-import { conversationProjects, conversationsChanged, sessionListingChanged } from "../session-listing-revisions.js";
+import { conversationIdProjects, conversationProjects, conversationsChanged, listingsChanged, sessionListingChanged } from "../session-listing-revisions.js";
 import { flushReplicationOutbox } from "./maintenance.js";
 import { flags, server, socketAccounts, watchClients, webSocketServer } from "./state.js";
 
@@ -87,10 +87,15 @@ export function broadcastToProject(projectId: string, payload: unknown): void {
     if (!privacy || account && privateConversationVisible(privacy.sessionId, account)) send(socket, scoped);
   }
 }
+/* Notices about Bob, the board and a person's profile. They still mark every list, since some
+   board actions change what a list shows without marking it themselves. They say nothing about
+   this machine's transcripts, though, so peers are not asked to pull them again. */
+const NOTICE_ONLY = new Set(["controlCenterChanged", "profileChanged", "pinsChanged", "recentsChanged"]);
 /** `accountId` limits an event to one person's sockets: their pins, recents and shortcuts
     are nobody else's business, not even that they changed. */
 export function broadcastToAllClients(payload: unknown, accountId?: string): void {
-  sessionListingChanged();
+  const type = (payload as { type?: unknown } | null)?.type;
+  sessionListingChanged(undefined, typeof type === "string" && NOTICE_ONLY.has(type) ? "notice" : "local");
   announceToAllClients(payload, accountId);
 }
 /** Push transient updates without invalidating the conversation listings. */
@@ -152,12 +157,33 @@ export function wakeQueuedConversations(): void {
    mark the lists kept in session-listing-revisions.ts, and most of them name their project;
    one that names none marks them all. Pages are told as before. */
 const LISTING_EVENTS = new Set(["name.override", "conversation.ownership", "conversation.record", "conversation.author", "conversation.queue", "conversation.goal", "conversation.review", "conversation.notification", "user.pin", "user.recent"]);
+/* Ownership and name events name a conversation, not its project. Each one used to mark every
+   project: on 2026-12-08 a busy cluster member's conversations did that about 50 times a
+   minute, and the homeserver rebuilt ~550 lists a minute with its event loop at 100%. They
+   are placed through the conversation's records; only one that cannot be placed marks all. */
+const NAMED_CONVERSATION_SCOPES = new Set(["sessions", "session_colors", "session_classifications", "session_done", "session_feedback"]);
+function replicatedEventProjects(event: ReplicationBatch["events"][number]): Iterable<string> | undefined {
+  const payload = (event.payload ?? {}) as { projectId?: unknown; engine?: unknown; sessionId?: unknown; scope?: unknown; key?: unknown };
+  if (typeof payload.projectId === "string" && payload.projectId) return [payload.projectId];
+  if (event.entityType === "conversation.ownership" && typeof payload.engine === "string" && typeof payload.sessionId === "string" && payload.sessionId) {
+    return conversationProjects([{ engine: payload.engine, sessionId: payload.sessionId }]);
+  }
+  if (event.entityType === "name.override" && typeof payload.key === "string" && payload.key) {
+    if (payload.scope === "projects") return [payload.key];
+    if (typeof payload.scope === "string" && NAMED_CONVERSATION_SCOPES.has(payload.scope)) return conversationIdProjects([payload.key]);
+  }
+  return undefined;
+}
 export function broadcastReplicationInvalidations(events: ReplicationBatch["events"]): void {
+  const changed = new Set<string>();
+  let everywhere = false;
   for (const event of events) {
     if (!LISTING_EVENTS.has(event.entityType)) continue;
-    const projectId = (event.payload as { projectId?: unknown } | null)?.projectId;
-    sessionListingChanged(typeof projectId === "string" && projectId ? projectId : undefined);
+    const placed = replicatedEventProjects(event);
+    if (!placed) everywhere = true;
+    else for (const projectId of placed) changed.add(projectId);
   }
+  listingsChanged(changed, everywhere, "replicated");
   // Another machine saved the global AGENTS.md: open sessions read it before their next message.
   if (events.some((event) => event.entityType === "instructions.global")) markHarnessSessionsStale();
   const usage = events.filter((event) => USAGE_EVENTS.has(event.entityType));

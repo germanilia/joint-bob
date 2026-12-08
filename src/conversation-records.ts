@@ -99,6 +99,9 @@ export function ensureConversationRecordSchema(db: DatabaseSync): void {
   // Finding a conversation's projects by engine and session id is frequent (list placement,
   // credential scopes); the primary key starts with the project, so it scanned every record.
   db.exec("CREATE INDEX IF NOT EXISTS conversation_records_session ON conversation_records(engine, session_id)");
+  // Replicated names and done marks name a conversation by its logical id alone (session-listing-revisions.ts).
+  db.exec("CREATE INDEX IF NOT EXISTS conversation_records_session_id ON conversation_records(session_id)");
+  db.exec("CREATE INDEX IF NOT EXISTS conversation_records_conversation_id ON conversation_records(conversation_id)");
   // Every replicated event about a conversation asks whether that conversation was deleted.
   db.exec("CREATE INDEX IF NOT EXISTS conversation_record_tombstones_session ON conversation_record_tombstones(session_id)");
 }

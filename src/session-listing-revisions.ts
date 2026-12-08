@@ -16,9 +16,19 @@
 export const SHARED_LISTING_MAX_AGE_MS = 5 * 60_000;
 const MAX_ENTRIES = 2_000;
 
-const changeListeners = new Set<(projectId?: string) => void>();
+/**
+ * Why a list was marked. `local`: something on this machine changed. `replicated`: another
+ * machine sent an event, and every machine it concerns gets that event itself. `notice`: a
+ * notice to the pages that names no conversation. Only a local change can mean this machine's
+ * transcripts changed, which is what its peers are told (shared-transcripts.ts). On 2026-12-08
+ * replicated events marked every project several times a minute on the homeserver, and each
+ * mark also told every peer to pull every shared project's transcripts from it.
+ */
+export type ListingChangeCause = "local" | "replicated" | "notice";
+
+const changeListeners = new Set<(projectId: string | undefined, cause: ListingChangeCause) => void>();
 /** Observe existing local changes without adding a remote synchronization mechanism. */
-export function onSessionListingChange(listener: (projectId?: string) => void): () => void {
+export function onSessionListingChange(listener: (projectId: string | undefined, cause: ListingChangeCause) => void): () => void {
   changeListeners.add(listener);
   return () => { changeListeners.delete(listener); };
 }
@@ -29,10 +39,16 @@ interface Held { revision: string; startedAt: number; value: Promise<unknown>; s
 const held = new Map<string, Held>();
 
 /** Marks one project's conversation list as changed, or every project's when none is named. */
-export function sessionListingChanged(projectId?: string): void {
+export function sessionListingChanged(projectId?: string, cause: ListingChangeCause = "local"): void {
   if (projectId) projects.set(projectId, (projects.get(projectId) ?? 0) + 1);
   else everywhere += 1;
-  for (const listener of changeListeners) listener(projectId);
+  for (const listener of changeListeners) listener(projectId, cause);
+}
+
+/** Marks each of these projects once, or every project once when `everywhere`: a batch of changes is one change per list. */
+export function listingsChanged(projectIds: Iterable<string>, everywhere: boolean, cause: ListingChangeCause = "local"): void {
+  if (everywhere) { sessionListingChanged(undefined, cause); return; }
+  for (const projectId of new Set(projectIds)) sessionListingChanged(projectId, cause);
 }
 
 /**
@@ -41,26 +57,40 @@ export function sessionListingChanged(projectId?: string): void {
  * every kept answer away on almost every request once a few conversations were running.
  */
 type ConversationProjects = (engine: string, sessionId: string) => string[];
+/** Some changes name a conversation by its logical id alone, with no engine (a title, done, a classification). */
+type ConversationIdProjects = (conversationId: string) => string[];
 let projectsOfConversation: ConversationProjects | undefined;
-export function placeConversationsWith(resolver: ConversationProjects | undefined): void { projectsOfConversation = resolver; }
+let projectsOfConversationId: ConversationIdProjects | undefined;
+export function placeConversationsWith(resolver: ConversationProjects | undefined, byConversationId?: ConversationIdProjects): void {
+  projectsOfConversation = resolver;
+  projectsOfConversationId = byConversationId;
+}
 
-/** The projects these conversations belong to, or undefined when one of them cannot be placed. */
-export function conversationProjects(conversations: Iterable<{ engine: string; sessionId: string }>): Set<string> | undefined {
+function placed<T>(items: Iterable<T>, find: (item: T) => string[] | undefined): Set<string> | undefined {
   const found = new Set<string>();
-  for (const { engine, sessionId } of conversations) {
+  for (const item of items) {
     let ids: string[] = [];
-    try { ids = projectsOfConversation?.(engine, sessionId) ?? []; } catch { /* treated as not placed */ }
+    try { ids = find(item) ?? []; } catch { /* treated as not placed */ }
     if (!ids.length) return undefined;
     for (const id of ids) found.add(id);
   }
   return found;
 }
 
+/** The projects these conversations belong to, or undefined when one of them cannot be placed. */
+export function conversationProjects(conversations: Iterable<{ engine: string; sessionId: string }>): Set<string> | undefined {
+  return placed(conversations, ({ engine, sessionId }) => projectsOfConversation?.(engine, sessionId));
+}
+
+/** The projects of these logical conversation ids, or undefined when one of them cannot be placed. */
+export function conversationIdProjects(conversationIds: Iterable<string>): Set<string> | undefined {
+  return placed(conversationIds, (conversationId) => projectsOfConversationId?.(conversationId));
+}
+
 /** Marks the conversation lists of the projects these conversations belong to; every project's when one cannot be placed. */
 export function conversationsChanged(conversations: Iterable<{ engine: string; sessionId: string }>): void {
-  const placed = conversationProjects(conversations);
-  if (!placed) sessionListingChanged();
-  else for (const id of placed) sessionListingChanged(id);
+  const found = conversationProjects(conversations);
+  listingsChanged(found ?? [], !found);
 }
 
 function revision(projectId: string): string { return `${everywhere}:${projects.get(projectId) ?? 0}`; }

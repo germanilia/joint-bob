@@ -617,7 +617,9 @@ let announcing=false;
 function announceTranscriptChanges():void{
  if(announcing)return;
  announcing=true;
- onSessionListingChange(projectId=>{
+ onSessionListingChange((projectId,cause)=>{
+  // An event another machine sent, or a notice to the pages, did not change this machine's transcripts.
+  if(cause!=='local')return;
   const key=projectId??'';
   if(notices.has(key))return;
   const timer=setTimeout(()=>{notices.delete(key);void sendTranscriptNotice(projectId).catch(error=>console.warn('Conversation change notice failed',error));},NOTICE_DELAY_MS);

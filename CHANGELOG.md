@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.365.5 — 2026-12-08
+
+- **A busy cluster member no longer slows every machine it shares projects with:** when another machine changed who runs a conversation, renamed one, marked it done or classified it, the change named no project. So each one marked every project's conversation list as changed and told every peer to fetch every shared project's conversations again. On the homeserver a busy Contigos machine did that about 50 times a minute: it rebuilt ~550 lists a minute, its event loop stayed at 100%, pages waited up to a minute for the board and the Running list, and the Mac kept seeing it as "not answering". These changes now reach only the project the conversation belongs to, and a batch of changes rebuilds each list once. Changes that come from another machine, or from Bob and the board, no longer ask peers to fetch this machine's conversations again.
+- **The Secrets list names where a shared secret goes:** a row said only "Shared with other nodes". It now names the cluster when every member receives the secret, or "machine (cluster)" when only that machine does, counting direct grants and the shared workspaces and projects the account is attached to.
+
 ## 2.365.4 — 2026-12-08
 
 - **Team chat deduplication and Chief naming:**
