@@ -35,7 +35,7 @@ function fixture(resume: boolean) {
     listPersonalAssistantTopics: async () => resume ? [{ engine: "claude", sessionId: "existing" }] : [],
     sharedProjectSessions: async () => resume ? [{ harnessId: "claude", id: "existing", path: "claude:/existing", title: "Existing" }] : [],
     getHarness: () => ({ sessions: { loadMessages: async () => [{ id: "u", role: "user", text: message }, { id: "a", role: "assistant", text: "Calendar checked" }] } }),
-    isHarnessId: (engine: string) => ["claude", "pi", "kiro"].includes(engine), genericSecretEnvironment: () => ({}),
+    isHarnessId: (engine: string) => ["claude", "pi", "kiro"].includes(engine), genericSecretEnvironment: () => ({}), guardianRedactedText: (_project: string, text: string) => text,
     routeAssistantMessage: async () => resume ? { kind: "continue", topicId: "claude:existing" } : { kind: "new" },
     ensureConversationRecord: async () => {}, ensureSessionTitle: async () => {}, addPersonalAssistantTopic: async () => {},
     conversationScopeId: (engine: string, id: string) => `${engine}:${id}`, getScopeSecretAccounts: async () => ({ accountIds: [] }), syncAssistantLoginGrants: async () => {},
@@ -152,4 +152,16 @@ test("an automation turn ending in whitespace is confirmed by the trimmed text t
   const result = await f.exports.runPersonalAssistantAutomationTurn(f.accountId, "assistant", f.requestId, `${f.message}\n`, { origin: "scheduled", label: "Scheduled" });
   assert.equal(result.status, "completed");
   assert.equal(result.response, "Calendar checked");
+});
+
+// fix: "Team chief turn failed Error: Assistant response could not be confirmed" (joint-bob-contigos 2.363.49, 2026-12-08):
+// the Guardian's remove-secrets fix replaced a secret value in the request before the agent saw it.
+test("an automation turn is confirmed by the message as the Guardian redacted it", async () => {
+  const f = fixture(false);
+  const sent = "Give QA the Contigos APP secret";
+  f.dependency.guardianRedactedText = (_project: string, text: string) => text.replace("Contigos", "[removed by Guardian]");
+  f.dependency.getHarness = () => ({ sessions: { loadMessages: async () => [{ id: "u", role: "user", text: "Instructions\n\nGive QA the [removed by Guardian] APP secret" }, { id: "a", role: "assistant", text: "Done" }] } });
+  const result = await f.exports.runPersonalAssistantAutomationTurn(f.accountId, "assistant", f.requestId, sent, { origin: "scheduled", label: "Scheduled" });
+  assert.equal(result.status, "completed");
+  assert.equal(result.response, "Done");
 });

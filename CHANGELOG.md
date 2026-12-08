@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.364.3 — 2026-12-08
+
+- **A team turn whose message the Guardian redacted no longer fails:** when the Guardian removed a secret value from a team request before the agent saw it (for example a secret label that matched a stored value), the agent answered normally, but Joint Bob looked for the original wording in the conversation, did not find it and stopped the team with "Assistant response could not be confirmed". The turn is now also confirmed by the message as the Guardian redacted it.
+
 ## 2.364.2 — 2026-12-08
 
 - **Cancelling a team request no longer sends a "turn failed" error report either:** 2.364.1 stopped the conversation queue from reporting a cancelled member's waiting message, but the team itself still reported "Team chief turn failed" for the same stop. When the request was cancelled, that is now logged as a warning and nothing is reported. Other failed team turns are still reported.

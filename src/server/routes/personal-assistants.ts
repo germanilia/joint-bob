@@ -37,6 +37,7 @@ import { addRoutingScopeTopic, personalAssistantDatabase, routingScopeTopicIds }
 import { removeAssistantCapabilities } from "../../assistant-capabilities.js";
 import { disconnectTelegram } from "../telegram.js";
 import { browserRuntime } from "../browser.js";
+import { guardianRedactedText } from "../../guardian/check.js";
 
 /** What the person wrote, without the instructions and context added to the agent's copy of a turn. */
 function withoutAssistantContext(text: string): string {
@@ -236,8 +237,10 @@ async function executeAssistantTurn(accountId: string, entry: AssistantEntry, se
     const messages = activePath ? await getHarness(active.engine).sessions.loadMessages(transcriptProject, activePath) : [];
     // The agent's copy of the message also holds the assistant's instructions and context, and the message is sent
     // trimmed: an automation's message can end in a newline, such as a team request ending with an attached text file.
+    // The Guardian's remove-secrets fix may also have replaced secret values in it before the agent saw it.
     const sent = destination.message.trim();
-    const userMessage = [...messages].reverse().find(message => message.role === "user" && message.text.includes(sent));
+    const forms = [sent, guardianRedactedText(project.id, sent)];
+    const userMessage = [...messages].reverse().find(message => message.role === "user" && forms.some(form => message.text.includes(form)));
     const userIndex = userMessage ? messages.lastIndexOf(userMessage) : -1;
     const responseMessage = userIndex < 0 ? undefined : [...messages.slice(userIndex + 1)].reverse().find(message => message.role === "assistant");
     // A team turn may complete without a word: a coordinator often ends one right after handing work to a member.

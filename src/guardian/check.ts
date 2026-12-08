@@ -10,6 +10,7 @@ import type { HarnessId } from "../types.js";
 import { IMAGE_CONTENTS_MARKER, imageContents } from "./attachments.js";
 import { isInternalSession } from "../internal-sessions.js";
 import { isGuardianExempt, redactRequest, runGuardianFix } from "./fix.js";
+import { removeSecrets } from "./redact.js";
 import { localLayaUrl } from "./laya.js";
 import { askGuardianModel, jevTarget, layaTarget, type GuardianModelTarget } from "./model.js";
 import { announceGuardianBlock, announceGuardianWarning, guardianActionAllowed, REVIEW_TIMEOUT_MS, requestGuardianReview } from "./reviews.js";
@@ -43,6 +44,11 @@ interface Finding { group: GuardianGroup; rule: GuardianRule; probability: numbe
 function knownSecrets(projectId: string): string[] {
   // File-backed variables hold a path, not the secret.
   return Object.values(genericSecretEnvironment(projectId)).filter((value): value is string => typeof value === "string" && !value.startsWith("/"));
+}
+
+/** The text as the Guardian's remove-secrets fix leaves it, the form an agent receives after that fix. */
+export function guardianRedactedText(projectId: string, text: string): string {
+  return removeSecrets(text, knownSecrets(projectId));
 }
 
 /** A relay's Jev rules are asked through that relay; other Jev checks borrow a relay's decision model when this machine has no key. */
