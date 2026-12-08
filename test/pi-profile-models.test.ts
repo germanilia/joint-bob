@@ -31,8 +31,8 @@ test("signed-in profiles offer their Pi models, and validating one model does no
 
   await signIn(openAIAuthPath(claude), "anthropic");
   const anthropic = await offered("anthropic");
-  assert.ok(anthropic.some((model) => model.id.startsWith("claude-")), "a signed-in Claude profile offers Pi's Claude models");
-  assert.ok((await offered("openai-codex")).length > 0, "Codex models stay offered alongside Claude models");
+  assert.deepEqual(anthropic, [], "a signed-in Claude profile does not offer Claude in Pi");
+  assert.ok((await offered("openai-codex")).length > 0, "Codex models stay offered");
   assert.deepEqual(await offered("zai"), [], "a Z.ai Coding Plan model needs an app sign-in");
   const pi = createProviderProfile(account.accountId, { label: "Pi API keys", provider: "pi" });
   await mkdir(path.dirname(openAIAuthPath(pi)), { recursive: true, mode: 0o700 });

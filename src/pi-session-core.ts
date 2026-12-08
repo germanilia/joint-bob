@@ -1,3 +1,4 @@
+import { piModelAllowed } from "./pi-model-policy.js";
 import { basename } from "node:path";
 import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
@@ -158,6 +159,7 @@ function bindCredentials(session: AgentSession, current: () => PiCredentials, re
 }
 
 export async function selectPiSessionModel(session: AgentSession, provider: string, modelId: string): Promise<void> {
+  if (!piModelAllowed(provider, modelId)) throw new Error(`Model unavailable in Pi: ${provider}/${modelId}`);
   const runtime = session.modelRuntime;
   const model = runtime.getRegisteredNativeProvider(provider)?.refreshModels
     ? (await runtime.getAvailable(provider)).find((model) => model.id === modelId)
@@ -215,7 +217,7 @@ export async function createCoreSession(modelRuntime: ModelRuntime, inputs: PiCo
   const restoredBySdk = Boolean(inputs.sessionPath) && saved.messages.length > 0;
   const model = restoredBySdk
     ? undefined
-    : (desiredModel && modelRuntime.getModel(desiredModel.provider, desiredModel.modelId)) ?? (await modelRuntime.getAvailable())[0];
+    : (desiredModel && modelRuntime.getModel(desiredModel.provider, desiredModel.modelId)) ?? (await modelRuntime.getAvailable()).find(model => piModelAllowed(model.provider, model.id));
   const result = await createAgentSession({
     cwd: inputs.cwd,
     model,
@@ -254,6 +256,11 @@ export async function createCoreSession(modelRuntime: ModelRuntime, inputs: PiCo
         }
       }
       if (thinkingLevel !== undefined) await session.setThinkingLevel(thinkingLevel);
+    }
+    if (session.model && !piModelAllowed(session.model.provider, session.model.id)) {
+      const replacement = available.find(model => piModelAllowed(model.provider, model.id));
+      if (!replacement) throw new Error("Claude is unavailable in Pi. Sign in to another Pi model provider.");
+      await session.setModel(replacement);
     }
     const savedTools = sessionToolSelection(sessionManager);
     if (savedTools) {
