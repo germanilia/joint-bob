@@ -39,7 +39,8 @@ export function createBrowserLoginCard(host, { api, session: initial, isCurrent,
   async function command(value) {
     if (!current()) throw new Error("Sign-in card closed");
     const url = `/api/browser/sessions/${encodeURIComponent(session.id)}/command?${new URLSearchParams({ nodeId: session.nodeId })}`;
-    const response = await api(url, { method: "POST", body: JSON.stringify(value) });
+    // An unverified sign-in (409) is an expected answer that the card states itself: no toast, no error report.
+    const response = await api(url, { method: "POST", body: JSON.stringify(value), ...(value.action === "completeLogin" ? { quietStatuses: [409] } : {}) });
     if (!current()) return null;
     const previousRequestId = session.loginRequest?.id;
     session = response.session;

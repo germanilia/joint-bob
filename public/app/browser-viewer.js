@@ -493,7 +493,8 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
   async function command(value) {
     if (!running() && !(value.action === "close" && session?.restoreOnRestart)) return;
     const version = sessionVersion;
-    const body = await sessionApi(`${endpoint()}/command`, { method: "POST", body: JSON.stringify(value) });
+    // An unverified sign-in (409) is an expected answer shown in the panel: no toast, no error report.
+    const body = await sessionApi(`${endpoint()}/command`, { method: "POST", body: JSON.stringify(value), ...(value.action === "completeLogin" ? { quietStatuses: [409] } : {}) });
     if (version === sessionVersion) acceptSession(body.session);
     return body.result;
   }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.46 — 2026-12-08
+
+- **"I'm signed in" before the sign-in finished no longer sends an error report:** when you confirmed a browser sign-in while the website still showed its login form or had not reached the signed-in page, Joint Bob correctly kept the browser paused and said so in the panel, but it also showed an error toast and sent an automatic "Login could not be verified; browser remains paused" error report. The sign-in card and the browser panel still explain what happened; the toast and the report are gone.
+
 ## 2.363.45 — 2026-12-08
 
 - **Going over an attachment limit is a warning, without an error report:** picking, pasting or dropping a fifth image, a seventh file or a file over 4MB showed "Attach no more than 4 images." (or the matching message) as an error toast and sent an automatic error report. It now shows the same message as a warning, and nothing is reported. A file the browser cannot read is still an error.
