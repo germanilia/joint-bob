@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -39,6 +39,22 @@ test("a path outside a git repository is refused instead of passing unfiltered",
     await assert.rejects(withoutGitIgnored(root, { gitBase: null, writes: [{ path: "a.ts", content: Buffer.from("x"), executable: false }], deletes: [], uncommittedPaths: [] }),
       (error: unknown) => error instanceof ProjectWorktreeError && error.status === 409 && /not a Git repository/.test(error.message));
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("an unaccepted Xcode license is reported as a fixable machine problem", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "jb-worktree-xcode-"));
+  const originalPath = process.env.PATH;
+  try {
+    // Stand-in for macOS's /usr/bin/git shim before the license is accepted.
+    await writeFile(path.join(root, "git"), "#!/bin/sh\necho \"Error: You have not agreed to the Xcode license agreements. Please run 'sudo xcodebuild -license' from within a Terminal window.\" >&2\nexit 69\n");
+    await chmod(path.join(root, "git"), 0o755);
+    process.env.PATH = `${root}${path.delimiter}${originalPath}`;
+    await assert.rejects(withoutGitIgnored(root, { gitBase: null, writes: [{ path: "a.ts", content: Buffer.from("x"), executable: false }], deletes: [], uncommittedPaths: [] }),
+      (error: unknown) => error instanceof ProjectWorktreeError && error.status === 409 && /sudo xcodebuild -license/.test(error.message));
+  } finally {
+    process.env.PATH = originalPath;
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("git exiting before reading a large path list rejects without an uncaught pipe error", async () => {

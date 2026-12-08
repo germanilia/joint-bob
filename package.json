@@ -1,6 +1,6 @@
 {
   "name": "joint-bob",
-  "version": "2.363.29",
+  "version": "2.363.30",
   "description": "Private multi-node workspace for Pi and Claude coding agents",
   "private": false,
   "license": "MIT",

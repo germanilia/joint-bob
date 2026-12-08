@@ -836,6 +836,8 @@ function gitIgnoredPaths(projectPath: string, paths: string[]): Promise<Set<stri
     child.on("close", (code) => {
       // Exit status 1 means no path matched; anything else (not a repository, git missing) must not pass silently.
       if (/not a git repository/i.test(stderr)) reject(new ProjectWorktreeError(409, "This project folder is not a Git repository, so its worktree cannot become a Git commit or pull request; tell the user to use Merge to project in the app"));
+      // macOS's git shim refuses to run until the Xcode license is accepted; only the person can fix that machine.
+      else if (/xcodebuild -license/.test(stderr)) reject(new ProjectWorktreeError(409, "Git cannot run on this Mac until the Xcode license is accepted; ask the user to run 'sudo xcodebuild -license' in Terminal on this machine, then try again"));
       else if (code !== 0 && code !== 1) reject(new Error(stderr.trim() || `git check-ignore exited with status ${code}`));
       else if (inputError) reject(inputError);
       else resolve(new Set(stdout.split("\0").filter(Boolean)));
