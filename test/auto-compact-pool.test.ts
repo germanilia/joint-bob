@@ -6,7 +6,7 @@ import test from "node:test";
 import ts from "typescript";
 import { actingAccount, runAsAccount } from "../src/account-context.js";
 import { automationProfileContext, poolProfileContext, withAutomationProfile, withPoolProfile, withoutAutomationProfile } from "../src/provider-profiles/context.js";
-import { runPoolAttempts } from "../src/provider-profiles/pool-execution.js";
+import { classifyPoolAttemptFailure, runPoolAttempts } from "../src/provider-profiles/pool-execution.js";
 import { ConversationOwnershipError } from "../src/conversation-ownership.js";
 import { QueuedPromptEditorError } from "../src/prompt-queue.js";
 import { poolMemberCompatible } from "../src/provider-profiles/pool-sharing.js";
@@ -40,7 +40,7 @@ function fixture(selection: "cluster" | "conversation" | "none", failure?: Error
   const connection = { engine: "claude", project: { id: "project", type: "workspace" }, conversationId: "conversation", shared, author: { accountId: "writer" }, socket: {}, readOnly: false };
   const dependencies = {
     flags: {}, onGuardianEvent: () => {},
-    actingAccount, runAsAccount, withPoolProfile, withoutAutomationProfile, runPoolAttempts, ConversationOwnershipError, QueuedPromptEditorError,
+    actingAccount, runAsAccount, withPoolProfile, withoutAutomationProfile, runPoolAttempts, classifyPoolAttemptFailure, ConversationOwnershipError, QueuedPromptEditorError,
     ownerAsActor: (accountId: string) => ({ accountId }), resourceOwner: () => "owner",
     runWithAutomationProfile: (input: any, work: () => any) => withAutomationProfile({ accountId: input.creatorAccountId, profileId: input.providerProfileId }, work),
     poolMemberCompatible, getClusterNode: async () => ({ id: "node", name: "Execution Mac" }), clusterV2Database: async () => ({}), projectClusterIds: () => ["cluster"],

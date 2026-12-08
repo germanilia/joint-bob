@@ -2056,8 +2056,18 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
  * fenced because another node owns or also claims the conversation (the page shows that node in its
  * ownership banner): the page shows a warning and nothing is reported.
  */
+/**
+ * The subscription's usage limit ran out ("You have hit your ChatGPT usage limit", "You've hit your 5-hour limit") with no pool member
+ * left to take over: the provider's answer to the person, not a fault. A per-model rate limit is not counted here.
+ * fix: client report "You have hit your ChatGPT usage limit (pro plan)" (Ido's Mac, 2026-12-08).
+ */
+function usageLimitReached(error: unknown): boolean {
+  const failure = classifyPoolAttemptFailure(error, false);
+  return failure?.reason === "quota" && /usage limit|hit your [\w -]*limit|insufficient_quota|quota[_ -]?(?:exceeded|exhausted)/.test(failure.message.toLowerCase());
+}
+
 function expectedChatFailure(error: unknown): boolean {
-  return error instanceof ConversationBusyError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error);
+  return error instanceof ConversationBusyError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error) || usageLimitReached(error);
 }
 
 function chatErrorFrame(error: unknown): { type: "error"; error: string; warning?: true } {

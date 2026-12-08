@@ -815,7 +815,7 @@ export function handleSocketPayload(payload, scrollOnReady = false) {
       state.toolsLoading = false;
       renderToolsDialog();
     }
-    // A command refused because a turn is running, the model is not available, the queued message is another person's, or Guardian withheld the message, is expected, and so is a relay out of reach or a sign-in the provider refused: a warning, not an error report.
+    // A command refused because a turn is running, the model is not available, the queued message is another person's, or Guardian withheld the message, is expected, and so is a relay out of reach, a sign-in the provider refused or a used-up usage limit: a warning, not an error report.
     if (payload.warning) { toast(payload.error, 5_000, "warning"); return; }
     void reconcileTranscriptConflict(payload.error, {
       projectId: state.activeProjectId, engine: state.engine, sessionId: state.activeSessionId,
