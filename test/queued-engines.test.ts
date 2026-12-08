@@ -323,6 +323,36 @@ for (const action of ["editQueuedPrompt", "forceStartQueuedPrompt"] as const) {
   });
 }
 
+// fix: a restart cut off a team Chief's automation prompt; nobody watches that conversation, so it blocked every later turn (Contigos, 2026-12-08).
+test("an automation prompt whose start a restart cut off is retired, not replayed, and the queue moves on", async (context) => {
+  const opened = openChat(baseUrl, fixture.cookie, fixture.projectId, "new");
+  sockets.push(opened.socket);
+  await waitForChatSession(opened);
+  const sessionId = String(opened.messages.find((frame) => frame.type === "ready")!.sessionId);
+  const { harnessSessions } = await import("../src/server/harness-sessions.js");
+  const { harnessChatConnections, drainHarnessPromptQueue } = await import("../src/server/harness-chat.js");
+  const { beginQueuedPrompt, enqueuePrompt, listQueuedPrompts } = await import("../src/prompt-queue.js");
+  const shared = [...harnessSessions.values()].find((candidate) => candidate.session.id === sessionId)!;
+  const connection = [...harnessChatConnections].find((candidate) => candidate.shared === shared)!;
+  const prompts: string[] = [];
+  context.mock.method(shared.session, "prompt", async (input) => { prompts.push(input.text); input.onStarted?.(); });
+  const engineLog = process.env.JOINT_BOB_TEST_ENGINE_LOG;
+  delete process.env.JOINT_BOB_TEST_ENGINE_LOG;
+  try {
+    const key = `${fixture.projectId}:${sessionId}`;
+    const { getClusterNode } = await import("../src/cluster.js");
+    const automationProfile = { accountId: "automation-owner", profileId: null, nodeId: (await getClusterNode()).id };
+    const cutOff = enqueuePrompt(key, "first report", "first report", { messageText: "first report", promptSuffix: "", displaySuffix: "", attachmentPaths: [], automationProfile });
+    assert.ok(beginQueuedPrompt(cutOff.id, cutOff.revision));
+    enqueuePrompt(key, "second report", "second report", { messageText: "second report", promptSuffix: "", displaySuffix: "", attachmentPaths: [] });
+    await drainHarnessPromptQueue(connection);
+    assert.equal(prompts.length, 1, "only the waiting prompt runs");
+    assert.match(prompts[0], /second report/);
+    assert.ok(!prompts.some((text) => text.includes("first report")), "the uncertain start is never replayed");
+    assert.deepEqual(listQueuedPrompts(key), []);
+  } finally { process.env.JOINT_BOB_TEST_ENGINE_LOG = engineLog; }
+});
+
 // fix: a second tap on a phone reached a message that was already edited and started or deleted; the refusal said "refresh and try again" and left the old bubble on the page (homeserver, 2026-11-28).
 for (const action of ["editQueuedPrompt", "cancelQueuedPrompt"] as const) {
   test(`a repeated ${action} is refused with the current queue for the page`, async (context) => {

@@ -1488,7 +1488,10 @@ async function drainLoop(connection: HarnessChatConnection): Promise<void> {
     }
     if (next?.dispatchState === "starting" && !startingIds.has(next.id)) {
       // Keep an uncertain manual message for the person to resolve; reconnects must not retry it.
-      if (responder?.status !== "active") return;
+      // fix: an automation's or team's prompt has nobody at the keyboard to settle it, so a restart mid-start blocked its
+      // conversation for good and every later team turn showed "thinking" for hours (Contigos, 2026-12-08). Its own
+      // ledger already records the start as uncertain; it is retired here like an auto-respond one, never replayed.
+      if (responder?.status !== "active" && !next.automationProfile) return;
       await writable(connection);
       claimQueuedPrompt(next.id);
       recordTurnFailure(connection.engine, connection.shared.session.id, "A restart interrupted the previous prompt start. Inspect current state before continuing; do not replay actions with uncertain outcomes.");

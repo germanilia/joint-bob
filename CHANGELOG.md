@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.49 — 2026-12-08
+
+- **A team's Chief no longer shows "thinking" for hours after a restart:** when a restart cut off the start of a message an automation or team had sent to a conversation, that message waited for a person to edit or cancel it. Nobody watches a team member's own conversation, so every later team request queued behind it and showed "Chief is thinking…" indefinitely. Such a message is now set aside with a note in the conversation, never sent again, and the next one runs. A message a person typed still waits for them.
+
 ## 2.363.48 — 2026-12-08
 
 - **A used-up subscription usage limit is a warning, without an error report:** when a turn stopped because the subscription had run out (for example "You have hit your ChatGPT usage limit (pro plan). Try again in ~5389 min.") and no other pool account could take over, the conversation showed the message as an error toast and sent automatic client and server error reports. It now shows the same message as a warning, and nothing is reported. A model's short-term rate limit is still reported.
