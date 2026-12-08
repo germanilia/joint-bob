@@ -52,11 +52,18 @@ releaseLabel.then((label) => { elements.workspaceVersion.textContent = label; })
 const desktop = matchMedia("(min-width: 701px)");
 const COLUMN_KEY = "joint-bob-workspace-column";
 const COLLAPSED_GROUPS_KEY = "joint-bob-inbox-collapsed-groups";
+const TEAM_FOLDERS_GROUP = "team-folders";
+const TEAM_FOLDERS_SEEDED = "team-folders-seeded";
 const collapsedGroups = new Set();
 try {
   const saved = JSON.parse(localStorage.getItem(COLLAPSED_GROUPS_KEY) ?? "[]");
   if (Array.isArray(saved)) saved.forEach((id) => collapsedGroups.add(id));
 } catch { /* storage is unavailable or the saved choice is invalid */ }
+// Automations & teams start folded. The marker is saved with the person's first fold or unfold, so their choice is kept after it.
+if (!collapsedGroups.has(TEAM_FOLDERS_SEEDED)) {
+  collapsedGroups.add(TEAM_FOLDERS_SEEDED);
+  collapsedGroups.add(TEAM_FOLDERS_GROUP);
+}
 const body = document.body;
 const byId = (id) => document.getElementById(id);
 
@@ -1076,11 +1083,10 @@ function renderGroups(refit = true) {
     const section = document.createElement("section");
     section.className = "ws-group ws-folders";
     section.dataset.testid = "workspace-team-folders";
-    const label = document.createElement("div");
-    label.className = "ws-lab";
-    label.append(Object.assign(document.createElement("span"), { textContent: "Automations & teams" }));
-    section.append(label);
-    for (const folder of folders) {
+    const foldersCollapsed = collapsedGroups.has(TEAM_FOLDERS_GROUP);
+    const foldersCount = Object.assign(document.createElement("i"), { textContent: String(folders.length) });
+    section.append(sectionHeading(TEAM_FOLDERS_GROUP, "Automations & teams", foldersCount, foldersCollapsed));
+    if (!foldersCollapsed) for (const folder of folders) {
       const row = document.createElement("button");
       row.type = "button";
       row.className = "ws-row ws-folder";

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.365.0 — 2026-12-08
+
+- **Automations & teams start folded in the Inbox:** the group at the bottom of the Inbox list, which holds one folder per team and automation, is now folded by default, so a long list of schedules no longer pushes down under your own conversations. Its heading shows how many folders it holds and opens or folds it like Scheduled, Earlier and Done; once you open or fold it, this browser keeps your choice.
+
 ## 2.364.4 — 2026-12-08
 
 - **An offline browser machine is no longer an error report:** when the browser panel or the sign-in card refreshed a browser whose machine was away, the app showed "Browser node is unreachable. Its browser is not moved to another node." in the panel and also sent an automatic client error report. The panel and the card still say so in place, and nothing is reported.
