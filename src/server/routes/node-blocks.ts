@@ -8,7 +8,7 @@ import { applyAccountSnapshot } from "../../user-replication.js";
 import { requireAdmin } from "../admin.js";
 import { accountNodes, changeNodeBlock, NodeBlockError, receiveBlockNotice } from "../account-sync.js";
 import { AuthError, type AuthSession } from "../../auth.js";
-import { receiveRemoteMfa } from "../remote-mfa.js";
+import { receiveRemoteEnrollment, receiveRemoteMfa } from "../remote-mfa.js";
 import { sendError } from "../http-auth.js";
 import { replicationPeers } from "../replication-v2.js";
 import { app } from "../state.js";
@@ -29,6 +29,18 @@ app.post("/api/cluster/v2/accounts/mfa", async (request, response, next) => {
   } catch (error) {
     if (error instanceof AuthError) { sendError(response, error.statusCode, error.message); return; }
     if (error instanceof z.ZodError) { sendError(response, 400, "Invalid MFA request"); return; }
+    next(error);
+  }
+});
+
+app.post("/api/cluster/v2/accounts/mfa/enroll", async (request, response, next) => {
+  try {
+    const sender = machineSender(response.locals);
+    if (!sender) { sendError(response, 401, "Unauthorized"); return; }
+    response.json(await receiveRemoteEnrollment(sender, request.body));
+  } catch (error) {
+    if (error instanceof AuthError) { sendError(response, error.statusCode, error.message); return; }
+    if (error instanceof z.ZodError) { sendError(response, 400, "Invalid MFA enrollment request"); return; }
     next(error);
   }
 });

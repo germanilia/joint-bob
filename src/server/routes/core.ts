@@ -10,7 +10,7 @@ import { dispatchSignedRuntime, twinRuntimeGuard } from "../runtime-peers.js";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
-import { authenticate, authenticationStatus, AuthError, type AuthSession, type MfaLoginChallenge, beginMfaSetup, cancelMfaSetup, changePassword, setOwnEmail, clearSessionCookieValue, completeMfaLogin, beginGatewayMfaSetup, confirmGatewayMfaSetup, confirmMfaSetup, createAdministrator, listLoginSessions, manageMfa, mfaStatus, revokeSession, revokeUserSession, sessionCookieNameFor, sessionCookieValue, sessionForId } from "../../auth.js";
+import { authenticate, authenticationStatus, AuthError, type AuthSession, type MfaLoginChallenge, beginMfaSetup, cancelMfaSetup, changePassword, setOwnEmail, clearSessionCookieValue, completeMfaLogin, beginGatewayMfaSetup, confirmGatewayMfaSetup, confirmMfaSetup, createAdministrator, listLoginSessions, manageMfa, mfaStatus, revokeSession, revokeUserSession, sessionCookieNameFor, sessionCookieValue, sessionForId, gatewaySetupHomeNodeId, completeRemoteGatewaySetup } from "../../auth.js";
 import { appVersion } from "../../changelog.js";
 import { PEER_STARTING, PEER_UPDATING } from "../../peer-presence.js";
 import { captureClusterRawBody, clusterBodyParserError, rejectEncodedClusterBody, requestCookie, requireCsrf, requireHttpAuth, securityHeaders, sendError } from "../http-auth.js";
@@ -21,7 +21,7 @@ import { receiveManagerCertificate } from "../cluster-manager.js";
 import { confirmTwinHttp } from "../twins.js";
 import { relayTransportOf } from "../../relay/stream.js";
 import { otherUsersMayUsePhone } from "../../relay/phone-policy.js";
-import { authorizeRemoteSignIn, verifyRemoteMfa } from "../remote-mfa.js";
+import { authorizeRemoteSignIn, beginRemoteGatewayEnrollment, confirmRemoteGatewayEnrollment, verifyRemoteMfa } from "../remote-mfa.js";
 import { performanceDiagnostics } from "../performance-diagnostics.js";
 
 app.use(securityHeaders);
@@ -182,17 +182,29 @@ app.post("/api/auth/login", apiRateLimiter, async (request, response, next) => {
   }
 });
 
-app.post("/api/auth/login/mfa/setup", (request, response, next) => {
+app.post("/api/auth/login/mfa/setup", async (request, response, next) => {
   try {
     if (!viaGateway(request)) { sendError(response, 404, "Not found"); return; }
-    response.json(beginGatewayMfaSetup(mfaChallengeSchema.parse(request.body).challenge));
+    const challenge = mfaChallengeSchema.parse(request.body).challenge;
+    const homeNodeId = gatewaySetupHomeNodeId(challenge);
+    if (homeNodeId && !otherUsersMayUsePhone()) { sendError(response, 403, "This machine does not accept other users' sign-ins from a phone"); return; }
+    response.json(homeNodeId ? await beginRemoteGatewayEnrollment(challenge) : beginGatewayMfaSetup(challenge));
   } catch (error) { authError(error, request, response, next); }
 });
-app.post("/api/auth/login/mfa/confirm", apiRateLimiter, (request, response, next) => {
+app.post("/api/auth/login/mfa/confirm", apiRateLimiter, async (request, response, next) => {
   try {
     if (!viaGateway(request)) { sendError(response, 404, "Not found"); return; }
     const { challenge, code } = mfaLoginSchema.parse(request.body);
-    const { session, recoveryCodes } = confirmGatewayMfaSetup(challenge, code);
+    const homeNodeId = gatewaySetupHomeNodeId(challenge);
+    if (homeNodeId && !otherUsersMayUsePhone()) { sendError(response, 403, "This machine does not accept other users' sign-ins from a phone"); return; }
+    const { session, recoveryCodes } = homeNodeId
+      ? completeRemoteGatewaySetup(challenge, code, await confirmRemoteGatewayEnrollment(challenge, code))
+      : confirmGatewayMfaSetup(challenge, code);
+    if (homeNodeId && !otherUsersMayUsePhone()) {
+      revokeSession(session.id);
+      sendError(response, 403, "This machine does not accept other users' sign-ins from a phone");
+      return;
+    }
     sendLogin(request, response, session, recoveryCodes);
   } catch (error) { authError(error, request, response, next); }
 });
