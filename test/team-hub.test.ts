@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import path from 'node:path';
 import test from 'node:test';
 import { api, signIn } from './dev-nodes.js';
 import { startTeamHubFixture } from './team-hub-fixture.js';
+import { openChat } from './queued-prompt-harness.js';
+import { openNodeDatabase } from '../src/node-database.js';
 
 // A team lives on one machine. A member of its cluster steers it from their own machine, over the signed machine channel.
 test('a cluster member steers a team hosted on another machine: sees it, sends it work, reads the answer', { timeout: 180_000 }, async () => {
@@ -100,6 +103,39 @@ test('a running team request is stopped from another machine, and its late answe
     const after = (await api<any>(member, memberAuth, 'GET', `/team-hub/${team.id}/requests`)).body.requests[0];
     assert.equal(after.state, 'cancelled', 'a late answer does not bring a cancelled request back');
     assert.equal(after.assignments[0].result, null);
+  } finally { release(); await stop(); }
+});
+
+// fix: "Team chief turn failed Error: Assignment is not executable" (joint-bob-contigos 2.363.49, 2026-12-08).
+// Cancelling stops the member's conversation while its team prompt still waits there; when a person later sends
+// that conversation a message, the queue resumes and refuses the cancelled prompt. That stop is a warning, not an error report.
+test('a team turn cancelled before it started is refused later without an error report', { timeout: 180_000 }, async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { host, hostAuth, member, memberAuth, team, requests, hostOutput, stop } = await startTeamHubFixture({ hold: () => held });
+  const waitUntil = async (what: string, done: () => boolean | Promise<boolean>) => {
+    for (let i = 0; i < 1500; i++) { if (await done()) return; await new Promise(resolve => setTimeout(resolve, 20)); }
+    assert.fail(`timed out waiting for ${what}`);
+  };
+  try {
+    const sent = await api<any>(member, memberAuth, 'POST', `/team-hub/${team.id}/assign`, { role: 'qa', message: 'Take your time' });
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    await waitUntil('the request to run', async () => (await api<any>(member, memberAuth, 'GET', `/team-hub/${team.id}/requests`)).body.requests[0]?.state === 'running');
+    const cancelled = await api<any>(member, memberAuth, 'POST', `/team-hub/${team.id}/cancel`, { ref: null });
+    assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
+    const db = openNodeDatabase(path.join(host.dataDir, 'node.db'));
+    const conversation = db.prepare('SELECT project_id projectId, engine, conversation_id conversationId FROM assistant_team_conversations WHERE team_id=?').get(team.id) as { projectId: string; engine: string; conversationId: string };
+    db.close();
+    const chat = openChat(host.url, hostAuth.cookie, conversation.projectId, `draft:${conversation.engine}:${conversation.conversationId}`, { sessionId: conversation.conversationId });
+    try {
+      await waitUntil('the conversation to open', () => chat.messages.some(message => message.type === 'ready'));
+      chat.socket.send(JSON.stringify({ type: 'prompt', message: 'I am back', requestId: randomUUID() }));
+      release();
+      await waitUntil('the cancelled turn to end', () => /Team qa turn (stopped|failed)/.test(hostOutput()));
+    } finally { chat.socket.close(); }
+    assert.match(hostOutput(), /Team qa turn stopped: its request was cancelled/);
+    assert.doesNotMatch(hostOutput(), /Team qa turn failed/, 'a cancelled turn is never sent as an error report');
+    assert.equal(requests.length, 0, 'the cancelled request never reached the model');
   } finally { release(); await stop(); }
 });
 
