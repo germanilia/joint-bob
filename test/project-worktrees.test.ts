@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { promises as fsPromises } from "node:fs";
 import { access, lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -290,6 +291,33 @@ test("worktree changes list edits, additions and deletions, never local files, a
 
     await writeFile(path.join(worktree.path, ".joint-bob-baseline/manifest.json"), "{\"version\":1,\"files\":{}}\n");
     await assert.rejects(worktreeChanges(project.id, worktree.id, worktrees), /baseline changed/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("worktree changes skip a file an agent's command removes after it is listed", async () => {
+  const { root, worktrees, project } = await fixture();
+  try {
+    const worktree = await createProjectWorktree(project, { name: "Vanishing", createdBy: null }, worktrees);
+    const vanishing = path.join(worktree.path, ".test-build-1/out.js");
+    await mkdir(path.dirname(vanishing), { recursive: true });
+    await writeFile(vanishing, "built\n");
+    await writeFile(path.join(worktree.path, "src/index.ts"), "export const value = 2;\n");
+    const originalReadFile = fsPromises.readFile;
+    let removedMidScan = false;
+    fsPromises.readFile = (async (...args: Parameters<typeof originalReadFile>) => {
+      if (String(args[0]) === vanishing) { await rm(path.dirname(vanishing), { recursive: true }); removedMidScan = true; }
+      return originalReadFile(...args);
+    }) as typeof originalReadFile;
+    try {
+      const changes = await worktreeChanges(project.id, worktree.id, worktrees);
+      assert.equal(removedMidScan, true, "the scan listed the file before it vanished");
+      assert.deepEqual(changes.writes.map((file) => file.path), ["src/index.ts"]);
+      assert.deepEqual(changes.deletes, []);
+    } finally {
+      fsPromises.readFile = originalReadFile;
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

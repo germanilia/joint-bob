@@ -793,8 +793,10 @@ export async function worktreeChanges(projectId: string, worktreeId: string, roo
   for (const entry of await listTreeEntries(worktree)) {
     const relative = path.relative(worktree, entry.path).split(path.sep).join("/");
     if (entry.symlink || skipped.has(relative.split("/")[0]) || !worktreePathAllowed(worktree, entry.path)) continue;
+    const read = await readListedFile(entry.path);
+    if (!read) continue;
+    const { content, info } = read;
     present.add(relative);
-    const [content, info] = await Promise.all([fs.readFile(entry.path), fs.stat(entry.path)]);
     const before = baseline.manifest.files[relative];
     const executable = (info.mode & 0o111) !== 0;
     if (before && !("symlink" in before) && before.sha256 === createHash("sha256").update(content).digest("hex") && ((before.mode & 0o111) !== 0) === executable) continue;
@@ -805,6 +807,17 @@ export async function worktreeChanges(projectId: string, worktreeId: string, roo
   const changedPaths = new Set([...writes.map((w) => w.path), ...deletes]);
   const uncommittedPaths = [...changedPaths].filter((p) => uncommittedAtCreation.has(p)).sort();
   return { gitBase: metadata.gitBase ?? null, writes, deletes, uncommittedPaths };
+}
+
+/** A listed file an agent's command removed before it was read (a test build folder, a temp file) counts as absent. */
+async function readListedFile(file: string): Promise<{ content: Buffer; info: Stats } | null> {
+  try {
+    const [content, info] = await Promise.all([fs.readFile(file), fs.stat(file)]);
+    return { content, info };
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+    throw error;
+  }
 }
 
 export async function readWorktreeBaseline(projectId: string, worktreeId: string, root = worktreeRoot()) {

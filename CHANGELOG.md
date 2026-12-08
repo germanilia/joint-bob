@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.35 — 2026-12-08
+
+- **Merging a worktree no longer fails with "no such file or directory" while a test run in it cleans up:** the merge lists the worktree's files and then reads each one. When a command in the worktree removed a file in between, such as a test build folder it deletes when it finishes, the merge stopped with a server error. A file that disappears during the scan now counts as gone, the same as a file that was not there.
+
 ## 2.363.34 — 2026-12-08
 
 - **Testing a team memory folder that is not a full path no longer files an error report:** in the New team wizard and a team's Storage settings, **Test connection** with a relative folder such as `team-memory` showed "Use a full folder path" beside the button, but the app also raised an error toast and sent an automatic error report. A setting the place refuses is now shown only beside the button.
