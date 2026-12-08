@@ -98,7 +98,9 @@ async function canonical(member:TeamMember,message:TeamMessage):Promise<StoredTe
 }
 function accept(db:DatabaseSync,r:Root,roles:TeamRole[],requestedBy:string):TeamAssignment[] {
  // A person's new request answers whatever proposal still waits for them: it is closed rather than left on screen.
- if(db.prepare('INSERT OR IGNORE INTO assistant_team_roots VALUES(?,?,?)').run(r.id,r.teamId,JSON.stringify(r)).changes)closeProposalsAwaitingPerson(db,r.teamId,requestedBy,r.id);
+ // An automation's run or report is filed under its owner's account but is not the person answering, so it closes nothing.
+ const fresh=db.prepare('INSERT OR IGNORE INTO assistant_team_roots VALUES(?,?,?)').run(r.id,r.teamId,JSON.stringify(r)).changes;
+ if(fresh&&!r.announce&&!r.automation)closeProposalsAwaitingPerson(db,r.teamId,requestedBy,r.id);
  if(!r.browser)db.prepare('INSERT OR IGNORE INTO assistant_team_request_evidence VALUES(?,?,?,?)').run(r.id,r.teamId,r.source.id,r.source.accountId);
  r=root(db,r.id);
  const result:TeamAssignment[]=[];

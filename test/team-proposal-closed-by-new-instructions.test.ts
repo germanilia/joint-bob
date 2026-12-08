@@ -5,6 +5,7 @@ import { fixture } from './assistant-team-fixture.js';
 import { readTeamWork, startTeamRequest } from '../src/assistant-teams/assignments.js';
 import { getTeamAssignment } from '../src/assistant-teams/store.js';
 import { proposalDatabase } from '../src/assistant-teams/proposals.js';
+import { reportToTeam } from '../src/assistant-teams/reports.js';
 
 // Sending other instructions while the Chief's proposal waits for approval answers it: the proposal is closed and its
 // card leaves the screen, and the Chief's turn stops waiting. A proposal waiting for someone else stays.
@@ -23,6 +24,11 @@ test('new instructions close the proposal still waiting for the same person', as
   };
   const mine = proposal(f.member.accountId), theirs = proposal('someone-else');
   const state = (id: string) => (db.prepare('SELECT state FROM assistant_team_proposals WHERE id=?').get(id) as { state: string }).state;
+
+  // An automation's report or run is filed under the owner's account, but it is not the person answering.
+  await reportToTeam(f.team.id, { text: 'The webhook "Error alert" finished (succeeded).', from: 'automation "Error alert"' });
+  await startTeamRequest(f.member, null, 'Nightly check', randomUUID(), null, false, false, true);
+  assert.equal(state(mine), 'pending', 'an automation closes no proposal waiting for the person');
 
   await startTeamRequest(f.member, null, 'Actually, just add a QA member', randomUUID(), null);
   assert.equal(state(mine), 'cancelled', 'my proposal is closed by my new instructions');

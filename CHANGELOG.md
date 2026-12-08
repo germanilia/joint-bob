@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.25 — 2026-12-08
+
+- **An automation's report no longer closes a team approval that waits for you:** a webhook or schedule reporting to the team runs under its owner's account, and the team took it as the owner sending new instructions. That closed the approval card still waiting for you, so the Chief posted a wrap-up and pressing **Approve** afterwards did nothing. Only a message from you now closes it.
+
 ## 2.363.24 — 2026-12-08
 
 - **A Mac waking from sleep no longer reports "The request timed out":** a browser could send a request on a connection it opened just before the Mac slept. On waking, the server closed that connection as stale and answered "Request Timeout" without the app ever seeing the request. Reads now treat that answer like no answer yet and ask again, and background housekeeping stays quiet, instead of raising an error message and an error report.
