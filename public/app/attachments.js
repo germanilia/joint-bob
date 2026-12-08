@@ -2,6 +2,15 @@ import { elements } from "./elements.js";
 import { toast } from "./shell.js";
 import { state } from "./state.js";
 
+// A picked file over a size or count limit is the person's choice to fix, not a fault to report.
+class AttachmentLimitError extends Error {}
+
+/** Shows why picked files were not attached: limits as a warning, read failures as a reported error. */
+export function showAttachmentError(error) {
+  if (error instanceof AttachmentLimitError) toast(error.message, 8000, "warning");
+  else toast.error(error.message);
+}
+
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -55,15 +64,15 @@ export async function attachmentsFromFiles(fileList, current) {
   const files = [...fileList];
   const nextAttachments = [];
   for (const file of files) {
-    if (file.size > 4 * 1024 * 1024) throw new Error(`${file.name} is too large. Keep files under 4MB.`);
+    if (file.size > 4 * 1024 * 1024) throw new AttachmentLimitError(`${file.name} is too large. Keep files under 4MB.`);
     const dataUrl = await fileToDataUrl(file);
     const [, data = ""] = dataUrl.split(",", 2);
     const image = file.type.startsWith("image/");
     nextAttachments.push({ id: crypto.randomUUID(), kind: image ? "image" : "file", name: file.name, mimeType: file.type || (image ? "image/png" : "application/octet-stream"), data });
   }
   const attachments = [...current, ...nextAttachments];
-  if (attachments.filter((attachment) => attachment.kind === "image").length > 4) throw new Error("Attach no more than 4 images.");
-  if (attachments.filter((attachment) => attachment.kind === "file").length > 6) throw new Error("Attach no more than 6 files.");
+  if (attachments.filter((attachment) => attachment.kind === "image").length > 4) throw new AttachmentLimitError("Attach no more than 4 images.");
+  if (attachments.filter((attachment) => attachment.kind === "file").length > 6) throw new AttachmentLimitError("Attach no more than 6 files.");
   return attachments;
 }
 
@@ -85,7 +94,7 @@ elements.attachmentInput.addEventListener("change", async (event) => {
   try {
     await addAttachments(event.target.files || []);
   } catch (error) {
-    toast.error(error.message);
+    showAttachmentError(error);
     resetAttachmentInput();
   }
 });

@@ -2,7 +2,7 @@ import { harnessOption } from "../harness-metadata.js";
 import { renderMarkdown } from "../markdown.js";
 import { api } from "./api.js";
 import { appearanceContext, applyAppearance } from "./appearance.js";
-import { attachmentsFromFiles, renderAttachmentChips } from "./attachments.js";
+import { attachmentsFromFiles, renderAttachmentChips, showAttachmentError } from "./attachments.js";
 import { elements } from "./elements.js";
 import { focusProject, newConversation, openConversation, projectColor, refreshControlCenter, saveControlCenter } from "./control-center.js";
 import { takeControl } from "./control-lease.js";
@@ -552,7 +552,7 @@ async function addChatAttachments(files) {
     attachments = await attachmentsFromFiles(files, attachments);
     renderChatAttachments();
   } catch (error) {
-    toast.error(error.message);
+    showAttachmentError(error);
   } finally {
     elements.controlChatFiles.value = "";
   }
