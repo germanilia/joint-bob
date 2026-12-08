@@ -419,13 +419,13 @@ async function readClaudeSessionFacts(filePath: string, fileStat: Stats, startPr
 }
 
 async function summarizeClaudeTranscript(project: SessionProjectPaths, filePath: string, startPrompt: string): Promise<SessionSummary | null> {
-  let fileStat: Stats;
-  try { fileStat = await stat(filePath); }
+  let fileStat: Stats, facts: ClaudeSessionFacts;
+  // The transcript can be deleted between the stat and the read (a finished worktree run is removed).
+  try { fileStat = await stat(filePath); facts = await claudeSessionFacts(filePath, fileStat, startPrompt); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
-  const facts = await claudeSessionFacts(filePath, fileStat, startPrompt);
   // Opening a new chat writes only the automatic setup command. It is not a
   // conversation until the user has supplied a real prompt, but it can still be opened.
   if ((!facts.prompt && !project.includeUnstarted) || facts.internal || isInternalSession(path.basename(path.dirname(path.dirname(filePath))))) return null;

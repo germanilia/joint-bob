@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.33 — 2026-12-08
+
+- **A Claude conversation deleted while a turn was finishing no longer logs "Could not refresh completed harness session":** when a run's worktree was removed right after its last turn, the transcript could vanish between the check that it exists and the read of its contents. The refresh now treats that conversation as gone, as it already did when the file was missing at the first check.
+
 ## 2.363.32 — 2026-12-08
 
 - **A busy machine no longer fails Claude turns with "Could not verify claude on this node":** every Claude turn, conversation summary and sign-in status check waited for the same sign-in lock, even when the saved token was valid for hours. On a busy machine the lock was taken almost all the time, and a waiter gave up after 15 seconds, so team Chiefs and other turns failed. A token that already lasts the turn is now used without the lock; only moving an old sign-in and renewing a token still wait for it.

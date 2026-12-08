@@ -235,6 +235,15 @@ test("Claude rejected shared read propagates errors and retries", async (t) => {
   assert.equal(await retry, "Recovered");
 });
 
+test("a Claude transcript deleted between its stat and its read drops out of the refresh", async (t) => {
+  const f = await controlledFacts(t);
+  const file = f.session.replace(/^claude:/, "");
+  const refresh = f.claude.refreshClaudeSessions({ path: f.root }, [], [file]);
+  await f.readStarted;
+  f.reads[0].reject(Object.assign(new Error(`ENOENT: no such file or directory, open '${file}'`), { code: "ENOENT" }));
+  assert.deepEqual(await refresh, []);
+});
+
 test("Claude older rejection cannot remove a newer pending read", async (t) => {
   const f = await controlledFacts(t);
   const failure = new Error("obsolete read failed");
