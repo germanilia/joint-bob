@@ -23,6 +23,11 @@ test('New team asks where memory lives; Storage shows the place and the check; M
 
   await page.getByTestId('team-wizard-name').fill('Archive team');
   await page.getByTestId('team-wizard-next').click();
+  await page.getByTestId('team-store-path').fill('team-memory');
+  await page.getByTestId('team-store-test').click();
+  await page.getByTestId('team-store-test-status').filter({ hasText: 'Use a full folder path' }).waitFor();
+  assert.equal(await page.locator('.toast', { hasText: 'storage-test' }).count(), 0, 'a refused setting raises no toast and so no error report');
+  await page.getByTestId('team-store-path').fill('');
   await page.getByTestId('team-store-git').check();
   assert.equal(await page.getByTestId('team-wizard-next').isDisabled(), true, 'a place that was not tested cannot be used');
   await page.getByTestId('team-store-repo').fill(repo);

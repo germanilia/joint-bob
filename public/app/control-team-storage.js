@@ -74,7 +74,8 @@ function describeStore(store, workingCopy) {
   return 'Postgres table joint_bob_team_memory';
 }
 
-/** Picks a place and tests it. onReady(true) once the place is usable: tested, or the default folder. */
+/** Picks a place and tests it. onReady(true) once the place is usable: tested, or the default folder.
+ * A rejected setting (400, such as a relative folder path) is shown beside the button, so callers keep it out of error reports. */
 export function storeChooser(draft, { accounts, test, onReady }) {
   const box = makeNode('div', 'team-store-chooser');
   const paint = () => {
@@ -229,7 +230,7 @@ function openStoreDialog(url, store, accounts, done) {
     catch (error) { toast.error(error.message); go.disabled = false; }
   }, 'primary compact');
   const draft = { ...draftFromStore(store), tested: false };
-  body.append(storeChooser(draft, { accounts, test: async value => (await api(`${url}/storage/test`, { method: 'POST', body: { store: value } })).message, onReady: ok => { go.disabled = !ok; } }), go);
+  body.append(storeChooser(draft, { accounts, test: async value => (await api(`${url}/storage/test`, { method: 'POST', quietStatuses: [400], body: { store: value } })).message, onReady: ok => { go.disabled = !ok; } }), go);
 }
 
 /** A member's short-term notes; without `only`, member chips pick whose. */
@@ -299,7 +300,7 @@ export function openNewTeamWizard({ clusterId, clusterName }) {
       }, 'primary compact');
       const content = makeNode('div', 'team-wizard-body');
       if (step === 0) content.append(textInput('Name', plan.name, value => { plan.name = value; }, clusterName, 'team-wizard-name'));
-      else if (step === 1) content.append(storeChooser(plan.store, { accounts, test: async store => (await api('/api/assistant-teams/storage-test', { method: 'POST', body: { clusterId, store } })).message, onReady: ok => { next.disabled = !ok; } }));
+      else if (step === 1) content.append(storeChooser(plan.store, { accounts, test: async store => (await api('/api/assistant-teams/storage-test', { method: 'POST', quietStatuses: [400], body: { clusterId, store } })).message, onReady: ok => { next.disabled = !ok; } }));
       else {
         const holder = makeNode('div', '');
         const repaint = () => holder.replaceChildren(makeNode('p', 'team-muted', 'Optional. Without a backup the memory exists in one place only.'), backupList(plan.backups, accounts, {

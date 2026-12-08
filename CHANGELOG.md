@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.34 — 2026-12-08
+
+- **Testing a team memory folder that is not a full path no longer files an error report:** in the New team wizard and a team's Storage settings, **Test connection** with a relative folder such as `team-memory` showed "Use a full folder path" beside the button, but the app also raised an error toast and sent an automatic error report. A setting the place refuses is now shown only beside the button.
+
 ## 2.363.33 — 2026-12-08
 
 - **A Claude conversation deleted while a turn was finishing no longer logs "Could not refresh completed harness session":** when a run's worktree was removed right after its last turn, the transcript could vanish between the check that it exists and the read of its contents. The refresh now treats that conversation as gone, as it already did when the file was missing at the first check.
