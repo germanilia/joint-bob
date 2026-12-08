@@ -31,7 +31,7 @@ async function fixture(): Promise<{ root: string; prompt: QueuedPrompt; image: s
 test("without a describer the prompt keeps its raw image bytes and file paths", async () => {
   const { root, prompt, image } = await fixture();
   try {
-    const result = await queuedAttachments(root, prompt);
+    const result = await queuedAttachments([root], prompt);
     assert.equal(result.images.length, 1);
     assert.equal(result.images[0].data, png.toString("base64"));
     assert.ok(result.text.includes(image));
@@ -45,7 +45,7 @@ test("with a describer the prompt carries the description and file text instead 
   const { root, prompt, image, notes, binary } = await fixture();
   try {
     const seen: Array<{ data: string; mimeType: string }> = [];
-    const result = await queuedAttachments(root, prompt, async (input) => { seen.push(input); return "A login form with an error banner reading Invalid password."; });
+    const result = await queuedAttachments([root], prompt, async (input) => { seen.push(input); return "A login form with an error banner reading Invalid password."; });
     assert.deepEqual(result.images, []);
     assert.deepEqual(seen, [{ data: png.toString("base64"), mimeType: "image/png" }]);
     assert.ok(result.text.includes(`Description of ${image}`));
@@ -63,7 +63,7 @@ test("with a describer the prompt carries the description and file text instead 
 test("a describer failure fails the prompt instead of silently sending the raw image", async () => {
   const { root, prompt } = await fixture();
   try {
-    await assert.rejects(queuedAttachments(root, prompt, async () => { throw new Error("No available model accepts images"); }), /No available model accepts images/);
+    await assert.rejects(queuedAttachments([root], prompt, async () => { throw new Error("No available model accepts images"); }), /No available model accepts images/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -98,5 +98,19 @@ test("describeImage honours the describer module override used by fixtures", asy
     if (previous === undefined) delete process.env.JOINT_BOB_IMAGE_DESCRIBER;
     else process.env.JOINT_BOB_IMAGE_DESCRIBER = previous;
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an attachment queued in the project folder is found after the conversation moves into a worktree without one", async () => {
+  const { root, prompt, image } = await fixture();
+  const worktree = await realpath(await mkdtemp(path.join(os.tmpdir(), "joint-bob-attachment-worktree-")));
+  try {
+    const result = await queuedAttachments([worktree, root], prompt);
+    assert.equal(result.images[0].data, png.toString("base64"));
+    assert.ok(result.text.includes(image));
+    await assert.rejects(queuedAttachments([worktree], prompt), { code: "ENOENT" });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(worktree, { recursive: true, force: true });
   }
 });

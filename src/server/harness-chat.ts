@@ -1071,7 +1071,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
     await writable(connection);
     await catchUpProjectGit(connection);
     if (!pool) await connection.shared.session.preflight();
-    const attachments = await queuedAttachments(attachmentCwd(connection), queued, getSettings().digestAttachments ? describeImage : undefined);
+    const attachments = await queuedAttachments([...new Set([attachmentCwd(connection), connection.project.path])], queued, getSettings().digestAttachments ? describeImage : undefined);
     await writable(connection);
     const latest = listQueuedPrompts(queueKey(connection)).find(({ id }) => id === queued.id);
     if (promptQueuePaused(queueKey(connection)) || !latest || latest.revision !== queued.revision || !beginQueuedPrompt(queued.id, queued.revision)) return;
