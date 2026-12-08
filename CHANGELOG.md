@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.365.2 — 2026-12-08
+
+- **The team chat's Send button is an arrow icon:** on a wide screen it was a "Send" text button beside the round microphone and paperclip. It is now a round arrow, as on a phone, and still reads "Send" to screen readers and on hover.
+
 ## 2.365.1 — 2026-12-08
 
 - **Choose each team member's harness and model in the team's settings:** Channels & Settings now has a Members' agents card with a row for every member, the Chief first. Pick the harness, model and effort, or Auto to let Bob choose, and save. The change applies from the member's next turn. Before, only the Chief could change a member's model, through an approval card.

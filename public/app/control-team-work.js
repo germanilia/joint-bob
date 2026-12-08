@@ -805,7 +805,8 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
 
   // Send shows its own "Sending…" and stays free for the next message.
   const sendBtn = makeButton('Send', 'team-work-send', () => { send().catch(fail); });
-  sendBtn.className = 'primary compact';
+  sendBtn.className = 'primary compact team-send';
+  sendBtn.title = 'Send'; sendBtn.setAttribute('aria-label', 'Send');
   // Enter sends from a keyboard; on a touch screen it stays a new line.
   // Registered before the Enter-to-send listener: picking a member with Enter does not send.
   const mentions = attachMentionPicker(text, () => roster);

@@ -252,6 +252,9 @@ body.teams-view #controlViews > .team-phone-context { display: none !important; 
 .team-mention { display: flex; align-items: baseline; gap: 8px; justify-content: flex-start; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .team-mention.active, .team-mention:hover { background: var(--field); }
 .team-send-row textarea { min-width: 0; overflow-x: hidden; }
+/* Send is a round arrow beside the microphone, as on a phone; its word stays for screen readers. */
+.team-send-row .team-send { flex: none; display: grid; place-items: center; width: 40px; height: 40px; min-height: 40px; padding: 0; border-radius: 50%; font-size: 0; }
+.team-send-row .team-send::before { content: ""; width: 20px; height: 20px; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 19V5m-6 6 6-6 6 6'/%3E%3C/svg%3E") center / contain no-repeat; }
 .team-side { grid-column: 2; grid-row: 1; min-height: 0; overflow: auto; border-left: 1px solid var(--line); padding: 16px; }
 .team-side-summary { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; cursor: pointer; font-weight: 650; list-style: none; }
 .team-side-body { display: flex; flex-direction: column; margin-top: 10px; }
