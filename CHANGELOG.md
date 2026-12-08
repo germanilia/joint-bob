@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.39 — 2026-12-08
+
+- **A rate-limited model no longer raises an error report from the Git tab:** when you open a conversation's Git tab, Joint Bob asks the model which pending files that conversation changed. If the provider refused with a rate limit (or the model stalled), the tab already fell back to showing every pending change, but the app also raised an error toast and sent an automatic error report each time the tab refreshed. That failure is now quiet; the tab simply shows all pending changes.
+
 ## 2.363.38 — 2026-12-08
 
 - **Starting your next message past a finished answer's background tasks no longer raises an error report:** when Claude had answered but kept running background tasks, Joint Bob stops them so your queued message starts at once. If the conversation had just been opened, that deliberate stop was reported as "Prompt queue failed … Stopped its background tasks to run your next message". It is now treated like every other stop that makes way for a queued message.

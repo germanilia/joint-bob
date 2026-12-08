@@ -872,7 +872,8 @@ async function loadScope() {
   const gen = store.generation;
   try {
     // 413: too many pending paths to tell which belong to this conversation. 503: the machine that holds the project is away.
-    const scope = await api(gitUrl("scope", { conversationId }), { quietStatuses: [413, 503] });
+    // 502/504: the model that picks the paths failed (e.g. a provider rate limit) or stalled. The panel shows all pending changes instead.
+    const scope = await api(gitUrl("scope", { conversationId }), { quietStatuses: [413, 502, 503, 504] });
     if (gen !== store.generation) return;
     store.scopePaths = Array.isArray(scope.paths) ? scope.paths : [];
     if (store.scopePaths.length) store.fileScope = "chat";

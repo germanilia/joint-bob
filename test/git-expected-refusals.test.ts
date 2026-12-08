@@ -74,7 +74,7 @@ test("the Git tab shows every change when there are too many paths to sort, with
   const tab = await openTab({ status: { clean: true, staged: [], unstaged: [], untracked: [] } }, { scope: { status: 413, message: "Too many pending paths to identify safely" } });
   await tab.refreshDetailsGit();
   await tab.settled();
-  assert.deepEqual(tab.quiet("scope"), [413, 503]);
+  assert.deepEqual(tab.quiet("scope"), [413, 502, 503, 504]);
   assert.equal(tab.shown("detailsGitStatus"), "Clean");
 });
 
@@ -83,6 +83,14 @@ test("the Git tab shows every change when the machine goes away while it sorts t
   await tab.refreshDetailsGit();
   await tab.settled();
   assert.ok(tab.quiet("scope").includes(503));
+  assert.equal(tab.shown("detailsGitStatus"), "Clean");
+});
+
+test("the Git tab shows every change when the model that sorts them is rate-limited, without an error report", async () => {
+  const tab = await openTab({ status: { clean: true, staged: [], unstaged: [], untracked: [] } }, { scope: { status: 502, message: "429 rate_limit_error" } });
+  await tab.refreshDetailsGit();
+  await tab.settled();
+  assert.ok(tab.quiet("scope").includes(502));
   assert.equal(tab.shown("detailsGitStatus"), "Clean");
 });
 
