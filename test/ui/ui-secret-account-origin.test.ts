@@ -9,6 +9,8 @@ import { nativeUiFixture } from "./native-ui-fixture.js";
 
 const FROM_TWIN = { id: "00000000-0000-4000-8000-00000000a001", label: "Deploy keys", provider: "custom", replicate: false, variables: [{ name: "DEPLOY_TOKEN", kind: "value", configured: true }], shared: true, readOnly: true, ownerNodeId: "00000000-0000-4000-8000-0000000000aa", ownerTwin: true, ownerNodeName: "MacBook Pro" };
 const FROM_TEAMMATE = { id: "00000000-0000-4000-8000-00000000a002", label: "Team staging", provider: "custom", replicate: true, variables: [{ name: "STAGING_TOKEN", kind: "value", configured: true }], shared: true, readOnly: true, ownerNodeId: "00000000-0000-4000-8000-0000000000bb" };
+// An account this machine owns and shares: the row names the clusters and machines it is exposed to.
+const OWNED_SHARED = { id: "00000000-0000-4000-8000-0000000000a3", label: "Prod keys", provider: "custom", replicate: false, variables: [{ name: "PROD_TOKEN", kind: "value", configured: true }], shared: true, sharedWith: ["Contigos", "Homeserver (Personal)"] };
 
 test("an account from this person's own twin says where it is edited; another person's stays a read-only share", { timeout: 180_000 }, async (t) => {
   const { page, environment, node } = await nativeUiFixture(t);
@@ -17,7 +19,7 @@ test("an account from this person's own twin says where it is edited; another pe
     const response = await route.fetch().catch(() => null);
     if (!response) return;
     const body = await response.json() as { accounts: unknown[] };
-    await route.fulfill({ response, json: { ...body, accounts: [...body.accounts, FROM_TWIN, FROM_TEAMMATE] } }).catch(() => undefined);
+    await route.fulfill({ response, json: { ...body, accounts: [...body.accounts, FROM_TWIN, FROM_TEAMMATE, OWNED_SHARED] } }).catch(() => undefined);
   });
   await page.goto(node.url, { waitUntil: "domcontentloaded" });
   await page.locator("#loginDialog[open]").waitFor();
@@ -34,6 +36,7 @@ test("an account from this person's own twin says where it is edited; another pe
   assert.equal(twinStatus, "From MacBook Pro · edit it there");
   assert.doesNotMatch(await row(FROM_TWIN.id).innerText(), /Shared with me/, "the person's own account is not called a share");
   assert.equal(await row(FROM_TEAMMATE.id).getByTestId("secret-account-share-status").innerText(), "Shared with me · read-only");
+  assert.equal(await row(OWNED_SHARED.id).getByTestId("secret-account-share-status").innerText(), "Shared with Contigos, Homeserver (Personal)");
   for (const id of [FROM_TWIN.id, FROM_TEAMMATE.id]) {
     assert.equal(await row(id).getByTestId("secret-account-edit-button").count(), 0, "neither can be edited on this machine");
   }

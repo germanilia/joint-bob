@@ -34,7 +34,7 @@ export interface SecretVariable { name: string; kind: SecretKind; configured: tr
     in that project. Twins preserve this restriction; cluster export requires an explicit grant. */
 export interface SecretAccount { id: string; label: string; provider: SecretProvider; replicate: boolean; variables: SecretVariable[]; github?: GithubAccountSummary; websiteOrigin?: string; projectId?: string; shared?: boolean; readOnly?: boolean; ownerNodeId?: string;
   /** Read-only because it came from one of this node's twins: the same person's, edited on that machine. */
-  ownerTwin?: boolean; ownerNodeName?: string }
+  ownerTwin?: boolean; ownerNodeName?: string; sharedWith?: string[] }
 export interface SecretAccountInput { id?: string; label: string; provider: SecretProvider; replicate?: boolean; variables: Array<{ name: string; kind: SecretKind; value?: string }>; websiteOrigin?: string | null; projectId?: string }
 export interface WebsiteCredentialAccount { id: string; origin: string; variables: Array<{ name: string; kind: SecretKind; value: string }> }
 type StoredVariable = { name: string; kind: SecretKind; value: string };
@@ -304,6 +304,30 @@ function scopeVisible(scopeType: SecretScopeType, scopeId: string, account: Acti
   return resourceOwner("project", projectId, db()) === account.accountId;
 }
 
+/**
+ * Where an account this node owns is exposed: a cluster's name when every member receives it,
+ * "machine (cluster)" when only that machine does. Covers direct grants and the shared workspaces
+ * and projects the account is attached to.
+ */
+function sharedDestinations(row: AccountRow): string[] {
+  const targets: Array<{ clusterId: string; nodeId: string | null }> = [];
+  if (hasTable('cluster_v2_secret_grants')) targets.push(...db().prepare("SELECT cluster_id clusterId,NULLIF(node_id,'') nodeId FROM cluster_v2_secret_grants WHERE account_id=?").all(row.id) as Array<{ clusterId: string; nodeId: string | null }>);
+  if (hasTable('cluster_v2_share_selections')) {
+    const selections = db().prepare("SELECT s.cluster_id clusterId,s.node_ids nodeIds FROM secret_assignments a JOIN cluster_v2_share_selections s ON s.kind='workspace' AND s.resource_id=a.scope_id WHERE a.account_id=? AND a.scope_type='workspace'").all(row.id) as Array<{ clusterId: string; nodeIds: string | null }>;
+    for (const { clusterId, nodeIds } of selections) {
+      if (nodeIds === null) targets.push({ clusterId, nodeId: null });
+      else targets.push(...(JSON.parse(nodeIds) as string[]).map((nodeId) => ({ clusterId, nodeId })));
+    }
+  }
+  if (row.replicate && hasTable('sharing_resource_shares')) targets.push(...(db().prepare("SELECT s.cluster_id clusterId FROM secret_assignments a JOIN sharing_resource_shares s ON s.kind='project' AND s.resource_id=a.scope_id WHERE a.account_id=? AND a.scope_type='project'").all(row.id) as Array<{ clusterId: string }>).map(({ clusterId }) => ({ clusterId, nodeId: null })));
+  const whole = new Set(targets.filter((target) => target.nodeId === null).map((target) => target.clusterId));
+  const clusterName = (id: string) => (db().prepare('SELECT name FROM sharing_clusters WHERE id=?').get(id) as { name: string } | undefined)?.name ?? id;
+  const nodeName = (clusterId: string, nodeId: string) => (hasTable('cluster_v2_peer_endpoints') ? db().prepare('SELECT name FROM cluster_v2_peer_endpoints WHERE node_id=? ORDER BY context_id=? DESC LIMIT 1').get(nodeId, clusterId) as { name: string } | undefined : undefined)?.name ?? nodeId;
+  const names = [...whole].map(clusterName);
+  for (const { clusterId, nodeId } of targets) if (nodeId !== null && !whole.has(clusterId)) names.push(`${nodeName(clusterId, nodeId)} (${clusterName(clusterId)})`);
+  return [...new Set(names)].sort((a, b) => a.localeCompare(b));
+}
+
 function publicAccount(row: AccountRow): SecretAccount {
   const local = hasTable('cluster_node') ? db().prepare('SELECT id FROM cluster_node LIMIT 1').get() as {id:string}|undefined : undefined;
   const readOnly = Boolean(row.origin_node_id && row.origin_node_id !== local?.id);
@@ -315,7 +339,7 @@ function publicAccount(row: AccountRow): SecretAccount {
     || hasTable('cluster_v2_secret_grants') && Boolean(db().prepare('SELECT 1 FROM cluster_v2_secret_grants WHERE account_id=? LIMIT 1').get(row.id))
     || hasTable('cluster_v2_share_selections') && Boolean(db().prepare("SELECT 1 FROM secret_assignments a JOIN cluster_v2_share_selections s ON s.kind='workspace' AND s.resource_id=a.scope_id WHERE a.account_id=? AND a.scope_type='workspace' LIMIT 1").get(row.id))
     || Boolean(row.replicate && hasTable('sharing_resource_shares') && db().prepare("SELECT 1 FROM secret_assignments a JOIN sharing_resource_shares s ON s.kind='project' AND s.resource_id=a.scope_id WHERE a.account_id=? AND a.scope_type='project' LIMIT 1").get(row.id));
-  return { id: row.id, label: row.label, provider: row.provider, replicate: Boolean(row.replicate), variables: storedVariables(row).map(({ name, kind }) => ({ name, kind, configured: true })), ...(row.provider === "github" ? { github: githubAccountSummary(githubAccount(row.id, row.label, storedVariables(row))) } : {}), ...(row.website_origin ? { websiteOrigin: row.website_origin } : {}), ...(row.project_id ? { projectId: row.project_id } : {}), ...(shared ? {shared:true} : {}), ...(readOnly ? {readOnly:true,ownerNodeId:row.origin_node_id} : {}), ...(ownerTwin ? { ownerTwin: true, ...(ownerNodeName ? { ownerNodeName } : {}) } : {}) };
+  return { id: row.id, label: row.label, provider: row.provider, replicate: Boolean(row.replicate), variables: storedVariables(row).map(({ name, kind }) => ({ name, kind, configured: true })), ...(row.provider === "github" ? { github: githubAccountSummary(githubAccount(row.id, row.label, storedVariables(row))) } : {}), ...(row.website_origin ? { websiteOrigin: row.website_origin } : {}), ...(row.project_id ? { projectId: row.project_id } : {}), ...(shared ? {shared:true} : {}), ...(shared && !readOnly ? { sharedWith: sharedDestinations(row) } : {}), ...(readOnly ? {readOnly:true,ownerNodeId:row.origin_node_id} : {}), ...(ownerTwin ? { ownerTwin: true, ...(ownerNodeName ? { ownerNodeName } : {}) } : {}) };
 }
 
 export function clearSecretAccountFiles(id: string): void {

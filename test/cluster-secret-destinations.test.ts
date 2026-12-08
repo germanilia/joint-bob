@@ -33,11 +33,16 @@ test('individual secret destinations deliver read-only copies, rotations and rev
   const accountId=created.body.account.id;
   const endpoint=`/secrets/accounts/${accountId}/sharing`;
   await eventually(async()=>{const destinations=await api<{clusters:Array<{id:string;nodes:Array<{id:string}>}>}>(left,sa,'GET','/secrets/destinations');assert.ok(destinations.body.clusters.find(c=>c.id===id)?.nodes.some(n=>n.id===right.nodeId));});
+  const sharedWith=async()=>(await api<{accounts:Array<{id:string;sharedWith?:string[]}>}>(left,sa,'GET','/secrets')).body.accounts.find(a=>a.id===accountId)?.sharedWith;
   assert.equal((await api(left,sa,'PUT',endpoint,{grants:[{clusterId:id,nodeId:right.nodeId}]})).status,200);
+  const one=await sharedWith();
+  assert.equal(one?.length,1,'the owner sees the one machine the account is exposed to');
+  assert.match(one![0],/^(?![0-9a-f-]{36} ).+ \(Secrets test\)$/,'named by machine and cluster, not by id');
   await eventually(async()=>{const result=await api<{accounts:Array<{id:string;readOnly?:boolean;shared?:boolean}>}>(right,sb,'GET','/secrets');assert.equal(result.body.accounts.find(a=>a.id===accountId)?.readOnly,true);assert.equal(result.body.accounts.find(a=>a.id===accountId)?.shared,true);});
   const excluded=await api<{accounts:Array<{id:string}>}>(third,sc,'GET','/secrets');
   assert.equal(excluded.body.accounts.some(a=>a.id===accountId),false,'node-specific grant must not reach another cluster member');
   assert.equal((await api(left,sa,'PUT',endpoint,{grants:[{clusterId:id,nodeId:null}]})).status,200);
+  assert.deepEqual(await sharedWith(),['Secrets test'],'a whole-cluster share names the cluster');
   await eventually(async()=>{const response=await api<{accounts:Array<{id:string}>}>(third,sc,'GET','/secrets');assert.ok(response.body.accounts.some(a=>a.id===accountId));});
   assert.equal((await api(left,sa,'PUT',endpoint,{grants:[{clusterId:id,nodeId:right.nodeId}]})).status,200);
   await eventually(async()=>{const response=await api<{accounts:Array<{id:string}>}>(third,sc,'GET','/secrets');assert.equal(response.body.accounts.some(a=>a.id===accountId),false);});

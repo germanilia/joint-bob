@@ -2587,6 +2587,7 @@ fieldset:has(> .ntfy-manage) { min-inline-size: 0; }
 #settingsForm .long-list-row .long-row-folder { font-family: var(--mono); font-size: 12px; }
 .long-row-tag { justify-self: start; max-width: 190px; height: 24px; padding: 0 9px; border-radius: 12px; background: var(--paper-raised, var(--surface)); color: var(--muted); font-size: 12.5px; font-weight: 600; line-height: 24px; }
 .long-row-tag:empty { display: none; }
+#secretAccountList .long-row-tag { max-width: 340px; }
 .long-row-tag.on { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .long-row-note { color: var(--muted); font-size: 12.5px; }
 #settingsForm .long-list-row .secret-provider-badge { border: 0; background: var(--panel); }
