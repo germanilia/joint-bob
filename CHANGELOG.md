@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.364.2 — 2026-12-08
+
+- **Cancelling a team request no longer sends a "turn failed" error report either:** 2.364.1 stopped the conversation queue from reporting a cancelled member's waiting message, but the team itself still reported "Team chief turn failed" for the same stop. When the request was cancelled, that is now logged as a warning and nothing is reported. Other failed team turns are still reported.
+
 ## 2.364.1 — 2026-12-08
 
 - **Cancelling a team request no longer sends an error report:** when a person cancelled team work while that member's message still waited in its conversation queue, the waiting message was refused with "Assignment is not executable" and an automatic server error report was sent. The cancelled message is now dropped with a warning and nothing is reported. If team work is refused for another reason, the message now names the assignment's state.

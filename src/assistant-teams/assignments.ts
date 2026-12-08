@@ -446,7 +446,12 @@ async function dispatch(a:TeamAssignment):Promise<boolean> {
   a.state='running';w.phase='dispatched';w.reason=null;w.startedAt=startedAt;delete w.finishedAt;
   transaction(db,()=>{saveAssignment(db,a);saveWork(db,w);});
   try{const result=await runTeamTurn({assignment:a,message:w.message});await complete(a,result.text,result.conversationId);}
-  catch(error){console.error(`Team ${a.role} turn failed`,error);await holdFailedTurn(a,startedAt,error instanceof Error?error.message:String(error));}
+  catch(error){
+   // Cancelling while the turn waits in its conversation's queue makes the queue refuse it: an expected stop, not a fault.
+   if((await getTeamAssignment(a.id))?.state==='cancelled')console.warn(`Team ${a.role} turn stopped: its request was cancelled`);
+   else console.error(`Team ${a.role} turn failed`,error);
+   await holdFailedTurn(a,startedAt,error instanceof Error?error.message:String(error));
+  }
  }catch(error){
   const db=await assignmentDatabase(),w=work(db,a.id);
   // Only pre-dispatch failures are known not to have run. Never reset uncertain runtime effects.
