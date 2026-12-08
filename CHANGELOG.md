@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.28 — 2026-12-08
+
+- **A Claude or Codex sign-in that cannot be checked now leaves its reason in the server log:** when a sign-in could not be refreshed for a reason other than a rejected sign-in, for example a network failure or a token that expires too soon, the conversation showed "Could not verify … on this node" and the real reason was lost. The server log now keeps that reason.
+
 ## 2.363.27 — 2026-12-08
 
 - **Moving a conversation while its owner is still sending a queued prompt no longer reports an error:** the machine that owns the conversation refuses the move until that prompt has gone out, and the machine asking for it already shows "Wait for the current queue dispatch to finish before transferring". The refusal was treated as a server failure and raised an error report each time; it is now an ordinary refusal.
