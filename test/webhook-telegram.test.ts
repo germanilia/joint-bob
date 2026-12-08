@@ -43,6 +43,19 @@ test("a long answer splits between paragraphs and stays under Telegram's limit",
   assert.deepEqual(telegramParts("   "), []);
 });
 
+test("a hard cut never splits a character, even an emoji right at the limit", () => {
+  // No spaces or line breaks, so the cut lands exactly on the limit, which falls inside each emoji.
+  for (const emoji of ["😀", "👩‍💻", "🇮🇱"]) {
+    const text = `${"x".repeat(3499)}${emoji}${"y".repeat(10)}`;
+    const parts = telegramParts(text);
+    assert.equal(parts.join(""), text, `${emoji}: nothing is lost or changed`);
+    assert.ok(parts.every(part => part.isWellFormed() && part.length <= 3500), `${emoji}: every part is valid text under the limit`);
+    assert.deepEqual(parts.map(part => part.length), [3499, emoji.length + 10], `${emoji}: the emoji moves whole to the next part`);
+  }
+  // One character longer than the limit (👍 with a skin tone is 4 code units) is cut between code points, never inside one.
+  assert.deepEqual(telegramParts("👍🏽", 3), ["👍", "🏽"]);
+});
+
 test("formatting Telegram rejects falls back to plain text, and a refused reply is an error", async () => {
   const sent: Array<Record<string, unknown>> = [];
   const answer = (status: number, description: string) => new Response(JSON.stringify({ description }), { status });

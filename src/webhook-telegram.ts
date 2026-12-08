@@ -74,6 +74,17 @@ export function telegramHtml(markdown: string): string {
     .replace(/\u0000(\d+)\u0000/g, (_match, index: string) => kept[Number(index)]);
 }
 
+const graphemes = new Intl.Segmenter();
+
+/** Where to cut text with no break in reach: the start of the character the limit falls in, so an emoji such as 👩‍💻
+ * stays whole. A single character longer than the limit is cut between code points, never inside one. */
+function hardCut(text: string, limit: number): number {
+  const start = graphemes.segment(text).containing(limit)!.index;
+  if (start > 0) return start;
+  const high = text.charCodeAt(limit - 1);
+  return high >= 0xd800 && high <= 0xdbff ? limit - 1 : limit;
+}
+
 /** Splits a long answer between paragraphs where it can, then lines, then words. */
 export function telegramParts(text: string, limit = SOURCE_PART_LIMIT): string[] {
   const parts: string[] = [];
@@ -81,7 +92,7 @@ export function telegramParts(text: string, limit = SOURCE_PART_LIMIT): string[]
   while (rest.length > limit) {
     const window = rest.slice(0, limit);
     const breaks = ["\n\n", "\n", " "].map(separator => window.lastIndexOf(separator));
-    const cut = breaks.find(index => index >= limit / 2) ?? limit;
+    const cut = breaks.find(index => index >= limit / 2) ?? hardCut(rest, limit);
     parts.push(rest.slice(0, cut).trimEnd());
     rest = rest.slice(cut).trimStart();
   }

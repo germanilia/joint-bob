@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.44 — 2026-12-08
+
+- **A long Telegram message split in parts no longer breaks an emoji at the cut:** when a long answer or app message had no space or line break near Telegram's limit, the cut landed at a fixed position and could fall inside an emoji, leaving a broken character at the end of one part and the start of the next. The cut now moves back to the start of that character, so 😀, 👩‍💻 or a flag reaches the group whole.
+
 ## 2.363.43 — 2026-12-08
 
 - **Call a team member with @ in the team chat:** typing `@` in a team's message box lists its members, and the list narrows as you type. Arrow keys move, Enter or Tab picks and Escape closes. A message that starts with `@role` goes to that member, as choosing it in the picker above the box does, and `@chief` reaches the Chief.

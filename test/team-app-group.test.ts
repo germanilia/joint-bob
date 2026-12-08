@@ -128,5 +128,11 @@ test('an app message longer than Telegram allows goes to the group in parts, and
     // One word longer than a part is cut rather than refused.
     await postAppMessageToTeamGroup(f.member, '-1', { role: null, message: 'x'.repeat(9000), requestId: randomUUID(), subjectId: null });
     assert.ok(telegram.sends.slice(parts.length).every(send => send.text.length <= 4096));
+    // A hard cut falling inside an emoji keeps it whole: each part is valid text and together they are the message.
+    const sentBefore = telegram.sends.length, emojis = `x${'😀'.repeat(3000)}`;
+    await postAppMessageToTeamGroup(f.member, '-1', { role: null, message: emojis, requestId: randomUUID(), subjectId: null });
+    const emojiParts = telegram.sends.slice(sentBefore).map(send => send.text as string);
+    assert.ok(emojiParts.length >= 2 && emojiParts.every(part => part.isWellFormed()), 'no emoji is split between parts');
+    assert.equal(emojiParts.join(''), `assignment (app): ${emojis}`);
   } finally { telegram.restore(); }
 });
