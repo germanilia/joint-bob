@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.48 — 2026-12-08
+
+- **A used-up subscription usage limit is a warning, without an error report:** when a turn stopped because the subscription had run out (for example "You have hit your ChatGPT usage limit (pro plan). Try again in ~5389 min.") and no other pool account could take over, the conversation showed the message as an error toast and sent automatic client and server error reports. It now shows the same message as a warning, and nothing is reported. A model's short-term rate limit is still reported.
+
 ## 2.363.47 — 2026-12-08
 
 - **A machine that stops waiting for the relay's decision model no longer causes an error report:** when a machine asked its relay for a decision-model or Guardian answer and then gave up (its own time limit or a dropped relay connection), the relay cancelled the request and reported "Unhandled POST /api/cluster/v2/decision-model/ask AbortError: This operation was aborted". The relay now ends the request quietly. Answers that reach the machine are unchanged.

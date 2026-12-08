@@ -125,6 +125,25 @@ test("a sign-in the provider refused is a warning for the page, not a logged fau
   }
 });
 
+test("a used-up usage limit is a warning for the page, not a logged fault; a model's rate limit is still reported", async (context) => {
+  const logged: unknown[][] = [];
+  context.mock.method(console, "error", (...args: unknown[]) => { logged.push(args); });
+  const usage = "You have hit your ChatGPT usage limit (pro plan). Try again in ~5389 min.";
+  const rate = "429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"This request would exceed your account's rate limit\"}}";
+  for (const { message, warning } of [{ message: usage, warning: true }, { message: rate, warning: false }]) {
+    const preflight = Promise.reject(new PoolAttemptFailure("quota", false, message, { cause: new Error(message) }));
+    preflight.catch(() => {});
+    const fixture = await setup(context, preflight, () => {});
+    try {
+      logged.length = 0;
+      await handleHarnessChatMessage(fixture.connection, Buffer.from(JSON.stringify({ type: "setSafeguards", safeguardsEnabled: true })));
+      for (let turn = 0; turn < 200 && !fixture.events.some((event) => event.type === "error"); turn++) await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.deepEqual(fixture.events.filter((event) => event.type === "error"), [{ type: "error", error: message, ...(warning ? { warning } : {}) }]);
+      assert.equal(logged.length, warning ? 0 : 1);
+    } finally { cleanup(fixture); }
+  }
+});
+
 test("a message Guardian withheld is a warning for the page, not a logged fault, and stays queued", async (context) => {
   const logged: unknown[][] = [];
   context.mock.method(console, "error", (...args: unknown[]) => { logged.push(args); });
