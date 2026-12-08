@@ -64,14 +64,18 @@ function requestFailure(error, path, options, status) {
 const RETRY_DELAYS_MS = [1_000, 3_000, 8_000];
 
 // The relay or a reverse proxy answers 502/503 in plain text or HTML when it cannot reach the app,
-// as during an update restart. The app's own errors are JSON, except that a starting or updating
-// app answers 503 with Retry-After. The app never answers 408: Node itself does, when the request
-// came on a connection opened more than a minute earlier (headersTimeout), as when a Mac slept
-// between opening it and sending; the app never saw the request.
+// as during an update restart. The app's own errors are JSON.
+function proxyCouldNotReachApp(response) {
+  return [502, 503].includes(response.status) && !(response.headers.get("Content-Type") || "").includes("application/json");
+}
+
+// A starting or updating app answers 503 with Retry-After. The app never answers 408: Node itself
+// does, when the request came on a connection opened more than a minute earlier (headersTimeout),
+// as when a Mac slept between opening it and sending; the app never saw the request.
 function appNotAnsweringYet(response) {
   if (response.status === 408) return true;
   if (response.status === 503 && response.headers.has("Retry-After")) return true;
-  return [502, 503].includes(response.status) && !(response.headers.get("Content-Type") || "").includes("application/json");
+  return proxyCouldNotReachApp(response);
 }
 
 async function fetchWithRetry(path, init) {
@@ -79,7 +83,10 @@ async function fetchWithRetry(path, init) {
   for (let attempt = 0; ; attempt += 1) {
     try {
       const response = await fetch(path, init);
-      if (!(read || init.background) || !appNotAnsweringYet(response)) return response;
+      // A proxy that could not reach the app is no answer for any request; the relay may still have
+      // delivered a write, so the caller hears that its outcome is uncertain, not a report.
+      const noAnswer = read || init.background ? appNotAnsweringYet(response) : proxyCouldNotReachApp(response);
+      if (!noAnswer) return response;
       await response.body?.cancel();
       throw new TypeError(`The app did not answer yet (HTTP ${response.status})`);
     } catch (error) {
