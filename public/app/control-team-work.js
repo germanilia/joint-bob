@@ -504,13 +504,42 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     sending.hidden = !sending.childElementCount;
   }
 
+  const getReadAt = () => { try { return localStorage.getItem(`jb.team.readAt.${teamId}`); } catch { return null; } };
+  let readAt = getReadAt();
+  let newestAt = null;
+  let replyTarget = null;
+  const unreadBar = makeNode('div', 'team-unread-bar');
+  unreadBar.dataset.testid = 'team-unread-bar';
+  unreadBar.hidden = true;
+  const unreadLabel = makeNode('span', 'team-unread-count');
+  const markReadBtn = makeButton('Mark all as read', 'team-mark-read', () => markAllRead());
+  markReadBtn.className = 'ghost compact';
+  unreadBar.append(unreadLabel, markReadBtn);
+  const replyQuote = makeNode('div', 'team-reply-quote');
+  replyQuote.dataset.testid = 'team-reply-quote';
+  replyQuote.hidden = true;
+  function setReplyTarget(next) {
+    replyTarget = next;
+    if (!next) { replyQuote.hidden = true; replyQuote.replaceChildren(); return; }
+    const cancel = makeButton('Cancel', 'team-reply-cancel', () => setReplyTarget(null));
+    cancel.className = 'team-turn-link';
+    replyQuote.replaceChildren(makeNode('span', 'team-reply-quote-text', `Replying to ${next.author}: ${clip(next.excerpt, 100)}`), cancel);
+    replyQuote.hidden = false;
+    text.focus();
+  }
+  function markAllRead(at = newestAt || new Date().toISOString()) {
+    readAt = at;
+    try { localStorage.setItem(`jb.team.readAt.${teamId}`, at); } catch { /* ignore private mode */ }
+    window.dispatchEvent(new CustomEvent('team-read-updated', { detail: { teamId, readAt: at } }));
+    renderThread();
+  }
   function renderThread() {
     dropDelivered();
     const shown = lastRequests.filter(view => !focus || view.subject?.id === focus).slice(0, 30).reverse();
     // The group's other messages belong to no conversation: they show with everything, not in one thread.
     const oldest = lastRequests.length > 30 ? shown[0]?.createdAt : null;
     const said = focus ? [] : chat.messages.filter(entry => !oldest || entry.createdAt >= oldest);
-    const signature = JSON.stringify([shown, said, chat.authors, roster, focus, conversations().length]);
+    const signature = JSON.stringify([shown, said, chat.authors, roster, focus, conversations().length, readAt]);
     if (signature === threadSignature) return false;
     threadSignature = signature;
     const empty = makeNode('p', 'team-muted team-thread-empty');
@@ -656,22 +685,52 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   function timeline(views, said = []) {
     const entries = views.flatMap(view => {
       const { asked, answer } = turn(view);
-      return [{ at: view.createdAt, node: asked, key: `${view.id}:asked` }, ...(answer ? [{ ...answer, key: `${view.id}:answer` }] : [])];
+      const author = chat.authors[view.id] ?? { name: null, mine: true };
+      return [
+        { at: view.createdAt, node: asked, key: `${view.id}:asked`, incoming: !author.mine && view.text !== SETUP_OPENER },
+        ...(answer ? [{ ...answer, key: `${view.id}:answer`, incoming: true }] : []),
+      ];
     });
-    for (const entry of said) entries.push({ at: entry.createdAt, node: groupMessage(entry), key: `said:${entry.id}` });
+    for (const entry of said) entries.push({ at: entry.createdAt, node: groupMessage(entry), key: `said:${entry.id}`, incoming: !entry.mine });
     if (seenEntries) for (const entry of entries) if (!seenEntries.has(entry.key)) entry.node.classList.add('team-enter');
     seenEntries = new Set([...(seenEntries ?? []), ...entries.map(entry => entry.key)]);
-    return entries.sort((left, right) => Date.parse(left.at) - Date.parse(right.at)).map(entry => entry.node);
+    entries.sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+    newestAt = entries.length ? entries[entries.length - 1].at : newestAt;
+    let unreadCount = 0;
+    let firstUnreadIndex = -1;
+    entries.forEach((entry, index) => {
+      const unread = entry.incoming && (!readAt || entry.at > readAt);
+      entry.node.classList.toggle('is-unread', unread);
+      if (unread) {
+        unreadCount++;
+        if (firstUnreadIndex === -1) firstUnreadIndex = index;
+      }
+    });
+    unreadLabel.textContent = `${unreadCount} unread`;
+    unreadBar.hidden = unreadCount === 0;
+    const nodes = entries.map(entry => entry.node);
+    if (firstUnreadIndex > 0) {
+      const divider = makeNode('div', 'team-unread-divider');
+      divider.dataset.testid = 'team-unread-divider';
+      divider.append(makeNode('span', '', 'Unread'));
+      nodes.splice(firstUnreadIndex, 0, divider);
+    }
+    return nodes;
   }
 
   /** Something said in the default group that is not a request: a person talking, or a note the team posted. */
   function groupMessage(entry) {
     const item = makeNode('article', 'team-turn team-group-said'); item.dataset.testid = 'team-group-message';
     const who = entry.role ? nameOf(entry.role) : entry.mine ? (state.username || 'You') : entry.author;
+    const bodyText = entry.role ? stripRolePrefix(entry.text, entry.role) : entry.text;
     const box = bubble(entry.mine ? null : who, entry.mine ? 'team-msg-me' : entry.role ? 'team-msg-reply' : 'team-msg-other');
-    if (entry.role) { const body = makeNode('div', 'markdown'); renderMarkdown(body, stripRolePrefix(entry.text, entry.role)); box.append(body); }
-    else box.append(makeNode('div', '', entry.text));
-    item.append(withAvatar(box, who, entry.mine), timeNode(entry.createdAt, `team-muted team-msg-time${entry.mine ? ' team-msg-time-me' : ''}`));
+    if (entry.role) { const body = makeNode('div', 'markdown'); renderMarkdown(body, bodyText); box.append(body); }
+    else box.append(makeNode('div', '', bodyText));
+    const replyBtn = makeButton('Reply', 'team-msg-reply', () => setReplyTarget({ author: who, excerpt: bodyText.replace(/\s+/g, ' ').trim(), subjectId: null }));
+    replyBtn.className = 'team-turn-link';
+    const actions = makeNode('div', 'team-turn-actions');
+    actions.append(replyBtn);
+    item.append(withAvatar(box, who, entry.mine), timeNode(entry.createdAt, `team-muted team-msg-time${entry.mine ? ' team-msg-time-me' : ''}`), actions);
     return item;
   }
 
@@ -739,7 +798,13 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     // A stop says why it stopped, under the error that ended it; a turn that will be tried again says only when.
     if (!failed?.retryAt && ['stopped', 'needs_you'].includes(view.state) && why && why !== 'awaiting_proposal_approval') end.append(makeNode('p', 'team-muted', `${who}: ${REASONS[why]}`));
     if (view.state === 'cancelled') end.append(makeNode('p', 'team-muted', 'Cancelled'));
-    end.append(turnActions(view, publisher));
+    const actions = turnActions(view, publisher);
+    if (publisher?.result) {
+      const replyBtn = makeButton('Reply', 'team-msg-reply', () => setReplyTarget({ author: who, excerpt: publisher.result.replace(/\s+/g, ' ').trim(), subjectId: view.subject?.id ?? null }));
+      replyBtn.className = 'team-turn-link';
+      actions.prepend(replyBtn);
+    }
+    end.append(actions);
     return { asked: item, answer };
   }
 
@@ -781,12 +846,18 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     const mention = target.value ? null : leadingMention(message, roster);
     if (mention && !mention.rest) throw new Error(`Write what @${mention.member.role} should do.`);
     const role = target.value || (mention && !(mention.member.coordinator && !chat.defaultChat) ? mention.member.role : null);
-    const pending = showPending([message, ...attached.map(file => `📎 ${file.name}`)].join('\n'), 'Sending…');
+    const quote = replyTarget;
+    const bodyText = mention ? mention.rest : message;
+    const wireMessage = quote ? `> ${quote.author}: ${clip(quote.excerpt, 160)}\n\n${bodyText}` : bodyText;
+    const targetSubjectId = focus || quote?.subjectId || null;
+    const pending = showPending([quote ? `↩ ${quote.author}: ${clip(quote.excerpt, 80)}\n${message}` : message, ...attached.map(file => `📎 ${file.name}`)].join('\n'), 'Sending…');
     text.value = '';
     files.clear();
+    setReplyTarget(null);
+    if (newestAt) markAllRead(newestAt);
     try {
       const sent = attached.length ? await files.read(attached) : [];
-      const { request, message: posted } = await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role, message: mention ? mention.rest : message, ...(sent.length ? { files: sent } : {}), ...(focus ? { subjectId: focus } : {}), ...(chat.defaultChat ? { chat: true } : {}) } });
+      const { request, message: posted } = await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role, message: wireMessage, ...(sent.length ? { files: sent } : {}), ...(targetSubjectId ? { subjectId: targetSubjectId } : {}), ...(chat.defaultChat ? { chat: true } : {}) } });
       // Posted to the group, it shows as soon as the chat is read again; a request shows as its own entry.
       if (request) pending.dataset.requestId = request.id;
       if (posted) pending.dataset.messageId = posted.id;
@@ -837,7 +908,9 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     sendBtn.click();
   });
   setMembers(members);
-  list.replaceChildren(makeLoading('Loading the conversation…'));
+  const initialLoading = makeLoading('Loading the conversation…');
+  initialLoading.classList.add('team-loading-center');
+  list.replaceChildren(initialLoading);
   const replyTo = makeNode('div', 'team-reply-to'); replyTo.hidden = true;
   const files = createTeamFilePicker(fail);
   const sendRow = makeNode('div', 'team-send-row');
@@ -848,7 +921,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     sendRow.append(recorder.line, recorder.mic);
   }
   sendRow.append(sendBtn);
-  form.append(away, replyTo, target, mentions, files.list, sendRow);
+  form.append(away, unreadBar, replyTo, replyQuote, target, mentions, files.list, sendRow);
   thread.append(list, sending, proposalsList, accessList, signInList, automationsList);
   const column = makeNode('div', 'team-thread-column');
   column.append(thread, form);

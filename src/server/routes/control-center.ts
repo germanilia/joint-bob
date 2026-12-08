@@ -58,7 +58,9 @@ app.get("/api/control-center/summary", async (_request, response, next) => {
       const keys = conversationsOfMessage(message);
       return keys.length > 0 && keys.every((key) => { const snooze = aside.get(key); return snooze !== undefined && message.createdAt <= snooze.snoozedAt; });
     };
-    response.json({ waiting: visible + countBobMessages(db, session.accountId, "important", aboutAside) });
+    const teamAlerts = (await (await import("../team-hub.js")).hubTeams(session).catch(() => []))
+      .reduce((total, team) => total + (team.status?.alerts.length ?? 0), 0);
+    response.json({ waiting: visible + countBobMessages(db, session.accountId, "important", aboutAside) + teamAlerts });
   } catch (error) { next(error); }
 });
 
@@ -86,8 +88,45 @@ app.get("/api/control-center/board", async (request, response, next) => {
       team: teamOf.get(row.projectId) ?? null,
       automation: row.automation ? { ...row.automation, name: automationNames.get(row.automation.id) ?? null } : null,
     });
+    // Pending team alerts (proposals, access requests, clarifications) show in Needs you so they are never missed.
+    const hub = await (await import("../team-hub.js")).hubTeams(session).catch(() => []);
+    const teamAlertCards = hub.flatMap((team) => (team.status?.alerts ?? []).map((alert) => ({
+      projectId: team.projectId,
+      projectName: team.name,
+      conversationId: `team-alert:${alert.id}`,
+      sessionId: `team-alert:${alert.id}`,
+      path: "",
+      title: team.name,
+      column: "needs-you" as const,
+      harnessId: "team",
+      agentId: "team",
+      agentLabel: "Team",
+      agentModel: null,
+      executionNodeId: team.hostNodeId,
+      updatedAt: alert.createdAt,
+      turnRunning: false,
+      backgroundRunning: false,
+      summary: alert.title,
+      activity: null,
+      autoRespondActive: false,
+      startedBy: "bob" as const,
+      pendingReviews: [],
+      autoRespondStop: null,
+      controlledBy: null,
+      reviewCheck: null,
+      snooze: null,
+      worktree: null,
+      pinEngine: "team",
+      scheduled: false,
+      automation: null,
+      parentPath: null,
+      classification: null,
+      participants: [],
+      team: { id: team.id, name: team.name },
+      teamAlert: { teamId: team.id, kind: alert.kind, alertId: alert.id },
+    })));
     // The project's own color goes along: the board and Bob's chat draw each project in it.
-    response.json({ cards: cards.map(withTeam), earlier: earlier?.map(withTeam), projects: projects.map((project) => ({ id: project.id, name: project.name, color: project.color ?? null })) });
+    response.json({ cards: [...teamAlertCards, ...cards.map(withTeam)], earlier: earlier?.map(withTeam), projects: projects.map((project) => ({ id: project.id, name: project.name, color: project.color ?? null })) });
   } catch (error) {
     next(error);
   }

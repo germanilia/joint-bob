@@ -18,6 +18,8 @@ import { peers } from './saved-commands.js';
 // machine channel and names the person's account; the host checks the cluster's signed membership before doing anything.
 
 export interface HubMember { role: string; name: string | null; coordinator: boolean; ready: boolean; uses: string[] }
+export interface HubTeamAlert { id: string; kind: 'proposal' | 'access' | 'automation' | 'clarify'; title: string; createdAt: string }
+export interface HubTeamStatus { working: number; alerts: HubTeamAlert[]; latestAt: string | null; activityTimes: string[] }
 export interface HubTeam {
   /** The cluster the person reaches the team through: the team's own, or one it is shared with (then `shared`). */
   id: string; name: string; clusterId: string; clusterName: string; hostNodeId: string; hostName: string; local: boolean; shared: boolean;
@@ -25,10 +27,11 @@ export interface HubTeam {
   projectId: string;
   allowBob: boolean;
   coordinatorRole: string | null; members: HubMember[];
+  status?: HubTeamStatus;
 }
 const TARGET = (operation: Operation): string => `/api/cluster/v2/assistant-teams/${operation}`;
 const PEER_TIMEOUT_MS = 8_000;
-const CACHE_MS = 20_000;
+const CACHE_MS = 5_000;
 const held = new Map<string, { at: number; teams: HubTeam[]; unreachable: string[] }>();
 const inFlight = new Map<string, Promise<{ teams: HubTeam[]; unreachable: string[] }>>();
 export function invalidateTeamHubCache(): void { held.clear(); inFlight.clear(); }
@@ -51,12 +54,13 @@ async function call<T>(member: ClusterMember, hostNodeId: string, operation: Ope
 async function teamsOn(member: ClusterMember, hostNodeId: string, clusterName: string, hostName: string): Promise<HubTeam[]> {
   const { teams } = await call<{ teams: Array<{ id: string; clusterId: string; hostNodeId: string; projectId: string; name?: string | null; settings?: { allowBob?: boolean } }> }>(member, hostNodeId, 'list', {});
   return Promise.all(teams.filter(team => team.hostNodeId === hostNodeId).map(async team => {
-    const roster = await call<{ host: { name: string }; coordinatorRole: string | null; members: HubMember[] }>(member, hostNodeId, 'roster', { teamId: team.id });
+    const roster = await call<{ host: { name: string }; coordinatorRole: string | null; members: HubMember[]; status?: HubTeamStatus }>(member, hostNodeId, 'roster', { teamId: team.id });
     return {
       id: team.id, name: team.name?.trim() || clusterName, projectId: team.projectId, clusterId: member.clusterId, clusterName, hostNodeId, shared: team.clusterId !== member.clusterId,
       hostName: roster.host.name || hostName, local: hostNodeId === (await getClusterNode()).id,
       allowBob: team.settings?.allowBob !== false,
       coordinatorRole: roster.coordinatorRole, members: roster.members,
+      ...(roster.status ? { status: roster.status } : {}),
     };
   }));
 }

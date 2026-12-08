@@ -137,6 +137,10 @@ export function refreshControlCenter() {
  * opens over the board, with the person in control (control-lease.js). Closing it goes back to the board.
  */
 export async function openConversation(card, { overBoard = isControlCenterOpen() } = {}) {
+  if (card.teamAlert) {
+    window.dispatchEvent(new CustomEvent("open-team-workspace", { detail: { teamId: card.teamAlert.teamId, tab: "live" } }));
+    return;
+  }
   startOpenTiming("card");
   state.keepControlView = overBoard;
   let listing = null;

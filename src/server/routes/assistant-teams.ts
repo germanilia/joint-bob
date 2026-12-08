@@ -14,7 +14,7 @@ import { createTeam, deleteTeam, getTeam, getTeamAssignment, listTeamAgents, lis
 import { disconnectTeamTelegram } from './assistant-team-telegram.js';
 import { postAppMessageToTeamGroup, teamChatView } from '../../assistant-teams/app-group.js';
 import { teamDefaultChat } from '../../assistant-teams/telegram-store.js';
-import { runBrowserTeamAssignment, confirmTeamInquiry, wakeTeamWork, resolveTeamApproval, teamWorkStatus, routeTeamAssignment, listTeamRequests, startTeamRequest, cancelTeamRequest, retryTeamRequest, cancelAllTeamWork } from '../../assistant-teams/assignments.js';
+import { assignmentDatabase, runBrowserTeamAssignment, confirmTeamInquiry, wakeTeamWork, resolveTeamApproval, teamWorkStatus, routeTeamAssignment, listTeamRequests, startTeamRequest, cancelTeamRequest, retryTeamRequest, cancelAllTeamWork } from '../../assistant-teams/assignments.js';
 import { decideTeamProposal, listAssistantAttachedSecrets, listTeamProposals } from '../../assistant-teams/proposals.js';
 import { listTeamAccessRequests } from '../../assistant-teams/access-requests.js';
 import { decideTeamAutomationRequest, listTeamAutomations } from '../../assistant-teams/automations.js';
@@ -249,13 +249,51 @@ async function assistantUses(profile: PersonalAssistant): Promise<string[]> {
     skills ? `${skills} skill${skills === 1 ? '' : 's'}` : '',
   ].filter(Boolean);
 }
+const ACCESS_KIND_TITLES: Record<string, string> = { secret: 'Key needed', browser_login: 'Sign in', mcp: 'Allow tools', skill: 'Allow skill' };
+/** Live work count, pending items that wait for the person, and recent activity timestamps for unread counts. */
+async function teamStatus(teamId: string) {
+  const [db, proposals, accessRequests, automations] = await Promise.all([
+    assignmentDatabase(),
+    listTeamProposals(teamId, 30),
+    listTeamAccessRequests(teamId, 30),
+    listTeamAutomations(teamId),
+  ]);
+  const assignmentRows = db.prepare('SELECT id, record FROM assistant_team_assignments WHERE team_id=? ORDER BY rowid DESC LIMIT 200').all(teamId) as { id: string; record: string }[];
+  const workRows = db.prepare('SELECT w.assignment_id id, w.record FROM assistant_team_work w JOIN assistant_team_assignments a ON a.id = w.assignment_id WHERE a.team_id=?').all(teamId) as { id: string; record: string }[];
+  const workById = new Map(workRows.map(row => [row.id, JSON.parse(row.record) as { reason?: string | null; finishedAt?: string | null; phase?: string }]));
+  const workingRoots = new Set<string>();
+  const alerts: Array<{ id: string; kind: 'proposal' | 'access' | 'automation' | 'clarify'; title: string; createdAt: string }> = [];
+  const activityTimes: string[] = [];
+  for (const row of assignmentRows) {
+    const a = JSON.parse(row.record) as { id: string; rootId: string; parentId: string | null; state: string };
+    const w = workById.get(a.id);
+    if (a.state === 'running' || a.state === 'queued' || a.state === 'accepted') workingRoots.add(a.rootId);
+    if (a.state === 'waiting_for_human' && w?.reason === 'subject_clarification') {
+      const rootRow = db.prepare('SELECT record FROM assistant_team_roots WHERE id=?').get(a.rootId) as { record: string } | undefined;
+      const createdAt = rootRow ? (JSON.parse(rootRow.record) as { source: { createdAt: string } }).source.createdAt : new Date().toISOString();
+      alerts.push({ id: `clarify:${a.id}`, kind: 'clarify', title: 'Which conversation is this for?', createdAt });
+    }
+    if (!a.parentId && w?.phase === 'done' && w.finishedAt) activityTimes.push(w.finishedAt);
+  }
+  for (const p of proposals) if (p.state === 'pending') alerts.push({ id: `proposal:${p.id}`, kind: 'proposal', title: p.summary, createdAt: p.createdAt });
+  for (const r of accessRequests) if (r.state === 'pending') alerts.push({ id: `access:${r.id}`, kind: 'access', title: `${ACCESS_KIND_TITLES[r.kind] ?? r.kind}: ${r.label}`, createdAt: r.createdAt });
+  for (const r of automations.requests) if (r.state === 'pending_chief') alerts.push({ id: `automation:${r.id}`, kind: 'automation', title: `Automation: ${r.name}`, createdAt: r.createdAt });
+  alerts.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  activityTimes.sort((a, b) => Date.parse(b) - Date.parse(a));
+  const recent = activityTimes.slice(0, 50);
+  return { working: workingRoots.size, alerts, latestAt: recent[0] ?? null, activityTimes: recent };
+}
 /** Who is on the team and whether each member can start work now: what a member's Bob or app shows before sending it anything. */
 async function teamRoster(teamId: string) {
   const team = await getTeam(teamId), coordinator = await teamCoordinator(team), host = await (await import('../../cluster.js')).getClusterNode();
-  return { host: { id: host.id, name: host.name }, coordinatorRole: coordinator, members: await Promise.all((await listTeamAgents(teamId)).map(async item => {
-    const profile = await getPersonalAssistantById(item.assistantId);
-    return { role: item.role, name: profile?.name ?? null, coordinator: item.role === coordinator, ready: profile ? !(await asNode(() => teamAgentReadiness(profile, team.projectId))).length : false, uses: profile ? await assistantUses(profile) : [] };
-  })) };
+  const [members, status] = await Promise.all([
+    Promise.all((await listTeamAgents(teamId)).map(async item => {
+      const profile = await getPersonalAssistantById(item.assistantId);
+      return { role: item.role, name: profile?.name ?? null, coordinator: item.role === coordinator, ready: profile ? !(await asNode(() => teamAgentReadiness(profile, team.projectId))).length : false, uses: profile ? await assistantUses(profile) : [] };
+    })),
+    teamStatus(teamId),
+  ]);
+  return { host: { id: host.id, name: host.name }, coordinatorRole: coordinator, members, status };
 }
 const memberSummary = async (profile: PersonalAssistant) => ({ id: profile.id, name: profile.name, ownerAccountId: profile.accountId, uses: await assistantUses(profile), executionSettings: profile.executionSettings });
 app.get('/api/assistant-teams/:id/agents', route(async (request, response) => {

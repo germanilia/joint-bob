@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { announceTeamChange, getTeam, getTeamAssignment, listTeamAgents, TEAM_ROLE_PATTERN, teamCoordinator, teamDatabase, TeamError } from './store.js';
+import { deliverTeamOutbox, deliveryDatabase, enqueueTeamOutput, noticeSubject } from './delivery.js';
+import { teamDefaultChat, telegramDatabase } from './telegram-store.js';
 
 export type TeamAccessKind = 'secret' | 'browser_login' | 'mcp' | 'skill';
 export type TeamAccessRequestState = 'pending' | 'granted' | 'declined';
@@ -127,6 +129,21 @@ export async function createTeamAccessRequest(assignmentId: string, rawInput: un
   };
   db.prepare('INSERT INTO assistant_team_access_requests (id, team_id, state, record, created_at) VALUES (?,?,?,?,?)')
     .run(request.id, request.teamId, request.state, JSON.stringify(request), request.createdAt);
+  // Notify the team's Telegram group so the person knows input is waiting without opening the app.
+  const KIND_LABELS: Record<TeamAccessKind, string> = { secret: 'Key needed', browser_login: 'Sign in', mcp: 'Allow tools', skill: 'Allow skill' };
+  const chosenChat = await teamDefaultChat(request.teamId);
+  const targetChats = chosenChat
+    ? [chosenChat]
+    : ((await telegramDatabase()).prepare('SELECT chat_id chatId FROM assistant_team_telegram_groups WHERE team_id=?').all(request.teamId) as { chatId: string }[]).map(row => row.chatId);
+  if (targetChats.length) {
+    const outboxDb = await deliveryDatabase();
+    const text = `${request.requestedByRole}: ${KIND_LABELS[request.kind]} — ${request.label}. ${request.why} Open the app to grant or decline.`;
+    for (const chatId of targetChats) {
+      const id = `${request.id}:access:${chatId}`;
+      enqueueTeamOutput(outboxDb, { id, teamId: request.teamId, rootId: request.rootId, kind: 'signin', text, assignmentId: request.assignmentId, role: request.requestedByRole, subjectId: noticeSubject(outboxDb, request.teamId, id, chatId, text), chatId, threadId: null, replyTo: 0, requestedBy: assignment.requestedBy });
+    }
+    void deliverTeamOutbox(request.teamId).catch(error => console.warn(`Could not deliver access request notice to Telegram: ${error instanceof Error ? error.message : error}`));
+  }
   announceTeamChange(request.teamId, [request.id]);
   return request;
 }

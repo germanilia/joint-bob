@@ -69,20 +69,50 @@ document.querySelector('#controlTabs').before(contextLabel);
 // First-class Teams section for desktop sidebar (moved into #workspaceSide by bob-page.js).
 const sidebarSection = makeNode('section', 'team-sidebar-section');
 sidebarSection.dataset.testid = 'team-sidebar-section';
+
+// Alerts section above the team list: shows pending approvals, access requests, and clarifications across all teams.
+const sidebarAlerts = makeNode('div', 'team-sidebar-alerts');
+sidebarAlerts.dataset.testid = 'team-sidebar-alerts';
+const alertsHeader = makeNode('div', 'team-sidebar-alerts-head');
+const alertsIcon = makeNode('span', 'team-sidebar-alerts-icon');
+alertsIcon.setAttribute('aria-hidden', 'true');
+alertsIcon.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
+const alertsCount = makeNode('span', 'team-sidebar-alerts-badge');
+alertsCount.dataset.testid = 'team-sidebar-alerts-count';
+alertsCount.hidden = true;
+alertsHeader.append(alertsIcon, makeNode('span', 'team-sidebar-alerts-title', 'Alerts'), alertsCount);
+const alertsList = makeNode('div', 'team-sidebar-alerts-list');
+alertsList.dataset.testid = 'team-sidebar-alerts-list';
+sidebarAlerts.append(alertsHeader, alertsList);
+
+const sidebarHeader = makeNode('div', 'team-sidebar-header');
 const sidebarHead = tagged(makeNode('button', 'ws-section-toggle team-sidebar-head', 'Teams'), 'team-sidebar-toggle');
 sidebarHead.type = 'button';
 sidebarHead.id = 'teamSidebarToggle';
 sidebarHead.setAttribute('aria-expanded', 'true');
-sidebarHead.setAttribute('aria-controls', 'teamSidebarList teamSidebarNew');
-const sidebarList = makeNode('div', 'team-sidebar-list');
-sidebarList.id = 'teamSidebarList';
-sidebarList.dataset.testid = 'team-sidebar-list';
-const sidebarNewBtn = makeButton('+ New team', 'team-sidebar-new', () => startNewTeam().catch(fail));
+sidebarHead.setAttribute('aria-controls', 'teamSidebarSearch teamSidebarList');
+const sidebarNewBtn = makeButton('+ New', 'team-sidebar-new', () => startNewTeam().catch(fail));
 const workspaceNewTeam = document.querySelector('#workspaceNewTeam');
 workspaceNewTeam.addEventListener('click', () => startNewTeam().catch(fail));
 sidebarNewBtn.id = 'teamSidebarNew';
 sidebarNewBtn.className = 'ghost compact team-sidebar-new';
-sidebarSection.append(sidebarHead, sidebarList, sidebarNewBtn);
+sidebarNewBtn.title = 'New team';
+sidebarHeader.append(sidebarHead, sidebarNewBtn);
+
+let teamSearchQuery = '';
+const sidebarSearch = document.createElement('input');
+sidebarSearch.type = 'search';
+sidebarSearch.id = 'teamSidebarSearch';
+sidebarSearch.className = 'team-sidebar-search';
+sidebarSearch.placeholder = 'Search teams…';
+sidebarSearch.setAttribute('aria-label', 'Search teams');
+sidebarSearch.dataset.testid = 'team-sidebar-search';
+sidebarSearch.addEventListener('input', () => { teamSearchQuery = sidebarSearch.value.trim().toLowerCase(); renderSidebarTeams(); });
+
+const sidebarList = makeNode('div', 'team-sidebar-list');
+sidebarList.id = 'teamSidebarList';
+sidebarList.dataset.testid = 'team-sidebar-list';
+sidebarSection.append(sidebarAlerts, sidebarHeader, sidebarSearch, sidebarList);
 document.querySelector('#controlTabs').before(sidebarSection);
 
 // Persistent 4-tab bar inside the Team Workspace (always visible when a team is selected).
@@ -240,18 +270,62 @@ export async function openTeamPicker() {
   if (teamId) selectTeamById(teamId);
 }
 
+const readAtOf = teamId => { try { return localStorage.getItem(`jb.team.readAt.${teamId}`); } catch { return null; } };
+const unreadCountOf = item => {
+  const times = item.status?.activityTimes ?? [];
+  if (!times.length) return 0;
+  const readAt = readAtOf(item.id);
+  if (!readAt) return times.length;
+  return times.filter(ts => ts > readAt).length;
+};
+
+function renderSidebarAlerts() {
+  const all = [...hubTeams.values()].flatMap(item =>
+    (item.status?.alerts ?? []).map(alert => ({ teamId: item.id, teamName: item.name || item.clusterName, ...alert }))
+  ).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  alertsCount.textContent = all.length > 99 ? '99+' : String(all.length);
+  alertsCount.hidden = all.length === 0;
+  sidebarAlerts.classList.toggle('has-alerts', all.length > 0);
+  alertsList.replaceChildren();
+  if (!all.length) {
+    alertsList.append(makeNode('p', 'team-sidebar-empty', 'No alerts'));
+    return;
+  }
+  for (const alert of all.slice(0, 10)) {
+    const row = makeNode('button', 'team-sidebar-alert-item');
+    row.type = 'button';
+    row.dataset.testid = `team-sidebar-alert-${alert.id}`;
+    row.append(makeNode('strong', '', alert.teamName), makeNode('small', '', alert.title));
+    row.addEventListener('click', () => selectTeamById(alert.teamId, 'live'));
+    alertsList.append(row);
+  }
+}
+
 function renderSidebarTeams() {
+  renderSidebarAlerts();
   sidebarList.replaceChildren();
   const activeId = select.value.startsWith('remote:') ? select.value.slice(7) : select.value;
   if (!hubTeams.size) {
     sidebarList.append(makeNode('p', 'team-sidebar-empty', 'No teams yet'));
     return;
   }
-  for (const item of hubTeams.values()) {
-    const pill = makeNode('button', `team-sidebar-pill${activeId === item.id ? ' active' : ''}`);
+  const matches = [...hubTeams.values()].filter(item => {
+    if (!teamSearchQuery) return true;
+    const hay = [item.name, item.clusterName, item.hostName, ...item.members.flatMap(m => [m.name, m.role])].filter(Boolean).join(' ').toLowerCase();
+    return hay.includes(teamSearchQuery);
+  });
+  if (!matches.length) {
+    sidebarList.append(makeNode('p', 'team-sidebar-empty', 'No matching teams'));
+    return;
+  }
+  for (const item of matches) {
+    const working = (item.status?.working ?? 0) > 0 || (activeId === item.id && latestRequests.some(r => r.state === 'running' || r.state === 'queued'));
+    const unread = unreadCountOf(item);
+    const pill = makeNode('button', `team-sidebar-pill${activeId === item.id ? ' active' : ''}${working ? ' is-working' : ''}`);
     pill.type = 'button';
     pill.dataset.testid = `team-sidebar-item-${item.id}`;
-    const dot = makeNode('span', 'team-live-dot');
+    const dot = makeNode('span', `team-live-dot${working ? ' working' : ''}`);
+    if (working) dot.setAttribute('aria-label', 'Working');
     const copy = makeNode('span', 'team-sidebar-copy');
     const chief = item.members.find(m => m.coordinator);
     copy.append(
@@ -259,10 +333,17 @@ function renderSidebarTeams() {
       makeNode('small', '', chief ? `Chief: ${chief.name || `/${chief.role}`}${item.local ? '' : ` · ${item.hostName}`}` : (item.local ? item.hostName : `on ${item.hostName}`)),
     );
     pill.append(dot, copy);
+    if (unread > 0) {
+      const badge = makeNode('span', 'team-sidebar-unread', unread > 99 ? '99+' : String(unread));
+      badge.dataset.testid = `team-sidebar-unread-${item.id}`;
+      pill.append(badge);
+    }
     pill.addEventListener('click', () => selectTeamById(item.id, activeId === item.id ? activeTeamTab : 'live'));
     sidebarList.append(pill);
   }
 }
+window.addEventListener('team-read-updated', () => renderSidebarTeams());
+setInterval(() => { if (!document.hidden && hubTeams.size) void loadTeams(true, { fresh: true }).catch(() => {}); }, 12_000);
 
 const syncMobile = () => {
   mobileSelect.replaceChildren(...[...select.options].map(option => new Option(option.text, option.value)));
@@ -1097,6 +1178,7 @@ select.addEventListener('change', () => {
     onRequestsUpdated: reqs => {
       latestRequests = reqs;
       updateLiveBadges();
+      renderSidebarTeams();
       if (activeTeamTab === 'assistants' && latestAgents && team) {
         const detail = panels.assistants.querySelector('.team-detail');
         if (detail && !document.querySelector('.team-modal-dialog[open]')) {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.366.0 — 2026-12-08
+
+- **Team alerts, unread tracking, reply-to, and sidebar upgrades:**
+  - Pending team approvals, access requests, automation requests, and clarifications now appear in the Inbox under **Needs you** (and count toward the waiting badge), in a new **Alerts** section with icon at the top of the Teams sidebar, and access requests also notify the team's Telegram group.
+  - Each team in the left sidebar now shows its unread counter and an animated working indicator whenever work is running or queued.
+  - Team chat visually highlights unread messages with an **Unread** divider and a **Mark all as read** button, adds a **Reply** action on messages to quote and reply in context, moves **+ New** next to the **Teams** header with a team search input, and centers the conversation loading spinner with higher visibility.
+
 ## 2.365.5 — 2026-12-08
 
 - **A busy cluster member no longer slows every machine it shares projects with:** when another machine changed who runs a conversation, renamed one, marked it done or classified it, the change named no project. So each one marked every project's conversation list as changed and told every peer to fetch every shared project's conversations again. On the homeserver a busy Contigos machine did that about 50 times a minute: it rebuilt ~550 lists a minute, its event loop stayed at 100%, pages waited up to a minute for the board and the Running list, and the Mac kept seeing it as "not answering". These changes now reach only the project the conversation belongs to, and a batch of changes rebuilds each list once. Changes that come from another machine, or from Bob and the board, no longer ask peers to fetch this machine's conversations again.
