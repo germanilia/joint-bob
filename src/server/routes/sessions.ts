@@ -483,32 +483,32 @@ app.post(["/api/cluster/sessions/queue-transfer", "/api/cluster/v2/runtime/sessi
     const project = await getProject(payload.projectId);
     if (!project) { sendError(response, 404, "Project not found"); return; }
     const listed = await listProjectScopeSessions(project);
-    if (!listed.some((session) => session.id === payload.sessionId && session.harnessId === payload.engine)) throw new Error("Queue conversation is not the active segment in this project");
+    if (!listed.some((session) => session.id === payload.sessionId && session.harnessId === payload.engine)) throw new ConversationTransferError("Queue conversation is not the active segment in this project");
     const local = await getClusterNode();
     const destination = response.locals.machineNodeId as string;
     const current = await getConversationOwnership(payload.engine, payload.sessionId);
-    if (!current || current.ownerNodeId !== local.id || !["owned", "transferring", "conflict"].includes(current.status)) throw new Error("Queue transfer requires its current owner");
-    if (current.status === "transferring" && current.transferToNodeId !== destination) throw new Error("Conversation is transferring to another node");
+    if (!current || current.ownerNodeId !== local.id || !["owned", "transferring", "conflict"].includes(current.status)) throw new ConversationTransferError("Queue transfer requires its current owner");
+    if (current.status === "transferring" && current.transferToNodeId !== destination) throw new ConversationTransferError("Conversation is transferring to another node");
     const record = await getConversationRecord(project.id, payload.engine, payload.sessionId);
     const conversationId = record?.conversationId ?? payload.sessionId;
-    if (conversationWaitActive(project.id, conversationId)) throw new Error("Cancel the conversation's wait before transferring it to another node");
+    if (conversationWaitActive(project.id, conversationId)) throw new ConversationTransferError("Cancel the conversation's wait before transferring it to another node");
     const key = `${project.id}:${conversationId}`;
     const transferSession = async () => (await listProjectSessionsWithReviewState(project, "", "")).find(session => session.id === payload.sessionId);
     let listedSession = await transferSession();
-    if (promptQueueIsDraining(key) || listedSession?.turnRunning) throw new Error("Wait for the current queue dispatch to finish before transferring");
+    if (promptQueueIsDraining(key) || listedSession?.turnRunning) throw new ConversationTransferError("Wait for the current queue dispatch to finish before transferring");
     // Background tasks belong to the node that runs them and cannot follow the
     // conversation, so the owner stops them rather than refusing the transfer.
     if (listedSession?.running) {
       await stopConversationBackgroundTasks(record?.conversationId ?? payload.sessionId);
       listedSession = await transferSession();
-      if (promptQueueIsDraining(key) || listedSession?.running) throw new Error("Background work is still running in this conversation; wait for it to finish before transferring");
+      if (promptQueueIsDraining(key) || listedSession?.running) throw new ConversationTransferError("Background work is still running in this conversation; wait for it to finish before transferring");
     }
     const fenced = { ...current, status: "transferring" as const, transferToNodeId: destination };
     const result = await compareAndSetConversationOwnership(current, fenced, local.id);
-    if (!result.accepted) throw new Error("Conversation owner changed during queue transfer");
+    if (!result.accepted) throw new ConversationTransferError("Conversation owner changed during queue transfer");
     if (promptQueueIsDraining(key) || conversationWaitActive(project.id, conversationId)) {
       await compareAndSetConversationOwnership(fenced, { ...fenced, epoch: fenced.epoch + 1, status: "owned", transferToNodeId: null }, local.id);
-      throw new Error("Queue dispatch is settling; retry transfer");
+      throw new ConversationTransferError("Queue dispatch is settling; retry transfer");
     }
     response.json({ events: [ownershipEvent(fenced, local.id), ...queuedPromptSnapshot(key)] });
   } catch (error) { next(error); }

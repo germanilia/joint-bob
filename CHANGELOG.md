@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.363.27 — 2026-12-08
+
+- **Moving a conversation while its owner is still sending a queued prompt no longer reports an error:** the machine that owns the conversation refuses the move until that prompt has gone out, and the machine asking for it already shows "Wait for the current queue dispatch to finish before transferring". The refusal was treated as a server failure and raised an error report each time; it is now an ordinary refusal.
+
 ## 2.363.26 — 2026-12-08
 
 - **Several teams can keep their memory in one git repository:** each team now writes only its own folder, `teams/<team id>/`, and GitHub backups go there too. When another team pushed in between, the change is made again on top of it instead of being refused or overwriting it. A team that kept its memory at the repository's top level moves it into its folder with its next change.
