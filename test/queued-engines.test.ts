@@ -948,6 +948,28 @@ test("queue cancellation rejects replicated attachment paths outside attachment 
   assert.match(String(opened.messages.find((frame) => frame.type === "error")?.error), /Queued attachment path is invalid/);
 });
 
+test("queue cancellation deletes a stored attachment queued under another folder's path", async () => {
+  const opened = openChat(baseUrl, fixture.cookie, fixture.projectId, "new");
+  sockets.push(opened.socket);
+  await waitFor(opened.messages, () => opened.messages.some((frame) => frame.type === "ready"));
+  const sessionId = String(opened.messages.find((frame) => frame.type === "ready")!.sessionId);
+  await waitForChatSession(opened);
+  const { enqueuePrompt } = await import("../src/prompt-queue.js");
+  const { harnessChatConnections } = await import("../src/server/harness-chat.js");
+  const connection = [...harnessChatConnections].find((candidate) => candidate.shared.session.id === sessionId)!;
+  const name = `${Date.now()}-00000000-0000-4000-8000-000000000000-moved.txt`;
+  const stored = path.join(connection.project.path, ".joint-bob-attachments", name);
+  await mkdir(path.dirname(stored), { recursive: true });
+  await writeFile(stored, "queued before the move");
+  // The path the prompt was queued with: an older worktree, or the same project on another node.
+  const queuedPath = path.join(root, "elsewhere", ".joint-bob-attachments", name);
+  const queued = enqueuePrompt(`${fixture.projectId}:${sessionId}`, "cancel", "cancel", { author: connection.author, messageText: "cancel", promptSuffix: "", displaySuffix: "", attachmentPaths: [queuedPath] });
+  opened.socket.send(JSON.stringify({ type: "cancelQueuedPrompt", queueId: queued.id, queueRevision: queued.revision }));
+  await waitFor(opened.messages, () => opened.messages.some((frame) => ["error", "queuedPromptCancelled"].includes(String(frame.type))));
+  assert.equal(opened.messages.some((frame) => frame.type === "error"), false, String(opened.messages.find((frame) => frame.type === "error")?.error));
+  await assert.rejects(readFile(stored), { code: "ENOENT" });
+});
+
 test("Pi receives native image bytes and a pre-start SDK rejection retains the queued row", async (context) => {
   const opened = openChat(baseUrl, fixture.cookie, fixture.projectId, "new");
   sockets.push(opened.socket);

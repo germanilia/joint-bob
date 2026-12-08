@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.7 — 2026-12-09
+
+- **Deleting or editing a waiting message with an attachment works after a move:** a message queued with a picture or file before its conversation moved into a worktree (or queued on another machine) keeps the attachment's old path. Deleting it, or a failed edit that added attachments, refused with "Queued attachment path is invalid". The attachment is now removed by name from this machine's attachment folders, the conversation's and the project's; a path outside an attachments folder is still refused.
+
 ## 2.366.6 — 2026-12-09
 
 - **Respond from Members & Work, stop periodic re-renders, and search in Connect services:**

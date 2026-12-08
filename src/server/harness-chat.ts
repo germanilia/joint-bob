@@ -662,12 +662,19 @@ function attachmentList(prompt: Pick<QueuedPrompt, "attachmentPaths" | "images">
   return prompt.attachmentPaths.map((attachmentPath) => ({ kind: images.has(attachmentPath) ? "image" : "file", name: path.basename(attachmentPath), path: attachmentPath }));
 }
 
+/**
+ * Deletes a queued prompt's stored attachments by name from this node's attachment folders: the
+ * conversation's folder and the project folder, where a prompt queued before a move into a worktree
+ * keeps them. A replicated path is never unlinked as given.
+ * fix: client "Queued attachment path is invalid" (ilia-mac-2.local 2.365.2, 2026-12-08).
+ */
 async function removeAttachments(connection: HarnessChatConnection, attachmentPaths: string[]): Promise<void> {
-  const root = path.resolve(attachmentCwd(connection), ".joint-bob-attachments");
+  const roots = [...new Set([attachmentCwd(connection), connection.project.path].map((folder) => path.resolve(folder, ".joint-bob-attachments")))];
   for (const stored of attachmentPaths) {
-    const candidate = path.resolve(stored);
-    if (path.dirname(candidate) !== root) throw new Error("Queued attachment path is invalid");
-    try { await unlink(candidate); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    if (path.basename(path.dirname(path.resolve(stored))) !== ".joint-bob-attachments") throw new Error("Queued attachment path is invalid");
+    for (const root of roots) {
+      try { await unlink(path.join(root, path.basename(stored))); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
   }
 }
 
