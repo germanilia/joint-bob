@@ -178,7 +178,8 @@ test("pending browser login popup preserves ownership through failure, dismissal
     for (const hidden of ["browser-url", "browser-go", "browser-new-tab", "browser-forward", "browser-reload", "browser-downloads-details", "browser-end", "browser-close-viewer", "browser-title", "browser-take-control", "browser-resume-agent", "browser-connection-status"])
       await dialog.getByTestId(hidden).waitFor({ state: "hidden" });
     await dialog.getByTestId("browser-login-context").filter({ hasText: `Synthetic login \u00b7 ${activeIdentity.projectId} \u00b7 ${activeIdentity.engine} \u00b7 ${activeIdentity.conversationId}` }).waitFor({ state: "attached" });
-    await dialog.getByText("Complete sign-in and reach the requested verification marker, then choose Done.", { exact: false }).waitFor({ state: "attached" });
+    await dialog.getByText("Return control at any point, including during MFA.", { exact: false }).waitFor({ state: "attached" });
+    assert.equal(await dialog.getByTestId("browser-login-done").innerText(), "Return control");
     await dialog.getByTestId("browser-control-status").filter({ hasText: "Human control" }).waitFor({ state: "attached" });
     assert.deepEqual(commands.filter(command => command.action === "takeControl" && command.loginRequestId === requestId), [{ action: "takeControl", loginRequestId: requestId }]);
     broadcast(); broadcast();

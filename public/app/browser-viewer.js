@@ -244,7 +244,8 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
       part("login-context").textContent = `${session.profileLabel || "Browser"} · ${session.projectId} · ${session.engine} · ${session.conversationId}`;
       part("login-help").textContent = request.automatic
         ? "Complete sign-in, then choose Done to confirm and return control. The agent checks the signed-in page next. Closing leaves it paused."
-        : "Complete sign-in and reach the requested verification marker, then choose Done. Closing leaves it paused.";
+        : "Return control at any point, including during MFA. The agent will inspect the current page. Closing leaves it paused.";
+      get("login-done").textContent = request.automatic ? "Done" : "Return control";
       if (loginMode) get("title").textContent = request.label || session.profileLabel || "Browser sign-in";
     }
     root.querySelector(".browser-footer .browser-hint").textContent = request

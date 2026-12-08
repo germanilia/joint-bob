@@ -58,7 +58,8 @@ export function createBrowserLoginCard(host, { api, session: initial, isCurrent,
     status.textContent = next.challenge ? "This step needs the browser: complete the challenge or review the sign-in error there."
       : next.stepId ? "Sign in to continue. The agent stays paused."
       : "If sign-in is complete, choose \"I'm signed in\" to return control to the agent. Otherwise, open the browser to finish.";
-    done.hidden = Boolean(next.stepId || next.challenge);
+    done.textContent = session.loginRequest?.automatic ? "I'm signed in" : "Return control";
+    done.hidden = Boolean(session.loginRequest?.automatic && (next.stepId || next.challenge));
     if (!next.stepId) return;
     next.fields.forEach((field, index) => {
       const label = document.createElement("label"); label.textContent = field.label;
@@ -107,15 +108,16 @@ export function createBrowserLoginCard(host, { api, session: initial, isCurrent,
   });
   done.addEventListener("click", async () => {
     if (!current() || busy || completed) return;
+    const automatic = session.loginRequest?.automatic;
     clear(); lock(true);
     try {
       const response = await command({ action: "completeLogin", ...target() });
       if (!current() || !response) return;
-      completed = true; status.textContent = "Signed in. The agent can continue.";
+      completed = true; status.textContent = automatic ? "Signed in. The agent can continue." : "Control returned to the agent. Sign-in may still be incomplete.";
       get("refresh").hidden = true; get("takeover").hidden = true; done.hidden = true;
       completionTimer = setTimeout(() => { if (current()) onSession?.(response.session); }, 2000);
     } catch {
-      if (current()) { status.textContent = "Sign-in could not be verified. Open the browser to finish; the agent remains paused."; lock(false); }
+      if (current()) { status.textContent = "Could not return control. Open the browser and try again; the agent remains paused."; lock(false); }
     }
   });
   get("refresh").addEventListener("click", () => void read());

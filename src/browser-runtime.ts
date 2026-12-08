@@ -807,19 +807,16 @@ export class BrowserRuntime {
     if (!request || request.id !== command.requestId || session.activePageId !== command.expectedPageId) return fail();
     const origin = new URL(url).origin;
     if (request.automatic ? origin !== request.expectedOrigin && origin !== request.returnOrigin : origin !== request.expectedOrigin) return fail();
-    try {
-      const ready = await page.locator(request.readySelector).filter({ visible: true }).first().isVisible();
-      if (!valid() || !ready) return fail();
-      if (request.automatic) {
+    if (request.automatic) {
+      try {
+        const ready = await page.locator(request.readySelector).filter({ visible: true }).first().isVisible();
+        if (!valid() || !ready) return fail();
         const observation = await detectBrowserLogin(page);
         if (!valid() || observation !== null) return fail();
         const documentReady = await page.evaluate(`document.readyState !== 'loading' && Boolean(document.body && document.body.innerText.trim())`);
         if (!valid() || documentReady !== true) return fail();
-      } else if (request.loginSelector) {
-        const login = await page.locator(request.loginSelector).filter({ visible: true }).first().isVisible();
-        if (!valid() || login) return fail();
-      }
-    } catch { return fail(); }
+      } catch { return fail(); }
+    }
     if (!valid()) return fail();
     this.store.setLoginRequest(session.id, null);
     session.loginVerificationEpoch++;
