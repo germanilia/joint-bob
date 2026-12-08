@@ -58,7 +58,7 @@ test('an app message goes to the default group with its writer\'s name and is ha
     assert.deepEqual(view.messages.filter(entry => !entry.role).map(entry => [entry.author, entry.mine, entry.text]), [['assignment', true, 'Lunch at one?'], ['Dana', false, 'I can do lunch']]);
     assert.ok(!view.messages.some(entry => entry.text.includes('inspect the outage')), 'a request shows once, as a request');
     const rootId = (await assignmentDatabase()).prepare("SELECT id FROM assistant_team_roots WHERE team_id=? AND json_extract(record,'$.source.id')=?").get(f.team.id, asked.id) as { id: string };
-    assert.deepEqual(view.authors[rootId.id], { name: 'assignment', mine: true });
+    assert.deepEqual(view.authors[rootId.id], { name: 'assignment', mine: true, messageId: asked.id });
   } finally { telegram.restore(); }
 });
 
@@ -86,6 +86,7 @@ test('an automation\'s answer is posted to the default group, and a team without
     assert.equal(notice?.chatId, '-1');
     assert.equal(notice?.text, `Daily report · 7 Dec\n\n${coordinator}: All green.`);
     assert.equal(notice?.state, 'sent');
+    assert.ok(!(await teamChatView(f.member)).messages.some(entry => entry.text.includes('All green.')), 'the announced answer is already in requests, not duplicated as a group message');
   } finally { telegram.restore(); }
 });
 

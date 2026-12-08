@@ -12,7 +12,7 @@ import { createTeamFilePicker } from './team-files.js';
 
 /** Initials on a colour that is always the same for the same name. */
 function avatar(name) {
-  const words = String(name).replace(/^\//, '').trim().split(/[\s._-]+/).filter(Boolean);
+  const words = String(name).replace(/\s*\([^)]*\)\s*$/, '').replace(/^\//, '').trim().split(/[\s._-]+/).filter(Boolean);
   const face = makeNode('span', 'team-avatar', (words.length > 1 ? words[0][0] + words[1][0] : (words[0] || '?').slice(0, 2)).toUpperCase());
   let hue = 0;
   for (const char of String(name)) hue = (hue * 31 + char.charCodeAt(0)) % 360;
@@ -120,8 +120,15 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       if (button) button.disabled = false;
     });
   };
-  const nameOf = role => roster.find(member => member.role === role)?.name || `/${role}`;
-  const coordinatorName = () => roster.find(member => member.coordinator)?.name || 'Chief';
+  const memberLabel = member => {
+    if (!member) return null;
+    const name = member.name?.trim();
+    if (member.coordinator) return name && name.toLowerCase() !== 'chief' ? `${name} (chief)` : 'Chief';
+    return name || `/${member.role}`;
+  };
+  const nameOf = role => memberLabel(roster.find(member => member.role === role)) || `/${role}`;
+  const coordinatorName = () => memberLabel(roster.find(member => member.coordinator)) || 'Chief';
+  const stripRolePrefix = (value, role) => (role && value.startsWith(`${role}: `) ? value.slice(role.length + 2) : value);
 
   const KIND_TITLES = { secret: 'Key needed', browser_login: 'Sign in', mcp: 'Allow tools', skill: 'Allow skill' };
   const KIND_NEEDS = { secret: 'needs key', browser_login: 'needs sign-in', mcp: 'needs approval', skill: 'needs approval' };
@@ -377,7 +384,11 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     return item;
   }
 
-  const conversationTitle = title => (title === SETUP_OPENER ? 'Team setup' : clip(title, 60));
+  const conversationTitle = title => {
+    if (title === SETUP_OPENER) return 'Team setup';
+    const match = roster.find(member => title.startsWith(`${member.role}: `));
+    return clip(match ? title.slice(match.role.length + 2) : title, 60);
+  };
   function conversations() {
     const found = new Map();
     for (const view of [...lastRequests].reverse()) if (view.subject) found.set(view.subject.id, { id: view.subject.id, title: conversationTitle(view.subject.title), state: view.state, at: view.createdAt });
@@ -480,8 +491,16 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
 
   /** A message waiting in "Sending…" steps aside as soon as the real one is in the conversation, so it is never shown twice. */
   function dropDelivered() {
-    const known = new Set(lastRequests.map(view => view.id));
-    for (const item of [...sending.children]) if (item.dataset.requestId && known.has(item.dataset.requestId)) item.remove();
+    const knownRequests = new Set(lastRequests.map(view => view.id));
+    const knownMessages = new Set([
+      ...chat.messages.map(entry => entry.id),
+      ...Object.values(chat.authors).map(author => author?.messageId).filter(Boolean),
+    ]);
+    for (const item of [...sending.children]) {
+      const matched = (item.dataset.requestId && knownRequests.has(item.dataset.requestId))
+        || (item.dataset.messageId && knownMessages.has(item.dataset.messageId));
+      if (matched) item.remove();
+    }
     sending.hidden = !sending.childElementCount;
   }
 
@@ -650,7 +669,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     const item = makeNode('article', 'team-turn team-group-said'); item.dataset.testid = 'team-group-message';
     const who = entry.role ? nameOf(entry.role) : entry.mine ? (state.username || 'You') : entry.author;
     const box = bubble(entry.mine ? null : who, entry.mine ? 'team-msg-me' : entry.role ? 'team-msg-reply' : 'team-msg-other');
-    if (entry.role) { const body = makeNode('div', 'markdown'); renderMarkdown(body, entry.text); box.append(body); }
+    if (entry.role) { const body = makeNode('div', 'markdown'); renderMarkdown(body, stripRolePrefix(entry.text, entry.role)); box.append(body); }
     else box.append(makeNode('div', '', entry.text));
     item.append(withAvatar(box, who, entry.mine), timeNode(entry.createdAt, `team-muted team-msg-time${entry.mine ? ' team-msg-time-me' : ''}`));
     return item;
@@ -767,9 +786,11 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     files.clear();
     try {
       const sent = attached.length ? await files.read(attached) : [];
-      const { request } = await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role, message: mention ? mention.rest : message, ...(sent.length ? { files: sent } : {}), ...(focus ? { subjectId: focus } : {}), ...(chat.defaultChat ? { chat: true } : {}) } });
+      const { request, message: posted } = await api(`/api/team-hub/${encodeURIComponent(teamId)}/assign`, { method: 'POST', body: { role, message: mention ? mention.rest : message, ...(sent.length ? { files: sent } : {}), ...(focus ? { subjectId: focus } : {}), ...(chat.defaultChat ? { chat: true } : {}) } });
       // Posted to the group, it shows as soon as the chat is read again; a request shows as its own entry.
-      if (request) { pending.dataset.requestId = request.id; dropDelivered(); }
+      if (request) pending.dataset.requestId = request.id;
+      if (posted) pending.dataset.messageId = posted.id;
+      if (request || posted) dropDelivered();
       await refresh();
       thread.scrollTop = thread.scrollHeight;
     } catch (error) {

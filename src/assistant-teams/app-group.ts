@@ -75,7 +75,7 @@ export async function postAppMessageToTeamGroup(member: TeamMember, chatId: stri
 /** A message of the group that is not a request: people talking, or what the team posted on its own. */
 export interface TeamChatEntry { id: string; author: string; role: TeamRole | null; mine: boolean; text: string; createdAt: string }
 /** What the app shows beside the requests: the default group, its other messages, and who wrote each request. */
-export interface TeamChatView { defaultChat: string | null; messages: TeamChatEntry[]; authors: Record<string, { name: string | null; mine: boolean }> }
+export interface TeamChatView { defaultChat: string | null; messages: TeamChatEntry[]; authors: Record<string, { name: string | null; mine: boolean; messageId?: string }> }
 /** What the team posts that the app does not already show with a request: its own notes and its questions. */
 const SHOWN_OUTPUTS = ['notice', 'clarify', 'inquiry', 'signin'];
 const CHAT_MESSAGES = 200;
@@ -95,13 +95,14 @@ export async function teamChatView(member: TeamMember): Promise<TeamChatView> {
   const authors: TeamChatView['authors'] = {}, sources = new Set<string>();
   for (const row of roots) {
     const source = (JSON.parse(row.record) as { source: StoredTeamMessage }).source;
-    authors[row.id] = said(source); sources.add(source.id);
+    authors[row.id] = { ...said(source), messageId: source.id }; sources.add(source.id);
   }
   if (!chatId) return { defaultChat: null, messages: [], authors };
   const kinds = new Map<number, string>();
   for (const row of db.prepare("SELECT record FROM assistant_team_outbox WHERE team_id=? AND state='sent'").all(member.teamId) as { record: string }[]) {
-    const sent = JSON.parse(row.record) as { chatId: string; receiptId: number | null; kind: string };
-    if (sent.chatId === chatId && sent.receiptId) kinds.set(sent.receiptId, sent.kind);
+    const sent = JSON.parse(row.record) as { id: string; chatId: string; receiptId: number | null; kind: string };
+    // A report/automation/subteam announcement (:notice:) mirrors a request answer already shown in requests.
+    if (sent.chatId === chatId && sent.receiptId && !sent.id.includes(':notice:')) kinds.set(sent.receiptId, sent.kind);
   }
   const roles = new Map((db.prepare('SELECT message_id messageId,role FROM assistant_team_outputs WHERE team_id=? AND chat_id=?').all(member.teamId, chatId) as { messageId: number; role: string }[]).map(row => [row.messageId, row.role]));
   const stored = (db.prepare('SELECT record FROM assistant_team_messages WHERE team_id=? AND chat_id=? ORDER BY rowid DESC LIMIT ?').all(member.teamId, chatId, CHAT_MESSAGES) as { record: string }[])

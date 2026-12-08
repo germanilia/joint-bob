@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.365.4 — 2026-12-08
+
+- **Team chat deduplication and Chief naming:**
+  - Reports, automations and sub-team answers posted to the default Telegram group are no longer shown a second time in the team chat below the request's answer.
+  - Messages sent from the app to a team with a default Telegram group no longer appear twice while sending.
+  - The team's Chief now displays as `<Name> (chief)` when given a name (for example `Splinter (chief)`), and redundant leading `chief:` prefixes are stripped from group messages and conversation titles.
+
 ## 2.365.3 — 2026-12-08
 
 - **A signed-out Google Antigravity profile no longer sends an error report:** when a turn's Antigravity profile was not signed in on this node, the page showed "Sign in to Antigravity profile … on this node" as an error and reported it. It is now a warning, as for a Claude or Codex sign-in the provider refused; the message stays queued until the person signs in again.
