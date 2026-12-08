@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.365.1 — 2026-12-08
+
+- **Choose each team member's harness and model in the team's settings:** Channels & Settings now has a Members' agents card with a row for every member, the Chief first. Pick the harness, model and effort, or Auto to let Bob choose, and save. The change applies from the member's next turn. Before, only the Chief could change a member's model, through an approval card.
+- **The report link moved to Channels & Settings:** it sat in the Telegram tab, although it does not need Telegram. The Telegram tab now holds only the bot, your account and the linked groups.
+- **Editing a team member's connections works again:** turning a member's terminal, browser or MCP servers on or off in its connections, and granting an MCP server a member asked for, failed with "UNIQUE constraint failed: personal_assistants…", because the change was saved as a second assistant instead of updating the member.
+
 ## 2.365.0 — 2026-12-08
 
 - **Automations & teams start folded in the Inbox:** the group at the bottom of the Inbox list, which holds one folder per team and automation, is now folded by default, so a long list of schedules no longer pushes down under your own conversations. Its heading shows how many folders it holds and opens or folds it like Scheduled, Earlier and Done; once you open or fold it, this browser keeps your choice.

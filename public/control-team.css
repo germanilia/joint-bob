@@ -95,6 +95,8 @@
 .team-field textarea { min-height: 110px; font-family: inherit; }
 .team-inline-field { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
 .team-inline-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.team-agent-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
+.team-agent-row select { max-width: 16rem; }
 .team-settings { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
 .team-settings-stack { display: flex; flex-direction: column; gap: 14px; max-width: 780px; }
 .team-check-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }

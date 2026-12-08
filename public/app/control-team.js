@@ -4,6 +4,7 @@ import { makeNode, makeButton, copyText } from './relay-ui.js';
 import { currentControlView, registerContextView, setControlContext, showControlView } from './control-views.js';
 import { renderTeamTelegram } from './control-team-telegram.js';
 import { renderTeamReportLink } from './control-team-report-link.js';
+import { memberAgentsCard } from './control-team-agents.js';
 import { subteamsCard } from './control-team-subteams.js';
 import { createTeamWork, SETUP_OPENER } from './control-team-work.js';
 import { makeLoading, openExecutionDetailModal, openMemberConnectionsModal } from './control-team-modals.js';
@@ -34,7 +35,7 @@ const storageWorkspacePanel = makeNode('section', 'control-view team-control tea
 storageWorkspacePanel.dataset.testid = 'team-storage-view';
 storageWorkspacePanel.hidden = true;
 document.querySelector('#controlViews').append(storageWorkspacePanel);
-// Telegram has a tab of its own: the bot, the person's account, the linked groups and the report link.
+// Telegram has a tab of its own: the bot, the person's account and the linked groups.
 const telegramWorkspacePanel = makeNode('section', 'control-view team-control team-settings-workspace');
 telegramWorkspacePanel.dataset.testid = 'team-telegram-view';
 telegramWorkspacePanel.hidden = true;
@@ -795,7 +796,8 @@ async function renderSettingsWorkspace(url, readiness) {
   const mine = generation;
   let catalogRes = null;
   try { catalogRes = await api(`${url}/catalog`); } catch { /* optional */ }
-  const sharing = await api(`${url}/sharing`);
+  const reportHost = makeNode('div', 'team-report-link-host');
+  const [sharing] = await Promise.all([api(`${url}/sharing`), renderTeamReportLink(reportHost, url, fail)]);
   if (!current(mine, url)) return;
 
   // Drawn again in place: the page keeps where it was scrolled to.
@@ -880,7 +882,12 @@ async function renderSettingsWorkspace(url, readiness) {
   });
   saveBtn.className = 'primary compact';
   coreCard.append(saveBtn);
-  wrap.append(coreCard, sharedWithCard(url, sharing), subteamsCard(url, fail));
+  const saveAgent = async (role, executionSettings) => {
+    await api(`${url}/members/${encodeURIComponent(role)}/connections`, { method: 'PUT', body: { executionSettings } });
+    toast(`/${role} agent saved`);
+    await refresh(true);
+  };
+  wrap.append(coreCard, memberAgentsCard(latestAgents?.agents ?? [], catalogRes?.catalog?.harnesses ?? [], saveAgent, fail), sharedWithCard(url, sharing), subteamsCard(url, fail));
 
   // Channels: Joint Bob UI + Direct Phone/Relay Links + Telegram Group
   const channelsCard = makeNode('section', 'team-card');
@@ -905,8 +912,10 @@ async function renderSettingsWorkspace(url, readiness) {
     linksBox.append(linkRow);
   }
   channelsCard.append(linksBox);
-  channelsCard.append(makeNode('p', 'team-muted', "Telegram (the team's bot, your account, its groups and the report link) is in the Telegram tab."));
-  wrap.append(channelsCard);
+  channelsCard.append(makeNode('p', 'team-muted', "Telegram (the team's bot, your account and its groups) is in the Telegram tab."));
+  const reportCard = makeNode('section', 'team-card');
+  reportCard.append(makeNode('h3', '', 'Report link'), reportHost);
+  wrap.append(channelsCard, reportCard);
 
   // System AI & Danger Zone
   const sysCard = makeNode('section', 'team-card');
@@ -934,12 +943,8 @@ async function renderTelegramWorkspace(url) {
   content.append(makeNode('h2', '', 'Telegram'));
   const pairing = makeNode('section', 'team-card');
   pairing.append(makeNode('h3', '', 'Bot, account and groups'));
-  const reportCard = makeNode('section', 'team-card');
-  reportCard.append(makeNode('h3', '', 'Report link'));
-  const reportHost = makeNode('div', 'team-report-link-host');
-  reportCard.append(reportHost);
-  content.append(pairing, reportCard);
-  await Promise.all([renderTeamTelegram(pairing, url, fail, () => refresh(true)), renderTeamReportLink(reportHost, url, fail)]);
+  content.append(pairing);
+  await renderTeamTelegram(pairing, url, fail, () => refresh(true));
   if (!current(mine, url)) return;
   const scroll = telegramWorkspacePanel.scrollTop;
   telegramWorkspacePanel.replaceChildren(content);

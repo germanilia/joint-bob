@@ -1,4 +1,4 @@
-// The team's report link (the Telegram tab): anything that can send a POST tells the Chief that something happened,
+// The team's report link (the Settings tab): anything that can send a POST tells the Chief that something happened,
 // and the Chief posts a short note to the team's Telegram group. The link is shown once, when it is made.
 import { api as request } from './api.js';
 import { copyText, makeButton, makeNode, makeTwoStepButton } from './relay-ui.js';

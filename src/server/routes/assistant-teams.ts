@@ -257,7 +257,7 @@ async function teamRoster(teamId: string) {
     return { role: item.role, name: profile?.name ?? null, coordinator: item.role === coordinator, ready: profile ? !(await asNode(() => teamAgentReadiness(profile, team.projectId))).length : false, uses: profile ? await assistantUses(profile) : [] };
   })) };
 }
-const memberSummary = async (profile: PersonalAssistant) => ({ id: profile.id, name: profile.name, ownerAccountId: profile.accountId, uses: await assistantUses(profile) });
+const memberSummary = async (profile: PersonalAssistant) => ({ id: profile.id, name: profile.name, ownerAccountId: profile.accountId, uses: await assistantUses(profile), executionSettings: profile.executionSettings });
 app.get('/api/assistant-teams/:id/agents', route(async (request, response) => {
   const teamId = id.parse(request.params.id); await requireTeamMember(session(response), teamId);
   const team = await getTeam(teamId), coordinator = await teamCoordinator(team);

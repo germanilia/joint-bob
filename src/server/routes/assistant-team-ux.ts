@@ -22,9 +22,11 @@ import {
   attachOrDetachAssistantSecret,
   invalidateAssistantLiveSessions,
   listAssistantAttachedSecrets,
+  executionSettingsSchema,
   listNodeSecretCatalog,
   readAssignmentExecutionDetail,
   readTeamNodeCatalog,
+  validateExecutionSettingsChoice,
 } from '../../assistant-teams/proposals.js';
 import { decideTeamAutomationRequest, listTeamAutomations } from '../../assistant-teams/automations.js';
 import { getTeamAccessRequest, listTeamAccessRequests, resolveTeamAccessRequest, type TeamAccessRequest } from '../../assistant-teams/access-requests.js';
@@ -163,6 +165,8 @@ const memberConnectionsUpdateSchema = z.object({
   disabledSkills: resourceNameList.optional(),
   disabledPlugins: resourceNameList.optional(),
   secretAccountIds: z.array(z.string().uuid()).max(50).optional(),
+  // The member's harness, model and effort; null leaves the choice to Bob's routing (Auto).
+  executionSettings: executionSettingsSchema.nullable().optional(),
 }).strict();
 
 const memberSecretCreateSchema = z.object({
@@ -338,7 +342,8 @@ export function registerAssistantTeamUxRoutes(): void {
     assertMemberEditable(auth, team, profile);
     const input = memberConnectionsUpdateSchema.parse(request.body);
     let updatedProfile = profile;
-    if (input.allowBrowser !== undefined || input.allowTerminal !== undefined || input.mcpServerNames !== undefined) {
+    if (input.executionSettings) await validateExecutionSettingsChoice(input.executionSettings);
+    if (input.allowBrowser !== undefined || input.allowTerminal !== undefined || input.mcpServerNames !== undefined || input.executionSettings !== undefined) {
       updatedProfile = await savePersonalAssistant(profile.accountId, {
         projectId: profile.projectId,
         engine: profile.engine,
@@ -350,8 +355,8 @@ export function registerAssistantTeamUxRoutes(): void {
         allowTerminal: input.allowTerminal ?? profile.allowTerminal,
         mcpServerNames: input.mcpServerNames !== undefined ? input.mcpServerNames : profile.mcpServerNames,
         classifierId: profile.classifierId,
-        executionSettings: profile.executionSettings,
-      });
+        executionSettings: input.executionSettings !== undefined ? input.executionSettings : profile.executionSettings,
+      }, profile.id);
     }
     if (input.disabledSkills !== undefined || input.disabledPlugins !== undefined) {
       const currentPrefs = await assistantResourcePreferences(profile.id);
@@ -589,7 +594,7 @@ export function registerAssistantTeamUxRoutes(): void {
             mcpServerNames: [...profile.mcpServerNames, existing.mcpServer],
             classifierId: profile.classifierId,
             executionSettings: profile.executionSettings,
-          });
+          }, profile.id);
           await invalidateAssistantLiveSessions(updatedProfile, true, true);
           announceAssistantChanges();
         }

@@ -56,7 +56,7 @@ import {
 
 const roleSchema = z.string().regex(TEAM_ROLE_PATTERN);
 const resourceNameList = z.array(z.string().min(1).max(200).regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/)).max(1000);
-const executionSettingsSchema = z.object({
+export const executionSettingsSchema = z.object({
   harnessId: z.string().min(1).max(50),
   provider: z.string().min(1).max(100),
   modelId: z.string().min(1).max(200),
@@ -750,7 +750,7 @@ export function formatTraceForReview(trace: AssignmentTraceSummary | null): stri
   return `[Trace: ${bits.join(', ')}${calls.length ? `; calls: ${calls.join(' -> ')}` : ''}]`;
 }
 
-async function validateExecutionSettingsChoice(settings: PersonalAssistantExecutionSettings): Promise<void> {
+export async function validateExecutionSettingsChoice(settings: PersonalAssistantExecutionSettings): Promise<void> {
   if (!isHarnessId(settings.harnessId)) throw new TeamError(`Unknown harness: ${settings.harnessId}`, 400);
   const adapter = listHarnesses().find(candidate => candidate.id === settings.harnessId);
   if (!adapter?.runtime) throw new TeamError(`Harness ${settings.harnessId} is unavailable on this host`, 400);
