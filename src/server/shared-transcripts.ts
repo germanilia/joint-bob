@@ -512,6 +512,8 @@ async function catchUpSharedTranscriptNow(peerId:string,engine:string,sessionId:
 }
 
 let activeFlush:Promise<void>|undefined;
+/** Whether a pull pass is under way. The two-second timer starts no pass while one runs: joining it only added a slow-operation line per tick for one pass waiting on a peer. */
+export function sharedTranscriptFlushActive():boolean{return activeFlush!==undefined;}
 export function flushSharedTranscripts():Promise<void>{
  if(!activeFlush)activeFlush=runSharedTranscripts().finally(()=>{activeFlush=undefined;});
  return activeFlush;

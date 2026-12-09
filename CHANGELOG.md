@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.366.33 — 2026-12-09
+
+- **Finished background tasks no longer pile up on disk:** every shell command an agent runs is kept as a background task with a log file and a row in supervisor.db. Nothing removed them while their conversation was still kept, so one machine collected 105,000 log files (1.3 GB) and a 224 MB supervisor.db, and its disk slowed the whole app. An hourly sweep now removes tasks that finished more than three days ago, up to 10,000 a pass. Running tasks and recently finished ones stay, and the conversation's transcript still holds what the agent read from each task.
+- **Fewer freezes on a busy disk:** recording an error report's repeat count, and recording that a peer missed a delivery, no longer wait for the disk to confirm the write. Losing one of these to a power cut costs only a repeat or a retry, but waiting for the disk froze the server for as long as the disk took. The two-second cluster timer also no longer starts a transcript pull while one is still waiting on a slow peer.
+
 ## 2.366.32 — 2026-12-09
 
 - **Kiro models load when Kiro is signed in only through a profile, and a Kiro model without the requested effort level still runs:** the model picker and automatic routing asked only the machine's own `kiro-cli` sign-in, so an API-key or IAM Identity Center profile left just "Kiro default". They now fall back to your signed-in Kiro profiles. A turn whose effort level (for example medium) the account does not offer for that model now uses the nearest level it does offer, instead of stopping with "Kiro V3 does not advertise effortLevel=medium for this account".

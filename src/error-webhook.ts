@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { maskLogText, registerLogSecrets } from "../scripts/log-masking.mjs";
 import { z } from "zod";
 import { save, settingsDatabase, value } from "./settings-store.js";
+import { withoutDiskFlush } from "./sqlite-statements.js";
 
 const KEY = "errorWebhook";
 const QUIET_WINDOW_MS = 24 * 60 * 60_000;
@@ -67,6 +68,11 @@ export function errorWebhookDestination(): URL | null {
 /** Refresh known repeats even at the rate limit, but do not start a quiet window for a rate-limited first report. */
 export function claimErrorWebhookReport(channel: ErrorWebhookPayload["channel"], signature: string, now: number, canSend: boolean): boolean {
   const db = settingsDatabase();
+  // Every reported error passes here. The count is only a guard against repeats, so its commit
+  // does not wait for the disk: on a busy disk that wait froze the server for as long as it took.
+  return withoutDiskFlush(db, () => claimReport(db, channel, signature, now, canSend));
+}
+function claimReport(db: ReturnType<typeof settingsDatabase>, channel: ErrorWebhookPayload["channel"], signature: string, now: number, canSend: boolean): boolean {
   const fingerprint = createHash("sha256").update(`${channel}:${signature}`).digest("hex");
   const cutoff = now - QUIET_WINDOW_MS;
   if (!canSend) {

@@ -36,7 +36,7 @@ import { flushPushSubscriptionOutbox } from "./server/push-flush.js";
 import { syncNtfyServiceShares } from "./server/ntfy-share.js";
 import { scheduleGitSourceUpdateChecks, syncGitResourceShares } from "./server/git-resources.js";
 import { flushV2ClusterAdministration } from "./server/cluster-manager.js";
-import { flushSharedTranscripts } from "./server/shared-transcripts.js";
+import { flushSharedTranscripts, sharedTranscriptFlushActive } from "./server/shared-transcripts.js";
 import { flushBudgetPolicies } from "./server/budgets.js";
 import { flushAccountReplication, flushBlockNotices, syncLocalAccountIds } from "./server/account-sync.js";
 import { getClusterNode } from "./cluster.js";
@@ -237,7 +237,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     };
     const flushClusterWork = (): void => {
       flush("administration", flushV2ClusterAdministration, "V2 cluster administration flush failed");
-      flush("transcripts", flushSharedTranscripts, "Shared transcript flush failed");
+      if (!sharedTranscriptFlushActive()) flush("transcripts", flushSharedTranscripts, "Shared transcript flush failed");
       flush("replication", flushReplicationOutbox, "Replication flush failed");
       flush("hubs", flushHubDeliveries, "Hub delivery failed");
       flush("succession", flushSuccessionNotices, "Succession notice delivery failed");
@@ -294,6 +294,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const sweepRetention = (): void => { sweepConversationRetention().catch((error) => console.warn("Conversation retention sweep failed", error)); };
     setTimeout(sweepRetention, 5 * 60_000).unref();
     setInterval(sweepRetention, 60 * 60_000).unref();
+    // Finished background tasks leave a log and a row each; they go after three days.
+    const sweepTasks = (): void => { import("./server/conversation-delete.js").then(({ sweepFinishedTasks }) => sweepFinishedTasks()).catch((error) => console.warn("Finished task sweep failed", error)); };
+    setTimeout(sweepTasks, 10 * 60_000).unref();
+    setInterval(sweepTasks, 60 * 60_000).unref();
     // Verified finish reconciliation is separate from inactivity cleanup.
     const sweepWorktreeFolders = (): void => { sweepWorktrees().catch((error) => console.warn("Worktree sweep failed", error)); };
     setTimeout(sweepWorktreeFolders, 5 * 60_000).unref();

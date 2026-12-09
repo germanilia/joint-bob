@@ -102,6 +102,59 @@ async function removeDeletedFiles(projectId: string, segments: ConversationSegme
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const FINISHED = "status NOT IN ('starting','running','stopping')";
 
+/** Removes finished tasks 200 at a time: each one's log and shell exit file, its shell call row in node.db, then its rows in supervisor.db. */
+async function removeFinishedTasks(supervisor: DatabaseSync, dataDirectory: string, tasks: string[]): Promise<number> {
+  const completions = supervisor.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'supervisor_completions'").get() !== undefined;
+  const node = retentionDatabase();
+  const shellCalls = node.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'supervised_shell_calls'").get() !== undefined;
+  let removed = 0;
+  for (let from = 0; from < tasks.length; from += 200) {
+    const ids = tasks.slice(from, from + 200), idList = JSON.stringify(ids);
+    for (const id of ids) {
+      for (const leftover of [path.join(dataDirectory, "background-tasks", `${id}.log`), path.join(dataDirectory, "shell-exits", id)]) {
+        await unlink(leftover).catch((error) => { if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; });
+      }
+    }
+    if (shellCalls) node.prepare("DELETE FROM supervised_shell_calls WHERE task_id IN (SELECT value FROM json_each(?))").run(idList);
+    supervisor.exec("BEGIN IMMEDIATE");
+    try {
+      if (completions) supervisor.prepare("DELETE FROM supervisor_completions WHERE task_id IN (SELECT value FROM json_each(?))").run(idList);
+      removed += Number(supervisor.prepare(`DELETE FROM supervisor_tasks WHERE id IN (SELECT value FROM json_each(?)) AND ${FINISHED}`).run(idList).changes);
+      supervisor.exec("COMMIT");
+    } catch (error) { supervisor.exec("ROLLBACK"); throw error; }
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  return removed;
+}
+
+/** How long a finished task's output and row are kept. Its conversation's transcript already holds what the agent read of it. */
+export const FINISHED_TASK_RETENTION_MS = 3 * 86_400_000;
+/** The most tasks one sweep removes; a backlog goes over several hourly sweeps. */
+export const FINISHED_TASK_SWEEP_LIMIT = 10_000;
+
+/**
+ * Removes tasks that finished more than three days ago, whatever their conversation: every shell
+ * an agent runs is a task with a log file, and a conversation kept for a month left tens of
+ * thousands of them (105,000 files and a 224 MB supervisor.db on one machine). The finished ones
+ * are found in supervisor_completions, which is small, so the sweep never reads the task table
+ * through. Returns how many tasks went.
+ */
+export async function sweepFinishedTasks(now = Date.now(), dataDirectory = resolveDataDirectory()): Promise<number> {
+  const file = supervisorDatabaseFile(dataDirectory);
+  if (!file) return 0;
+  const supervisor = new DatabaseSync(file);
+  try {
+    supervisor.exec("PRAGMA busy_timeout = 5000");
+    for (const table of ["supervisor_tasks", "supervisor_completions"]) {
+      if (!supervisor.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) return 0;
+    }
+    const tasks = (supervisor.prepare("SELECT task_id AS id FROM supervisor_completions WHERE created_at < ? LIMIT ?")
+      .all(new Date(now - FINISHED_TASK_RETENTION_MS).toISOString(), FINISHED_TASK_SWEEP_LIMIT) as Array<{ id: string }>)
+      .map((row) => row.id).filter((id) => TASK_ID.test(id));
+    return await removeFinishedTasks(supervisor, dataDirectory, tasks);
+  } finally { supervisor.close(); }
+}
+
 /**
  * Step 3. Removes what the conversations' finished background tasks left: the log and the shell
  * exit file of each, its shell call row in node.db, then its rows in supervisor.db. A task that
@@ -118,30 +171,12 @@ async function removeDeletedTasks(projectId: string, conversationIds: string[]):
   try {
     supervisor.exec("PRAGMA busy_timeout = 5000");
     if (!supervisor.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'supervisor_tasks'").get()) return 0;
-    const completions = supervisor.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'supervisor_completions'").get() !== undefined;
-    const node = retentionDatabase();
-    const shellCalls = node.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'supervised_shell_calls'").get() !== undefined;
     let removed = 0;
     for (let start = 0; start < identities.length; start += 200) {
       const list = JSON.stringify(identities.slice(start, start + 200));
       const tasks = (supervisor.prepare(`SELECT id FROM supervisor_tasks WHERE identity IN (SELECT value FROM json_each(?)) AND ${FINISHED}`).all(list) as Array<{ id: string }>)
         .map((row) => row.id).filter((id) => TASK_ID.test(id));
-      for (let from = 0; from < tasks.length; from += 200) {
-        const ids = tasks.slice(from, from + 200), idList = JSON.stringify(ids);
-        for (const id of ids) {
-          for (const leftover of [path.join(dataDirectory, "background-tasks", `${id}.log`), path.join(dataDirectory, "shell-exits", id)]) {
-            await unlink(leftover).catch((error) => { if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; });
-          }
-        }
-        if (shellCalls) node.prepare("DELETE FROM supervised_shell_calls WHERE task_id IN (SELECT value FROM json_each(?))").run(idList);
-        supervisor.exec("BEGIN IMMEDIATE");
-        try {
-          if (completions) supervisor.prepare("DELETE FROM supervisor_completions WHERE task_id IN (SELECT value FROM json_each(?))").run(idList);
-          removed += Number(supervisor.prepare(`DELETE FROM supervisor_tasks WHERE id IN (SELECT value FROM json_each(?)) AND ${FINISHED}`).run(idList).changes);
-          supervisor.exec("COMMIT");
-        } catch (error) { supervisor.exec("ROLLBACK"); throw error; }
-        await new Promise((resolve) => setImmediate(resolve));
-      }
+      removed += await removeFinishedTasks(supervisor, dataDirectory, tasks);
     }
     return removed;
   } finally { supervisor.close(); }
