@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.366.43 — 2026-12-09
+
+- Interrupted conversations and automations recovered in their original threads and run histories when safe; uncertain operations were held for review instead of repeated.
+- Team assignments and Telegram replies resumed after a restart without duplicating known or uncertain sends.
+- The mobile menu included Bob.
+
 ## 2.366.42 — 2026-12-09
 
 - **Deleting a secret account that is already gone is no longer a server error:** on the Contigos node, deleting an account from Settings → Secrets failed with "Secret account not found" as a 500 and was sent as an error report, because the account had already been removed (for example in another window) while the list still showed it. A missing account now answers 404, like one the person may not see, and the Secrets page treats that as done: it refreshes the list and says the account was already deleted instead of showing an error.
