@@ -20,7 +20,7 @@ function client(answers: Record<string, Answer>) {
   window.addEventListener("joint-bob-client-error", (event) => reported.push((event as CustomEvent).detail.message));
   const globals = { Error, TypeError, URLSearchParams, window, CustomEvent, Event, clearTimeout, setTimeout };
   const { api } = runInNewContext(`${apiSource}\n({ api })`, {
-    ...globals, console: { warn: () => {} }, state: { csrfToken: "x" }, showSignedOut: () => {}, recordFailure: () => {}, TextDecoderStream,
+    ...globals, console: { warn: () => {} }, state: { csrfToken: "x" }, showSignedOut: () => {}, recordFailure: () => {}, requestStarted: () => () => {}, TextDecoderStream,
     fetch: async (url: string) => {
       const answer = answers[new URL(url, "http://node").searchParams.get("sessionId") ?? "other"];
       return answer ? Response.json({ error: answer.error }, { status: answer.status }) : new Response(null, { status: 204 });

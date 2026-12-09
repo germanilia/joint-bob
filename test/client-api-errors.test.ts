@@ -19,7 +19,7 @@ function client(fetch: (...args: any[]) => any, duringWait?: () => void) {
       if (!duringWait) return setTimeout(done, 0);
       queueMicrotask(duringWait);
     }, console: { warn: (...args: unknown[]) => logs.push(args) },
-    state: { csrfToken: "synthetic-csrf" }, showSignedOut: () => { signedOut = true; }, recordFailure: () => {}, TextDecoderStream,
+    state: { csrfToken: "synthetic-csrf" }, showSignedOut: () => { signedOut = true; }, recordFailure: () => {}, requestStarted: () => () => {}, TextDecoderStream,
   });
   return { ...requests, logs, alerts, waits, signedOut: () => signedOut };
 }
@@ -404,7 +404,7 @@ test("disconnect notice ignores dropped background writes, clears reads on serve
     Error, TypeError, window, CustomEvent, Event, clearTimeout,
     setTimeout: (done: () => void) => setTimeout(done, 0),
     console: { warn: () => {} },
-    state: { csrfToken: "synthetic-csrf" }, showSignedOut: () => {}, recordFailure: () => {}, TextDecoderStream,
+    state: { csrfToken: "synthetic-csrf" }, showSignedOut: () => {}, recordFailure: () => {}, requestStarted: () => () => {}, TextDecoderStream,
   });
   runInNewContext(`${shellSource}\n({ toast })`, {
     ...apiMod, window, document, elements, CustomEvent, Event,

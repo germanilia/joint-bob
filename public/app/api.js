@@ -4,6 +4,7 @@ import { renderProjects } from "./project-list.js";
 import { renderRecentSessionsDialog } from "./recents.js";
 import { renderSessions } from "./session-list.js";
 import { recordFailure } from "./error-report.js";
+import { requestStarted } from "./action-feedback.js";
 import { state } from "./state.js";
 
 export const NO_RESPONSE = "No response was received. Check your connection.";
@@ -109,6 +110,8 @@ function readBody(reading) {
 
 async function send(path, options, consume) {
   let status = 0;
+  let answered = false;
+  const finished = requestStarted({ write: !["GET", "HEAD"].includes((options.method || "GET").toUpperCase()), background: Boolean(options.background) });
   try {
     const response = await fetchWithRetry(path, { ...options, cache: "no-store", headers: { ...headers(), ...(options.headers || {}) } });
     status = response.status;
@@ -122,9 +125,13 @@ async function send(path, options, consume) {
       throw Object.assign(new Error(body.error || response.statusText || `HTTP ${status}`), { details: body.details });
     }
     // Reading a JSON, file or streamed body can fail after fetch has succeeded.
-    return await consume(response);
+    const value = await consume(response);
+    answered = true;
+    return value;
   } catch (error) {
     throw requestFailure(error, path, options, status);
+  } finally {
+    finished(answered);
   }
 }
 

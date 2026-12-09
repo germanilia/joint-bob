@@ -223,8 +223,9 @@ function tickDurations() {
   }
 }
 
-export function restoreConversationTimer(messages, activeTurnStartedAt = 0) {
-  state.conversationDurationMs = completedConversationDuration(messages, activeTurnStartedAt);
+/** `earlierDurationMs`: the time of the turns before the messages shown, which the node counted (earlierDurationMs of ready). */
+export function restoreConversationTimer(messages, activeTurnStartedAt = 0, earlierDurationMs = 0) {
+  state.conversationDurationMs = completedConversationDuration(messages, activeTurnStartedAt) + earlierDurationMs;
   state.lastTurnStartedAt = activeTurnStartedAt;
   renderConversationTimer();
   if (activeTurnStartedAt) startDurationTicker();
@@ -497,6 +498,47 @@ elements.jumpToBottomButton.addEventListener("click", () => {
 // Restores the reading position after a re-render replaced the whole
 // transcript. It runs one frame later, once the re-rendered bubbles' markdown
 // pass has set their real heights, and clamps in case the transcript shrank.
+/**
+ * A conversation opens on its newest messages, so it is drawn at once; this says how many came before and asks for
+ * them when clicked. They come with the conversation opened again (socket.js), and the reader stays on the message
+ * they were looking at.
+ */
+export function showEarlierMessages(count) {
+  elements.messages.querySelector(".transcript-earlier")?.remove();
+  if (!count) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "ghost transcript-earlier";
+  button.dataset.testid = "transcript-earlier-button";
+  button.textContent = `Show ${count.toLocaleString()} earlier message${count === 1 ? "" : "s"}`;
+  button.addEventListener("click", () => {
+    button.disabled = true;
+    button.textContent = "Loading earlier messages…";
+    document.dispatchEvent(new CustomEvent("transcript-load-earlier"));
+  });
+  elements.messages.prepend(button);
+}
+
+/** The first message in sight, and how far below the top of the pane it is. */
+export function messageInSight() {
+  const box = elements.messages.getBoundingClientRect();
+  for (const bubble of elements.messages.querySelectorAll("[data-message-id]")) {
+    const rect = bubble.getBoundingClientRect();
+    if (rect.bottom > box.top) return { id: bubble.dataset.messageId, offset: rect.top - box.top };
+  }
+  return null;
+}
+
+/** Puts `anchor`'s message back where it was in the pane; false when it is not in the transcript. */
+export function scrollToMessage(anchor) {
+  const bubble = [...elements.messages.querySelectorAll("[data-message-id]")].find((item) => item.dataset.messageId === anchor?.id);
+  if (!bubble) return false;
+  const box = elements.messages;
+  box.scrollTop += bubble.getBoundingClientRect().top - box.getBoundingClientRect().top - anchor.offset;
+  syncJumpButton();
+  return true;
+}
+
 export function restoreChatScrollTop(top) {
   requestAnimationFrame(() => {
     const box = elements.messages;

@@ -150,8 +150,8 @@ test("filters that hide what needs you are named on Home, and Show all clears th
   try {
     await page.evaluate(() => localStorage.setItem("joint-bob-inbox-projects", JSON.stringify(["p-shown"])));
     await page.reload({ waitUntil: "domcontentloaded" });
-    await page.getByTestId("workspace-filter-note").waitFor();
-    assert.match(await page.getByTestId("workspace-filter-note").innerText(), /hide 2 conversations/);
+    // Home opens on the board kept from before the reload; the note counts this board once it has been read.
+    await page.waitForFunction(() => /hide 2 conversations/.test(document.querySelector('[data-testid="workspace-filter-note"]')?.textContent ?? ""));
     assert.match(await page.getByTestId("inboxHome-filter").innerText(), /Filter · 1/);
     await page.getByTestId("workspace-filter-note-show-all").tap();
     await page.getByTestId("workspace-filter-note").waitFor({ state: "detached" });
@@ -279,6 +279,8 @@ test("Home loads as the shape of its list and shows the system messages above th
   let release = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
   await page.route("**/api/control-center/board*", async (route) => { await held; await route.continue(); });
+  // A first visit: nothing kept from an earlier one (board-snapshot.js).
+  await page.evaluate(() => { for (const key of Object.keys(localStorage)) if (key.startsWith("jb.board-snapshot.v1:")) localStorage.removeItem(key); });
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByTestId("workspace-loading").waitFor();
   assert.equal(await page.getByTestId("phone-counts").evaluate((node) => node.classList.contains("loading")), true);
@@ -288,6 +290,15 @@ test("Home loads as the shape of its list and shows the system messages above th
   await page.getByTestId("workspace-group-count-review").waitFor();
   await page.getByTestId("workspace-loading").waitFor({ state: "detached" });
   await page.getByTestId("inboxHome-tools").waitFor();
+  await page.unroute("**/api/control-center/board*");
+  // Opened again while the board answers late, Home shows the board it read last instead of the shape.
+  let releaseAgain = () => {};
+  const heldAgain = new Promise<void>((resolve) => { releaseAgain = resolve; });
+  await page.route("**/api/control-center/board*", async (route) => { await heldAgain; await route.continue(); });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.getByTestId("workspace-group-count-review").waitFor();
+  assert.equal(await page.getByTestId("workspace-loading").count(), 0, "no loading shape over a kept board");
+  releaseAgain();
   await page.unroute("**/api/control-center/board*");
 
   // The system messages are one line between the search and the filters; it opens what to fix.

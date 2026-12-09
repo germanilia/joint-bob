@@ -19,6 +19,10 @@ export const state = {
   // scroll, and programmatic pins land at the bottom, so the listener simply
   // follows the scroll position.
   followChat: true,
+  /** The conversation opened with all of its history (socket.js loadEarlierMessages); every other opens on its newest messages. */
+  fullHistoryFor: null,
+  /** The message the reader was looking at when they asked for earlier ones, to keep them on it: { id, offset }. */
+  earlierAnchor: null,
   initialAction: bootParams.get("action"),
   initialTeamId: bootParams.get("team") ?? (teamsPath?.[1] ? decodeURIComponent(teamsPath[1]) : null),
   teamsPage: Boolean(teamsPath),

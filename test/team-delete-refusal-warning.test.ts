@@ -19,7 +19,7 @@ async function clickDelete(answer: { status: number; error: string }) {
   window.addEventListener("joint-bob-client-error", (event) => reported.push((event as CustomEvent).detail.message));
   const globals = { Error, TypeError, URLSearchParams, window, CustomEvent, Event, clearTimeout, setTimeout };
   const { api } = runInNewContext(`${apiSource}\n({ api })`, {
-    ...globals, console: { warn: () => {} }, state: { csrfToken: "token" }, showSignedOut: () => {}, recordFailure: () => {}, TextDecoderStream,
+    ...globals, console: { warn: () => {} }, state: { csrfToken: "token" }, showSignedOut: () => {}, recordFailure: () => {}, requestStarted: () => () => {}, TextDecoderStream,
     fetch: async () => Response.json({ error: answer.error }, { status: answer.status }),
   });
   const toast = (message: string, _duration: number, severity: string) => (severity === "warning" ? warnings : done).push(message);

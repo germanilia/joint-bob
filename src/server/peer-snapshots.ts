@@ -10,7 +10,7 @@ import { isPeerUnreachable, PeerUnreachableError, whilePeerOptional } from "./pe
  */
 export interface PeerSnapshot<T> { value: T; fetchedAt: string; fresh: boolean }
 export interface PeerSnapshotOptions {
-  /** How long a caller waits for a live answer before using the stored one. */
+  /** How long a caller waits for a live answer before using the stored one. By default 1 s, or RECENT_WAIT_MS when the stored one is recent. */
   waitMs?: number;
   /** Failures that mean "could not reach the peer"; others clear the stored answer. */
   unreachable?: (error: unknown) => boolean;
@@ -20,6 +20,12 @@ const RETAIN_MS = 30 * 24 * 60 * 60_000;
 /** A late answer does not make an alive but slow peer look offline: an answer this recent,
     refreshed by the request still running, stands in as current. */
 const RECENT_MS = 30_000;
+/**
+ * With an answer from moments ago a caller waits this long instead of a second: a peer on the same network still answers
+ * in time and is shown live, and one behind the relay (about 2 s away) gives the answer it gave moments ago 250 ms
+ * sooner. Every read of a conversation's background tasks and browsers took a second for that.
+ */
+const RECENT_WAIT_MS = 250;
 const memory = new Map<string, { value: unknown; fetchedAt: string }>();
 const inFlight = new Map<string, Promise<unknown>>();
 let prunedAt = 0;
@@ -65,9 +71,10 @@ async function forget(scope: string, peerId: string): Promise<void> {
  * next caller.
  */
 export async function peerSnapshot<T>(scope: string, peerId: string, load: () => Promise<T>, options: PeerSnapshotOptions = {}): Promise<PeerSnapshot<T>> {
-  const { waitMs = 1_000, unreachable = isPeerUnreachable } = options;
+  const { unreachable = isPeerUnreachable } = options;
   const key = `${scope}\n${peerId}`;
   const previous = await stored(scope, peerId);
+  const waitMs = options.waitMs ?? (previous && Date.now() - Date.parse(previous.fetchedAt) < RECENT_MS ? RECENT_WAIT_MS : 1_000);
   let request = inFlight.get(key) as Promise<PeerSnapshot<T>> | undefined;
   // Only the caller that asks waits. A poll that finds the question already open (a probe
   // of a stuck peer stays open until its timeout) answers from the stored reply at once.

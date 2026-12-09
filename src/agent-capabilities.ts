@@ -71,6 +71,28 @@ node "$JOINT_BOB_TASK_CLI" wait --name LABEL --timeout SECONDS -- command args
 
 Use a command that blocks until the condition resolves (for example, gh pr checks 242 --watch). Set a timeout from 1 to 86400 seconds. Once the tool confirms status "waiting", you may end the turn. Joint Bob resumes this conversation with the result on exit, failure or timeout, and the person can cancel the wait in chat. Only one wait can be armed at a time. Do not say you are waiting or promise to resume unless you have a confirmed wait or are still awaiting a foreground tool call. Do not poll after arming a wait. Cancellation does not rerun or cancel external work.`;
 
+/**
+ * A task token lasts 30 days and nothing revokes it sooner, so a conversation gets one a day instead of one per
+ * turn. Minting writes the supervisor's database on the main thread and waits up to 5 s for its lock: the Mac
+ * froze 5.5 s there on 2026-12-09, with 93,000 tokens kept, most of them for the same few conversations. Keyed on
+ * the supervisor's credential, so a recreated supervisor database gets new tokens.
+ */
+const TASK_TOKEN_REUSE_MS = 24 * 60 * 60_000;
+const TASK_TOKENS_KEPT = 2_000;
+const mintedTaskTokens = new Map<string, { token: string; at: number }>();
+function conversationTaskToken(dataDirectory: string, supervisorToken: string, identity: string): string {
+  const key = JSON.stringify([dataDirectory, supervisorToken, identity]);
+  const now = Date.now();
+  const kept = mintedTaskTokens.get(key);
+  if (kept && now - kept.at < TASK_TOKEN_REUSE_MS) return kept.token;
+  const token = mintTaskToken(dataDirectory, identity);
+  mintedTaskTokens.delete(key);
+  mintedTaskTokens.set(key, { token, at: now });
+  // Oldest first: past TASK_TOKENS_KEPT conversations, the one minted longest ago mints again when it next runs.
+  if (mintedTaskTokens.size > TASK_TOKENS_KEPT) mintedTaskTokens.delete(mintedTaskTokens.keys().next().value!);
+  return token;
+}
+
 function taskEnvironment(identity: AgentCapabilityIdentity): NodeJS.ProcessEnv {
   const dataDirectory = resolveDataDirectory();
   const configuredPort = process.env.PORT ?? "8790";
@@ -109,7 +131,7 @@ function taskEnvironment(identity: AgentCapabilityIdentity): NodeJS.ProcessEnv {
     return {
       ...base,
       JOINT_BOB_TASK_SOCKET: control.socketPath,
-      JOINT_BOB_TASK_TOKEN: mintTaskToken(dataDirectory, JSON.stringify([identity.projectId, identity.conversationId])),
+      JOINT_BOB_TASK_TOKEN: conversationTaskToken(dataDirectory, control.token, JSON.stringify([identity.projectId, identity.conversationId])),
     };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -221,6 +243,11 @@ export function revokeAgentCapabilities(projectId: string, conversationId?: stri
   revokeWebhookTitleAgentTokens(projectId, conversationId);
   revokeGuardianAgentTokens(projectId, conversationId);
   revokeMcpAgentTokens(projectId, conversationId);
+  // The supervisor's own token stays valid until it expires; a deleted conversation's next agent, if any, gets a new one.
+  for (const key of mintedTaskTokens.keys()) {
+    const [owner, conversation] = JSON.parse((JSON.parse(key) as string[])[2]!) as [string, string];
+    if (owner === projectId && (conversationId === undefined || conversation === conversationId)) mintedTaskTokens.delete(key);
+  }
 }
 
 /** `sessionId` is the conversation's session here; an assistant's topics also get the instructions only they can use. */

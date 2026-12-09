@@ -129,8 +129,9 @@ const knownTeamSchema = z.array(z.object({ id: z.string(), name: z.string(), hos
 const HINTS_FRESH_MS = 5 * 60_000;
 const refreshing = new Set<string>();
 
-async function refreshKnownTeams(session: AuthSession): Promise<KnownTeam[]> {
-  const { teams } = await hubOverview(session, true);
+/** `asSeen`: what the hub saw a moment ago will do, rather than asking every machine again. */
+async function refreshKnownTeams(session: AuthSession, asSeen = false): Promise<KnownTeam[]> {
+  const { teams } = await hubOverview(session, !asSeen);
   const known = teams
     .filter((team) => team.allowBob !== false)
     .map((team) => ({ id: team.id, name: team.name || team.clusterName, host: team.hostName, projectId: team.projectId, roles: team.members.map((member) => member.role) }));
@@ -143,10 +144,17 @@ async function refreshKnownTeams(session: AuthSession): Promise<KnownTeam[]> {
  * stored list is answered at once and refreshed in the background when it is older than five minutes. A list stored before
  * teams carried their project is looked at again.
  */
-export async function knownTeams(session: AuthSession): Promise<KnownTeam[]> {
+export async function knownTeams(session: AuthSession, waitMs?: number): Promise<KnownTeam[]> {
   const row = (await database()).prepare("SELECT teams, updated_at FROM bob_team_hints WHERE account_id=?").get(session.accountId) as { teams: string; updated_at: string } | undefined;
   const stored = row ? knownTeamSchema.safeParse(JSON.parse(row.teams)) : undefined;
-  if (!stored?.success) return refreshKnownTeams(session).catch((error) => { console.warn(`Could not look for the teams of the person's clusters: ${error instanceof Error ? error.message : error}`); return []; });
+  if (!stored?.success) {
+    const looking = refreshKnownTeams(session, true).catch((error) => { console.warn(`Could not look for the teams of the person's clusters: ${error instanceof Error ? error.message : error}`); return []; });
+    if (waitMs === undefined) return looking;
+    // A page waits this long at most; the look goes on and is stored for the next one.
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<KnownTeam[]>((resolve) => { timer = setTimeout(() => resolve([]), waitMs); });
+    try { return await Promise.race([looking, late]); } finally { clearTimeout(timer); }
+  }
   if (Date.now() - Date.parse(row!.updated_at) > HINTS_FRESH_MS && !refreshing.has(session.accountId)) {
     refreshing.add(session.accountId);
     void refreshKnownTeams(session).catch((error) => console.warn(`Could not refresh the teams: ${error instanceof Error ? error.message : error}`)).finally(() => refreshing.delete(session.accountId));
@@ -160,6 +168,6 @@ export async function bobTeamHints(session: AuthSession): Promise<BobTeamHint[]>
 }
 
 /** Which team a conversation's project belongs to, for the Inbox's folders: a property of the card, never a name to match. */
-export async function teamOfProjects(session: AuthSession): Promise<Map<string, { id: string; name: string; host: string }>> {
-  return new Map((await knownTeams(session)).map((team) => [team.projectId, { id: team.id, name: team.name, host: team.host }]));
+export async function teamOfProjects(session: AuthSession, waitMs?: number): Promise<Map<string, { id: string; name: string; host: string }>> {
+  return new Map((await knownTeams(session, waitMs)).map((team) => [team.projectId, { id: team.id, name: team.name, host: team.host }]));
 }
