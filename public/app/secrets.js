@@ -403,9 +403,11 @@ async function deleteSecretAccount(account) {
     destructive: true,
   });
   if (!confirmed) return;
-  await api(`/api/secrets/accounts/${encodeURIComponent(account.id)}`, { method: "DELETE" });
+  // A 404 means it is already gone, for example deleted in another window: that is what was asked.
+  const deleted = await api(`/api/secrets/accounts/${encodeURIComponent(account.id)}`, { method: "DELETE", quietStatuses: [404] })
+    .then(() => true, (error) => { if (error.status === 404) return false; throw error; });
   await loadSecretAccounts();
-  toast("Secret account deleted");
+  toast(deleted ? "Secret account deleted" : "Secret account was already deleted");
 }
 
 /**
