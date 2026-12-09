@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.35 — 2026-12-09
+
+- Tests only: a schedule saved without a harness now fails with "Harness ID is invalid" (command schedules have none), and the startup repair test expects that message, which unblocks the release checks.
+
 ## 2.366.34 — 2026-12-09
 
 - **A message sent just as Joint Bob starts restarting for an update is a warning, not an error report:** while a machine prepares an update it stops accepting new messages, and open pages are told it is restarting half a second later. A message sent in that moment was refused with "An update is being prepared", shown as an error and sent as an automatic error report. It is now a warning that says Joint Bob is restarting for an update and to send the message again once it reconnects, and no report is sent.
