@@ -28,7 +28,7 @@ import { automationFallbackPool, getSubscriptionPool, poolCandidates, resolveSub
 import { profileSignInRejected, projectProviderProfile } from "../provider-profiles/service.js";
 import { withPoolProfile, type PoolProfileContext } from "../provider-profiles/context.js";
 import { piModelAllowed } from "../pi-model-policy.js";
-import { classifyPoolAttemptFailure, memberModelLadder, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts, usageLimitReached } from "../provider-profiles/pool-execution.js";
+import { classifyPoolAttemptFailure, memberModelLadder, PoolAttemptFailure, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts, usageLimitReached } from "../provider-profiles/pool-execution.js";
 import { relayGaveNoAnswer, relayWaitsEndOn } from "../provider-profiles/relay-proxy.js";
 import type { ProfileProvider } from "../provider-profiles/store.js";
 import { getConversationRecord, ensureConversationRecord, listConversationSegments, setConversationWorktree } from "../conversation-records.js";
@@ -472,9 +472,10 @@ async function poolSwitchModels(engine: HarnessId, provider: ProfileProvider): P
 
 /** Resolve the optional harness model in the destination profile's context, before any work starts. */
 async function preparePoolSwitch(session: HarnessSession, pool: TurnSubscriptionPool, candidate: PoolProfileContext,
-  initial: HarnessModelSettings): Promise<HarnessModelSettings> {
+  initial: HarnessModelSettings, memberModels: Set<string> | undefined): Promise<HarnessModelSettings> {
   const engine = pool.harnessId;
-  const models = await poolSwitchModels(engine, candidate.provider);
+  const models = (await poolSwitchModels(engine, candidate.provider)).filter((model) => !memberModels || memberModels.has(`${model.provider}/${model.id}`));
+  if (!models.length) throw new PoolAttemptFailure("unavailable", false, `Pi profile ${candidate.label} has no model signed in on this node. No other account was used.`);
   const defaults = getSettings().conversationDefaults[engine];
   const settingsFor = (selected?: string) => {
     const settings = resolvePoolSwitchModel(candidate.provider, initial, selected, models, defaults);
@@ -498,16 +499,17 @@ async function preparePoolSwitch(session: HarnessSession, pool: TurnSubscription
   }
 }
 
+/** The models a Pi profile member on this node is signed in to; other members, and one hosted elsewhere, are not limited here. */
+async function localPiMemberModels(candidate: PoolProfileContext): Promise<Set<string> | undefined> {
+  if (candidate.provider !== "pi" || candidate.poolOwnerNodeId && candidate.poolOwnerNodeId !== (await getClusterNode()).id) return undefined;
+  const { localProviderProfile } = await import("../provider-profiles/store.js");
+  const profile = candidate.profile ?? localProviderProfile(candidate.profileId);
+  return profile ? (await import("../pi-service.js")).piProfileModelKeys(profile) : undefined;
+}
+
 async function preferPiProfilesWithModel(pool: TurnSubscriptionPool, { provider, modelId }: HarnessModelSettings): Promise<PoolProfileContext[]> {
   if (pool.harnessId !== "pi" || profileProviderForRuntime(provider) !== "pi") return pool.candidates;
-  const { piProfileModelKeys } = await import("../pi-service.js");
-  const { localProviderProfile } = await import("../provider-profiles/store.js");
-  const local = await getClusterNode();
-  const matches = await Promise.all(pool.candidates.map(async (candidate) => {
-    if (candidate.provider !== "pi" || candidate.poolOwnerNodeId && candidate.poolOwnerNodeId !== local.id) return false;
-    const profile = candidate.profile ?? localProviderProfile(candidate.profileId);
-    return profile ? (await piProfileModelKeys(profile)).has(`${provider}/${modelId}`) : false;
-  }));
+  const matches = await Promise.all(pool.candidates.map(async (candidate) => (await localPiMemberModels(candidate))?.has(`${provider}/${modelId}`) ?? false));
   return [...pool.candidates.filter((_, i) => matches[i]), ...pool.candidates.filter((_, i) => !matches[i])];
 }
 
@@ -521,7 +523,10 @@ export async function promptOnSubscriptionPool(session: HarnessSession, pool: Tu
   const candidates = await preferPiProfilesWithModel(pool, initial);
   let attempts = 0;
   await runPoolAttempts(candidates, profileProviderForRuntime(initial.provider), async (candidate, continuing) => {
-    const switching = attempts++ > 0 || candidate.provider !== "pi" && candidate.provider !== profileProviderForRuntime(initial.provider);
+    // A Pi profile runs only the providers it is signed in to: "Configure openai-codex in Pi profile zai" (Mac, 2026-12-09).
+    const memberModels = pool.harnessId === "pi" ? await localPiMemberModels(candidate) : undefined;
+    const switching = attempts++ > 0 || candidate.provider !== "pi" && candidate.provider !== profileProviderForRuntime(initial.provider)
+      || memberModels !== undefined && !memberModels.has(`${initial.provider}/${initial.modelId}`);
     let started = false;
     const unsubscribe = session.subscribe((event) => {
       if (["textDelta", "thinkingDelta", "toolStart", "assistantFinal"].includes(String(event.type))) started = true;
@@ -530,7 +535,7 @@ export async function promptOnSubscriptionPool(session: HarnessSession, pool: Tu
       announce(candidate);
       await withPoolProfile(candidate, async () => {
         let chosen: HarnessModelSettings;
-        if (switching) chosen = await preparePoolSwitch(session, pool, candidate, initial);
+        if (switching) chosen = await preparePoolSwitch(session, pool, candidate, initial, memberModels);
         else {
           chosen = await offeredReasoning(settingsFor(candidate), initial);
           await session.configure(chosen);
