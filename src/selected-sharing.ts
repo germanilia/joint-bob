@@ -34,11 +34,14 @@ export function clusterSharingView(db: DatabaseSync, local: string, clusterId: s
     .filter((project) => owns(db, "project", project.id, scope) && (!project.ownerNodeId || project.ownerNodeId === local
       || isTrustedTwin(db, local, project.ownerNodeId) && Boolean(db.prepare("SELECT 1 FROM sharing_memberships WHERE cluster_id=? AND node_id=?").get(clusterId, project.ownerNodeId))));
   const workspaces = (db.prepare(`SELECT w.id,w.label FROM workspaces w WHERE NOT EXISTS
-    (SELECT 1 FROM cluster_v2_project_workspaces r WHERE r.workspace_id=w.id) ORDER BY w.label,w.id`).all() as unknown as Array<{id:string;label:string}>)
+    (SELECT 1 FROM cluster_v2_project_workspaces r WHERE r.workspace_id=w.id) AND NOT EXISTS
+    (SELECT 1 FROM cluster_v2_shared_workspaces c WHERE c.workspace_id=w.id AND c.workspace_id<>c.source_workspace_id)
+    ORDER BY w.label,w.id`).all() as unknown as Array<{id:string;label:string}>)
     .filter((workspace) => owns(db, "workspace", workspace.id, scope));
-  const mine = new Set([...projects.map((project) => `project:${project.id}`), ...workspaces.map((workspace) => `workspace:${workspace.id}`)]);
+  const visibleWorkspaceIds = new Set(workspaces.map(workspace => workspace.id));
+  const visibleProjectIds = new Set(projects.map(project => project.id));
   const selections = (db.prepare("SELECT kind,resource_id id FROM cluster_v2_share_selections WHERE cluster_id=? AND node_ids IS NULL ORDER BY resource_id").all(clusterId) as unknown as Array<{kind:string;id:string}>)
-    .filter((selection) => !scope || mine.has(`${selection.kind}:${selection.id}`));
+    .filter(({ kind, id }) => kind === "workspace" ? visibleWorkspaceIds.has(id) : !scope || visibleProjectIds.has(id));
   const pending = db.prepare("SELECT count(*) count FROM cluster_v2_resource_deliveries WHERE context_kind='cluster' AND context_id=?").get(clusterId) as {count:number};
   const workspaceIds=selections.filter(s=>s.kind==='workspace').map(s=>s.id);
   const projectIds=new Set(selections.filter(s=>s.kind==='project').map(s=>s.id));
@@ -88,12 +91,12 @@ export function updateClusterSelection(db: DatabaseSync, local: string, clusterI
     const removeSelection = db.prepare("DELETE FROM cluster_v2_share_selections WHERE cluster_id=? AND kind=? AND resource_id=? AND node_ids IS NULL");
     const removeInherited = db.prepare('DELETE FROM cluster_v2_workspace_inherited_shares WHERE cluster_id=? AND project_id=?');
     if (!scope) {
-      db.prepare("DELETE FROM cluster_v2_share_selections WHERE cluster_id=? AND node_ids IS NULL").run(clusterId);
+      db.prepare("DELETE FROM cluster_v2_share_selections WHERE cluster_id=? AND kind='project' AND node_ids IS NULL").run(clusterId);
       db.prepare('DELETE FROM cluster_v2_workspace_inherited_shares WHERE cluster_id=?').run(clusterId);
     } else {
       for (const project of view.projects) { removeSelection.run(clusterId, "project", project.id); removeInherited.run(clusterId, project.id); }
-      for (const workspace of view.workspaces) removeSelection.run(clusterId, "workspace", workspace.id);
     }
+    for (const workspace of view.workspaces) removeSelection.run(clusterId, "workspace", workspace.id);
     const insert = db.prepare("INSERT INTO cluster_v2_share_selections(cluster_id,kind,resource_id) VALUES(?,?,?) ON CONFLICT(cluster_id,kind,resource_id) DO UPDATE SET node_ids=NULL");
     for (const id of new Set(projectIds)) insert.run(clusterId,'project',id);
     for (const id of new Set(workspaceIds)) insert.run(clusterId,'workspace',id);

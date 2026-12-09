@@ -9,6 +9,60 @@ import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode } from "../d
 const homeserver = "11111111-1111-4111-8111-111111111111";
 const beta = "22222222-2222-4222-8222-222222222222";
 
+test("cluster sharing groups same-named secrets without merging their grants", { timeout: 60_000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-cluster-sharing-names-"));
+  let server: Awaited<ReturnType<typeof startDevNode>> | undefined;
+  let browser: Awaited<ReturnType<typeof launchChrome>> | undefined;
+  try {
+    const environment = await seedDevEnvironment(root, 1);
+    const node = environment.nodes[0];
+    server = await startDevNode(environment, node);
+    const session = await signIn(environment, node);
+    const created = await api<{ snapshot: { body: { clusterId: string } } }>(node, session, "POST", "/clusters", { name: "Home" });
+    assert.equal(created.status, 201);
+    const endpoint = `/clusters/${created.body.snapshot.body.clusterId}/secrets`;
+    const accountIds: string[] = [];
+    for (const name of ["FIRST_TOKEN", "SECOND_TOKEN"]) {
+      const result = await api<{ account: { id: string } }>(node, session, "POST", "/secrets/accounts", {
+        label: "Team Telegram bot", provider: "custom", variables: [{ name, kind: "value", value: "synthetic-token" }],
+      });
+      assert.equal(result.status, 201);
+      accountIds.push(result.body.account.id);
+    }
+    assert.equal((await api(node, session, "PUT", endpoint, { accountIds: [accountIds[0]] })).status, 200);
+    browser = await launchChrome();
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
+    page.setDefaultTimeout(10_000);
+    await page.goto(node.url);
+    await page.getByTestId("login-username-input").fill(environment.username);
+    await page.getByTestId("login-password-input").fill(environment.password);
+    await page.getByTestId("login-submit-button").click();
+    await page.getByTestId("settings-open-button").click();
+    await page.getByTestId("settings-tab-cluster").click();
+    await page.getByTestId("cluster-tab-sharing").click();
+    await page.getByTestId("sharing-save").waitFor();
+    const label = page.getByTestId("sharing-secret-list").getByText("Team Telegram bot · Custom", { exact: true });
+    assert.equal(await label.count(), 1, "the repeated name is listed once");
+    const first = page.getByTestId(`sharing-secret-${accountIds[0]}`);
+    const second = page.getByTestId(`sharing-secret-${accountIds[1]}`);
+    assert.equal(await first.isVisible(), false);
+    await label.click();
+    assert.equal(await first.isChecked(), true);
+    assert.equal(await second.isChecked(), false);
+    await second.check();
+    await first.uncheck();
+    await label.click();
+    await page.getByTestId("sharing-save").click();
+    await page.getByTestId("confirm-accept-button").click();
+    await page.getByText("Sharing with Home saved", { exact: true }).waitFor();
+    assert.deepEqual((await api<{ granted: string[] }>(node, session, "GET", endpoint)).body.granted, [accountIds[1]]);
+  } finally {
+    await browser?.close();
+    if (server) await stopDevNode(server);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("cluster sharing is one selection for the whole cluster, and twin states, requests and unpairing act per twin", { timeout: 150_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-cluster-sharing-ui-"));
   const environment = await seedDevEnvironment(root, 1);

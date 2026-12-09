@@ -7,7 +7,7 @@ import { openNodeDatabase } from "../src/node-database.js";
 import { getOrCreateClusterIdentity } from "../src/cluster-identity.js";
 import { addSharingMember, createSharingCluster, setTrustedTwin } from "../src/cluster-sharing-policy.js";
 import { registerLocalSharingResource, ResourceSharingError } from "../src/cluster-sharing.js";
-import { clusterSharingView, ensureSelectedSharingSchema } from "../src/selected-sharing.js";
+import { clusterSharingView, ensureSelectedSharingSchema, updateClusterSelection } from "../src/selected-sharing.js";
 import { receiveTwinSelection } from "../src/server/twin-selection.js";
 
 const OWNER = "00000000-0000-4000-8000-000000000001";
@@ -48,6 +48,27 @@ test("clusterSharingView excludes projects whose resource policy is deleted", ()
 
     const view = clusterSharingView(db, OWNER, CLUSTER);
     assert.deepEqual(view.projects.map(project => project.id), ["live-proj"]);
+  } finally {
+    cleanup();
+  }
+});
+
+test("cluster sharing excludes received workspace copies without changing their stored selections", () => {
+  const { db, cleanup } = setupOwnerDb();
+  try {
+    db.exec(`INSERT INTO workspaces (id, label, created_at) VALUES ('shared-personal', 'Personal', '2026-01-01');`);
+    const mapWorkspace = db.prepare("INSERT INTO cluster_v2_shared_workspaces VALUES (?, ?, ?)");
+    mapWorkspace.run(TWIN, "personal", "personal");
+    mapWorkspace.run("00000000-0000-4000-8000-000000000003", "personal", "shared-personal");
+    db.prepare("INSERT INTO cluster_v2_share_selections (cluster_id, kind, resource_id) VALUES (?, 'workspace', 'shared-personal')").run(CLUSTER);
+
+    const view = clusterSharingView(db, OWNER, CLUSTER);
+    assert.deepEqual(view.workspaces.map(workspace => workspace.id), ["personal"]);
+    assert.deepEqual(view.workspaceIds, []);
+    assert.throws(() => updateClusterSelection(db, OWNER, CLUSTER, [], ["shared-personal"]), /Selection must contain local-owned projects and local workspaces/);
+    updateClusterSelection(db, OWNER, CLUSTER, [], ["personal"]);
+    assert.deepEqual(clusterSharingView(db, OWNER, CLUSTER).workspaceIds, ["personal"]);
+    assert.ok(db.prepare("SELECT 1 FROM cluster_v2_share_selections WHERE cluster_id=? AND resource_id='shared-personal'").get(CLUSTER));
   } finally {
     cleanup();
   }
