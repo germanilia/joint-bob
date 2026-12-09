@@ -54,6 +54,14 @@ test("webhooks can be created and transferred to a shared relay without exposing
     assert.equal(options.status, 200);
     assert.ok(!options.body.secretAccounts.some(account => account.id === privateSecret.body.account.id));
     assert.equal((await api(owner, sa, "POST", `/automations?nodeId=${relay.nodeId}`, { ...input, secretAccountIds: [privateSecret.body.account.id] })).status, 403);
+    // A secret the relay attached itself stays: pausing or resuming from the owner resends it without choosing it.
+    const withSecret = { ...input, secretAccountIds: [privateSecret.body.account.id] };
+    assert.equal((await api(relay, sb, "PUT", `/automations/${created.body.automation.id}`, withSecret)).status, 200);
+    const toggled = await api(owner, sa, "PUT", `/automations/${created.body.automation.id}?nodeId=${relay.nodeId}`, { ...withSecret, enabled: true });
+    assert.equal(toggled.status, 200, JSON.stringify(toggled.body));
+    const otherSecret = await api<{ account: { id: string } }>(relay, sb, "POST", "/secrets/accounts", { label: "Other private secret", provider: "custom", variables: [{ name: "OTHER_FIXTURE", kind: "value", value: "synthetic-other-value" }] });
+    assert.equal((await api(owner, sa, "PUT", `/automations/${created.body.automation.id}?nodeId=${relay.nodeId}`, { ...withSecret, secretAccountIds: [privateSecret.body.account.id, otherSecret.body.account.id] })).status, 403, "the owner still cannot add a private secret");
+    assert.equal((await api(relay, sb, "PUT", `/automations/${created.body.automation.id}`, input)).status, 200);
     const privateHook = await api<{ automation: { id: string } }>(relay, sb, "POST", "/automations", { ...input, name: "Private hook", target: { kind: "project", projectId: relay.projects[0].id } });
     assert.equal(privateHook.status, 201);
     const listed = await api<{ automations: Array<{ id: string }> }>(owner, sa, "GET", `/automations?nodeId=${relay.nodeId}`);

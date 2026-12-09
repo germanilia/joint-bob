@@ -194,15 +194,18 @@ function assertAutomationPeerScope(db: Awaited<ReturnType<typeof clusterV2Databa
   const projects = [...("projectId" in command && command.projectId ? [command.projectId] : []), ...(input ? [input.target.projectId] : [])];
   // An edit keeps the automation's creator (manage), so its profile or pool is checked as the creator's, not the editor's.
   let creatorAccountId = input?.creatorAccountId;
+  // Secrets the automation already has were chosen on this machine; an edit that keeps them (such as pausing it) is not choosing them.
+  let savedSecrets: string[] = [];
   if ("id" in command) {
     const hook = getWebhook(db, command.id);
     if (!hook) throw new WebhookError(404, "Webhook not found");
     projects.push(hook.target.projectId);
     creatorAccountId = hook.creatorAccountId ?? creatorAccountId;
+    savedSecrets = hook.secretAccountIds;
   }
   if (projects.some(id => !scope.projects.has(id))) throw new WebhookError(403, "Webhook project is not shared with this machine");
   if (input?.target.kind === "assistant") throw new WebhookError(403, "Assistant webhooks stay on their assistant's machine");
-  if (input?.secretAccountIds.some(id => !scope.secrets.has(id))) throw new WebhookError(403, "Selected secrets are not attached to a shared project");
+  if (input?.secretAccountIds.some(id => !scope.secrets.has(id) && !savedSecrets.includes(id))) throw new WebhookError(403, "Selected secrets are not attached to a shared project");
   if (input?.providerProfileId && (!creatorAccountId || !listAccessibleProviderProfiles(creatorAccountId, "automation").some(profile => profile.id === input.providerProfileId && profile.shared))) throw new WebhookError(403, "Select a shared automation profile on this machine");
   if (input) checkPools(input, creatorAccountId);
   for (const assignment of [input, input?.autoRespond]) {
