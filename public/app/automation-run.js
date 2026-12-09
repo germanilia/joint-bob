@@ -36,7 +36,7 @@ export function createRunTab(ctx) {
   const reasoningField = field("Reasoning", reasoning, "automation-reasoning");
   const grid = makeNode("div", "atab-grid");
   grid.append(machineField, harnessField, modelField, reasoningField);
-  const pool = createAutomationPoolPicker(reasoningField, "automation-pool", () => ctx.api(ctx.endpoint("/profiles")));
+  const pool = createAutomationPoolPicker(reasoningField, "automation-pool", () => ctx.api(ctx.endpoint("/profiles"), { quietStatuses: [503] }));
   const worktree = switchRow("Fresh worktree each run", "Starts from origin/main in a temporary worktree and removes it after the run. Each run starts its own conversation.", "automation-worktree");
   const preserve = switchRow("Keep files between runs", "Leaves the run's files in place for the next run. Only without a fresh worktree.", "automation-preserve-files");
   const where = card("Where and with what", "", kind.element, conversationField, assistantNote, grid, worktree.row, preserve.row);
@@ -102,7 +102,7 @@ export function createRunTab(ctx) {
   const arThinkingField = field("Responder reasoning", arThinking, "automation-autoreply-reasoning");
   const arGrid = makeNode("div", "atab-grid");
   arGrid.append(field("Responder harness", arHarness, "automation-autoreply-harness"), field("Responder model", arModel, "automation-autoreply-model"), arThinkingField);
-  const arPool = createAutomationPoolPicker(arThinkingField, "automation-autoreply-pool", () => ctx.api(ctx.endpoint("/profiles")));
+  const arPool = createAutomationPoolPicker(arThinkingField, "automation-autoreply-pool", () => ctx.api(ctx.endpoint("/profiles"), { quietStatuses: [503] }));
   const arBody = makeNode("div", "atab-stack");
   arBody.append(arGrid,
     field("Instructions", arInstructions, "automation-autoreply-instructions"),

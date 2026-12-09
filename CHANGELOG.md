@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.17 — 2026-12-09
+
+- **An automation form whose machine does not answer no longer sends an error report:** opening or editing an automation that belongs to another machine loads that machine's subscription pools for "Run with pool". When the machine did not answer in time, the app showed a toast and sent an automatic error report, although saving already refuses with "Subscription pools could not be loaded. Reopen the form to retry." That message now shows under "Run with pool" as soon as the load fails, and no error report is sent.
+
 ## 2.366.16 — 2026-12-09
 
 - **Pausing or resuming an automation that runs on another machine keeps its secrets:** turning on or off a scheduled task or webhook that another machine runs failed with "Selected secrets are not attached to a shared project" and sent an automatic error report when that machine had attached its own secrets to it. Only a secret newly chosen from this machine still has to be attached to a shared project.

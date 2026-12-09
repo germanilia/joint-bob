@@ -5,6 +5,9 @@ export function createAutomationPoolPicker(anchor, testId, load) {
   const select = document.createElement("select");
   select.name = "providerPoolId";
   const wrapper = field("Run with pool", select, testId);
+  const problem = document.createElement("small");
+  problem.hidden = true;
+  wrapper.append(problem);
   anchor.after(wrapper);
   let revision = 0, failure = null;
   function options(pools, saved) {
@@ -18,7 +21,7 @@ export function createAutomationPoolPicker(anchor, testId, load) {
     element: wrapper,
     async refresh(saved = null) {
       const current = ++revision;
-      failure = null; select.disabled = true; options([], saved);
+      failure = null; problem.hidden = true; select.disabled = true; options([], saved);
       try {
         const body = await load();
         if (current !== revision) return;
@@ -26,6 +29,8 @@ export function createAutomationPoolPicker(anchor, testId, load) {
       } catch (error) {
         if (current !== revision) return;
         failure = error;
+        problem.textContent = "Subscription pools could not be loaded. Reopen the form to retry.";
+        problem.hidden = false;
       } finally {
         if (current === revision) select.disabled = false;
       }
