@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.366.41 — 2026-12-09
+
+- **A Pi conversation is no longer sent to a model too small to hold it:** a team Chief's conversation had grown to about 310,000 tokens on Opus 5.5 when its subscription pool handed the next turn to a Z.ai member on glm-5-turbo, whose context window is 202,752 tokens. The turn stopped at its first token with nothing said, and the automatic compaction that followed failed the same way on the same model ("Summarization failed: generation hit the token cap and the summary is incomplete") and was sent as an error report. A Pi pool member whose model cannot hold the conversation is now skipped before anything is sent to it, and the next member takes the turn. When no member's model can hold it, the turn fails with a warning that names the model, its window and the conversation's size. An automatic compaction the current model cannot fit is no longer attempted; the person sees the same warning, and no error report is sent.
+
+## 2.366.40 — 2026-12-09
+
+- **Antigravity models load when you sign in through a profile:** the model list asked only the machine's own Antigravity sign-in, so a node that signs in through profiles (Settings → Providers) showed only "Antigravity default". When the machine has no sign-in, the lookup now asks the signed-in Antigravity profiles of the account, and a failed lookup is no longer remembered for the whole cache period, so it is retried on the next request instead of pinning the default. The journal line now says why a lookup failed.
+
 ## 2.366.39 — 2026-12-09
 
 - **A stopped team request no longer stops the next one in the same conversation:** when a team member's work stopped while its prompt still waited in the member's conversation (a restart left its outcome unknown and the group was told to `/retry`, or a person cancelled it), that prompt stayed queued. Every time the conversation started work again, it refused the prompt and sent that refusal to everything waiting in the conversation. So the `/retry`, or the Chief's next turn on the same subject, stopped too with "Team assignment stopped without a result" and was sent as an error report. The stopped prompt is now taken out of the queue without being run, only the request it belonged to hears why, and the next one runs.

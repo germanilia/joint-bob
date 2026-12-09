@@ -9,7 +9,7 @@ import test from "node:test";
 import ts from "typescript";
 import { actingAccount, asNode, runAsAccount } from "../src/account-context.js";
 import { automationProfileContext, poolProfileContext, withAutomationProfile, withPoolProfile, withoutAutomationProfile } from "../src/provider-profiles/context.js";
-import { classifyPoolAttemptFailure, usageLimitReached, memberModelLadder, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts } from "../src/provider-profiles/pool-execution.js";
+import { classifyPoolAttemptFailure, PoolAttemptFailure, usageLimitReached, memberModelLadder, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts } from "../src/provider-profiles/pool-execution.js";
 import { ConversationOwnershipError } from "../src/conversation-ownership.js";
 import { isBobsOwnPrompt } from "../src/control-center/review-check.js";
 import { withGuardianBypass } from "../src/guardian/bypass.js";
@@ -137,7 +137,7 @@ function fixture(selection: Selection, failure?: string) {
     recordConversationGoalResponse: async () => { completed = true; return { status: "completed" }; },
     blockConversationGoal: async (_project: string, _conversation: string, _at: string, error: string) => { blocked = error; return { status: "blocked" }; },
   };
-  const exports = load("server/harness-chat.ts", dependencies, "exports.dispatch = dispatch; exports.runGoalTurn = runGoalTurn; exports.drainLoop = drainLoop;");
+  const exports = load("server/harness-chat.ts", dependencies, "exports.dispatch = dispatch; exports.runGoalTurn = runGoalTurn; exports.drainLoop = drainLoop; exports.chatErrorFrame = chatErrorFrame;");
   Object.assign(dependencies, { resolveSubscriptionPool: exports.resolveSubscriptionPool, promptOnSubscriptionPool: exports.promptOnSubscriptionPool });
   Object.assign(dependencies, load("server/background-turn.ts", dependencies));
   exports.harnessChatConnections.add(connection);
@@ -523,4 +523,81 @@ test("a Pi pool member taking over a Z.ai turn keeps the turn's model instead of
   assert.deepEqual(f.calls.map((call) => call.profile), ["glm-key", "zai"]);
   assert.deepEqual(configured, ["glm-key:zai/glm-5.4", "zai:zai/glm-5.4"]);
   assert.deepEqual({ provider: session.provider, modelId: session.modelId }, { provider: "zai", modelId: "glm-5.4" });
+});
+
+/** A Pi pool where every member holds one model, and the conversation was last measured at `usedTokens`. */
+function sizedPiPool(usedTokens: number, holdings: Record<string, string>, windows: Record<string, number>) {
+  const f = fixture("pool");
+  f.connection.engine = "pi";
+  f.shared.engine = "pi";
+  const [first] = Object.values(holdings);
+  let session = { provider: first.split("/")[0], modelId: first.split("/")[1], reasoning: "high" };
+  const configured: string[] = [];
+  f.shared.session.settings = () => session;
+  f.shared.session.status = () => ({ contextUsage: { usedTokens, contextWindow: windows[session.modelId], percent: Math.round((usedTokens / windows[session.modelId]) * 100) } });
+  f.shared.session.configure = async (value: typeof session) => {
+    configured.push(`${poolProfileContext()!.profileId}:${value.provider}/${value.modelId}`);
+    session = value;
+  };
+  f.shared.session.prompt = async (input: any) => {
+    await input.beforeStart?.();
+    f.calls.push({ account: actingAccount()?.accountId, profile: poolProfileContext()!.profileId, text: input.text });
+    input.onStarted?.();
+    f.shared.session.messages.push({ role: "assistant", text: "Finished." });
+  };
+  const members = Object.keys(holdings).map((id) => ({ id, profileId: id, label: id, provider: "pi", profile: { id, provider: "pi" } }));
+  Object.assign(f.dependencies, {
+    PoolAttemptFailure,
+    poolCandidates: () => members,
+    piProfileModelKeys: async (profile: { id: string }) => new Set([holdings[profile.id]]),
+    localProviderProfile: () => undefined,
+    listHarnessModels: async () => Object.values(holdings).map((key) => ({ provider: key.split("/")[0], id: key.split("/")[1], thinkingLevels: ["high"] })),
+    getSettings: () => ({ digestAttachments: false, conversationDefaults: { pi: { provider: "openai-codex", modelId: "gpt-6-sol", thinkingLevel: "high" } } }),
+  });
+  return { f, configured, session: () => session };
+}
+
+test("a Pi pool member whose model cannot hold the conversation gets nothing, and the next member takes the turn", async () => {
+  // As on 2026-12-09 (joint-bob-contigos): a team Chief's conversation, last measured at 310,090 tokens on Opus 5.5, failed over to a
+  // Z.ai member on glm-5-turbo (202,752-token window). The turn stopped at its first token, and so did the summary meant to shrink it.
+  const { f, configured, session } = sizedPiPool(310_090, { zai: "zai/glm-5-turbo", codex: "openai-codex/gpt-6-sol" }, { "glm-5-turbo": 202_752, "gpt-6-sol": 400_000 });
+  await runAsAccount(actor("writer"), () => f.exports.dispatch(f.connection, f.queued));
+  assert.deepEqual(f.calls.map((call) => call.profile), ["codex"], "nothing was sent to the member whose model is too small");
+  assert.deepEqual(configured, ["zai:zai/glm-5-turbo", "codex:openai-codex/gpt-6-sol"]);
+  assert.equal(session().modelId, "gpt-6-sol");
+});
+
+test("a Pi pool turn no member's model can hold fails with the reason, as a warning and not a failure report", async () => {
+  const { f } = sizedPiPool(310_090, { zai: "zai/glm-5-turbo" }, { "glm-5-turbo": 202_752 });
+  const reason = /This conversation \(about 310,090 tokens\) is larger than zai\/glm-5-turbo's 202,752-token context window/;
+  const error = await runAsAccount(actor("writer"), () => f.exports.dispatch(f.connection, f.queued)).then(() => assert.fail("no member can run the turn"), (failure: unknown) => failure);
+  assert.match(String(error), reason);
+  assert.deepEqual(f.calls, []);
+  assert.ok(f.events.some((event) => event.type === "promptFailed" && reason.test(event.error)));
+  assert.equal(f.exports.chatErrorFrame(error).warning, true, "shown as a warning, so it is not reported as a fault");
+});
+
+test("Pi skips an automatic compaction its model cannot fit and warns the person instead of reporting a failure", async () => {
+  const { f, session } = sizedPiPool(310_090, { zai: "zai/glm-5-turbo", codex: "openai-codex/gpt-6-sol" }, { "glm-5-turbo": 202_752, "gpt-6-sol": 400_000 });
+  const settings = f.dependencies.getSettings();
+  Object.assign(f.dependencies, {
+    getSettings: () => ({ ...settings, autoCompactThreshold: 70 }),
+    getConversationGoal: async () => undefined,
+    compactHarnessSession: async (_shared: unknown, compact: () => Promise<void>) => compact(),
+    harnessTurnBusy: () => false, updateRecoveryPending: async () => false,
+  });
+  const compactedOn: string[] = [];
+  f.shared.session.compact = async () => { compactedOn.push(session().modelId); };
+  const reports: unknown[][] = [];
+  const consoleError = console.error;
+  console.error = (...args: unknown[]) => { reports.push(args); };
+  try { await runAsAccount(actor("writer"), () => f.exports.drainLoop(f.connection)); }
+  finally { console.error = consoleError; }
+  assert.deepEqual(compactedOn, ["gpt-6-sol"], "no summary is requested from glm-5-turbo; the next one runs on the model that took the turn");
+  assert.deepEqual(reports, []);
+  const warning = f.events.find((event) => event.type === "error" && event.nonFatal === true);
+  assert.equal(warning?.warning, true);
+  assert.match(warning?.error, /^Automatic compaction failed: This conversation \(about 310,090 tokens\) is larger than zai\/glm-5-turbo's 202,752-token context window/);
+  assert.deepEqual(f.calls.map((call) => call.profile), ["codex"], "the queued prompt still runs, on a member whose model holds it");
+  assert.equal(f.shared.turnInFlight, 0);
 });

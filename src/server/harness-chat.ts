@@ -123,6 +123,27 @@ class ModelUnavailableError extends Error {}
  * fix: backend report "Chat command failed in pi:… Error: An update is being prepared" (joint-bob-contigos 2.366.24, 2026-12-09).
  */
 class UpdatePreparingError extends Error {}
+
+/**
+ * A conversation larger than a model's context window: the model can neither answer nor summarize it, because each request
+ * stops at the token cap. Told to the person, not a server fault.
+ * fix: "Automatic compaction failed … Summarization failed: generation hit the token cap" after a team Chief's conversation
+ * (about 310k tokens on Opus 5.5) failed over to Z.ai glm-5-turbo's 202,752-token window (joint-bob-contigos 2.366.39, 2026-12-09).
+ */
+class ContextTooLargeError extends Error {}
+
+function contextTooLarge(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) if (cause instanceof ContextTooLargeError) return true;
+  return false;
+}
+
+/** Why the Pi session's current model cannot hold this conversation, or nothing when it fits or is not measured yet. */
+function contextOverflowReason(session: HarnessSession): string | undefined {
+  const { usedTokens, contextWindow } = session.status().contextUsage ?? {};
+  if (usedTokens === undefined || contextWindow === undefined || usedTokens <= contextWindow) return undefined;
+  const { provider, modelId } = session.settings();
+  return `This conversation (about ${usedTokens.toLocaleString("en-US")} tokens) is larger than ${provider}/${modelId}'s ${contextWindow.toLocaleString("en-US")}-token context window, so that model can neither answer nor compact it. Choose a model with a larger window.`;
+}
 const idleWakes = new Map<string, () => void>();
 const pausedDrains = new Set<string>();
 const stops = new Map<string, Promise<void>>();
@@ -208,6 +229,12 @@ export function armAutoCompactAfterPrompt(session: HarnessSession): void { autoC
 export async function autoCompactBetweenTurns(shared: SharedHarnessSession, threshold: number | null, compact = () => shared.session.compact()): Promise<boolean> {
   const usage = shared.session.status().contextUsage;
   if (threshold === null || !usage || usage.percent < threshold || shared.turnInFlight > 0 || shared.session.isBusy() || autoCompacted.has(shared.session.id)) return false;
+  // Pi's summary request would stop at the token cap; a pool turn moves to a member whose model holds the conversation.
+  const tooLarge = shared.engine === "pi" ? contextOverflowReason(shared.session) : undefined;
+  if (tooLarge) {
+    autoCompacted.add(shared.session.id);
+    throw new ContextTooLargeError(tooLarge);
+  }
   shared.turnInFlight += 1;
   markHarnessInput(shared);
   // A failed attempt counts too: wake-ups poll every two seconds, and retrying a
@@ -552,6 +579,9 @@ export async function promptOnSubscriptionPool(session: HarnessSession, pool: Tu
           await session.configure(chosen);
           await session.preflight();
         }
+        // Nothing is sent to a member whose model cannot hold the conversation; the next member takes the turn.
+        const tooLarge = pool.harnessId === "pi" ? contextOverflowReason(session) : undefined;
+        if (tooLarge) throw new PoolAttemptFailure("unavailable", false, tooLarge, { cause: new ContextTooLargeError(tooLarge) });
         // A Claude member limits each model on its own: one that is rate-limited before answering tries the member's next model.
         const ladder = candidate.provider === "claude"
           ? memberModelLadder(candidate.provider, chosen, await listHarnessModels(pool.harnessId), pool.fallbackModels[candidate.provider])
@@ -2113,7 +2143,7 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
  * fix: client report "You have hit your ChatGPT usage limit (pro plan)" (Ido's Mac, 2026-12-08).
  */
 function expectedChatFailure(error: unknown): boolean {
-  return error instanceof ConversationBusyError || error instanceof AssignmentStoppedError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || error instanceof UpdatePreparingError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error) || usageLimitReached(error);
+  return error instanceof ConversationBusyError || error instanceof AssignmentStoppedError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || error instanceof UpdatePreparingError || contextTooLarge(error) || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error) || usageLimitReached(error);
 }
 
 function chatErrorFrame(error: unknown): { type: "error"; error: string; warning?: true } {

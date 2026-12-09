@@ -93,7 +93,7 @@ test("dynamic Pi models are listed and selectable using only the active profile'
       if (poolProfileContext()?.profileId !== aliceProfile.id) throw new PoolAttemptFailure("unavailable", false, "Model unavailable on this profile");
       assert.deepEqual(settings, selected);
     },
-    preflight: async () => {}, prompt: async () => {},
+    preflight: async () => {}, prompt: async () => {}, status: () => ({}),
   } as unknown as import("../src/harnesses/runtime.js").HarnessSession;
   await runAsAccount(actor("fixture-alice"), () => promptOnSubscriptionPool(session, {
     id: pool.id, name: pool.name, harnessId: "pi", fallbackModels: {}, sameProviderOnly: false,
