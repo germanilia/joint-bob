@@ -30,7 +30,10 @@ export function selectedClaudeEnvironment(environment: NodeJS.ProcessEnv): NodeJ
 }
 export async function withClaudeProfile<T>(projectId: string, conversationId: string | undefined, work: () => Promise<T>): Promise<T> {
   const profile = await projectProviderProfile(projectId, conversationId, "claude");
-  if (!profile) return work();
+  return profile ? withClaudeProviderProfile(profile, work) : work();
+}
+
+export async function withClaudeProviderProfile<T>(profile: ProviderProfile, work: () => Promise<T>): Promise<T> {
   return useProviderProfile(profile, async () => {
     const access = await claudeProfileAccess(profile);
     const execution = await prepareClaudeExecution(profile);

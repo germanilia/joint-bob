@@ -18,10 +18,13 @@ function load(file: string, mocks: Record<string, any>): any {
 
 test("automations without an explicit profile resolve the creator's inherited pool", async () => {
   const requests: any[] = [];
+  let requiredPool = false;
   const pool = { id: "pool", name: "inherited", fallbackModels: {} };
   const boundaries = new Proxy({
     getClusterNode: async () => ({ id: "node" }), clusterV2Database: async () => ({}),
-    projectClusterIds: () => ["cluster"], clusterOfAssistantsProject: () => undefined, memberClusterSubscriptionPools: () => [], poolMemberCompatible: (engine: string, provider: string) => engine === "claude" ? provider === "claude" : engine === "pi", resolveClusterSubscriptionPools: () => [],
+    projectClusterIds: () => ["cluster"], clusterOfAssistantsProject: () => undefined, memberClusterSubscriptionPools: () => [], poolMemberCompatible: (engine: string, provider: string) => engine === "claude" ? provider === "claude" : engine === "pi",
+    resolveClusterSubscriptionPools: () => requiredPool ? [{ clusterId: "cluster", poolOwnerNodeId: "node", poolId: "required", manifest: { members: [{ provider: "claude" }] } }] : [],
+    getMembershipSnapshot: () => ({ body: { members: [{ nodeId: "node" }] } }), getSharingCluster: () => ({ name: "Cluster" }),
     resolveSubscriptionChoice: (account: string, provider: string, scope: any, usage: string) => {
       requests.push({ account, provider, scope, usage });
       return { kind: "pool", pool };
@@ -34,6 +37,9 @@ test("automations without an explicit profile resolve the creator's inherited po
   assert.deepEqual(requests, [{ account: "creator", provider: "claude", scope: { projectId: "project", workspaceId: "workspace", conversationId: "conversation", clusterIds: ["cluster"] }, usage: "automation" }]);
   assert.equal(await resolveSubscriptionPool({ ...request, fixedProfile: true }), undefined);
   assert.equal(requests.length, 1, "an explicit automation profile is not replaced by a personal pool");
+  requiredPool = true;
+  await assert.rejects(resolveSubscriptionPool({ ...request, fixedProfile: true }), /requires a cluster subscription pool/);
+  assert.equal((await resolveSubscriptionPool(request)).id, "required", "the cluster policy still applies to unassigned automations");
 });
 
 for (const scope of ["project", "workspace", "cluster", "none"] as const) {

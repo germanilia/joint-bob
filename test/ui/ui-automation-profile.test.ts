@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
 import { api, signIn } from "../dev-nodes.js";
@@ -8,14 +10,30 @@ import { backToList, dismissAddress, editorTab, fillSetup, newAutomation, openAu
 // At the fixture's 900 px the sidebar leaves the project list one row, under its group's sticky header.
 const roomForProjects = (page: Page) => page.setViewportSize({ width: 1740, height: 1200 });
 
-test("automation pool picker defaults to the current pool and restores an explicit assignment", { timeout: 180_000 }, async t => {
+test("automation pickers follow the selected pool or standalone profile and restore saved choices", { timeout: 180_000 }, async t => {
   const { page, environment, node } = await nativeUiFixture(t);
   const auth = await signIn(environment, node);
   const profile = await api<{ profile: { id: string } }>(node, auth, "POST", "/provider-profiles", { label: "Synthetic automation", provider: "claude" });
   assert.equal(profile.status, 201);
   const created = await api<{ pool: { id: string } }>(node, auth, "POST", "/provider-profiles/pools", { name: "Synthetic pool", profileIds: [profile.body.profile.id], fallbackModels: {} });
   assert.equal(created.status, 201, JSON.stringify(created.body));
-  const poolId = created.body.pool.id;
+  const responderPoolId = created.body.pool.id;
+  const direct = await api<{ profile: { id: string } }>(node, auth, "POST", "/provider-profiles", { label: "Standalone Pi", provider: "pi" });
+  const codex = await api<{ profile: { id: string } }>(node, auth, "POST", "/provider-profiles", { label: "Pooled Codex", provider: "openai-codex" });
+  assert.equal(direct.status, 201);
+  assert.equal(codex.status, 201);
+  const directId = direct.body.profile.id;
+  for (const [id, credentials] of [
+    [directId, { openai: { type: "api_key", key: "fixture-openai" } }],
+    [codex.body.profile.id, { "openai-codex": { type: "oauth", access: "fixture-access", refresh: "fixture-refresh", expires: Date.now() + 3_600_000 } }],
+  ] as const) {
+    const authDir = path.join(node.dataDir, "provider-profile-auth", id);
+    await mkdir(authDir, { recursive: true, mode: 0o700 });
+    await writeFile(path.join(authDir, "auth.json"), JSON.stringify(credentials), { mode: 0o600 });
+  }
+  const pooled = await api<{ pool: { id: string } }>(node, auth, "POST", "/provider-profiles/pools", { name: "Codex only", profileIds: [codex.body.profile.id], fallbackModels: {} });
+  assert.equal(pooled.status, 201);
+  const poolId = pooled.body.pool.id;
   await roomForProjects(page);
   await signInToApp(page, node.url, environment.username, environment.password);
   await openProjectAutomations(page);
@@ -37,20 +55,48 @@ test("automation pool picker defaults to the current pool and restores an explic
   assert.equal(poolBox.height, reasoningBox.height, "pool dropdown matches Reasoning's height");
   assert.equal(await picker.inputValue(), "");
   assert.equal(await picker.locator("option").first().textContent(), "Use my current pool");
+  const harness = page.getByTestId("automation-harness");
+  const model = page.getByTestId("automation-model");
+  const reasoning = page.getByTestId("automation-reasoning");
+  const values = (id: string) => page.getByTestId(id).locator("option").evaluateAll(options => options.map(option => (option as HTMLOptionElement).value).filter(Boolean));
   await picker.selectOption(poolId);
+  assert.deepEqual(await values("automation-harness"), ["pi"], "the pool cannot offer the machine's Claude harness");
+  assert.equal(await harness.inputValue(), "pi");
+  const pooledModels = await values("automation-model");
+  assert.ok(pooledModels.length && pooledModels.every(value => value.startsWith("openai-codex|")), "models from the standalone Pi profile are not in the pool");
+  const catalogue = await api<{ models: Array<{ provider: string; id: string; thinkingLevels: string[] }> }>(node, auth, "GET", "/automations/options");
+  const selected = catalogue.body.models.find(entry => `${entry.provider}|${entry.id}` === (pooledModels[0]));
+  assert.ok(selected);
+  await model.selectOption(pooledModels[0]);
+  assert.deepEqual(await values("automation-reasoning"), selected.thinkingLevels);
+  assert.equal(await reasoning.isEnabled(), true);
+  const outside = catalogue.body.models.find(entry => entry.provider === "openai");
+  assert.ok(outside, "the machine can run an OpenAI model outside the Codex pool");
+  const invalid = await api(node, auth, "POST", "/automations", {
+    name: "Pool mismatch", trigger: "webhook", enabled: false,
+    target: { kind: "project", projectId: node.projects[0].id, engine: "pi" },
+    providerPoolId: poolId, model: { provider: outside.provider, modelId: outside.id },
+  });
+  assert.equal(invalid.status, 400, "the server also refuses a model outside the selected pool");
   await saveAutomation(page);
   await backToList(page);
   await openAutomationRow(page, "Pool test");
   await editorTab(page, "run");
   await pickerLoaded();
   assert.equal(await picker.inputValue(), poolId);
-  await picker.selectOption("");
+  await picker.selectOption({ label: "No pool" });
+  const profilePicker = page.getByTestId("automation-provider-profile");
+  await profilePicker.selectOption(directId);
+  const directModels = await values("automation-model");
+  assert.ok(directModels.length && directModels.every(value => value.startsWith("openai|")), "standalone models come from the selected profile only");
+  assert.notEqual(await model.inputValue(), pooledModels[0], "switching sources drops an incompatible model");
   await saveAutomation(page);
   await backToList(page);
   await openAutomationRow(page, "Pool test");
   await editorTab(page, "run");
   await pickerLoaded();
-  assert.equal(await picker.inputValue(), "");
+  assert.equal(await picker.locator("option:checked").textContent(), "No pool");
+  assert.equal(await profilePicker.inputValue(), directId);
   await backToList(page);
 
   // A webhook has the same picker and the same round trip.
@@ -80,14 +126,14 @@ test("automation pool picker defaults to the current pool and restores an explic
   await page.getByTestId("automation-autoreply-switch").check();
   await page.getByTestId("automation-autoreply-harness").selectOption("claude");
   const responderPool = page.getByTestId("automation-autoreply-pool");
-  await responderPool.locator(`option[value="${poolId}"]`).waitFor({ state: "attached", timeout: 5_000 });
-  await responderPool.selectOption(poolId);
+  await responderPool.locator(`option[value="${responderPoolId}"]`).waitFor({ state: "attached", timeout: 5_000 });
+  await responderPool.selectOption(responderPoolId);
   await saveAutomation(page);
   await backToList(page);
   await openAutomationRow(page, "Pool webhook");
   await editorTab(page, "run");
-  await responderPool.locator(`option[value="${poolId}"]`).waitFor({ state: "attached" });
-  assert.equal(await responderPool.inputValue(), poolId);
+  await responderPool.locator(`option[value="${responderPoolId}"]`).waitFor({ state: "attached" });
+  assert.equal(await responderPool.inputValue(), responderPoolId);
   assert.equal(await picker.inputValue(), "");
 });
 

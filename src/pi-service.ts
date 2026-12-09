@@ -329,6 +329,18 @@ export async function piProfileSubscriptionModels(profile: import("./provider-pr
     .map((model) => ({ ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model) }));
 }
 
+/** The model picker for a named automation profile, including API-key providers. */
+export async function piAutomationProfileModels(profile: import("./provider-profiles/store.js").ProviderProfile) {
+  await ensurePiProviderCatalog();
+  if (profile.provider !== "pi") {
+    const keys = await piProfileModelKeys(profile);
+    return (await catalogProviderModels(profile.provider)).filter(model => keys.has(`${model.provider}/${model.id}`));
+  }
+  const models = (await availablePiProfileModels(profile))
+    .filter(model => !isDeprecatedDefault(model) && !isSupersededGlm(model) && !isRetiredModel(model.provider, model.id));
+  return [...new Map(models.map(model => [`${model.provider}/${model.id}`, { ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model) }])).values()];
+}
+
 async function availablePiProfileModels(profile: import("./provider-profiles/store.js").ProviderProfile, provider?: string) {
   const { profileModelRuntime } = await import("./provider-profiles/service.js");
   const models = [...await (await profileModelRuntime(profile)).getAvailable(provider)];

@@ -297,7 +297,7 @@ export async function openAutomationEditor({ item = null, projectId = null, node
   status.dataset.testid = "automation-status";
 
   const say = (message, kind = "info") => showStatus(status, message, kind);
-  const endpoint = (suffix = "") => `/api/automations${suffix}${nodeQuery(state.nodeId)}`;
+  const endpoint = (suffix = "") => `/api/automations${suffix}${nodeQuery(state.nodeId, suffix.includes("?") ? "&" : "?")}`;
   const url = (suffix = "") => `/api/automations/${encodeURIComponent(state.item.id)}${suffix}${nodeQuery(state.nodeId, suffix.includes("?") ? "&" : "?")}`;
   /** One guarded action at a time; an action asked for while another runs (or from inside it) is ignored. */
   function run(work) {

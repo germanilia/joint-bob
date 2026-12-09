@@ -36,7 +36,11 @@ export function createRunTab(ctx) {
   const reasoningField = field("Reasoning", reasoning, "automation-reasoning");
   const grid = makeNode("div", "atab-grid");
   grid.append(machineField, harnessField, modelField, reasoningField);
-  const pool = createAutomationPoolPicker(reasoningField, "automation-pool", () => ctx.api(ctx.endpoint("/profiles"), { quietStatuses: [503] }));
+  const pool = createAutomationPoolPicker(reasoningField, "automation-pool", () => ctx.api(ctx.endpoint("/profiles?models=1"), { quietStatuses: [503] }), { allowProfile: true });
+  const profile = select();
+  const profileField = field("Provider profile", profile, "automation-provider-profile");
+  pool.element.after(profileField);
+  let sources = null;
   const worktree = switchRow("Fresh worktree each run", "Starts from origin/main in a temporary worktree and removes it after the run. Each run starts its own conversation.", "automation-worktree");
   const preserve = switchRow("Keep files between runs", "Leaves the run's files in place for the next run. Only without a fresh worktree.", "automation-preserve-files");
   const where = card("Where and with what", "", kind.element, conversationField, assistantNote, grid, worktree.row, preserve.row);
@@ -115,27 +119,79 @@ export function createRunTab(ctx) {
 
   // ---- harness, model and reasoning ----
 
-  function fillHarnesses(engine, modelKey, effort) {
-    const { harnesses } = ctx.state.options;
-    harness.replaceChildren(new Option("Machine default", ""), ...harnesses.map((item) => new Option(item.label, item.id)));
-    if (engine && !harnesses.some(({ id }) => id === engine)) harness.add(new Option(`${engine} (unavailable)`, engine));
-    harness.value = engine;
-    renderExecution(modelKey, effort);
+  const restricted = () => Boolean(pool.select.value);
+  const modelKeyOf = (item) => `${item.provider}|${item.id}`;
+
+  function executionOptions() {
+    if (!restricted()) return ctx.state.options;
+    const selected = sources?.pools.find(({ id }) => id === pool.select.value);
+    const ids = new Set(pool.select.value === "none" ? [profile.value] : selected?.members.map(member => member.profileId));
+    const harnesses = new Map(), models = new Map();
+    for (const entry of sources?.catalogues ?? []) {
+      if (!ids.has(entry.profileId) || !entry.models.length) continue;
+      const harnessId = entry.harness.id;
+      harnesses.set(harnessId, entry.harness);
+      for (const model of entry.models) {
+        const key = `${harnessId}|${modelKeyOf(model)}`;
+        const thinkingLevels = [...new Set([...(models.get(key)?.thinkingLevels ?? []), ...model.thinkingLevels])];
+        models.set(key, { ...model, thinkingLevels, harnessId });
+      }
+    }
+    return { harnesses: [...harnesses.values()], models: [...models.values()] };
   }
 
-  function renderExecution(modelKey = "", effort = "") {
-    const { harnesses, models } = ctx.state.options;
+  function fillHarnesses(engine, modelKey, effort, keepUnavailable = false) {
+    const { harnesses } = executionOptions();
+    const locked = kind.value() === "conversation" && conversation.selectedOptions[0]?.dataset.engine;
+    if (locked) engine = locked;
+    const choices = harnesses.map((item) => new Option(item.label, item.id));
+    if (!restricted()) choices.unshift(new Option("Machine default", ""));
+    if (engine && (keepUnavailable || locked) && !choices.some(option => option.value === engine)) choices.push(new Option(`${engine} (unavailable)`, engine));
+    if (!choices.length) choices.push(new Option("No compatible harness", ""));
+    harness.replaceChildren(...choices);
+    if (choices.some(option => option.value === engine)) harness.value = engine;
+    renderExecution(modelKey, effort, keepUnavailable);
+  }
+
+  function renderExecution(modelKey = "", effort = "", keepUnavailable = false) {
+    const { harnesses, models } = executionOptions();
     const engine = harness.value || harnesses[0]?.id;
     const available = models.filter((item) => item.harnessId === engine);
-    const choices = [new Option("Harness default", ""), ...available.map((item) => new Option(item.label, `${item.provider}|${item.id}`))];
-    if (modelKey && !choices.some((option) => option.value === modelKey)) choices.push(new Option(`${modelKey.split("|")[1]} (unavailable)`, modelKey));
+    const choices = available.map((item) => new Option(item.label, modelKeyOf(item)));
+    if (!restricted()) choices.unshift(new Option("Harness default", ""));
+    if (modelKey && keepUnavailable && !choices.some(option => option.value === modelKey)) choices.push(new Option(`${modelKey.split("|")[1]} (unavailable)`, modelKey));
+    if (!choices.length) choices.push(new Option("No compatible model", ""));
     model.replaceChildren(...choices);
-    model.value = modelKey;
-    const selected = available.find((item) => `${item.provider}|${item.id}` === modelKey);
-    const levels = [...(selected?.thinkingLevels?.length ? selected.thinkingLevels : harnesses.find((item) => item.id === engine)?.thinkingLevels || [])];
-    if (effort && !levels.includes(effort)) levels.push(effort);
-    reasoning.replaceChildren(new Option("Harness default", ""), ...levels.filter((level) => level !== "default").map((level) => new Option(level, level)));
-    reasoning.value = effort;
+    if (choices.some(option => option.value === modelKey)) model.value = modelKey;
+    const selected = available.find((item) => modelKeyOf(item) === model.value);
+    const levels = [...(selected?.thinkingLevels ?? (!restricted() ? harnesses.find((item) => item.id === engine)?.thinkingLevels : []) ?? [])];
+    const options = restricted()
+      ? levels.map(level => new Option(level === "default" ? "Model default" : level, level))
+      : [new Option("Harness default", ""), ...levels.filter(level => level !== "default").map(level => new Option(level, level))];
+    if (effort && keepUnavailable && !levels.includes(effort)) options.push(new Option(`${effort} (unavailable)`, effort));
+    if (!options.length) options.push(new Option("No reasoning options", ""));
+    reasoning.replaceChildren(...options);
+    if (options.some(option => option.value === effort)) reasoning.value = effort;
+    else if (restricted() && levels.includes("medium") && !levels.includes("default")) reasoning.value = "medium";
+  }
+
+  function fillProfiles(savedId) {
+    const ready = new Set(sources?.catalogues.filter(entry => entry.models.length).map(entry => entry.profileId));
+    const profiles = sources?.profiles.filter(entry => ready.has(entry.id)) ?? [];
+    profile.replaceChildren(...profiles.map(entry => new Option(entry.label, entry.id)));
+    if (savedId && !profiles.some(entry => entry.id === savedId)) profile.add(new Option("Saved profile (unavailable)", savedId));
+    if (!profile.options.length) profile.add(new Option("No available profiles", ""));
+    if (savedId) profile.value = savedId;
+    profileField.hidden = kind.value() === "assistant" || pool.select.value !== "none";
+  }
+
+  async function refreshSources(item) {
+    sources = null;
+    const loaded = await pool.refresh(item);
+    if (!loaded) return;
+    sources = loaded;
+    fillProfiles(item?.providerProfileId);
+    fillHarnesses(harness.value, model.value, reasoning.value, Boolean(item));
   }
 
   function renderMachine() {
@@ -149,7 +205,7 @@ export function createRunTab(ctx) {
   /** A conversation runs on its own harness, so picking one sets the harness. */
   function syncConversationHarness() {
     const engine = conversation.selectedOptions[0]?.dataset.engine || "";
-    if (engine !== harness.value) fillHarnesses(engine, "", "");
+    if (engine && engine !== harness.value) fillHarnesses(engine, "", "");
   }
 
   /** Conversations an automation can write to: live ones, not read-only copies. */
@@ -182,6 +238,7 @@ export function createRunTab(ctx) {
     const isAssistant = picked === "assistant";
     conversationField.hidden = !isConversation;
     assistantNote.hidden = !isAssistant;
+    profileField.hidden = isAssistant || pool.select.value !== "none";
     harness.disabled = isConversation || isAssistant;
     for (const node of [harnessField, modelField, reasoningField, preserve.row]) node.hidden = isAssistant;
     if (cleanup.input.checked) {
@@ -244,7 +301,12 @@ export function createRunTab(ctx) {
 
   machine.addEventListener("change", () => ctx.run(() => ctx.setNode(machine.value)));
   harness.addEventListener("change", () => renderExecution());
-  model.addEventListener("change", () => renderExecution(model.value));
+  model.addEventListener("change", () => renderExecution(model.value, reasoning.value));
+  pool.select.addEventListener("change", () => {
+    profileField.hidden = pool.select.value !== "none";
+    fillHarnesses(harness.value, model.value, reasoning.value);
+  });
+  profile.addEventListener("change", () => fillHarnesses(harness.value, model.value, reasoning.value));
   conversation.addEventListener("change", syncConversationHarness);
   worktree.input.addEventListener("change", syncKind);
   cleanup.input.addEventListener("change", syncKind);
@@ -265,8 +327,10 @@ export function createRunTab(ctx) {
       conversation.replaceChildren();
       renderMachine();
       machineField.lastChild.textContent = item ? "Use Transfer in the ⋯ menu to move it." : "The machine that stores and runs it.";
-      fillHarnesses(target?.kind === "assistant" ? "" : target?.engine ?? "", item?.model ? `${item.model.provider}|${item.model.modelId}` : "", item?.reasoning ?? "");
-      void pool.refresh(item);
+      const engine = target?.kind === "assistant" ? "" : target?.engine ?? "";
+      const modelKey = item?.model ? `${item.model.provider}|${item.model.modelId}` : "";
+      void refreshSources(item);
+      fillHarnesses(engine, modelKey, item?.reasoning ?? "", Boolean(item));
       worktree.input.checked = item?.runInWorktree ?? true;
       preserve.input.checked = item?.preserveFiles ?? false;
       cleanup.input.checked = item?.cleanupAfterRun ?? false;
@@ -292,13 +356,25 @@ export function createRunTab(ctx) {
       const target = picked === "assistant" ? { kind: "assistant", projectId, assistantId }
         : picked === "conversation" ? { kind: "conversation", projectId, sessionId: conversation.value, engine: conversation.selectedOptions[0].dataset.engine }
           : { kind: "project", projectId, ...(harness.value ? { engine: harness.value } : {}) };
+      const poolChoice = pool.value();
+      const noPool = pool.select.value === "none";
+      const assignment = noPool ? { providerProfileId: profile.value || null, providerPoolId: null } : poolChoice;
+      const saved = ctx.state.item;
+      const unchanged = saved && assignment.providerProfileId === (saved.providerProfileId ?? null)
+        && assignment.providerPoolId === (saved.providerPoolId ?? null) && harness.value === (saved.target.engine ?? "")
+        && model.value === (saved.model ? modelKeyOf({ ...saved.model, id: saved.model.modelId }) : "") && reasoning.value === (saved.reasoning ?? "");
+      if (picked !== "assistant" && restricted() && !unchanged) {
+        const selected = executionOptions().models.find(item => item.harnessId === harness.value && modelKeyOf(item) === model.value);
+        if (!selected) throw new Error(noPool ? "Choose a profile and a model it can run" : "Choose a harness and model available in the selected pool");
+        if (reasoning.value && !selected.thinkingLevels.includes(reasoning.value)) throw new Error("Choose a reasoning level available for this model");
+      }
       const [provider, modelId] = model.value.split("|");
       const chosenModel = picked !== "assistant" && modelId ? { provider, modelId } : null;
       const chosenReasoning = picked === "assistant" ? null : reasoning.value || null;
       // With the machine default harness, a model or reasoning choice is pinned to the first harness so it cannot land on another one.
       if (target.kind === "project" && !target.engine && (chosenModel || chosenReasoning)) target.engine = ctx.state.options.harnesses[0]?.id;
       return {
-        target, model: chosenModel, reasoning: chosenReasoning, ...pool.value(),
+        target, model: chosenModel, reasoning: chosenReasoning, ...assignment,
         runInWorktree: worktree.input.checked, cleanupAfterRun: cleanup.input.checked, preserveFiles: preserve.input.checked, bypassGuardian: bypass.input.checked,
         markForReview: markForReview.input.checked, hideFromHistory: hideFromHistory.input.checked, pauseOnFailure: pauseOnFailure.input.checked,
         autoRespond: readAutoReply(),
@@ -315,10 +391,9 @@ export function createRunTab(ctx) {
     /** Resolves when the machine's pools are in, so a save pressed right after a machine change sees them. */
     onNode() {
       renderMachine();
-      fillHarnesses(harness.value, model.value, reasoning.value);
+      const refreshed = [refreshSources(ctx.state.item)];
       conversationsKey = "";
       syncKind();
-      const refreshed = [pool.refresh(ctx.state.item)];
       if (autoReady) {
         fillAutoReplyModels({ ...selectedModel(arModel), thinkingLevel: arThinking.value });
         refreshed.push(arPool.refresh(ctx.state.item?.autoRespond));

@@ -390,6 +390,7 @@ export async function resolveSubscriptionPool(request: SubscriptionPoolRequest):
     const assignment = assignments[0];
     if (!assignment.manifest) throw new Error("The cluster pool manifest is unavailable");
     const pool = clusterTurnPool(db, local.id, assignment, engine);
+    if (pool && request.fixedProfile && usage === "automation") throw new Error("This project requires a cluster subscription pool; an automation cannot use a standalone profile here");
     if (pool) return pool;
   }
   if (assistantCluster && (request.fixedProfile || !preferred || !accountId)) throw new Error(clusterSubscriptionMissing(db, assistantCluster));
