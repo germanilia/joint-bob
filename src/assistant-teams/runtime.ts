@@ -59,14 +59,16 @@ export async function teamConversation(projectId: string, conversationId: string
     JOIN assistant_team_agents a ON a.team_id=c.team_id AND a.assistant_id=c.assistant_id
     WHERE c.project_id=? AND c.conversation_id=?`).get(projectId, conversationId) as { teamId: string; role: TeamRole; subjectId: string } | undefined ?? null;
 }
-export class AssignmentCancelledError extends TeamError {}
+export class AssignmentStoppedError extends TeamError {}
 export async function validateTeamAssignment(assignment: TeamAssignment) {
   const stored = await getTeamAssignment(assignment.id);
   if (!stored || !isDeepStrictEqual(stored, assignment)) throw new TeamError('Invalid or stale team assignment', 403);
   const member = await requireTeamExecution(stored.teamId, stored.requestedBy);
-  // A person cancelled the work while its prompt still waited in the conversation queue: the prompt is dropped, nothing failed.
-  // fix: "Prompt queue failed in pi:… Assignment is not executable" (Contigos, 2026-12-08).
-  if (stored.state === 'cancelled') throw new AssignmentCancelledError('Team assignment was cancelled', 409);
+  // The work stopped while its prompt still waited in the conversation queue: a person cancelled it, or its outcome became
+  // unknown (a restart or failed wait) and the group was told to /retry. The prompt is dropped and never replayed; nothing failed.
+  // fix: "Prompt queue failed in pi:… Assignment is not executable" (Contigos, 2026-12-08) and "… (uncertain)" (Contigos, 2026-12-09).
+  if (stored.state === 'cancelled') throw new AssignmentStoppedError('Team assignment was cancelled', 409);
+  if (stored.state === 'uncertain') throw new AssignmentStoppedError('Team assignment stopped without a result', 409);
   if (!stored.subjectId || !['accepted', 'queued', 'running'].includes(stored.state)) throw new TeamError(`Assignment is not executable (${stored.state})`, 409);
   const team = await getTeam(stored.teamId);
   const agent = (await listTeamAgents(team.id)).find(a => a.role === stored.role);

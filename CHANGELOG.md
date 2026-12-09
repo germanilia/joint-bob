@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.23 — 2026-12-09
+
+- **A team turn that already stopped without a result no longer sends an error report:** when a team member's turn ended with an unknown outcome, for example after a restart, the team tells its group that the member stopped and offers /retry. If that turn's message still waited in the member's conversation, the conversation later refused it with "Assignment is not executable (uncertain)" and sent an automatic error report. The message is still dropped and never run again, but this is now an expected stop, like a cancelled request, and no report is sent.
+
 ## 2.366.22 — 2026-12-09
 
 - **A Claude organization spend limit is a warning, not an error report:** when Claude answered "You've hit your org's monthly spend limit", the message was shown as an error and sent an automatic error report, because the check for a used-up plan limit did not allow the apostrophe in "org's". It is now treated like any other used-up usage limit: the conversation shows it as a warning, with no error report.

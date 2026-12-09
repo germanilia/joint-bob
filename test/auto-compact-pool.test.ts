@@ -40,7 +40,7 @@ function fixture(selection: "cluster" | "conversation" | "none", failure?: Error
   const connection = { engine: "claude", project: { id: "project", type: "workspace" }, conversationId: "conversation", shared, author: { accountId: "writer" }, socket: {}, readOnly: false };
   const dependencies = {
     flags: {}, onGuardianEvent: () => {},
-    actingAccount, runAsAccount, withPoolProfile, withoutAutomationProfile, runPoolAttempts, classifyPoolAttemptFailure, usageLimitReached, ConversationOwnershipError, QueuedPromptEditorError, AssignmentCancelledError: class extends Error {},
+    actingAccount, runAsAccount, withPoolProfile, withoutAutomationProfile, runPoolAttempts, classifyPoolAttemptFailure, usageLimitReached, ConversationOwnershipError, QueuedPromptEditorError, AssignmentStoppedError: class extends Error {},
     ownerAsActor: (accountId: string) => ({ accountId }), resourceOwner: () => "owner",
     runWithAutomationProfile: (input: any, work: () => any) => withAutomationProfile({ accountId: input.creatorAccountId, profileId: input.providerProfileId }, work),
     poolMemberCompatible, getClusterNode: async () => ({ id: "node", name: "Execution Mac" }), clusterV2Database: async () => ({}), projectClusterIds: () => ["cluster"],

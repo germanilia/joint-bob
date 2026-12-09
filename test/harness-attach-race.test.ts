@@ -110,7 +110,7 @@ function fixture(overrides: Record<string, any> = {}) {
     withGuardianBypass, onGuardianEvent: () => () => {}, pendingGuardianReviews: () => [], decideGuardianReview: () => false, cancelGuardianReviews: () => {},
     DEFAULT_AUTO_RESPOND_INSTRUCTIONS: "", DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS: "",
     // This attachment fixture is an ordinary personal conversation, not a team assignment.
-    teamQueuedTurn: async () => undefined, teamConversation: async () => undefined, AssignmentCancelledError: class extends Error {},
+    teamQueuedTurn: async () => undefined, teamConversation: async () => undefined, AssignmentStoppedError: class extends Error {},
     // Asking other assistants isn't part of attaching to a conversation.
     JOINT_BOB_AGENT_TOOL_NAMES: [], promptStarted: () => {}, promptEnded: () => {},
     // An ordinary public conversation: nothing about it is kept private.
