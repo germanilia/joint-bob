@@ -27,7 +27,7 @@ import { memberClusterSubscriptionPools, poolMemberCompatible, projectClusterIds
 import { automationFallbackPool, getSubscriptionPool, poolCandidates, resolveSubscriptionChoice } from "../provider-profiles/pools.js";
 import { profileSignInRejected, projectProviderProfile } from "../provider-profiles/service.js";
 import { withPoolProfile, type PoolProfileContext } from "../provider-profiles/context.js";
-import { classifyPoolAttemptFailure, memberModelLadder, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts } from "../provider-profiles/pool-execution.js";
+import { classifyPoolAttemptFailure, memberModelLadder, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts, usageLimitReached } from "../provider-profiles/pool-execution.js";
 import { relayGaveNoAnswer, relayWaitsEndOn } from "../provider-profiles/relay-proxy.js";
 import type { ProfileProvider } from "../provider-profiles/store.js";
 import { getConversationRecord, ensureConversationRecord, listConversationSegments, setConversationWorktree } from "../conversation-records.js";
@@ -2073,11 +2073,6 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
  * left to take over: the provider's answer to the person, not a fault. A per-model rate limit is not counted here.
  * fix: client report "You have hit your ChatGPT usage limit (pro plan)" (Ido's Mac, 2026-12-08).
  */
-function usageLimitReached(error: unknown): boolean {
-  const failure = classifyPoolAttemptFailure(error, false);
-  return failure?.reason === "quota" && /usage limit|hit your [\w -]*limit|insufficient_quota|quota[_ -]?(?:exceeded|exhausted)/.test(failure.message.toLowerCase());
-}
-
 function expectedChatFailure(error: unknown): boolean {
   return error instanceof ConversationBusyError || error instanceof AssignmentCancelledError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error) || usageLimitReached(error);
 }

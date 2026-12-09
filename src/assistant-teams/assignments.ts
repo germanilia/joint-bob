@@ -14,6 +14,7 @@ import { TURN_RETRY_DELAYS_MS, teamTurnFailure } from './turn-failure.js';
 import { OPEN_CONVERSATION_DAYS, routeAppMessage, type OpenConversation } from './app-routing.js';
 import { getPersonalAssistantById, getPersonalAssistantTurn, personalAssistantDatabase } from '../personal-assistants.js';
 import { getClusterNode } from '../cluster.js';
+import { usageLimitReached } from '../provider-profiles/pool-execution.js';
 import { runningPromptRequestId } from '../assistant-collaboration/bridge-tools.js';
 import { formatPendingAutomationRequestsForChief, listPendingAutomationRequestsForRoot } from './automations.js';
 import {
@@ -449,6 +450,8 @@ async function dispatch(a:TeamAssignment):Promise<boolean> {
   catch(error){
    // Cancelling while the turn waits in its conversation's queue makes the queue refuse it: an expected stop, not a fault.
    if((await getTeamAssignment(a.id))?.state==='cancelled')console.warn(`Team ${a.role} turn stopped: its request was cancelled`);
+   // A used-up plan is reported to the person by holdFailedTurn; it is not a fault.
+   else if(usageLimitReached(error))console.warn(`Team ${a.role} turn stopped: ${(error as Error).message}`);
    else console.error(`Team ${a.role} turn failed`,error);
    await holdFailedTurn(a,startedAt,error instanceof Error?error.message:String(error));
   }
