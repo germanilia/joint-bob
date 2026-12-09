@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -20,6 +21,7 @@ import { getPersonalAssistant, getPersonalAssistantSourceHistory, savePersonalAs
 import { DEFAULT_GUARDIAN_SETTINGS } from '../src/guardian/rules.js';
 import { PRODUCTION_RULE } from '../src/guardian/production-rule.js';
 import { openNodeDatabase } from "../src/node-database.js";
+import { waitForAssertion } from './async-assertion.js';
 
 test('picked members with free roles keep their own settings; assignment and machine checks precede execution', async () => {
   const db = await teamDatabase(); const host = await getClusterNode();
@@ -99,6 +101,7 @@ test('real team HTTP to queue to synthetic provider: subject continuity, isolati
     const serialized = JSON.stringify(request.messages);
     const lastUser = JSON.stringify([...request.messages].reverse().find((m: any) => m.role === 'user')?.content ?? '');
     if (String(lastUser).includes('HELD_LONG_TASK')) await held;
+    if (lastUser.includes('HELD_RESTART_TASK')) { await once(res, 'close'); return; }
     if (serialized.includes('LIVE_BOB_DELEGATION') && !String(lastUser).includes('stored INTERNAL ONLY child results') && !request.messages.some((m: any) => m.role === 'tool')) {
       if (!request.tools?.some((t: any) => t.function.name === 'mcp__joint_bob__team_delegate')) {
         res.write(chunk({ role: 'assistant', content: `MISSING_TEAM_TOOLS:${JSON.stringify(request.tools?.map((t: any) => t.function.name))}` }, null)); res.write(chunk({}, 'stop')); res.end('data: [DONE]\n\n'); return;
@@ -236,6 +239,25 @@ test('real team HTTP to queue to synthetic provider: subject continuity, isolati
       assert.equal(diagnostic.status, 200);
       assert.equal(diagnostic.body.assignments.find((entry: any) => entry.id === uncertain.id).state, 'uncertain');
       assert.equal(diagnostic.body.work.find((entry: any) => entry.assignmentId === uncertain.id).reason, 'dispatch_outcome_unknown');
+
+      const recoveringRequest = randomUUID();
+      const interrupted = api<any>(node, auth, 'POST', endpoint, { subjectId: 'long', requestId: recoveringRequest, message: 'HELD_RESTART_TASK' }).catch(() => undefined);
+      await waitForAssertion(async () => {
+        assert.ok(requests.some(request => JSON.stringify(request.messages.at(-1)).includes('HELD_RESTART_TASK')));
+        assert.equal(db.prepare("SELECT status FROM update_recoveries WHERE json_extract(checkpoint,'$.requestId')=?").get(recoveringRequest)?.status, 'active');
+      }, 10_000);
+      const exited = once(child, 'exit');
+      child.kill('SIGKILL');
+      await exited;
+      await interrupted;
+      child = await startDevNode(env, node);
+      await waitForAssertion(async () => {
+        const receipt = db.prepare('SELECT status,response FROM personal_assistant_turns WHERE request_id=?').get(recoveringRequest);
+        assert.equal(receipt?.status, 'completed', JSON.stringify(receipt));
+        assert.equal(receipt?.response, 'Team fixture answer');
+      }, 15_000);
+      assert.equal(requests.filter(request => JSON.stringify(request.messages.at(-1)).includes('HELD_RESTART_TASK')).length, 1);
+      assert.equal(requests.filter(request => JSON.stringify(request.messages.at(-1)).includes('A service restart interrupted this turn')).length, 1);
     } finally { db.close(); }
   } finally {
     if (child) await stopDevNode(child);

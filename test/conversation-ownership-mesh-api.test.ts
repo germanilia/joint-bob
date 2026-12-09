@@ -157,13 +157,27 @@ async function exerciseClaudeOwnership(mesh: Mesh, source: SeededNode, destinati
   await assertSpoofRejected(mesh, source, destination, "claude", sessionId);
   await exerciseConcurrentBoundary(mesh, "claude", source, destination, sessionPath, sockets);
   const beforeTakeover = await readFile(sessionPath, "utf8");
+  for (const socket of sockets.splice(0)) socket.terminate();
+  // A row left queued when no browser is open. Use the real queue writer, without running a source-side drain.
+  execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+    import {enqueuePrompt} from './src/prompt-queue.ts';
+    enqueuePrompt(${JSON.stringify(`${mesh.projectId}:${sessionId}`)}, 'Confirmed handoff resumes this queued request', 'Confirmed handoff resumes this queued request', {
+      messageText:'Confirmed handoff resumes this queued request', promptSuffix:'', displaySuffix:'', attachmentPaths:[]
+    });
+  `], { env: { ...process.env, HOME: mesh.environment.home, JOINT_BOB_DATA_DIR: source.dataDir }, stdio: "ignore" });
   // A second click, another window or the page switching by itself asks for the same takeover while it runs.
   const [takeover, repeated] = await Promise.all([1, 2].map(() => takeOwnership(mesh, destination, { sessionPath: `claude:${sessionPath}` })));
   assert.equal(takeover.status, 200, JSON.stringify(takeover.body));
   assert.equal((takeover.body.ownership as Record<string, unknown>).ownerNodeId, destination.nodeId);
   assert.equal(repeated.status, 200, `the repeated takeover joins the one under way: ${JSON.stringify(repeated.body)}`);
   assert.deepEqual(repeated.body.ownership, takeover.body.ownership);
-  assert.equal(await readFile(sessionPath, "utf8"), beforeTakeover);
+  await waitForInvocation(mesh.invocationLog, `claude:${destination.nodeId}`);
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline && !(await readFile(sessionPath, "utf8")).includes("Confirmed handoff resumes this queued request")) await new Promise(resolve => setTimeout(resolve, 20));
+  const after = await readFile(sessionPath, "utf8");
+  assert.ok(after.startsWith(beforeTakeover));
+  assert.match(after.slice(beforeTakeover.length), /Confirmed handoff resumes this queued request/);
+  assert.equal((await readFile(mesh.invocationLog, "utf8")).split("\n").filter(row => row === `claude:${source.nodeId}`).length, 1);
 }
 
 async function exercisePiOwnership(
@@ -188,7 +202,7 @@ async function exercisePiOwnership(
   sockets.push(restartedSocket);
   assert.equal((await prompt(restartedSocket, "write after restart")).type, "textDelta");
   assert.deepEqual((await readFile(invocationLog, "utf8")).trim().split("\n"), [
-    `claude:${source.nodeId}`, `pi:${source.nodeId}`, `pi:${destination.nodeId}`, `pi:${destination.nodeId}`,
+    `claude:${source.nodeId}`, `claude:${destination.nodeId}`, `pi:${source.nodeId}`, `pi:${destination.nodeId}`, `pi:${destination.nodeId}`,
   ]);
   for (const socket of sockets.splice(0)) socket.terminate();
   await stopDevNode(children.pop()!);

@@ -1,19 +1,28 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { getClusterNode } from "../cluster.js";
 import { loadClaudeMessages } from "../claude-service.js";
+import { loadPiMessages } from "../pi-service.js";
+import { readKiroSession } from "../harnesses/kiro/storage.js";
+import { readAntigravitySession } from "../harnesses/antigravity/storage.js";
+import { filterPersonalAssistantTools, finishPersonalAssistantTurn, getPersonalAssistantTurn, personalAssistantSettings, type PersonalAssistant } from "../personal-assistants.js";
+import { teamQueuedTurn } from "../assistant-teams/runtime.js";
+import { productionGuard } from "../guardian/settings.js";
+import { promptEnded, promptStarted } from "../assistant-collaboration/bridge-tools.js";
+import { automationProfileContext as currentAutomationProfile } from "../provider-profiles/context.js";
+import { runWithAutomationProfile } from "./automation-profile.js";
 import { getConversationRecord, listConversationSegments } from "../conversation-records.js";
 import { localUser, userIdForAccount } from "../auth.js";
 import { getProjectLock } from "../project-locks.js";
 import { getHarnessRuntime } from "../harnesses.js";
 import type { HarnessPrompt } from "../harnesses/runtime.js";
-import { runAsAccount } from "../account-context.js";
+import { asNode, runAsAccount } from "../account-context.js";
 import { ownerAsActor, resourceOwner } from "../ownership.js";
 import { resolvePoolModelSettings } from "../provider-profiles/pool-execution.js";
 import { getProject } from "../store.js";
-import { completeUpdateRecovery, failUpdateRecovery, listPendingUpdateRecoveries, trackRecoveryProcess, type UpdateRecoveryRecord } from "../update-recovery.js";
+import { completeUpdateRecovery, failUpdateRecovery, listPendingUpdateRecoveries, settledAssistantRecoveries, trackRecoveryProcess, trackRecoveryTools, type UpdateRecoveryRecord } from "../update-recovery.js";
 import { announceRecoveryConnection, announceSharedConnection, drainHarnessPromptQueue, harnessChatConnections, promptOnSubscriptionPool, resolveRecoverySubscriptionPool } from "./harness-chat.js";
 import { openHarnessSession, sendHarnessStatus, type SharedHarnessSession } from "./harness-sessions.js";
-import { broadcastToProject } from "./realtime.js";
+import { broadcastToProject, send } from "./realtime.js";
 import { claimConversationLocally, requireLocalConversationOwner } from "./sessions-helpers.js";
 import { flags, updateContinuationPrompt } from "./state.js";
 import { claimQueuedPrompt, listQueuedPrompts, promptQueuePaused, setPromptQueuePaused } from "../prompt-queue.js";
@@ -43,7 +52,11 @@ async function recoverChat(record: UpdateRecoveryRecord): Promise<void> {
   const conversation = await getConversationRecord(record.projectId, record.engine, record.sessionId);
   const conversationId = record.checkpoint?.conversationId ?? conversation?.conversationId ?? record.sessionId;
   const key = `${record.projectId}:${conversationId}`;
-  if (record.checkpoint && promptQueuePaused(key)) { await completeUpdateRecovery(record.id); return; }
+  if (record.checkpoint && promptQueuePaused(key)) {
+    if (record.checkpoint.requestId) throw new Error("You stopped the turn");
+    await completeUpdateRecovery(record.id);
+    return;
+  }
   if (record.checkpoint && record.accountId) {
     const userId = userIdForAccount(record.accountId);
     const user = userId ? localUser(userId) : undefined;
@@ -52,22 +65,66 @@ async function recoverChat(record: UpdateRecoveryRecord): Promise<void> {
   // Opening a saved Pi model already needs the turn's app subscription context, not just prompting it.
   // Legacy records without an account resume as the project's owner.
   const actor = ownerAsActor(record.accountId ?? resourceOwner("project", record.projectId));
-  const project = await runAsAccount(actor, () => getProject(record.projectId));
-  if (!project) throw new Error("The project is unavailable to the account that started the interrupted turn.");
-  if (record.checkpoint) {
-    await requireRecoveryDestination(record, conversationId);
-    await checkTurnCheckpoint(record, key);
+  const profile = record.checkpoint?.automationProfile;
+  if (profile && profile.nodeId !== (await getClusterNode()).id) throw new Error("Automation profile belongs to another execution node");
+  const identity = record.checkpoint?.assistant;
+  if (identity && record.checkpoint?.requestId) {
+    const receipt = await getPersonalAssistantTurn(identity.accountId, identity.id, record.checkpoint.requestId);
+    if (receipt?.status === "completed") { await completeUpdateRecovery(record.id); return; }
   }
-  const shared = await runAsAccount(actor, () => openHarnessSession(record.engine, {
-    projectId: record.projectId, cwd: record.cwd, sessionId: record.sessionId, sessionPath: record.sessionPath, conversationId,
-  }));
+  const resume = async () => {
+    const assistant = await recoveryAssistant(record, conversationId);
+    const project = identity?.team ? await asNode(() => getProject(record.projectId)) : await getProject(record.projectId);
+    if (!project) throw new Error("The project is unavailable to the account that started the interrupted turn.");
+    if (record.checkpoint) {
+      await requireRecoveryDestination(record, conversationId);
+      await checkTurnCheckpoint(record, key);
+    }
+    const shared = await openHarnessSession(record.engine, { projectId: record.projectId, cwd: record.cwd, sessionId: record.sessionId, sessionPath: record.sessionPath, conversationId });
+    await resumeRegisteredTurn(record, shared, project.type!, assistant, actor?.accountId ?? null);
+  };
+  await runAsAccount(actor, () => profile
+    ? runWithAutomationProfile({ creatorAccountId: profile.accountId, providerProfileId: profile.profileId, providerPoolId: profile.poolId }, resume)
+    : resume());
+}
+
+async function recoveryAssistant(record: UpdateRecoveryRecord, conversationId: string): Promise<PersonalAssistant | undefined> {
+  const identity = record.checkpoint?.assistant;
+  if (!identity) return undefined;
+  const requestId = record.checkpoint!.requestId;
+  if (!requestId) throw new Error("The interrupted assistant turn has no request identity");
+  const turn = await getPersonalAssistantTurn(identity.accountId, identity.id, requestId);
+  if (turn?.status !== "running") throw new Error("The interrupted assistant request is no longer running");
+  if (identity.team) {
+    const team = await teamQueuedTurn(record.projectId, conversationId, requestId, identity.authorAccountId, identity.accountId, turn.message);
+    if (!team || team.profile.id !== identity.id || await productionGuard(record.projectId) !== "on") throw new Error("The team request no longer has permission to run");
+    return team.profile;
+  }
+  const assistant = await personalAssistantSettings(identity.accountId, record.projectId, record.engine, record.sessionId);
+  if (assistant?.id !== identity.id) throw new Error("The assistant's access to this conversation changed");
+  return assistant;
+}
+
+async function resumeRegisteredTurn(record: UpdateRecoveryRecord, shared: SharedHarnessSession, workspaceId: string, assistant: PersonalAssistant | undefined, actorId: string | null): Promise<void> {
   shared.turnInFlight += 1;
-  shared.turnAccountId = actor?.accountId ?? null;
-  broadcastToProject(record.projectId, { type: "sessionsChanged" });
+  shared.turnAccountId = actorId;
+  const requestId = record.checkpoint?.requestId;
+  const previous = assistant ? shared.session.messages.length : 0;
+  const trackTool = record.checkpoint ? await trackRecoveryTools(record.id) : undefined;
+  const unsubscribe = trackTool && shared.session.subscribe(event => { if (event.type === "toolStart") trackTool(); });
+  if (requestId) promptStarted(shared.projectId, shared.conversationId, requestId);
+  broadcastToProject(shared.projectId, { type: "sessionsChanged" });
   try {
-    await runAsAccount(actor, () => resumeChat(record, shared, project.type!));
+    await resumeChat(record, shared, workspaceId, assistant);
+    if (assistant && requestId) {
+      const answer = shared.session.messages.slice(previous).filter(message => message.role === "assistant" && message.source !== "runtime").at(-1);
+      if (!answer && !record.checkpoint?.assistant?.team) throw new Error("The recovered assistant turn has no confirmed answer");
+      await finishPersonalAssistantTurn(assistant.accountId, assistant.id, requestId, answer?.text ?? "");
+    }
     await completeUpdateRecovery(record.id);
   } finally {
+    unsubscribe?.();
+    if (requestId) promptEnded(shared.projectId, shared.conversationId, requestId);
     shared.turnInFlight -= 1;
     if (!shared.turnInFlight) { shared.turnConnection = null; shared.turnAccountId = null; }
     sendHarnessStatus(shared);
@@ -84,21 +141,25 @@ async function requireRecoveryDestination(record: UpdateRecoveryRecord, conversa
 }
 
 async function checkTurnCheckpoint(record: UpdateRecoveryRecord, key: string): Promise<void> {
-  if (record.engine !== "claude" || !record.processGroupId || process.platform === "win32") {
+  if (!record.processGroupId || process.platform === "win32") {
     throw new Error("Joint Bob could not verify the previous harness stopped. Check the interrupted turn before continuing.");
   }
   try {
     process.kill(-record.processGroupId, 0);
-    throw new Error("The previous Claude process is still running. Check its tasks before continuing.");
+    throw new Error("The previous harness process is still running. Check its tasks before continuing.");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== "ESRCH" && !(code === "EPERM" && process.platform === "darwin")) throw error;
   }
-  const messages = await loadClaudeMessages(record.sessionPath, { includeToolCalls: true });
+  if (!record.sessionPath) throw new Error("The restart interrupted dispatch before its transcript was saved");
+  const messages = await (record.engine === "claude" ? loadClaudeMessages(record.sessionPath, { includeToolCalls: true })
+    : record.engine === "pi" ? loadPiMessages(record.sessionPath, true)
+    : record.engine === "kiro" ? readKiroSession(record.sessionPath.replace(/^kiro:/, "")).then(saved => saved.messages)
+    : readAntigravitySession(record.sessionPath.replace(/^antigravity:/, "")).then(saved => saved.messages));
   const start = messages.findIndex(message => message.role === "user" && message.source !== "runtime" && message.timestamp && message.timestamp >= record.createdAt);
   if (start < 0) throw new Error("The restart interrupted dispatch. Joint Bob could not confirm the original message reached the agent.");
   if (listQueuedPrompts(key).some(prompt => prompt.id === record.id)) claimQueuedPrompt(record.id);
-  if (messages.slice(start + 1).some(message => message.role !== "user")) throw new Error("The restart interrupted the turn after the agent began answering or using tools. Check what finished before continuing.");
+  if (record.toolStarted || messages.slice(start + 1).some(message => message.role !== "user")) throw new Error("The restart interrupted the turn after the agent began answering or using tools. Check what finished before continuing.");
 }
 
 /** The conversation's queue waits while its recovery is pending (drainLoop), so it starts once the record is completed or failed. */
@@ -108,7 +169,7 @@ function drainAfterRecovery(record: UpdateRecoveryRecord): void {
   if (connection) void drainHarnessPromptQueue(connection).catch((error) => console.warn("Post-recovery queue failed", error));
 }
 
-async function resumeChat(record: UpdateRecoveryRecord, shared: SharedHarnessSession, workspaceId: string): Promise<void> {
+async function resumeChat(record: UpdateRecoveryRecord, shared: SharedHarnessSession, workspaceId: string, assistant?: PersonalAssistant): Promise<void> {
   const legacySettings = !record.settings && (record.model !== null || record.effort !== null)
     ? { ...shared.session.settings(), ...(record.model !== null ? { modelId: record.model } : {}), ...(record.effort !== null ? { reasoning: record.effort } : {}) }
     : undefined;
@@ -118,7 +179,11 @@ async function resumeChat(record: UpdateRecoveryRecord, shared: SharedHarnessSes
     await runtime.validateSettings(settings);
     await shared.session.configure(settings);
   }
-  const pool = await resolveRecoverySubscriptionPool(shared, workspaceId);
+  if (assistant) {
+    const names = shared.session.tools().filter(tool => tool.active).map(tool => tool.name);
+    await shared.session.setTools(filterPersonalAssistantTools(names, assistant));
+  }
+  const pool = await resolveRecoverySubscriptionPool(shared, workspaceId, record.checkpoint?.automationProfile ? currentAutomationProfile() : undefined);
   if (!pool) {
     await retryWhileSignInBusy(() => shared.session.preflight());
     await announceRecoveryConnection(shared);
@@ -129,7 +194,10 @@ async function resumeChat(record: UpdateRecoveryRecord, shared: SharedHarnessSes
     const input: HarnessPrompt = { text: prompt, onProcess, beforeStart: async () => {
       if (flags.updatePreparing) throw new Error("An update is being prepared");
       await requireLocalConversationOwner(shared.engine, record.sessionId);
-      if (record.checkpoint) await requireRecoveryDestination(record, record.checkpoint.conversationId);
+      if (record.checkpoint) {
+        await requireRecoveryDestination(record, record.checkpoint.conversationId);
+        await recoveryAssistant(record, record.checkpoint.conversationId);
+      }
       if (flags.updatePreparing) throw new Error("An update is being prepared");
     } };
     await retryWhileSignInBusy(async () => {
@@ -138,6 +206,14 @@ async function resumeChat(record: UpdateRecoveryRecord, shared: SharedHarnessSes
         (candidate) => resolvePoolModelSettings(shared.engine, candidate.provider, initial, undefined, pool.fallbackModels[candidate.provider]), input,
         (candidate) => announceSharedConnection(shared, { pool: { name: pool.name, nodeName: pool.nodeName, clusterName: pool.clusterName }, profile: { label: candidate.label } }));
     });
+  }
+}
+
+export async function reconcileAssistantRecoveryReceipts(): Promise<void> {
+  for (const { checkpoint, response, error } of await settledAssistantRecoveries()) {
+    const { assistant, requestId } = checkpoint;
+    if (!assistant || !requestId || response === null && error === null) continue;
+    await finishPersonalAssistantTurn(assistant.accountId, assistant.id, requestId, response ?? error, error !== null);
   }
 }
 
@@ -151,7 +227,12 @@ export async function recoverPendingUpdateRuns(): Promise<void> {
       console.warn("Update recovery failed", error);
       const message = error instanceof Error ? error.message : "Interrupted turn recovery failed";
       if (record.checkpoint) {
-        recordTurnFailure(record.engine, record.sessionId, message);
+        const { assistant, requestId } = record.checkpoint;
+        if (assistant && requestId) await finishPersonalAssistantTurn(assistant.accountId, assistant.id, requestId, `Interrupted: ${message}`, true);
+        const failure = recordTurnFailure(record.engine, record.sessionId, message);
+        for (const connection of harnessChatConnections) if (connection.project.id === record.projectId && connection.shared.session.id === record.sessionId) {
+          send(connection.socket, { type: "error", nonFatal: true, error: message, turnFailure: { id: failure.id, engine: record.engine, sessionId: record.sessionId } });
+        }
         setPromptQueuePaused(`${record.projectId}:${record.checkpoint.conversationId}`, true);
         broadcastToProject(record.projectId, { type: "sessionsChanged" });
       }

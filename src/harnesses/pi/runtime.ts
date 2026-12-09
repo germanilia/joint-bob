@@ -151,6 +151,8 @@ export class PiSession implements HarnessSession {
       this.folderResources = folderResources;
       const send = async () => {
       await input.beforeStart?.();
+      const pid = this.handle.processId ? this.handle.processId() : process.pid;
+      if (pid) input.onProcess?.(pid, false);
       const previousLastMessage = this.handle.session.messages.at(-1);
       const unsubscribe = this.handle.session.subscribe((event) => {
         if (!started && event.type === "agent_start") {

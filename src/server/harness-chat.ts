@@ -26,13 +26,13 @@ import { clusterV2Database } from "../cluster-v2-store.js";
 import { memberClusterSubscriptionPools, poolMemberCompatible, projectClusterIds, resolveClusterSubscriptionPools, type ClusterSubscriptionPoolAssignment } from "../provider-profiles/pool-sharing.js";
 import { automationFallbackPool, getSubscriptionPool, poolCandidates, resolveSubscriptionChoice } from "../provider-profiles/pools.js";
 import { profileSignInRejected, projectProviderProfile } from "../provider-profiles/service.js";
-import { withPoolProfile, type PoolProfileContext } from "../provider-profiles/context.js";
+import { withPoolProfile, type AutomationProfileContext, type PoolProfileContext } from "../provider-profiles/context.js";
 import { piModelAllowed } from "../pi-model-policy.js";
 import { classifyPoolAttemptFailure, memberModelLadder, PoolAttemptFailure, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts, usageLimitReached } from "../provider-profiles/pool-execution.js";
 import { relayGaveNoAnswer, relayWaitsEndOn } from "../provider-profiles/relay-proxy.js";
 import type { ProfileProvider } from "../provider-profiles/store.js";
 import { getConversationRecord, ensureConversationRecord, listConversationSegments, setConversationWorktree } from "../conversation-records.js";
-import { beginTurnRecovery, completeUpdateRecovery, updateRecoveryPending } from "../update-recovery.js";
+import { beginTurnRecovery, completeUpdateRecovery, failUpdateRecovery, trackRecoveryTools, updateRecoveryPending } from "../update-recovery.js";
 import { claudeSessionFilePath } from "../claude-service.js";
 import type { UsageDifficulty } from "../usage-types.js";
 import { inheritedDifficulty, latestDifficultyForConversation, saveDifficulty } from "../usage-ledger.js";
@@ -449,9 +449,9 @@ function resolveTurnSubscriptionPool(connection: HarnessChatConnection, queued: 
   });
 }
 /** The pool a turn an update interrupted resumes on: the choice of the account it runs as (see recoverChat). */
-export function resolveRecoverySubscriptionPool(shared: SharedHarnessSession, workspaceId: string): Promise<TurnSubscriptionPool | undefined> {
+export function resolveRecoverySubscriptionPool(shared: SharedHarnessSession, workspaceId: string, automation?: AutomationProfileContext): Promise<TurnSubscriptionPool | undefined> {
   return resolveSubscriptionPool({ engine: shared.engine, provider: shared.session.settings().provider, projectId: shared.projectId, workspaceId,
-    conversationId: shared.conversationId, accountId: actingAccount()?.accountId, usage: "interactive", fixedProfile: false });
+    conversationId: shared.conversationId, accountId: automation?.accountId ?? actingAccount()?.accountId, usage: automation ? "automation" : "interactive", fixedProfile: Boolean(automation?.profileId), poolId: automation?.poolId });
 }
 
 const POOL_CONTINUATION_PROMPT = "The subscription account this turn was running on reached its usage limit or lost its sign-in, so the turn moved to another account in the pool. Continue from where it stopped; do not repeat completed side effects.";
@@ -1109,7 +1109,10 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
     let outcome: "completed" | "failed" = "failed";
     let claimed = false;
     let promptSent = false;
-    let checkpointProcess: ((pid: number) => void) | undefined;
+    let checkpointProcess: HarnessPrompt["onProcess"];
+    let checkpointTool: (() => void) | undefined;
+    let recoveryError: string | undefined;
+    let recoverAssistantFrom: number | undefined;
     let stopWatchingAnswer: (() => void) | undefined;
     try {
       origin = (await getClusterNode()).id;
@@ -1152,18 +1155,20 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
         if (allocationOwner) await assertAllocationRecovery(connection, queued, allocationOwner, readRoutingState(queueKey(connection)).mode === "manual", true);
         if (teamTurn) await teamQueuedTurn(connection.project.id, connection.conversationId, queued.requestId, queued.author?.accountId, queued.automationProfile?.accountId, queued.messageText);
         await beforeHarnessStart(connection);
-        // Recovery must not bypass assistant, team or automation execution policies.
         const { session, engine } = connection.shared;
-        if (!checkpointProcess && engine === "claude" && writer && !writer.homeNodeId && !queued.automationProfile && !queued.scheduledAutoRespond && !teamTurn && !assistantSettings && !queued.bypassGuardian) {
+        if (!checkpointProcess && !queued.systemEventId && !queued.bypassGuardian && (writer && !writer.homeNodeId || queued.automationProfile)) {
           const settings = session.settings();
+          if (assistantSettings) recoverAssistantFrom = session.messages.length;
           checkpointProcess = await beginTurnRecovery({ id: queued.id, kind: "chat", engine, projectId: connection.project.id, cwd: connection.cwd, sessionId: session.id,
-            sessionPath: session.file ?? claudeSessionFilePath(connection.cwd, session.id), queuedPrompts: [], model: null, effort: null,
+            sessionPath: session.file ?? (engine === "claude" ? claudeSessionFilePath(connection.cwd, session.id) : ""), queuedPrompts: [], model: null, effort: null,
             settings, accountId: connection.shared.turnAccountId, createdAt: new Date().toISOString(),
-            checkpoint: { conversationId: connection.conversationId } });
+            checkpoint: { conversationId: connection.conversationId, requestId: queued.requestId, automationProfile: queued.automationProfile,
+              ...(assistantSettings && assistantAccountId ? { assistant: { id: assistantSettings.id, accountId: assistantAccountId, team: Boolean(teamTurn), authorAccountId: queued.author?.accountId } } : {}) } });
+          checkpointTool = await trackRecoveryTools(queued.id);
           await beforeHarnessStart(connection);
         }
         promptSent = true;
-      }, onProcess: (pid: number) => checkpointProcess?.(pid), onStarted: () => {
+      }, onProcess: (pid: number, group?: boolean) => checkpointProcess?.(pid, group), onStarted: () => {
         armAutoCompactAfterPrompt(connection.shared.session);
         if (claimed) return;
         claimed = claimQueuedPrompt(queued.id, currentSettings(connection));
@@ -1176,6 +1181,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       } };
       // The answer can come out while a message waits behind it; only background tasks hold the process then.
       stopWatchingAnswer = connection.shared.session.subscribe((event) => {
+        if (event.type === "toolStart" && checkpointTool) { checkpointTool(); checkpointTool = undefined; }
         if (event.type === "status") void startQueuedPastBackgroundTasks(connection).catch(promptQueueFailed(connection));
       });
       if (!pool) await connection.shared.session.prompt(promptInput);
@@ -1199,6 +1205,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       // Another turn (an update recovery, a compaction) started on the harness while this prompt was being
       // prepared. This one never reached it, so it stays queued and the drain starts it once that turn ends.
       // fix: "Prompt queue failed ... Claude session is busy" when an update recovery resumed first (homeserver, 2026-12-04).
+      recoveryError = chatErrorMessage(error);
       const displaced = !promptSent && connection.shared.session.isBusy();
       // An automatic completion may have crossed the harness start boundary even
       // when transport failed before onStarted, so it is retired, never replayed.
@@ -1219,7 +1226,14 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
     } finally {
       stopWatchingAnswer?.();
       try {
-        if (checkpointProcess && (completed || !flags.updatePreparing || promptQueuePaused(queueKey(connection)))) await completeUpdateRecovery(queued.id);
+        if (checkpointProcess && completed) {
+          const messages = recoverAssistantFrom === undefined ? [] : connection.shared.session.messages.slice(recoverAssistantFrom);
+          const answer = messages.filter(message => message.role === "assistant" && message.source !== "runtime").at(-1);
+          await completeUpdateRecovery(queued.id, answer?.text ?? (recoverAssistantFrom !== undefined && teamTurn ? "" : undefined));
+        }
+        else if (checkpointProcess && (!flags.updatePreparing || promptQueuePaused(queueKey(connection)))) {
+          await failUpdateRecovery(queued.id, recoveryError ?? "The turn stopped before completing");
+        }
         if (activeDifficulty && origin) saveDifficulty({ ...activeDifficulty, endedAt: new Date().toISOString(), outcome }, origin);
         if (allocation && allocationOwner) {
           try {

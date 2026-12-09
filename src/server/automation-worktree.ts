@@ -9,6 +9,7 @@ import { getClusterNode } from "../cluster.js";
 import { listConversationRecords } from "../conversation-records.js";
 import { disposeHarnessSession, harnessSessionBusy, harnessSessions } from "./harness-sessions.js";
 import { broadcastToProject, send } from "./realtime.js";
+import { AutomationCommandInterrupted } from "./automation-command.js";
 
 export const automationWorktreeInstruction = "This run has its own temporary Joint Bob worktree, created from origin/main. Do not create another worktree. Finish any required changes through the normal verified merge workflow before your final response. This worktree and all files left in it are removed when the run ends.";
 
@@ -35,7 +36,7 @@ export async function withAutomationWorktree<T>(source: { projectId: string; nam
     throw error;
   } finally {
     try {
-      await removeAutomationWorktree(worktree);
+      if (!(runError instanceof AutomationCommandInterrupted)) await removeAutomationWorktree(worktree);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       const prior = runError === undefined ? "" : `Run failed: ${runError instanceof Error ? runError.message : String(runError)}. `;

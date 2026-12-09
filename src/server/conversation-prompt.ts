@@ -3,8 +3,9 @@ import { actingAccount } from "../account-context.js";
 import type { AutoRespondConfig } from "../conversation-auto-respond.js";
 import { automationRunError } from "../automation-completion.js";
 import { getClusterNode } from "../cluster.js";
-import { getConversationRecord } from "../conversation-records.js";
-import { cancelQueuedPrompt } from "../prompt-queue.js";
+import { getConversationRecord, listConversationSegments } from "../conversation-records.js";
+import { getConversationOwnership } from "../conversation-ownership.js";
+import { cancelQueuedPrompt, listQueuedPrompts, pendingQueueKeys, pendingRequestQueue, promptQueuePaused } from "../prompt-queue.js";
 import { runtimeSocketHeaders } from "./runtime-peers.js";
 import { encodeAuthor, type MessageAuthor } from "../message-authors.js";
 import { findHarnessSession, harnessSessionBusy } from "./harness-sessions.js";
@@ -142,6 +143,49 @@ export async function configureConversation(options: { projectId: string; engine
       else if (steps[step].done(event)) next();
     });
   });
+}
+
+const recoveringQueues = new Set<string>();
+
+/** Reopen an existing dispatch queue, without creating or resending a prompt. */
+export async function wakePersistedConversationQueue(projectId: string, conversationId: string): Promise<{ conversationId: string; sessionId: string; engine: HarnessId } | undefined> {
+  const key = `${projectId}:${conversationId}`;
+  const prompt = listQueuedPrompts(key)[0];
+  if (prompt?.dispatchState !== "pending" || promptQueuePaused(key)) return undefined;
+  const segment = (await listConversationSegments(projectId, conversationId)).at(-1);
+  if (!segment) return undefined;
+  const { id: local } = await getClusterNode();
+  const owner = await getConversationOwnership(segment.engine, segment.sessionId);
+  if (owner ? owner.status !== "owned" || owner.ownerNodeId !== local : segment.originNodeId !== local) return undefined;
+  if (prompt.automationProfile && prompt.automationProfile.nodeId !== local) return undefined;
+  const target = { conversationId, sessionId: segment.sessionId, engine: segment.engine as HarnessId };
+  if (recoveringQueues.has(key)) return target;
+  recoveringQueues.add(key);
+  try {
+    const { url, headers } = await localChatSocket({ ...target, projectId, label: "Queue recovery", worktreeId: segment.worktree?.id, author: prompt.author, automationProfile: prompt.automationProfile });
+    const socket = new WebSocket(url, { headers });
+    const timer = setTimeout(() => socket.close(), 30_000).unref();
+    socket.on("message", data => {
+      const frame = JSON.parse(data.toString()) as { type?: string; readOnly?: boolean; ownership?: unknown; prompts?: unknown[] };
+      if (frame.type === "ready") { clearTimeout(timer); if (frame.readOnly || frame.ownership) socket.close(); }
+      if (frame.type === "queuedPrompts" && !frame.prompts?.length || frame.type === "promptFailed" || frame.type === "error" || frame.type === "stopped") socket.close();
+    });
+    socket.on("error", error => console.warn("Could not reopen the saved conversation queue", error.message));
+    socket.once("close", () => { clearTimeout(timer); recoveringQueues.delete(key); });
+    return target;
+  } catch (error) { recoveringQueues.delete(key); throw error; }
+}
+
+export function wakePersistedRequestQueue(projectId: string, requestId: string): ReturnType<typeof wakePersistedConversationQueue> {
+  const key = pendingRequestQueue(projectId, requestId);
+  return key ? wakePersistedConversationQueue(projectId, key.slice(projectId.length + 1)) : Promise.resolve(undefined);
+}
+
+export async function wakePersistedQueues(): Promise<void> {
+  for (const key of pendingQueueKeys()) {
+    const separator = key.indexOf(":");
+    await wakePersistedConversationQueue(key.slice(0, separator), key.slice(separator + 1)).catch(error => console.warn("Queue recovery failed", error));
+  }
 }
 
 export async function queueConversationPrompt(options: ConversationPromptOptions): Promise<void> {

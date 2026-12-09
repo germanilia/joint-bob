@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getAutoRespond } from "../conversation-auto-respond.js";
-import { followRecoveredRun } from "./automation-recovery.js";
+import { automationRecoveryTarget, followRecoveredRun, recoverAgentRun, recoverCommandRun } from "./automation-recovery.js";
 import { AutomationIncompleteError, completionCheckConfig } from "../automation-completion.js";
 import { automationProfileContext, runWithAutomationProfile } from "./automation-profile.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -30,7 +30,7 @@ import { runPersonalAssistantAutomationTurn } from "./routes/personal-assistants
 import { startTeamAutomationRequest } from "../assistant-teams/assignments.js";
 import { automationCleanupInstruction, automationWorktreeInstruction, withAutomationWorktree } from "./automation-worktree.js";
 import { attachAutomationSecrets, automationResourceContext, bindAutomationConversation } from "./automation-context.js";
-import { runAutomationCommandProcess } from "./automation-command.js";
+import { AutomationCommandInterrupted, runAutomationCommandProcess } from "./automation-command.js";
 
 export async function cronConversationReady(projectId: string, sessionId: string, engine: string): Promise<boolean> {
   const project = await getProject(projectId);
@@ -133,7 +133,7 @@ export async function executeCronRun(task: CronTask, run: CronRun): Promise<void
         const { id, nextRun, lastRun, ...input } = cronStore().get(task.id)!;
         cronStore().update(id, { ...input, enabled: false });
       }
-      transitionAutomationExecution(await clusterV2Database(), run.id, "failed", message);
+      transitionAutomationExecution(await clusterV2Database(), run.id, error instanceof AutomationCommandInterrupted ? "interrupted" : "failed", message);
       cronStore().finish(run.id, "failed", message);
     }
     return;
@@ -225,7 +225,29 @@ export async function startCronScheduler(): Promise<void> {
   await repairScheduleEngines();
   const continuing = new Set<string>();
   for (const task of cronStore().list()) {
-    if (!cronStore().active(task.id) || !task.lastRun?.sessionId || !task.engine) continue;
+    if (!cronStore().active(task.id) || !task.lastRun) continue;
+    const runId = task.lastRun.id;
+    const target = task.executionMode === "command" ? undefined : await automationRecoveryTarget(task.projectId, runId);
+    const recovery = task.executionMode === "command" ? recoverCommandRun(task.projectId, runId) : target ? recoverAgentRun(task.projectId, runId, target) : null;
+    if (recovery) {
+      continuing.add(task.id);
+      void recovery.then(async ({ status, error }) => {
+        if (status !== "succeeded" && task.pauseOnFailure) {
+          const current = cronStore().get(task.id);
+          if (current?.enabled) {
+            const { id, nextRun, lastRun, ...input } = current;
+            cronStore().update(id, { ...input, enabled: false });
+          }
+        }
+        transitionAutomationExecution(await clusterV2Database(), runId, status, error, target?.sessionId, target?.engine);
+        const historyError = status === "interrupted"
+          ? `Node restarted during scheduled run; outcome uncertain. ${error ? `${error} ` : ""}${task.pauseOnFailure ? "Task paused." : "Task will resume at the next scheduled time."}`
+          : error;
+        cronStore().finish(runId, status === "succeeded" ? "succeeded" : "failed", historyError);
+      }).catch(error => console.error("Scheduled run recovery failed", error));
+      continue;
+    }
+    if (!task.lastRun.sessionId || !task.engine) continue;
     const record = await getConversationRecord(task.projectId, task.engine, task.lastRun.sessionId);
     const conversationId = record?.conversationId ?? task.lastRun.sessionId;
     const responder = await getAutoRespond(task.projectId, conversationId);

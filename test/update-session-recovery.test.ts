@@ -23,6 +23,17 @@ test("update recovery records persist queues and stop failed records retrying", 
     await recovery.completeUpdateRecovery(chatRecord.id);
     await recovery.failUpdateRecovery(taskRecord.id, "resume failed");
     assert.deepEqual(await recovery.listPendingUpdateRecoveries(), []);
+
+    const requestId = "run-id";
+    const turn = { ...chatRecord, id: "queue-id", checkpoint: { conversationId: "root", requestId } };
+    const onProcess = await recovery.beginTurnRecovery(turn);
+    onProcess(12345, false);
+    await recovery.recoverInterruptedTurns();
+    assert.equal((await recovery.listPendingUpdateRecoveries())[0].checkpoint?.requestId, requestId);
+    assert.equal(await recovery.turnRecoveryOutcome("project", "root", requestId).then(result => result?.status), "pending");
+    await recovery.completeUpdateRecovery(turn.id);
+    assert.deepEqual({ ...await recovery.turnRecoveryOutcome("project", "root", requestId) }, { status: "completed", error: null });
+    assert.equal(await recovery.turnRecoveryOutcome("other-project", "root", requestId), undefined);
   } finally {
     if (previousDataDir === undefined) delete process.env.JOINT_BOB_DATA_DIR;
     else process.env.JOINT_BOB_DATA_DIR = previousDataDir;

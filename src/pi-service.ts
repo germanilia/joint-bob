@@ -470,7 +470,7 @@ export function simplifyMessages(messages: unknown[]): ChatMessage[] {
 }
 
 /** Converts Pi's branch records while carrying model and thinking changes onto each answer. */
-export function simplifyTranscriptEntries(entries: unknown[]): ChatMessage[] {
+export function simplifyTranscriptEntries(entries: unknown[], includeToolCalls = false): ChatMessage[] {
   let provider = "";
   let modelId = "";
   let reasoning = "";
@@ -499,6 +499,7 @@ export function simplifyTranscriptEntries(entries: unknown[]): ChatMessage[] {
         const block = asRecord(part);
         if (block.type !== "toolCall" || typeof block.id !== "string") continue;
         if (Number.isFinite(recordedAt)) toolStarts.set(block.id, recordedAt);
+        if (includeToolCalls) messages.push({ id: `${index}:${messages.length}`, role: "toolCall", text: "", toolName: String(block.name ?? "tool"), ...(timestamp ? { timestamp } : {}) });
         const target = toolTarget(String(block.name ?? ""), block.arguments);
         if (target) toolTargets.set(block.id, target);
       }
@@ -531,14 +532,14 @@ export function simplifyTranscriptEntries(entries: unknown[]): ChatMessage[] {
 }
 
 /** Reads a Pi transcript file into chat messages without opening a live session. */
-export async function loadPiMessages(sessionPath: string): Promise<ChatMessage[]> {
+export async function loadPiMessages(sessionPath: string, includeToolCalls = false): Promise<ChatMessage[]> {
   const entries: unknown[] = [];
   // In slices: a large transcript is parsed with other work in between, not in one go.
   for await (const lines of jsonlLineSlices(sessionPath)) for (const line of lines) {
     const entry = parseJsonlLineSkippingDamage(line, sessionPath);
     if (entry !== undefined) entries.push(entry);
   }
-  return simplifyTranscriptEntries(entries);
+  return simplifyTranscriptEntries(entries, includeToolCalls);
 }
 
 function piSessionDirectories(cwd: string): Array<string | undefined> {

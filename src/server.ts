@@ -47,8 +47,9 @@ import { prepareForUpdate } from "./server/realtime.js";
 import { harnessSessionBusy, harnessSessions } from "./server/harness-sessions.js";
 import { clusterWorkAllowed, flags, port, server } from "./server/state.js";
 import { browserRuntime, closeBrowserRuntime } from "./server/browser.js";
-import { recoverPendingUpdateRuns } from "./server/update-recovery-runs.js";
+import { reconcileAssistantRecoveryReceipts, recoverPendingUpdateRuns } from "./server/update-recovery-runs.js";
 import { recoverInterruptedTurns } from "./update-recovery.js";
+import { wakePersistedQueues } from "./server/conversation-prompt.js";
 import { relayRuntimeInstance, startRelay, stopRelay } from "./relay/index.js";
 import "./server/schemas.js";
 import "./server/http-auth.js";
@@ -183,6 +184,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   recoverMerges()
     .then(async () => {
       await recoverInterruptedTurns();
+      await reconcileAssistantRecoveryReceipts();
       await cleanupAbandonedByTheWayConversations();
       const retired = await retireUnreachableConversationWorkAfterRestart();
       if (retired) console.log(`Retired ${retired} agent run(s) whose dashboard did not survive the restart`);
@@ -213,6 +215,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     void import('./server/team-follows.js').then(({ watchLocalTeamFollows }) => watchLocalTeamFollows()).catch(error => console.error('Team follows failed to start', error));
     void recoverAutoResponders().catch(error => console.error("Auto reply recovery failed", error));
     void recoverWebhookRuns().catch(error => console.error("Webhook run recovery failed", error));
+    void wakePersistedQueues().catch(error => console.error("Saved conversation queue recovery failed", error));
     void resumeTransferredAutomationCleanup().catch(error => console.error("Transferred automation cleanup recovery failed", error));
     void startCronScheduler().catch(error => console.error("Scheduled task recovery failed; scheduler not started", error));
     startConversationDigests();

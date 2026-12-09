@@ -8,7 +8,7 @@ export interface HarnessPrompt {
   /** Final caller execution fence, run after native preparation and immediately before model execution. */
   beforeStart?: () => Promise<void>;
   /** Save the native process identity before writing any prompt bytes. */
-  onProcess?: (pid: number) => void;
+  onProcess?: (pid: number, processGroup?: boolean) => void;
   onStarted?: () => void;
 }
 export interface HarnessOpenOptions { projectId: string; cwd: string; sessionId: string; sessionPath?: string; conversationId?: string; accountIds?: string[] }

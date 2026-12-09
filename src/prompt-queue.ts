@@ -253,6 +253,17 @@ function remove(db: DatabaseSync, row: Row): QueuedPrompt {
   return promptSchema.parse(JSON.parse(row.prompt));
 }
 
+export function pendingQueueKeys(): string[] {
+  const rows = queueDatabase().prepare(`SELECT DISTINCT queue_key FROM queued_prompts WHERE json_extract(prompt,'$.dispatchState')='pending'`).all() as Array<{ queue_key: string }>;
+  return rows.map(row => row.queue_key);
+}
+
+export function pendingRequestQueue(projectId: string, requestId: string): string | undefined {
+  const row = queueDatabase().prepare(`SELECT queue_key FROM queued_prompts WHERE substr(queue_key,1,length(?) + 1)=? || ':'
+    AND json_extract(prompt,'$.requestId')=? AND json_extract(prompt,'$.dispatchState')='pending'`).get(projectId, projectId, requestId) as { queue_key: string } | undefined;
+  return row?.queue_key;
+}
+
 export function recordQueueSettings(queueKey: string, settings: QueuedSettings): void {
   const db = queueDatabase();
   const key = logicalQueueKey(queueKey);
