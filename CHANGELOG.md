@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.50 — 2026-12-09
+
+- **An automation's own pool runs agents its project's cluster pool cannot:** since 2.366.41, an automation with a selected subscription pool failed every run with "This project requires its cluster subscription pool; the automation selected a different pool" whenever its project's cluster has a required pool, even when that cluster pool has no member for the automation's agent. On the Contigos node a Kiro webhook on its own pool stopped this way, because the cluster pool holds only Pi, Claude and Codex subscriptions. The cluster pool now decides only for agents it can run, the same rule a pinned profile already follows: the Kiro run uses the automation's pool again, and an automation whose agent the cluster pool serves is still refused if it selects another pool.
+
 ## 2.366.49 — 2026-12-09
 
 - **A queued message that changed before you acted on it is a warning, not an error report:** Delete, Edit or Force start on a queued message whose status the page showed out of date (for example a second tap on Delete after the first one already removed it) is refused with "Queued message changed. Its status has been updated; try again if it is still queued." and the page gets the current queue. That refusal was also sent as a server error report, from a Mac running 2.366.47. It now shows as a warning and nothing is reported.

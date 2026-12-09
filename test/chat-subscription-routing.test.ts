@@ -463,6 +463,20 @@ test("an Antigravity turn in a cluster with only Claude/Codex pool subscriptions
   assert.equal(f.events.find(event => event.type === "turnConnection")?.profile?.label, "Local Antigravity");
 });
 
+test("an automation's own pool runs a Kiro turn its project's cluster pool has no Kiro member for", async () => {
+  // As on Contigos 2.366.47 (2026-12-09): "GH AI Tasks" ran Kiro on its own pool in a project whose cluster pool holds only
+  // Pi, Claude and Codex members, and every run failed with "the automation selected a different pool".
+  const f = fixture("relay-pool");
+  const ownPool = { id: "own-pool", name: "own-pool", fallbackModels: {}, members: [{ id: "kiro-account", profileId: "kiro-account", provider: "kiro", label: "kiro-account" }] };
+  Object.assign(f.dependencies, { getSubscriptionPool: (_account: string, id: string) => (assert.equal(id, "own-pool"), ownPool), poolCandidates: (pool: typeof ownPool) => pool.members });
+  const request = { projectId: "project", workspaceId: "workspace", conversationId: "conversation", accountId: "creator", usage: "automation" as const, fixedProfile: false, poolId: "own-pool" };
+  const kiro = await f.exports.resolveSubscriptionPool({ ...request, engine: "kiro", provider: "kiro" });
+  assert.equal(kiro?.id, "own-pool");
+  assert.deepEqual(kiro?.candidates.map((member: { profileId: string }) => member.profileId), ["kiro-account"]);
+  // An agent the cluster pool serves still runs only on it.
+  await assert.rejects(f.exports.resolveSubscriptionPool({ ...request, engine: "claude", provider: "claude" }), /This project requires its cluster subscription pool; the automation selected a different pool/);
+});
+
 test("a Pi pool turn with Claude settings saved before Claude left Pi runs on the model the session opened on", async () => {
   // Uses the real Pi model policy and model switch: the turn used to fail with "Model unavailable in Pi: anthropic/claude-sonnet-5-5".
   const { selectPiSessionModel } = load("pi-session-core.ts", { piModelAllowed });
