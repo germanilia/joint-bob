@@ -41,7 +41,7 @@ const poolEventSchema = z.object({
   username: z.string().regex(/^[0-9a-f]{32}$/),
   id: z.string().uuid(),
   name: z.string().trim().min(1).max(80),
-  members: z.array(memberSchema).min(1),
+  members: z.array(memberSchema),
   fallbackModels: fallbackModelsSchema,
   createdAt: z.string().datetime(),
   deleted: z.boolean(),
@@ -166,6 +166,22 @@ export function listSubscriptionPools(owner: string): SubscriptionPool[] {
   const rows = db.prepare("SELECT * FROM subscription_pools WHERE owner=? AND deleted=0 ORDER BY created_at,rowid").all(owner) as Array<Record<string, unknown>>;
   return rows.map((row) => poolFromRow(db, row));
 }
+export function poolsWithoutProfile(owner: string, profileId: string): SubscriptionPool[] {
+  return listSubscriptionPools(owner).filter((pool) => pool.members.some((member) => member.profileId === profileId)).map((pool) => ({
+    ...pool,
+    members: pool.members.filter((member) => member.profileId !== profileId).map((member, position) => ({ ...member, position })),
+  }));
+}
+
+/** Runs inside the profile deletion transaction. */
+export function removeProfileFromPools(owner: string, profileId: string): void {
+  const db = database();
+  for (const pool of poolsWithoutProfile(owner, profileId)) {
+    writePool(db, pool, false, stamp(db, origin(db)));
+    syncPoolChoices(owner, pool.id, poolProviders(owner, pool));
+  }
+}
+
 export function updateSubscriptionPool(owner: string, id: string, input: unknown): SubscriptionPool {
   const previous = getSubscriptionPool(owner, id);
   const db = database();

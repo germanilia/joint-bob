@@ -502,7 +502,9 @@ function profileCard(profile) {
     const deleting = kiro ? "Its native Kiro sign-in is removed; saved conversation transcripts remain."
       : profile.provider === "antigravity" ? "Its native Google sign-in is removed; saved conversation transcripts remain."
         : "Deleting removes the profile and its sign-in from this node and from your twins.";
-    if (!await confirmAction({ title: `Delete ${profile.label}?`, message: `Remove its assignments and automation choices first. ${deleting}`, destructive: true, confirmLabel: "Delete" })) return;
+    const inPool = pools.some((pool) => pool.members.some((member) => member.profileId === profile.id));
+    const poolNote = inPool ? " The profile will be removed from its pools. Pools with no profiles left will need a replacement before they can run." : "";
+    if (!await confirmAction({ title: `Delete ${profile.label}?`, message: `Clear any assignments that select this profile directly first. ${deleting}${poolNote}`, destructive: true, confirmLabel: "Delete" })) return;
     await api(`/api/provider-profiles/${profile.id}`, { method: "DELETE" }); await loadProviderProfiles();
     if (kiro) await refreshHarnessAvailability();
   }, { icon: "trash", className: "ghost danger profile-action" });

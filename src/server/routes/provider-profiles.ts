@@ -12,7 +12,7 @@ import { clusterV2Database } from "../../cluster-v2-store.js";
 import { clusterManager, signedPost } from "../cluster-v2.js";
 import { ClusterV2HttpError } from "../../cluster-v2-errors.js";
 import { assertProviderProfileDeletable, createProviderProfile, deleteProviderProfile, listProviderProfiles, providerProfile, providerProfileById, poolChoiceSchema, profileSelectionSchema, setProviderProfileSelection, listSubscriptionSelections, listAccessibleProviderProfiles, setProviderProfileShared, twinProviderProfile } from "../../provider-profiles/store.js";
-import { createSubscriptionPool, deleteSubscriptionPool, getSubscriptionPool, listSubscriptionPools, setSubscriptionPoolChoice, updateSubscriptionPool, type SubscriptionPool } from "../../provider-profiles/pools.js";
+import { createSubscriptionPool, deleteSubscriptionPool, getSubscriptionPool, listSubscriptionPools, poolsWithoutProfile, setSubscriptionPoolChoice, updateSubscriptionPool, type SubscriptionPool } from "../../provider-profiles/pools.js";
 import { clusterPoolGranted, setClusterPoolGrant, poolProfileProviderSchema, applyClusterSubscriptionPoolEvent, assignedClusterPoolsForOwner, clusterPoolProfileAuthorized, getClusterSubscriptionPool, parseClusterSubscriptionPoolAssignment, setClusterSubscriptionPool, type ClusterSubscriptionPoolManifest } from "../../provider-profiles/pool-sharing.js";
 import { authorizeClusterPoolUse } from "../../provider-profiles/pool-authorization.js";
 import { localProfileCredential, logoutProfile, onClaudeReadiness, profileAvailability, profileLoginState, startProfileLogin } from "../../provider-profiles/service.js";
@@ -80,13 +80,14 @@ async function pushPoolManifest(): Promise<void> {
   catch (error) { console.warn("Cluster pool manifest push failed", error); }
 }
 
-async function refreshAssignedPoolManifests(ownerId: string, pool: SubscriptionPool): Promise<void> {
+async function refreshAssignedPoolManifests(ownerId: string, pool: SubscriptionPool, removeProfileId?: string): Promise<void> {
   const local = await getClusterNode(), db = await clusterV2Database(), manifest = poolManifest(ownerId, pool);
   for (const assignment of assignedClusterPoolsForOwner(db, local.id, pool.id)) {
     const manager = clusterManager(db, assignment.clusterId);
     if (manager !== local.id) {
       acceptPoolAssignment(db, manager, assignment.clusterId, await signedPost<unknown>(db, local.id, manager, assignment.clusterId, "/api/cluster/v2/subscription-pools/assign", {
-        clusterId: assignment.clusterId, expectedEpoch: assignment.managerEpoch, poolOwnerNodeId: local.id, manifest,
+        clusterId: assignment.clusterId, expectedEpoch: assignment.managerEpoch, poolOwnerNodeId: local.id,
+        ...(removeProfileId ? { poolId: pool.id, removeProfileId } : { manifest }),
       }));
       continue;
     }
@@ -195,8 +196,10 @@ app.delete("/api/provider-profiles/:id", route(async (request, response) => {
   if (loginStatus(selected)?.state === "waiting") throw new Error("A login is in progress");
   const login = await profileLoginState(selected);
   if (!login.signedIn && login.message !== "Sign in on this node") throw new Error(login.message);
+  // Keep the profile and its memberships intact if a cluster manager cannot accept the change.
+  for (const pool of poolsWithoutProfile(selected.owner, selected.id)) await refreshAssignedPoolManifests(selected.owner, pool, selected.id);
   await logoutProfile(selected);
-  deleteProviderProfile(owner(response), selected.id);
+  deleteProviderProfile(selected.owner, selected.id);
   response.json({ ok: true });
 }));
 

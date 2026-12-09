@@ -27,7 +27,11 @@ const snapshotWrapper = z.object({ snapshot: z.unknown() }).strict();
 const descriptorSchema = z.object({ clusterId: uuid, name: z.string(), url: z.string() }).strict();
 const poolAssignmentRequestSchema = z.object({ poolId: uuid, poolOwnerNodeId: uuid.optional(), expectedEpoch: z.number().int().positive() }).strict();
 const poolSupportSchema = z.object({ features: z.array(z.string()) }).strict();
-const poolAssignMachineSchema = z.object({ clusterId: uuid, expectedEpoch: z.number().int().positive(), poolOwnerNodeId: uuid, manifest: z.unknown() }).strict();
+const poolAssignmentHostSchema = z.object({ clusterId: uuid, expectedEpoch: z.number().int().positive(), poolOwnerNodeId: uuid }).strict();
+const poolAssignMachineSchema = z.union([
+  poolAssignmentHostSchema.extend({ manifest: z.object({ poolId: uuid }).passthrough() }),
+  poolAssignmentHostSchema.extend({ poolId: uuid, removeProfileId: uuid }),
+]);
 const poolClearMachineSchema = z.object({ clusterId: uuid, expectedEpoch: z.number().int().positive(), poolOwnerNodeId: uuid, poolId: uuid }).strict();
 const poolAuthorizeMachineSchema = z.object({ clusterId: uuid, poolOwnerNodeId: uuid, poolId: uuid, profileId: uuid, requesterNodeId: uuid }).strict();
 const signedPoolAssignmentSchema = z.object({ assignment: z.unknown(), signerNodeId: uuid, signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/) }).strict();
@@ -441,8 +445,13 @@ app.post("/api/cluster/v2/subscription-pools/assign", handler(async (request, re
   const local = await getClusterNode(), db = await clusterV2Database();
   // Hosts may refresh an existing selection, never select a different pool for the manager.
   const held = getClusterSubscriptionPool(db, payload.clusterId);
-  if (sender !== payload.poolOwnerNodeId || !held || held.poolOwnerNodeId !== sender || held.poolId !== (payload.manifest as ClusterSubscriptionPoolManifest).poolId) throw new ClusterV2HttpError(403, "Only the selected pool host may refresh its manifest");
-  const manifest = (await grantedPoolsAtHost(db, local.id, sender, payload.clusterId)).find(pool => pool.poolId === held.poolId)?.manifest;
+  const poolId = "removeProfileId" in payload ? payload.poolId : payload.manifest.poolId;
+  if (sender !== payload.poolOwnerNodeId || !held?.manifest || held.poolOwnerNodeId !== sender || held.poolId !== poolId) throw new ClusterV2HttpError(403, "Only the selected pool host may refresh its manifest");
+  // The host can remove a credential even after revoking its grant. Only the manager's existing members may remain.
+  const manifest = "removeProfileId" in payload ? {
+    ...held.manifest,
+    members: held.manifest.members.filter(({ profileId }) => profileId !== payload.removeProfileId).map((member, position) => ({ ...member, position })),
+  } : (await grantedPoolsAtHost(db, local.id, sender, payload.clusterId)).find(pool => pool.poolId === held.poolId)?.manifest;
   if (!manifest) throw new ClusterV2HttpError(403, "Pool host revoked this cluster's access");
   const assignment = await assignPoolAtManager(db, local.id, payload.clusterId, sender, manifest, payload.expectedEpoch);
   response.json(signedPoolAssignment(db, local.id, assignment));

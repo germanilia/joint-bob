@@ -65,7 +65,9 @@ test("pool CRUD preserves order, owner, and provider-specific fallback models", 
   assert.equal(updated.name, "Backup");
   assert.deepEqual(updated.members, [{ profileId: aliceCodex.id, position: 0 }, { profileId: aliceClaude.id, position: 1 }]);
   assert.deepEqual(updated.fallbackModels, { claude: "claude-sonnet-4" });
-  assert.throws(() => deleteProviderProfile("pool-alice", aliceClaude.id), /pool/i);
+  deleteProviderProfile("pool-alice", aliceCodex.id);
+  assert.deepEqual(get("pool-alice", pool.id).members, [{ profileId: aliceClaude.id, position: 0 }]);
+  assert.deepEqual(get("pool-alice", pool.id).fallbackModels, { claude: "claude-sonnet-4" });
 });
 
 test("pool harness models are optional and Pi's one model survives saving", () => {

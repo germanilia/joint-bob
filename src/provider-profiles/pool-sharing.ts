@@ -22,7 +22,7 @@ const manifestSchema = z.object({
   poolId: uuid,
   name: z.string().trim().min(1).max(80),
   fallbackModels: fallbackModelsSchema,
-  members: z.array(manifestMemberSchema).min(1),
+  members: z.array(manifestMemberSchema),
 }).strict().superRefine((manifest, context) => {
   const positions = manifest.members.map(({ position }) => position);
   if (new Set(positions).size !== positions.length || positions.some((position) => position >= positions.length)) {

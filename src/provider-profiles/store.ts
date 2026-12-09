@@ -7,6 +7,7 @@ import { resolveDataDirectory } from "../data-directory.js";
 import { adminAccountId, localMemberAccount, resourceOwner } from "../ownership.js";
 import { enqueueReplicationEvent, ensureReplicationSchema, type ReplicationEvent } from "../replication.js";
 import { settingsDatabase } from "../settings-store.js";
+import { removeProfileFromPools } from "./pools.js";
 
 export const profileProviderSchema = z.enum(["claude", "openai-codex", "pi", "kiro", "antigravity"]);
 export const kiroProfileConfigSchema = z.object({
@@ -189,18 +190,19 @@ export function localProviderProfile(id: string): ProviderProfile | undefined {
   return row ? fromRow(row) : undefined;
 }
 
-/** Refuses while anyone still chooses the profile or a live pool holds it. Deleting checks this before signing the profile out. */
+/** Direct selections must be cleared before signing the profile out or deleting it. */
 export function assertProviderProfileDeletable(id: string): void {
   const db = database();
   if (db.prepare("SELECT 1 FROM provider_profile_selections WHERE profile_id=? LIMIT 1").get(id)) throw new Error("Remove this profile's selections before deleting it");
-  const poolTablesExist = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='subscription_pool_members'").get();
-  if (poolTablesExist && db.prepare("SELECT 1 FROM subscription_pool_members m JOIN subscription_pools p ON p.id=m.pool_id WHERE m.profile_id=? AND p.deleted=0 LIMIT 1").get(id)) throw new Error("Remove this profile from its pools before deleting it");
 }
 
 export function deleteProviderProfile(owner: string, id: string): void {
   const profile = providerProfile(owner, id), db = database();
-  assertProviderProfileDeletable(id);
-  transaction(db, () => writeProfile(db, { ...profile, deleted: true }, stamp(db, origin(db))));
+  transaction(db, () => {
+    assertProviderProfileDeletable(id);
+    removeProfileFromPools(owner, id);
+    writeProfile(db, { ...profile, deleted: true }, stamp(db, origin(db)));
+  });
   if (profile.provider === "kiro") rmSync(path.join(resolveDataDirectory(), "kiro-profile-auth", profile.id), { recursive: true, force: true });
   if (profile.provider === "antigravity") rmSync(path.join(resolveDataDirectory(), "provider-profile-auth", profile.id), { recursive: true, force: true });
 }
