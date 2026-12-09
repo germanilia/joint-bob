@@ -279,7 +279,7 @@ export function acceptWebhookCall(webhook: Webhook, call: WebhookCall): void {
     const local = await getClusterNode();
     const workspace = project ? automationWorkspaceIdentity(db, local.id, project.type ?? "personal") : null;
     const tags = workspace ? snapshotAutomationTags(db, workspace.workspaceId, webhook.tags, workspace.ownerNodeId) : [];
-    const targetEngine = webhook.target.kind === "assistant" ? null : webhook.target.engine ?? null;
+    const targetEngine = webhook.executionMode === "command" ? "command" : webhook.target.kind === "assistant" ? null : webhook.target.engine ?? null;
     createAutomationExecution(db, { id: requestId, sourceKind: "webhook", sourceId: webhook.id, sourceName: webhook.name, workspaceId: workspace ? automationWorkspaceKey(workspace) : null, projectId: webhook.target.projectId, ownerNodeId: local.id, engine: targetEngine, requestId, sessionId: webhook.target.kind === "conversation" ? webhook.target.sessionId : null, tags, status: "queued", error: null, acceptedAt: new Date().toISOString(), startedAt: null, finishedAt: null });
     try {
       webhookForDelivery(db, webhook.id, call);

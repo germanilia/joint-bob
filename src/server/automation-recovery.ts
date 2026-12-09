@@ -1,6 +1,7 @@
 // After a restart nothing waits on an automation run any more. Its responder is durable, so the run is picked up from it.
 import { automationRunError } from "../automation-completion.js";
-import { isOpenWebhookRun, transitionAutomationExecution } from "../automation-executions.js";
+import { ensureAutomationExecutionSchema, isOpenWebhookRun, transitionAutomationExecution } from "../automation-executions.js";
+import { getClusterNode } from "../cluster.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
 import { getAutoRespond, listActiveAutoResponders, type AutoRespondState } from "../conversation-auto-respond.js";
 import { listConversationSegments } from "../conversation-records.js";
@@ -25,9 +26,15 @@ export async function followRecoveredRun(state: AutoRespondState): Promise<Error
   return automationRunError(ended);
 }
 
-/** Picks up webhook runs whose responder was still on when the node stopped. Runs that had already stopped are left as they are. */
+/** Follow persisted responders. Commands have no safe replay after the process that launched them is lost. */
 export async function recoverWebhookRuns(): Promise<void> {
+  const startedAt = new Date().toISOString();
   const db = await clusterV2Database();
+  const { id: owner } = await getClusterNode();
+  ensureAutomationExecutionSchema(db);
+  const stranded = db.prepare(`SELECT request_id FROM automation_executions WHERE source_kind='webhook' AND engine='command'
+    AND owner_node_id=? AND status IN ('queued','running') AND accepted_at<?`).all(owner, startedAt) as Array<{ request_id: string }>;
+  for (const { request_id } of stranded) transitionAutomationExecution(db, request_id, "interrupted", "Node restarted during the webhook command; outcome uncertain. Check what ran before retrying.");
   for (const state of await listActiveAutoResponders()) {
     const requestId = state.sourceRequestId;
     if (!requestId || !isOpenWebhookRun(db, requestId)) continue;

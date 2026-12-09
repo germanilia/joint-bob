@@ -8,6 +8,32 @@ import { test } from "node:test";
 
 const schedule = { frequency: "daily" as const, hour: 9, minute: 15, weekday: 1, timezone: "UTC" };
 
+test("restart reports a stranded local webhook command without relaunching it", async () => {
+  const { createAutomationExecution, automationRunOf } = await import("../src/automation-executions.js");
+  const { clusterV2Database } = await import("../src/cluster-v2-store.js");
+  const { getClusterNode } = await import("../src/cluster.js");
+  const { recoverWebhookRuns } = await import("../src/server/automation-recovery.js");
+  const db = await clusterV2Database();
+  const owner = (await getClusterNode()).id;
+  const prior = new Date(Date.now() - 1000).toISOString();
+  function execution(ownerNodeId: string, acceptedAt: string, engine: string | null): string {
+    const id = randomUUID();
+    createAutomationExecution(db, { id, requestId: id, sourceKind: "webhook", sourceId: "fixture", sourceName: "Command", ownerNodeId,
+      projectId: "test-project", workspaceId: null, engine, sessionId: null, tags: [], status: "running", error: null,
+      acceptedAt, startedAt: acceptedAt, finishedAt: null });
+    return id;
+  }
+  const interrupted = execution(owner, prior, "command");
+  const otherNode = execution(randomUUID(), prior, "command");
+  const assistant = execution(owner, prior, null);
+  const agent = execution(owner, prior, "pi");
+  const newCommand = execution(owner, new Date(Date.now() + 1000).toISOString(), "command");
+  await recoverWebhookRuns();
+  assert.equal(automationRunOf(db, interrupted)?.status, "interrupted");
+  assert.match(automationRunOf(db, interrupted)?.error ?? "", /outcome uncertain/i);
+  for (const id of [otherNode, assistant, agent, newCommand]) assert.equal(automationRunOf(db, id)?.status, "running");
+});
+
 test("command automations persist across schedule and webhook triggers without requiring a harness", async () => {
   const { createAutomation, getWebhook, updateAutomation, webhookInputSchema } = await import("../src/webhooks.js");
   const { CronStore, cronInputOf, cronInputSchema } = await import("../src/cron.js");
