@@ -73,7 +73,7 @@ test("a schedule saved without a harness is repaired at startup, so it stops blo
   const db = new DatabaseSync(path.join(resolveDataDirectory(), "node.db"));
   try {
     db.prepare("UPDATE webhooks SET engine=NULL WHERE id=?").run(task.id);
-    assert.throws(() => cronStore().list(), /Harness is not registered on this node/);
+    assert.throws(() => cronStore().list(), /Harness ID is invalid/);
     await repairScheduleEngines();
     assert.ok(cronStore().list().some(entry => entry.id === task.id && entry.engine));
   } finally { db.close(); cronStore().delete(task.id); }
