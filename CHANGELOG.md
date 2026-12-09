@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.32 — 2026-12-09
+
+- **Kiro models load when Kiro is signed in only through a profile, and a Kiro model without the requested effort level still runs:** the model picker and automatic routing asked only the machine's own `kiro-cli` sign-in, so an API-key or IAM Identity Center profile left just "Kiro default". They now fall back to your signed-in Kiro profiles. A turn whose effort level (for example medium) the account does not offer for that model now uses the nearest level it does offer, instead of stopping with "Kiro V3 does not advertise effortLevel=medium for this account".
+
 ## 2.366.31 — 2026-12-09
 
 - **A joined cluster no longer offers to remove a pool it does not manage:** in Settings → Connections → Assignments, a cluster's pool row showed **Remove** on a machine that hosts the pool but only joined the cluster. Removing it was refused with "Only the cluster manager assigns its mandatory pool". The row now says "Managed by the cluster" there, and only the cluster's manager can remove it.

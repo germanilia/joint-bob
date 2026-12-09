@@ -1,6 +1,9 @@
 import { getSettings } from "../../settings.js";
 import { runtimeExec } from "../../account-runtime.js";
-import { kiroProfileLaunch } from "../../kiro-profiles/native.js";
+import { actingAccount } from "../../account-context.js";
+import { kiroProfileLaunch, kiroProfileLoginState } from "../../kiro-profiles/native.js";
+import { adminAccountId } from "../../ownership.js";
+import { listAccessibleProviderProfiles } from "../../provider-profiles/store.js";
 import type { ProviderProfile } from "../../provider-profiles/store.js";
 import { execFile } from "../../subprocess.js";
 import { promisify } from "node:util";
@@ -20,15 +23,21 @@ function requiredString(value: unknown, label: string): string {
   return value;
 }
 
+/** The machine's own `kiro-cli` sign-in first, then the signed-in Kiro profiles this account can use: a node that signs in only through profiles still lists its models. */
 export async function kiroModels(): Promise<HarnessModel[]> {
   if (!getSettings().kiroEnabled) return [];
-  let stdout: string;
+  let stdout: string | undefined;
   try { stdout = await queryKiroCatalogue(); }
-  catch (error) {
-    console.warn("Kiro model discovery unavailable", { code: (error as NodeJS.ErrnoException).code });
-    return [{ provider: "kiro", id: "default", label: "Kiro default", thinkingLevels: kiroThinkingLevels }];
+  catch (error) { console.warn("Kiro model discovery unavailable", { code: (error as NodeJS.ErrnoException).code }); }
+  if (stdout !== undefined) return parseKiroCatalogue(stdout);
+  const owner = actingAccount()?.accountId ?? adminAccountId();
+  const profiles = owner ? listAccessibleProviderProfiles(owner, "interactive").filter((profile) => profile.provider === "kiro") : [];
+  for (const profile of profiles) {
+    try {
+      if ((await kiroProfileLoginState(profile)).signedIn) return await kiroSubscriptionModels(profile);
+    } catch (error) { console.warn("Kiro model discovery with a profile unavailable", { code: (error as NodeJS.ErrnoException).code }); }
   }
-  return parseKiroCatalogue(stdout);
+  return [{ provider: "kiro", id: "default", label: "Kiro default", thinkingLevels: kiroThinkingLevels }];
 }
 
 export async function kiroSubscriptionModels(profile?: ProviderProfile): Promise<HarnessModel[]> {
