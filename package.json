@@ -58,6 +58,7 @@
     "serve:https": "bash scripts/serve-https.sh",
     "test": "node scripts/run-tests.mjs --import ./test/setup.mjs --import tsx --test --test-concurrency=2 test/*.test.ts",
     "test:file": "node scripts/run-tests.mjs --import ./test/setup.mjs --import tsx --test",
+    "test:ci": "npm run test:file -- --test-concurrency=2 --test-timeout=60000 --test-force-exit test/release-health.test.ts test/account-keys-migration.test.ts test/browser-profile-grants-migration.test.ts test/cron-migration.test.ts test/instruction-migration.test.ts test/project-type-migration.test.ts test/queued-prompt-migration.test.ts test/saved-commands-migration.test.ts test/secret-provider-migration.test.ts test/secrets-migration.test.ts test/worktree-default-migration.test.ts",
     "test:ui": "node scripts/run-tests.mjs --import ./test/setup.mjs --import tsx --test --test-concurrency=1 test/ui/*.test.ts",
     "test:all": "npm test && npm run test:ui",
     "typecheck": "tsc --noEmit"

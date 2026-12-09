@@ -63,32 +63,32 @@ async function fixture(t: TestContext, release: Record<string, unknown> | null =
   return { work, git, run, requests };
 }
 
-test("main pushes run tests even when the version is already published", async () => {
+test("PRs and eligible push refs use one smoke and migrations job before publication", async () => {
   const workflow = parse(await readFile(".github/workflows/release.yml", "utf8"));
-  assert.match(workflow.jobs.test.if, /github\.ref == 'refs\/heads\/main' \|\| needs\.version\.outputs\.publish == 'true'/);
-});
-
-test("pull requests run the Release test matrix without publishing", async () => {
-  const workflow = parse(await readFile(".github/workflows/release.yml", "utf8"));
+  assert.deepEqual(Object.keys(workflow.on).sort(), ["pull_request", "push", "workflow_dispatch"]);
   assert.deepEqual(workflow.on.pull_request.branches, ["main"]);
   assert.equal(workflow.jobs.version.if, "github.event_name != 'pull_request'");
-  assert.match(workflow.jobs.test.if, /^!cancelled\(\) && \(github\.event_name == 'pull_request' \|\|/);
-  assert.match(workflow.jobs.release.if, /github\.event_name != 'pull_request'/);
+  const { test: checks, release } = workflow.jobs;
+  assert.match(checks.if, /^!cancelled\(\) && \(github\.event_name == 'pull_request' \|\|/);
+  assert.match(checks.if, /github\.ref == 'refs\/heads\/main' \|\| needs\.version\.outputs\.publish == 'true'/);
+  assert.equal(checks.strategy, undefined);
+  assert.deepEqual(checks.steps.filter((step: { run?: string }) => step.run?.includes("test")).map((step: { run: string }) => step.run), ["npm run test:ci"]);
+  assert.deepEqual(release.needs, ["version", "test"]);
+  assert.equal(release.if, "github.event_name != 'pull_request'");
+  const pack = release.steps.findIndex((step: { name?: string }) => step.name === "Pack and smoke test");
+  const upload = release.steps.findIndex((step: { uses?: string }) => step.uses?.startsWith("softprops/action-gh-release@"));
+  assert.ok(pack >= 0 && pack < upload);
+  assert.match(release.steps[pack].run, /node scripts\/smoke-release-package\.mjs/);
+  assert.equal(release.steps[pack]["continue-on-error"], undefined);
 });
 
-test("CI shards fast main checks and reserves full seeds for nightly and publishable runs", async () => {
-  const workflow = parse(await readFile(".github/workflows/release.yml", "utf8"));
-  const testJob = workflow.jobs.test;
-  assert.deepEqual(workflow.on.schedule, [{ cron: "0 6 * * *" }]);
-  assert.equal(testJob.strategy["fail-fast"], false);
-  assert.deepEqual(testJob.strategy.matrix.shard, [1, 2, 3, 4]);
-  assert.equal(testJob.concurrency.group, "test-${{ github.ref }}-${{ matrix.shard }}");
-  assert.equal(testJob.steps.find((step: { name?: string }) => step.name === "Typecheck").if, "matrix.shard == 1");
-  assert.deepEqual(workflow.jobs.release.needs, ["version", "test"]);
-  assert.equal(testJob.steps.find((step: { name?: string }) => step.name === "Run fast test suite").env.FILE_SYNC_SEEDS, 40);
-  assert.equal(testJob.steps.find((step: { name?: string }) => step.name === "Run fast test suite").if, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.version.outputs.publish != 'true'");
-  assert.equal(testJob.steps.find((step: { name?: string }) => step.name === "Run full test suite").if, "github.event_name != 'push' || github.ref != 'refs/heads/main' || needs.version.outputs.publish == 'true'");
-  assert.match(workflow.jobs.release.if, /github\.event_name != 'schedule'/);
+test("the manual full suite cannot publish", async () => {
+  const workflow = parse(await readFile(".github/workflows/full-tests.yml", "utf8"));
+  assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
+  assert.deepEqual(workflow.permissions, { contents: "read" });
+  assert.deepEqual(Object.keys(workflow.jobs), ["test"]);
+  assert.deepEqual(workflow.jobs.test.strategy.matrix.shard, [1, 2, 3, 4]);
+  assert.ok(workflow.jobs.test.steps.some((step: { run?: string }) => step.run === "node scripts/ci-test.mjs"));
 });
 
 test("a main push prepares the package version for automatic publication", async (t) => {
