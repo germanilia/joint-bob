@@ -32,7 +32,8 @@ import { classifyPoolAttemptFailure, memberModelLadder, PoolAttemptFailure, reso
 import { relayGaveNoAnswer, relayWaitsEndOn } from "../provider-profiles/relay-proxy.js";
 import type { ProfileProvider } from "../provider-profiles/store.js";
 import { getConversationRecord, ensureConversationRecord, listConversationSegments, setConversationWorktree } from "../conversation-records.js";
-import { updateRecoveryPending } from "../update-recovery.js";
+import { beginTurnRecovery, completeUpdateRecovery, updateRecoveryPending } from "../update-recovery.js";
+import { claudeSessionFilePath } from "../claude-service.js";
 import type { UsageDifficulty } from "../usage-types.js";
 import { inheritedDifficulty, latestDifficultyForConversation, saveDifficulty } from "../usage-ledger.js";
 import { classifyForRouting } from "../routing-decision.js";
@@ -564,7 +565,7 @@ export async function promptOnSubscriptionPool(session: HarnessSession, pool: Tu
             await session.configure({ ...chosen, provider: model.provider, modelId, reasoning: nearestReasoning(model.thinkingLevels, chosen.reasoning) });
             await session.preflight();
           }
-          try { await session.prompt(continuing ? { text: POOL_CONTINUATION_PROMPT, beforeStart: input.beforeStart, onStarted: input.onStarted } : input); }
+          try { await session.prompt(continuing ? { text: POOL_CONTINUATION_PROMPT, beforeStart: input.beforeStart, onProcess: input.onProcess, onStarted: input.onStarted } : input); }
           catch (error) { throw classifyPoolAttemptFailure(error, started) ?? error; }
         }, () => session.restorePoolAttempt!(checkpoint!));
       });
@@ -1108,6 +1109,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
     let outcome: "completed" | "failed" = "failed";
     let claimed = false;
     let promptSent = false;
+    let checkpointProcess: ((pid: number) => void) | undefined;
     let stopWatchingAnswer: (() => void) | undefined;
     try {
       origin = (await getClusterNode()).id;
@@ -1146,7 +1148,22 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       const text = `${assistantContext ? `${assistantContext}${toolPolicy}\n\n` : ""}${connection.handoffContext ?? ""}${authored}`;
       const finishSilentReview = queued.requestId && (isScheduledPromptText(queued.promptText) || isSilentWebhookRequest(queued.requestId))
         ? await silentScheduledReview(connection.project, connection.engine, connection.shared.session.id, queued.requestId) : undefined;
-      const promptInput = { text: queued.systemEventId ? internalTaskPrompt(queued.systemEventId, text, queued.waitResult) : text, images: attachments.images, beforeStart: async () => { if (allocationOwner) await assertAllocationRecovery(connection, queued, allocationOwner, readRoutingState(queueKey(connection)).mode === "manual", true); if (teamTurn) await teamQueuedTurn(connection.project.id, connection.conversationId, queued.requestId, queued.author?.accountId, queued.automationProfile?.accountId, queued.messageText); await beforeHarnessStart(connection); promptSent = true; }, onStarted: () => {
+      const promptInput = { text: queued.systemEventId ? internalTaskPrompt(queued.systemEventId, text, queued.waitResult) : text, images: attachments.images, beforeStart: async () => {
+        if (allocationOwner) await assertAllocationRecovery(connection, queued, allocationOwner, readRoutingState(queueKey(connection)).mode === "manual", true);
+        if (teamTurn) await teamQueuedTurn(connection.project.id, connection.conversationId, queued.requestId, queued.author?.accountId, queued.automationProfile?.accountId, queued.messageText);
+        await beforeHarnessStart(connection);
+        // Recovery must not bypass assistant, team or automation execution policies.
+        const { session, engine } = connection.shared;
+        if (!checkpointProcess && engine === "claude" && writer && !writer.homeNodeId && !queued.automationProfile && !queued.scheduledAutoRespond && !teamTurn && !assistantSettings && !queued.bypassGuardian) {
+          const settings = session.settings();
+          checkpointProcess = await beginTurnRecovery({ id: queued.id, kind: "chat", engine, projectId: connection.project.id, cwd: connection.cwd, sessionId: session.id,
+            sessionPath: session.file ?? claudeSessionFilePath(connection.cwd, session.id), queuedPrompts: [], model: null, effort: null,
+            settings, accountId: connection.shared.turnAccountId, createdAt: new Date().toISOString(),
+            checkpoint: { conversationId: connection.conversationId } });
+          await beforeHarnessStart(connection);
+        }
+        promptSent = true;
+      }, onProcess: (pid: number) => checkpointProcess?.(pid), onStarted: () => {
         armAutoCompactAfterPrompt(connection.shared.session);
         if (claimed) return;
         claimed = claimQueuedPrompt(queued.id, currentSettings(connection));
@@ -1202,6 +1219,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
     } finally {
       stopWatchingAnswer?.();
       try {
+        if (checkpointProcess && (completed || !flags.updatePreparing || promptQueuePaused(queueKey(connection)))) await completeUpdateRecovery(queued.id);
         if (activeDifficulty && origin) saveDifficulty({ ...activeDifficulty, endedAt: new Date().toISOString(), outcome }, origin);
         if (allocation && allocationOwner) {
           try {

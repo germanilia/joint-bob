@@ -71,6 +71,7 @@ export interface ClaudeRunOptions {
   // Fires as soon as Claude reports its session id, so callers can mark the
   // conversation running before the turn finishes.
   onSessionId?: (sessionId: string) => void;
+  onProcess?: (pid: number) => void;
 }
 
 function asRecord(value: unknown): UnknownRecord {
@@ -528,7 +529,7 @@ export async function claudeSessionContextUsage(sessionPath: string): Promise<Co
   return (await claudeSessionFacts(filePath, await stat(filePath))).contextUsage;
 }
 
-export async function loadClaudeMessages(sessionPath: string, options?: { contextOnly?: boolean }): Promise<ChatMessage[]> {
+export async function loadClaudeMessages(sessionPath: string, options?: { contextOnly?: boolean; includeToolCalls?: boolean }): Promise<ChatMessage[]> {
   const filePath = resolveClaudeSessionPath(sessionPath);
   const tools = new Map<string, { name: string; target?: ToolTarget; startedAt?: number }>();
   const messages: ChatMessage[] = [];
@@ -570,6 +571,7 @@ export async function loadClaudeMessages(sessionPath: string, options?: { contex
       if (block.type === "tool_use") {
         const name = String(block.name ?? "tool");
         tools.set(String(block.id ?? ""), { name, target: toolTarget(name, block.input), ...(Number.isFinite(recordedAt) ? { startedAt: recordedAt } : {}) });
+        if (options?.includeToolCalls) messages.push({ id: `${index}:${messages.length}`, role: "toolCall", text: "", toolName: name, ...stamp });
       }
       if (block.type !== "tool_result") continue;
       const result = blockText(block.content);
@@ -706,6 +708,10 @@ export function runClaudePrompt(options: ClaudeRunOptions): ClaudeRunHandle {
   // fails through "close" with its stderr; the broken pipe must not become an uncaught error
   // that takes the whole node down.
   child.stdin.on("error", () => {});
+  if (child.pid && options.onProcess) {
+    try { options.onProcess(child.pid); }
+    catch (error) { child.kill(); child.stdin.end(); throw error; }
+  }
   child.stdin.write(options.prompt);
   child.stdin.end();
 

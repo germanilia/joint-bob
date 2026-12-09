@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
-import { rm, writeFile } from "node:fs/promises";
+import { appendFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import WebSocket from "ws";
@@ -8,6 +8,8 @@ import WebSocket from "ws";
 import { freePort } from "./dev-nodes.js";
 import { configure, environment, gatedClaude, killNode, login, openChat, queuedTexts, spawnNode, temporaryRoot, waitFor, waitForInvocations } from "./queued-prompt-harness.js";
 import { openNodeDatabase } from "../src/node-database.js";
+
+const continuation = "A service restart interrupted this turn. Continue the unfinished work from the transcript. Do not repeat actions whose outcome is uncertain.";
 
 for (const state of ["pending", "paused", "uncertain"] as const) test(`a queued prompt in the ${state} state can recover after a node crash`, async () => {
   const root = await temporaryRoot("joint-bob-queue-restart-");
@@ -62,6 +64,10 @@ for (const state of ["pending", "paused", "uncertain"] as const) test(`a queued 
       socket.send(JSON.stringify({ type: "forceStartQueuedPrompt", queueId: queued.id, queueRevision: queued.revision }));
     }
 
+    if (state !== "paused") {
+      await waitForInvocations(["first", continuation]);
+      await writeFile(`${process.env.JOINT_BOB_FAKE_GATE}.${continuation}`, "");
+    }
     let expected = "second";
     if (state === "uncertain") {
       const [queued] = reopened.messages.find(message => message.type === "queuedPrompts")!.prompts as Array<{ id: string; revision: number; starting: boolean; uncertain: boolean }>;
@@ -72,10 +78,89 @@ for (const state of ["pending", "paused", "uncertain"] as const) test(`a queued 
       await waitFor(reopened.messages, () => reopened.messages.some(message => message.type === "queuedPromptEdited" && message.text === expected));
     }
     await writeFile(`${process.env.JOINT_BOB_FAKE_GATE}.${expected}`, "");
-    await waitForInvocations(["first", expected]);
+    await waitForInvocations(state === "paused" ? ["first", expected] : ["first", continuation, expected]);
     await waitFor(reopened.messages, () => reopened.messages.some((message) => message.type === "promptCompleted"));
     assert.ok(reopened.messages.filter((message) => message.type === "textDelta").map((message) => message.text).join("").includes(expected));
   } finally {
+    socket?.terminate();
+    await killNode(node);
+    process.env = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a turn already sent to Claude resumes after a crash without anyone opening the chat", async () => {
+  const root = await temporaryRoot("joint-bob-turn-restart-");
+  const previous = { ...process.env };
+  Object.assign(process.env, environment(root));
+  let node: ChildProcess | undefined;
+  let socket: WebSocket | undefined;
+  try {
+    const executable = await gatedClaude(root);
+    const port = await freePort();
+    const baseUrl = `http://127.0.0.1:${port}`;
+    node = await spawnNode(root, port);
+    const fixture = await configure(baseUrl, root, executable);
+    const chat = openChat(baseUrl, fixture.cookie, fixture.projectId, "claude:new");
+    socket = chat.socket;
+    await waitFor(chat.messages, () => chat.messages.some(frame => frame.type === "ready"));
+    socket.send(JSON.stringify({ type: "prompt", message: "first" }));
+    await waitFor(chat.messages, () => chat.messages.some(frame => frame.type === "promptStarted"));
+    socket.terminate();
+    await killNode(node);
+    node = await spawnNode(root, await freePort());
+    await waitForInvocations(["first", continuation], 8000);
+    await writeFile(`${process.env.JOINT_BOB_FAKE_GATE}.${continuation}`, "");
+  } finally {
+    socket?.terminate();
+    await killNode(node);
+    process.env = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+for (const blocker of ["tool", "live process"] as const) test(`a crash with an uncertain ${blocker} needs attention instead of continuing blindly`, async () => {
+  const root = await temporaryRoot("joint-bob-blocked-restart-");
+  const previous = { ...process.env };
+  Object.assign(process.env, environment(root));
+  let node: ChildProcess | undefined;
+  let socket: WebSocket | undefined;
+  let orphanGroup: number | undefined;
+  try {
+    const executable = await gatedClaude(root);
+    const firstPort = await freePort();
+    const url = `http://127.0.0.1:${firstPort}`;
+    node = await spawnNode(root, firstPort, blocker === "live process" ? { JOINT_BOB_FAKE_ORPHAN_CLAUDE: "1" } : {});
+    const fixture = await configure(url, root, executable);
+    const opened = openChat(url, fixture.cookie, fixture.projectId, "claude:new");
+    socket = opened.socket;
+    await waitFor(opened.messages, () => opened.messages.some(frame => frame.type === "ready"));
+    socket.send(JSON.stringify({ type: "prompt", message: "first" }));
+    await waitFor(opened.messages, () => opened.messages.some(frame => frame.type === "promptStarted") && opened.messages.some(frame => frame.type === "sessionFile"));
+    const transcript = String(opened.messages.find(frame => frame.type === "sessionFile")!.sessionFile).replace(/^claude:/, "");
+    if (blocker === "live process") {
+      const db = openNodeDatabase(path.join(root, "data", "node.db"), { readOnly: true });
+      try { orphanGroup = Number(db.prepare("SELECT process_group_id FROM update_recoveries WHERE engine='claude'").get()?.process_group_id); }
+      finally { db.close(); }
+      assert.ok(orphanGroup > 0);
+    }
+    socket.terminate();
+    await killNode(node);
+    if (blocker === "tool") await appendFile(transcript, JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), message: { role: "assistant", content: [{ type: "tool_use", id: "fixture-call", name: "Bash", input: { command: "echo fixture" } }] } }) + "\n");
+    const port = await freePort();
+    node = await spawnNode(root, port);
+    const db = openNodeDatabase(path.join(root, "data", "node.db"), { readOnly: true });
+    try {
+      const state = db.prepare("SELECT status, last_error FROM update_recoveries WHERE engine = 'claude'");
+      await waitFor([], () => state.get()?.status === "failed", 5000);
+      assert.match(String(state.get()?.last_error), blocker === "tool" ? /using tools/ : /still running/);
+      await waitForInvocations(["first"]);
+    } finally { db.close(); }
+  } finally {
+    if (orphanGroup) {
+      try { process.kill(-orphanGroup, "SIGKILL"); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
+    }
     socket?.terminate();
     await killNode(node);
     process.env = previous;
@@ -138,7 +223,8 @@ test("a prompt queued before native initialization survives a crash under its re
     assert.deepEqual(queuedTexts(reopened.messages), ["second"]);
 
     await writeFile(`${process.env.JOINT_BOB_FAKE_GATE}.second`, "");
-    await waitForInvocations(["first", "second"]);
+    await writeFile(`${process.env.JOINT_BOB_FAKE_GATE}.${continuation}`, "");
+    await waitForInvocations(["first", continuation, "second"]);
     await waitFor(reopened.messages, () => reopened.messages.some((message) => message.type === "promptCompleted"));
     assert.ok(reopened.messages.filter((message) => message.type === "textDelta").map((message) => message.text).join("").includes("second"));
   } finally {

@@ -48,6 +48,7 @@ import { harnessSessionBusy, harnessSessions } from "./server/harness-sessions.j
 import { clusterWorkAllowed, flags, port, server } from "./server/state.js";
 import { browserRuntime, closeBrowserRuntime } from "./server/browser.js";
 import { recoverPendingUpdateRuns } from "./server/update-recovery-runs.js";
+import { recoverInterruptedTurns } from "./update-recovery.js";
 import { relayRuntimeInstance, startRelay, stopRelay } from "./relay/index.js";
 import "./server/schemas.js";
 import "./server/http-auth.js";
@@ -181,6 +182,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }).catch(() => undefined);
   recoverMerges()
     .then(async () => {
+      await recoverInterruptedTurns();
       await cleanupAbandonedByTheWayConversations();
       const retired = await retireUnreachableConversationWorkAfterRestart();
       if (retired) console.log(`Retired ${retired} agent run(s) whose dashboard did not survive the restart`);

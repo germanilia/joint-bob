@@ -28,6 +28,9 @@ export interface UpdateRecoveryRecord {
   settings?: HarnessModelSettings;
   /** The account the interrupted turn acted as; its subscription choice (a pool) applies on recovery. */
   accountId?: string | null;
+  /** Present on turns recorded before dispatch, not legacy update snapshots. */
+  checkpoint?: { conversationId: string };
+  processGroupId?: number;
   createdAt: string;
 }
 
@@ -46,9 +49,40 @@ async function recoveryDatabase(): Promise<DatabaseSync> {
     const columns = db.prepare("PRAGMA table_info(update_recoveries)").all() as unknown as Array<{ name: string }>;
     if (!columns.some((column) => column.name === "settings")) db.exec("ALTER TABLE update_recoveries ADD COLUMN settings TEXT");
     if (!columns.some((column) => column.name === "account_id")) db.exec("ALTER TABLE update_recoveries ADD COLUMN account_id TEXT");
+    if (!columns.some((column) => column.name === "checkpoint")) db.exec("ALTER TABLE update_recoveries ADD COLUMN checkpoint TEXT");
+    if (!columns.some((column) => column.name === "process_group_id")) db.exec("ALTER TABLE update_recoveries ADD COLUMN process_group_id INTEGER");
     return db;
   })();
   return databasePromise;
+}
+
+function insertRecovery(db: DatabaseSync, record: UpdateRecoveryRecord, status: "active" | "pending"): void {
+  db.prepare(`INSERT INTO update_recoveries (id, kind, engine, project_id, cwd, session_id, session_path, queued_prompts, model, effort, settings, account_id, checkpoint, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(record.id, record.kind, record.engine, record.projectId, record.cwd, record.sessionId, record.sessionPath, JSON.stringify(record.queuedPrompts), record.model, record.effort, record.settings ? JSON.stringify(record.settings) : null, record.accountId ?? null, record.checkpoint ? JSON.stringify(record.checkpoint) : null, status, record.createdAt, record.createdAt);
+}
+
+export async function beginTurnRecovery(record: UpdateRecoveryRecord): Promise<(pid: number) => void> {
+  insertRecovery(await recoveryDatabase(), record, "active");
+  return trackRecoveryProcess(record.id);
+}
+
+/** The harness saves the child identity synchronously before delivering the prompt. */
+export async function trackRecoveryProcess(id: string): Promise<(pid: number) => void> {
+  const db = await recoveryDatabase();
+  const update = db.prepare("UPDATE update_recoveries SET process_group_id=? WHERE id=? AND status IN ('active','pending')");
+  return (pid) => { if (!update.run(pid, id).changes) throw new Error("Turn recovery record not found"); };
+}
+
+/** Only called before accepting connections, when no local dispatch can own these rows. */
+export async function recoverInterruptedTurns(): Promise<void> {
+  const db = await recoveryDatabase();
+  db.prepare("UPDATE update_recoveries SET status = 'pending' WHERE status = 'active'").run();
+}
+
+export async function activeTurnRecovery(projectId: string, engine: HarnessId, sessionId: string): Promise<boolean> {
+  const db = await recoveryDatabase();
+  return Boolean(db.prepare("SELECT 1 FROM update_recoveries WHERE status = 'active' AND project_id=? AND engine=? AND session_id=?").get(projectId, engine, sessionId));
 }
 
 export async function saveUpdateRecoveries(records: UpdateRecoveryRecord[]): Promise<void> {
@@ -56,8 +90,7 @@ export async function saveUpdateRecoveries(records: UpdateRecoveryRecord[]): Pro
   db.exec("BEGIN IMMEDIATE");
   try {
     db.prepare("DELETE FROM update_recoveries WHERE status = 'pending'").run();
-    const insert = db.prepare("INSERT INTO update_recoveries (id, kind, engine, project_id, cwd, session_id, session_path, queued_prompts, model, effort, settings, account_id, status, last_error, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, ?)");
-    for (const record of records) insert.run(record.id, record.kind, record.engine, record.projectId, record.cwd, record.sessionId, record.sessionPath, JSON.stringify(record.queuedPrompts), record.model, record.effort, record.settings ? JSON.stringify(record.settings) : null, record.accountId ?? null, record.createdAt, record.createdAt);
+    for (const record of records) insertRecovery(db, record, "pending");
     db.exec("COMMIT");
   } catch (error) { db.exec("ROLLBACK"); throw error; }
 }
@@ -65,11 +98,12 @@ export async function saveUpdateRecoveries(records: UpdateRecoveryRecord[]): Pro
 const recoverySettingsSchema = z.object({
   provider: z.string().min(1), modelId: z.string().min(1), reasoning: z.string(), enabledTools: z.array(z.string()).optional(),
 }).strict();
-interface RecoveryRow { id: string; kind: UpdateRecoveryKind; engine: UpdateRecoveryEngine; project_id: string; cwd: string; session_id: string; session_path: string; queued_prompts: string; model: string | null; effort: string | null; settings: string | null; account_id: string | null; created_at: string; }
+const checkpointSchema = z.object({ conversationId: z.string() });
+interface RecoveryRow { id: string; kind: UpdateRecoveryKind; engine: UpdateRecoveryEngine; project_id: string; cwd: string; session_id: string; session_path: string; queued_prompts: string; model: string | null; effort: string | null; settings: string | null; account_id: string | null; checkpoint: string | null; process_group_id: number | null; created_at: string; }
 export async function listPendingUpdateRecoveries(): Promise<UpdateRecoveryRecord[]> {
   const db = await recoveryDatabase();
   const rows = db.prepare("SELECT * FROM update_recoveries WHERE status = 'pending' ORDER BY created_at, id").all() as unknown as RecoveryRow[];
-  return rows.map((row) => ({ id: row.id, kind: row.kind, engine: row.engine, projectId: row.project_id, cwd: row.cwd, sessionId: row.session_id, sessionPath: row.session_path, queuedPrompts: JSON.parse(row.queued_prompts) as string[], model: row.model, effort: row.effort, ...(row.settings ? { settings: recoverySettingsSchema.parse(JSON.parse(row.settings)) } : {}), ...(row.account_id ? { accountId: row.account_id } : {}), createdAt: row.created_at }));
+  return rows.map((row) => ({ id: row.id, kind: row.kind, engine: row.engine, projectId: row.project_id, cwd: row.cwd, sessionId: row.session_id, sessionPath: row.session_path, queuedPrompts: JSON.parse(row.queued_prompts) as string[], model: row.model, effort: row.effort, ...(row.settings ? { settings: recoverySettingsSchema.parse(JSON.parse(row.settings)) } : {}), ...(row.account_id ? { accountId: row.account_id } : {}), ...(row.checkpoint ? { checkpoint: checkpointSchema.parse(JSON.parse(row.checkpoint)) } : {}), ...(row.process_group_id === null ? {} : { processGroupId: row.process_group_id }), createdAt: row.created_at }));
 }
 
 /** Whether an update interrupted this conversation's turn and its recovery has not finished yet. */

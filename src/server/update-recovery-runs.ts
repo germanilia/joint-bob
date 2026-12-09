@@ -1,18 +1,25 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { getClusterNode } from "../cluster.js";
-import { getConversationRecord } from "../conversation-records.js";
+import { loadClaudeMessages } from "../claude-service.js";
+import { getConversationRecord, listConversationSegments } from "../conversation-records.js";
+import { localUser, userIdForAccount } from "../auth.js";
+import { getProjectLock } from "../project-locks.js";
 import { getHarnessRuntime } from "../harnesses.js";
 import type { HarnessPrompt } from "../harnesses/runtime.js";
 import { runAsAccount } from "../account-context.js";
 import { ownerAsActor, resourceOwner } from "../ownership.js";
 import { resolvePoolModelSettings } from "../provider-profiles/pool-execution.js";
 import { getProject } from "../store.js";
-import { completeUpdateRecovery, failUpdateRecovery, listPendingUpdateRecoveries, type UpdateRecoveryRecord } from "../update-recovery.js";
+import { completeUpdateRecovery, failUpdateRecovery, listPendingUpdateRecoveries, trackRecoveryProcess, type UpdateRecoveryRecord } from "../update-recovery.js";
 import { announceRecoveryConnection, announceSharedConnection, drainHarnessPromptQueue, harnessChatConnections, promptOnSubscriptionPool, resolveRecoverySubscriptionPool } from "./harness-chat.js";
 import { openHarnessSession, sendHarnessStatus, type SharedHarnessSession } from "./harness-sessions.js";
 import { broadcastToProject } from "./realtime.js";
 import { claimConversationLocally, requireLocalConversationOwner } from "./sessions-helpers.js";
 import { flags, updateContinuationPrompt } from "./state.js";
+import { claimQueuedPrompt, listQueuedPrompts, promptQueuePaused, setPromptQueuePaused } from "../prompt-queue.js";
+import { recordTurnFailure } from "../turn-failures.js";
+
+const restartContinuationPrompt = "A service restart interrupted this turn. Continue the unfinished work from the transcript. Do not repeat actions whose outcome is uncertain.";
 
 /** Every interrupted turn resumes at once after an update, and they compete for the sign-in lock. These fail before the turn starts. */
 const SIGN_IN_BUSY = /Profile authority busy|auth status --json/;
@@ -31,15 +38,26 @@ export async function retryWhileSignInBusy(step: () => Promise<void>, delays = S
 }
 
 async function recoverChat(record: UpdateRecoveryRecord): Promise<void> {
-  const local = await getClusterNode();
-  await claimConversationLocally(record.engine, record.sessionId, local.id);
+  if (record.checkpoint) await requireLocalConversationOwner(record.engine, record.sessionId);
+  else await claimConversationLocally(record.engine, record.sessionId, (await getClusterNode()).id);
   const conversation = await getConversationRecord(record.projectId, record.engine, record.sessionId);
-  const conversationId = conversation?.conversationId ?? record.sessionId;
-  const project = await getProject(record.projectId);
-  if (!project) throw new Error("Recovery project not found");
+  const conversationId = record.checkpoint?.conversationId ?? conversation?.conversationId ?? record.sessionId;
+  const key = `${record.projectId}:${conversationId}`;
+  if (record.checkpoint && promptQueuePaused(key)) { await completeUpdateRecovery(record.id); return; }
+  if (record.checkpoint && record.accountId) {
+    const userId = userIdForAccount(record.accountId);
+    const user = userId ? localUser(userId) : undefined;
+    if (!user || user.disabled) throw new Error("The account that started the interrupted turn is no longer available.");
+  }
   // Opening a saved Pi model already needs the turn's app subscription context, not just prompting it.
   // Legacy records without an account resume as the project's owner.
   const actor = ownerAsActor(record.accountId ?? resourceOwner("project", record.projectId));
+  const project = await runAsAccount(actor, () => getProject(record.projectId));
+  if (!project) throw new Error("The project is unavailable to the account that started the interrupted turn.");
+  if (record.checkpoint) {
+    await requireRecoveryDestination(record, conversationId);
+    await checkTurnCheckpoint(record, key);
+  }
   const shared = await runAsAccount(actor, () => openHarnessSession(record.engine, {
     projectId: record.projectId, cwd: record.cwd, sessionId: record.sessionId, sessionPath: record.sessionPath, conversationId,
   }));
@@ -55,6 +73,32 @@ async function recoverChat(record: UpdateRecoveryRecord): Promise<void> {
     sendHarnessStatus(shared);
     broadcastToProject(record.projectId, { type: "sessionsChanged" });
   }
+}
+
+async function requireRecoveryDestination(record: UpdateRecoveryRecord, conversationId: string): Promise<void> {
+  if (promptQueuePaused(`${record.projectId}:${conversationId}`)) throw new Error("You stopped the turn");
+  const lock = await getProjectLock(record.projectId);
+  if (lock && lock.nodeId !== (await getClusterNode()).id) throw new Error(`Project is locked by ${lock.nodeName}`);
+  const latest = (await listConversationSegments(record.projectId, conversationId)).at(-1);
+  if (latest && (latest.engine !== record.engine || latest.sessionId !== record.sessionId)) throw new Error("Conversation has continued in a newer segment");
+}
+
+async function checkTurnCheckpoint(record: UpdateRecoveryRecord, key: string): Promise<void> {
+  if (record.engine !== "claude" || !record.processGroupId || process.platform === "win32") {
+    throw new Error("Joint Bob could not verify the previous harness stopped. Check the interrupted turn before continuing.");
+  }
+  try {
+    process.kill(-record.processGroupId, 0);
+    throw new Error("The previous Claude process is still running. Check its tasks before continuing.");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ESRCH" && !(code === "EPERM" && process.platform === "darwin")) throw error;
+  }
+  const messages = await loadClaudeMessages(record.sessionPath, { includeToolCalls: true });
+  const start = messages.findIndex(message => message.role === "user" && message.source !== "runtime" && message.timestamp && message.timestamp >= record.createdAt);
+  if (start < 0) throw new Error("The restart interrupted dispatch. Joint Bob could not confirm the original message reached the agent.");
+  if (listQueuedPrompts(key).some(prompt => prompt.id === record.id)) claimQueuedPrompt(record.id);
+  if (messages.slice(start + 1).some(message => message.role !== "user")) throw new Error("The restart interrupted the turn after the agent began answering or using tools. Check what finished before continuing.");
 }
 
 /** The conversation's queue waits while its recovery is pending (drainLoop), so it starts once the record is completed or failed. */
@@ -80,10 +124,12 @@ async function resumeChat(record: UpdateRecoveryRecord, shared: SharedHarnessSes
     await announceRecoveryConnection(shared);
   }
   const initial = shared.session.settings();
-  for (const prompt of [updateContinuationPrompt, ...record.queuedPrompts]) {
-    const input: HarnessPrompt = { text: prompt, beforeStart: async () => {
+  const onProcess = record.checkpoint ? await trackRecoveryProcess(record.id) : undefined;
+  for (const prompt of [record.checkpoint ? restartContinuationPrompt : updateContinuationPrompt, ...record.queuedPrompts]) {
+    const input: HarnessPrompt = { text: prompt, onProcess, beforeStart: async () => {
       if (flags.updatePreparing) throw new Error("An update is being prepared");
       await requireLocalConversationOwner(shared.engine, record.sessionId);
+      if (record.checkpoint) await requireRecoveryDestination(record, record.checkpoint.conversationId);
       if (flags.updatePreparing) throw new Error("An update is being prepared");
     } };
     await retryWhileSignInBusy(async () => {
@@ -103,7 +149,13 @@ export async function recoverPendingUpdateRuns(): Promise<void> {
       await recoverChat(record);
     } catch (error) {
       console.warn("Update recovery failed", error);
-      await failUpdateRecovery(record.id, error instanceof Error ? error.message : "Update recovery failed");
+      const message = error instanceof Error ? error.message : "Interrupted turn recovery failed";
+      if (record.checkpoint) {
+        recordTurnFailure(record.engine, record.sessionId, message);
+        setPromptQueuePaused(`${record.projectId}:${record.checkpoint.conversationId}`, true);
+        broadcastToProject(record.projectId, { type: "sessionsChanged" });
+      }
+      await failUpdateRecovery(record.id, message);
     }
     drainAfterRecovery(record);
   }));
