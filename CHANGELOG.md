@@ -1,8 +1,12 @@
 # Changelog
 
-## 2.366.41 — 2026-12-09
+## 2.366.42 — 2026-12-09
 
 - **A Pi conversation is no longer sent to a model too small to hold it:** a team Chief's conversation had grown to about 310,000 tokens on Opus 5.5 when its subscription pool handed the next turn to a Z.ai member on glm-5-turbo, whose context window is 202,752 tokens. The turn stopped at its first token with nothing said, and the automatic compaction that followed failed the same way on the same model ("Summarization failed: generation hit the token cap and the summary is incomplete") and was sent as an error report. A Pi pool member whose model cannot hold the conversation is now skipped before anything is sent to it, and the next member takes the turn. When no member's model can hold it, the turn fails with a warning that names the model, its window and the conversation's size. An automatic compaction the current model cannot fit is no longer attempted; the person sees the same warning, and no error report is sent. This includes a model picked while the conversation runs on a pool: it is applied only when a pool member signs in, just before the summary, so the context meter and the compaction check now measure the conversation against the picked model's window instead of the model the session is still on.
+
+## 2.366.41 — 2026-12-09
+
+- **A Claude turn keeps going when its token is revoked while it waits:** a turn that waits on a background task keeps the access token it started with. On the Contigos node Anthropic revoked that token during a 20-minute wait, so the turn stopped with "OAuth token revoked. Please log in again" and was sent as an error report, although the next message, 12 seconds later, ran normally on the same subscription profile's current token. Like a relay token lost in a restart, a revoked token now gets one more try on the same profile, which reads its current token and continues the turn. A token that is still refused then fails the turn as before.
 
 ## 2.366.40 — 2026-12-09
 
