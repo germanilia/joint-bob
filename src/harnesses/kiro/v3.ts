@@ -1,4 +1,5 @@
 import type { HarnessModelSettings } from "../runtime.js";
+import { kiroThinkingLevels } from "./models.js";
 
 type RecordValue = Record<string, unknown>;
 interface Connection { request(method: string, params: unknown): Promise<unknown> }
@@ -28,6 +29,17 @@ export function kiroV3Configuration(value: unknown): ConfigOption[] {
   });
 }
 
+/**
+ * The effort levels differ per model and account. The nearest one the session advertises is used,
+ * the next higher first, so a request for "medium" never stops a turn the account can run.
+ */
+export function nearestAdvertisedEffort(wanted: string, advertised: string[]): string | undefined {
+  const rank = kiroThinkingLevels.indexOf(wanted);
+  const known = advertised.filter(value => kiroThinkingLevels.includes(value));
+  const distance = (value: string) => { const gap = kiroThinkingLevels.indexOf(value) - rank; return gap < 0 ? -gap + 0.5 : gap; };
+  return known.sort((a, b) => distance(a) - distance(b))[0];
+}
+
 /** V3 owns model selection and native sessions; no V2 command or filesystem protocol is used. */
 export class KiroV3Protocol {
   private readonly extensions: Set<string>;
@@ -48,10 +60,16 @@ export class KiroV3Protocol {
     let config = kiroV3Configuration(response.configOptions);
     const mode = record(response.modes).currentModeId;
     if (mode !== modeId) throw new Error("Kiro V3 did not load the Joint Bob agent profile; refusing inherited resources");
-    for (const [id, value] of [["model", settings.modelId], ["effortLevel", settings.reasoning], ["autopilot", "off"]]) {
-      if (id === "model" && value === "default") continue;
+    for (const [id, requested] of [["model", settings.modelId], ["effortLevel", settings.reasoning], ["autopilot", "off"]]) {
+      if (id === "model" && requested === "default") continue;
       const option = config.find(option => option.id === id);
-      if (!option || !option.options.some(choice => choice.value === value)) throw new Error(`Kiro V3 does not advertise ${id}=${value} for this account`);
+      // A model without an effort control has nothing to set.
+      if (!option && id === "effortLevel") continue;
+      if (!option) throw new Error(`Kiro V3 does not advertise ${id} for this account`);
+      const value = id === "effortLevel" && !option.options.some(choice => choice.value === requested)
+        ? nearestAdvertisedEffort(requested, option.options.map(choice => choice.value))
+        : requested;
+      if (!value || !option.options.some(choice => choice.value === value)) throw new Error(`Kiro V3 does not advertise ${id}=${requested} for this account`);
       if (option.currentValue === value) continue;
       const updated = record(await this.connection.request("session/set_config_option", { sessionId, configId: id, value }));
       config = kiroV3Configuration(updated.configOptions);

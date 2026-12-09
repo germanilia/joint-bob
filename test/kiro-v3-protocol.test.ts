@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { KiroV3Protocol, kiroV3Configuration, kiroV3ToolAllowed } from "../src/harnesses/kiro/v3.js";
+import { KiroV3Protocol, kiroV3Configuration, kiroV3ToolAllowed, nearestAdvertisedEffort } from "../src/harnesses/kiro/v3.js";
 
 const settings = { provider: "kiro", modelId: "chosen", reasoning: "medium" };
 function configuration(model = "chosen") {
@@ -43,4 +43,27 @@ test("V3 restriction approval uses consent, never displayed names or MCP hints",
   assert.equal(kiroV3ToolAllowed(request, ["shell"]), true);
   assert.equal(kiroV3ToolAllowed({ toolCall: { title: "Read", kind: "read" } }, ["read"]), false);
   assert.equal(kiroV3ToolAllowed({ _meta: { kiro: { consent: { capability: "fs_read", resource: "/fixture" } } } }, ["read"]), true);
+});
+
+test("V3 uses the nearest effort the model advertises instead of failing the turn", async () => {
+  const run = async (effort: { id: string; type: string; currentValue: string; options: { value: string; name: string }[] } | undefined) => {
+    const calls: { method: string; params: unknown }[] = [];
+    const [model, , autopilot] = configuration();
+    const protocol = new KiroV3Protocol({ async request(method, params) {
+      calls.push({ method, params });
+      const set = params as { configId?: string; value?: string };
+      if (effort && set.configId === "effortLevel") effort.currentValue = set.value!;
+      return { sessionId: "native", modes: { currentModeId: "joint-bob" }, configOptions: [model, ...(effort ? [effort] : []), autopilot] };
+    } }, {});
+    await protocol.open("/fixture", "joint-bob", settings, null);
+    return calls.filter(call => call.method === "session/set_config_option").map(call => call.params);
+  };
+  const advertised = (values: string[], current: string) => ({ id: "effortLevel", type: "select", currentValue: current, options: values.map(value => ({ value, name: value })) });
+  assert.deepEqual(await run(advertised(["low", "high"], "low")), [{ sessionId: "native", configId: "effortLevel", value: "high" }]);
+  assert.deepEqual(await run(advertised(["low"], "low")), []);
+  assert.deepEqual(await run(undefined), []);
+  assert.equal(nearestAdvertisedEffort("medium", ["high", "low"]), "high");
+  assert.equal(nearestAdvertisedEffort("medium", ["max", "low"]), "low");
+  assert.equal(nearestAdvertisedEffort("max", ["low", "high"]), "high");
+  assert.equal(nearestAdvertisedEffort("medium", []), undefined);
 });
