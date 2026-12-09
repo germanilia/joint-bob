@@ -7,13 +7,14 @@ import { isRetiredModel } from "../src/retired-models.js";
     ["anthropic", "claude-opus-4-8"], ["github-copilot", "claude-opus-5"],
     ["claude", "claude-sonnet-5"], ["anthropic", "claude-fable-5-1"],
     ["openai-codex", "gpt-6.1-sol"], ["openai", "gpt-5.4-mini"], ["openai", "gpt-5-pro"],
-    ["github-copilot", "gpt-6.1-terra"], ["google", "gemini-3.8-flash"],
+    ["openai", "gpt-5.6-terra"], ["google", "gemini-3.8-flash"],
     ["zai", "glm-5.3-flash"], ["xai", "grok-4.6"],
     ["kimi-coding", "k3-256k"], ["github-copilot", "kimi-k3"], ["minimax", "MiniMax-M2.7-highspeed"],
   ]) assert.equal(isRetiredModel(provider, id), true, `${provider}/${id}`);
   for (const [provider, id] of [
     ["anthropic", "claude-opus-5-5"], ["anthropic", "claude-haiku-4-5"],
     ["claude", "opus"], ["openai-codex", "gpt-6.2-sol"],
+    ["openai-codex", "gpt-6-luna"], ["openai-codex", "gpt-6.1-terra"], ["github-copilot", "gpt-6-luna-decisions"],
     ["openai", "gpt-6.2-astra-healthcare"], ["google", "gemini-4-neon"],
     ["google", "gemini-flash-latest"], ["zai", "glm-5.4"],
     ["xai", "grok-4.7"], ["kimi-coding", "k3.1-pro"],

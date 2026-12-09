@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.19 — 2026-12-09
+
+- **GPT-6 Luna and GPT-6.1 Terra are back in the Pi model list and in automatic routing:** both were hidden on 4 December together with the older Sol and Astra releases, although neither has a newer release. They can be picked again, and automatic routing uses Terra for the lighter task levels.
+
 ## 2.366.18 — 2026-12-09
 
 - **Making a dashboard over all your projects from Home works again:** creating one from Home's Dashboard tab failed with "A dashboard over all your projects needs one of them to run in" and sent an automatic error report, because the request did not say which project the dashboard runs in. The creator now has a "Runs in project" choice listing your projects, and the dashboard runs in the one you pick. A request that names no project now gets that message back as a refusal, with no error report.

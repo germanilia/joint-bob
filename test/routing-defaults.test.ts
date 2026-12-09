@@ -19,7 +19,7 @@ test("routing-defaults.json parses, every model cites its evidence, and the gene
 });
 
 test("shipped routing never selects retired models", () => {
-  const retired = new Set(["gpt-6-luna", "gpt-6.1-terra", "glm-5.3", "glm-5.3-flash"]);
+  const retired = new Set(["gpt-6-sol", "gpt-6.1-sol", "glm-5.3", "glm-5.3-flash"]);
   const policy = defaultRoutingPolicy();
   for (const harness of Object.values(policy.harnesses)) {
     for (const mapping of Object.values(harness.levels)) {

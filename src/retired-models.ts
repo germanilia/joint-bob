@@ -4,8 +4,10 @@ const retired = [
   /^claude-sonnet-(?:4-6|5)$/i,
   /^claude-fable-5(?:[.-]1)?$/i,
   /^gpt-(?:4(?:\.|o(?:-|$))|5(?:$|-(?:mini|nano|pro)$|[.-](?:[1-5](?:[.-]|$)|6(?:[.-]|$))))/i,
-  /^gpt-6-(?:astra|luna|sol)(?:-|$)/i,
-  /^gpt-6\.1-(?:sol|terra)(?:-|$)/i,
+  // Luna and Terra have no 6.2 release: gpt-6-luna and gpt-6.1-terra are the current ones of their tier and stay selectable.
+  // fix: they were retired with their Sol and Astra siblings and vanished from the Pi model list (ilia-mac-2, 2026-12-09).
+  /^gpt-6-(?:astra|sol)(?:-|$)/i,
+  /^gpt-6\.1-sol(?:-|$)/i,
   /^gemini-(?:2\.5|3(?:[.-]|$)|3\.[1-8](?:[.-]|$))/i,
   /^glm-(?:4\.7|5\.[23])(?:-|$)/i,
   /^grok-4\.(?:3|5|6)(?:-|$)/i,
