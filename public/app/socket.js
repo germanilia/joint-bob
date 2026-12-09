@@ -8,7 +8,7 @@ import { clearAttachments } from "./attachments.js";
 import { syncBackgroundTasks } from "./background-tasks.js";
 import { loadHarnesses, renderChatSessionControls, renderConversationLock, sendSocket, setComposerEnabled, setModels, syncEngineUI, syncTurnBusy, updateRoutingMode, updateStatus } from "./chat-controls.js";
 import { activityConversationChanged, activityDigestEvent, activityProgressed, activityReady } from "./activity-panel.js";
-import { appendMessage, appendToolMessage, clearChat, clearQueuedMark, clearThinkingBubble, finalizeAssistantBubble, finishTurnTimer, markMessageQueued, markPromptRouted, markPromptConnection, appendErrorMessage, appendWorktreeWaitingMessage, markQueuedMessageFailed, markUserMessagesRead, removeQueuedMessage, renderBubbleContent, requestPinChat, rerenderChatTranscript, resetQueuedForceStart, restoreChatScrollTop, restoreConversationTimer, showChatEmptyState, startDurationTicker, startHarnessSegment, startTurnTimer, syncLiveActivity, syncQueuedMessageOrder, updateQueuedMessage, updateToolMessage } from "./chat-transcript.js";
+import { appendMessage, appendToolMessage, clearChat, clearQueuedMark, clearThinkingBubble, finalizeAssistantBubble, finishTurnTimer, markMessageQueued, markPromptRouted, markPromptConnection, appendErrorMessage, appendWorktreeWaitingMessage, markQueuedMessageFailed, markUserMessagesRead, removeQueuedMessage, renderBubbleContent, requestPinChat, rerenderChatTranscript, resetQueuedForceStart, restoreChatScrollTop, restoreConversationTimer, showChatEmptyState, startDurationTicker, startHarnessSegment, startTurnTimer, syncLiveActivity, syncQueuedMessageOrder, updateQueuedMessage, updateToolMessage, messageInSight, scrollToMessage, showEarlierMessages } from "./chat-transcript.js";
 import { refreshBudgetNotice } from "./budget-dialog.js";
 import { rememberDraft, restoreDraft, seedPromptHistory, setActiveSessionPath } from "./composer.js";
 import { renderToolsDialog } from "./composer-dialogs.js";
@@ -206,8 +206,21 @@ function websocketUrl(sessionPath) {
   else if (state.newSessionWorktreeId) url.searchParams.set("worktreeId", state.newSessionWorktreeId);
   if (state.newSessionSecretAccountIds.length) url.searchParams.set("secretAccountIds", state.newSessionSecretAccountIds.join(","));
   if (state.newSessionRoutingScope) url.searchParams.set("routingScope", state.newSessionRoutingScope);
+  // The newest messages first, so the conversation shows at once; all of it once the person asks (loadEarlierMessages).
+  if (!state.fullHistoryFor || state.fullHistoryFor !== (state.activeSessionId || sessionPath)) url.searchParams.set("history", "recent");
   return url.toString();
 }
+
+/** Opens the conversation again with all of its history, keeping the reader on the message they were looking at. */
+function loadEarlierMessages() {
+  const key = state.activeSessionId || state.activeSessionPath;
+  if (!key) return;
+  state.fullHistoryFor = key;
+  state.earlierAnchor = messageInSight();
+  state.followChat = false;
+  resumeConnection(true, "earlier messages");
+}
+document.addEventListener("transcript-load-earlier", loadEarlierMessages);
 
 /* A conversation the person opened is ready for typing as soon as it connects, without a click in the message box. Not after
    a reconnect or an open done behind another view (keepView), and not on a touch screen, where the keyboard would cover it. */
@@ -248,6 +261,7 @@ export function openSession(sessionPath, title = "New conversation", preserveCha
     state.pendingSessionColor = null;
     state.pendingQuickNoteConversion = null;
     state.conversationSegments = null;
+    state.earlierAnchor = null;
     state.activeConversationId = null;
     state.activeConversationProjectId = null;
     activityConversationChanged();
@@ -488,11 +502,17 @@ export function handleSocketPayload(payload, scrollOnReady = false) {
     logTranscriptChanges(state.activeConversationId || payload.sessionId, payload.messages, scrollOnReady ? "open" : "reconnect");
     state.conversationStartedAt = payload.conversationStartedAt || null;
     const resumeFromTop = rerenderChatTranscript(payload.messages, payload.segments, state.conversationStartedAt);
+    showEarlierMessages(payload.earlierMessages || 0);
     const activeTurnStartedAt = Date.parse(payload.turnStartedAt || "");
-    restoreConversationTimer(payload.messages, Number.isFinite(activeTurnStartedAt) ? activeTurnStartedAt : 0);
+    restoreConversationTimer(payload.messages, Number.isFinite(activeTurnStartedAt) ? activeTurnStartedAt : 0, payload.earlierDurationMs || 0);
+    const anchor = state.earlierAnchor;
+    state.earlierAnchor = null;
     // A fresh open starts on the newest message; a reconnect re-render follows
     // if the reader was following and otherwise puts them back where they were.
-    if (scrollOnReady || state.followChat) {
+    // Earlier messages asked for keep the reader on the message they were reading.
+    if (anchor && !scrollOnReady) {
+      requestAnimationFrame(() => { if (!scrollToMessage(anchor)) restoreChatScrollTop(resumeFromTop); });
+    } else if (scrollOnReady || state.followChat) {
       state.followChat = true;
       requestPinChat();
     } else {

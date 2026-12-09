@@ -54,6 +54,51 @@ export function boundTranscriptMessages<T extends ChatMessage & { segment?: numb
   } as T, ...retained];
 }
 
+/**
+ * What a conversation opens on when the page asks for its recent history: the newest messages, from the start of a
+ * turn. An open used to wait for up to TRANSCRIPT_MESSAGE_LIMIT messages and TRANSCRIPT_CHARACTER_LIMIT characters
+ * before drawing anything, which from another machine took 8 to 38 seconds on 2026-12-09. The page asks for the rest
+ * when the person wants it ("Show earlier messages").
+ */
+export const RECENT_MESSAGE_LIMIT = 120;
+export const RECENT_CHARACTER_LIMIT = 300_000;
+export function recentTranscriptMessages<T extends ChatMessage>(messages: T[], limits = { messages: RECENT_MESSAGE_LIMIT, characters: RECENT_CHARACTER_LIMIT }): { messages: T[]; earlier: number; earlierDurationMs: number } {
+  let start = messages.length;
+  let characters = 0;
+  while (start > 0 && messages.length - start < limits.messages) {
+    const size = String(messages[start - 1].text ?? "").length;
+    if (start < messages.length && characters + size > limits.characters) break;
+    characters += size;
+    start -= 1;
+  }
+  if (start === 0) return { messages, earlier: 0, earlierDurationMs: 0 };
+  // From the start of a turn, so no answer shows without the question it answers. A single turn longer than the
+  // limits starts where they end.
+  const turn = messages.findIndex((message, index) => index >= start && message.role === "user");
+  if (turn > start) start = turn;
+  return { messages: messages.slice(start), earlier: start, earlierDurationMs: completedTurnsDuration(messages.slice(0, start)) };
+}
+
+/** The time the turns among `messages` took, as the page counts it (completedConversationDuration in public/app/chat-time.js). */
+export function completedTurnsDuration(messages: ChatMessage[]): number {
+  let total = 0;
+  let startedAt: number | null = null;
+  let finishedAt: number | null = null;
+  for (const message of messages) {
+    const at = Date.parse(String((message as { timestamp?: unknown }).timestamp ?? ""));
+    if (!Number.isFinite(at)) continue;
+    if (message.role === "user") {
+      if (startedAt !== null && finishedAt !== null && finishedAt > startedAt) total += finishedAt - startedAt;
+      startedAt = at;
+      finishedAt = at;
+    } else if (startedAt !== null) {
+      finishedAt = Math.max(finishedAt ?? at, at);
+    }
+  }
+  if (startedAt !== null && finishedAt !== null && finishedAt > startedAt) total += finishedAt - startedAt;
+  return total;
+}
+
 /** Collapses each scheduled turn to its one completed report and leaves human turns whole. */
 export function scheduledReportMessages<T extends ChatMessage>(messages: T[], includeTrailingTurn = true): T[] {
   const kept: T[] = [];

@@ -65,7 +65,7 @@ import { describeImage } from "../attachment-digest.js";
 import { listTurnFailures, recordTurnFailure, withTurnFailures } from "../turn-failures.js";
 import type { HarnessId, ProjectRecord, SessionSummary } from "../types.js";
 import { persistTaskAttachments, promptTextWithAttachments } from "./chat.js";
-import { conversationTranscriptPayload, scheduledReportMessages } from "../conversation-segments.js";
+import { conversationTranscriptPayload, recentTranscriptMessages, scheduledReportMessages } from "../conversation-segments.js";
 import { isScheduledPromptText } from "../scheduled-prompt.js";
 import { isSilentWebhookRequest, silentScheduledReview } from "./scheduled-review.js";
 import { nearestReasoning } from "./git-review-run.js";
@@ -102,6 +102,8 @@ export interface AttachOptions {
   routingScope?: RoutingScope;
   /** Signed local automation/controller socket: no browser history or display metadata. */
   controlOnly?: boolean;
+  /** The page asked for the newest messages only; it asks again for all of them when the person wants them. */
+  recentHistory?: boolean;
   automationProfile?: QueuedPrompt["automationProfile"];
   peerReadOnly?: boolean;
   socket: WebSocket; project: ProjectRecord; cwd: string; engine: HarnessId; sessionId: string;
@@ -2271,6 +2273,7 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
     const turnFailures = listTurnFailures(options.engine, shared.session.id);
     const history = withTurnFailures(await attachAutoReplies(options.project.id, conversationId, attachMessageAuthors(options.project.id, conversationId, beforeLiveTurn)), turnFailures, options.engine, shared.session.id);
     const browserMessages = scheduled ? scheduledReportMessages(history, !harnessSessionBusy(shared)) : history;
+    const opening = options.recentHistory ? recentTranscriptMessages(browserMessages) : { messages: browserMessages, earlier: 0, earlierDurationMs: 0 };
     // Every step that can add or drop messages, so a client seeing a transcript shrink or change can name the step.
     const diagnostics = {
       runtime: runtimeWasOpen ? "already open" : "loaded",
@@ -2280,6 +2283,7 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
       hiddenLiveTurnMessages: transcript.messages.length - beforeLiveTurn.length,
       turnFailures: turnFailures.length,
       scheduledCollapsed: history.length - browserMessages.length,
+      earlierNotSent: opening.earlier,
       liveEvents: shared.liveEvents.length,
       busy: harnessSessionBusy(shared),
     };
@@ -2299,7 +2303,7 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
     if (options.socket.readyState !== WebSocket.OPEN) return;
     if (inputs !== inputState() || liveTurn !== shared.liveEvents) continue;
     if (!shared.session.messages.length && transcript.segments.length > 1 && !connection.handoffContext) connection.handoffContext = buildHandoffContext(transcript.messages);
-    send(options.socket, { type: "ready", project: options.project, engine: options.engine, sessionId: shared.session.id, sessionFile: shared.session.file ?? null, messages: browserMessages, status: harnessStatus(shared), ownership: options.ownership, executionNodeId: local.id, executionNodeName: local.name, readOnly: options.readOnly, readOnlyReason: options.readOnly ? options.readOnlyReason ?? null : null, conversationId, conversationStartedAt, turnStartedAt: shared.turnStartedAt ?? null, turnConnection: shared.turnInFlight ? shared.turnConnection ?? null : null, scheduled, scheduledTurn: scheduled && shared.scheduledTurn, bobGoal: goal ?? null, autoRespond: autoRespond ?? null, autoRespondDecision: autoDecisionView(connection), autoRespondDefaults: { instructions: DEFAULT_AUTO_RESPOND_INSTRUCTIONS, stopInstructions: DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, maxResponses: 10 }, routing: routing ?? { active: false, mode: routingMode }, conversationCommands, diagnostics, digest: storedDigest(options.project.id, conversationId) ?? null, summaryPolicy: summaryPolicyView(summaryPolicy), guardianReviews: pendingGuardianReviews(options.project.id, conversationId), ...(transcript.segments.length > 1 ? { segments: transcript.segments } : {}) });
+    send(options.socket, { type: "ready", project: options.project, engine: options.engine, sessionId: shared.session.id, sessionFile: shared.session.file ?? null, messages: opening.messages, ...(opening.earlier ? { earlierMessages: opening.earlier - (browserMessages[0]?.id === "transcript-trimmed" ? 1 : 0), earlierDurationMs: opening.earlierDurationMs } : {}), status: harnessStatus(shared), ownership: options.ownership, executionNodeId: local.id, executionNodeName: local.name, readOnly: options.readOnly, readOnlyReason: options.readOnly ? options.readOnlyReason ?? null : null, conversationId, conversationStartedAt, turnStartedAt: shared.turnStartedAt ?? null, turnConnection: shared.turnInFlight ? shared.turnConnection ?? null : null, scheduled, scheduledTurn: scheduled && shared.scheduledTurn, bobGoal: goal ?? null, autoRespond: autoRespond ?? null, autoRespondDecision: autoDecisionView(connection), autoRespondDefaults: { instructions: DEFAULT_AUTO_RESPOND_INSTRUCTIONS, stopInstructions: DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, maxResponses: 10 }, routing: routing ?? { active: false, mode: routingMode }, conversationCommands, diagnostics, digest: storedDigest(options.project.id, conversationId) ?? null, summaryPolicy: summaryPolicyView(summaryPolicy), guardianReviews: pendingGuardianReviews(options.project.id, conversationId), ...(transcript.segments.length > 1 ? { segments: transcript.segments } : {}) });
     for (const event of shared.liveEvents) send(options.socket, event);
     refreshHarnessPromptQueue(connection);
     // A summary that fell behind while nobody had this open catches up now; one is first written after the next answer.

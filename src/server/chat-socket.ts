@@ -543,6 +543,7 @@ async function handleBrowserConnection(socket: WebSocket, request: IncomingMessa
       routingScope: routingScope ?? undefined,
       automationProfile,
       controlOnly: signedPeer === local.id && url.searchParams.get("nodeSession") === "1",
+      recentHistory: url.searchParams.get("history") === "recent",
       socket, project, cwd, engine: sessionRequest.engine,
       sessionId: ownershipSessionId, sessionPath: sessionRequest.sessionPath,
       accountIds: secretAccountIds, readOnly: conversationReadOnly, readOnlyReason, peerReadOnly, ownership: foreignOwner,

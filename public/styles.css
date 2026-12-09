@@ -5308,3 +5308,6 @@ body:not(.node-admin) [data-admin-only] { display: none !important; }
 @media (prefers-reduced-motion: reduce) { .action-progress::before { animation: none; width: 100%; opacity: 0.6; } }
 .action-busy { cursor: progress !important; opacity: 0.6; pointer-events: none; }
 .action-removing { display: none !important; }
+
+/* Above a conversation opened on its newest messages (chat-transcript.js showEarlierMessages). */
+.transcript-earlier { display: block; margin: 12px auto 18px; }
