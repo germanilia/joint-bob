@@ -13,7 +13,7 @@ async function choose(page: Page | Locator, testid: string, search: string, labe
   await page.getByTestId(`${testid}-option`).filter({ hasText: label }).first().click();
 }
 
-test("Kiro profiles sit beside the other providers, sign in natively, stay out of pools, and take scoped choices", { timeout: 120_000 }, async (t) => {
+test("Kiro profiles sit beside the other providers, sign in natively, can be shared and pooled, and take scoped choices", { timeout: 120_000 }, async (t) => {
   const root=await mkdtemp(path.join(os.tmpdir(),'kiro-profile-ui-'));t.after(()=>rm(root,{recursive:true,force:true}));
   const executable=path.join(root,'kiro-fixture.mjs');
   await writeFile(executable,`#!${process.execPath}
@@ -63,7 +63,12 @@ if(process.argv.includes('login')){console.log('Open https://device.sso.us-east-
   await page.locator('.toast-message',{hasText:'Enter the IAM Identity Center start URL and AWS region'}).waitFor();
   const first=await add('Kiro work');await add('Kiro other');
   assert.match(await first.innerText(),/https:\/\/fixture\.awsapps\.com\/start · us-east-1/);
-  assert.equal(await first.getByTestId('provider-profile-sharing').count(),0,'Kiro profiles cannot be shared');
+  const sharing=first.getByTestId('provider-profile-sharing');
+  assert.equal(await sharing.count(),1,'Kiro profiles can be shared for automation');
+  await sharing.click();await page.getByTestId('confirm-accept-button').click();
+  await first.locator('.profile-badge.shared').waitFor();
+  await first.getByTestId('provider-profile-sharing').click();await page.getByTestId('confirm-accept-button').click();
+  await first.locator('.profile-badge.private').waitFor();
   await page.getByTestId('provider-profile-provider-claude').click();
   assert.equal(await page.getByTestId('provider-profile-row').count(),0,'Kiro profiles stay on the Kiro tab');
   await kiroTab.click();
@@ -82,7 +87,7 @@ if(process.argv.includes('login')){console.log('Open https://device.sso.us-east-
   await page.getByTestId('subscription-pool-new').click();
   await page.getByTestId('subscription-pool-member-0').click();
   await page.getByTestId('subscription-pool-member-0-search').fill('Kiro');
-  assert.equal(await page.getByTestId('subscription-pool-member-0-option').count(),0,'Kiro profiles cannot join pools');
+  assert.equal(await page.getByTestId('subscription-pool-member-0-option').count(),2,'Both Kiro profiles can join a pool');
   await page.keyboard.press('Escape');
   await page.getByTestId('subscription-pool-cancel').click();
 

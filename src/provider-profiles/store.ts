@@ -19,7 +19,6 @@ const kiroApiKeySchema = z.object({ apiKey: z.literal(true) }).strict();
 export const kiroProfileConfigSchema = z.union([kiroIdentityCenterSchema, kiroApiKeySchema]);
 function profileConfigRequired(value: { provider: string; kiro?: unknown; shared?: boolean }, ctx: z.RefinementCtx): void {
   if ((value.provider === "kiro") !== Boolean(value.kiro)) ctx.addIssue({ code: "custom", message: "Only Kiro profiles need a Kiro sign-in method: IAM Identity Center settings or an API key" });
-  if (value.provider === "kiro" && value.shared) ctx.addIssue({ code: "custom", message: "Kiro profiles are private and standalone" });
   if (value.provider === "antigravity" && value.shared) ctx.addIssue({ code: "custom", message: "Antigravity profiles are private and standalone" });
 }
 export type ProfileProvider = z.infer<typeof profileProviderSchema>;
@@ -161,7 +160,6 @@ export function createProviderProfile(owner: string, input: unknown): ProviderPr
 }
 export function setProviderProfileShared(owner: string, id: string, shared: boolean): ProviderProfile {
   const profile = providerProfile(owner, id), db = database();
-  if (profile.provider === "kiro" && shared) throw new Error("Kiro profiles are private and standalone");
   if (profile.provider === "antigravity" && shared) throw new Error("Antigravity profiles are private and standalone");
   transaction(db, () => writeProfile(db, { ...profile, shared, deleted: false }, stamp(db, origin(db))));
   return providerProfile(owner, id);

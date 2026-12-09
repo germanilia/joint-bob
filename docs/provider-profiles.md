@@ -8,7 +8,7 @@ Open Settings → Connections. It has three tabs: **Profiles**, **Pools**, and *
 
 Joint Bob includes the Experiential Labs extension in its Pi runtime. No separate Pi installation or package setup is needed. Add a **Pi** profile in Connections, choose **Experiential Labs**, and enter your API key in the sign-in prompt. Joint Bob discovers the chat models available to that profile; search for `explabs` in the Pi model picker. Sign in separately on each execution node.
 
-Kiro profiles are private and stay on the node where they were signed in. They cannot be shared for automation or join a pool.
+Kiro sign-ins stay on the node where they were made. A Kiro profile can join a pool on that node and, like the others, be shared for automation. A node whose conversations run in separate operating-system accounts runs a Kiro profile only in its owner's account.
 
 Each profile card shows its sign-in state: **Signed in on this node**, **Using the sign-in on <twin>**, **Not signed in**, or **Sign-in unavailable**. The state is checked when the card is shown and again with **Check status**.
 
