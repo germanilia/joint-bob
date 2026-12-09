@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.49 — 2026-12-09
+
+- **A queued message that changed before you acted on it is a warning, not an error report:** Delete, Edit or Force start on a queued message whose status the page showed out of date (for example a second tap on Delete after the first one already removed it) is refused with "Queued message changed. Its status has been updated; try again if it is still queued." and the page gets the current queue. That refusal was also sent as a server error report, from a Mac running 2.366.47. It now shows as a warning and nothing is reported.
+
 ## 2.366.48 — 2026-12-09
 
 - **A message that failed to start can be started again:** before a message is handed to its agent, Joint Bob records the turn so a restart can resume it. That record took the queued message's id, and it stayed behind when the start failed or when a restart cut the start off and the turn was resumed. Starting the same message again (Force start, or the queue's next try) then failed with "UNIQUE constraint failed: update_recoveries.id", every time, on a Mac running 2.366.47, and the message stayed stuck at the front of its queue. A new start now replaces the finished record of the earlier attempt; a record that is still running or waiting to be resumed is never replaced.

@@ -17,7 +17,7 @@ function fixture() {
   const stubs: Record<string, unknown> = {
     exports: {}, StoppedForUpdateError,
     ConversationBusyError: class extends Error {}, AssignmentStoppedError: class extends Error {}, ModelUnavailableError: class extends Error {},
-    QueuedPromptEditorError: class extends Error {}, ConversationOwnershipError: class extends Error {}, UpdatePreparingError: class extends Error {},
+    QueuedPromptEditorError: class extends Error {}, ConversationOwnershipError: class extends Error {}, UpdatePreparingError: class extends Error {}, QueuedPromptChangedError: class extends Error {},
     // None of the other expected refusals apply.
     guardianRefused: () => false, relayGaveNoAnswer: () => false, profileSignInRejected: () => false, usageLimitReached: () => false,
     pausedDrains: new Set<string>(), queueKey: () => "project:conversation",

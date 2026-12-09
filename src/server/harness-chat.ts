@@ -126,6 +126,12 @@ class ModelUnavailableError extends Error {}
  * fix: backend report "Chat command failed in pi:… Error: An update is being prepared" (joint-bob-contigos 2.366.24, 2026-12-09).
  */
 class UpdatePreparingError extends Error {}
+
+/**
+ * A queue action on a message the page showed with an old status, such as a second tap on Delete: the page gets the current queue and a warning, not a server fault.
+ * fix: backend report "Chat command failed in claude:… Error: Queued message changed" (ilia-mac-2.local 2.366.47, 2026-12-09).
+ */
+class QueuedPromptChangedError extends Error {}
 const idleWakes = new Map<string, () => void>();
 const pausedDrains = new Set<string>();
 const stops = new Map<string, Promise<void>>();
@@ -2046,7 +2052,7 @@ async function startQueuedPastBackgroundTasks(connection: HarnessChatConnection)
 /** A refused queue action means the page showed an old copy, so it gets the current queue instead of a request to reload. */
 function queuedPromptChanged(connection: HarnessChatConnection): Error {
   refreshHarnessPromptQueue(connection);
-  return new Error("Queued message changed. Its status has been updated; try again if it is still queued.");
+  return new QueuedPromptChangedError("Queued message changed. Its status has been updated; try again if it is still queued.");
 }
 
 async function applyQueueCommand(connection: HarnessChatConnection, message: ReturnType<typeof socketMessageSchema.parse>): Promise<void> {
@@ -2184,7 +2190,7 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
  * fix: client report "You have hit your ChatGPT usage limit (pro plan)" (Ido's Mac, 2026-12-08).
  */
 function expectedChatFailure(error: unknown): boolean {
-  return error instanceof ConversationBusyError || error instanceof AssignmentStoppedError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || error instanceof UpdatePreparingError || error instanceof StoppedForUpdateError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error) || usageLimitReached(error);
+  return error instanceof ConversationBusyError || error instanceof AssignmentStoppedError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || error instanceof UpdatePreparingError || error instanceof QueuedPromptChangedError || error instanceof StoppedForUpdateError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error) || usageLimitReached(error);
 }
 
 function chatErrorFrame(error: unknown): { type: "error"; error: string; warning?: true } {
