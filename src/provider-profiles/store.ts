@@ -10,12 +10,15 @@ import { settingsDatabase } from "../settings-store.js";
 import { removeProfileFromPools } from "./pools.js";
 
 export const profileProviderSchema = z.enum(["claude", "openai-codex", "pi", "kiro", "antigravity"]);
-export const kiroProfileConfigSchema = z.object({
+const kiroIdentityCenterSchema = z.object({
   startUrl: z.string().url().max(2048).refine((value) => { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password; }, "Use an HTTPS IAM Identity Center start URL"),
   region: z.string().max(64).regex(/^[a-z]{2}(?:-[a-z]+)+-\d+$/),
 }).strict();
+/** The key itself is never stored here or replicated: it stays in the profile's private folder on the node that received it. */
+const kiroApiKeySchema = z.object({ apiKey: z.literal(true) }).strict();
+export const kiroProfileConfigSchema = z.union([kiroIdentityCenterSchema, kiroApiKeySchema]);
 function profileConfigRequired(value: { provider: string; kiro?: unknown; shared?: boolean }, ctx: z.RefinementCtx): void {
-  if ((value.provider === "kiro") !== Boolean(value.kiro)) ctx.addIssue({ code: "custom", message: "Only Kiro profiles require IAM Identity Center settings" });
+  if ((value.provider === "kiro") !== Boolean(value.kiro)) ctx.addIssue({ code: "custom", message: "Only Kiro profiles need a Kiro sign-in method: IAM Identity Center settings or an API key" });
   if (value.provider === "kiro" && value.shared) ctx.addIssue({ code: "custom", message: "Kiro profiles are private and standalone" });
   if (value.provider === "antigravity" && value.shared) ctx.addIssue({ code: "custom", message: "Antigravity profiles are private and standalone" });
 }

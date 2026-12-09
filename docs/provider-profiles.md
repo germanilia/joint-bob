@@ -1,10 +1,10 @@
 # Subscription profiles
 
-Joint Bob supports multiple node-local Claude subscription logins, ChatGPT logins through Pi's OpenAI Codex provider, Pi provider sign-ins, and Kiro IAM Identity Center accounts.
+Joint Bob supports multiple node-local Claude subscription logins, ChatGPT logins through Pi's OpenAI Codex provider, Pi provider sign-ins, and Kiro accounts that sign in with an API key or AWS IAM Identity Center.
 
 ## Add a profile
 
-Open Settings → Connections. It has three tabs: **Profiles**, **Pools**, and **Assignments**. On **Profiles**, pick the provider tab (Claude, ChatGPT, Pi, or Kiro), name the profile, add it, then sign in. A Kiro profile also needs its IAM Identity Center start URL and AWS region. The OAuth flow opens the provider's sign-in page or shows a device code. Complete it in the browser, then return to Joint Bob. Logins never go through the relay.
+Open Settings → Connections. It has three tabs: **Profiles**, **Pools**, and **Assignments**. On **Profiles**, pick the provider tab (Claude, ChatGPT, Pi, or Kiro), name the profile, add it, then sign in. A Kiro profile asks how it signs in: **AWS IAM Identity Center** needs its start URL and AWS region; **API key** needs nothing more until you choose **Sign in** and paste the key. Joint Bob checks the key with Kiro before saving it, so a mistyped key is refused and never looks signed in. The saved key stays in a private file in the profile's folder on this node (never in the profile record, a twin, the relay or a command line) and reaches Kiro only as `KIRO_API_KEY` in its environment. **Sign out** deletes it. The OAuth flow opens the provider's sign-in page or shows a device code. Complete it in the browser, then return to Joint Bob. Logins never go through the relay.
 
 Joint Bob includes the Experiential Labs extension in its Pi runtime. No separate Pi installation or package setup is needed. Add a **Pi** profile in Connections, choose **Experiential Labs**, and enter your API key in the sign-in prompt. Joint Bob discovers the chat models available to that profile; search for `explabs` in the Pi model picker. Sign in separately on each execution node.
 

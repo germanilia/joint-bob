@@ -8,7 +8,7 @@ const PROVIDERS = [
   { id: "claude", name: "Claude", via: "Claude subscription", brand: "claude", note: "Claude subscriptions. Check status to verify the sign-in on this node." },
   { id: "openai-codex", name: "ChatGPT", via: "ChatGPT subscription via Pi", brand: "openai", note: "ChatGPT subscriptions, used through Pi." },
   { id: "pi", name: "Pi", via: "Multiple providers · API keys and OAuth", brand: "pi", note: "API keys and OAuth sign-ins for any provider Pi supports. Connect them under Manage providers." },
-  { id: "kiro", name: "Kiro", via: "AWS IAM Identity Center", brand: "kiro", note: "AWS IAM Identity Center accounts for Kiro. Their sign-ins stay on this node, and they cannot join pools or be shared." },
+  { id: "kiro", name: "Kiro", via: "API key or AWS IAM Identity Center", brand: "kiro", note: "Kiro accounts that sign in with an API key or AWS IAM Identity Center. Their sign-ins stay on this node, and they cannot join pools or be shared." },
   { id: "antigravity", name: "Google Antigravity", via: "Google Antigravity CLI", brand: "antigravity", note: "Google accounts with a separate native CLI sign-in for each profile on this node. Profiles stay private and can join connection pools." },
 ];
 /** Kiro profiles stand alone; other private profiles can join pools. */
@@ -233,13 +233,18 @@ function addProfileForm(provider) {
   return form;
 }
 function kiroFields() {
+  const method = select("kiro-profile-method", [["identity-center", "AWS IAM Identity Center"], ["api-key", "API key"]]); method.setAttribute("aria-label", "Kiro sign-in method");
   const url = el("input", { testid: "kiro-profile-start-url" }); url.type = "url"; url.placeholder = "https://your-organization.awsapps.com/start"; url.setAttribute("aria-label", "IAM Identity Center start URL");
   const region = el("input", { testid: "kiro-profile-region" }); region.placeholder = "AWS region, e.g. us-east-1"; region.setAttribute("aria-label", "AWS region");
+  const apiKey = () => method.value === "api-key";
+  const showMethod = () => { url.hidden = region.hidden = apiKey(); };
+  method.addEventListener("change", showMethod); showMethod();
   const value = () => {
+    if (apiKey()) return { apiKey: true };
     if (!url.value.trim() || !region.value.trim()) throw new Error("Enter the IAM Identity Center start URL and AWS region");
     return { startUrl: url.value.trim(), region: region.value.trim() };
   };
-  return { fields: [url, region], value };
+  return { fields: [method, url, region], value };
 }
 async function refreshHarnessAvailability() {
   const { loadHarnesses } = await import("./chat-controls.js");
@@ -465,7 +470,7 @@ function profileCard(profile) {
   const tile = el("span", { className: `profile-tile ${profile.provider}` }); tile.append(providerMark(profile.provider));
   const kiro = profile.provider === "kiro";
   const standalone = kiro || profile.provider === "antigravity";
-  const via = kiro ? `${profile.kiro.startUrl} · ${profile.kiro.region}` : providerOf(profile.provider).via;
+  const via = kiro ? (profile.kiro.apiKey ? "API key" : `${profile.kiro.startUrl} · ${profile.kiro.region}`) : providerOf(profile.provider).via;
   const meta = el("div", { className: "profile-card-meta" }); meta.append(el("strong", { text: profile.label }), el("span", { text: via }));
   const sharing = el("span", { className: `profile-badge ${profile.shared ? "shared" : "private"}`, text: profile.shared ? "Shared for automation" : "Private" });
   sharing.prepend(menuIcon(profile.shared ? "share" : "lock"));

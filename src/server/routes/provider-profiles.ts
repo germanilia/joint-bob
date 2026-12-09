@@ -19,7 +19,7 @@ import { localProfileCredential, logoutProfile, onClaudeReadiness, profileAvaila
 import { borrowTwinCredential, TWIN_PROFILE_TOKEN_PATH } from "../../provider-profiles/twin-login.js";
 import { forwardToProvider, isModelRoute, isProxiedProvider, RELAY_PROXY_PATH, RelayRouteRefused, relayProxyRequestSchema, streamAnswer } from "../../provider-profiles/relay-proxy.js";
 import { profileLogins } from "../../provider-profiles/login.js";
-import { kiroProfileLoginStatus, cancelKiroProfileLogin } from "../../kiro-profiles/native.js";
+import { kiroProfileLoginStatus, cancelKiroProfileLogin, answerKiroProfileLogin } from "../../kiro-profiles/native.js";
 import { antigravityLogins } from "../../harnesses/antigravity/login.js";
 import { piProfileProviders, startPiProfileLogin, removePiProfileProvider } from "../../provider-profiles/pi-credentials.js";
 import { profileBusy } from "../../provider-profiles/execution.js";
@@ -170,10 +170,11 @@ app.post("/api/provider-profiles/:id/login", route(async (request, response) => 
   const selected = profile(request, response); editable(selected.id);
   response.json({ login: await startProfileLogin(owner(response), selected.id) });
 }));
-app.put("/api/provider-profiles/:id/login", route((request, response) => {
+app.put("/api/provider-profiles/:id/login", route(async (request, response) => {
   const selected = profile(request, response);
   const body = z.object({ answer: z.string().trim().min(1).max(8192) }).strict().parse(request.body);
-  if (selected.provider === "antigravity") antigravityLogins.answer(owner(response), body.answer, selected);
+  if (selected.provider === "kiro") await answerKiroProfileLogin(selected, body.answer);
+  else if (selected.provider === "antigravity") antigravityLogins.answer(owner(response), body.answer, selected);
   else profileLogins.answer(owner(response), selected.id, body.answer);
   response.json({ ok: true });
 }));

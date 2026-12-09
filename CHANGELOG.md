@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.24 — 2026-12-09
+
+- **Kiro profiles can sign in with an API key:** when adding a Kiro profile in Settings → Connections, choose **API key** instead of AWS IAM Identity Center, then use **Sign in** and paste the key. Kiro checks the key before it is saved, so a mistyped key is refused. The key stays in a private file on that machine, never goes to twins or the relay, and reaches Kiro only as `KIRO_API_KEY` in its environment; **Sign out** deletes it.
+
 ## 2.366.23 — 2026-12-09
 
 - **A team turn that already stopped without a result no longer sends an error report:** when a team member's turn ended with an unknown outcome, for example after a restart, the team tells its group that the member stopped and offers /retry. If that turn's message still waited in the member's conversation, the conversation later refused it with "Assignment is not executable (uncertain)" and sent an automatic error report. The message is still dropped and never run again, but this is now an expected stop, like a cancelled request, and no report is sent.
