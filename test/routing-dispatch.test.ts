@@ -500,9 +500,10 @@ test("Full Auto starts cross-agent, an explicit harness locks routing, and Full 
   answer = { level: 4, confidence: 0.9 };
   send("Keep going on the same task.");
   await completed(chat.messages, 3);
-  assert.ok(!chat.messages.some((message) => message.type === "engineChanged"), "a slight gain is not enough to switch agents");
+  assert.ok(!chat.messages.some((message) => message.type === "engineChanged"), "an agent that still meets the level keeps the conversation");
 
-  answer = { level: 8, confidence: 0.9 };
+  // Kiro meets level 8, so the conversation stays there; only a level its agent cannot meet moves it.
+  answer = { level: 10, confidence: 0.9 };
   send("Now handle the difficult step.");
   await completed(chat.messages, 4);
   const change = chat.messages.find((message) => message.type === "engineChanged");

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.9 — 2026-12-09
+
+- **Automatic model choice picks the cheapest model that is good enough:** Bob Auto ranked the signed-in models by their highest score for the task level, so small questions and status checks often ran on the most capable and most expensive model. It now keeps a conversation on its current agent and picks the cheapest model there that meets the level's minimum score. A new conversation starts with the cheapest model across all agents. When no model meets the level, the highest score leads, and a model with no benchmark for the level only leads when nothing else qualifies. A conversation moves to another agent only when its own agent has no model that meets the level.
+
 ## 2.366.8 — 2026-12-09
 
 - **A webhook with its own model keeps working after the background agent changes:** a webhook that names no agent ran on whatever the background agent was at the time of the call, even when its chosen model belonged to another agent. After a machine's background agent became Claude, a webhook saved with a Pi model failed every call with "Provider must be claude". A webhook or schedule that names no agent now runs on the agent its model belongs to (the background agent first, when it offers the model), and says plainly when no agent here offers it.

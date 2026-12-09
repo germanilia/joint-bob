@@ -273,13 +273,14 @@ function blendedPrice(price: { input: number; output: number } | null): number {
   return price ? (3 * price.input + price.output) / 4 : Number.POSITIVE_INFINITY;
 }
 
-const CURRENT_HARNESS_BONUS = 5;
-const CURRENT_MODEL_BONUS = 5;
 const ZAI_ROUTING_MODELS = ["glm-5.5", "glm-5.4"];
 
-/** Rank the node's authorized subscription catalog, not the global benchmark catalog. */
+/** Rank the node's authorized subscription catalog, not the global benchmark catalog. Cheapest model
+    that meets the level's minimumScore first, within the conversation's current agent when it has one.
+    When none meets it the highest score leads; models without evidence for the level rank last. */
 export function rankAutomaticModels<T extends HarnessModel & { harness: string }>(defaults: RoutingDefaults, level: string,
   available: readonly T[], current: { harness: string; provider: string; modelId: string } | null) {
+  const minimumScore = defaults.categories.find((category) => category.level === level)?.minimumScore ?? Number.POSITIVE_INFINITY;
   const ranked = available.filter((model) => automaticRoutingModelAllowed(model.provider, model.id, model.harness)
     && (model.provider !== "zai" || ZAI_ROUTING_MODELS.includes(model.id))).map((model) => {
     const sameHarness = current?.harness === model.harness;
@@ -289,13 +290,13 @@ export function rankAutomaticModels<T extends HarnessModel & { harness: string }
       // No benchmark yet for 5.5: prefer it within GLM without inflating its score against other models.
       ?? (model.provider === "zai" && model.id === "glm-5.5" ? entries?.find((entry) => entry.provider === "zai" && entry.modelId === "glm-5.4") : undefined);
     const evaluation = evidence?.levels[level];
-    // Without comparable evidence for the incumbent, there is no demonstrated gain from moving it.
-    const adjusted = evaluation ? evaluation.score + (sameHarness ? CURRENT_HARNESS_BONUS : 0) + (sameModel ? CURRENT_MODEL_BONUS : 0)
-      : sameModel ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
-    return { model, adjusted, sameHarness, sameModel, thinkingLevel: evaluation?.thinkingLevel, price: blendedPrice(evidence?.priceUsdPerMTok ?? null) };
+    return { model, sameHarness, sameModel, thinkingLevel: evaluation?.thinkingLevel, score: evaluation?.score ?? Number.NEGATIVE_INFINITY,
+      adequate: evaluation !== undefined && evaluation.score >= minimumScore, price: blendedPrice(evidence?.priceUsdPerMTok ?? null) };
   });
-  ranked.sort((left, right) => right.adjusted - left.adjusted || Number(right.sameModel) - Number(left.sameModel)
-    || Number(right.sameHarness) - Number(left.sameHarness) || (left.model.provider === "zai" && right.model.provider === "zai" ? ZAI_ROUTING_MODELS.indexOf(left.model.id) - ZAI_ROUTING_MODELS.indexOf(right.model.id) : 0)
+  ranked.sort((left, right) => Number(right.adequate) - Number(left.adequate)
+    || (left.adequate ? Number(right.sameHarness) - Number(left.sameHarness) || left.price - right.price : right.score - left.score)
+    || Number(right.sameModel) - Number(left.sameModel) || Number(right.sameHarness) - Number(left.sameHarness)
+    || (left.model.provider === "zai" && right.model.provider === "zai" ? ZAI_ROUTING_MODELS.indexOf(left.model.id) - ZAI_ROUTING_MODELS.indexOf(right.model.id) : 0)
     || left.price - right.price);
   return ranked.map(({ model, thinkingLevel }) => ({ ...model, thinkingLevel }));
 }
