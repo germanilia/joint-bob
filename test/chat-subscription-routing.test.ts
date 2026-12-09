@@ -179,7 +179,10 @@ test("a manually pinned turn cannot queue an automatic stronger-model recovery",
 
 for (const selection of ["profile", "pool", "relay-pool"] as const) {
   for (const origin of ["human", "bob-continuation", "remote-human", "automation-inherited", "automation-explicit", "internal-completion"] as const) {
-    test(`${origin} queued turn uses its configured ${selection}, not the draining viewer's account`, async () => {
+    const title = selection === "relay-pool" && origin === "automation-explicit"
+      ? "automation-explicit queued turn is refused when the project requires a relay-pool"
+      : `${origin} queued turn uses its configured ${selection}, not the draining viewer's account`;
+    test(title, async () => {
       const f = fixture(selection);
       const writer = origin === "bob-continuation" ? "a".repeat(32) : "writer";
       if (origin === "bob-continuation") {
@@ -198,7 +201,17 @@ for (const selection of ["profile", "pool", "relay-pool"] as const) {
         seenTurnAccounts.push(f.shared.turnAccountId);
         return originalPrompt(input);
       };
-      await runAsAccount(actor("unrelated-viewer"), () => withAutomationProfile({ accountId: "unrelated-job", profileId: "wrong-profile" }, () => f.exports.dispatch(f.connection, f.queued)));
+      const run = () => runAsAccount(actor("unrelated-viewer"), () => withAutomationProfile({ accountId: "unrelated-job", profileId: "wrong-profile" }, () => f.exports.dispatch(f.connection, f.queued)));
+      if (selection === "relay-pool" && origin === "automation-explicit") {
+        await assert.rejects(run, /This project requires a cluster subscription pool; an automation cannot use a standalone profile here/);
+        assert.equal(f.calls.length, 0);
+        assert.equal(f.shared.turnInFlight, 0);
+        assert.equal(f.shared.turnAccountId, null);
+        assert.equal(automationProfileContext(), undefined);
+        assert.equal(poolProfileContext(), undefined);
+        return;
+      }
+      await run();
       const account = origin.startsWith("automation") ? "creator" : origin === "remote-human" ? "project-owner" : writer;
       const pooled = selection === "relay-pool" || (selection === "pool" && origin !== "automation-explicit");
       assert.deepEqual(f.calls.map(call => call.account), pooled ? [account, account] : [account]);
