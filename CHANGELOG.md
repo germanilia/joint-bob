@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.366.54 — 2026-12-10
+
+- **Opening a conversation no longer lists its whole project first:** Bob's messages, waits, auto reply and pages reconnecting after an update open a conversation by its id. Each of those opens used to list every conversation in the project first. On the homeserver that was about 55 opens a minute, up to 3 seconds each and an eighth of its processor. On the Mac, the conversations reopening after an update waited 16 to 33 seconds. Now the conversation is looked up directly, about twice as fast in a project of 1,500 conversations, and the project's list no longer has to be rebuilt for it.
+- **Conversation lists order their rows in one pass:** ordering a project's conversations compared every row with every other row, on every list and open.
+
 ## 2.366.53 — 2026-12-09
 
 - **A conversation opens on its newest messages:** opening a conversation waited for up to 500 of its messages before anything was drawn; for one on another machine that was 8 to 38 seconds today. It now opens on its latest turns (at most 120 messages), drawn as soon as they arrive. "Show earlier messages" at the top brings the rest and keeps you on the message you were reading. The conversation's total time still counts every turn.

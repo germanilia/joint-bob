@@ -8,7 +8,7 @@ import { projectQueuedAuthors } from "./prompt-queue.js";
 import { sessionClassificationOverrides, sessionColorOverrides, sessionDoneOverrides, sessionFeedbackOverrides, sessionTitleOverrides } from "./names.js";
 import { privateConversationVisible } from "./conversation-privacy.js";
 import { actingAccount } from "./account-context.js";
-import { conversationDraftPath, deletedConversationKeys, listConversationRecords, listConversationSegments, parseConversationDraftPath, type ConversationRecord } from "./conversation-records.js";
+import { conversationDraftPath, deletedConversationKeys, getConversationRecord, listConversationRecords, listConversationSegments, parseConversationDraftPath, type ConversationRecord } from "./conversation-records.js";
 import { listDiscoveredHarnesses, resolveHarnessForSessionPath } from "./harnesses/registry.js";
 import type { HarnessAdapter, HarnessProject } from "./harnesses/contract.js";
 import type { HarnessModel, HarnessRuntime } from "./harnesses/runtime.js";
@@ -269,7 +269,10 @@ export function orderSessionFamilies(sessions: SessionSummary[], rootLimit = Inf
     const parent = parentOf(session);
     if (parent) children.set(parent.path, [...(children.get(parent.path) ?? []), session]);
   }
+  // Sets, not scans of the lists being built: a project lists thousands of transcripts, and every list and open
+  // ordered them (2.9% of the homeserver's CPU on 2026-12-09).
   const roots: SessionSummary[] = [];
+  const rootPaths = new Set<string>();
   for (const session of sessions) {
     let root = session;
     const ancestry = new Set([session.path]);
@@ -279,11 +282,13 @@ export function orderSessionFamilies(sessions: SessionSummary[], rootLimit = Inf
       ancestry.add(root.path);
       parent = parentOf(root);
     }
-    if (!roots.some((candidate) => candidate.path === root.path)) roots.push(root);
+    if (!rootPaths.has(root.path)) { rootPaths.add(root.path); roots.push(root); }
   }
   const ordered: SessionSummary[] = [];
+  const appended = new Set<SessionSummary>();
   const append = (session: SessionSummary): void => {
-    if (ordered.includes(session)) return;
+    if (appended.has(session)) return;
+    appended.add(session);
     ordered.push(session);
     for (const child of children.get(session.path) ?? []) append(child);
   };
@@ -490,6 +495,30 @@ export async function findConversation(project: HarnessProject, opened: { engine
 }
 
 /** Lists every registered harness through the shared catalog, then applies Joint Bob metadata. */
+/**
+ * One conversation by its id, as an open needs it: its transcript, found through the project's kept index of transcript
+ * files, or its record as a draft when this node has no transcript yet. Opens by id (Bob's prompts, conversation waits,
+ * auto reply, a page reconnecting) listed the whole project first. On 2026-12-09 that was about 55 opens a minute on
+ * the homeserver, 0.4 to 3 s each and 13% of its CPU, a sixth of them then walking every transcript on the machine; on
+ * the Mac the pages reconnecting after a restart waited 16 to 33 s. Undefined leaves the open to that listing, as before.
+ */
+export async function findSessionById(project: HarnessProject, engine: HarnessId, sessionId: string): Promise<SessionSummary | undefined> {
+  if (isInternalSession(sessionId)) return undefined;
+  const [record, files] = await Promise.all([getConversationRecord(project.id, engine, sessionId), transcriptFilesById(project, engine)]);
+  const conversationId = record?.conversationId ?? sessionId;
+  const switched = Boolean(record) && (await listConversationSegments(project.id, conversationId)).length > 1;
+  const file = files.get(sessionId);
+  if (file && switched) return findConversation(project, { engine, sessionPath: file, sessionId }, conversationId);
+  if (file) {
+    // As the catalog's find: a transcript holding only the automatic start command is still the conversation opened.
+    const session = (await adapterFor(engine).sessions.refresh({ ...project, includeUnstarted: true }, [], [file])).find((candidate) => candidate.id === sessionId);
+    if (session) applyConversationRecord(session, record);
+    return session;
+  }
+  if (!record || switched) return undefined;
+  return recordedDraft(record, (await conversationLabels(project.id)).overrides);
+}
+
 export async function listHarnessSessions(project: HarnessProject, pinnedSessionPaths: string[] = [], pinnedSessionIds: string[] = [], rootLimit = 50): Promise<SessionSummary[]> {
   const [labels, initialSessions, records, deleted] = await Promise.all([
     conversationLabels(project.id),

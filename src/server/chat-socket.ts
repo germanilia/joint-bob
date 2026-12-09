@@ -21,7 +21,7 @@ import { clusterPeerMayAccessProject, peerMayOpenTerminal, peerMayRunHere } from
 import { type ConversationEngine, getConversationOwnership } from "../conversation-ownership.js";
 import { deletedConversationKeys, ensureConversationRecord, getConversationRecord, listConversationSegments, parseConversationDraftPath, setConversationWorktree } from "../conversation-records.js";
 import { conversationPrivacy, privateConversationMayTravel, privateConversationVisible } from "../conversation-privacy.js";
-import { findConversation, findHarnessSession, harnessForSessionPath, listHarnesses, listHarnessSessions } from "../harnesses.js";
+import { findConversation, findHarnessSession, findSessionById, harnessForSessionPath, listHarnesses, listHarnessSessions } from "../harnesses.js";
 import { getProjectLock } from "../project-locks.js";
 import { ensureWorktreeLocalFiles, getProjectWorktree, markWorktreeConversation, useProjectWorktree, worktreeConversationIndex, type ProjectWorktree } from "../project-worktrees.js";
 import { getProject } from "../store.js";
@@ -80,7 +80,9 @@ function isNewSessionPath(value: string | null): boolean {
 
 async function directSessionForOpen(project: ProjectRecord, sessionPath: string, sessionId: string): Promise<SessionSummary | undefined> {
   const request = describeSessionRequest(sessionPath);
-  if (!request.sessionPath || request.draft) return undefined;
+  // A draft path names its conversation by id: Bob's prompts, waits and auto reply open conversations this way.
+  if (request.draft) return request.draft.sessionId === sessionId ? findSessionById(project, request.draft.engine, sessionId) : undefined;
+  if (!request.sessionPath) return undefined;
   const record = await getConversationRecord(project.id, request.engine, sessionId);
   // A switched conversation is found from its segment records too, grouped as the list
   // shows it, so its newest segment and earlier history resolve without listing the project.
@@ -88,7 +90,9 @@ async function directSessionForOpen(project: ProjectRecord, sessionPath: string,
   if (record && (await listConversationSegments(project.id, conversationId)).length > 1) {
     return findConversation(project, { engine: request.engine, sessionPath, sessionId }, conversationId);
   }
-  return findHarnessSession(project, request.engine, sessionPath, sessionId);
+  // A path this node does not hold (another machine's, or a transcript that moved) is looked up by id before the
+  // whole project is listed for it.
+  return await findHarnessSession(project, request.engine, sessionPath, sessionId) ?? findSessionById(project, request.engine, sessionId);
 }
 
 /** Browser sockets by login session; `otherUserPhone` marks another machine's user signed in through the phone gateway. */
