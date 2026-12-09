@@ -80,7 +80,7 @@ for (const harness of ["claude", "pi"]) for (const choice of ["default", "select
     let current = "initial";
     const selected = choice === "default" ? undefined : choice === "incompatible" ? "another-provider/picked" : `${provider}/picked`;
     const session = {
-      subscribe: () => () => {}, checkpointPoolAttempt: async () => ({}), restorePoolAttempt: async () => {},
+      subscribe: () => () => {}, checkpointPoolAttempt: async () => ({}), restorePoolAttempt: async () => {}, status: () => ({}),
       configure: async (settings: { modelId: string }) => { current = settings.modelId; configured.push(current); },
       preflight: async () => {
         if (current === "picked" && choice === "rejected") throw new Error("Model not found: picked");

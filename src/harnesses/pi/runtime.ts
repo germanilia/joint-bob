@@ -56,7 +56,7 @@ export class PiSession implements HarnessSession {
    * fix: picking a model on a pool failed with "Selected cluster subscription pool requires pool-aware execution"
    * (homeserver, 2026-11-15).
    */
-  private poolPick: { model: ModelSummary; reasoning: string; levels: string[] } | undefined;
+  private poolPick: { model: ModelSummary; reasoning: string; levels: string[]; contextWindow: number } | undefined;
 
   constructor(private readonly options: HarnessOpenOptions, handle: PiHandle) {
     this.handle = handle;
@@ -99,7 +99,11 @@ export class PiSession implements HarnessSession {
   status() {
     const status = service.getSessionStatus(this.handle.session, this.handle.safeguardsEnabled);
     if (!this.poolPick) return status;
-    return { ...status, model: this.poolPick.model, thinkingLevel: this.poolPick.reasoning, availableThinkingLevels: this.poolPick.levels };
+    // The pick's window, not the current model's: the next turn and compact() run on the pick.
+    const { contextWindow } = this.poolPick;
+    const usedTokens = status.contextUsage?.usedTokens;
+    const contextUsage = usedTokens === undefined ? status.contextUsage : { usedTokens, contextWindow, percent: Math.round((usedTokens / contextWindow) * 100) };
+    return { ...status, model: this.poolPick.model, thinkingLevel: this.poolPick.reasoning, availableThinkingLevels: this.poolPick.levels, contextUsage };
   }
 
   isBusy(): boolean {
@@ -209,7 +213,7 @@ export class PiSession implements HarnessSession {
       if (!model) throw new Error(`Model not found: ${settings.provider}/${settings.modelId}`);
       const levels = model.thinkingLevels;
       if (!levels.includes(settings.reasoning)) throw new Error("Pi reasoning level is not supported");
-      this.poolPick = { model, reasoning: settings.reasoning, levels };
+      this.poolPick = { model, reasoning: settings.reasoning, levels, contextWindow: model.contextWindow };
       if (settings.enabledTools !== undefined) {
         const available = new Set(this.handle.session.getAllTools().map((tool) => tool.name));
         await this.setTools(settings.enabledTools.filter((name) => available.has(name)));
