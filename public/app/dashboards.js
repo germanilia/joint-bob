@@ -6,7 +6,7 @@ import { confirmAction, toast } from "./shell.js";
 import { state } from "./state.js";
 
 /*
- * Dashboard mode for a conversation, a project or a workspace. Agent-written pages only ever
+ * Dashboard mode for a conversation, a project, a workspace or an account. Agent-written pages only ever
  * load inside an iframe sandboxed to scripts alone: no app origin, no network (the server's
  * frame policy). Refreshes are manual. While a job runs this view polls its status; closing the
  * view never stops the job, and a job left running is watched until it ends.
@@ -58,7 +58,7 @@ function query(params) {
 }
 
 function hostProjectId() {
-  return view.detail?.dashboard.hostProjectId ?? view.listing?.hostProjectId ?? view.target.projectId;
+  return current()?.hostProjectId ?? view.listing?.hostProjectId ?? view.target.projectId;
 }
 
 function current() {
@@ -234,10 +234,11 @@ function renderEmpty() {
   }
   form.append(request, examples);
   let host;
-  if (view.target.kind === "workspace") {
+  const projects = view.listing.workspaceProjects ?? view.listing.accountProjects;
+  if (projects) {
     host = el("select");
     host.dataset.testid = "dashboard-host-project";
-    host.replaceChildren(...(view.listing.workspaceProjects ?? []).map((project) => new Option(project.name, project.id)));
+    host.replaceChildren(...projects.map((project) => new Option(project.name, project.id)));
     host.value = view.listing.hostProjectId;
     const label = el("label", "dashboard-host", "Runs in project");
     label.append(host);
@@ -253,7 +254,7 @@ async function createDashboard(text, hostProject) {
   const { kind, id, projectId } = view.target;
   const entity = kind === "conversation" ? { kind, id, projectId } : { kind, id };
   const host = hostProject ?? projectId;
-  const created = await api("/api/dashboards", { method: "POST", body: JSON.stringify({ entity, projectId: host, ...(kind === "workspace" ? { hostProjectId: host } : {}) }) });
+  const created = await api("/api/dashboards", { method: "POST", body: JSON.stringify({ entity, projectId: host, hostProjectId: hostProject }) });
   view.listing.dashboards.push(created.dashboard);
   view.currentId = created.dashboard.id;
   view.mode = "creator";

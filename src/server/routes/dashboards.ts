@@ -139,6 +139,7 @@ app.get("/api/dashboards", dashboardRoute(async (request, _response, auth) => {
     dashboards: records.map(dashboardView),
     displayedId: await displayedDashboard(entity, records),
     ...(context.workspace ? { workspaceProjects: context.workspace.projects.map(({ id, name }) => ({ id, name })) } : {}),
+    ...(context.account ? { accountProjects: context.account.workspaces.flatMap(({ projects }) => projects.map(({ id, name }) => ({ id, name }))) } : {}),
   };
 }));
 
