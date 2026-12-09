@@ -65,6 +65,12 @@ function loginProblem(error: unknown, profile?: ProviderProfile): string | undef
     : "Google Antigravity is not signed in on this node. Open Settings > Harnesses > Google Antigravity and sign in with Google.";
 }
 
+/** A missing sign-in is the person's to fix, so it is a warning, not a fault. */
+function turnFailure(error: unknown, profile?: ProviderProfile): Error {
+  const problem = loginProblem(error, profile);
+  return problem ? new ProfileSignInRejected(problem) : new Error(error instanceof Error ? error.message : String(error));
+}
+
 function ownedAntigravityProfiles(): ProviderProfile[] {
   const owner = actingAccount()?.accountId ?? adminAccountId();
   return owner ? listAccessibleProviderProfiles(owner, "interactive").filter((profile) => profile.provider === "antigravity") : [];
@@ -216,7 +222,7 @@ class AntigravitySession implements HarnessSession {
     const environment = await this.environment(), home = this.profile ? environment.HOME : undefined;
     await checkAntigravityExecutable(this.options.cwd, environment, home);
     try { await probeAntigravity(this.options.cwd, environment, home); }
-    catch (error) { throw new Error(loginProblem(error, this.profile) ?? (error instanceof Error ? error.message : String(error))); }
+    catch (error) { throw turnFailure(error, this.profile); }
   }
 
   async prompt(input: HarnessPrompt): Promise<void> { return this.withProfile(() => this.promptWithProfile(input)); }
@@ -258,7 +264,7 @@ class AntigravitySession implements HarnessSession {
       await this.finishPrompt(response);
     } catch (error) {
       this.persistAssistant();
-      failure = this.cancelRequested ? new Error("Google Antigravity turn cancelled") : new Error(loginProblem(error, this.profile) ?? (error instanceof Error ? error.message : String(error)));
+      failure = this.cancelRequested ? new Error("Google Antigravity turn cancelled") : turnFailure(error, this.profile);
     }
     const finishers = [() => this.finishWrites(), () => this.cleanup()];
     if (instructionDir) {
