@@ -7,6 +7,15 @@ import type { TeamAssignment } from './store.js';
 export const TURN_RETRY_DELAYS_MS = [30_000, 120_000, 300_000];
 const PROVIDER_BUSY = /overloaded|too many requests|rate.?limit|service unavailable|temporarily unavailable|\b(502|503|529)\b/i;
 
+// A harness that is not signed in on the host (Antigravity, Claude, Kiro, a profile) answers with this. The
+// error comes back over the conversation's socket as a plain Error, so only its text tells it apart.
+const SIGN_IN_NEEDED = /not signed in on this node|sign in to .+ on this node/i;
+
+/** Whether a team turn stopped because its harness needs the person to sign in on the host: a warning, not a fault. */
+export function teamTurnNeedsSignIn(error: unknown): boolean {
+  return error instanceof Error && SIGN_IN_NEEDED.test(error.message);
+}
+
 export interface TeamTurnFailure { error: string; retryable: boolean }
 
 /**
