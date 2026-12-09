@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.39 — 2026-12-09
+
+- **A stopped team request no longer stops the next one in the same conversation:** when a team member's work stopped while its prompt still waited in the member's conversation (a restart left its outcome unknown and the group was told to `/retry`, or a person cancelled it), that prompt stayed queued. Every time the conversation started work again, it refused the prompt and sent that refusal to everything waiting in the conversation. So the `/retry`, or the Chief's next turn on the same subject, stopped too with "Team assignment stopped without a result" and was sent as an error report. The stopped prompt is now taken out of the queue without being run, only the request it belonged to hears why, and the next one runs.
+
 ## 2.366.38 — 2026-12-09
 
 - **Kiro models load on a slower node:** the model lookup gave the Kiro service 5 seconds, so on a node where the real catalogue call takes longer (the Contigos node) the picker fell back to "Kiro default" and the log only said `code: null`. It now waits up to 30 seconds, several pickers opening at once share one lookup, and a failed lookup logs whether it timed out and what Kiro said.
