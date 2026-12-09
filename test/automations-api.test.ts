@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -141,6 +141,95 @@ test("a schedule that runs in fresh worktrees can be paused and resumed without 
     } finally { db.close(); }
     const reuse = await api(node, session, "PUT", `/automations/${id}`, { ...input, runInWorktree: false, target: { ...project, kind: "conversation", sessionId } });
     assert.equal(reuse.status, 404, JSON.stringify(reuse.body));
+  } finally {
+    if (child) await stopDevNode(child);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("command automations execute shell commands on schedule and webhook triggers without creating conversations", { timeout: 180_000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "automation-command-api-"));
+  let child: Awaited<ReturnType<typeof startDevNode>> | undefined;
+  try {
+    const environment = await seedDevEnvironment(root, 1);
+    const node = environment.nodes[0];
+    child = await startDevNode(environment, node);
+    const session = await signIn(environment, node);
+    const projectId = node.projects[0].id;
+    const schedOut = path.join(root, "sched-out.txt");
+    const hookOut = path.join(root, "hook-out.txt");
+
+    // 1. Scheduled command automation
+    const sched = await api<{ automation: Item & { executionMode: string }; secret: string | null }>(node, session, "POST", "/automations", {
+      name: "Scheduled script",
+      trigger: "schedule",
+      executionMode: "command",
+      target: { kind: "project", projectId },
+      context: `printf '%s:%s' "$JOINT_BOB_AUTOMATION_TRIGGER" "$JOINT_BOB_PROJECT_ID" > ${JSON.stringify(schedOut)}`,
+      runInWorktree: false,
+      schedule,
+    });
+    assert.equal(sched.status, 201, JSON.stringify(sched.body));
+    assert.equal(sched.body.automation.executionMode, "command");
+    assert.equal(sched.body.secret, null);
+    assert.equal((await api(node, session, "POST", `/automations/${sched.body.automation.id}/run`, {})).status, 200);
+
+    let schedRun: { status: string; sessionId: string | null; error: string | null } | undefined;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      const history = await api<{ runs: Array<{ status: string; sessionId: string | null; error: string | null }> }>(node, session, "GET", `/automations/${sched.body.automation.id}/history`);
+      schedRun = history.body.runs[0];
+      if (schedRun && (schedRun.status === "succeeded" || schedRun.status === "failed")) break;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    assert.equal(schedRun?.status, "succeeded", JSON.stringify(schedRun));
+    assert.equal(schedRun?.sessionId, null);
+    assert.equal(await readFile(schedOut, "utf8"), `schedule:${projectId}`);
+
+    // 2. Webhook command automation (success + payload via stdin)
+    const hook = await api<{ automation: Item & { executionMode: string }; secret: string }>(node, session, "POST", "/automations", {
+      name: "Webhook script",
+      trigger: "webhook",
+      executionMode: "command",
+      target: { kind: "project", projectId },
+      context: `cat > ${JSON.stringify(hookOut)}; echo "saved payload"`,
+      runInWorktree: false,
+    });
+    assert.equal(hook.status, 201, JSON.stringify(hook.body));
+    assert.equal(hook.body.automation.executionMode, "command");
+    assert.equal((await fetch(`${node.url}/hooks/${hook.body.secret}`, { method: "POST", body: '{"ping":"pong"}' })).status, 202);
+
+    let delivery: { status: string; detail: string; sessionId: string | null } | undefined;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      const history = await api<{ calls: Array<{ status: string; detail: string; sessionId: string | null }> }>(node, session, "GET", `/automations/${hook.body.automation.id}/history`);
+      delivery = history.body.calls[0];
+      if (delivery) break;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    assert.equal(delivery?.status, "delivered", JSON.stringify(delivery));
+    assert.equal(delivery?.detail, "saved payload");
+    assert.equal(delivery?.sessionId, null);
+    assert.equal(await readFile(hookOut, "utf8"), '{"ping":"pong"}');
+
+    // 3. Failing webhook command records failure
+    const failing = await api<{ automation: Item; secret: string }>(node, session, "POST", "/automations", {
+      name: "Failing script",
+      trigger: "webhook",
+      executionMode: "command",
+      target: { kind: "project", projectId },
+      context: "echo boom >&2; exit 7",
+      runInWorktree: false,
+    });
+    assert.equal(failing.status, 201, JSON.stringify(failing.body));
+    assert.equal((await fetch(`${node.url}/hooks/${failing.body.secret}`, { method: "POST", body: "" })).status, 202);
+    let failedCall: { status: string; detail: string } | undefined;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      const history = await api<{ calls: Array<{ status: string; detail: string }> }>(node, session, "GET", `/automations/${failing.body.automation.id}/history`);
+      failedCall = history.body.calls[0];
+      if (failedCall) break;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    assert.equal(failedCall?.status, "failed", JSON.stringify(failedCall));
+    assert.match(failedCall?.detail ?? "", /exited with code 7.*boom/i);
   } finally {
     if (child) await stopDevNode(child);
     await rm(root, { recursive: true, force: true });

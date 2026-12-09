@@ -31,6 +31,23 @@ export function ntfyAgentEnvironment(projectId: string, engine: HarnessId, conve
   };
 }
 
+export function ntfyCommandEnvironment(projectId: string, requestId: string): { env: NodeJS.ProcessEnv; revoke: () => void } {
+  if (!projectId || !requestId) throw new Error("ntfy command requires a project and request identity");
+  const db = database();
+  db.prepare("DELETE FROM ntfy_agent_tokens WHERE expires_at <= ?").run(Date.now());
+  const token = randomBytes(32).toString("hex");
+  const tokenHash = hash(token);
+  db.prepare("INSERT INTO ntfy_agent_tokens VALUES (?, ?, ?, ?, ?)").run(tokenHash, projectId, "command", requestId, Date.now() + lifetime);
+  return {
+    env: {
+      JOINT_BOB_NTFY_CLI: fileURLToPath(new URL("../bin/joint-bob-ntfy.mjs", import.meta.url)),
+      JOINT_BOB_NTFY_URL: `http://127.0.0.1:${process.env.PORT || 8790}/api/ntfy/agent`,
+      JOINT_BOB_NTFY_TOKEN: token,
+    },
+    revoke: () => { database().prepare("DELETE FROM ntfy_agent_tokens WHERE token_hash = ?").run(tokenHash); },
+  };
+}
+
 /** A deleted conversation's (or project's) agents hold nothing any more. */
 export function revokeNtfyAgentTokens(projectId: string, conversationId?: string): void {
   if (conversationId) database().prepare("DELETE FROM ntfy_agent_tokens WHERE project_id = ? AND conversation_id = ?").run(projectId, conversationId);

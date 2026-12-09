@@ -52,6 +52,8 @@ export const webhookInputSchema = z.object({
   bypassGuardian: z.boolean().default(false),
   /** What starts it: a call to its address, or its schedule. */
   trigger: z.enum(["webhook", "schedule"]).default("webhook"),
+  /** What runs: an agent conversation, or a shell command/script with no LLM. */
+  executionMode: z.enum(["agent", "command"]).default("agent"),
   /** Set exactly when the trigger is a schedule. */
   schedule: scheduleSchema.nullable().default(null),
   /** A second agent that keeps each run's conversation going, whatever started it. */
@@ -80,6 +82,13 @@ export const webhookInputSchema = z.object({
 }).strict().superRefine((input, context) => {
   if (input.cleanupAfterRun && !input.runInWorktree) context.addIssue({ code: z.ZodIssueCode.custom, path: ["runInWorktree"], message: "Cleanup requires a fresh worktree" });
   if (input.cleanupAfterRun && input.preserveFiles) context.addIssue({ code: z.ZodIssueCode.custom, path: ["preserveFiles"], message: "Cleanup cannot keep files between runs" });
+  if (input.executionMode === "command") {
+    if (!input.context.trim()) context.addIssue({ code: z.ZodIssueCode.custom, path: ["context"], message: "A command automation needs a command to run" });
+    if (input.target.kind !== "project") context.addIssue({ code: z.ZodIssueCode.custom, path: ["target"], message: "Command automations run in a project, not a conversation or assistant" });
+    if (input.model || input.reasoning || input.providerProfileId || input.providerPoolId) context.addIssue({ code: z.ZodIssueCode.custom, path: ["executionMode"], message: "Command automations do not use a model, profile, or pool" });
+    if (input.autoRespond) context.addIssue({ code: z.ZodIssueCode.custom, path: ["autoRespond"], message: "Command automations do not use auto reply" });
+    if (input.reply) context.addIssue({ code: z.ZodIssueCode.custom, path: ["reply"], message: "Command automations cannot reply through an assistant" });
+  }
   if (input.target.kind === "assistant" && (input.model || input.reasoning)) context.addIssue({ code: z.ZodIssueCode.custom, path: ["target"], message: "Assistant webhooks use the assistant's execution settings" });
   if (input.reply && input.target.kind !== "assistant") context.addIssue({ code: z.ZodIssueCode.custom, path: ["reply"], message: "Only a webhook routed through an assistant can reply" });
   if (input.trigger === "webhook") {
@@ -87,7 +96,7 @@ export const webhookInputSchema = z.object({
     return;
   }
   if (!input.schedule) context.addIssue({ code: z.ZodIssueCode.custom, path: ["schedule"], message: "Choose when it runs" });
-  if (!input.context) context.addIssue({ code: z.ZodIssueCode.custom, path: ["context"], message: "A scheduled automation needs instructions" });
+  if (input.executionMode !== "command" && !input.context) context.addIssue({ code: z.ZodIssueCode.custom, path: ["context"], message: "A scheduled automation needs instructions" });
   if (input.attachments || input.senders || input.reply) context.addIssue({ code: z.ZodIssueCode.custom, path: ["trigger"], message: "Attachments and senders belong to webhook calls" });
   if (input.reasoning && !reasoningSchema.safeParse(input.reasoning).success) context.addIssue({ code: z.ZodIssueCode.custom, path: ["reasoning"], message: "Unknown reasoning level" });
 });
@@ -118,6 +127,7 @@ export interface Webhook {
   reply: "telegram" | null;
   senders: WebhookSenders | null;
   trigger: "webhook" | "schedule";
+  executionMode: "agent" | "command";
   schedule: Schedule | null;
   /** When the schedule runs next; null for a webhook. */
   nextRun: number | null;
@@ -184,6 +194,7 @@ export function ensureWebhookSchema(db: DatabaseSync): void {
   if (!columns.some(column => column.name === "assistant_id")) db.exec("ALTER TABLE webhooks ADD COLUMN assistant_id TEXT");
   if (!columns.some(column => column.name === "reply")) db.exec("ALTER TABLE webhooks ADD COLUMN reply TEXT");
   if (!columns.some(column => column.name === "trigger_kind")) db.exec("ALTER TABLE webhooks ADD COLUMN trigger_kind TEXT NOT NULL DEFAULT 'webhook'");
+  if (!columns.some(column => column.name === "execution_mode")) db.exec("ALTER TABLE webhooks ADD COLUMN execution_mode TEXT NOT NULL DEFAULT 'agent'");
   if (!columns.some(column => column.name === "schedule")) db.exec("ALTER TABLE webhooks ADD COLUMN schedule TEXT");
   if (!columns.some(column => column.name === "next_run")) db.exec("ALTER TABLE webhooks ADD COLUMN next_run INTEGER");
   if (!columns.some(column => column.name === "auto_respond")) db.exec("ALTER TABLE webhooks ADD COLUMN auto_respond TEXT");
@@ -268,6 +279,7 @@ function webhookRow(row: Record<string, unknown>): Webhook {
     reply: row.reply === "telegram" ? "telegram" : null,
     senders: row.senders ? JSON.parse(String(row.senders)) as WebhookSenders : null,
     trigger: row.trigger_kind === "schedule" ? "schedule" : "webhook",
+    executionMode: row.execution_mode === "command" ? "command" : "agent",
     schedule: row.schedule ? JSON.parse(String(row.schedule)) as Schedule : null,
     nextRun: row.next_run === null || row.next_run === undefined ? null : Number(row.next_run),
     autoRespond: row.auto_respond ? JSON.parse(String(row.auto_respond)) as WebhookInput["autoRespond"] : null,
@@ -316,19 +328,19 @@ export function webhookForSecret(db: DatabaseSync, secret: string): Webhook | un
 function inputColumns(input: WebhookInput): Record<string, string | number | null> {
   const { targetKind, sessionId, engine, assistantId } = targetColumns(input.target);
   return {
-    name: input.name, target_kind: targetKind, project_id: input.target.projectId, session_id: sessionId, engine, assistant_id: assistantId, context: input.context,
+    name: input.name, target_kind: targetKind, project_id: input.target.projectId, session_id: sessionId, engine: input.executionMode === "command" ? null : engine, assistant_id: assistantId, context: input.context,
     enabled: input.enabled ? 1 : 0, attachments: input.attachments ? 1 : 0, preserve_files: input.preserveFiles ? 1 : 0, mark_for_review: input.markForReview ? 1 : 0,
     senders: sendersColumn(input), model: input.model ? JSON.stringify(input.model) : null, reasoning: input.reasoning, secret_account_ids: JSON.stringify(input.secretAccountIds),
     title_template: input.titleTemplate, creator_account_id: input.creatorAccountId ?? null, provider_profile_id: input.providerProfileId ?? null, provider_pool_id: input.providerPoolId ?? null,
     tags: JSON.stringify(input.tags), hide_from_history: input.hideFromHistory ? 1 : 0, reply: input.reply, run_in_worktree: input.runInWorktree ? 1 : 0, bypass_guardian: input.bypassGuardian ? 1 : 0,
-    trigger_kind: input.trigger, schedule: input.schedule ? JSON.stringify(input.schedule) : null, auto_respond: input.autoRespond ? JSON.stringify(input.autoRespond) : null,
+    trigger_kind: input.trigger, execution_mode: input.executionMode, schedule: input.schedule ? JSON.stringify(input.schedule) : null, auto_respond: input.autoRespond ? JSON.stringify(input.autoRespond) : null,
     pause_on_failure: input.pauseOnFailure ? 1 : 0, cleanup_after_run: input.cleanupAfterRun ? 1 : 0,
   };
 }
 
 /** A schedule saved without a harness cannot be read back, which stops every scheduled automation on the machine. */
 function assertScheduleEngine(input: WebhookInput, columns: { engine?: unknown }): void {
-  if (input.trigger === "schedule" && !columns.engine) throw new WebhookError(400, "A scheduled automation needs an agent to run on");
+  if (input.trigger === "schedule" && input.executionMode !== "command" && !columns.engine) throw new WebhookError(400, "A scheduled automation needs an agent to run on");
 }
 
 /** A hash nobody holds the secret for, so no address can match a scheduled automation. */

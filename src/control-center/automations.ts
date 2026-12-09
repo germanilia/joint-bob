@@ -112,7 +112,7 @@ export function scheduleRow(task: AutomationItem, context: RowContext & { nodeId
   return {
     kind: "schedule", id: task.id, name: task.name, detail: task.context.replace(/\s+/g, " ").trim().slice(0, 140), enabled: task.enabled,
     projectId, projectName: context.projectName(projectId), projectIds: [projectId],
-    nodeId: context.nodeId, nodeName: context.nodeName(context.nodeId), when: describeSchedule(schedule), last: lastOfTask(task),
+    nodeId: context.nodeId, nodeName: context.nodeName(context.nodeId), when: task.executionMode === "command" ? `${describeSchedule(schedule)} · command` : describeSchedule(schedule), last: lastOfTask(task),
     editable: true,
     edit: {
       kind: "schedule", prompt: task.context, frequency: schedule.frequency === "minutely" ? "daily" : schedule.frequency,
@@ -123,6 +123,7 @@ export function scheduleRow(task: AutomationItem, context: RowContext & { nodeId
 }
 
 function targetText(hook: Webhook): string {
+  if (hook.executionMode === "command") return "Runs a command";
   if (hook.target.kind === "assistant") return "Goes to a personal assistant";
   return hook.target.kind === "project" ? "Starts a conversation" : "Adds to a conversation";
 }
