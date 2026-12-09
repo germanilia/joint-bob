@@ -53,7 +53,7 @@ export function claudeModelLabel(id: string): string {
   return pinned ? pinned.label : id;
 }
 
-async function queryClaudeModels(executable: string): Promise<ClaudeModel[]> {
+async function queryClaudeModels(executable: string): Promise<Array<ClaudeModel & { resolved: string }>> {
   const configPath = claudeConfigPath();
   const output = await new Promise<string>((resolve, reject) => {
     // Never in the shared temp folder: the CLI reads settings from where it starts. Under strict
@@ -75,21 +75,22 @@ async function queryClaudeModels(executable: string): Promise<ClaudeModel[]> {
     const record = JSON.parse(line) as { type?: string; response?: { request_id?: string; response?: { models?: unknown } } };
     if (record.type !== "control_response" || record.response?.request_id !== "models") continue;
     reported = parseCatalogue(record.response.response?.models);
-    return reported.map(({ resolved: _resolved, ...model }) => model);
+    return reported;
   }
   throw new Error("Claude did not answer the initialize request");
 }
 
 /** The selected sign-in's live catalogue. Never offer guessed models to automatic routing. */
-export function claudeSubscriptionModels(): Promise<ClaudeModel[]> {
-  return queryClaudeModels(getSettings().runtimes.claude.executable || "claude");
+export async function claudeSubscriptionModels(): Promise<ClaudeModel[]> {
+  const models = await queryClaudeModels(getSettings().runtimes.claude.executable || "claude");
+  return models.map(({ resolved, ...model }) => ({ ...model, resolvedModelId: resolved }));
 }
 
 /** The installed CLI's model catalogue, refreshed every few minutes so new releases appear without an app update. */
 export async function claudeModels(): Promise<ClaudeModel[]> {
   const executable = getSettings().runtimes.claude.executable || "claude";
   if (!modelCache || modelCache.executable !== executable || Date.now() - modelCache.at > MODEL_CACHE_MS) {
-    const models = queryClaudeModels(executable).catch((error: unknown) => {
+    const models = queryClaudeModels(executable).then(entries => entries.map(({ resolved: _resolved, ...model }) => model)).catch((error: unknown) => {
       console.warn("Claude model discovery unavailable", { error: error instanceof Error ? error.message : String(error) });
       modelCache = { executable, at: 0, models: Promise.resolve(fallbackModels) };
       return fallbackModels;

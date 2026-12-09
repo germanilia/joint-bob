@@ -120,6 +120,8 @@ export function createRunTab(ctx) {
   // ---- harness, model and reasoning ----
 
   const restricted = () => Boolean(pool.select.value);
+  const bobAuto = "bob-auto";
+  const autoAllowed = () => pool.select.value !== "none";
   const modelKeyOf = (item) => `${item.provider}|${item.id}`;
 
   function executionOptions() {
@@ -146,6 +148,7 @@ export function createRunTab(ctx) {
     if (locked) engine = locked;
     const choices = harnesses.map((item) => new Option(item.label, item.id));
     if (!restricted()) choices.unshift(new Option("Machine default", ""));
+    if (!locked && autoAllowed() && harnesses.length) choices.push(new Option("Full Auto", bobAuto));
     if (engine && (keepUnavailable || locked) && !choices.some(option => option.value === engine)) choices.push(new Option(`${engine} (unavailable)`, engine));
     if (!choices.length) choices.push(new Option("No compatible harness", ""));
     harness.replaceChildren(...choices);
@@ -158,12 +161,19 @@ export function createRunTab(ctx) {
     const engine = harness.value || harnesses[0]?.id;
     const available = models.filter((item) => item.harnessId === engine);
     const choices = available.map((item) => new Option(item.label, modelKeyOf(item)));
-    if (!restricted()) choices.unshift(new Option("Harness default", ""));
+    if (engine === bobAuto) choices.push(new Option("Bob Auto", bobAuto));
+    else if (autoAllowed() && available.length) choices.unshift(new Option("Bob Auto", bobAuto));
+    if (!restricted() && engine !== bobAuto) choices.unshift(new Option("Harness default", ""));
     if (modelKey && keepUnavailable && !choices.some(option => option.value === modelKey)) choices.push(new Option(`${modelKey.split("|")[1]} (unavailable)`, modelKey));
     if (!choices.length) choices.push(new Option("No compatible model", ""));
     model.replaceChildren(...choices);
     if (choices.some(option => option.value === modelKey)) model.value = modelKey;
     const selected = available.find((item) => modelKeyOf(item) === model.value);
+    reasoning.disabled = model.value === bobAuto;
+    if (reasoning.disabled) {
+      reasoning.replaceChildren(new Option("Automatic", ""));
+      return;
+    }
     const levels = [...(selected?.thinkingLevels ?? (!restricted() ? harnesses.find((item) => item.id === engine)?.thinkingLevels : []) ?? [])];
     const options = restricted()
       ? levels.map(level => new Option(level === "default" ? "Model default" : level, level))
@@ -331,8 +341,8 @@ export function createRunTab(ctx) {
       conversation.replaceChildren();
       renderMachine();
       machineField.lastChild.textContent = item ? "Use Transfer in the ⋯ menu to move it." : "The machine that stores and runs it.";
-      const engine = target?.kind === "assistant" ? "" : target?.engine ?? "";
-      const modelKey = item?.model ? `${item.model.provider}|${item.model.modelId}` : "";
+      const engine = item?.routingScope === "all" ? bobAuto : target?.kind === "assistant" ? "" : target?.engine ?? "";
+      const modelKey = item?.routingScope ? bobAuto : item?.model ? `${item.model.provider}|${item.model.modelId}` : "";
       void refreshSources(item);
       fillHarnesses(engine, modelKey, item?.reasoning ?? "", Boolean(item));
       worktree.input.checked = item?.runInWorktree ?? (ctx.state.executionMode !== "command");
@@ -357,7 +367,7 @@ export function createRunTab(ctx) {
       if (ctx.state.executionMode === "command") {
         return {
           target: { kind: "project", projectId },
-          model: null, reasoning: null, providerProfileId: null, providerPoolId: null,
+          model: null, reasoning: null, providerProfileId: null, providerPoolId: null, routingScope: null,
           runInWorktree: worktree.input.checked, cleanupAfterRun: cleanup.input.checked, preserveFiles: false, bypassGuardian: false,
           markForReview: false, hideFromHistory: false, pauseOnFailure: pauseOnFailure.input.checked,
           autoRespond: null,
@@ -368,15 +378,17 @@ export function createRunTab(ctx) {
       if (!autoReady) throw new Error("Auto reply settings are still loading");
       const target = picked === "assistant" ? { kind: "assistant", projectId, assistantId }
         : picked === "conversation" ? { kind: "conversation", projectId, sessionId: conversation.value, engine: conversation.selectedOptions[0].dataset.engine }
-          : { kind: "project", projectId, ...(harness.value ? { engine: harness.value } : {}) };
+          : { kind: "project", projectId, ...(harness.value && harness.value !== bobAuto ? { engine: harness.value } : {}) };
       const poolChoice = pool.value();
       const noPool = pool.select.value === "none";
       const assignment = noPool ? { providerProfileId: profile.value || null, providerPoolId: null } : poolChoice;
+      const routingScope = picked !== "assistant" && model.value === bobAuto ? (harness.value === bobAuto ? "all" : "harness") : null;
+      if (routingScope === "harness" && target.kind === "project" && !target.engine) target.engine = executionOptions().harnesses[0]?.id;
       const saved = ctx.state.item;
       const unchanged = saved && assignment.providerProfileId === (saved.providerProfileId ?? null)
         && assignment.providerPoolId === (saved.providerPoolId ?? null) && harness.value === (saved.target.engine ?? "")
         && model.value === (saved.model ? modelKeyOf({ ...saved.model, id: saved.model.modelId }) : "") && reasoning.value === (saved.reasoning ?? "");
-      if (picked !== "assistant" && restricted() && !unchanged) {
+      if (picked !== "assistant" && restricted() && !unchanged && !routingScope) {
         const selected = executionOptions().models.find(item => item.harnessId === harness.value && modelKeyOf(item) === model.value);
         if (!selected) throw new Error(noPool ? "Choose a profile and a model it can run" : "Choose a harness and model available in the selected pool");
         if (reasoning.value && !selected.thinkingLevels.includes(reasoning.value)) throw new Error("Choose a reasoning level available for this model");
@@ -387,7 +399,7 @@ export function createRunTab(ctx) {
       // With the machine default harness, a model or reasoning choice is pinned to the first harness so it cannot land on another one.
       if (target.kind === "project" && !target.engine && (chosenModel || chosenReasoning)) target.engine = ctx.state.options.harnesses[0]?.id;
       return {
-        target, model: chosenModel, reasoning: chosenReasoning, ...assignment,
+        target, model: chosenModel, reasoning: chosenReasoning, routingScope, ...assignment,
         runInWorktree: worktree.input.checked, cleanupAfterRun: cleanup.input.checked, preserveFiles: preserve.input.checked, bypassGuardian: bypass.input.checked,
         markForReview: markForReview.input.checked, hideFromHistory: hideFromHistory.input.checked, pauseOnFailure: pauseOnFailure.input.checked,
         autoRespond: readAutoReply(),

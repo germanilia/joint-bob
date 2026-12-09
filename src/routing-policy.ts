@@ -15,13 +15,8 @@ import { isRetiredModel } from "./retired-models.js";
 /** The routing policy of the implicit legacy cluster, where every peer sees every project. */
 export const LEGACY_CLUSTER_ID = "";
 export const ROUTING_LEVELS = 10;
-export const CODEX_ROUTING_MODELS = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"] as const;
-const codexRoutingModels = new Set<string>(CODEX_ROUTING_MODELS);
-
 export function automaticRoutingModelAllowed(provider: string | undefined, modelId: string, harness?: string): boolean {
-  if (harness === "pi" && !piModelAllowed(provider, modelId)) return false;
-  if (isRetiredModel(provider ?? "", modelId)) return false;
-  return provider !== "openai-codex" || codexRoutingModels.has(modelId);
+  return !(harness === "pi" && !piModelAllowed(provider, modelId)) && !isRetiredModel(provider ?? "", modelId);
 }
 
 /** True when the harness lists this model here. "default" is the harness's own choice and always
@@ -252,6 +247,7 @@ export const routingDefaultsSchema = z.object({
   models: z.record(z.string().min(1).max(80), z.array(z.object({
     provider: z.string().trim().min(1).max(200),
     modelId: z.string().trim().min(1).max(300),
+    resolvedModelId: z.string().trim().min(1).max(300).optional(),
     billing: z.enum(["subscription", "api"]),
     /** USD per million tokens; null when the model has no public API price. */
     priceUsdPerMTok: z.object({ input: z.number().min(0), output: z.number().min(0) }).strict().nullable(),
@@ -275,29 +271,63 @@ function blendedPrice(price: { input: number; output: number } | null): number {
 
 const ZAI_ROUTING_MODELS = ["glm-5.5", "glm-5.4"];
 
-/** Rank the node's authorized subscription catalog, not the global benchmark catalog. Cheapest model
-    that meets the level's minimumScore first, within the conversation's current agent when it has one.
-    When none meets it the highest score leads; models without evidence for the level rank last. */
-export function rankAutomaticModels<T extends HarnessModel & { harness: string }>(defaults: RoutingDefaults, level: string,
+type LiveRoutingModel = HarnessModel & { harness: string; billing: "subscription" | "api" };
+
+function releaseOf(id: string) {
+  const name = id.toLowerCase().replace(/\[.*\]$|(?<=\d)-\d{8}$/g, "").replace(/^qwen(?=\d)/, "qwen-");
+  const match = /^(claude-(?:opus|sonnet|haiku|fable)|gemini|gpt|glm|grok|deepseek|minimax|qwen)-[mv]?(\d+)(?:[.-](\d+))?(?:-([a-z][a-z0-9-]*))?$/.exec(name);
+  if (!match) return undefined;
+  const [, family, major, minor, tier] = match;
+  return { family: tier ? `${family}-${tier}` : family, major: Number(major), minor: Number(minor ?? 0) };
+}
+
+function compareRelease(a: NonNullable<ReturnType<typeof releaseOf>>, b: NonNullable<ReturnType<typeof releaseOf>>) {
+  return a.major - b.major || a.minor - b.minor;
+}
+
+function modelEvidence(defaults: RoutingDefaults, model: LiveRoutingModel, release: ReturnType<typeof releaseOf>) {
+  const explicit = defaults.models[model.harness]?.find(entry => entry.provider === model.provider && entry.modelId === model.id);
+  if (!release || explicit && !explicit.resolvedModelId) return explicit;
+  if (!release.family.startsWith("claude-")) return undefined;
+  return defaults.models.claude?.find(entry => {
+    const resolved = entry.resolvedModelId && releaseOf(entry.resolvedModelId);
+    return resolved && release.family === resolved.family && compareRelease(release, resolved) === 0;
+  });
+}
+
+/** Rank only the authorized execution routes. The catalogue, not the score table, defines membership. */
+export function rankAutomaticModels<T extends LiveRoutingModel>(defaults: RoutingDefaults, level: string,
   available: readonly T[], current: { harness: string; provider: string; modelId: string } | null) {
   const minimumScore = defaults.categories.find((category) => category.level === level)?.minimumScore ?? Number.POSITIVE_INFINITY;
-  const ranked = available.filter((model) => automaticRoutingModelAllowed(model.provider, model.id, model.harness)
-    && (model.provider !== "zai" || ZAI_ROUTING_MODELS.includes(model.id))).map((model) => {
+  const releases = available.flatMap(model => {
+    const id = model.resolvedModelId ?? model.id;
+    const release = releaseOf(id);
+    // Claude can still offer a previous release on accounts that have not received its successor.
+    if (!automaticRoutingModelAllowed(model.provider, id, model.harness) && !(model.harness !== "pi" && release?.family.startsWith("claude-"))) return [];
+    return [{ model, release }];
+  });
+  const latest = new Map<string, NonNullable<ReturnType<typeof releaseOf>>>();
+  for (const { release } of releases) {
+    if (!release) continue;
+    const previous = latest.get(release.family);
+    if (!previous || compareRelease(release, previous) > 0) latest.set(release.family, release);
+  }
+  const currentReleases = releases.filter(({ release }) => !release || compareRelease(release, latest.get(release.family)!) === 0)
+    .map(({ model, release }) => ({ model, evidence: modelEvidence(defaults, model, release), proxy: model.id === "default" || model.id === "auto" }));
+  const scoredHarnesses = new Set(currentReleases.filter(({ model, proxy, evidence }) => !proxy && evidence?.levels[level]).map(({ model }) => model.harness));
+  const ranked = currentReleases.map(({ model, evidence, proxy }) => {
     const sameHarness = current?.harness === model.harness;
     const sameModel = sameHarness && current.provider === model.provider && current.modelId === model.id;
-    const entries = defaults.models[model.harness];
-    const evidence = entries?.find((entry) => entry.provider === model.provider && entry.modelId === model.id)
-      // No benchmark yet for 5.5: prefer it within GLM without inflating its score against other models.
-      ?? (model.provider === "zai" && model.id === "glm-5.5" ? entries?.find((entry) => entry.provider === "zai" && entry.modelId === "glm-5.4") : undefined);
-    const evaluation = evidence?.levels[level];
-    return { model, sameHarness, sameModel, thinkingLevel: evaluation?.thinkingLevel, score: evaluation?.score ?? Number.NEGATIVE_INFINITY,
-      adequate: evaluation !== undefined && evaluation.score >= minimumScore, price: blendedPrice(evidence?.priceUsdPerMTok ?? null) };
+    const evaluation = proxy && scoredHarnesses.has(model.harness) ? undefined : evidence?.levels[level];
+    const metered = model.billing === "api";
+    return { model, sameHarness, sameModel, proxy, metered,
+      thinkingLevel: evaluation?.thinkingLevel, score: evaluation?.score ?? Number.NEGATIVE_INFINITY,
+      adequate: evaluation !== undefined && evaluation.score >= minimumScore, price: metered ? blendedPrice(model.pricing?.rates ?? evidence?.priceUsdPerMTok ?? null) : 0 };
   });
   ranked.sort((left, right) => Number(right.adequate) - Number(left.adequate)
-    || (left.adequate ? Number(right.sameHarness) - Number(left.sameHarness) || left.price - right.price : right.score - left.score)
-    || Number(right.sameModel) - Number(left.sameModel) || Number(right.sameHarness) - Number(left.sameHarness)
-    || (left.model.provider === "zai" && right.model.provider === "zai" ? ZAI_ROUTING_MODELS.indexOf(left.model.id) - ZAI_ROUTING_MODELS.indexOf(right.model.id) : 0)
-    || left.price - right.price);
+    || (left.adequate ? Number(left.metered) - Number(right.metered) || Number(right.sameHarness) - Number(left.sameHarness) || left.price - right.price : right.score - left.score)
+    || Number(left.proxy) - Number(right.proxy) || Number(right.sameModel) - Number(left.sameModel) || Number(right.sameHarness) - Number(left.sameHarness)
+    || Number(left.metered) - Number(right.metered) || (left.adequate ? left.score - right.score : 0) || left.price - right.price);
   return ranked.map(({ model, thinkingLevel }) => ({ ...model, thinkingLevel }));
 }
 

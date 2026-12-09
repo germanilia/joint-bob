@@ -19,7 +19,7 @@ export interface ConversationPromptOptions {
   /** Trusted local automation only; never accepted in a browser prompt message. */
   bypassGuardian?: boolean;
   /** Trusted automation assignment, forwarded only over the signed local socket. */
-  automationProfile?: { accountId: string; profileId: string | null; poolId?: string | null };
+  automationProfile?: import("../provider-profiles/context.js").AutomationProfileContext;
   projectId: string;
   scheduledAutoRespond?: AutoRespondConfig;
   author?: MessageAuthor;
@@ -39,7 +39,7 @@ export interface ConversationPromptOptions {
   until: "started" | "completed";
   /** The conversation accepted the prompt into its queue; a busy one starts it after the current turn. */
   onQueued?: () => void;
-  onStarted?: () => void;
+  onStarted?: (destination: { engine: string; sessionId: string }) => void;
   onCompleted?: () => void;
 }
 
@@ -154,6 +154,7 @@ export async function queueConversationPrompt(options: ConversationPromptOptions
   await new Promise<void>((resolve, reject) => {
     const socket = new WebSocket(url, { headers });
     let queueId: string | undefined;
+    let destination = { engine: options.engine, sessionId: options.sessionId };
     let settled = false;
     // A responder owns the run once it is on: turns end and fail while it carries on. A completion check
     // counts from when it is seen on, so a prompt that fails before that still fails the run.
@@ -187,8 +188,9 @@ export async function queueConversationPrompt(options: ConversationPromptOptions
         clearTimeout(timer);
         options.onQueued?.();
       }
+      if (event.type === "engineChanged") destination = { engine: event.engine, sessionId: event.sessionId };
       if (event.type === "promptStarted" && event.queueId === queueId) {
-        options.onStarted?.();
+        options.onStarted?.(destination);
         if (options.until === "started") finish();
       }
       if (event.type === "promptCompleted" && event.queueId === queueId && !responding()) { options.onCompleted?.(); finish(); }
