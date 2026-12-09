@@ -141,6 +141,11 @@ test("every secrets endpoint returns metadata only and the three scopes round-tr
     });
     assert.equal(githubAppKey.status, 400);
     assert.match((await githubAppKey.json() as { error: string }).error, /valid RSA private key.*\.pem file.*BEGIN and END lines/);
+    // Deleting an account that is already gone (another window deleted it first) is a 404, not a server error.
+    assert.equal((await fetch(`${node.baseUrl}/api/secrets/accounts/${edited.id}`, { method: "DELETE", headers })).status, 200);
+    const deletedAgain = await fetch(`${node.baseUrl}/api/secrets/accounts/${edited.id}`, { method: "DELETE", headers });
+    assert.equal(deletedAgain.status, 404);
+    assert.equal((await deletedAgain.json() as { error: string }).error, "Secret account not found");
 
     // The removed scope tier is rejected by the route schema, not silently accepted.
     assert.equal((await fetch(`${node.baseUrl}/api/secrets/scopes/project_type/personal`, { headers: { Cookie: cookie } })).status, 400);

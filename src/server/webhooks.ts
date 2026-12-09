@@ -38,7 +38,7 @@ import { telegramChatId, telegramText } from "../webhook-telegram.js";
 import { announceWebhookCall } from "../control-center/triggers-observe.js";
 import type { ProjectWorktree } from "../project-worktrees.js";
 import { automationCleanupInstruction, automationWorktreeInstruction, withAutomationWorktree } from "./automation-worktree.js";
-import { runAutomationCommandProcess } from "./automation-command.js";
+import { AutomationCommandInterrupted, runAutomationCommandProcess } from "./automation-command.js";
 
 /** What one chat-socket prompt may carry, as for a browser message (src/server/schemas.ts). */
 const SOCKET_IMAGES = 4;
@@ -295,7 +295,7 @@ export function acceptWebhookCall(webhook: Webhook, call: WebhookCall): void {
     const local = await getClusterNode();
     const workspace = project ? automationWorkspaceIdentity(db, local.id, project.type ?? "personal") : null;
     const tags = workspace ? snapshotAutomationTags(db, workspace.workspaceId, webhook.tags, workspace.ownerNodeId) : [];
-    const targetEngine = webhook.target.kind === "assistant" ? null : webhook.target.engine ?? null;
+    const targetEngine = webhook.executionMode === "command" ? "command" : webhook.target.kind === "assistant" ? null : webhook.target.engine ?? null;
     createAutomationExecution(db, { id: requestId, sourceKind: "webhook", sourceId: webhook.id, sourceName: webhook.name, workspaceId: workspace ? automationWorkspaceKey(workspace) : null, projectId: webhook.target.projectId, ownerNodeId: local.id, engine: targetEngine, requestId, sessionId: webhook.target.kind === "conversation" ? webhook.target.sessionId : null, tags, status: "queued", error: null, acceptedAt: new Date().toISOString(), startedAt: null, finishedAt: null });
     try {
       webhookForDelivery(db, webhook.id, call);
@@ -313,7 +313,7 @@ export function acceptWebhookCall(webhook: Webhook, call: WebhookCall): void {
       console.warn(`Webhook ${webhook.id} delivery failed: ${detail}`);
       try {
         const database = await clusterV2Database();
-        transitionAutomationExecution(database, call.requestId!, "failed", detail);
+        transitionAutomationExecution(database, call.requestId!, error instanceof AutomationCommandInterrupted ? "interrupted" : "failed", detail);
         if (!call.started) recordWebhookDelivery(database, webhook.id, "failed", detail);
         // A used-up budget or an unfinished task is not a broken automation, so it stays on.
         if (webhook.pauseOnFailure && !(error instanceof AutomationIncompleteError) && !/Budget reached:/.test(detail)) disableAutomation(database, webhook.id);

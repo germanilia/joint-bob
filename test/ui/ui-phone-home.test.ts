@@ -1,4 +1,4 @@
-// The phone (Paper · Editorial, phase 5): Home with the greeting and the three groups, the tabs Inbox · Bob · Projects ·
+// The phone (Paper · Editorial, phase 5): Home with the greeting and the three groups, the tabs Inbox · Automations · Projects ·
 // Settings, the New button, a conversation's chips and its details sheet. Every action the old phone menu and its Tools
 // submenu offered must still be reachable. Spec: "Layout › Phone" in docs/superpowers/specs/2026-11-10-ui-redo-paper-design.md.
 import assert from "node:assert/strict";
@@ -101,7 +101,7 @@ test("Home greets by the time of day, counts what waits and shows the three grou
   await page.getByTestId("workspace-group-count-earlier").filter({ hasText: /^[1-9]\d*$/ }).waitFor();
   assert.equal(await page.locator("#projectsPanel").isVisible(), false, "the project list waits behind Projects");
   assert.equal(await page.getByTestId("phone-tab-inbox").getAttribute("aria-current"), "page");
-  for (const id of ["phone-tab-inbox", "phone-tab-bob", "phone-tab-projects", "phone-tab-settings", "phone-new-button", "phone-search-input", "focus-controls-button"]) {
+  for (const id of ["phone-tab-inbox", "phone-tab-automations", "phone-tab-projects", "phone-tab-settings", "phone-new-button", "phone-search-input", "focus-controls-button"]) {
     assert.equal(await page.getByTestId(id).isVisible(), true, `${id} is on Home`);
   }
   // Every conversation of a group is listed in one scroll (up to the first chunk of 40), with no Show all.
@@ -176,18 +176,22 @@ test("New offers the desktop's New menu, and search opens the workspace search",
   await page.locator("#spotlightDialog[open]").waitFor({ state: "detached" });
 });
 
-test("the phone menu opens Automations and its back button returns to Bob", async () => {
+test("the Automations tab opens automations and Bob remains in the phone menu", async () => {
   await page.getByTestId("phone-home").waitFor();
+  assert.equal(await page.getByTestId("phone-tab-bob").count(), 0, "Bob is not a bottom tab");
   await page.getByTestId("focus-controls-button").tap();
-  await page.getByTestId("focus-controls-button").and(page.locator('[aria-expanded="true"]')).waitFor();
-  const automations = page.getByTestId("focus-automations");
-  assert.equal(await automations.isVisible(), true, "Automations is available in the phone menu");
-  await automations.tap();
+  await page.getByTestId("focus-control-center").tap();
+  await page.getByTestId("control-chat-input").waitFor({ state: "visible" });
+  await page.getByTestId("phone-tab-inbox").tap();
+  await page.getByTestId("phone-home").waitFor();
+  await page.getByTestId("phone-tab-automations").tap();
   await page.getByTestId("automations-list").waitFor();
+  assert.equal(await page.getByTestId("phone-tab-automations").getAttribute("aria-current"), "page");
   assert.equal(await page.getByTestId("control-phone-view-title").textContent(), "Automations");
   await page.getByTestId("control-phone-view-back").tap();
   await page.getByTestId("automations-list").waitFor({ state: "hidden" });
-  assert.equal(await page.getByTestId("control-chat-input").isVisible(), true);
+  await page.getByTestId("control-chat-input").waitFor({ state: "visible" });
+  assert.equal(await page.getByTestId("phone-tab-automations").getAttribute("aria-current"), null);
   await page.getByTestId("phone-tab-inbox").tap();
   await page.getByTestId("phone-home").waitFor();
 });
@@ -233,10 +237,10 @@ test("a conversation opened on Home goes back to Home, and its details sheet hol
   assert.ok(!(await page.evaluate(() => (window as unknown as { seenViews: string[] }).seenViews)).includes("sessions"), "the project's conversation list never showed");
 });
 
-test("the tabs reach Bob, Projects and Settings, and Settings keeps them on its list", async () => {
-  await page.getByTestId("phone-tab-bob").tap();
+test("the menu reaches Bob, and the tabs reach Projects and Settings", async () => {
+  await page.getByTestId("focus-controls-button").tap();
+  await page.getByTestId("focus-control-center").tap();
   await page.locator("body.view-control").waitFor();
-  assert.equal(await page.getByTestId("phone-tab-bob").getAttribute("aria-current"), "page");
   assert.equal(await page.getByTestId("control-chat").isVisible(), true, "Bob's chat fills the page");
   await page.getByTestId("phone-tab-projects").tap();
   await page.locator("body.view-projects .project-card").first().waitFor();

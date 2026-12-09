@@ -10,7 +10,7 @@ import { listPushSubscriberUserIds, notifyConversationReview, reviewNotification
 import { type ReplicationBatch, replicationInvalidations } from "../replication.js";
 import { getHarness, refreshHarnessSessions } from "../harnesses.js";
 import { getProject, listProjects, projectVisible } from "../store.js";
-import { listPendingUpdateRecoveries, saveUpdateRecoveries, type UpdateRecoveryRecord } from "../update-recovery.js";
+import { activeTurnRecovery, listPendingUpdateRecoveries, saveUpdateRecoveries, type UpdateRecoveryRecord } from "../update-recovery.js";
 import { UpdateRefusalError } from "../updater.js";
 import { harnessChatConnections, drainHarnessPromptQueue } from "./harness-chat.js";
 import { disposeHarnessSession, harnessSessionBusy, harnessSessions, refreshHarnessTranscripts, sendHarnessStatus, type SharedHarnessSession } from "./harness-sessions.js";
@@ -276,16 +276,19 @@ function updateRecoveryRecord(values: Omit<UpdateRecoveryRecord, "id" | "created
   return { ...values, id: randomUUID(), createdAt: new Date().toISOString() };
 }
 
-function activeUpdateRecoveries(): Array<{ record: UpdateRecoveryRecord; shared: SharedHarnessSession }> {
-  const active: Array<{ record: UpdateRecoveryRecord; shared: SharedHarnessSession }> = [];
+async function activeUpdateRecoveries(): Promise<Array<UpdateRecoveryRecord | null>> {
+  const active: Array<UpdateRecoveryRecord | null> = [];
   for (const shared of harnessSessions.values()) {
     if (!harnessSessionBusy(shared)) continue;
+    const checkpointed = await activeTurnRecovery(shared.projectId, shared.engine, shared.session.id);
+    if (!harnessSessionBusy(shared)) continue;
+    if (checkpointed) { active.push(null); continue; }
     const settings = shared.session.settings();
-    active.push({ shared, record: updateRecoveryRecord({
+    active.push(updateRecoveryRecord({
       kind: "chat", engine: shared.engine, projectId: shared.projectId, cwd: shared.cwd,
       sessionId: shared.session.id, sessionPath: shared.session.file ?? "", queuedPrompts: shared.session.queuedPrompts(), settings, model: settings.modelId || null, effort: settings.reasoning || null,
       accountId: shared.turnAccountId ?? null,
-    }) });
+    }));
   }
   return active;
 }
@@ -301,18 +304,18 @@ async function performUpdatePreparation(): Promise<number> {
   flags.updatePreparing = true;
   // Open pages get half a second to show that work will resume, counted from now.
   const shown = new Promise((resolve) => setTimeout(resolve, 500));
-  let active: ReturnType<typeof activeUpdateRecoveries>;
+  let active: Awaited<ReturnType<typeof activeUpdateRecoveries>>;
   let announced = false;
   try {
     // Asked before anyone is told. A refusal used to tell every open page that the node was
     // restarting and then drop its connection, each time a deployment found the node busy.
     if ((await listPendingUpdateRecoveries()).length) throw new UpdateRefusalError("Interrupted work is still recovering; wait before updating again");
-    activeUpdateRecoveries();
+    await activeUpdateRecoveries();
     announced = true;
     broadcastUpdatePreparing();
     await shown;
-    active = activeUpdateRecoveries();
-    await saveUpdateRecoveries(active.map(({ record }) => record));
+    active = await activeUpdateRecoveries();
+    await saveUpdateRecoveries(active.filter(record => record !== null));
   } catch (error) {
     flags.updatePreparing = false;
     flags.updatePreparation = null;

@@ -1,8 +1,18 @@
 # Changelog
 
-## 2.366.42 — 2026-12-09
+## 2.366.44 — 2026-12-09
 
 - **A Pi conversation is no longer sent to a model too small to hold it:** a team Chief's conversation had grown to about 310,000 tokens on Opus 5.5 when its subscription pool handed the next turn to a Z.ai member on glm-5-turbo, whose context window is 202,752 tokens. The turn stopped at its first token with nothing said, and the automatic compaction that followed failed the same way on the same model ("Summarization failed: generation hit the token cap and the summary is incomplete") and was sent as an error report. A Pi pool member whose model cannot hold the conversation is now skipped before anything is sent to it, and the next member takes the turn. When no member's model can hold it, the turn fails with a warning that names the model, its window and the conversation's size. An automatic compaction the current model cannot fit is no longer attempted; the person sees the same warning, and no error report is sent. This includes a model picked while the conversation runs on a pool: it is applied only when a pool member signs in, just before the summary, so the context meter and the compaction check now measure the conversation against the picked model's window instead of the model the session is still on.
+
+## 2.366.43 — 2026-12-09
+
+- Interrupted conversations and automations recovered in their original threads and run histories when safe; uncertain operations were held for review instead of repeated.
+- Team assignments and Telegram replies resumed after a restart without duplicating known or uncertain sends.
+- The mobile menu included Bob.
+
+## 2.366.42 — 2026-12-09
+
+- **Deleting a secret account that is already gone is no longer a server error:** on the Contigos node, deleting an account from Settings → Secrets failed with "Secret account not found" as a 500 and was sent as an error report, because the account had already been removed (for example in another window) while the list still showed it. A missing account now answers 404, like one the person may not see, and the Secrets page treats that as done: it refreshes the list and says the account was already deleted instead of showing an error.
 
 ## 2.366.41 — 2026-12-09
 

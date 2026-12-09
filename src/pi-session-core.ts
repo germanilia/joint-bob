@@ -21,6 +21,7 @@ import type { GuardianRequest } from "./guardian/rules.js";
 export interface PiSessionHandle {
   session: AgentSession;
   safeguardsEnabled: boolean;
+  processId?: () => number | undefined;
   reloadingSkills?: boolean;
   dispose: () => void;
   /** Re-reads the skill roots before a reload; skills shared after opening then load too. */

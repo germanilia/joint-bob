@@ -260,6 +260,7 @@ class AntigravitySession implements HarnessSession {
       }
       await input.beforeStart?.();
       this.throwIfCancelled();
+      if (this.child?.pid) input.onProcess?.(this.child.pid);
       const response = object(await this.connection!.request("session/prompt", { sessionId: this.nativeSessionId, prompt: this.promptContent(expanded, input, instructions) }), "prompt response");
       await this.finishPrompt(response);
     } catch (error) {

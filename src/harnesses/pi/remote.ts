@@ -104,6 +104,8 @@ class PiWorker {
     });
   }
 
+  get pid(): number | undefined { return this.child.pid; }
+
   request(method: string, params: unknown): Promise<unknown> {
     if (this.closed) return Promise.reject(new Error("Pi worker stopped"));
     const id = randomUUID();
@@ -341,6 +343,7 @@ export async function createRemotePiSession(options: { cwd: string; sessionPath?
   return {
     session: session as unknown as AgentSession,
     safeguardsEnabled: opened.safeguardsEnabled,
+    processId: () => worker.pid,
     dispose: () => session.dispose(),
     refreshResources: async () => { await worker.request("call", { key, op: "refreshResources", args: [] }); },
   };

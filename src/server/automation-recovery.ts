@@ -1,10 +1,18 @@
 // After a restart nothing waits on an automation run any more. Its responder is durable, so the run is picked up from it.
 import { automationRunError } from "../automation-completion.js";
-import { isOpenWebhookRun, transitionAutomationExecution } from "../automation-executions.js";
+import { ensureAutomationExecutionSchema, isOpenWebhookRun, transitionAutomationExecution } from "../automation-executions.js";
+import { getClusterNode } from "../cluster.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
-import { getAutoRespond, listActiveAutoResponders, type AutoRespondState } from "../conversation-auto-respond.js";
+import { getAutoRespond, listActiveAutoResponders, stopAutoRespond, type AutoRespondState } from "../conversation-auto-respond.js";
 import { listConversationSegments } from "../conversation-records.js";
-import { getProjectWorktree } from "../project-worktrees.js";
+import { getProjectWorktree, listProjectWorktrees } from "../project-worktrees.js";
+import { AutomationCommandInterrupted, followAutomationCommand } from "./automation-command.js";
+import { requestRecoveryTarget, waitForTurnRecovery } from "../update-recovery.js";
+import { wakePersistedRequestQueue } from "./conversation-prompt.js";
+
+export async function automationRecoveryTarget(projectId: string, requestId: string) {
+  return await requestRecoveryTarget(projectId, requestId) ?? await wakePersistedRequestQueue(projectId, requestId);
+}
 import { observeAutoResponder } from "./auto-respond-recovery.js";
 import { removeAutomationWorktree } from "./automation-worktree.js";
 
@@ -25,14 +33,72 @@ export async function followRecoveredRun(state: AutoRespondState): Promise<Error
   return automationRunError(ended);
 }
 
-/** Picks up webhook runs whose responder was still on when the node stopped. Runs that had already stopped are left as they are. */
+interface RecoveredRun { status: "succeeded" | "failed" | "interrupted"; error: string | null }
+
+export async function recoverAgentRun(projectId: string, requestId: string, target: NonNullable<Awaited<ReturnType<typeof requestRecoveryTarget>>>): Promise<RecoveredRun> {
+  const receipt = await waitForTurnRecovery(projectId, target.conversationId, requestId);
+  const responder = await getAutoRespond(projectId, target.conversationId);
+  if (receipt?.status !== "completed") {
+    const error = receipt?.error ?? "The restart interrupted the run and its result could not be confirmed.";
+    if (responder?.sourceRequestId === requestId && responder.status === "active") await stopAutoRespond(projectId, target.conversationId, "turn-failed", error);
+    return { status: "interrupted", error };
+  }
+  if (responder?.sourceRequestId === requestId) {
+    const error = await followRecoveredRun(responder);
+    return { status: error ? "failed" : "succeeded", error: error?.message ?? null };
+  }
+  const error = await cleanRecoveredWorktree(projectId, requestId, null);
+  return { status: error ? "failed" : "succeeded", error };
+}
+
+async function cleanRecoveredWorktree(projectId: string, requestId: string, failure: string | null): Promise<string | null> {
+  try {
+    const worktree = (await listProjectWorktrees(projectId)).find(worktree => worktree.name.endsWith(` ${requestId}`));
+    if (worktree) await removeAutomationWorktree(worktree);
+    return failure;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return `${failure ? `${failure}. ` : ""}Cleanup failed: ${detail}`;
+  }
+}
+
+export async function recoverCommandRun(projectId: string, requestId: string): Promise<RecoveredRun> {
+  let failure: string | null = null;
+  try { await followAutomationCommand(projectId, requestId); }
+  catch (error) {
+    failure = error instanceof Error ? error.message : String(error);
+    if (error instanceof AutomationCommandInterrupted) return { status: "interrupted", error: failure };
+  }
+  const error = await cleanRecoveredWorktree(projectId, requestId, failure);
+  return { status: error ? "failed" : "succeeded", error };
+}
+
+/** Follow persisted responders and supervised commands. Neither is dispatched again. */
 export async function recoverWebhookRuns(): Promise<void> {
+  const startedAt = new Date().toISOString();
   const db = await clusterV2Database();
+  const { id: owner } = await getClusterNode();
+  ensureAutomationExecutionSchema(db);
+  const stranded = db.prepare(`SELECT request_id, project_id, engine FROM automation_executions WHERE source_kind='webhook'
+    AND owner_node_id=? AND status IN ('queued','running') AND accepted_at<?`).all(owner, startedAt) as Array<{ request_id: string; project_id: string; engine: string | null }>;
+  const attached = new Set<string>();
+  for (const { request_id, project_id, engine } of stranded) {
+    const target = engine === "command" ? undefined : await automationRecoveryTarget(project_id, request_id);
+    const recovery = engine === "command" ? recoverCommandRun(project_id, request_id) : target ? recoverAgentRun(project_id, request_id, target) : null;
+    if (!recovery) continue;
+    attached.add(request_id);
+    void recovery.then(({ status, error }) => transitionAutomationExecution(db, request_id, status, error, target?.sessionId, target?.engine))
+      .catch(error => console.error("Webhook run recovery failed", error));
+  }
   for (const state of await listActiveAutoResponders()) {
     const requestId = state.sourceRequestId;
-    if (!requestId || !isOpenWebhookRun(db, requestId)) continue;
+    if (!requestId || attached.has(requestId) || !isOpenWebhookRun(db, requestId)) continue;
+    attached.add(requestId);
     void followRecoveredRun(state)
       .then((error) => transitionAutomationExecution(db, requestId, error ? "failed" : "succeeded", error?.message ?? null))
       .catch((error) => console.error("Webhook run recovery failed", error));
+  }
+  for (const { request_id } of stranded) if (!attached.has(request_id)) {
+    transitionAutomationExecution(db, request_id, "interrupted", "The node restarted before the webhook run recorded an outcome. Check what ran before retrying.");
   }
 }

@@ -23,7 +23,9 @@ import { notificationConversationId, setConversationNotification } from "../../c
 import { clearHarnessSessionCache, getHarness, listHarnessSessions } from "../../harnesses.js";
 import { getNtfyService } from "../../ntfy.js";
 import { deleteNtfySubscriptions, ntfySubscription, savePushSubscription } from "../../push.js";
-import { queuedPromptSnapshot } from "../../prompt-queue.js";
+import { listQueuedPrompts, queuedPromptSnapshot, setPromptQueuePaused } from "../../prompt-queue.js";
+import { recordTurnFailure } from "../../turn-failures.js";
+import { wakePersistedConversationQueue } from "../conversation-prompt.js";
 import { receiveReplicationBatch, type ReplicationEvent } from "../../replication.js";
 import { resolveLocalSessionPath } from "../../session-paths.js";
 import { getProject, touchProject } from "../../store.js";
@@ -805,6 +807,10 @@ export async function takeLocalSessionOwnership(project: ProjectRecord, payload:
   let saved: string | undefined;
   let ownership: ConversationOwnership;
   let committing = false;
+  const transferred = expected && expected.ownerNodeId !== local.id;
+  const offline = Boolean(transferred && unavailable.has(expected.ownerNodeId));
+  const recoveryRecord = transferred ? await getConversationRecord(project.id, engine, sessionId) : undefined;
+  const recoveryConversation = recoveryRecord?.conversationId ?? sessionId;
   try {
     signal?.throwIfAborted();
     // An explicit history choice is bound to the owner the person selected.
@@ -830,8 +836,12 @@ export async function takeLocalSessionOwnership(project: ProjectRecord, payload:
     } else {
       ownership = expected?.ownerNodeId === local.id && expected.status === "owned" ? expected
         : { engine, sessionId, ownerNodeId: local.id, epoch: (expected?.epoch ?? 0) + 1, status: "owned", transferToNodeId: null };
+      const queue = `${project.id}:${recoveryConversation}`;
+      const uncertainQueue = offline && listQueuedPrompts(queue).length > 0;
+      if (uncertainQueue) setPromptQueuePaused(queue, true);
       const result = await compareAndSetConversationOwnership(expected, ownership, local.id);
       if (!result.accepted) throw new ConversationTransferError("Conversation ownership changed during transfer; check again");
+      if (uncertainQueue) recordTurnFailure(engine, sessionId, "The previous owner could not confirm its queue. Check what ran before resuming these prompts.");
     }
   } catch (error) {
     if (committing) throw new ConversationTransferError(`Transfer completion could not be confirmed. Reopen the conversation to check its owner. ${error instanceof Error ? error.message : error}`);
@@ -856,6 +866,7 @@ export async function takeLocalSessionOwnership(project: ProjectRecord, payload:
       throw new Error("Ownership transferred, but a peer reports a different owner; reopen the conversation to check");
     }
   }
+  if (transferred && !offline) void wakePersistedConversationQueue(project.id, recoveryConversation).catch(error => console.warn("Transferred conversation queue recovery failed", error));
   return { sessionPath: matching.path, ownership, pendingPeerIds, ...(saved ? { saved } : {}) };
   } finally { transferringSessions.delete(key); }
   })();

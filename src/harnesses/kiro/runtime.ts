@@ -286,6 +286,7 @@ class KiroSession implements HarnessSession {
       const expandedInput = { ...input, text: await guardKiroPrompt(this.guardianIdentity(), await expandKiroPrompt(input.text, this.options.cwd, this.options.projectId)) };
       await input.beforeStart?.();
       this.throwIfCancelled();
+      if (this.child?.pid) input.onProcess?.(this.child.pid);
       const response = object(await this.connection!.request("session/prompt", this.promptParams(expandedInput)), "prompt response");
       await this.finishPrompt(response);
     } catch (error) {

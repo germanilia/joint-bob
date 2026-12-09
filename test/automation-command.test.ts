@@ -1,12 +1,91 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 const schedule = { frequency: "daily" as const, hour: 9, minute: 15, weekday: 1, timezone: "UTC" };
+
+test("restart reports a stranded local webhook command without relaunching it", async () => {
+  const { createAutomationExecution, automationRunOf } = await import("../src/automation-executions.js");
+  const { clusterV2Database } = await import("../src/cluster-v2-store.js");
+  const { getClusterNode } = await import("../src/cluster.js");
+  const { recoverWebhookRuns } = await import("../src/server/automation-recovery.js");
+  const db = await clusterV2Database();
+  const owner = (await getClusterNode()).id;
+  const prior = new Date(Date.now() - 1000).toISOString();
+  function execution(ownerNodeId: string, acceptedAt: string, engine: string | null): string {
+    const id = randomUUID();
+    createAutomationExecution(db, { id, requestId: id, sourceKind: "webhook", sourceId: "fixture", sourceName: "Command", ownerNodeId,
+      projectId: "test-project", workspaceId: null, engine, sessionId: null, tags: [], status: "running", error: null,
+      acceptedAt, startedAt: acceptedAt, finishedAt: null });
+    return id;
+  }
+  const interrupted = execution(owner, prior, "command");
+  const otherNode = execution(randomUUID(), prior, "command");
+  const assistant = execution(owner, prior, null);
+  const agent = execution(owner, prior, "pi");
+  const newCommand = execution(owner, new Date(Date.now() + 1000).toISOString(), "command");
+  await recoverWebhookRuns();
+  assert.equal(automationRunOf(db, interrupted)?.status, "interrupted");
+  assert.match(automationRunOf(db, interrupted)?.error ?? "", /outcome uncertain/i);
+  for (const id of [otherNode, newCommand]) assert.equal(automationRunOf(db, id)?.status, "running");
+  for (const id of [assistant, agent]) assert.equal(automationRunOf(db, id)?.status, "interrupted");
+});
+
+for (const trigger of ["webhook", "schedule"] as const) test(`restart follows the original supervised ${trigger} command without launching it again`, async () => {
+  const { startSupervisor } = await import("../scripts/joint-bob-supervisor.mjs");
+  const { runAutomationCommandProcess } = await import("../src/server/automation-command.js");
+  const { startCronScheduler } = await import("../src/server/cron.js");
+  const { cronStore } = await import("../src/cron.js");
+  const { createAutomation, webhookInputSchema } = await import("../src/webhooks.js");
+  const { addProject } = await import("../src/store.js");
+  const { resolveDataDirectory } = await import("../src/data-directory.js");
+  const { createAutomationExecution, automationRunOf } = await import("../src/automation-executions.js");
+  const { clusterV2Database } = await import("../src/cluster-v2-store.js");
+  const { getClusterNode } = await import("../src/cluster.js");
+  const { recoverWebhookRuns } = await import("../src/server/automation-recovery.js");
+  const root = mkdtempSync(path.join(os.tmpdir(), "jb-automation-"));
+  const data = resolveDataDirectory();
+  const db = await clusterV2Database();
+  const ownerNodeId = (await getClusterNode()).id;
+  const project = await addProject(`Recovery ${trigger}`, root);
+  const configured = trigger === "schedule" ? createAutomation(db, webhookInputSchema.parse({ name: "Scheduled fixture", trigger,
+    executionMode: "command", target: { kind: "project", projectId: project.id }, context: ":", runInWorktree: false, schedule }), { ownerNodeId }).webhook : null;
+  const task = configured ? cronStore().get(configured.id)! : null;
+  const id = task ? cronStore().claim(task.id, ownerNodeId, task.nextRun)!.id : randomUUID();
+  const acceptedAt = new Date(Date.now() - 1000).toISOString();
+  const supervisor = await startSupervisor({ dataDirectory: data, app: { executable: process.execPath, args: ["-e", "setInterval(()=>{},1000)"], cwd: root, env: { HOME: root } } });
+  try {
+    if (!task) createAutomationExecution(db, { id, requestId: id, sourceKind: "webhook", sourceId: "fixture", sourceName: "Command", ownerNodeId,
+      projectId: project.id, workspaceId: null, engine: "command", sessionId: null, tags: [], status: "running", error: null,
+      acceptedAt, startedAt: acceptedAt, finishedAt: null });
+    else cronStore().started(id, null);
+    const launched = Promise.withResolvers<void>();
+    const command = runAutomationCommandProcess({ automationId: randomUUID(), automationName: "Command", trigger, requestId: id,
+      projectId: project.id, projectPath: root, cwd: root, secretAccountIds: [], timeoutMs: 10_000,
+      command: "printf x >> invocations; while [ ! -f release ]; do sleep .05; done; cat; echo finished",
+      ...(trigger === "webhook" ? { webhookCall: { method: "POST", query: "", headers: {}, body: "fixture body\n" } } : {}),
+      onStarted: launched.resolve }).catch(error => { launched.reject(error); return error; });
+    await launched.promise;
+    if (task) await startCronScheduler(); else await recoverWebhookRuns();
+    assert.equal(automationRunOf(db, id)?.status, task ? "queued" : "running");
+    writeFileSync(path.join(root, "release"), "");
+    const result = await command;
+    assert.equal(result.exitCode, 0, String(result));
+    assert.equal(result.stdout, trigger === "webhook" ? "fixture body\nfinished\n" : "finished\n");
+    for (let step = 0; step < 100 && ["running", "queued"].includes(automationRunOf(db, id)!.status); step++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(automationRunOf(db, id)?.status, "succeeded");
+    if (task) assert.equal(cronStore().get(task.id)?.lastRun?.status, "succeeded");
+    assert.equal(readFileSync(path.join(root, "invocations"), "utf8"), "x");
+  } finally {
+    await supervisor.close();
+    rmSync(path.join(data, "supervisor.db"), { force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("command automations persist across schedule and webhook triggers without requiring a harness", async () => {
   const { createAutomation, getWebhook, updateAutomation, webhookInputSchema } = await import("../src/webhooks.js");

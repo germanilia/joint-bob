@@ -1,4 +1,4 @@
-// The phone (≤ 700 px, body.focus-ui): Home, the bottom tabs and the New button. Home is the projects view with the
+// The phone (≤ 700 px, body.focus-ui): Home, the bottom tabs and the New button. Bob is in the details menu. Home is the projects view with the
 // workspace column on Inbox (the desktop's own choice, workspace.js): a greeting with what waits, the search that also
 // asks Bob, then the same three groups as the desktop's left column. Costs is in every screen's ⋯ sheet.
 // Spec: "Layout › Phone" in docs/superpowers/specs/2026-11-10-ui-redo-paper-design.md. Styles: public/phone.css.
@@ -70,7 +70,10 @@ search.addEventListener("click", () => openSpotlight(""));
 function activeTab() {
   if (settingsDialog.open) return "settings";
   const view = currentMobileView();
-  if (view === "control") return currentControlView() === "automations" ? "automations" : body.classList.contains("team-context-active") ? "teams" : "bob";
+  if (view === "control") {
+    if (body.classList.contains("team-context-active")) return "teams";
+    return currentControlView() === "automations" ? "automations" : "";
+  }
   if (view === "sessions") return "projects";
   if (view === "projects") return body.classList.contains("ws-column-inbox") ? "inbox" : "projects";
   return "";
@@ -94,7 +97,6 @@ function go(tab) {
   }
   // Leaving Settings saves what waits, as its own back button does.
   if (settingsDialog.open) byId("cancelSettingsButton").click();
-  if (tab === "bob") { byId("openControlCenterButton").click(); return; }
   if (tab === "automations") { byId("workspaceAutomationsButton").click(); return; }
   if (tab === "teams") { openTeamPicker().catch((error) => toast.error(error.message)); return; }
   window.dispatchEvent(new CustomEvent("workspace-place", { detail: { place: tab } }));
@@ -134,9 +136,6 @@ window.addEventListener("control-view-changed", syncTabs);
 export function initializePhoneUi({ openSettings }) {
   // The Settings tab opens the same page as everywhere else.
   openSettingsPage = openSettings;
-  // Bob's tab wears his hat, the same glyph as his place in the desktop column.
-  const hat = byId("openControlCenterButton")?.querySelector("svg")?.cloneNode(true);
-  if (hat) byId("phoneTabBob").prepend(hat);
   byId("phoneThemeButton").addEventListener("click", () => openAppearance());
   byId("phoneAvatar").addEventListener("click", () => openSettings("account").catch((error) => toast.error(error.message)));
   mobileFocusViewport.addEventListener("change", syncSettingsTabs);

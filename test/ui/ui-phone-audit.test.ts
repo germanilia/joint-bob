@@ -246,7 +246,7 @@ async function walkMain() {
   await page.setViewportSize(full);
   height = full.height;
   await closeAll();
-  await step("bob", async () => { await tap("phone-tab-bob"); await page.getByTestId("control-chat").waitFor(); await settle(800); });
+  await step("bob", async () => { await tap("focus-controls-button"); await tap("focus-control-center"); await page.getByTestId("control-chat").waitFor(); await settle(800); });
   await step("bob-menu", async () => { await tap("focus-controls-button"); await page.locator("#focusControls").waitFor(); await settle(500); });
   await closeAll();
   await step("projects", async () => { await tap("phone-tab-projects"); await page.locator("body.view-projects .project-card").first().waitFor(); });

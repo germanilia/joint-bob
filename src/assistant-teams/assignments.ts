@@ -14,6 +14,7 @@ import { TURN_RETRY_DELAYS_MS, teamTurnFailure, teamTurnNeedsSignIn } from './tu
 import { OPEN_CONVERSATION_DAYS, routeAppMessage, type OpenConversation } from './app-routing.js';
 import { getPersonalAssistantById, getPersonalAssistantTurn, personalAssistantDatabase } from '../personal-assistants.js';
 import { getClusterNode } from '../cluster.js';
+import { requestRecoveryTarget, turnRecoveryOutcome } from '../update-recovery.js';
 import { usageLimitReached } from '../provider-profiles/pool-execution.js';
 import { runningPromptRequestId } from '../assistant-collaboration/bridge-tools.js';
 import { formatPendingAutomationRequestsForChief, listPendingAutomationRequestsForRoot } from './automations.js';
@@ -643,6 +644,7 @@ async function recoverTeamWorkOnce(teamId:string):Promise<void> {
   if(w.phase==='dispatched'||(w.phase==='held'&&w.reason==='dispatch_outcome_unknown')) {
    const agent=(await listTeamAgents(teamId)).find(t=>t.role===a.role),owner=agent&&await getPersonalAssistantById(agent.assistantId),receipt=owner&&await getPersonalAssistantTurn(owner.accountId,owner.id,a.requestId);
    if(receipt?.status==='completed')await complete(a,receipt.response??'',receipt.topicId.slice(receipt.topicId.indexOf(':')+1));
+   else if(receipt?.status==='running'&&w.phase==='dispatched'&&await teamTurnRecovering(await getTeam(teamId),a.requestId))continue;
    else{a.state='uncertain';w.phase='held';w.reason='dispatch_outcome_unknown';transaction(db,()=>{saveAssignment(db,a);saveWork(db,w);reportStopped(db,a);});await deliverTeamOutbox(teamId);continue;}
   }
   a=(await getTeamAssignment(a.id))!;
@@ -666,6 +668,12 @@ async function recoverTeamWorkOnce(teamId:string):Promise<void> {
    void dispatch(a).catch(()=>true).then(ran=>{if(ran)wakeTeamWork(teamId);});
   }else await publishTeamResult(a.id);
  }
+}
+async function teamTurnRecovering(team: Awaited<ReturnType<typeof getTeam>>, requestId: string): Promise<boolean> {
+ const target=await requestRecoveryTarget(team.projectId,requestId);
+ if(!target)return Boolean(await (await import('../server/conversation-prompt.js')).wakePersistedRequestQueue(team.projectId,requestId));
+ const outcome=await turnRecoveryOutcome(team.projectId,target.conversationId,requestId);
+ return outcome?.status==='pending'||outcome?.status==='active';
 }
 const outageNoticeAt=new Map<string,number>();
 /** Unaddressed messages are read only through the decision model, so while it is down the group hears about it once an hour instead of silence. */

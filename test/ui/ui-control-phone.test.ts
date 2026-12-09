@@ -53,7 +53,8 @@ test("Bob's phone shortcuts open Automations, Scheduled and Done without clippin
     ],
   } }));
   await signIn(page, node, environment);
-  await page.getByTestId("phone-tab-bob").click();
+  await page.getByTestId("focus-controls-button").click();
+  await page.getByTestId("focus-control-center").click();
 
   const running = page.getByTestId("control-phone-chip-running");
   await running.click();
@@ -74,7 +75,7 @@ test("Bob's phone shortcuts open Automations, Scheduled and Done without clippin
     assert.equal(await page.getByTestId("workspace-group-title").textContent(), title);
     await page.getByTestId("workspace-group-list").getByText(`${title} fixture`, { exact: true }).waitFor();
     await page.getByTestId("workspace-group-close").click();
-    assert.equal(await page.getByTestId("phone-tab-bob").getAttribute("aria-current"), "page");
+    assert.equal(await page.getByTestId("phone-tab-automations").getAttribute("aria-current"), null);
   }
 });
 

@@ -285,6 +285,7 @@ class ClaudeSession implements HarnessSession {
       env,
       systemInstructions: context,
       onSessionId: (sessionId) => this.captureSession(sessionId),
+      onProcess: input.onProcess,
       onEvent: (event) => {
         if (event.type === "turnAnswered") return this.markAnswered(true);
         // A finished background task wakes the model, and the turn is working again.

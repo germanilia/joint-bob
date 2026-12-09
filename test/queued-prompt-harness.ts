@@ -70,6 +70,11 @@ const waitFor = async (file) => {
     try { await access(file); return; } catch { await new Promise((resolve) => setTimeout(resolve, 20)); }
   }
 };
+// Simulate native service cleanup on crash unless this fixture tests an orphaned CLI.
+if (!process.env.JOINT_BOB_FAKE_ORPHAN_CLAUDE) {
+  const parent = process.ppid;
+  setInterval(() => { if (process.ppid !== parent) process.exit(1); }, 20).unref();
+}
 // Holding the init line back simulates prompts queued before native initialization.
 if (process.env.JOINT_BOB_FAKE_INIT_GATE) await waitFor(process.env.JOINT_BOB_FAKE_INIT_GATE);
 console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: sessionId }));
