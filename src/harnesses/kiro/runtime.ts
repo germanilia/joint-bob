@@ -250,9 +250,11 @@ class KiroSession implements HarnessSession {
       const native = this.profile ? await kiroProfileLaunch(this.profile, env, args) : { command: settings.executable || "kiro-cli", args, env };
       const launch = runtimeExec(native.command, native.args, native.env);
       await execute(launch.command, launch.args, { cwd: usingServiceRuntime() ? this.options.cwd : undefined, env: launch.env, timeout: 5_000 }).catch((error: unknown) => {
-        // `kiro-cli whoami` exits 1 with "Not logged in". Signing in is the person's answer, so it is a warning, not a fault.
+        // `kiro-cli whoami` exits 1 and prints "Not logged in" when signed out. Signing in is the person's answer, so it is a
+        // warning, not a fault. Other exit-1 failures (a settings error such as "Not a directory" on stderr) stay faults.
         // fix: "Prompt queue failed in kiro:… Command failed: …/kiro-cli whoami" (ilia-mac-2.local, 2026-12-09).
-        if (args[0] === "whoami" && (error as { code?: unknown }).code === 1) throw new ProfileSignInRejected(KIRO_SIGNED_OUT);
+        const { code, stdout } = error as { code?: unknown; stdout?: unknown };
+        if (args[0] === "whoami" && code === 1 && String(stdout).includes("Not logged in")) throw new ProfileSignInRejected(KIRO_SIGNED_OUT);
         throw error;
       });
     }
