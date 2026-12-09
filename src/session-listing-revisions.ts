@@ -35,7 +35,7 @@ export function onSessionListingChange(listener: (projectId: string | undefined,
 
 const projects = new Map<string, number>();
 let everywhere = 0;
-interface Held { revision: string; startedAt: number; value: Promise<unknown>; settled: boolean }
+interface Held { revision: string; startedAt: number; value: Promise<unknown>; settled: boolean; started: boolean }
 const held = new Map<string, Held>();
 
 /** Marks one project's conversation list as changed, or every project's when none is named. */
@@ -98,12 +98,47 @@ function revision(projectId: string): string { return `${everywhere}:${projects.
 export function projectListingRevision(projectId: string): string { return revision(projectId); }
 
 /**
+ * The lists that span every project (running, the review inbox, the board) ask for every project's list at once. With
+ * nothing kept, right after a restart, the Mac's 44 were built together: each took about 14 s because each waited on
+ * all the others (2026-12-09), and the open project's own list (17 s) and conversation opens (6 s) waited behind them.
+ * Built a few at a time, the first are ready in about a second and the rest follow, and what a person is looking at
+ * now (`onlyInFlight`) never waits in this queue. A build that takes longer than BUILD_SLOT_MS gives its place up, so
+ * one that hangs cannot hold every list back.
+ */
+export const BUILDS_AT_ONCE = 4;
+export const BUILD_SLOT_MS = 30_000;
+let building = 0;
+const waiting: Array<() => void> = [];
+function inTurn<T>(compute: () => Promise<T>, started: () => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const run = (): void => {
+      building += 1;
+      started();
+      let released = false;
+      const release = (): void => {
+        if (released) return;
+        released = true;
+        clearTimeout(slot);
+        building -= 1;
+        waiting.shift()?.();
+      };
+      const slot = setTimeout(release, BUILD_SLOT_MS);
+      (slot as { unref?: () => void }).unref?.();
+      let value: Promise<T>;
+      try { value = compute(); } catch (error) { value = Promise.reject(error); }
+      value.then(resolve, reject).finally(release);
+    };
+    if (building < BUILDS_AT_ONCE) run(); else waiting.push(run);
+  });
+}
+
+/**
  * `compute`'s answer for `key`, shared with every caller until the project is marked changed.
  * A change marked while it is being computed makes the next caller compute again: the answer
  * in flight may have read the old state. `state` is whatever the caller read that the answer
  * depends on and that changes unannounced; a different value also computes again.
  */
-export function sharedProjectListing<T>(projectId: string, key: string, compute: () => Promise<T>, state = "", now = Date.now(), onlyInFlight = false): Promise<T> {
+export function sharedProjectListing<T>(projectId: string, key: string, compute: () => Promise<T>, state = "", now = Date.now(), onlyInFlight = false, queued = false): Promise<T> {
   const current = `${revision(projectId)}:${state}`;
   const fresh = (entry: Held | undefined): entry is Held => Boolean(entry) && entry!.revision === current && now - entry!.startedAt < SHARED_LISTING_MAX_AGE_MS;
   const existing = held.get(key);
@@ -111,8 +146,9 @@ export function sharedProjectListing<T>(projectId: string, key: string, compute:
   // and much of what it shows changes unannounced. It joins a listing being built now, never
   // takes a finished one, and what it builds is neither kept nor allowed to replace a kept one.
   const place = onlyInFlight ? `${key}\nin flight` : key;
-  const building = [existing, held.get(`${key}\nin flight`)].find((entry) => fresh(entry) && !entry.settled);
-  const joined = onlyInFlight ? building : fresh(existing) ? existing : building;
+  // The open project's list joins a build that has begun, not one still waiting its turn.
+  const inFlight = [existing, held.get(`${key}\nin flight`)].find((entry) => fresh(entry) && !entry.settled && (!onlyInFlight || entry.started));
+  const joined = onlyInFlight ? inFlight : fresh(existing) ? existing : inFlight;
   if (joined) {
     // A list that keeps its answer and joins one being built for the open project keeps that one.
     if (!onlyInFlight && joined !== existing) held.set(key, joined);
@@ -121,8 +157,9 @@ export function sharedProjectListing<T>(projectId: string, key: string, compute:
   }
   use.computed++;
   if (held.size >= MAX_ENTRIES) held.clear();
-  const value = compute();
-  const entry: Held = { revision: current, startedAt: now, value, settled: false };
+  const entry: Held = { revision: current, startedAt: now, value: Promise.resolve(), settled: false, started: !queued };
+  const value = queued ? inTurn(compute, () => { entry.started = true; }) : compute();
+  entry.value = value;
   held.set(place, entry);
   // A failed listing is not kept: the next request tries again.
   const drop = (): void => { if (held.get(place) === entry) held.delete(place); };

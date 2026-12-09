@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { conversationIdProjects, conversationProjects, conversationsChanged, listingsChanged, onSessionListingChange, placeConversationsWith, resetSharedProjectListings, SHARED_LISTING_MAX_AGE_MS, sessionListingChanged, sharedProjectListing } from "../src/session-listing-revisions.js";
+import test, { mock } from "node:test";
+import { BUILD_SLOT_MS, BUILDS_AT_ONCE, conversationIdProjects, conversationProjects, conversationsChanged, listingsChanged, onSessionListingChange, placeConversationsWith, resetSharedProjectListings, SHARED_LISTING_MAX_AGE_MS, sessionListingChanged, sharedProjectListing } from "../src/session-listing-revisions.js";
 
 function counter() {
   const computed: string[] = [];
@@ -118,4 +118,61 @@ test("a batch of changes marks each list once, and listeners hear why", async (t
   assert.deepEqual(heard, [[undefined, "notice"]], "every project once, not each project as well");
   sessionListingChanged("c");
   assert.deepEqual(heard.at(-1), ["c", "local"], "a change is local unless said otherwise");
+});
+
+test("lists that span every project are built a few at a time, and the open project's list does not wait behind them", async () => {
+  resetSharedProjectListings();
+  let running = 0, most = 0;
+  const releases = new Map<string, () => void>();
+  const build = (projectId: string) => sharedProjectListing(projectId, projectId, () => {
+    running += 1; most = Math.max(most, running);
+    return new Promise<string>((resolve) => releases.set(projectId, () => { running -= 1; resolve(projectId); }));
+  }, "", Date.now(), false, true);
+  // A restart: the running list asks for every project at once, with nothing kept.
+  const projects = Array.from({ length: 12 }, (_, index) => `p${index}`);
+  const all = Promise.all(projects.map(build));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(running, BUILDS_AT_ONCE, "only a few are built together");
+  // The person opens the last project: its own list is built now, not after the eleven before it.
+  let ownComputed = false;
+  const own = await sharedProjectListing("p11", "p11", async () => { ownComputed = true; return "own"; }, "", Date.now(), true);
+  assert.equal(own, "own");
+  assert.ok(ownComputed, "the open project's list did not join the build still waiting its turn");
+  // Each finished build lets the next one start, until all are done.
+  while (releases.size < projects.length || [...releases.keys()].some((id) => releases.get(id))) {
+    const next = [...releases.entries()].find(([, release]) => release);
+    if (!next) { await new Promise((resolve) => setImmediate(resolve)); continue; }
+    releases.set(next[0], undefined as unknown as () => void);
+    next[1]();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.deepEqual(await all, projects);
+  assert.equal(most, BUILDS_AT_ONCE);
+  // Once begun, a build is joined by the open project's list as before.
+  sessionListingChanged("p0");
+  const release = Promise.withResolvers<string>();
+  const spanning = sharedProjectListing("p0", "p0", () => release.promise, "", Date.now(), false, true);
+  let joinedComputed = false;
+  const joined = sharedProjectListing("p0", "p0", async () => { joinedComputed = true; return "separate"; }, "", Date.now(), true);
+  release.resolve("shared");
+  assert.deepEqual(await Promise.all([spanning, joined]), ["shared", "shared"]);
+  assert.equal(joinedComputed, false);
+});
+
+test("a list build that hangs gives its place in the queue up", async () => {
+  resetSharedProjectListings();
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const hung = Array.from({ length: BUILDS_AT_ONCE }, (_, index) => sharedProjectListing(`hung${index}`, `hung${index}`, () => new Promise<string>(() => {}), "", Date.now(), false, true));
+    void hung;
+    let started = false;
+    const next = sharedProjectListing("next", "next", async () => { started = true; return "next"; }, "", Date.now(), false, true);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(started, false, "every place is taken");
+    mock.timers.tick(BUILD_SLOT_MS);
+    assert.equal(await next, "next");
+    assert.ok(started);
+  } finally {
+    mock.timers.reset();
+  }
 });

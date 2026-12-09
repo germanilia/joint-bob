@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.55 — 2026-12-10
+
+- **The lists right after an update come back sooner:** a restarted machine has no lists kept, so the running list, the review inbox and the board asked for every project's list at once. On the Mac that meant 44 projects at once, each waiting on all the others for about 14 seconds, and the project you had open waited behind them. They are now built a few at a time, and the project you are looking at goes first. In a test with 20 projects, the first lists after a restart came in 4 to 5 seconds instead of 13, and the open project's own list in about a tenth of a second instead of half a second.
+
 ## 2.366.54 — 2026-12-10
 
 - **Opening a conversation no longer lists its whole project first:** Bob's messages, waits, auto reply and pages reconnecting after an update open a conversation by its id. Each of those opens used to list every conversation in the project first. On the homeserver that was about 55 opens a minute, up to 3 seconds each and an eighth of its processor. On the Mac, the conversations reopening after an update waited 16 to 33 seconds. Now the conversation is looked up directly, about twice as fast in a project of 1,500 conversations, and the project's list no longer has to be rebuilt for it.
