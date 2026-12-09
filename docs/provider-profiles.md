@@ -62,7 +62,7 @@ An individual profile's **Cluster** exception remains personal: it syncs to your
 
 ### Mandatory cluster pools
 
-On the cluster manager, use **Connections → Assignments → Add pool assignment → Cluster**, or open **Settings → Cluster → Policy & pools** and select a mandatory pool. This works for ordinary clusters as well as relay groups; **Settings → Relay → Pools** remains available for a relay's own group. The requirement follows the project's saved cluster shares, not the relay carrying traffic. It overrides personal, machine, workspace, project, conversation and pinned automation choices without editing those choices.
+On the cluster manager, use **Connections → Assignments → Add pool assignment → Cluster**, or open **Settings → Cluster → Policy & pools** and select a mandatory pool. This works for ordinary clusters as well as relay groups; **Settings → Relay → Pools** remains available for a relay's own group. The requirement follows the project's saved cluster shares, not the relay carrying traffic. It overrides personal, machine, workspace, project, conversation and pinned automation choices without editing those choices. The one exception is an automation set to a pool available for automations: see [Pools for automations](#pools-for-automations).
 
 To use a pool hosted on another member, its owner first grants access under **Pools hosted here** on that machine. The manager can then select the granted pool. A host can grant one pool to several clusters and revoke each grant independently. Naming a pool is not authorization. Removing a grant stops future provider requests while leaving the mandatory assignment in place, so work fails visibly instead of falling back to a personal account.
 
@@ -77,6 +77,12 @@ See [Cluster agent policy](cluster-agent-policy.md) for restrictions, source inh
 ## Automation assignments
 
 Schedules, webhooks, and automatic replies have a **Run with profile** dropdown. **Use my current profile** is the default and resolves the creator's personal conversation → project → cluster → workspace → default selection for the turn's provider when it runs. When that finds no profile or pool, the run uses a pool of this node's administrator: the pool they chose for a cluster the project is shared through (or for its project, workspace or as their default), else their first pool holding the turn's provider. Only with no such pool does it fail or, for the administrator, use the machine's own sign-in. An explicit profile assignment remains pinned until edited unless a cluster mandates a pool, and can refer to the creator's private profile or any shared automation profile on this node.
+
+### Pools for automations
+
+An automation's **Run with pool** offers only pools available for automations: a pool marked with **Use for automations** on its card, or a pool holding at least one profile shared for automation. Marking a pool makes every profile in it count as shared for automation, so every user on this node can assign those profiles to automations; they still never get them for interactive turns. **Stop automations** removes the mark, and an automation still set to that pool stops at its next run with a reason, unless one of its profiles is shared for automation.
+
+A mandatory cluster pool still decides for conversations. An automation set to a pool available for automations runs on that pool instead, also in a project whose cluster mandates another pool, and never moves to the cluster pool's accounts: an agent the pool has no member for runs as if no pool were chosen. An automation without a pool of its own, or with a standalone profile, still follows the cluster pool. When a machine first starts a version with this mark, the pools its automations and their automatic replies already use are marked, and the mark is sent to twins.
 
 The creator and assignment are stored server-side and carried through queued execution. Access, provider compatibility, and execution-node identity are checked again at run time. Deletion, revoked sharing, unavailable login, or a mismatched provider fails visibly rather than using another account. Incoming webhook payloads cannot replace the stored creator or assignment.
 

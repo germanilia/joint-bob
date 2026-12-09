@@ -42,6 +42,27 @@ test("automations without an explicit profile resolve the creator's inherited po
   assert.equal((await resolveSubscriptionPool(request)).id, "required", "the cluster policy still applies to unassigned automations");
 });
 
+test("an automation's pool available for automations takes the place of the cluster's required pool", async () => {
+  const pools: Record<string, any> = {
+    marked: { id: "marked", owner: "creator", name: "Automations", fallbackModels: {}, automation: true },
+    unmarked: { id: "unmarked", owner: "creator", name: "Personal", fallbackModels: {}, automation: false },
+  };
+  const boundaries = new Proxy({
+    getClusterNode: async () => ({ id: "node" }), clusterV2Database: async () => ({}),
+    projectClusterIds: () => ["cluster"], clusterOfAssistantsProject: () => undefined, memberClusterSubscriptionPools: () => [], poolMemberCompatible: (engine: string, provider: string) => engine === provider,
+    resolveClusterSubscriptionPools: () => [{ clusterId: "cluster", poolOwnerNodeId: "node", poolId: "required", manifest: { name: "Required", members: [{ provider: "claude" }] } }],
+    getMembershipSnapshot: () => ({ body: { members: [{ nodeId: "node" }] } }), getSharingCluster: () => ({ name: "Cluster" }),
+    getSubscriptionPool: (_owner: string, id: string) => pools[id], automationSelectablePool: (pool: any) => pool.automation,
+    poolCandidates: () => [{ id: "member", provider: "claude", label: "member" }],
+  } as Record<string, any>, { get: (target, key: string) => key in target ? target[key] : key === "flags" ? {} : () => () => {} });
+  const { resolveSubscriptionPool } = load("server/harness-chat.ts", boundaries);
+  const request = { engine: "claude", provider: "claude", projectId: "project", workspaceId: "workspace", conversationId: "conversation", accountId: "creator", usage: "automation", fixedProfile: false };
+  assert.equal((await resolveSubscriptionPool({ ...request, poolId: "marked" })).id, "marked");
+  await assert.rejects(resolveSubscriptionPool({ ...request, poolId: "unmarked" }), /Pool "Personal" is not available for automations/);
+  assert.equal((await resolveSubscriptionPool(request)).id, "required", "an automation without its own pool keeps the cluster's");
+  await assert.rejects(resolveSubscriptionPool({ ...request, usage: "interactive", poolId: "marked" }), /requires its cluster subscription pool/, "conversations keep the cluster's pool");
+});
+
 for (const scope of ["project", "workspace", "cluster", "none"] as const) {
   test(`dashboard inherits ${scope} subscription choice and completes through quota failover`, async () => {
     const profiles = ["first", "second"].map((id) => ({ id, profileId: id, provider: "claude", label: id }));

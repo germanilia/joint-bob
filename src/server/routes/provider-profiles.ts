@@ -12,7 +12,7 @@ import { clusterV2Database } from "../../cluster-v2-store.js";
 import { clusterManager, signedPost } from "../cluster-v2.js";
 import { ClusterV2HttpError } from "../../cluster-v2-errors.js";
 import { assertProviderProfileDeletable, createProviderProfile, deleteProviderProfile, listProviderProfiles, providerProfile, providerProfileById, poolChoiceSchema, profileSelectionSchema, setProviderProfileSelection, listSubscriptionSelections, listAccessibleProviderProfiles, setProviderProfileShared, twinProviderProfile } from "../../provider-profiles/store.js";
-import { createSubscriptionPool, deleteSubscriptionPool, getSubscriptionPool, listSubscriptionPools, poolsWithoutProfile, setSubscriptionPoolChoice, updateSubscriptionPool, type SubscriptionPool } from "../../provider-profiles/pools.js";
+import { createSubscriptionPool, deleteSubscriptionPool, getSubscriptionPool, listSubscriptionPools, poolsWithoutProfile, setSubscriptionPoolAutomation, setSubscriptionPoolChoice, updateSubscriptionPool, type SubscriptionPool } from "../../provider-profiles/pools.js";
 import { clusterPoolGranted, setClusterPoolGrant, poolProfileProviderSchema, applyClusterSubscriptionPoolEvent, assignedClusterPoolsForOwner, clusterPoolProfileAuthorized, getClusterSubscriptionPool, parseClusterSubscriptionPoolAssignment, setClusterSubscriptionPool, type ClusterSubscriptionPoolManifest } from "../../provider-profiles/pool-sharing.js";
 import { authorizeClusterPoolUse } from "../../provider-profiles/pool-authorization.js";
 import { localProfileCredential, logoutProfile, onClaudeReadiness, profileAvailability, profileLoginState, startProfileLogin } from "../../provider-profiles/service.js";
@@ -126,6 +126,11 @@ app.put("/api/provider-profiles/pools/:id", route(async (request, response) => {
   const accountId = owner(response), pool = updateSubscriptionPool(accountId, idSchema.parse(request.params.id), request.body);
   await refreshAssignedPoolManifests(accountId, pool);
   response.json({ pool });
+}));
+app.put("/api/provider-profiles/pools/:id/automation", route((request, response) => {
+  const { automation } = z.object({ automation: z.boolean() }).strict().parse(request.body);
+  response.json({ pool: setSubscriptionPoolAutomation(owner(response), idSchema.parse(request.params.id), automation) });
+  announceToAllClients({ type: "automationsChanged" }, owner(response));
 }));
 app.delete("/api/provider-profiles/pools/:id", route(async (request, response) => {
   const accountId = owner(response), poolId = idSchema.parse(request.params.id);

@@ -359,6 +359,7 @@ function poolUses(pool) {
 function poolCard(pool) {
   const card = el("article", { testid: "subscription-pool-card", className: "subscription-pool-card" }); card.dataset.poolId = pool.id;
   const head = el("div", { className: "pool-card-head" }); head.append(el("h4", { text: pool.name }), el("span", { className: "profile-badge", text: `${pool.members.length} profile${pool.members.length === 1 ? "" : "s"}` }));
+  if (pool.automation) head.append(el("span", { testid: "subscription-pool-automation-badge", className: "profile-badge shared", text: "For automations" }));
   const members = el("ol", { className: "pool-card-members" });
   for (const member of sortedMembers(pool)) {
     const profile = profileNamed(member.profileId), row = el("li", { className: "pool-card-member" });
@@ -382,7 +383,15 @@ function poolCard(pool) {
     if (!await confirmAction({ title: `Delete ${pool.name}?`, message, destructive: true, confirmLabel: "Delete" })) return;
     await api(`/api/provider-profiles/pools/${pool.id}`, { method: "DELETE" }); await loadProviderProfiles();
   }, { icon: "trash", className: "ghost danger profile-action" });
-  actions.append(remove);
+  const automation = actionButton(pool.automation ? "Stop automations" : "Use for automations", "subscription-pool-automation", async () => {
+    const message = pool.automation
+      ? "Automations set to this pool stop at their next run unless one of its profiles is shared for automation. Choose another pool for them."
+      : "Automations can run on this pool, also in projects whose cluster requires its own pool. Every profile in it counts as shared for automation, so every user on this node can assign them to automations.";
+    if (!await confirmAction({ title: pool.automation ? `Stop automations on ${pool.name}?` : `Use ${pool.name} for automations?`, message })) return;
+    await api(`/api/provider-profiles/pools/${pool.id}/automation`, { method: "PUT", body: JSON.stringify({ automation: !pool.automation }) });
+    await loadProviderProfiles();
+  }, { icon: pool.automation ? "lock" : "share" });
+  actions.append(automation, remove);
   card.append(head, members, fallback, used, actions);
   return card;
 }
