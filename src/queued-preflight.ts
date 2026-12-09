@@ -42,5 +42,9 @@ export async function preflightQueuedClaude(cwd: string, env: NodeJS.ProcessEnv)
     if (!readStatus(stdout)) throw error;
   }
   const status = readStatus(stdout) ?? authStatus.parse(JSON.parse(String(stdout)));
-  if (!status.loggedIn) throw new Error(await claudeSignedOutMessage(Boolean(selectedClaudeConfigPath()), status.loginEnded));
+  // Signing in again is the person's answer, not a fault: the page shows a warning and nothing is reported.
+  // fix: "Prompt queue failed in claude:… Claude is signed out on MacBookPro-2.lan" (HomeMac, 2026-12-09).
+  if (status.loggedIn) return;
+  const { ProfileSignInRejected } = await import("./provider-profiles/service.js");
+  throw new ProfileSignInRejected(await claudeSignedOutMessage(Boolean(selectedClaudeConfigPath()), status.loginEnded));
 }

@@ -27,9 +27,11 @@ process.exit(status.loggedIn ? 0 : 1);
       claude: { executable, configPath: path.join(root, "claude-config"), sessionPath: path.join(root, "claude-sessions") },
     });
     const { preflightQueuedClaude } = await import("../src/queued-preflight.js");
+    const { profileSignInRejected } = await import("../src/provider-profiles/service.js");
 
     await writeFile(statusFile, JSON.stringify({ loggedIn: false, authMethod: "none", loginEnded: "time_limit" }));
     await assert.rejects(preflightQueuedClaude(projectCwd, {}), (error: Error) => {
+      assert.ok(profileSignInRejected(error), "a signed-out machine is a warning, not a reported fault");
       assert.doesNotMatch(error.message, /Command failed/);
       assert.match(error.message, /Claude is signed out on .+ machine's own sign-in/);
       assert.match(error.message, /time limit/);
@@ -46,7 +48,7 @@ process.exit(status.loggedIn ? 0 : 1);
 
     // A crash without a status is still reported as the failure it is.
     await writeFile(statusFile, JSON.stringify({ raw: "boom" }));
-    await assert.rejects(preflightQueuedClaude(projectCwd, {}), /Command failed/);
+    await assert.rejects(preflightQueuedClaude(projectCwd, {}), (error: Error) => /Command failed/.test(error.message) && !profileSignInRejected(error));
   } finally {
     if (previousDataDir === undefined) delete process.env.PI_WEB_DATA_DIR; else process.env.PI_WEB_DATA_DIR = previousDataDir;
     await rm(root, { recursive: true, force: true });

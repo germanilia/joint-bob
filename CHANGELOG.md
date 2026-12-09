@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.27 — 2026-12-09
+
+- **A signed-out Claude no longer files an error report:** when a queued message cannot start because Claude is signed out on the machine running the conversation, the page still shows what to do (sign in there or choose a signed-in subscription profile, then press Force start), now as a warning. It is no longer sent as an automatic error report.
+
 ## 2.366.26 — 2026-12-09
 
 - **Kiro profiles can join connection pools:** Kiro profiles (API key or AWS IAM Identity Center) now appear in the pool member picker and can be assigned through pools on the node that holds their sign-in. Credentials remain private and node-local and are never shared over the relay.
