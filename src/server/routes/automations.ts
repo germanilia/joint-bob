@@ -49,6 +49,7 @@ import { webhookMemoryEnabled } from "../../webhook-resources.js";
 import { listWebhookSkills, listSelectableWebhookSkills, uploadWebhookSkill, importExistingWebhookSkill, discoverWebhookGitSkills, importWebhookGitSkill, removeWebhookSkill } from "../../webhook-skills.js";
 import { urlBases } from "./webhooks.js";
 import { harnessProblems } from "../harness-readiness.js";
+import { automationProfileCatalogues } from "../automation-model-catalog.js";
 import { pushAutomationsToTwins, queueTwinEdit, recordWaitingEdit, storeTwinAutomations, twinEditMustWait, waitingEditOutcome } from "../twin-automations.js";
 
 function handle(work: (request: Request, response: Response) => Promise<void>) {
@@ -62,10 +63,17 @@ function handle(work: (request: Request, response: Response) => Promise<void>) {
 }
 
 /**
- * An automation runs on its creator's pools. A saved pool that is gone, or one an editor picked
- * from their own pools, is for the person to change (the form shows "Unavailable pool"), not a server error.
+ * An automation runs on its creator's pool or profile. An assignment they cannot use is
+ * for the person to change, not a server error.
  */
-function checkPools(input: WebhookInput, creatorAccountId: string | null | undefined): void {
+function checkAssignments(input: WebhookInput, creatorAccountId: string | null | undefined): void {
+  if (input.providerProfileId) {
+    if (input.providerPoolId) throw new WebhookError(400, "Select either a pool or a profile, not both");
+    if (!creatorAccountId) throw new WebhookError(400, "Sign in to select a profile");
+    if (!listAccessibleProviderProfiles(creatorAccountId, "automation").some(profile => profile.id === input.providerProfileId)) {
+      throw new WebhookError(400, "The selected provider profile is unavailable to the automation creator");
+    }
+  }
   for (const poolId of [input.providerPoolId, input.autoRespond?.providerPoolId]) {
     if (!poolId) continue;
     if (!creatorAccountId) throw new WebhookError(400, "Sign in to select a pool");
@@ -88,12 +96,25 @@ async function checkTarget(input: WebhookInput): Promise<void> {
     if (!assistant || assistant.projectId !== project.id || assistant.nodeId && assistant.nodeId !== (await getClusterNode()).id) throw new WebhookError(404, "Assistant not found on this machine");
     selectedEngine = assistant.executionSettings?.harnessId ?? defaultAutomationEngine();
   }
-  const problems = await harnessProblems(selectedEngine as HarnessId, project.path);
-  if (problems.length) throw new WebhookError(400, problems.join("\n"));
   const selectedModel = input.model;
-  if (selectedModel) {
-    const models = await listHarnessModels(selectedEngine as HarnessId);
-    if (!models.some(model => model.provider === selectedModel.provider && model.id === selectedModel.modelId)) throw new WebhookError(400, "Selected model is unavailable on this machine");
+  const profiles = selectedModel && input.creatorAccountId && input.target.kind !== "assistant"
+    ? input.providerPoolId ? poolCandidates(getSubscriptionPool(input.creatorAccountId, input.providerPoolId), "claude")
+      : input.providerProfileId ? [accessibleProviderProfile(input.creatorAccountId, input.providerProfileId, "automation")] : null
+    : null;
+  if (selectedModel && profiles) {
+    const catalogues = await automationProfileCatalogues(profiles, project.path);
+    const models = catalogues.filter(entry => entry.harness.id === selectedEngine).flatMap(entry => entry.models)
+      .filter(model => model.provider === selectedModel.provider && model.id === selectedModel.modelId);
+    if (!models.length) throw new WebhookError(400, "Selected model is unavailable in the selected pool or profile");
+    const { reasoning } = input;
+    if (reasoning && !models.some(model => model.thinkingLevels.includes(reasoning))) throw new WebhookError(400, "Selected reasoning is unavailable for this model in the selected pool or profile");
+  } else {
+    const problems = await harnessProblems(selectedEngine as HarnessId, project.path);
+    if (problems.length) throw new WebhookError(400, problems.join("\n"));
+    if (selectedModel) {
+      const models = await listHarnessModels(selectedEngine as HarnessId);
+      if (!models.some(model => model.provider === selectedModel.provider && model.id === selectedModel.modelId)) throw new WebhookError(400, "Selected model is unavailable on this machine");
+    }
   }
   // A fresh worktree starts a new conversation; the saved target is only used outside that mode.
   if (input.target.kind !== "conversation" || input.trigger === "schedule" && input.runInWorktree) return;
@@ -129,7 +150,7 @@ const queuedEditSchema = z.object({ id: z.string().uuid(), at: z.string().dateti
 /** A twin's whole list, pushed after each change it makes. */
 const mirrorSchema = z.object({ action: z.literal("mirror"), automations: z.array(z.object({ id: z.string().uuid(), name: z.string() }).passthrough()).max(5_000) }).strict();
 const commandSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("profiles"), accountId: z.string().nullable().optional() }).strict(),
+  z.object({ action: z.literal("profiles"), accountId: z.string().nullable().optional(), models: z.boolean().optional() }).strict(),
   z.object({ action: z.literal("list"), projectId: z.string().min(1).max(240).optional() }).strict(),
   z.object({ action: z.literal("projects") }).strict(),
   z.object({ action: z.literal("options") }).strict(),
@@ -207,7 +228,7 @@ function assertAutomationPeerScope(db: Awaited<ReturnType<typeof clusterV2Databa
   if (input?.target.kind === "assistant") throw new WebhookError(403, "Assistant webhooks stay on their assistant's machine");
   if (input?.secretAccountIds.some(id => !scope.secrets.has(id) && !savedSecrets.includes(id))) throw new WebhookError(403, "Selected secrets are not attached to a shared project");
   if (input?.providerProfileId && (!creatorAccountId || !listAccessibleProviderProfiles(creatorAccountId, "automation").some(profile => profile.id === input.providerProfileId && profile.shared))) throw new WebhookError(403, "Select a shared automation profile on this machine");
-  if (input) checkPools(input, creatorAccountId);
+  if (input) checkAssignments(input, creatorAccountId);
   for (const assignment of [input, input?.autoRespond]) {
     if (!assignment?.providerPoolId) continue;
     validateAutomationAssignment({ ...assignment, creatorAccountId });
@@ -256,10 +277,11 @@ function pushToTwins(db: Awaited<ReturnType<typeof clusterV2Database>>): void {
 async function manage(command: Command, scope?: AutomationPeerScope): Promise<unknown> {
   const db = await clusterV2Database();
   if (scope) assertAutomationPeerScope(db, command, scope);
-  if (command.action === "profiles") return {
-    profiles: command.accountId ? listAccessibleProviderProfiles(command.accountId, "automation").filter(profile => !scope || profile.shared) : [],
-    pools: command.accountId ? listSubscriptionPools(command.accountId).filter(pool => !scope || poolCandidates(pool, "claude").every(profile => profile.shared)) : [],
-  };
+  if (command.action === "profiles") {
+    const profiles = command.accountId ? listAccessibleProviderProfiles(command.accountId, "automation").filter(profile => !scope || profile.shared) : [];
+    const pools = command.accountId ? listSubscriptionPools(command.accountId).filter(pool => !scope || poolCandidates(pool, "claude").every(profile => profile.shared)) : [];
+    return { profiles, pools, ...(command.models ? { catalogues: await automationProfileCatalogues(profiles) } : {}) };
+  }
   if ("id" in command && transferring.has(command.id)) throw new WebhookError(409, "Webhook transfer is in progress; wait before changing it");
   if ("id" in command && transferredWebhook(db, command.id)) throw new WebhookError(404, "Webhook not found");
   // The webhook behind a connected Telegram bot is managed from the assistant, not here.
@@ -338,14 +360,9 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
   if (command.action === "transfer") return transferAutomation(command);
   if (command.action === "install-transfer") {
     const input = command.bundle.input;
-    checkPools(input, input.creatorAccountId);
-    validateAutomationAssignment(input);
+    checkAssignments(input, input.creatorAccountId);
     if (input.autoRespond) validateAutoRespondProfile(input.creatorAccountId ?? null, input.autoRespond);
     await checkTarget(input);
-    if (input.providerProfileId) {
-      if (!input.creatorAccountId) throw new WebhookError(400, "Sign in to select a profile");
-      accessibleProviderProfile(input.creatorAccountId, input.providerProfileId, "automation");
-    }
     const project = (await getProject(input.target.projectId))!;
     const local = await getClusterNode();
     const workspace = automationWorkspaceIdentity(db, local.id, project.type ?? "personal");
@@ -384,12 +401,9 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
       if (existing.target.kind === "assistant" && (command.input.target.kind !== "assistant" || command.input.target.assistantId !== existing.target.assistantId)) throw new WebhookError(409, "Assistant webhook target cannot be changed in place");
     }
     command.input.creatorAccountId = existing?.creatorAccountId ?? command.input.creatorAccountId ?? null;
-    if (command.input.providerProfileId && !command.input.creatorAccountId) throw new WebhookError(400, "Sign in to select a profile");
-    checkPools(command.input, command.input.creatorAccountId);
-    validateAutomationAssignment(command.input);
+    checkAssignments(command.input, command.input.creatorAccountId);
     if (command.input.autoRespond) validateAutoRespondProfile(command.input.creatorAccountId, command.input.autoRespond);
     command.input.providerProfileId ??= null;
-    if (command.input.providerProfileId) accessibleProviderProfile(command.input.creatorAccountId!, command.input.providerProfileId, "automation");
     await checkTarget(command.input);
     const tagProject = await getProject(command.input.target.projectId);
     if (!tagProject) throw new WebhookError(404, "Project not found on this machine");
@@ -537,7 +551,8 @@ export async function dispatchAutomationCommand(nodeId: string | undefined, comm
   const peer = (await listRuntimePeers()).find(peer => peer.id === nodeId);
   if (!peer) throw new WebhookError(403, "Webhook owner is unavailable or does not share this project");
   if (projectId && !isTrustedTwin(await clusterV2Database(), local.id, nodeId) && !(await listRuntimePeers(projectId)).some(candidate => candidate.id === nodeId)) throw new WebhookError(403, "Webhook project is not shared with this machine");
-  const timeout = timeoutMs ?? (isWebhookResourceCommand(command) || command.action === "transfer" || command.action === "install-transfer" ? 210_000 : 10_000);
+  const timeout = timeoutMs ?? (isWebhookResourceCommand(command) || command.action === "transfer" || command.action === "install-transfer" ? 210_000
+    : command.action === "profiles" && command.models ? 30_000 : 10_000);
   return signedAutomationFetch(peer, command, timeout);
 }
 
@@ -563,7 +578,8 @@ app.get("/api/automations/owners", handle(async (_request, response) => {
   response.json({ owners: await automationOwners(z.string().min(1).optional().parse(_request.query.projectId)) });
 }));
 app.get("/api/automations/profiles", handle(async (request, response) => {
-  response.json(await route(request, response, { action: "profiles" }));
+  const models = z.literal("1").optional().parse(request.query.models);
+  response.json(await route(request, response, { action: "profiles", ...(models ? { models: true } : {}) }));
 }));
 app.get("/api/automations/options", handle(async (request, response) => {
   response.json(await route(request, response, { action: "options" }));
