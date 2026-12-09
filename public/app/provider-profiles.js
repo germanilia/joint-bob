@@ -785,7 +785,8 @@ function poolAssignmentRow(entry) {
     await putSelection({ scope: entry.scope, scopeId: entry.scopeId, poolId: null }, POOL_PATH);
   }, { icon: "close" });
   row.append(el("span", { className: "assignment-scope-chip", text: scope.label }), where, el("span", { className: "assignment-uses", text: "uses" }), who);
-  if (!rule || rule.ownedHere && pool) row.append(remove);
+  // Clearing a cluster pool needs the cluster manager as well as the pool's host.
+  if (!rule || rule.ownedHere && pool && scopeClusters.find((item) => item.id === entry.scopeId)?.managedHere) row.append(remove);
   else row.append(el("span", { className: "settings-hint", text: "Managed by the cluster" }));
   return row;
 }

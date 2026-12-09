@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.31 — 2026-12-09
+
+- **A joined cluster no longer offers to remove a pool it does not manage:** in Settings → Connections → Assignments, a cluster's pool row showed **Remove** on a machine that hosts the pool but only joined the cluster. Removing it was refused with "Only the cluster manager assigns its mandatory pool". The row now says "Managed by the cluster" there, and only the cluster's manager can remove it.
+
 ## 2.366.30 — 2026-12-09
 
 - **A background result or a Force start that meets a signed-out agent shows a warning too:** since 2.366.27 a queued message that cannot start because Claude is signed out is a warning with no error report. Two paths still showed it as an error and sent the report: a background result (for example a finished wait) that could not start its turn, and a Force start whose stopped turn had failed this way. Both now show the same warning, as they do for the other expected stops such as a used-up usage limit.

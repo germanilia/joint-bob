@@ -178,6 +178,47 @@ test("subscription pools are built in their own tab, editable, testable, and clu
   await page.getByTestId("confirm-accept-button").click();
   await clusterException.waitFor({ state: "detached" });
 
+  // A cluster this node only joined: its manager assigns the pool, so this node must not offer to assign or remove it.
+  const joined = { id: "joined-cluster", name: "Joined cluster" };
+  await page.route("**/api/provider-profiles/clusters", async (route) => {
+    const body = await (await route.fetch()).json();
+    await route.fulfill({ json: { clusters: [...body.clusters, { ...joined, managedHere: false }] } });
+  });
+  await page.route("**/api/provider-profiles/relay-rules", async (route) => {
+    const body = await (await route.fetch()).json();
+    // This node hosts the pool, which is what made Remove appear before: hosting is not managing.
+    await route.fulfill({ json: { rules: [...body.rules, { clusterId: joined.id, groupName: joined.name, poolId, poolName: "Team pool edited", providers: ["claude"], ownedHere: true }] } });
+  });
+  const poolPuts: string[] = [];
+  page.on("request", (request) => { if (new URL(request.url()).pathname === "/api/provider-profiles/pool-selection" && request.method() === "PUT") poolPuts.push(request.postData() ?? ""); });
+  await page.getByTestId("settings-tab-account").click();
+  await page.getByTestId("settings-tab-connections").click();
+  await page.getByTestId("provider-profiles-tab-assignments").click();
+  const joinedRow = page.getByTestId("pool-assignment-row").filter({ hasText: joined.name });
+  await joinedRow.waitFor();
+  assert.equal(await joinedRow.getByTestId("pool-assignment-remove").count(), 0, "a node that hosts the pool but does not manage the cluster cannot remove its assignment");
+  assert.match(await joinedRow.innerText(), /Managed by the cluster/);
+
+  await page.getByTestId("pool-assignment-new").click();
+  await page.getByTestId("pool-assignment-scope").selectOption("cluster");
+  const poolClusters = await page.getByTestId("pool-assignment-cluster").locator("option").allInnerTexts();
+  assert.deepEqual(poolClusters, ["Pool test cluster"], "pool assignment offers only clusters this node manages");
+  await page.getByTestId("pool-assignment-cancel").click();
+
+  // A provider exception can still name the joined cluster; it explains the refusal instead of sending the rejected PUT.
+  await page.getByTestId("provider-exception-new").click();
+  await page.getByTestId("provider-exception-scope").selectOption("cluster");
+  await page.getByTestId("provider-exception-cluster").selectOption(joined.id);
+  await choose(page, "provider-exception-choice-select", "Team pool edited", "Team pool edited");
+  await page.getByTestId("provider-exception-add").click();
+  await page.getByText("Only the cluster manager can assign this cluster's pool").waitFor();
+  assert.deepEqual(poolPuts, [], "no pool-selection PUT is sent for a cluster this node does not manage");
+  await page.getByTestId("provider-exception-cancel").click();
+  await page.unroute("**/api/provider-profiles/clusters");
+  await page.unroute("**/api/provider-profiles/relay-rules");
+  await page.getByTestId("settings-tab-account").click();
+  await page.getByTestId("settings-tab-connections").click();
+
   await page.getByTestId("provider-profiles-tab-assignments").click();
   await page.getByTestId("pool-assignment-row").filter({ hasText: "My default" }).getByTestId("pool-assignment-remove").click();
   await page.getByTestId("confirm-accept-button").click();
