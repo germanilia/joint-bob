@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.28 — 2026-12-09
+
+- **A team member whose harness is signed out no longer sends an error report:** when a team member's turn could not run because its harness, for example Google Antigravity, was not signed in on the host machine, the team already told its group that the member stopped and why. The app also sent an automatic error report, as if it were a fault. Signing in is the person's step, so this is now logged as a warning and no report is sent.
+
 ## 2.366.27 — 2026-12-09
 
 - **A signed-out Claude no longer files an error report:** when a queued message cannot start because Claude is signed out on the machine running the conversation, the page still shows what to do (sign in there or choose a signed-in subscription profile, then press Force start), now as a warning. It is no longer sent as an automatic error report.
