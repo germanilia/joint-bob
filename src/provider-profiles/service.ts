@@ -95,11 +95,12 @@ export async function projectProviderProfile(projectId: string, conversationId: 
   const targetProvider = provider === "anthropic" ? "claude" : provider;
   const poolProfile = poolProfileContext();
   if (poolProfile) {
-    if ((poolProfile.provider === "pi" || poolProfile.provider === "antigravity") && poolProfile.clusterId) {
+    if ((poolProfile.provider === "pi" || poolProfile.provider === "kiro" || poolProfile.provider === "antigravity") && poolProfile.clusterId) {
       const { getClusterNode } = await import("../cluster.js");
       if (poolProfile.poolOwnerNodeId !== (await getClusterNode()).id) {
         const { PoolAttemptFailure } = await import("./pool-execution.js");
-        throw new PoolAttemptFailure("unavailable", false, `${poolProfile.provider === "pi" ? "Pi" : "Antigravity"} profile credentials stay on their configured node; this pool member is unavailable here`);
+        const label = poolProfile.provider === "pi" ? "Pi" : poolProfile.provider === "kiro" ? "Kiro" : "Antigravity";
+        throw new PoolAttemptFailure("unavailable", false, `${label} profile credentials stay on their configured node; this pool member is unavailable here`);
       }
     }
     if (poolProfile.provider !== targetProvider && !(engine === "pi" && poolProfile.provider === "pi")) throw new Error("Selected pool profile does not match the turn's provider");
@@ -132,16 +133,15 @@ export async function projectProviderProfile(projectId: string, conversationId: 
   return profile;
 }
 function clusterPoolSupportsEngine(assignment: { poolOwnerNodeId?: string; manifest?: { members: Array<{ provider: ProfileProvider }> } | null }, localNodeId: string, engine: "claude" | "pi" | "kiro" | "antigravity"): boolean {
-  if (engine === "kiro") return false;
   if (!assignment.manifest) return engine === "claude" || engine === "pi";
   return assignment.manifest.members.some((member) => {
     if (engine === "claude") return member.provider === "claude";
+    if (engine === "kiro") return member.provider === "kiro" && assignment.poolOwnerNodeId === localNodeId;
     if (engine === "antigravity") return member.provider === "antigravity" && assignment.poolOwnerNodeId === localNodeId;
     return member.provider === "pi" || member.provider === "claude" || member.provider === "openai-codex";
   });
 }
 async function mandatoryClusterPool(projectId: string, engine: "claude" | "pi" | "kiro" | "antigravity" = "claude"): Promise<boolean> {
-  if (engine === "kiro") return false;
   const [{ clusterV2Database }, { getClusterNode }, { resolveClusterSubscriptionPools }] = await Promise.all([import("../cluster-v2-store.js"), import("../cluster.js"), import("./pool-sharing.js")]);
   const local = await getClusterNode();
   return resolveClusterSubscriptionPools(await clusterV2Database(), local.id, projectId)
@@ -151,7 +151,7 @@ async function mandatoryClusterPool(projectId: string, engine: "claude" | "pi" |
 async function projectScope(projectId: string, workspaceId: string, conversationId: string | undefined, engine: "claude" | "pi" | "kiro" | "antigravity" = "claude"): Promise<ProfileScope> {
   const [{ clusterV2Database }, { getClusterNode }, { projectClusterIds, resolveClusterSubscriptionPools }] = await Promise.all([import("../cluster-v2-store.js"), import("../cluster.js"), import("./pool-sharing.js")]);
   const db = await clusterV2Database(), local = await getClusterNode();
-  const remotePoolClusters = engine === "antigravity"
+  const remotePoolClusters = engine === "antigravity" || engine === "kiro"
     ? new Set(resolveClusterSubscriptionPools(db, local.id, projectId).filter((assignment) => assignment.poolOwnerNodeId !== local.id).map((assignment) => assignment.clusterId))
     : undefined;
   return { projectId, workspaceId, conversationId, clusterIds: projectClusterIds(db, local.id, projectId).filter((id) => !remotePoolClusters?.has(id)) };

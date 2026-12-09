@@ -51,7 +51,9 @@ test("node-local profile API validates scopes, protects secrets, and refuses sel
     assert.equal(kiro.status, 201);
     const kiroId = kiro.body.profile.id;
     assert.equal(kiro.body.profile.kiro.region, "us-east-1");
-    assert.equal((await api(node, session, "POST", "/provider-profiles/pools", { name: "Must reject Kiro", profileIds: [kiroId] })).status, 400);
+    const kiroPool = await api<{ pool: { id: string; members: Array<{ profileId: string }> } }>(node, session, "POST", "/provider-profiles/pools", { name: "Kiro pool", profileIds: [kiroId] });
+    assert.equal(kiroPool.status, 201, JSON.stringify(kiroPool.body));
+    assert.deepEqual(kiroPool.body.pool.members.map(({ profileId }) => profileId), [kiroId]);
     assert.equal((await api(node, session, "PUT", `/provider-profiles/${kiroId}/sharing`, { shared: true })).status, 400);
     assert.equal((await api(node, session, "GET", `/provider-profiles/${kiroId}/providers`)).status, 400);
     const memberCreated = await api<{ oneTimePassword: string }>(node, session, "POST", "/users", { username: "profile-member", email: "profile-member@example.test" });

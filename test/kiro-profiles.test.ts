@@ -4,20 +4,28 @@ import path from "node:path";
 import os from "node:os";
 import { test } from "node:test";
 import { getClusterNode } from "../src/cluster.js";
-import { createProviderProfile, setProviderProfileSelection } from "../src/provider-profiles/store.js";
-import { createSubscriptionPool } from "../src/provider-profiles/pools.js";
+import { createProviderProfile, profileSelectionSchema } from "../src/provider-profiles/store.js";
+import { createSubscriptionPool, resolveSubscriptionChoice, setSubscriptionPoolChoice } from "../src/provider-profiles/pools.js";
+import { poolMemberCompatible } from "../src/provider-profiles/pool-sharing.js";
 import { getSettings, updateSettings } from "../src/settings.js";
 
 await getClusterNode();
 const input = { provider: "kiro", label: "Kiro work", kiro: { startUrl: "https://fixture.awsapps.com/start", region: "us-east-1" } };
 
-test("Kiro IAM profiles require explicit valid SSO settings and stay out of subscription pools", () => {
+test("Kiro IAM profiles require explicit valid SSO settings and can join local subscription pools", () => {
   const profile = createProviderProfile("kiro-owner", input);
   assert.deepEqual(profile.kiro, input.kiro);
   for (const kiro of [undefined, { ...input.kiro, startUrl: "http://fixture.invalid" }, { ...input.kiro, region: "--bad" }]) assert.throws(() => createProviderProfile("kiro-owner", { ...input, kiro }));
   assert.throws(() => createProviderProfile("kiro-owner", { ...input, provider: "pi" }));
-  assert.throws(() => createSubscriptionPool("kiro-owner", { name: "Must reject", profileIds: [profile.id] }), /standalone/);
-  assert.throws(() => setProviderProfileSelection("kiro-owner", { provider: "kiro", scope: "default", scopeId: "", profileId: null, poolId: profile.id }));
+  const pool = createSubscriptionPool("kiro-owner", { name: "Kiro pool", profileIds: [profile.id] });
+  assert.deepEqual(pool.members.map(({ profileId }) => profileId), [profile.id]);
+  assert.equal(profileSelectionSchema.safeParse({ provider: "kiro", scope: "default", scopeId: "", profileId: null, poolId: pool.id }).success, true);
+  setSubscriptionPoolChoice("kiro-owner", { scope: "default", scopeId: "", poolId: pool.id });
+  const choice = resolveSubscriptionChoice("kiro-owner", "kiro", { projectId: "project", workspaceId: "workspace" });
+  assert.equal(choice?.kind, "pool");
+  if (choice?.kind === "pool") assert.equal(choice.pool.id, pool.id);
+  assert.equal(poolMemberCompatible("kiro", "kiro", true), true);
+  assert.equal(poolMemberCompatible("kiro", "kiro", false), false);
 });
 
 test("Kiro native login uses independent homes, safe device metadata and per-profile logout", async () => {

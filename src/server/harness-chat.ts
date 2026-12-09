@@ -336,6 +336,7 @@ function selectedHarness(settings: QueuedSettings): HarnessId { return settings.
 export interface TurnSubscriptionPool { id: string; name: string; nodeName?: string; clusterName?: string; harnessId: HarnessId; fallbackModels: Partial<Record<string, string>>; candidates: PoolProfileContext[]; sameProviderOnly: boolean }
 export function profileProviderForRuntime(provider: string): ProfileProvider | undefined {
   if (provider === "anthropic" || provider === "claude") return "claude";
+  if (provider === "kiro") return "kiro";
   if (provider === "antigravity") return "antigravity";
   return provider === "openai-codex" ? provider : "pi";
 }
@@ -355,7 +356,7 @@ function clusterTurnPool(db: DatabaseSync, localNodeId: string, assignment: Clus
   if (!members.length) return undefined;
   const host = getMembershipSnapshot(db, assignment.clusterId).body.members.find(member => member.nodeId === assignment.poolOwnerNodeId);
   if (!host) throw new Error(`Missing verified member descriptor for ${assignment.poolOwnerNodeId}`);
-  return { id: assignment.poolId, name: assignment.manifest.name, nodeName: host.name, clusterName: getSharingCluster(db, assignment.clusterId).name, harnessId: engine, fallbackModels: assignment.manifest.fallbackModels, sameProviderOnly: engine === "claude" || engine === "antigravity",
+  return { id: assignment.poolId, name: assignment.manifest.name, nodeName: host.name, clusterName: getSharingCluster(db, assignment.clusterId).name, harnessId: engine, fallbackModels: assignment.manifest.fallbackModels, sameProviderOnly: engine === "claude" || engine === "kiro" || engine === "antigravity",
     candidates: members.map((member) => ({ profileId: member.profileId, provider: member.provider, label: member.label,
       poolId: assignment.poolId, clusterId: assignment.clusterId, poolOwnerNodeId: assignment.poolOwnerNodeId })) };
 }
@@ -380,7 +381,6 @@ export async function resolveSubscriptionPool(request: SubscriptionPoolRequest):
   // A cluster assistant's turn runs only on its cluster's subscriptions (provider-profiles/cluster-assistant-subscriptions.ts).
   const assistantCluster = clusterOfAssistantsProject(request.projectId);
   if (assistantCluster && (engine === "kiro" || engine === "antigravity")) throw new Error(clusterSubscriptionMissing(await clusterV2Database(), assistantCluster));
-  if (engine === "kiro") return undefined;
   const preferred = profileProviderForRuntime(request.provider);
   const local = await getClusterNode(), db = await clusterV2Database();
   const assignments = resolveClusterSubscriptionPools(db, local.id, request.projectId);
@@ -396,7 +396,7 @@ export async function resolveSubscriptionPool(request: SubscriptionPoolRequest):
   if (assistantCluster && (request.fixedProfile || !preferred || !accountId)) throw new Error(clusterSubscriptionMissing(db, assistantCluster));
   if (request.fixedProfile) return undefined;
   if (!preferred || !accountId) return memberPoolWithoutSignIn(db, local.id, engine, accountId);
-  const remotePoolClusters = engine === "antigravity"
+  const remotePoolClusters = engine === "antigravity" || engine === "kiro"
     ? new Set(assignments.filter((assignment) => assignment.poolOwnerNodeId !== local.id).map((assignment) => assignment.clusterId))
     : undefined;
   const scope = { projectId: request.projectId, workspaceId: request.workspaceId, conversationId: request.conversationId, clusterIds: projectClusterIds(db, local.id, request.projectId).filter((id) => !remotePoolClusters?.has(id)) };
@@ -411,7 +411,7 @@ export async function resolveSubscriptionPool(request: SubscriptionPoolRequest):
   if (!pool) return choice || assistantCluster ? undefined : memberPoolWithoutSignIn(db, local.id, engine, accountId);
   const profiles = poolCandidates(pool, preferred).filter((profile) => poolMemberCompatible(engine, profile.provider));
   if (!profiles.length) return undefined;
-  return { id: pool.id, name: pool.name, nodeName: local.name, harnessId: engine, fallbackModels: pool.fallbackModels, sameProviderOnly: engine === "claude" || engine === "antigravity",
+  return { id: pool.id, name: pool.name, nodeName: local.name, harnessId: engine, fallbackModels: pool.fallbackModels, sameProviderOnly: engine === "claude" || engine === "kiro" || engine === "antigravity",
     candidates: profiles.map((profile) => ({ profileId: profile.id, provider: profile.provider, label: profile.label, poolId: pool.id, profile })) };
 }
 /**
