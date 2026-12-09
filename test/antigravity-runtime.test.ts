@@ -368,13 +368,18 @@ test("Antigravity enforces tool categories, persists tool output and cancels an 
 test("Google Antigravity reports official CLI sign-in instructions without attempting login", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "antigravity-auth-")), previous = getSettings();
   const priorFlag = process.env.AGY_FIXTURE_UNAUTHENTICATED;
+  let session: Awaited<ReturnType<typeof runtime.open>> | undefined;
   try {
     const executable = path.join(root, "agy");
     await writeFile(executable, fixture); await chmod(executable, 0o700);
     updateSettings({ runtimes: { ...previous.runtimes, antigravity: { executable, configPath: path.join(root, ".gemini"), sessionPath: path.join(root, "sessions") } } });
     process.env.AGY_FIXTURE_UNAUTHENTICATED = "1";
     assert.deepEqual(await runtime.signInProblems(), ["Google Antigravity is not signed in on this node. Open Settings > Harnesses > Google Antigravity and sign in with Google."]);
+    const project = await addProject("Antigravity signed out", root, { writeInstructions: false });
+    session = await runtime.open({ projectId: project.id, cwd: root, sessionId: "antigravity-signed-out" });
+    await assert.rejects(session.prompt({ text: "turn before sign-in" }), (error) => error instanceof ProfileSignInRejected && /Google Antigravity is not signed in on this node/.test(error.message));
   } finally {
+    session?.dispose();
     if (priorFlag === undefined) delete process.env.AGY_FIXTURE_UNAUTHENTICATED;
     else process.env.AGY_FIXTURE_UNAUTHENTICATED = priorFlag;
     updateSettings({ runtimes: previous.runtimes });

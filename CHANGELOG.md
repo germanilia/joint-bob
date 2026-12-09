@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.11 — 2026-12-09
+
+- **A signed-out Google Antigravity is no longer reported as an error:** when Antigravity was not signed in on a machine, each turn sent an automatic error report, although the message already tells the person to sign in under Settings › Harnesses › Google Antigravity. A missing sign-in is now a warning that keeps the message waiting, the same as a signed-out Antigravity profile.
+
 ## 2.366.10 — 2026-12-09
 
 - **A team turn that runs out of plan usage is no longer reported as an error:** when a team's Chief or member stopped because its account had used up its plan (for example "You've hit your weekly limit"), the machine sent an automatic error report, even though the team already tells the person the turn stopped and why. A used-up plan is now logged as a warning, the same as in ordinary conversations. Other failures, including per-model rate limits, are still reported.
