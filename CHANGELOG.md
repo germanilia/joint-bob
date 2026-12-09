@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.30 — 2026-12-09
+
+- **A background result or a Force start that meets a signed-out agent shows a warning too:** since 2.366.27 a queued message that cannot start because Claude is signed out is a warning with no error report. Two paths still showed it as an error and sent the report: a background result (for example a finished wait) that could not start its turn, and a Force start whose stopped turn had failed this way. Both now show the same warning, as they do for the other expected stops such as a used-up usage limit.
+
 ## 2.366.29 — 2026-12-09
 
 - **Only the cluster's manager is offered its pool assignment:** in Settings → Connections, adding a pool assignment for a cluster listed every cluster this machine belongs to. On a member machine, choosing one failed with "Only the cluster manager assigns its mandatory pool" and sent an automatic error report. The pool assignment form now lists only the clusters this machine manages, and choosing a pool for a cluster in a provider exception explains that the cluster's manager assigns it, without sending the request.

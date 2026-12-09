@@ -1528,7 +1528,7 @@ async function drainLoop(connection: HarnessChatConnection): Promise<void> {
         }
         heldCompletions.set(queueKey(connection), Date.now());
         console.warn("Background completion dispatch failed", error instanceof Error ? error.message.slice(0, 200) : "unknown error");
-        publish(connection, { type: "error", error: chatErrorMessage(error) });
+        publish(connection, chatErrorFrame(error));
         return;
       }
       continue;
@@ -1931,7 +1931,7 @@ async function interruptTurnForQueue(connection: HarnessChatConnection, reason: 
     catch (error) { if (!/not running/i.test(chatErrorMessage(error))) throw error; }
     if (draining) try { await draining; }
     catch (error) {
-      if (!pausedDrains.has(key)) publish(connection, { type: "error", error: chatErrorMessage(error) });
+      if (!pausedDrains.has(key)) publish(connection, chatErrorFrame(error));
     }
     sendHarnessStatus(connection.shared);
   } finally {
