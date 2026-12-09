@@ -53,16 +53,13 @@ test("subscription pools are built in their own tab, editable, testable, and clu
   assert.equal(await page.getByTestId("subscription-pool-fallback-openai-codex").count(), 0, "only providers in the pool get a switching model");
   assert.equal(await page.getByTestId("subscription-pool-name").inputValue(), "Team pool", "choosing a member keeps the typed name");
 
-  // Pi offers its own models, including Claude subscriptions, in one unpartitioned picker.
+  // Pi offers its own models in one unpartitioned picker, each with its provider; Claude models belong to the Claude harness, never Pi.
   await page.getByTestId("subscription-pool-fallback-pi").click();
-  await page.getByTestId("subscription-pool-fallback-pi-option").filter({ hasText: /claude-/ }).first().waitFor();
+  await page.getByTestId("subscription-pool-fallback-pi-option").filter({ hasText: "dev-environment/dev-model" }).first().waitFor();
   const listed = await page.getByTestId("subscription-pool-fallback-pi-option").evaluateAll((options) => options.map((option) => option.textContent ?? ""));
   await page.keyboard.press("Escape");
-  const ids = listed.map((text) => text.match(/claude-[a-z0-9-]+/)?.[0]).filter((id): id is string => Boolean(id));
-  assert.ok(ids.length > 3, `Claude models listed: ${listed.join(" | ")}`);
-  assert.equal(listed.some((text) => text.includes("(latest)")), false, "alias labels drop Pi's (latest) suffix");
-  assert.equal(ids.some((id) => /-\d{8}$/.test(id) && ids.includes(id.replace(/-\d{8}$/, ""))), false, "a dated snapshot is hidden when its alias is listed");
-  assert.ok(listed.some(text => text.includes("anthropic/")), "Pi models retain their provider identity in the single harness picker");
+  assert.ok(listed.some((text) => text.includes("dev-environment/")), "Pi models retain their provider identity in the single harness picker");
+  assert.equal(listed.some((text) => /anthropic\/|claude-/i.test(text)), false, `Pi never offers Claude models: ${listed.join(" | ")}`);
   await page.getByTestId("subscription-pool-fallback-claude").click();
   await page.getByTestId("subscription-pool-fallback-claude-option").filter({ hasText: "claude/" }).first().waitFor();
   const claudeModels = await page.getByTestId("subscription-pool-fallback-claude-option").allTextContents();
@@ -170,6 +167,7 @@ test("subscription pools are built in their own tab, editable, testable, and clu
   assert.deepEqual(clusterRequests, [], "the browser saves through one authenticated Connections request");
   const clusterRule = await (await page.request.get(`${node.url}/api/clusters/${cluster.id}/subscription-pool`)).json();
   assert.equal(clusterRule.assignment.poolId, poolId, "a cluster pool assignment is shared, not merely a personal exception");
+  t.diagnostic(`manager assign: PUT pool-selection ${clusterSaved.status()} saved cluster ${cluster.id} with pool ${poolId}`);
   assert.match(await page.getByTestId("provider-assignment-provider-openai-codex").innerText(), /2$/, "both the default and cluster pool cover ChatGPT");
   await page.getByTestId("provider-profiles-tab-pools").click();
   assert.match(await editedPool.innerText(), /Pool test cluster/);
@@ -177,6 +175,7 @@ test("subscription pools are built in their own tab, editable, testable, and clu
   await clusterException.getByTestId("pool-assignment-remove").click();
   await page.getByTestId("confirm-accept-button").click();
   await clusterException.waitFor({ state: "detached" });
+  t.diagnostic("manager Remove: the manager's row offered Remove and the assignment was cleared");
 
   // A cluster this node only joined: its manager assigns the pool, so this node must not offer to assign or remove it.
   const joined = { id: "joined-cluster", name: "Joined cluster" };
@@ -213,6 +212,7 @@ test("subscription pools are built in their own tab, editable, testable, and clu
   await page.getByTestId("provider-exception-add").click();
   await page.getByText("Only the cluster manager can assign this cluster's pool").waitFor();
   assert.deepEqual(poolPuts, [], "no pool-selection PUT is sent for a cluster this node does not manage");
+  t.diagnostic(`non-manager: Remove hidden (hosted-not-managed row), pool form lists only [${poolClusters.join(", ")}], PUTs sent for the joined cluster: ${poolPuts.length}`);
   await page.getByTestId("provider-exception-cancel").click();
   await page.unroute("**/api/provider-profiles/clusters");
   await page.unroute("**/api/provider-profiles/relay-rules");
