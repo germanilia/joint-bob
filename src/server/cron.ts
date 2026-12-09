@@ -69,7 +69,7 @@ async function prepareConversation(task: CronTask & { engine: string }): Promise
   return task.sessionId;
 }
 
-export async function queuedCronPrompt(task: CronTask & { engine: string }, run: CronRun, sessionId: string, worktreeId?: string): Promise<void> {
+export async function queuedCronPrompt(task: CronTask & { engine: string }, run: CronRun, sessionId: string, worktreeId?: string, onStarted?: (destination: { engine: string; sessionId: string }) => void): Promise<void> {
   const reasoning = task.reasoning ?? task.model?.reasoning;
   let titleInstruction = "";
   if (!task.sessionId) {
@@ -96,7 +96,12 @@ export async function queuedCronPrompt(task: CronTask & { engine: string }, run:
       modelId: task.model?.modelId ?? status.model.id,
       reasoning: reasoning ?? status.thinkingLevel,
     } : undefined,
-    onStarted: () => { cronStore().started(run.id, sessionId); void clusterV2Database().then(db => transitionAutomationExecution(db, run.id, "running", null, sessionId)); },
+    onStarted: destination => {
+      cronStore().target(run.id, destination.sessionId, destination.engine);
+      cronStore().started(run.id, destination.sessionId);
+      void clusterV2Database().then(db => transitionAutomationExecution(db, run.id, "running", null, destination.sessionId, destination.engine));
+      onStarted?.(destination);
+    },
   });
 }
 
@@ -144,7 +149,10 @@ export async function executeCronRun(task: CronTask, run: CronRun): Promise<void
   try {
     await runWithAutomationProfile(agentTask, () => withAutomationWorktree(agentTask, run.id, async worktree => {
       // Isolation never moves or reuses a pinned conversation in the shared project.
-      const currentTask = worktree ? { ...agentTask, sessionId: null } : agentTask;
+      const bootstrap = task.routingScope === "all" && task.providerPoolId
+        ? await scheduleEngine({ target: { kind: "project", projectId: task.projectId, engine }, model: null, routingScope: task.routingScope, creatorAccountId: task.creatorAccountId, providerPoolId: task.providerPoolId })
+        : engine;
+      const currentTask = { ...agentTask, engine: bootstrap, sessionId: worktree ? null : agentTask.sessionId };
       if (currentTask.assistantId) {
         if (!currentTask.creatorAccountId) throw new Error("Assistant scheduled task has no creator account");
         const resourceContext = await automationResourceContext(currentTask.id);
@@ -181,7 +189,7 @@ export async function executeCronRun(task: CronTask, run: CronRun): Promise<void
       cronStore().target(run.id, sessionId, currentTask.engine);
       await attachAutomationSecrets(currentTask, currentTask.projectId, currentTask.engine, sessionId);
       await bindAutomationConversation(currentTask.id, currentTask.projectId, sessionId, !currentTask.sessionId);
-      await queuedCronPrompt(currentTask, run, sessionId, worktree?.id);
+      await queuedCronPrompt(currentTask, run, sessionId, worktree?.id, started => { destination = started; });
     }));
     transitionAutomationExecution(await clusterV2Database(), run.id, "succeeded");
     cronStore().finish(run.id, "succeeded", null);

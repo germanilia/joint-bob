@@ -14,13 +14,15 @@ Null operation overrides retain existing summary-writer behavior, and an unselec
 
 ## Model routing
 
-Bob auto picks a model for each prompt: one good enough for the job, on the conversation's own agent, preferring a subscription over API billing and then the cheapest. It never moves a conversation to another agent. The classifier (TypeSafe or Laya) uses the decision credential above, never a project's attached secrets. Because System AI settings and admin-owned secret accounts follow trusted twins, setting the key once on one twin is enough.
+Bob Auto picks a model that fits the task from the models the execution node and account can use. Full Auto can change harnesses; choosing a harness limits Auto to it. When a newer release in the same family is available, Auto leaves out the older release. Explicit model picks stay pinned. The classifier (TypeSafe or Laya) uses the decision credential above, never a project's attached secrets.
 
 - **Route prompts with the Joint Bob default on this machine** turns the default routing on or off here. Named routing configurations people chose themselves are not affected.
 - **Let machines on this relay use this decision model** appears only on a machine that serves a relay. A machine using the relay that has no decision credential of its own then sends the prompt text and the routing choices to the relay, which classifies them with its own key and returns only the answer. The key never leaves the relay. A relay that is off, refuses or cannot be reached is not asked again for ten minutes; the prompt then runs on its current model.
 - The section shows where decisions come from on this machine, and the default models for each kind of task in the order they are tried, with each model's billing and score. When the first model cannot run here (not installed, not signed in, rejected), the next one is tried. If none can, the model is left as it is and the reason is recorded.
 
-The defaults live in `src/routing-defaults.json` and ship with each release. For every harness the file lists its models with billing (subscription or API), API price and a 0–100 score per task level taken from public evals, citing their sources. A level's candidates are the models scoring at least its `minimumScore`: subscription first, then cheapest (input and output price blended 3:1), then strongest; when none qualifies, the strongest come first. Pi routes only to its Codex and Z.ai subscriptions. Kiro and Antigravity route only the thinking level on their default model. A custom configuration's candidates are also tried subscription first.
+`src/routing-defaults.json` holds the task score thresholds and the scores backed by published evidence. It is not the list of models Auto can run. Pi, Claude, Kiro and Antigravity report the models actually available to the selected credentials. Among models that meet the task's score threshold, Auto prefers subscriptions. API token prices matter only for metered routes. A model without a score remains eligible but ranks behind evidence that fits the task.
+
+In an automation's **Run** tab, choose a pool and **Bob Auto**, or **Full Auto** in the harness picker for a new conversation. Auto uses only compatible members of the selected pool. If the pool cannot run the turn, the run fails rather than charging another account. An automation targeting an existing conversation stays on that conversation's harness.
 
 ## Saving and conversation feedback
 

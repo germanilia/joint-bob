@@ -45,6 +45,14 @@ test("signed-in profiles offer their Pi models, and validating one model does no
   assert.equal(glm.label, "GLM-5.4");
   assert.equal(await runAsAccount(account, () => modelIsRunnable("zai", "glm-5.4")), true);
   assert.ok((await offered("openai")).length > 0, "the same Pi profile also offers OpenAI API-key models");
+  const automaticModels = (await import("../src/pi-service.js")).piProfileRoutingModels;
+  const metered = await automaticModels(pi, "openai");
+  assert.ok(metered.length > 0);
+  assert.ok(metered.every((model: { billing: string }) => model.billing === "api"));
+  const codingPlan = await automaticModels(pi, "zai");
+  assert.equal(codingPlan.find((model: { id: string }) => model.id === "glm-5.4")?.billing, "subscription");
+  assert.deepEqual(await automaticModels(pi, "google"), []);
+  assert.ok((await automaticModels(chatgpt, "openai-codex")).some((model: { billing: string }) => model.billing === "subscription"));
   const all = await runAsAccount(account, listAvailableModels);
   assert.equal(new Set(all.map((model) => `${model.provider}/${model.id}`)).size, all.length, "model catalog has no duplicates");
 

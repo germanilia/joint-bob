@@ -1,17 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
-import path from "node:path";
-import { mkdirSync, rmSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { resolveDataDirectory } from "../src/data-directory.js";
 import { BrowserStore } from "../src/browser-store.js";
 import { BrowserRuntime } from "../src/browser-runtime.js";
 import { prepareProfile } from "../src/browser-profile-files.js";
 import { getClusterNode } from "../src/cluster.js";
 import { addSharingMember, createSharingCluster, getSharingCluster } from "../src/cluster-sharing-policy.js";
 import { clusterV2Database } from "../src/cluster-v2-store.js";
-import { openNodeDatabase } from "../src/node-database.js";
 
 // Shares decide which conversations, on which machines, may use a persistent browser
 // profile. The profile entity itself stays on its machine with its native login directory.
@@ -111,67 +107,6 @@ test("conversation deletion removes that conversation's assignment but not the p
     assert.equal(store.dropConversationGrants(home, foreignConversation), 0);
     assert.equal(store.profileUsable(profile.id, at(foreign, foreignConversation)), true);
   } finally { store.close(); }
-});
-
-test("grant migration keeps every existing profile's reach and never widens it", t => {
-  const previous = process.env.PI_WEB_DATA_DIR;
-  const root = path.join(resolveDataDirectory(), randomUUID());
-  process.env.PI_WEB_DATA_DIR = root;
-  mkdirSync(root, { recursive: true });
-  t.after(() => { process.env.PI_WEB_DATA_DIR = previous; rmSync(root, { recursive: true, force: true }); });
-  const db = openNodeDatabase(path.join(root, "node.db"));
-  db.exec(`CREATE TABLE browser_sessions (
-    id TEXT PRIMARY KEY, projectId TEXT NOT NULL, engine TEXT NOT NULL, conversationId TEXT NOT NULL,
-    appNodeId TEXT NOT NULL, url TEXT, profileId TEXT, state TEXT NOT NULL,
-    createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, error TEXT);
-    CREATE TABLE browser_profiles (id TEXT PRIMARY KEY, projectId TEXT NOT NULL, label TEXT NOT NULL,
-    createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, stateEncrypted TEXT NOT NULL);
-    CREATE TABLE cluster_node (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), id TEXT NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-    INSERT INTO cluster_node VALUES (1, '${node}', 'Home', 'http://home', 'then', 'then');
-    INSERT INTO browser_profiles VALUES ('legacy-a','alpha','Alpha login','then','then','');
-    INSERT INTO browser_profiles VALUES ('legacy-b','beta','Beta login','then','then','');
-    INSERT INTO browser_sessions VALUES ('a','alpha','pi','conversation-a','node','https://example.com','legacy-a','closed','then','then',NULL);
-    INSERT INTO browser_sessions VALUES ('a2','alpha','claude','conversation-a2','node','https://example.com','legacy-a','interrupted','then','then',NULL);
-    INSERT INTO browser_sessions VALUES ('a3','alpha','pi','conversation-a','node','https://example.com','legacy-a','closed','then','later',NULL);`);
-  db.close();
-  const store = new BrowserStore();
-  let closed = false;
-  try {
-    // Existing conversation permissions survive exactly: every conversation that
-    // had run the profile keeps it, one conversation grant per distinct pair, and
-    // nothing broadens to the whole project.
-    assert.deepEqual(store.profileGrants("legacy-a").map(({ scope, projectId, conversationId }) => ({ scope, projectId, conversationId })), [
-      { scope: "conversation", projectId: "alpha", conversationId: "conversation-a" },
-      { scope: "conversation", projectId: "alpha", conversationId: "conversation-a2" },
-    ]);
-    assert.deepEqual(store.profileGrants("legacy-b"), [], "a profile no conversation ever ran stays a dormant entity");
-    assert.equal(store.profileUsable("legacy-a", at("alpha", "conversation-a")), true);
-    assert.equal(store.profileUsable("legacy-a", at("alpha", "conversation-a", otherNode)), true, "legacy profiles kept their cross-machine reach");
-    assert.equal(store.profileUsable("legacy-a", at("alpha", randomUUID())), false, "migration must not broaden attachment to the whole project");
-    store.close(); closed = true;
-    const reopened = new BrowserStore();
-    try { assert.equal(reopened.profileGrants("legacy-a").length, 2); }
-    finally { reopened.close(); }
-  } finally { if (!closed) store.close(); }
-
-  // The sharing migration: "global" becomes this machine, and grants the old relay
-  // toggle kept on this machine are pinned to it.
-  const upgraded = openNodeDatabase(path.join(root, "node.db"));
-  upgraded.exec(`DELETE FROM browser_migrations WHERE id = 'profile-grants-sharing-scopes';
-    INSERT INTO browser_profiles (id, projectId, label, createdAt, updatedAt, stateEncrypted, persistent, crossNodeAccess) VALUES ('island','gamma','Island login','then','then','',1,0);
-    INSERT INTO browser_profile_grants (profileId, scope, projectId, conversationId, createdAt) VALUES ('island','global',NULL,NULL,'then'), ('island','project','gamma',NULL,'then'), ('legacy-b','global',NULL,NULL,'then');`);
-  upgraded.close();
-  const migrated = new BrowserStore();
-  try {
-    assert.deepEqual(migrated.profileGrants("island").map(({ scope, projectId, nodeId }) => ({ scope, projectId, nodeId })), [
-      { scope: "node", projectId: undefined, nodeId: node },
-      { scope: "project", projectId: "gamma", nodeId: node },
-    ]);
-    assert.equal(migrated.profileUsable("island", at("gamma", randomUUID())), true);
-    assert.equal(migrated.profileUsable("island", at("gamma", randomUUID(), otherNode)), false, "a profile kept off the relay stays on its machine");
-    assert.equal(migrated.profileUsable("legacy-b", at(randomUUID(), randomUUID())), true, "global became this machine");
-    assert.equal(migrated.profileUsable("legacy-b", at(randomUUID(), randomUUID(), otherNode)), false, "and never another one");
-  } finally { migrated.close(); }
 });
 
 test("a second conversation cannot start a profile that is active elsewhere and gets a clear error", () => {

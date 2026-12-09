@@ -9,13 +9,17 @@ test("webhook pool and Guardian bypass survive persistence, edits and queue seri
   const db = new DatabaseSync(":memory:");
   try {
     const providerPoolId = randomUUID();
-    const input = webhookInputSchema.parse({ name: "Pool hook", target: { kind: "project", projectId: "p" }, creatorAccountId: "alice", providerPoolId, bypassGuardian: true });
+    const input = webhookInputSchema.parse({ name: "Pool hook", target: { kind: "project", projectId: "p" }, creatorAccountId: "alice", providerPoolId, routingScope: "all", bypassGuardian: true });
     const { webhook, secret } = createWebhook(db, input);
     assert.equal(webhookForSecret(db, secret)?.providerPoolId, providerPoolId);
+    assert.equal(webhookForSecret(db, secret)?.routingScope, "all");
+    assert.equal(webhookForSecret(db, secret)?.model, null);
     assert.equal(webhookForSecret(db, secret)?.bypassGuardian, true);
     updateWebhook(db, webhook.id, { ...input, providerPoolId: null });
     assert.equal(webhookForSecret(db, secret)?.providerPoolId, null);
     assert.equal(webhookForSecret(db, secret)?.bypassGuardian, true);
-    assert.equal(queuedAutomationProfileSchema.parse({ accountId: "alice", profileId: null, poolId: providerPoolId, nodeId: randomUUID() }).poolId, providerPoolId);
+    const assignment = queuedAutomationProfileSchema.parse({ accountId: "alice", profileId: null, poolId: providerPoolId, routingScope: "all", nodeId: randomUUID() });
+    assert.equal(assignment.poolId, providerPoolId);
+    assert.equal(assignment.routingScope, "all");
   } finally { db.close(); }
 });

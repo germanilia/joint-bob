@@ -35,7 +35,7 @@ import { Feature, requireFeature, sendError } from "../http-auth.js";
 import { hasFeature } from "../../features.js";
 import { listProjectSessionsWithReviewState } from "../sessions-helpers.js";
 import { app, flags } from "../state.js";
-import { acceptWebhookCall, automationEngineFor, defaultAutomationEngine, scheduleEngine, webhookDeliveryPending } from "../webhooks.js";
+import { acceptWebhookCall, defaultAutomationEngine, scheduleEngine, webhookDeliveryPending } from "../webhooks.js";
 import { cronConversationReady } from "../cron.js";
 import { broadcastToProject } from "../realtime.js";
 import { exportWebhookTransfer, installWebhookTransfer, removeTransferredWebhook, webhookTransferSchema } from "../../webhook-transfer.js";
@@ -91,14 +91,14 @@ async function checkTarget(input: WebhookInput): Promise<void> {
   }
   if (input.reply) throw new WebhookError(400, "Connect Telegram from the assistant's Resources");
   if (input.executionMode === "command") return;
-  let selectedEngine = input.target.kind === "assistant" ? defaultAutomationEngine() : input.target.engine ?? await automationEngineFor(input.model);
+  let selectedEngine = input.target.kind === "assistant" ? defaultAutomationEngine() : await scheduleEngine(input);
   if (input.target.kind === "assistant") {
     const assistant = input.creatorAccountId ? await getPersonalAssistant(input.creatorAccountId, input.target.assistantId) : undefined;
     if (!assistant || assistant.projectId !== project.id || assistant.nodeId && assistant.nodeId !== (await getClusterNode()).id) throw new WebhookError(404, "Assistant not found on this machine");
     selectedEngine = assistant.executionSettings?.harnessId ?? defaultAutomationEngine();
   }
   const selectedModel = input.model;
-  const profiles = selectedModel && input.creatorAccountId && input.target.kind !== "assistant"
+  const profiles = (selectedModel || input.routingScope) && input.creatorAccountId && input.target.kind !== "assistant"
     ? input.providerPoolId ? poolCandidates(getSubscriptionPool(input.creatorAccountId, input.providerPoolId), "claude")
       : input.providerProfileId ? [accessibleProviderProfile(input.creatorAccountId, input.providerProfileId, "automation")] : null
     : null;
@@ -109,6 +109,10 @@ async function checkTarget(input: WebhookInput): Promise<void> {
     if (!models.length) throw new WebhookError(400, "Selected model is unavailable in the selected pool or profile");
     const { reasoning } = input;
     if (reasoning && !models.some(model => model.thinkingLevels.includes(reasoning))) throw new WebhookError(400, "Selected reasoning is unavailable for this model in the selected pool or profile");
+  } else if (input.routingScope && profiles) {
+    if (input.routingScope === "harness" && !(await automationProfileCatalogues(profiles, project.path, true)).some(entry => entry.harness.id === selectedEngine && entry.models.length)) {
+      throw new WebhookError(400, "The selected pool has no compatible model for this harness");
+    }
   } else {
     const problems = await harnessProblems(selectedEngine as HarnessId, project.path);
     if (problems.length) throw new WebhookError(400, problems.join("\n"));

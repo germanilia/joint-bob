@@ -7,6 +7,7 @@ describes the infrastructure available and how to use it.
 
 ```bash
 npm test          # full suite; no browser needed
+npm run test:ci   # release gate: health smoke and selected upgrade fixtures
 npm run test:ui   # browser journey against a seeded node (needs Chrome)
 npm run test:all  # both
 npm run typecheck
@@ -26,16 +27,24 @@ waits finishes sooner than one that fights the others. If you wrap a run in `tim
 allow for the wait. `JOINT_BOB_TEST_SLOTS=<n>` sets the number of slots and `0` turns the
 wait off; CI never waits.
 
-CI divides all `test/*.test.ts` files deterministically across four parallel workers.
-Each worker runs four files at a time, then reruns only its failed files, one at a time.
-A test that passes alone but not under load still needs fixing; the rerun only keeps it
-from costing another full pass. Ordinary pushes to `main` use 40 deterministic seeds
-for file-sync property tests. The daily 06:00 UTC run, manual runs, and publishable
-releases use each suite's full default seed count. Full tests gate every package release.
+The **Smoke and migrations** job runs `npm run test:ci` on PRs to `main`, pushes to
+`main`, and eligible release tags. It runs a fixed, browser-free list in `package.json`,
+without retries. Add a focused fixture to that list when an upgrade changes existing
+stored data. Seed the old format, check that data survives, and check that reopening
+it changes nothing. A release also builds and starts the extracted tarball on
+loopback with a disposable home. Its health response must match the version and
+commit before GitHub uploads the package.
 
-Run the complete suite locally with `node scripts/ci-test.mjs`, or pass file paths to
-run a subset. `node scripts/ci-test.mjs --list` prints the selected files without running
-tests. Set both `TEST_SHARD_INDEX` (1-based) and `TEST_SHARD_COUNT` to run one shard.
+Run the relevant feature, cluster, and UI tests locally while developing; the
+release gate does not run them. The manual **Full tests** workflow is test-only.
+It divides `test/*.test.ts` across four workers using the full seed counts. Each
+worker reruns only its failed files, one at a time. A test that passes alone but
+not under load still needs fixing.
+
+Run the complete server suite locally with `node scripts/ci-test.mjs`, or pass file
+paths to run a subset. `node scripts/ci-test.mjs --list` prints the selected files
+without running tests. Set both `TEST_SHARD_INDEX` (1-based) and `TEST_SHARD_COUNT`
+to run one shard.
 
 `npm run test:ui` points `HOME` at a throwaway directory, but `test/setup.mjs` pins
 `PLAYWRIGHT_BROWSERS_PATH` to the real cache before it does, so a downloaded Chromium
