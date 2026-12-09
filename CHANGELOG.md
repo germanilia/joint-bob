@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.12 — 2026-12-09
+
+- **Pi conversations that last used a Claude model run again on a subscription pool:** a Pi conversation whose saved model was a Claude model (chosen before Claude stopped running in Pi) failed every pool turn with "Model unavailable in Pi" and sent an automatic error report. The turn now starts from the model the conversation opened on, the same as a turn without a pool, and saves that model for the next turn.
+
 ## 2.366.11 — 2026-12-09
 
 - **A signed-out Google Antigravity is no longer reported as an error:** when Antigravity was not signed in on a machine, each turn sent an automatic error report, although the message already tells the person to sign in under Settings › Harnesses › Google Antigravity. A missing sign-in is now a warning that keeps the message waiting, the same as a signed-out Antigravity profile.

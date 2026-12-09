@@ -27,6 +27,7 @@ import { memberClusterSubscriptionPools, poolMemberCompatible, projectClusterIds
 import { automationFallbackPool, getSubscriptionPool, poolCandidates, resolveSubscriptionChoice } from "../provider-profiles/pools.js";
 import { profileSignInRejected, projectProviderProfile } from "../provider-profiles/service.js";
 import { withPoolProfile, type PoolProfileContext } from "../provider-profiles/context.js";
+import { piModelAllowed } from "../pi-model-policy.js";
 import { classifyPoolAttemptFailure, memberModelLadder, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts, usageLimitReached } from "../provider-profiles/pool-execution.js";
 import { relayGaveNoAnswer, relayWaitsEndOn } from "../provider-profiles/relay-proxy.js";
 import type { ProfileProvider } from "../provider-profiles/store.js";
@@ -1147,7 +1148,10 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       if (!pool) await connection.shared.session.prompt(promptInput);
       else {
         const saved = queued.settings ?? readQueueSettings(queueKey(connection));
-        const initialSettings = saved && selectedHarness(saved) === connection.engine ? runtimeSettings(saved) : connection.shared.session.settings();
+        // Settings saved while Pi still ran Claude name a model Pi now refuses; the turn starts from the model the session opened on instead.
+        // fix: "Model unavailable in Pi: anthropic/claude-sonnet-5-5" on a Pi pool turn (Ido's Mac, 2026-12-09).
+        const runnable = saved && selectedHarness(saved) === connection.engine && (connection.engine !== "pi" || piModelAllowed(saved.provider, saved.modelId));
+        const initialSettings = runnable ? runtimeSettings(saved) : connection.shared.session.settings();
         await promptOnSubscriptionPool(connection.shared.session, pool, initialSettings,
           (candidate) => poolCandidateSettings(connection, pool!, candidate, initialSettings, difficulty), promptInput,
           (candidate) => { if (!queued.systemEventId) announceConnection(connection, queued.id, { pool: { name: pool!.name, nodeName: pool!.nodeName, clusterName: pool!.clusterName }, profile: { label: candidate.label } }); });

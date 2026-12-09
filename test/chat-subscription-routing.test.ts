@@ -14,6 +14,7 @@ import { ConversationOwnershipError } from "../src/conversation-ownership.js";
 import { isBobsOwnPrompt } from "../src/control-center/review-check.js";
 import { withGuardianBypass } from "../src/guardian/bypass.js";
 import { poolMemberCompatible } from "../src/provider-profiles/pool-sharing.js";
+import { piModelAllowed } from "../src/pi-model-policy.js";
 import { socketMessageSchema } from "../src/server/schemas.js";
 
 const require = createRequire(import.meta.url);
@@ -90,7 +91,7 @@ function fixture(selection: Selection, failure?: string) {
     // An ordinary public conversation: nothing about it is kept private.
     conversationPrivacy: () => undefined, keepConversationPrivate: () => {}, privateAttachmentCwd: (sessionId: string) => `/private/${sessionId}`,
     withGuardianBypass, flags: {}, onGuardianEvent: () => {}, actingAccount, asNode, runAsAccount, withPoolProfile, withoutAutomationProfile, automationProfileContext,
-    runPoolAttempts, runOnModels, memberModelLadder, classifyPoolAttemptFailure, usageLimitReached, resolvePoolModelSettings, resolvePoolSwitchModel, ConversationOwnershipError, QueuedPromptEditorError,
+    runPoolAttempts, runOnModels, memberModelLadder, classifyPoolAttemptFailure, usageLimitReached, resolvePoolModelSettings, resolvePoolSwitchModel, ConversationOwnershipError, QueuedPromptEditorError, piModelAllowed,
     listHarnessModels: async () => [{ provider: "claude", id: "opus", thinkingLevels: ["high"] }],
     nearestReasoning: (_levels: string[], reasoning: string) => reasoning,
     ownerAsActor: actor, resourceOwner: () => "project-owner",
@@ -431,4 +432,28 @@ test("an Antigravity turn in a cluster with only Claude/Codex pool subscriptions
   await runAsAccount(actor("writer"), () => f.exports.dispatch(f.connection, f.queued));
   assert.deepEqual(f.calls.map(call => call.profile), ["local-antigravity"]);
   assert.equal(f.events.find(event => event.type === "turnConnection")?.profile?.label, "Local Antigravity");
+});
+
+test("a Pi pool turn with Claude settings saved before Claude left Pi runs on the model the session opened on", async () => {
+  // Uses the real Pi model policy and model switch: the turn used to fail with "Model unavailable in Pi: anthropic/claude-sonnet-5-5".
+  const { selectPiSessionModel } = load("pi-session-core.ts", { piModelAllowed });
+  const f = fixture("pool");
+  f.connection.engine = "pi";
+  f.shared.engine = "pi";
+  let session = { provider: "openai-codex", modelId: "gpt-6.2-sol", reasoning: "medium" };
+  // The Pi runtime's configure inside a pool attempt: no catalog check, straight to the real model switch.
+  const piSession: any = { modelRuntime: { getRegisteredNativeProvider: () => undefined, getModel: (provider: string, id: string) => ({ provider, id }) }, setModel: async () => {} };
+  f.shared.session.settings = () => session;
+  f.shared.session.configure = async (value: typeof session) => { await selectPiSessionModel(piSession, value.provider, value.modelId); session = value; };
+  const real = (models: any[]) => models.filter((model) => piModelAllowed(model.provider, model.id));
+  Object.assign(f.dependencies, {
+    readQueueSettings: () => ({ harnessId: "pi", provider: "anthropic", modelId: "claude-sonnet-5-5", reasoning: "medium" }),
+    poolCandidates: () => [{ id: "claude-account", profileId: "claude-account", provider: "claude", label: "claude-account" }, { id: "codex-account", profileId: "codex-account", provider: "openai-codex", label: "codex-account" }],
+    listHarnessModels: async () => real([{ provider: "openai-codex", id: "gpt-6.2-sol", thinkingLevels: ["medium"] }, { provider: "anthropic", id: "claude-sonnet-5-5", thinkingLevels: ["medium"] }]),
+    catalogProviderModels: async () => real([{ provider: "anthropic", id: "claude-sonnet-5-5", thinkingLevels: ["medium"] }]),
+    getSettings: () => ({ digestAttachments: false, conversationDefaults: { pi: { provider: "openai-codex", modelId: "gpt-6.2-sol", thinkingLevel: "medium" } } }),
+  });
+  await runAsAccount(actor("writer"), () => f.exports.dispatch(f.connection, f.queued));
+  assert.deepEqual(f.calls.map(call => call.profile), ["codex-account"]);
+  assert.deepEqual({ provider: session.provider, modelId: session.modelId }, { provider: "openai-codex", modelId: "gpt-6.2-sol" });
 });
