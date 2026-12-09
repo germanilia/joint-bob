@@ -86,8 +86,14 @@ function handsOver(failure: PoolAttemptFailure): boolean {
   return failure.started ? failure.reason === "quota" || failure.reason === "auth" : ["quota", "auth", "unavailable"].includes(failure.reason);
 }
 
-/** The relay proxy's answer to a placeholder token it no longer knows (relay-proxy.ts). */
-const STALE_RELAY_TOKEN = /unknown or expired relay proxy token/i;
+/**
+ * A token the member's sign-in has since replaced: the relay proxy's answer to a placeholder it no longer knows
+ * (relay-proxy.ts), or Anthropic's to an access token revoked while a turn held it. Claude answers the latter
+ * as "Failed to authenticate: OAuth token revoked" (API: "OAuth access token has been revoked").
+ * fix: a Claude turn that waited 20 minutes on a background task failed that way, and the next turn 12 s later ran
+ * on the profile's current token (Contigos, 2026-12-09).
+ */
+const STALE_TOKEN = /unknown or expired relay proxy token|oauth (?:access )?token (?:has been )?revoked/i;
 
 /**
  * Runs a turn on each pool member in turn until one finishes it. A member that fails before
@@ -112,8 +118,9 @@ export async function runPoolAttempts<T, C extends { provider: ProfileProvider }
     catch (error) {
       const failure = classifyPoolAttemptFailure(error, false);
       if (!failure || !handsOver(failure)) throw error;
-      // A service restart wipes the relay proxy's placeholder tokens; the member itself is fine, so its next attempt mints a new one.
-      const staleToken = STALE_RELAY_TOKEN.test(failure.message) && staleTokenRetried !== index;
+      // A service restart wipes the relay proxy's placeholder tokens, and a refreshed sign-in replaces a held one; the member
+      // itself is fine, so its next attempt reads its current token. One that is still refused then fails the turn.
+      const staleToken = STALE_TOKEN.test(failure.message) && staleTokenRetried !== index;
       if (index === ordered.length - 1 && !staleToken) throw failure;
       if (failure.started) {
         continuing = true;

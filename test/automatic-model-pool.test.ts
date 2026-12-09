@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as routing from "../src/routing-policy.js";
 
-const choice = (harness: string, provider: string, id: string) => ({ harness, provider, id, label: id, thinkingLevels: ["low", "medium", "high", "max"] });
+const choice = (harness: string, provider: string, id: string, billing: "subscription" | "api" = "api", resolvedModelId?: string) => ({
+  harness, provider, id, label: id, billing, resolvedModelId, thinkingLevels: ["low", "medium", "high", "max"],
+});
 const current = { harness: "pi", provider: "openai-codex", modelId: "gpt-6.2-sol" };
 const existing = choice("pi", "openai-codex", "gpt-6.2-sol");
 const peer = choice("pi", "openai-codex", "gpt-6.2-astra");
@@ -53,8 +55,42 @@ test("new GLM selections prefer catalogued 5.5 and fall back to 5.4, not older G
   const older = choice("pi", "zai", "glm-5.3");
   const fallback = choice("pi", "zai", "glm-5.4");
   const latest = choice("pi", "zai", "glm-5.5");
-  assert.deepEqual(rank([older, fallback, latest], undefined, null), [latest.id, fallback.id]);
+  assert.deepEqual(rank([older, fallback, latest], undefined, null), [latest.id]);
   assert.deepEqual(rank([older, fallback], undefined, null), [fallback.id]);
   assert.deepEqual(rank([older], undefined, null), []);
-  assert.equal(rank([latest, fallback], undefined, { harness: "pi", provider: "zai", modelId: fallback.id })[0], fallback.id);
+  assert.equal(rank([latest, fallback], undefined, { harness: "pi", provider: "zai", modelId: fallback.id })[0], latest.id);
+});
+
+test("Kiro Auto compares concrete current models, not provider Auto or older siblings", () => {
+  const kiro = (id: string) => choice("kiro", "kiro", id, "subscription");
+  const models = [kiro("auto"), kiro("claude-opus-4.8"), kiro("claude-opus-5.5"), kiro("claude-haiku-5.5"), kiro("claude-sonnet-5.5"), kiro("claude-haiku-4-5")];
+  const easy = routing.rankAutomaticModels(routing.readRoutingDefaults(), "1", models, null).map(model => model.id);
+  assert.deepEqual(new Set(easy), new Set(["claude-opus-5.5", "claude-haiku-5.5", "claude-sonnet-5.5", "auto"]));
+  assert.equal(easy[0], "claude-haiku-5.5");
+  assert.equal(easy.at(-1), "auto");
+  assert.equal(rank([models[1]], undefined, null)[0], "claude-opus-4.8");
+});
+
+test("concrete Claude releases and their verified aliases share the evidence, not older releases", () => {
+  const old = choice("claude", "claude", "claude-opus-4.8", "subscription");
+  const pinned = choice("claude", "claude", "claude-opus-5-5[1m]", "subscription");
+  const alias = choice("claude", "claude", "opus", "subscription", "claude-opus-5-5");
+  const ranked = routing.rankAutomaticModels(routing.readRoutingDefaults(), "4", [old, pinned, alias], null);
+  assert.deepEqual(ranked.map(model => model.id), [pinned.id, alias.id]);
+  assert.equal(ranked[0].thinkingLevel, ranked[1].thinkingLevel);
+  assert.ok(ranked[0].thinkingLevel);
+});
+
+test("subscription routes ignore API token prices, but an adequate metered model can beat an inadequate subscription", () => {
+  const cheapSubscription = { ...existing, billing: "subscription" as const };
+  const costlySubscription = { ...peer, billing: "subscription" as const };
+  assert.equal(rank([otherAgent, costlySubscription], undefined, null)[0], costlySubscription.id);
+  assert.equal(rank([costlySubscription, cheapSubscription], undefined, null)[0], cheapSubscription.id);
+  assert.equal(rank([costlySubscription, cheapSubscription], defaultsWithScores(90, 70, 80), null)[0], costlySubscription.id);
+  assert.equal(rank([otherAgent, costlySubscription], defaultsWithScores(70, 60, 80), null)[0], otherAgent.id);
+});
+
+test("new Codex tiers advertised by authorized credentials can enter Auto", () => {
+  const newSol = choice("pi", "openai-codex", "gpt-6.3-sol", "subscription");
+  assert.deepEqual(rank([existing, newSol]), [newSol.id]);
 });

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.366.42 — 2026-12-09
+
+- **Deleting a secret account that is already gone is no longer a server error:** on the Contigos node, deleting an account from Settings → Secrets failed with "Secret account not found" as a 500 and was sent as an error report, because the account had already been removed (for example in another window) while the list still showed it. A missing account now answers 404, like one the person may not see, and the Secrets page treats that as done: it refreshes the list and says the account was already deleted instead of showing an error.
+
+## 2.366.41 — 2026-12-09
+
+- **A Claude turn keeps going when its token is revoked while it waits:** a turn that waits on a background task keeps the access token it started with. On the Contigos node Anthropic revoked that token during a 20-minute wait, so the turn stopped with "OAuth token revoked. Please log in again" and was sent as an error report, although the next message, 12 seconds later, ran normally on the same subscription profile's current token. Like a relay token lost in a restart, a revoked token now gets one more try on the same profile, which reads its current token and continues the turn. A token that is still refused then fails the turn as before.
+
 ## 2.366.40 — 2026-12-09
 
 - **Antigravity models load when you sign in through a profile:** the model list asked only the machine's own Antigravity sign-in, so a node that signs in through profiles (Settings → Providers) showed only "Antigravity default". When the machine has no sign-in, the lookup now asks the signed-in Antigravity profiles of the account, and a failed lookup is no longer remembered for the whole cache period, so it is retried on the next request instead of pinning the default. The journal line now says why a lookup failed.

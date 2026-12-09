@@ -408,6 +408,7 @@
       {
         "provider": "claude",
         "modelId": "haiku",
+        "resolvedModelId": "claude-haiku-5-5",
         "billing": "subscription",
         "priceUsdPerMTok": {
           "input": 0.1,
@@ -444,6 +445,7 @@
       {
         "provider": "claude",
         "modelId": "sonnet",
+        "resolvedModelId": "claude-sonnet-5-5",
         "billing": "subscription",
         "priceUsdPerMTok": {
           "input": 2,
@@ -480,6 +482,7 @@
       {
         "provider": "claude",
         "modelId": "opus",
+        "resolvedModelId": "claude-opus-5-5",
         "billing": "subscription",
         "priceUsdPerMTok": {
           "input": 4,
@@ -516,6 +519,7 @@
       {
         "provider": "claude",
         "modelId": "fable",
+        "resolvedModelId": "claude-fable-5-2",
         "billing": "subscription",
         "priceUsdPerMTok": {
           "input": 8,

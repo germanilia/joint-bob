@@ -19,6 +19,8 @@ const kiroFixture = `#!/usr/bin/env node
 ${kiroV3SessionFixture}
 if (process.argv.includes("--version") || process.argv.includes("whoami")) process.exit(0);
 if (process.argv.includes("--list-models")) {
+  const fs = require("node:fs");
+  if (fs.existsSync(require("node:path").join(process.env.KIRO_HOME || "", "fixture-no-models"))) process.exit(1);
   process.stdout.write(JSON.stringify({ models: [{ model_id: "default", model_name: "Fixture default" }, { model_id: "big", model_name: "Fixture big" }] }));
   process.exit(0);
 }
@@ -32,7 +34,7 @@ rl.on("line", line => {
   if (request.method === "session/new") return send({jsonrpc:"2.0",id:request.id,result:v3Session(request,"native-fixed")});
   if (request.method === "session/load") return send({jsonrpc:"2.0",id:request.id,result:v3Session(request,request.params.sessionId)});
   if (request.method === "session/prompt") {
-    notify({sessionUpdate:"agent_message_chunk",content:{type:"text",text:"done"}});
+    notify({sessionUpdate:"agent_message_chunk",content:{type:"text",text:"done\\nBOB_GOAL_COMPLETE"}});
     return send({jsonrpc:"2.0",id:request.id,result:{stopReason:"end_turn"}});
   }
 });
@@ -519,4 +521,46 @@ test("Full Auto starts cross-agent, an explicit harness locks routing, and Full 
   await completed(chat.messages, 5);
   assert.equal(routingEvents(chat.messages).at(-1)?.skipped, "low confidence");
   assert.equal(routingEvents(chat.messages).at(-1)?.fallback, undefined);
+});
+
+test("schedules and webhooks use a Kiro-only Auto pool even when Claude is the preferred harness", { timeout: 120_000 }, async () => {
+  const profile = await api<{ profile: { id: string } }>(node, session, "POST", "/provider-profiles", {
+    provider: "kiro", label: "Pool Kiro", kiro: { startUrl: "https://fixture.awsapps.com/start", region: "us-east-1" },
+  });
+  assert.equal(profile.status, 201, JSON.stringify(profile.body));
+  const pool = await api<{ pool: { id: string } }>(node, session, "POST", "/provider-profiles/pools", { name: "Kiro only", profileIds: [profile.body.profile.id], fallbackModels: {} });
+  assert.equal(pool.status, 201, JSON.stringify(pool.body));
+  const base = { target: { kind: "project", projectId, engine: "claude" }, context: "Verify the chosen pool", routingScope: "all", providerPoolId: pool.body.pool.id, runInWorktree: false };
+  const db = openNodeDatabase(path.join(node.dataDir, "node.db"));
+  try {
+    let webhookSecret = "";
+    let webhookId = "";
+    for (const trigger of ["schedule", "webhook"]) {
+      answer = trigger === "schedule" ? { level: 8, confidence: 0.9 } : { error: true };
+      const created = await api<{ automation: { id: string; routingScope: string }; secret: string }>(node, session, "POST", "/automations", {
+        ...base, name: `Auto Kiro ${trigger}`, trigger,
+        ...(trigger === "schedule" ? { schedule: { frequency: "hourly", hour: 0, minute: 0, weekday: 0, timezone: "UTC" } } : {}),
+      });
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      assert.equal(created.body.automation.routingScope, "all");
+      const id = created.body.automation.id;
+      if (trigger === "schedule") assert.equal((await api(node, session, "POST", `/automations/${id}/run`, {})).status, 200);
+      else {
+        webhookSecret = created.body.secret;
+        webhookId = id;
+        assert.equal((await fetch(`${node.url}/hooks/${webhookSecret}`, { method: "POST", body: "fixture" })).status, 202);
+      }
+      const [run] = await waitForRows(() => db.prepare("SELECT 1 FROM sqlite_master WHERE name='automation_executions'").get()
+        ? db.prepare("SELECT engine,session_id,status,error FROM automation_executions WHERE source_id=? AND status IN ('succeeded','failed')").all(id) : [], 1);
+      assert.equal(run?.status, "succeeded", JSON.stringify(run));
+      assert.equal(run.engine, "kiro");
+      const routed = db.prepare("SELECT payload FROM usage_difficulty WHERE session_id=?").all(run.session_id as string).map(row => JSON.parse(row.payload as string));
+      assert.ok(routed.some(entry => entry.engine === "kiro" && entry.mapped === true), JSON.stringify(routed));
+    }
+    // The machine's own Kiro sign-in and Claude still work, but the explicitly chosen pool does not.
+    await writeFile(path.join(node.dataDir, "kiro-profile-auth", profile.body.profile.id, "kiro", "fixture-no-models"), "");
+    assert.equal((await fetch(`${node.url}/hooks/${webhookSecret}`, { method: "POST", body: "pool unavailable" })).status, 202);
+    const [refused] = await waitForRows(() => db.prepare("SELECT error FROM automation_executions WHERE source_id=? AND status='failed'").all(webhookId), 1);
+    assert.match(String(refused?.error), /selected pool has no signed-in, compatible model/);
+  } finally { db.close(); }
 });

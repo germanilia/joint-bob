@@ -3,6 +3,8 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { automationProfileContext, runWithAutomationProfile } from "./automation-profile.js";
+import { getSubscriptionPool, poolCandidates } from "../provider-profiles/pools.js";
+import { automationProfileCatalogues } from "./automation-model-catalog.js";
 import { createAutomationExecution, transitionAutomationExecution } from "../automation-executions.js";
 import { AutomationIncompleteError, completionCheckConfig } from "../automation-completion.js";
 import { automationWorkspaceIdentity, automationWorkspaceKey, snapshotAutomationTags } from "../automation-tags.js";
@@ -66,8 +68,19 @@ export async function automationEngineFor(model: WebhookInput["model"]): Promise
 }
 
 /** The harness a scheduled automation is saved with: its assistant's own, the one its target names, or the one its model runs on. */
-export async function scheduleEngine(input: Pick<WebhookInput, "target" | "creatorAccountId" | "model">): Promise<string> {
-  if (input.target.kind !== "assistant") return input.target.engine ?? await automationEngineFor(input.model);
+export async function scheduleEngine(input: Pick<WebhookInput, "target" | "creatorAccountId" | "model" | "routingScope" | "providerPoolId">): Promise<string> {
+  if (input.target.kind !== "assistant") {
+    if (input.routingScope === "all" && input.providerPoolId && input.creatorAccountId) {
+      const pool = getSubscriptionPool(input.creatorAccountId, input.providerPoolId);
+      const project = await getProject(input.target.projectId);
+      const catalogues = await automationProfileCatalogues(poolCandidates(pool, "claude"), project?.path, true);
+      const ready = catalogues.filter(entry => entry.models.length).map(entry => entry.harness.id);
+      if (!ready.length) throw new WebhookError(409, "The selected pool has no signed-in, compatible model for Bob Auto");
+      const preferred = input.target.engine ?? defaultAutomationEngine();
+      return ready.find(id => id === preferred) ?? ready[0];
+    }
+    return input.target.engine ?? await automationEngineFor(input.model);
+  }
   const assistant = input.creatorAccountId ? await getPersonalAssistant(input.creatorAccountId, input.target.assistantId) : undefined;
   return assistant?.executionSettings?.harnessId ?? defaultAutomationEngine();
 }
@@ -202,7 +215,8 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
     await call.telegram?.answer(turn.response ?? "");
     return activeSessionId;
   }
-  const engine = webhook.target.engine ?? await automationEngineFor(webhook.model);
+  const engine = await scheduleEngine(webhook);
+  let activeEngine = engine;
   let activeSessionId = webhook.target.kind === "conversation" ? webhook.target.sessionId : null;
   const prompt = {
     bypassGuardian: webhook.bypassGuardian,
@@ -210,14 +224,16 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
     // A run that opens its own conversation and has no responder is still pushed until it is done.
     scheduledAutoRespond: webhook.autoRespond ?? (webhook.target.kind === "project" && !call.telegram ? completionCheckConfig(engine) : undefined),
     message, images: placed.images, files: placed.files, requestId: call.requestId!, label: "Webhook", until: "completed" as const,
-    onStarted: () => {
+    onStarted: (destination: { engine: string; sessionId: string }) => {
       call.started = true;
+      activeSessionId = destination.sessionId;
+      activeEngine = destination.engine;
       const files = call.attachments?.length ? ` with ${call.attachments.length} file${call.attachments.length === 1 ? "" : "s"}` : "";
       const detail = webhook.target.kind === "project" ? `Started conversation ${activeSessionId}${files}` : `Added to the conversation${files}`;
       const sessionId = activeSessionId;
       void clusterV2Database().then(db => {
         // The agent too: a run whose webhook names none would otherwise be recorded without one, and its report could not read the answer.
-        transitionAutomationExecution(db, call.requestId!, "running", null, sessionId, engine);
+        transitionAutomationExecution(db, call.requestId!, "running", null, sessionId, destination.engine);
         recordWebhookDelivery(db, webhook.id, "delivered", detail, null, sessionId);
       });
     },
@@ -257,10 +273,10 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
     await queueConversationPrompt({ projectId: project.id, engine, sessionId, ...prompt });
   } catch (error) {
     // The conversation is already listed. It says why it is empty, instead of opening blank.
-    recordTurnFailure(engine, sessionId, `Webhook "${webhook.name}" could not start this conversation: ${error instanceof Error ? error.message : String(error)}`);
+    recordTurnFailure(activeEngine, activeSessionId, `Webhook "${webhook.name}" could not start this conversation: ${error instanceof Error ? error.message : String(error)}`);
     throw error;
   }
-  return sessionId;
+  return activeSessionId;
 }
 
 const pendingWebhookDeliveries = new Map<string, number>();

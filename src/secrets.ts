@@ -243,7 +243,7 @@ export function systemSecretVariable(accountId: string, name: "TYPESAFE_AI_API_K
 function accountRow(id: string): AccountRow {
   assertAccountId(id);
   const row = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE id = ?").get(id) as AccountRow | undefined;
-  if (!row) throw new Error("Secret account not found");
+  if (!row) throw new NotFoundError("Secret account not found");
   return row;
 }
 

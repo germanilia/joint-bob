@@ -341,7 +341,7 @@ function currentSettings(connection: HarnessChatConnection): QueuedSettings {
 }
 function selectedHarness(settings: QueuedSettings): HarnessId { return settings.harnessId ?? harnessForProvider(settings.provider).id; }
 
-export interface TurnSubscriptionPool { id: string; name: string; nodeName?: string; clusterName?: string; harnessId: HarnessId; fallbackModels: Partial<Record<string, string>>; candidates: PoolProfileContext[]; sameProviderOnly: boolean }
+export interface TurnSubscriptionPool { id: string; name: string; nodeName?: string; clusterName?: string; harnessId: HarnessId; fallbackModels: Partial<Record<string, string>>; candidates: PoolProfileContext[]; sameProviderOnly: boolean; routedModelOnly?: boolean }
 export function profileProviderForRuntime(provider: string): ProfileProvider | undefined {
   if (provider === "anthropic" || provider === "claude") return "claude";
   if (provider === "kiro") return "kiro";
@@ -398,6 +398,7 @@ export async function resolveSubscriptionPool(request: SubscriptionPoolRequest):
     const assignment = assignments[0];
     if (!assignment.manifest) throw new Error("The cluster pool manifest is unavailable");
     const pool = clusterTurnPool(db, local.id, assignment, engine);
+    if (request.poolId && request.poolId !== assignment.poolId) throw new Error("This project requires its cluster subscription pool; the automation selected a different pool");
     if (pool && request.fixedProfile && usage === "automation") throw new Error("This project requires a cluster subscription pool; an automation cannot use a standalone profile here");
     if (pool) return pool;
   }
@@ -548,14 +549,14 @@ export async function promptOnSubscriptionPool(session: HarnessSession, pool: Tu
       announce(candidate);
       await withPoolProfile(candidate, async () => {
         let chosen: HarnessModelSettings;
-        if (switching) chosen = await preparePoolSwitch(session, pool, candidate, initial, memberModels);
+        if (!pool.routedModelOnly && switching) chosen = await preparePoolSwitch(session, pool, candidate, initial, memberModels);
         else {
-          chosen = await offeredReasoning(settingsFor(candidate), initial);
+          chosen = pool.routedModelOnly ? initial : await offeredReasoning(settingsFor(candidate), initial);
           await session.configure(chosen);
           await session.preflight();
         }
         // A Claude member limits each model on its own: one that is rate-limited before answering tries the member's next model.
-        const ladder = candidate.provider === "claude"
+        const ladder = candidate.provider === "claude" && !pool.routedModelOnly
           ? memberModelLadder(candidate.provider, chosen, await listHarnessModels(pool.harnessId), pool.fallbackModels[candidate.provider])
           : [chosen.modelId];
         // Only a member with another model to try needs a point to roll back to before its first answer.
@@ -766,44 +767,58 @@ async function applyRoutedSettings(connection: HarnessChatConnection, settings: 
   recordQueueSettings(queueKey(connection), currentSettings(connection));
 }
 
-type AutomaticModel = HarnessModel & { harness: HarnessId; pool?: TurnSubscriptionPool };
+type AutomaticModel = HarnessModel & { harness: HarnessId; billing: "subscription" | "api"; pool?: TurnSubscriptionPool };
+
+async function automaticCatalogue(connection: HarnessChatConnection, id: HarnessId, provider: string, entirePiProfile: boolean): Promise<AutomaticModel[]> {
+  const { project: { id: projectId }, conversationId } = connection;
+  if (id === "pi") {
+    const profile = await projectProviderProfile(projectId, conversationId, provider, id);
+    return profile ? (await (await import("../pi-service.js")).piProfileRoutingModels(profile, entirePiProfile ? undefined : provider)).map(model => ({ ...model, harness: id })) : [];
+  }
+  if (id === "claude" || id === "kiro" || id === "antigravity") {
+    return (await nativeSubscriptionModels(id, projectId, conversationId)).map(model => ({ ...model, harness: id }));
+  }
+  return [];
+}
+
+async function automaticPoolCatalogue(connection: HarnessChatConnection, pool: TurnSubscriptionPool, provider: string, localId: string, entirePiProfile: boolean) {
+  const { harnessId: id } = pool;
+  const members = pool.candidates.filter(member => (!member.poolOwnerNodeId || member.poolOwnerNodeId === localId)
+    && (entirePiProfile ? member.provider === "pi" || member.provider === "openai-codex"
+      : member.provider === profileProviderForRuntime(provider) || id === "pi" && member.provider === "pi"));
+  const catalogues = await Promise.allSettled(members.map(member => withPoolProfile(member, () =>
+    automaticCatalogue(connection, id, entirePiProfile ? member.provider : provider, entirePiProfile))));
+  const offered = new Map<string, AutomaticModel>();
+  for (const [index, catalogue] of catalogues.entries()) {
+    if (catalogue.status === "rejected") continue;
+    for (const model of catalogue.value) {
+      const key = JSON.stringify([model.provider, model.id, model.resolvedModelId, model.billing]);
+      const entry = offered.get(key);
+      if (entry) entry.pool!.candidates.push(members[index]);
+      else offered.set(key, { ...model, pool: { ...pool, routedModelOnly: true, candidates: [members[index]] } });
+    }
+  }
+  return [...offered.values()];
+}
 
 async function automaticModelPool(connection: HarnessChatConnection, queued: QueuedPrompt, scope: RoutingScope | null): Promise<AutomaticModel[]> {
   const local = await getClusterNode();
   const mandatory = resolveClusterSubscriptionPools(await clusterV2Database(), local.id, connection.project.id);
-  const groups = await Promise.all(listHarnesses().filter((adapter) => adapter.runtime && adapter.models && (scope === "all" || adapter.id === connection.engine)).map(async ({ id, configuration }) => {
-    const providers = id === "pi" ? [...new Set(["zai", "openai-codex", "anthropic", ...await listHarnessModels(id).then(models => models.map(model => model.provider), (error: unknown) => {
+  const selectedPool = queued.automationProfile?.poolId;
+  const groups = await Promise.all(listHarnesses().filter(adapter => adapter.runtime && adapter.models && (scope === "all" || adapter.id === connection.engine)).map(async ({ id, configuration }) => {
+    const entirePiProfile = id === "pi" && Boolean(selectedPool || mandatory.length);
+    const providers = entirePiProfile ? ["pi"] : id === "pi" ? [...new Set(["zai", "openai-codex", ...await listHarnessModels(id).then(models => models.map(model => model.provider), (error: unknown) => {
       console.warn("Pi provider catalogue unavailable", error instanceof Error ? error.name : "unknown error");
       return [];
     })])] : configuration?.fixedProvider ? [configuration.fixedProvider] : [];
     const catalogues = await Promise.all(providers.map(async (provider): Promise<AutomaticModel[]> => {
       try {
         const pool = await resolveTurnSubscriptionPool(connection, queued, id, provider);
-        if (mandatory.length && (!pool || !mandatory.some((entry) => entry.poolId === pool.id))) return [];
-        const load = async (): Promise<HarnessModel[]> => {
-          if (id === "pi") {
-            const profile = await projectProviderProfile(connection.project.id, connection.conversationId, provider, id);
-            return profile ? (await import("../pi-service.js")).piProfileSubscriptionModels(profile, provider) : [];
-          }
-          if (id === "claude" || id === "kiro" || id === "antigravity") return nativeSubscriptionModels(id, connection.project.id, connection.conversationId);
-          return [];
-        };
-        if (!pool) return (await load()).map(model => ({ ...model, harness: id }));
-        const members = pool.candidates.filter((member) => (!member.poolOwnerNodeId || member.poolOwnerNodeId === local.id)
-          && (member.provider === profileProviderForRuntime(provider) || (id === "pi" && member.provider === "pi")));
-        const catalogues = await Promise.allSettled(members.map(member => withPoolProfile(member, load)));
-        const offered = new Map<string, AutomaticModel>();
-        for (const [index, catalogue] of catalogues.entries()) {
-          if (catalogue.status === "rejected") continue;
-          for (const model of catalogue.value) {
-            const entry = offered.get(model.id);
-            if (entry) entry.pool!.candidates.push(members[index]);
-            else offered.set(model.id, { ...model, harness: id, pool: { ...pool, candidates: [members[index]] } });
-          }
-        }
-        return [...offered.values()];
+        if (selectedPool && pool?.id !== selectedPool || mandatory.length && !mandatory.some(entry => entry.poolId === pool?.id)) return [];
+        return pool ? await automaticPoolCatalogue(connection, pool, provider, local.id, entirePiProfile)
+          : await automaticCatalogue(connection, id, provider, false);
       } catch (error) {
-        console.warn(`Subscription catalogue unavailable for ${id}/${provider}`, error instanceof Error ? error.name : "unknown error");
+        console.warn(`Routing catalogue unavailable for ${id}/${provider}`, error instanceof Error ? error.name : "unknown error");
         return [];
       }
     }));
@@ -812,21 +827,22 @@ async function automaticModelPool(connection: HarnessChatConnection, queued: Que
   return groups.flat();
 }
 
-async function applyAutomaticModel(connection: HarnessChatConnection, models: AutomaticModel[], level: number, defaults: ReturnType<typeof readRoutingDefaults>) {
+async function applyAutomaticModel(connection: HarnessChatConnection, models: AutomaticModel[], level: number, defaults: ReturnType<typeof readRoutingDefaults>, unclassified = false) {
   const session = connection.shared.session;
   const current = session.settings();
   const continuing = session.messages.length > 0 || Boolean(connection.handoffContext);
   const ranked = rankAutomaticModels(defaults, String(level), models, continuing ? { harness: connection.engine, ...current } : null);
+  if (unclassified) ranked.sort((left, right) => Number(left.billing === "api") - Number(right.billing === "api"));
   for (const [index, pick] of ranked.entries()) {
     if (promptQueuePaused(queueKey(connection))) return null;
     const sameModel = pick.harness === connection.engine && pick.provider === current.provider && pick.id === current.modelId;
     const effort = nearestReasoning(pick.thinkingLevels, pick.thinkingLevel ?? current.reasoning);
     const reasoning = pick.thinkingLevels.includes(effort) ? effort : pick.thinkingLevels[0];
-    const settings = sameModel ? current : { provider: pick.provider, modelId: pick.id, reasoning };
+    const settings = { provider: pick.provider, modelId: pick.id, reasoning };
     const previousEngine = connection.engine;
     try {
       if (pick.harness !== connection.engine) {
-        await (await getHarnessRuntime(pick.harness)).validateSettings(settings);
+        if (!pick.pool) await (await getHarnessRuntime(pick.harness)).validateSettings(settings);
         const disabledTools = new Set(session.tools().filter(tool => !tool.active).map(tool => tool.name.toLowerCase()));
         await switchHarness(connection, pick.harness, true, async (target) => {
           if (disabledTools.size) {
@@ -841,7 +857,9 @@ async function applyAutomaticModel(connection: HarnessChatConnection, models: Au
           await target.preflight();
         });
         recordQueueSettings(queueKey(connection), queuedSettingsSchema.parse({ ...currentSettings(connection), ...settings }));
-      } else if (!sameModel || pick.pool) await applyRoutedSettings(connection, settings, Boolean(pick.pool));
+      } else if (pick.pool) {
+        recordQueueSettings(queueKey(connection), queuedSettingsSchema.parse({ ...currentSettings(connection), ...settings }));
+      } else if (!sameModel || current.reasoning !== reasoning) await applyRoutedSettings(connection, settings, false);
       return { settings, index, pool: pick.pool };
     } catch (error) {
       if (connection.engine !== previousEngine) throw error;
@@ -862,30 +880,33 @@ async function routePromptByDifficulty(connection: HarnessChatConnection, queued
   if (queued.systemEventId) return result("internal");
   const key = queueKey(connection);
   const state = readRoutingState(key);
+  const automationScope = queued.settings ? undefined : queued.automationProfile?.routingScope;
+  const scope = automationScope ?? state.scope;
   let policy: StoredRoutingConfig | null = null;
-  try { policy = routingConfigForConversation(connection, state.scope); }
+  try { policy = automationScope ? defaultRoutingConfig() : routingConfigForConversation(connection, scope); }
   catch (error) { console.warn("Routing configuration resolution failed", error instanceof Error ? error.message.slice(0, 200) : "unknown error"); }
-  if (!policy || policy.id === DEFAULT_ROUTING_CONFIG_ID && !systemAiSettings().routing.enabled) return result("disabled");
-  const ordinal = bumpRoutingPromptCount(key);
+  if (!policy && automationScope) throw new Error("Bob Auto configuration is unavailable");
+  if (!policy || !automationScope && policy.id === DEFAULT_ROUTING_CONFIG_ID && !systemAiSettings().routing.enabled) return result("disabled");
+  const ordinal = automationScope ? 1 : bumpRoutingPromptCount(key);
   // A configuration switch or an owner edit takes effect on the next user turn even
   // when the previous configuration had already consumed its evaluation point.
   const staleConfig = state.lastEvalOrdinal !== null && (state.configId !== policy.id || state.configRevision !== policy.revision);
-  const due = staleConfig || routingEvalDue(policy.policy, ordinal, state.lastEvalOrdinal);
+  const due = Boolean(automationScope) || staleConfig || routingEvalDue(policy.policy, ordinal, state.lastEvalOrdinal);
   const configured = { configId: policy.id, configRevision: policy.revision, classifierId: policy.policy.classifierId };
-  if (state.mode === "manual") return result("manual", configured);
+  if (state.mode === "manual" && !automationScope) return result("manual", configured);
   if (queued.settings) {
     // A manual per-prompt model pick wins and consumes this evaluation point.
     if (due) recordRoutingEval(key, ordinal, policy);
     return result("manual", configured);
   }
   if (!due) return inheritedDifficulty(result("not-classified", configured), latestDifficultyForConversation(connection.project.id, connection.conversationId, policy.id, policy.revision));
-  recordRoutingEval(key, ordinal, policy);
+  if (!automationScope) recordRoutingEval(key, ordinal, policy);
   const skip = (reason: string, status: string, level?: number, confidence?: number, extra: Partial<UsageDifficulty> = {}): UsageDifficulty => {
     publish(connection, { type: "promptRouted", queueId: queued.id, skipped: reason, ...(level !== undefined ? { level } : {}), ...(confidence !== undefined ? { confidence } : {}) });
     return result(status, { ...configured, reason, ...extra, level: status === "classified" ? level ?? null : null, confidence: confidence ?? null });
   };
   const harnessPolicy = policy.policy.harnesses[connection.engine];
-  const automatic = state.scope === "all" || policy.id === DEFAULT_ROUTING_CONFIG_ID;
+  const automatic = scope === "all" || policy.id === DEFAULT_ROUTING_CONFIG_ID;
   if (automatic && routing.pinned) return result("manual", configured);
   routing.automatic = automatic;
   const defaults = automatic ? readRoutingDefaults() : null;
@@ -901,13 +922,26 @@ async function routePromptByDifficulty(connection: HarnessChatConnection, queued
   if (classifierId !== "typesafe" && classifierId !== "laya") return skip("unknown classifier", "unavailable");
   const decision = await classifyForRouting(classifierId, routingClassifierInput(connection, queued, policy.policy.contextMessages ?? 10), configuredOptions);
   const decided = { ...configured, classifierId, decisionSource: decision.source };
-  if (!decision.classification) return skip(decision.reason, "unavailable", undefined, undefined, { ...decided, reason: decision.reason });
+  const chooseAutomatic = async (level: number, confidence: number | null, classified: boolean) => {
+    const models = await automaticModelPool(connection, queued, scope);
+    const routed = await applyAutomaticModel(connection, models, level, defaults!, !classified);
+    if (!routed) {
+      if (automationScope && !promptQueuePaused(key)) throw new Error(queued.automationProfile?.poolId ? "The selected pool has no available model for Bob Auto" : "No authorized model is available for Bob Auto");
+      return skip("no candidate available", "unavailable", undefined, confidence ?? undefined, decided);
+    }
+    routing.pool = routed.pool;
+    const { settings, index } = routed;
+    const identity = { engine: connection.engine, sessionId: connection.shared.session.id, provider: settings.provider, modelId: settings.modelId, thinkingLevel: settings.reasoning, candidateIndex: index };
+    publish(connection, { type: "promptRouted", queueId: queued.id, ...(classified ? { level, confidence } : { fallback: "authorized catalogue" }), mapped: true, classifierId, ...identity });
+    return result(classified ? "classified" : "unavailable", { ...decided, level: classified ? level : null, confidence, mapped: true, reason: classified ? "routed" : "classifier unavailable or uncertain", ...identity });
+  };
+  if (!decision.classification) return automationScope ? chooseAutomatic(10, null, false) : skip(decision.reason, "unavailable", undefined, undefined, { ...decided, reason: decision.reason });
   const classification = decision.classification;
   const unsure = classification.confidence < policy.policy.confidenceThreshold;
   if (unsure || classification.abstained) {
     const reason = unsure ? "low confidence" : "no suitable mapping";
     const status = unsure ? "low-confidence" : "abstained";
-    if (automatic) return skip(reason, status, undefined, classification.confidence, decided);
+    if (automatic) return automationScope ? chooseAutomatic(10, classification.confidence, false) : skip(reason, status, undefined, classification.confidence, decided);
     const fallback = getSettings().conversationDefaults[connection.engine];
     const settings = fallback ? { provider: fallback.provider, modelId: fallback.modelId, reasoning: fallback.thinkingLevel } : null;
     if (settings) {
@@ -921,16 +955,7 @@ async function routePromptByDifficulty(connection: HarnessChatConnection, queued
     }
     return skip(reason, status, unsure ? classification.level : undefined, classification.confidence, { ...decided, reason });
   }
-  if (defaults) {
-    const models = await automaticModelPool(connection, queued, state.scope);
-    const routed = await applyAutomaticModel(connection, models, classification.level, defaults);
-    if (!routed) return skip("no candidate available", "unavailable", undefined, classification.confidence, decided);
-    routing.pool = routed.pool;
-    const { settings, index } = routed;
-    const identity = { engine: connection.engine, sessionId: connection.shared.session.id, provider: settings.provider, modelId: settings.modelId, thinkingLevel: settings.reasoning, candidateIndex: index };
-    publish(connection, { type: "promptRouted", queueId: queued.id, level: classification.level, confidence: classification.confidence, mapped: true, classifierId, ...identity });
-    return result("classified", { ...decided, level: classification.level, confidence: classification.confidence, mapped: true, reason: "routed", ...identity });
-  }
+  if (defaults) return chooseAutomatic(classification.level, classification.confidence, true);
   const mapping = harnessPolicy?.levels[String(classification.level)] ?? null;
   if (!mapping) {
     publish(connection, { type: "promptRouted", queueId: queued.id, level: classification.level, confidence: classification.confidence, mapped: false });
@@ -1081,6 +1106,12 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
     }
     if (teamTurn && (queued.settings?.harnessId !== teamTurn.profile.executionSettings?.harnessId || queued.settings?.provider !== teamTurn.profile.executionSettings?.provider || queued.settings?.modelId !== teamTurn.profile.executionSettings?.modelId)) throw new Error('Team queue settings do not match the configured role');
     if (teamTurn && queued.scheduledAutoRespond) throw new Error('Team turns cannot enable automatic responses');
+    pool = await resolveTurnSubscriptionPool(connection, queued);
+    if (queued.settings) await applyQueuedSettings(connection, queued.settings, Boolean(pool));
+    const routing = { pool, pinned: Boolean(teamTurn || queued.automationProfile?.profileId || queued.automationProfile?.poolId && !queued.automationProfile.routingScope), automatic: false };
+    const difficulty = await routePromptByDifficulty(connection, queued, routing);
+    pool = routing.pool;
+    if (queued.automationProfile?.poolId && pool?.id !== queued.automationProfile.poolId) throw new Error("The selected automation pool cannot run this turn");
     if (queued.scheduledAutoRespond) {
       await writable(connection);
       const current = await getAutoRespond(connection.project.id, connection.conversationId);
@@ -1090,11 +1121,6 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
         publishAutoRespond(connection, await enableAutoRespond(connection.project.id, connection.conversationId, queued.scheduledAutoRespond, queued.author ?? null, accountId, queued.id, queued.requestId ?? null, queued.bypassGuardian === true));
       }
     }
-    pool = await resolveTurnSubscriptionPool(connection, queued);
-    if (queued.settings) await applyQueuedSettings(connection, queued.settings, Boolean(pool));
-    const routing = { pool, pinned: Boolean(teamTurn || queued.automationProfile?.profileId || queued.automationProfile?.poolId), automatic: false };
-    const difficulty = await routePromptByDifficulty(connection, queued, routing);
-    pool = routing.pool;
     if (!pool && !queued.systemEventId) await announceTurnConnection(connection, queued);
     if (allocationOwner && !pool && !teamTurn && !queued.systemEventId) {
       try {
