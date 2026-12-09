@@ -69,7 +69,12 @@ function insertRecovery(db: DatabaseSync, record: UpdateRecoveryRecord, status: 
 }
 
 export async function beginTurnRecovery(record: UpdateRecoveryRecord): Promise<(pid: number, processGroup?: boolean) => void> {
-  insertRecovery(await recoveryDatabase(), record, "active");
+  const db = await recoveryDatabase();
+  // A queued prompt starts again after an earlier attempt settled: it failed before the harness took it, or a restart cut
+  // its start off and the recovery finished. The new attempt replaces that record; a live (active or pending) one still refuses.
+  // fix: "UNIQUE constraint failed: update_recoveries.id" on every retry of that prompt (ilia-mac-2.local 2.366.47, 2026-12-09).
+  db.prepare("DELETE FROM update_recoveries WHERE id=? AND status IN ('completed','failed')").run(record.id);
+  insertRecovery(db, record, "active");
   return trackRecoveryProcess(record.id);
 }
 

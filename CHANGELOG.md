@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.48 — 2026-12-09
+
+- **A message that failed to start can be started again:** before a message is handed to its agent, Joint Bob records the turn so a restart can resume it. That record took the queued message's id, and it stayed behind when the start failed or when a restart cut the start off and the turn was resumed. Starting the same message again (Force start, or the queue's next try) then failed with "UNIQUE constraint failed: update_recoveries.id", every time, on a Mac running 2.366.47, and the message stayed stuck at the front of its queue. A new start now replaces the finished record of the earlier attempt; a record that is still running or waiting to be resumed is never replaced.
+
 ## 2.366.47 — 2026-12-09
 
 - **Only a real Kiro sign-out is shown as a sign-in warning:** 2.366.46 treated every `kiro-cli whoami` failure with exit code 1 as "Kiro is not signed in on this node". Kiro settings errors exit with 1 too, for example `error: Not a directory (os error 20)` when Kiro's settings folder points under a file, and they were hidden behind the sign-in warning and never reported. The warning now appears only when `whoami` prints "Not logged in"; every other failure shows the real error and is reported.

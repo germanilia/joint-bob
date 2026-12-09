@@ -39,6 +39,15 @@ test("update recovery records persist queues and stop failed records retrying", 
     await recovery.completeUpdateRecovery(turn.id);
     assert.deepEqual({ ...await recovery.turnRecoveryOutcome("project", "root", requestId) }, { status: "completed", error: null });
     assert.equal(await recovery.turnRecoveryOutcome("other-project", "root", requestId), undefined);
+
+    // The same queued prompt starts again after its earlier attempt settled; the new attempt replaces that record.
+    await recovery.beginTurnRecovery({ ...turn, createdAt: new Date().toISOString() });
+    assert.equal(await recovery.turnRecoveryOutcome("project", "root", requestId).then(result => result?.status), "active");
+    await recovery.failUpdateRecovery(turn.id, "harness refused the start");
+    await recovery.beginTurnRecovery({ ...turn, createdAt: new Date().toISOString() });
+    assert.deepEqual({ ...await recovery.turnRecoveryOutcome("project", "root", requestId) }, { status: "active", error: null });
+    await recovery.recoverInterruptedTurns();
+    await assert.rejects(recovery.beginTurnRecovery(turn), /UNIQUE constraint failed/);
   } finally {
     if (previousDataDir === undefined) delete process.env.JOINT_BOB_DATA_DIR;
     else process.env.JOINT_BOB_DATA_DIR = previousDataDir;
