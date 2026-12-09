@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.51 — 2026-12-09
+
+- **A required cluster pool again overrides an automation's own pool for every agent:** 2.366.50 let an automation run on the pool it selected when its project's required cluster pool has no member for the automation's agent. That bypassed the requirement, which overrides pinned automation choices and stops agents the pool cannot run. This release restores the earlier behaviour: an automation that selects a different pool in such a project stops with "This project requires its cluster subscription pool; the automation selected a different pool", whichever agent it uses, and its auto-responder stops the same way. To run it, choose an agent the required pool has a member for and clear the automation's own pool.
+
 ## 2.366.50 — 2026-12-09
 
 - **An automation's own pool runs agents its project's cluster pool cannot:** since 2.366.41, an automation with a selected subscription pool failed every run with "This project requires its cluster subscription pool; the automation selected a different pool" whenever its project's cluster has a required pool, even when that cluster pool has no member for the automation's agent. On the Contigos node a Kiro webhook on its own pool stopped this way, because the cluster pool holds only Pi, Claude and Codex subscriptions. The cluster pool now decides only for agents it can run, the same rule a pinned profile already follows: the Kiro run uses the automation's pool again, and an automation whose agent the cluster pool serves is still refused if it selects another pool.

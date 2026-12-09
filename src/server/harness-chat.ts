@@ -405,9 +405,8 @@ export async function resolveSubscriptionPool(request: SubscriptionPoolRequest):
     const assignment = assignments[0];
     if (!assignment.manifest) throw new Error("The cluster pool manifest is unavailable");
     const pool = clusterTurnPool(db, local.id, assignment, engine);
-    // Like a pinned profile below, another pool is refused only for an agent the cluster pool can run; any other agent keeps its own choice.
-    // fix: "Prompt queue failed in kiro:… the automation selected a different pool" (Contigos 2.366.47, 2026-12-09).
-    if (pool && request.poolId && request.poolId !== assignment.poolId) throw new Error("This project requires its cluster subscription pool; the automation selected a different pool");
+    // The mandatory pool overrides an automation's own pool for every agent; one it cannot run stops (docs/provider-profiles.md).
+    if (request.poolId && request.poolId !== assignment.poolId) throw new Error("This project requires its cluster subscription pool; the automation selected a different pool");
     if (pool && request.fixedProfile && usage === "automation") throw new Error("This project requires a cluster subscription pool; an automation cannot use a standalone profile here");
     if (pool) return pool;
   }
