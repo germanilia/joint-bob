@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.36 — 2026-12-09
+
+- **Kiro profiles can be shared for automation:** a Kiro profile now has **Share for automation** like the Claude and ChatGPT ones, so schedules, webhooks and automatic replies can run on it. A node whose conversations run in separate operating-system accounts still runs a Kiro profile only in its owner's account, and Kiro sign-ins never leave the node.
+
 ## 2.366.35 — 2026-12-09
 
 - Tests only: a schedule saved without a harness now fails with "Harness ID is invalid" (command schedules have none), and the startup repair test expects that message, which unblocks the release checks.

@@ -8,7 +8,7 @@ const PROVIDERS = [
   { id: "claude", name: "Claude", via: "Claude subscription", brand: "claude", note: "Claude subscriptions. Check status to verify the sign-in on this node." },
   { id: "openai-codex", name: "ChatGPT", via: "ChatGPT subscription via Pi", brand: "openai", note: "ChatGPT subscriptions, used through Pi." },
   { id: "pi", name: "Pi", via: "Multiple providers · API keys and OAuth", brand: "pi", note: "API keys and OAuth sign-ins for any provider Pi supports. Connect them under Manage providers." },
-  { id: "kiro", name: "Kiro", via: "API key or AWS IAM Identity Center", brand: "kiro", note: "Kiro accounts that sign in with an API key or AWS IAM Identity Center. Profiles stay private on this node and can join connection pools." },
+  { id: "kiro", name: "Kiro", via: "API key or AWS IAM Identity Center", brand: "kiro", note: "Kiro accounts that sign in with an API key or AWS IAM Identity Center. Their sign-ins stay on this node. Profiles can join connection pools and be shared for automation." },
   { id: "antigravity", name: "Google Antigravity", via: "Google Antigravity CLI", brand: "antigravity", note: "Google accounts with a separate native CLI sign-in for each profile on this node. Profiles stay private and can join connection pools." },
 ];
 const POOL_PROVIDERS = PROVIDERS;
@@ -515,8 +515,8 @@ function profileCard(profile) {
     if (kiro) await refreshHarnessAvailability();
   }, { icon: "trash", className: "ghost danger profile-action" });
   const actions = el("div", { className: "profile-actions" });
-  // Kiro and Antigravity profiles are private and standalone: the server refuses to share them.
-  actions.append(actionButton("Check status", "provider-profile-check", checkStatus, { icon: "refresh" }), ...(profile.provider === "pi" ? [] : [signIn, signOut]), ...(standalone ? [] : [share]), remove);
+  // Antigravity profiles are private and standalone: the server refuses to share them.
+  actions.append(actionButton("Check status", "provider-profile-check", checkStatus, { icon: "refresh" }), ...(profile.provider === "pi" ? [] : [signIn, signOut]), ...(profile.provider === "antigravity" ? [] : [share]), remove);
   card.append(head, status);
   // A Pi provider's key is asked for below the provider it is for, where the user just clicked Connect.
   if (profile.provider === "pi") card.append(createPiProfileProviderEditor(profile, login, (state, settled) => showLogin(profile, login, state, settled), checkStatus).root);
