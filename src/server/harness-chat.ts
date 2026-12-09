@@ -1061,7 +1061,22 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
   let completed = false;
   try {
     if (allocationOwner) await assertAllocationRecovery(connection, queued, allocationOwner, readRoutingState(queueKey(connection)).mode === "manual");
-    const teamTurn = await teamQueuedTurn(connection.project.id, connection.conversationId, queued.requestId, queued.author?.accountId, queued.automationProfile?.accountId, queued.messageText);
+    let teamTurn: Awaited<ReturnType<typeof teamQueuedTurn>>;
+    try {
+      teamTurn = await teamQueuedTurn(connection.project.id, connection.conversationId, queued.requestId, queued.author?.accountId, queued.automationProfile?.accountId, queued.messageText);
+    } catch (error) {
+      if (!(error instanceof AssignmentStoppedError)) throw error;
+      // The team work stopped while its prompt waited here (cancelled, or held after a restart with the group told to /retry).
+      // The prompt is retired, never replayed, only its own waiter hears why, and the queue moves on. Failing the drain
+      // instead broadcast the refusal, which ended every other team turn waiting in this conversation, and left the prompt
+      // in place to refuse the next one the same way.
+      // fix: "Team chief turn failed Error: Team assignment stopped without a result" (Contigos 2.366.37, 2026-12-09).
+      await writable(connection);
+      claimQueuedPrompt(queued.id);
+      publish(connection, { type: "promptFailed", queueId: queued.id, error: chatErrorMessage(error) });
+      refreshHarnessPromptQueue(connection);
+      return;
+    }
     if (teamTurn && (queued.settings?.harnessId !== teamTurn.profile.executionSettings?.harnessId || queued.settings?.provider !== teamTurn.profile.executionSettings?.provider || queued.settings?.modelId !== teamTurn.profile.executionSettings?.modelId)) throw new Error('Team queue settings do not match the configured role');
     if (teamTurn && queued.scheduledAutoRespond) throw new Error('Team turns cannot enable automatic responses');
     if (queued.scheduledAutoRespond) {
