@@ -1,0 +1,34 @@
+name: Full tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Full tests (${{ matrix.shard }}/4)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      TEST_SHARD_INDEX: ${{ matrix.shard }}
+      TEST_SHARD_COUNT: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+          cache: npm
+          cache-dependency-path: npm-shrinkwrap.json
+      - name: Reject private dependency URLs before installation
+        run: node scripts/check-public-dependencies.mjs npm-shrinkwrap.json
+      - run: npm ci --no-audit
+      # Tests that call the agent CLIs need dist.
+      - run: npm run build
+      - run: node scripts/ci-test.mjs
+        timeout-minutes: 30

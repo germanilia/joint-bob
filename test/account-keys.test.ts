@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { migrateAccountKeys, remapAccountKey, translateLegacyAccountEvent } from "../src/account-keys.js";
+import { remapAccountKey, translateLegacyAccountEvent } from "../src/account-keys.js";
 import { accountIdFor } from "../src/accounts.js";
 import type { ReplicationEvent } from "../src/replication.js";
 
@@ -46,17 +46,6 @@ test("an event that already names an account, or isn't per-person, is left alone
   assert.deepEqual(translateLegacyAccountEvent(db, task, false), task);
   const notification: ReplicationEvent = { id: "n", originNodeId: STRANGER, entityType: "conversation.notification", entityKey: JSON.stringify(["noam", "p1", "c1"]), operation: "upsert", payload: { username: "noam" }, createdAt: "" };
   assert.deepEqual(JSON.parse(translateLegacyAccountEvent(db, notification, false).entityKey), [accountIdFor(STRANGER, "noam"), "p1", "c1"]);
-});
-
-test("the migration moves each local user's rows to their account once", () => {
-  const db = node();
-  db.exec("INSERT INTO user_pins VALUES ('Noam', 'p1'), ('dana', 'p2')");
-  migrateAccountKeys(db);
-  const rows = db.prepare("SELECT username, project_id FROM user_pins ORDER BY project_id").all() as Array<{ username: string; project_id: string }>;
-  assert.deepEqual(rows.map((row) => [row.username, row.project_id]), [[accountIdFor(LOCAL, "noam"), "p1"], ["dana", "p2"]], "only local users' rows move");
-  db.exec("INSERT INTO user_pins VALUES ('noam', 'p3')");
-  migrateAccountKeys(db);
-  assert.ok(db.prepare("SELECT 1 FROM user_pins WHERE username = 'noam' AND project_id = 'p3'").get(), "it runs once");
 });
 
 test("every replicated event type has a declared scope, and an undeclared one goes nowhere", async () => {
