@@ -32,7 +32,7 @@ import { kiroThinkingLevels as levels } from "./models.js";
 import { projectProviderProfile } from "../../provider-profiles/service.js";
 import { useProviderProfile } from "../../provider-profiles/execution.js";
 import type { ProviderProfile } from "../../provider-profiles/store.js";
-import { kiroProfileLaunch, prepareKiroProfile, kiroProfileEnvironment, kiroProfileLoginState, kiroProfileAuthBusy } from "../../kiro-profiles/native.js";
+import { kiroProfileLaunch, prepareKiroProfile, kiroProfileEnvironment, kiroProfileApiKey, kiroProfileLoginState, kiroProfileAuthBusy } from "../../kiro-profiles/native.js";
 import { actingAccount } from "../../account-context.js";
 import { adminAccountId } from "../../ownership.js";
 import { listAccessibleProviderProfiles } from "../../provider-profiles/store.js";
@@ -214,7 +214,7 @@ class KiroSession implements HarnessSession {
       KIRO_HOME: runtimeSettings().configPath,
       KIRO_NO_AUTO_UPDATE: "1",
     };
-    return this.profile ? kiroProfileEnvironment(environment, await prepareKiroProfile(this.profile)) : environment;
+    return this.profile ? kiroProfileEnvironment(environment, await prepareKiroProfile(this.profile), await kiroProfileApiKey(this.profile)) : environment;
   }
 
   async prompt(input: HarnessPrompt): Promise<void> { return this.withProfile(() => this.promptWithProfile(input)); }

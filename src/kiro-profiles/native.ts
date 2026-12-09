@@ -1,5 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { currentRuntime, grantProjectFolder, runtimeExec, spawnInRuntime } from "../account-runtime.js";
@@ -19,7 +19,7 @@ export function kiroProfileAuthBusy(profile: ProviderProfile): boolean {
   return signingOut.has(profile.id) || logins.get(profile.id)?.status.state === "waiting";
 }
 export function kiroProfileDirectory(profile: ProviderProfile): string {
-  if (profile.provider !== "kiro" || !profile.kiro) throw new Error("Expected Kiro IAM Identity Center profile");
+  if (profile.provider !== "kiro" || !profile.kiro) throw new Error("Expected Kiro profile");
   return path.join(resolveDataDirectory(), "kiro-profile-auth", profile.id);
 }
 export async function prepareKiroProfile(profile: ProviderProfile) {
@@ -33,9 +33,24 @@ export async function prepareKiroProfile(profile: ProviderProfile) {
   await grantProjectFolder(currentRuntime(), root);
   return paths;
 }
-export function kiroProfileEnvironment(inherited: NodeJS.ProcessEnv, paths: Awaited<ReturnType<typeof prepareKiroProfile>>): NodeJS.ProcessEnv {
-  const { KIRO_API_KEY: _apiKey, KIRO_TEST_DB_PATH: _testDatabase, ...environment } = inherited;
-  return { ...environment, ...paths, BROWSER: "true", KIRO_NO_AUTO_UPDATE: "1" };
+export function kiroProfileEnvironment(inherited: NodeJS.ProcessEnv, paths: Awaited<ReturnType<typeof prepareKiroProfile>>, apiKey?: string): NodeJS.ProcessEnv {
+  const { KIRO_API_KEY: _ambientKey, KIRO_TEST_DB_PATH: _testDatabase, ...environment } = inherited;
+  return { ...environment, ...paths, BROWSER: "true", KIRO_NO_AUTO_UPDATE: "1", ...(apiKey ? { KIRO_API_KEY: apiKey } : {}) };
+}
+function usesApiKey(profile: ProviderProfile): boolean {
+  return profile.kiro !== undefined && "apiKey" in profile.kiro;
+}
+function kiroApiKeyFile(profile: ProviderProfile): string {
+  return path.join(kiroProfileDirectory(profile), "api-key");
+}
+/** The saved key of an API-key profile; it reaches Kiro only as KIRO_API_KEY in the child's environment, never as an argument. */
+export async function kiroProfileApiKey(profile: ProviderProfile): Promise<string | undefined> {
+  if (!usesApiKey(profile)) return undefined;
+  try { return (await readFile(kiroApiKeyFile(profile), "utf8")).trim(); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
 }
 export async function kiroProfileLaunch(profile: ProviderProfile, inherited: NodeJS.ProcessEnv, args: string[]) {
   if (!getSettings().kiroEnabled) throw new Error("Kiro is disabled on this node");
@@ -44,7 +59,7 @@ export async function kiroProfileLaunch(profile: ProviderProfile, inherited: Nod
   // The OS-account helper deliberately sets HOME. Override it inside that account,
   // not outside the machine wall; no authentication values are command arguments.
   return { command: "/usr/bin/env", args: [...Object.entries(paths).map(([key, value]) => `${key}=${value}`), executable, ...args],
-    env: kiroProfileEnvironment(inherited, paths), paths };
+    env: kiroProfileEnvironment(inherited, paths, await kiroProfileApiKey(profile)), paths };
 }
 async function run(profile: ProviderProfile, args: string[]): Promise<void> {
   const launch = await kiroProfileLaunch(profile, process.env, args);
@@ -53,6 +68,10 @@ async function run(profile: ProviderProfile, args: string[]): Promise<void> {
 }
 export async function kiroProfileLoginState(profile: ProviderProfile): Promise<{ signedIn: boolean; message: string }> {
   if (!getSettings().kiroEnabled) return { signedIn: false, message: "Kiro is disabled on this node" };
+  if (usesApiKey(profile)) {
+    const saved = Boolean(await kiroProfileApiKey(profile));
+    return { signedIn: saved, message: saved ? "Kiro API key is saved on this node" : "Sign in on this node" };
+  }
   try {
     await run(profile, ["whoami", "--format", "json"]);
     return { signedIn: true, message: "Kiro IAM Identity Center is signed in on this node" };
@@ -79,12 +98,14 @@ function readDeviceUrl(text: string): string | undefined {
 export async function startKiroProfileLogin(profile: ProviderProfile): Promise<ProfileLoginStatus> {
   if (profileBusy(profile.id)) throw new Error("This Kiro profile is busy. Wait for its current turn to finish.");
   if (kiroProfileAuthBusy(profile)) throw new Error("Kiro authentication is already in progress");
+  const config = profile.kiro!;
+  if ("apiKey" in config) return startApiKeyEntry(profile);
   const login: { status: ProfileLoginStatus; child?: ChildProcessWithoutNullStreams } = { status: { state: "waiting", message: "Preparing Kiro IAM Identity Center sign-in" } };
   logins.set(profile.id, login);
   let launch: Awaited<ReturnType<typeof kiroProfileLaunch>>;
   try {
-    launch = await kiroProfileLaunch(profile, process.env, ["login", "--license", "pro", "--identity-provider", profile.kiro!.startUrl,
-      "--region", profile.kiro!.region, "--use-device-flow"]);
+    launch = await kiroProfileLaunch(profile, process.env, ["login", "--license", "pro", "--identity-provider", config.startUrl,
+      "--region", config.region, "--use-device-flow"]);
   } catch {
     login.status = { state: "failed", message: "Kiro sign-in could not start on this node" };
     return structuredClone(login.status);
@@ -116,6 +137,30 @@ export async function startKiroProfileLogin(profile: ProviderProfile): Promise<P
   });
   return structuredClone(login.status);
 }
+function startApiKeyEntry(profile: ProviderProfile): ProfileLoginStatus {
+  const login: { status: ProfileLoginStatus } = { status: { state: "waiting", message: "Paste your Kiro API key", prompt: { type: "input", message: "Kiro API key" } } };
+  logins.set(profile.id, login);
+  const timeout = setTimeout(() => { if (logins.get(profile.id) === login && login.status.state === "waiting") login.status = { state: "failed", message: "Kiro sign-in timed out. Start again." }; }, 15 * 60_000);
+  timeout.unref();
+  return structuredClone(login.status);
+}
+/** Saves the key only after Kiro accepts it, so a mistyped key never replaces a working one or looks signed in. */
+export async function answerKiroProfileLogin(profile: ProviderProfile, apiKey: string): Promise<void> {
+  const login = logins.get(profile.id);
+  if (!usesApiKey(profile) || !login || login.status.state !== "waiting" || !login.status.prompt) throw new Error("No Kiro API key is being requested");
+  const key = apiKey.trim();
+  const launch = await kiroProfileLaunch(profile, process.env, ["chat", "--no-interactive", "--list-models", "--format", "json"]);
+  const wrapped = runtimeExec(launch.command, launch.args, { ...launch.env, KIRO_API_KEY: key });
+  try { await execute(wrapped.command, wrapped.args, { env: wrapped.env, timeout: 60_000, maxBuffer: 1024 * 1024 }); }
+  catch {
+    login.status = { state: "failed", message: "Kiro did not accept this API key. Check it and start again." };
+    return;
+  }
+  const file = kiroApiKeyFile(profile);
+  await writeFile(file, `${key}\n`, { mode: 0o600 });
+  await chmod(file, 0o600);
+  login.status = { state: "complete", message: "Kiro API key saved on this node" };
+}
 export async function cancelKiroProfileLogin(profile: ProviderProfile): Promise<void> {
   const login = logins.get(profile.id);
   if (!login || login.status.state !== "waiting") throw new Error("No Kiro sign-in is in progress");
@@ -126,7 +171,11 @@ export async function logoutKiroProfile(profile: ProviderProfile): Promise<void>
   if (profileBusy(profile.id)) throw new Error("This Kiro profile is busy. Wait for its current turn to finish.");
   if (kiroProfileAuthBusy(profile)) throw new Error("Kiro authentication is already in progress");
   signingOut.add(profile.id);
-  try { await run(profile, ["logout"]); logins.delete(profile.id); }
+  try {
+    if (usesApiKey(profile)) await rm(kiroApiKeyFile(profile), { force: true });
+    else await run(profile, ["logout"]);
+    logins.delete(profile.id);
+  }
   catch { throw new Error("Could not sign out of this Kiro profile on this node"); }
   finally { signingOut.delete(profile.id); }
 }

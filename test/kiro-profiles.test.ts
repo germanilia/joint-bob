@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, chmod, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, chmod, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { test } from "node:test";
@@ -78,5 +78,47 @@ if(process.argv[2]==='login'){
   } finally {
     updateSettings({ runtimes: { ...getSettings().runtimes, kiro: previous } });
     await rm(root,{recursive:true,force:true});
+  }
+});
+
+test("Kiro API-key profiles verify the key, keep it private on this node and pass it only through the environment", async () => {
+  assert.throws(() => createProviderProfile("kiro-owner", { provider: "kiro", label: "Bad", kiro: { apiKey: false } }));
+  const profile = createProviderProfile("kiro-owner", { provider: "kiro", label: "Kiro key", kiro: { apiKey: true } });
+  assert.deepEqual(profile.kiro, { apiKey: true });
+  const root = await mkdtemp(path.join(os.tmpdir(), "kiro-profile-key-"));
+  const executable = path.join(root, "kiro-fixture.mjs");
+  const previous = getSettings().runtimes.kiro;
+  await writeFile(executable, `#!${process.execPath}
+if(process.argv[2]==='chat')process.exit(process.env.KIRO_API_KEY==='good-key'?0:1);
+process.exit(2);
+`);
+  await chmod(executable, 0o700);
+  updateSettings({ runtimes: { ...getSettings().runtimes, kiro: { ...previous, executable } } });
+  try {
+    const native = await import("../src/kiro-profiles/native.js");
+    const { profileLoginState, logoutProfile } = await import("../src/provider-profiles/service.js");
+    assert.equal((await profileLoginState(profile)).signedIn, false);
+    const started = await native.startKiroProfileLogin(profile);
+    assert.equal(started.state, "waiting");
+    assert.equal(started.prompt?.message, "Kiro API key");
+    await native.answerKiroProfileLogin(profile, "wrong-key");
+    assert.equal(native.kiroProfileLoginStatus(profile)?.state, "failed");
+    assert.doesNotMatch(JSON.stringify(native.kiroProfileLoginStatus(profile)), /wrong-key/);
+    assert.equal((await profileLoginState(profile)).signedIn, false);
+    await native.startKiroProfileLogin(profile);
+    await native.answerKiroProfileLogin(profile, "good-key");
+    assert.equal(native.kiroProfileLoginStatus(profile)?.state, "complete");
+    assert.doesNotMatch(JSON.stringify(native.kiroProfileLoginStatus(profile)), /good-key/);
+    assert.equal((await profileLoginState(profile)).signedIn, true);
+    const launch = await native.kiroProfileLaunch(profile, { KIRO_API_KEY: "ambient-key", PATH: "/bin" }, ["whoami"]);
+    assert.equal(launch.env.KIRO_API_KEY, "good-key");
+    assert.doesNotMatch(launch.args.join(" "), /good-key|ambient-key/);
+    assert.equal((await stat(path.join(native.kiroProfileDirectory(profile), "api-key"))).mode & 0o777, 0o600);
+    await logoutProfile(profile);
+    assert.equal((await profileLoginState(profile)).signedIn, false);
+    assert.equal((await native.kiroProfileLaunch(profile, { KIRO_API_KEY: "ambient-key" }, ["whoami"])).env.KIRO_API_KEY, undefined);
+  } finally {
+    updateSettings({ runtimes: { ...getSettings().runtimes, kiro: previous } });
+    await rm(root, { recursive: true, force: true });
   }
 });

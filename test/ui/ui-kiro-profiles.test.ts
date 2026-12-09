@@ -20,7 +20,7 @@ test("Kiro profiles sit beside the other providers, sign in natively, stay out o
 import fs from 'node:fs';import path from 'node:path';
 const marker=path.join(process.env.HOME,'fixture-login');
 if(process.argv.includes('--version'))process.exit(0);
-if(process.argv.includes('--list-models')){console.log(JSON.stringify({models:[{model_id:'fixture-model',model_name:'Fixture model'}]}));process.exit(0)}
+if(process.argv.includes('--list-models')){if(process.env.KIRO_API_KEY==='bad-key')process.exit(1);console.log(JSON.stringify({models:[{model_id:'fixture-model',model_name:'Fixture model'}]}));process.exit(0)}
 if(process.argv.includes('whoami'))process.exit(fs.existsSync(marker)?0:1);
 if(process.argv.includes('logout')){fs.rmSync(marker,{force:true});process.exit(0)}
 if(process.argv.includes('login')){console.log('Open https://device.sso.us-east-1.amazonaws.com/?user_code=ABCD-EFGH');console.log('Confirmation code: ABCD-EFGH');console.error('fixture-private-provider-output');setInterval(()=>{if(fs.existsSync(${JSON.stringify(path.join(root,'release-login'))})){fs.writeFileSync(marker,'fixture-token');process.exit(0)}},100)}
@@ -109,4 +109,25 @@ if(process.argv.includes('login')){console.log('Open https://device.sso.us-east-
   assert.equal((await cleared).status(),200);
   const after=await (await page.request.get(`${node.url}/api/provider-profiles`)).json();
   assert.equal(after.selections.some((item:{provider:string})=>item.provider==='kiro'),false);
+
+  // An API-key profile asks for the key after it is added and saves it only once Kiro accepts it.
+  await page.getByTestId('provider-profiles-tab-profiles').click();
+  await page.getByTestId('provider-profile-provider-kiro').click();
+  await page.getByTestId('provider-profile-label').fill('Kiro key');
+  await page.getByTestId('kiro-profile-method').selectOption('api-key');
+  assert.equal(await page.getByTestId('kiro-profile-start-url').isHidden(),true);
+  await page.getByTestId('provider-profile-add').click();
+  const keyed=page.getByTestId('provider-profile-row').filter({hasText:'Kiro key'});
+  await keyed.waitFor();
+  assert.match(await keyed.innerText(),/API key/);
+  await keyed.getByTestId('provider-profile-signin').click();
+  await keyed.getByTestId('provider-profile-login-answer').fill('bad-key');
+  await keyed.getByTestId('provider-profile-login-continue').click();
+  await keyed.getByTestId('provider-profile-login').filter({hasText:'Kiro did not accept this API key'}).waitFor();
+  await keyed.getByTestId('provider-profile-status').filter({hasText:'Not signed in'}).waitFor();
+  await keyed.getByTestId('provider-profile-signin').click();
+  await keyed.getByTestId('provider-profile-login-answer').fill('good-key');
+  await keyed.getByTestId('provider-profile-login-continue').click();
+  await keyed.getByTestId('provider-profile-status').filter({hasText:'Signed in on this node'}).waitFor();
+  assert.doesNotMatch(await keyed.innerText(),/good-key|bad-key/);
 });
