@@ -184,7 +184,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   recoverMerges()
     .then(async () => {
       await recoverInterruptedTurns();
-      await reconcileAssistantRecoveryReceipts();
       await cleanupAbandonedByTheWayConversations();
       const retired = await retireUnreachableConversationWorkAfterRestart();
       if (retired) console.log(`Retired ${retired} agent run(s) whose dashboard did not survive the restart`);
@@ -210,7 +209,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       idle: () => !flags.updatePreparing && ![...harnessSessions.values()].some(harnessSessionBusy),
       restart: async () => { await prepareForUpdate(); process.exit(0); },
     });
-    void import('./assistant-teams/assignments.js').then(({ startTeamWork }) => startTeamWork()).catch(error => console.error('Team work recovery failed', error));
+    void reconcileAssistantRecoveryReceipts().then(() => import('./assistant-teams/assignments.js')).then(({ startTeamWork }) => startTeamWork()).catch(error => console.error('Team work recovery failed', error));
     void import('./server/team-notices.js').then(({ startTeamNotices }) => startTeamNotices()).catch(error => console.error('Team notices failed to start', error));
     void import('./server/team-follows.js').then(({ watchLocalTeamFollows }) => watchLocalTeamFollows()).catch(error => console.error('Team follows failed to start', error));
     void recoverAutoResponders().catch(error => console.error("Auto reply recovery failed", error));

@@ -31,7 +31,8 @@ test("restart reports a stranded local webhook command without relaunching it", 
   await recoverWebhookRuns();
   assert.equal(automationRunOf(db, interrupted)?.status, "interrupted");
   assert.match(automationRunOf(db, interrupted)?.error ?? "", /outcome uncertain/i);
-  for (const id of [otherNode, assistant, agent, newCommand]) assert.equal(automationRunOf(db, id)?.status, "running");
+  for (const id of [otherNode, newCommand]) assert.equal(automationRunOf(db, id)?.status, "running");
+  for (const id of [assistant, agent]) assert.equal(automationRunOf(db, id)?.status, "interrupted");
 });
 
 for (const trigger of ["webhook", "schedule"] as const) test(`restart follows the original supervised ${trigger} command without launching it again`, async () => {

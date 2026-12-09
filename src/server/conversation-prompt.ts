@@ -5,7 +5,8 @@ import { automationRunError } from "../automation-completion.js";
 import { getClusterNode } from "../cluster.js";
 import { getConversationRecord, listConversationSegments } from "../conversation-records.js";
 import { getConversationOwnership } from "../conversation-ownership.js";
-import { cancelQueuedPrompt, listQueuedPrompts, pendingQueueKeys, pendingRequestQueue, promptQueuePaused } from "../prompt-queue.js";
+import { cancelQueuedPrompt, listQueuedPrompts, pendingQueueKeys, pendingRequestQueue, promptQueuePaused, setPromptQueuePaused } from "../prompt-queue.js";
+import { recordTurnFailure } from "../turn-failures.js";
 import { runtimeSocketHeaders } from "./runtime-peers.js";
 import { encodeAuthor, type MessageAuthor } from "../message-authors.js";
 import { findHarnessSession, harnessSessionBusy } from "./harness-sessions.js";
@@ -157,6 +158,11 @@ export async function wakePersistedConversationQueue(projectId: string, conversa
   const { id: local } = await getClusterNode();
   const owner = await getConversationOwnership(segment.engine, segment.sessionId);
   if (owner ? owner.status !== "owned" || owner.ownerNodeId !== local : segment.originNodeId !== local) return undefined;
+  if (prompt.bypassGuardian) {
+    setPromptQueuePaused(key, true);
+    recordTurnFailure(segment.engine as HarnessId, segment.sessionId, "The earlier safety bypass cannot be reused after a restart or handoff. Review the queued request before continuing.");
+    return undefined;
+  }
   if (prompt.automationProfile && prompt.automationProfile.nodeId !== local) return undefined;
   const target = { conversationId, sessionId: segment.sessionId, engine: segment.engine as HarnessId };
   if (recoveringQueues.has(key)) return target;

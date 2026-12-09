@@ -149,7 +149,7 @@ async function checkTurnCheckpoint(record: UpdateRecoveryRecord, key: string): P
     throw new Error("The previous harness process is still running. Check its tasks before continuing.");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ESRCH" && !(code === "EPERM" && process.platform === "darwin")) throw error;
+    if (code !== "ESRCH" && !(code === "EPERM" && process.platform === "darwin" && record.processGroupId > 0)) throw error;
   }
   if (!record.sessionPath) throw new Error("The restart interrupted dispatch before its transcript was saved");
   const messages = await (record.engine === "claude" ? loadClaudeMessages(record.sessionPath, { includeToolCalls: true })

@@ -93,8 +93,12 @@ export async function recoverWebhookRuns(): Promise<void> {
   for (const state of await listActiveAutoResponders()) {
     const requestId = state.sourceRequestId;
     if (!requestId || attached.has(requestId) || !isOpenWebhookRun(db, requestId)) continue;
+    attached.add(requestId);
     void followRecoveredRun(state)
       .then((error) => transitionAutomationExecution(db, requestId, error ? "failed" : "succeeded", error?.message ?? null))
       .catch((error) => console.error("Webhook run recovery failed", error));
+  }
+  for (const { request_id } of stranded) if (!attached.has(request_id)) {
+    transitionAutomationExecution(db, request_id, "interrupted", "The node restarted before the webhook run recorded an outcome. Check what ran before retrying.");
   }
 }
