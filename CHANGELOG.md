@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.46 — 2026-12-09
+
+- **A signed-out Kiro is a warning, not an error:** before each Kiro turn that uses the machine's own Kiro sign-in, Joint Bob runs `kiro-cli whoami`. On a Mac where Kiro was signed out, that check failed with a bare "Command failed: …/kiro-cli whoami", so the page showed a red error and sent it as an error report. A signed-out Kiro now says "Kiro is not signed in on this node" with how to fix it (run `kiro-cli login` on that machine, or choose a signed-in Kiro profile for the project in Settings → Profiles, then press Force start); the page shows it as a warning, the message stays queued and nothing is reported. Any other way the check fails is still reported.
+
 ## 2.366.45 — 2026-12-09
 
 - **A team member's conversation no longer gets stuck behind a wait result:** on the Contigos node the release manager armed a conversation wait (`joint-bob-task wait`) for a regression run and ended its turn. When the run finished, the wait result was queued in its team conversation, but only team work runs there, so the queue refused it, kept it at the front and sent the refusal to everything waiting in the conversation. Every later request to the release manager on that subject then stopped with "Team conversation requires a live assignment" and was sent as an error report. A prompt that no team work issued (a wait result, a sign-in continuation, a person's own message) is now taken out of the queue without being run, only its own sender hears why, and the next team request runs. Team members can no longer arm a wait: the command tells them to wait within the turn or report what is still pending, because their answer goes back when the turn ends.
