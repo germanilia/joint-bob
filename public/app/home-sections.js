@@ -1239,7 +1239,7 @@ function renderDashboards() {
     ],
   });
 
-  const existingFrame = host.querySelector('[data-testid="home-dashboard-frame"]');
+  const existingOverview = host.querySelector('[data-testid="home-dashboard-overview"]');
   const nodes = [head];
 
   if (dashboardState.formMode) {
@@ -1319,7 +1319,7 @@ function renderDashboards() {
   }
 
   if (dashboardState.overview.length) {
-    const overviewBox = element("div", "ws-home-dash-overview");
+    const overviewBox = existingOverview ?? element("div", "ws-home-dash-overview");
     overviewBox.dataset.testid = "home-dashboard-overview";
 
     const bar = element("div", "ws-home-dash-bar");
@@ -1404,35 +1404,14 @@ function renderDashboards() {
       controls.append(del);
     }
     bar.append(controls);
-    overviewBox.append(bar);
-
-    const stage = element("div", "ws-home-dash-stage");
-    stage.dataset.testid = "home-dashboard-stage";
-    if (active?.status === "building") {
-      stage.append(element("p", "ws-empty", "Bob is building this dashboard. It will appear here when ready, or press Edit to follow it in the Dashboard Editor."));
-      dashboardState.frameKey = "";
-    } else if (active?.status === "draft") {
-      stage.append(element("p", "ws-empty", "This dashboard is still a draft. Press Edit to continue building and saving it in the Dashboard Editor."));
-      dashboardState.frameKey = "";
-    } else if (active && detail) {
-      const theme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
-      const key = `${active.id}:${detail.definitionDigest}:${detail.lastRefresh?.at ?? ""}:${detail.approved}:${theme}`;
-      if (key === dashboardState.frameKey && existingFrame) {
-        stage.append(existingFrame);
-      } else {
-        dashboardState.frameKey = key;
-        const frame = element("iframe", "ws-home-dash-frame");
-        frame.dataset.testid = "home-dashboard-frame";
-        frame.setAttribute("sandbox", "allow-scripts");
-        frame.setAttribute("referrerpolicy", "no-referrer");
-        frame.title = active.title || "Overview dashboard";
-        frame.src = `${dashboardPath(active, "/frame")}?${hostQuery(active)}&theme=${theme}&v=${Date.now()}`;
-        stage.append(frame);
-      }
-    } else if (active) {
-      stage.append(element("p", "ws-empty", "Loading dashboard…"));
+    const stage = existingOverview?.lastElementChild ?? element("div", "ws-home-dash-stage");
+    if (existingOverview) {
+      existingOverview.firstElementChild.replaceWith(bar);
+    } else {
+      stage.dataset.testid = "home-dashboard-stage";
+      overviewBox.append(bar, stage);
     }
-    overviewBox.append(stage);
+    renderDashboardStage(stage, active, detail);
     nodes.push(overviewBox);
   }
 
@@ -1484,7 +1463,42 @@ function renderDashboards() {
     nodes.push(grid);
   }
 
-  host.replaceChildren(...nodes);
+  const overviewIndex = nodes.indexOf(existingOverview);
+  if (overviewIndex === -1) {
+    host.replaceChildren(...nodes);
+  } else {
+    // Moving the overview or its stage disconnects and reloads the iframe.
+    const oldNodes = [...host.children];
+    existingOverview.before(...nodes.slice(0, overviewIndex));
+    existingOverview.after(...nodes.slice(overviewIndex + 1));
+    for (const node of oldNodes) if (node !== existingOverview) node.remove();
+  }
+}
+
+function renderDashboardStage(stage, active, detail) {
+  if (active?.status === "ready" && detail) {
+    const theme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+    const key = `${active.id}:${detail.definitionDigest}:${detail.lastRefresh?.at ?? ""}:${detail.approved}:${theme}`;
+    if (key === dashboardState.frameKey && stage.querySelector("iframe")) return;
+
+    dashboardState.frameKey = key;
+    const frame = element("iframe", "ws-home-dash-frame");
+    frame.dataset.testid = "home-dashboard-frame";
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.setAttribute("referrerpolicy", "no-referrer");
+    frame.title = active.title || "Overview dashboard";
+    frame.src = `${dashboardPath(active, "/frame")}?${hostQuery(active)}&theme=${theme}&v=${Date.now()}`;
+    stage.replaceChildren(frame);
+    return;
+  }
+
+  dashboardState.frameKey = "";
+  const text = active?.status === "building"
+    ? "Bob is building this dashboard. It will appear here when ready, or press Edit to follow it in the Dashboard Editor."
+    : active?.status === "draft"
+      ? "This dashboard is still a draft. Press Edit to continue building and saving it in the Dashboard Editor."
+      : "Loading dashboard…";
+  stage.replaceChildren(...(active ? [element("p", "ws-empty", text)] : []));
 }
 
 /* ---------- lifecycle ---------- */

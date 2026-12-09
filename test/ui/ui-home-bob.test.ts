@@ -120,7 +120,7 @@ test("Home nav button sits above Inbox and Home lets you pick Activity, Automati
   // Home button sits directly above Inbox in the left sidebar.
   const homeNav = page.getByTestId("workspace-nav-home-button");
   const inboxNav = page.getByTestId("workspace-inbox-button");
-  assert.equal(await homeNav.isVisible(), true);
+  await homeNav.waitFor({ state: "visible" });
   const homeBox = (await homeNav.boundingBox())!;
   const inboxBox = (await inboxNav.boundingBox())!;
   assert.ok(homeBox.y + homeBox.height <= inboxBox.y + 2, `Home button (${homeBox.y}) sits above Inbox (${inboxBox.y})`);
@@ -207,13 +207,16 @@ test("Home nav button sits above Inbox and Home lets you pick Activity, Automati
       }],
     },
   }));
+  const refreshedAt = new Date(Date.now() - 5 * 60_000).toISOString();
+  let dashboardDigest = "abc";
+  let projectDashboardBuilding = true;
   await page.route("**/api/dashboards/ov-1?*", (route) => route.fulfill({
     json: {
       dashboard: {
         id: "ov-1", title: "Daily Pulse", entity: { kind: "account", id: "acct-1" }, hostProjectId: "p1",
-        origin: "own", ownerNodeId: "node-local", canEdit: true, definitionDigest: "abc", saved: true, active: true,
+        origin: "own", ownerNodeId: "node-local", canEdit: true, definitionDigest: dashboardDigest, saved: true, active: true,
         approved: true, running: null, refreshMethod: "script", hasDraft: false, draftHasPage: true,
-        lastRefresh: { ok: true, at: new Date(Date.now() - 5 * 60_000).toISOString() },
+        lastRefresh: { ok: true, at: refreshedAt },
       },
       messages: [],
       runLog: "",
@@ -221,13 +224,13 @@ test("Home nav button sits above Inbox and Home lets you pick Activity, Automati
   }));
   await page.route("**/api/dashboards/ov-1/frame*", (route) => route.fulfill({
     contentType: "text/html",
-    body: "<!doctype html><html><body><h1>Pulse OK</h1></body></html>",
+    body: `<!doctype html><html><body><h1>Pulse ${dashboardDigest}</h1><input aria-label="Note"></body></html>`,
   }));
   await page.route("**/api/control-center/dashboards", (route) => route.fulfill({
     json: {
       dashboards: [{
         id: "proj-dash-1", title: "Release Health", group: "project", projectId: "p1", projectName: "Joint Bob",
-        hostProjectId: "p1", entity: { kind: "project", id: "p1" }, status: "ready", madeBy: "bob", refreshMethod: "script",
+        hostProjectId: "p1", entity: { kind: "project", id: "p1" }, status: projectDashboardBuilding ? "building" : "ready", madeBy: "bob", refreshMethod: "script",
         publishedAt: new Date(Date.now() - 12 * 60_000).toISOString(), origin: "own", approved: true, canChange: true,
       }],
     },
@@ -255,8 +258,22 @@ test("Home nav button sits above Inbox and Home lets you pick Activity, Automati
 
   await page.getByTestId("home-tab-dashboard").click();
   await page.getByTestId("home-section-dashboard").waitFor({ state: "visible" });
-  await page.getByTestId("home-dashboard-frame").waitFor();
-  assert.match(await page.getByTestId("home-dashboard-cards").innerText(), /Release Health/);
+  const dashboard = page.getByTestId("home-dashboard-frame").contentFrame();
+  const projectCard = page.getByTestId("home-dashboard-card").filter({ hasText: "Release Health" });
+  await projectCard.getByText("Bob is building it…").waitFor();
+  await dashboard.getByRole("heading", { name: "Pulse abc" }).waitFor();
+
+  // Polling another dashboard must not reload the open report or discard its state.
+  const note = dashboard.getByRole("textbox", { name: "Note" });
+  await note.fill("keep this");
+  projectDashboardBuilding = false;
+  await projectCard.getByText(/^Refreshed /).waitFor();
+  assert.equal(await note.inputValue(), "keep this", "polling reloaded the unchanged overview frame");
+
+  // A new published definition still loads into the frame.
+  dashboardDigest = "updated";
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("control-center-changed")));
+  await dashboard.getByRole("heading", { name: "Pulse updated" }).waitFor();
 
   // Editing the dashboard opens Joint Bob's interactive Dashboard Editor (creator mode).
   await page.getByTestId("home-dashboard-edit").click();
