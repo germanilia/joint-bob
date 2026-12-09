@@ -55,7 +55,7 @@ export const webhookInputSchema = z.object({
   /** Set exactly when the trigger is a schedule. */
   schedule: scheduleSchema.nullable().default(null),
   /** A second agent that keeps each run's conversation going, whatever started it. */
-  autoRespond: autoRespondConfigSchema.nullable().default(null),
+  autoRespond: z.lazy(() => autoRespondConfigSchema).nullable().default(null),
   /** Turn the automation off after a run fails. */
   pauseOnFailure: z.boolean().default(false),
   /** Files in a call (multipart parts, or a JSON `attachments` list) reach the conversation as attachments. */
@@ -405,6 +405,25 @@ export function onlyTurnsOff(saved: Webhook, input: WebhookInput): boolean {
 export function disableAutomation(db: DatabaseSync, id: string): void {
   ensureWebhookSchema(db);
   db.prepare("UPDATE webhooks SET enabled=0,updated_at=? WHERE id=?").run(new Date().toISOString(), id);
+}
+
+/** Keep trigger credentials, schedule and history when changing a deleted pool's assignments. */
+export function replaceAutomationPool(db: DatabaseSync, owner: string, poolId: string, replacementFor: (engine: string | null) => string | null): void {
+  ensureWebhookSchema(db);
+  const assigned = db.prepare(`SELECT id,engine,provider_pool_id,auto_respond FROM webhooks WHERE creator_account_id=? AND transferred=0
+    AND (provider_pool_id=? OR json_extract(auto_respond, '$.providerPoolId')=?)`).all(owner, poolId, poolId) as Array<{
+    id: string; engine: string | null; provider_pool_id: string | null; auto_respond: string | null;
+  }>;
+  const update = db.prepare("UPDATE webhooks SET provider_pool_id=?,auto_respond=?,enabled=CASE WHEN ? THEN 0 ELSE enabled END,updated_at=? WHERE id=?");
+  for (const row of assigned) {
+    const responder: WebhookInput["autoRespond"] = row.auto_respond ? JSON.parse(row.auto_respond) : null;
+    const pool = row.provider_pool_id === poolId ? replacementFor(row.engine) : row.provider_pool_id;
+    const responderUsesPool = responder?.providerPoolId === poolId;
+    const responderPool = responderUsesPool ? replacementFor(responder.harnessId) : null;
+    const pause = (row.provider_pool_id === poolId && !pool) || (responderUsesPool && !responderPool);
+    const config = responderUsesPool ? JSON.stringify({ ...responder, providerPoolId: responderPool }) : row.auto_respond;
+    update.run(pool, config, Number(pause), new Date().toISOString(), row.id);
+  }
 }
 
 export function deleteWebhook(db: DatabaseSync, id: string): boolean {

@@ -26,7 +26,7 @@ import { profileBusy } from "../../provider-profiles/execution.js";
 import { sendError } from "../http-auth.js";
 import { announceToAllClients } from "../realtime.js";
 import { app } from "../state.js";
-import { assignPoolAtManager, clearPoolAtManager } from "./cluster-v2.js";
+import { assignPoolAtManager, clearHostedPoolAssignments, clearPoolAtManager } from "./cluster-v2.js";
 
 const idSchema = z.string().uuid();
 const owner = (response: Response) => (response.locals.authSession as AuthSession).accountId;
@@ -130,9 +130,9 @@ app.put("/api/provider-profiles/pools/:id", route(async (request, response) => {
 app.delete("/api/provider-profiles/pools/:id", route(async (request, response) => {
   const accountId = owner(response), poolId = idSchema.parse(request.params.id);
   const pool = getSubscriptionPool(accountId, poolId), local = await getClusterNode(), db = await clusterV2Database();
-  if (assignedClusterPoolsForOwner(db, local.id, pool.id).length) throw new Error("Remove this pool's cluster assignments before deleting it");
+  await clearHostedPoolAssignments(db, local.id, pool.id);
   deleteSubscriptionPool(accountId, poolId);
-  db.prepare("DELETE FROM cluster_subscription_pool_grants WHERE pool_id=? AND account_id=?").run(poolId, accountId);
+  announceToAllClients({ type: "automationsChanged" }, accountId);
   response.json({ ok: true });
 }));
 app.get("/api/provider-profiles/:id/providers", route(async (request, response) => {

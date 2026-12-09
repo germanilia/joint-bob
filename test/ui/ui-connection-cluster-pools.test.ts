@@ -28,10 +28,16 @@ test("Connections show inherited cluster pools and count their provider coverage
   assert.match(await row.innerText(), /Contigos pool fixture/);
   assert.equal(await row.locator(".invalid").count(), 0, "an inherited pool does not need a local profile to be usable");
   assert.match(await page.getByTestId("provider-assignment-cluster-note").innerText(), /every.*member/i);
-  await tab.click();
-  await row.getByTestId("pool-assignment-remove").click();
+  await page.getByTestId("provider-profiles-tab-pools").click();
+  const pool = page.getByTestId("subscription-pool-card").filter({ hasText: "Contigos pool fixture" });
+  const remove = pool.getByTestId("subscription-pool-delete");
+  assert.equal(await remove.isEnabled(), true, "a pool assigned to the cluster can be deleted directly");
+  await remove.click();
+  await page.getByText(/clears these assignments: Relay rule for Contigos fixture/).waitFor();
   await page.getByTestId("confirm-accept-button").click();
-  await row.waitFor({ state: "detached" });
+  await pool.waitFor({ state: "detached" });
+  await page.getByTestId("provider-profiles-tab-assignments").click();
+  assert.equal(await row.count(), 0);
   const state = await page.evaluate(async id => {
     const { api } = await import("/app/api.js");
     return api(`/api/clusters/${id}/subscription-pool`);

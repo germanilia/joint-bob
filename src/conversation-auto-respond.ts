@@ -233,6 +233,20 @@ export async function listAutoResponders(): Promise<AutoRespondState[]> {
   return ((await database()).prepare("SELECT * FROM conversation_auto_responders WHERE status IN ('active', 'stopped')").all() as unknown as Row[]).map(fromRow);
 }
 
+export function replaceAutoResponderPool(db: DatabaseSync, owner: string, poolId: string, replacementFor: (engine: string) => string | null): void {
+  ensureAutoRespondSchema(db);
+  const rows = db.prepare(`SELECT * FROM conversation_auto_responders WHERE json_extract(config, '$.creatorAccountId')=?
+    AND json_extract(config, '$.providerPoolId')=?`).all(owner, poolId) as unknown as Row[];
+  for (const row of rows) {
+    const state = fromRow(row);
+    const replacement = replacementFor(state.harnessId);
+    const stop = state.status === "active" && !replacement;
+    write(db, { ...state, providerPoolId: replacement, retry: null, revision: state.revision + 1, updatedAt: new Date().toISOString(),
+      ...(stop ? { status: "stopped", stopKind: "responder-failed", stopReason: "The assigned pool was deleted and no compatible pool is available." } : {}),
+    });
+  }
+}
+
 export async function listActiveAutoResponders(): Promise<AutoRespondState[]> {
   return ((await database()).prepare("SELECT * FROM conversation_auto_responders WHERE status = 'active'").all() as unknown as Row[]).map(fromRow);
 }

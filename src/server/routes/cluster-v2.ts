@@ -6,7 +6,7 @@ import { pinnedClusterPublicKey, signClusterMessage, verifyClusterMessage } from
 import { applyMembershipSnapshot, closeMembershipCluster, createMembershipCluster, createMembershipInvitation, getMembershipSnapshot, removeMembershipMember, updateMembershipDescriptor, type MembershipInvitation, type SignedMembershipSnapshot } from "../../cluster-membership.js";
 import { getSharingCluster, listSharingClusterMembers, listSharingMemberships, setAutoShareProjects } from "../../cluster-sharing-policy.js";
 import { clusterV2Database } from "../../cluster-v2-store.js";
-import { clusterPoolGranted, setClusterPoolGrant, poolProfileProviderSchema, relayOfGroup, applyClusterSubscriptionPoolEvent, getClusterSubscriptionPool, setClusterSubscriptionPool, clearClusterSubscriptionPool, clusterPoolProfileAuthorized, parseClusterSubscriptionPoolAssignment, type ClusterSubscriptionPoolAssignment, type ClusterSubscriptionPoolManifest } from "../../provider-profiles/pool-sharing.js";
+import { clusterPoolGranted, setClusterPoolGrant, poolProfileProviderSchema, relayOfGroup, applyClusterSubscriptionPoolEvent, assignedClusterPoolsForOwner, getClusterSubscriptionPool, setClusterSubscriptionPool, clearClusterSubscriptionPool, clusterPoolProfileAuthorized, parseClusterSubscriptionPoolAssignment, type ClusterSubscriptionPoolAssignment, type ClusterSubscriptionPoolManifest } from "../../provider-profiles/pool-sharing.js";
 import { getSubscriptionPool, listSubscriptionPools } from "../../provider-profiles/pools.js";
 import { providerProfile } from "../../provider-profiles/store.js";
 import { ClusterV2HttpError } from "../../cluster-v2-errors.js";
@@ -198,6 +198,17 @@ export async function clearPoolAtManager(db: Awaited<ReturnType<typeof clusterV2
     await pushPoolAssignment();
     return assignment;
   } catch (error) { db.exec("ROLLBACK"); throw error; }
+}
+
+export async function clearHostedPoolAssignments(db: Awaited<ReturnType<typeof clusterV2Database>>, localNodeId: string, poolId: string): Promise<void> {
+  for (const { clusterId, managerEpoch } of assignedClusterPoolsForOwner(db, localNodeId, poolId)) {
+    const manager = clusterManager(db, clusterId);
+    if (manager === localNodeId) await clearPoolAtManager(db, localNodeId, clusterId, localNodeId, poolId, managerEpoch);
+    else acceptPoolAssignment(db, manager, clusterId, await signedPost<unknown>(db, localNodeId, manager, clusterId, "/api/cluster/v2/subscription-pools/clear", {
+      clusterId, expectedEpoch: managerEpoch, poolOwnerNodeId: localNodeId, poolId,
+    }));
+  }
+  if (assignedClusterPoolsForOwner(db, localNodeId, poolId).length) throw new ClusterV2HttpError(409, "Cluster pool assignments changed during deletion; retry");
 }
 
 async function clearPoolForOwnerNode(db: Awaited<ReturnType<typeof clusterV2Database>>, localNodeId: string, clusterId: string, ownerNodeId: string): Promise<void> {

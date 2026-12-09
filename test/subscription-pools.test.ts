@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { settingsDatabase } from "../src/settings-store.js";
 import { accessibleProviderProfile, createProviderProfile, deleteProviderProfile, listAccessibleProviderProfiles, profileSelectionSchema, providerProfile, setProviderProfileSelection, setProviderProfileShared } from "../src/provider-profiles/store.js";
 import { automationFallbackPool } from "../src/provider-profiles/pools.js";
+import { createAutomation, getWebhook, webhookInputSchema } from "../src/webhooks.js";
+import { enableAutoRespond, getAutoRespond } from "../src/conversation-auto-respond.js";
 import { adminAccountId } from "../src/ownership.js";
 import { accountIdFor } from "../src/accounts.js";
 import { replicatedEntityTypes } from "../src/replication.js";
@@ -167,19 +169,61 @@ test("pool selection follows scope precedence and blocks another user's pool ID"
   assert.throws(() => setPoolChoice("another-user", { scope: "default", scopeId: "", poolId: pool.id }), /not found|owner|pool/i);
 });
 
-test("a pool cannot be deleted while selected, but deleting after clearing its choice succeeds", () => {
+test("deleting an assigned pool clears its choices and keeps the next matching choice and member profiles", () => {
+  const owner = "pool-delete";
   const create = required(poolApi.createSubscriptionPool);
   const remove = required(poolApi.deleteSubscriptionPool);
   const get = required(poolApi.getSubscriptionPool);
   const setPoolChoice = required(poolApi.setSubscriptionPoolChoice);
-  const claude = createProviderProfile("pool-delete", { label: "Claude", provider: "claude" });
-  const pool = create("pool-delete", { name: "Selected", profileIds: [claude.id] });
-  setPoolChoice("pool-delete", { scope: "default", scopeId: "", poolId: pool.id });
-  assert.throws(() => remove("pool-delete", pool.id), /selection/i);
-  setProviderProfileSelection("pool-delete", selection({ profileId: null }));
-  remove("pool-delete", pool.id);
-  assert.throws(() => get("pool-delete", pool.id), /not found/i);
-  assert.equal(settingsDatabase().prepare("SELECT 1 FROM subscription_pools WHERE id=? AND deleted=0").get(pool.id), undefined);
+  const resolve = required(poolApi.resolveSubscriptionChoice);
+  const claude = createProviderProfile(owner, { label: "Claude", provider: "claude" });
+  const codex = createProviderProfile(owner, { label: "Codex", provider: "openai-codex" });
+  const pool = create(owner, { name: "Selected", profileIds: [claude.id, codex.id] });
+  const fallback = create(owner, { name: "Fallback", profileIds: [claude.id] });
+  setPoolChoice(owner, { scope: "default", scopeId: "", poolId: fallback.id });
+  for (const [level, scopeId] of [["workspace", scope.workspaceId], ["project", scope.projectId]]) {
+    setPoolChoice(owner, { scope: level, scopeId, poolId: pool.id });
+  }
+  assert.throws(() => remove("someone-else", pool.id), /not found/i);
+  remove(owner, pool.id);
+  assert.throws(() => get(owner, pool.id), /not found/i);
+  assert.deepEqual(resolve(owner, "claude", scope), { kind: "pool", pool: fallback, source: "default" });
+  assert.deepEqual(resolve(owner, "openai-codex", scope), { kind: "profile", profile: codex, source: "default" });
+  assert.equal(providerProfile(owner, claude.id).id, claude.id);
+});
+
+test("automations and responders move to a compatible pool or pause when the last one is deleted", async () => {
+  const owner = "automation-pool-delete", db = settingsDatabase();
+  const create = required(poolApi.createSubscriptionPool), remove = required(poolApi.deleteSubscriptionPool);
+  const claude = createProviderProfile(owner, { label: "Claude", provider: "claude" });
+  const codex = createProviderProfile(owner, { label: "Codex", provider: "openai-codex" });
+  const original = create(owner, { name: "Original", profileIds: [claude.id] });
+  create(owner, { name: "Incompatible", profileIds: [codex.id] });
+  const replacement = create(owner, { name: "Replacement", profileIds: [claude.id] });
+  const autoRespond = { harnessId: "claude", provider: "claude", modelId: "test", thinkingLevel: "default" as const,
+    instructions: "Review", stopInstructions: "", maxResponses: 2, useTools: false, providerPoolId: original.id };
+  const target = { kind: "project" as const, projectId: "deletion-test", engine: "claude" };
+  const webhook = createAutomation(db, webhookInputSchema.parse({ name: "Webhook", target, creatorAccountId: owner, providerPoolId: original.id })).webhook;
+  const scheduled = createAutomation(db, webhookInputSchema.parse({ name: "Schedule", target, creatorAccountId: owner, trigger: "schedule", context: "Run review",
+    schedule: { frequency: "hourly", hour: 0, minute: 0, weekday: 0, timezone: "UTC" }, autoRespond })).webhook;
+  await enableAutoRespond(target.projectId, "responder", autoRespond, null, owner);
+
+  remove(owner, original.id);
+  assert.equal(getWebhook(db, webhook.id)?.providerPoolId, replacement.id);
+  assert.equal(getWebhook(db, webhook.id)?.enabled, true);
+  assert.equal(getWebhook(db, scheduled.id)?.autoRespond?.providerPoolId, replacement.id);
+  assert.equal(getWebhook(db, scheduled.id)?.nextRun, scheduled.nextRun);
+  assert.equal((await getAutoRespond(target.projectId, "responder"))?.providerPoolId, replacement.id);
+
+  remove(owner, replacement.id);
+  assert.equal(getWebhook(db, webhook.id)?.providerPoolId, null);
+  assert.equal(getWebhook(db, webhook.id)?.enabled, false);
+  assert.equal(getWebhook(db, scheduled.id)?.autoRespond?.providerPoolId, null);
+  assert.equal(getWebhook(db, scheduled.id)?.enabled, false);
+  const stopped = await getAutoRespond(target.projectId, "responder");
+  assert.equal(stopped?.providerPoolId, null);
+  assert.equal(stopped?.status, "stopped");
+  assert.match(stopped?.stopReason ?? "", /pool.*deleted/i);
 });
 
 test("a pool assignment covers every provider its profiles use, and clearing it clears them all", () => {

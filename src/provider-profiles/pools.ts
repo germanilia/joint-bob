@@ -4,6 +4,10 @@ import { z } from "zod";
 import { settingsDatabase } from "../settings-store.js";
 import { enqueueReplicationEvent, type ReplicationEvent } from "../replication.js";
 import { adminAccountId } from "../ownership.js";
+import { replaceAutomationPool } from "../webhooks.js";
+import { replaceAutoResponderPool } from "../conversation-auto-respond.js";
+import type { HarnessId } from "../types.js";
+import { ensureClusterSubscriptionPoolSchema, poolMemberCompatible } from "./pool-sharing.js";
 import {
   accessibleProviderProfile,
   ensureProviderProfileSchema,
@@ -127,6 +131,10 @@ function writePool(db: DatabaseSync, pool: SubscriptionPool, deleted: boolean, a
     const insert = db.prepare("INSERT INTO subscription_pool_members (pool_id,profile_id,position) VALUES(?,?,?)");
     for (const member of pool.members) insert.run(pool.id, member.profileId, member.position);
   }
+  if (deleted) {
+    ensureClusterSubscriptionPoolSchema(db);
+    db.prepare("DELETE FROM cluster_subscription_pool_grants WHERE pool_id=? AND account_id=?").run(pool.id, pool.owner);
+  }
   if (!publish) return;
   enqueueReplicationEvent(db, { originNodeId: at.originNodeId, entityType: "provider.pool", entityKey: pool.id, operation: "upsert",
     payload: { username: pool.owner, id: pool.id, name: pool.name, members: pool.members, fallbackModels: pool.fallbackModels, createdAt: pool.createdAt, deleted, ...at } });
@@ -193,10 +201,38 @@ export function updateSubscriptionPool(owner: string, id: string, input: unknown
   });
   return getSubscriptionPool(owner, id);
 }
+function replaceAutomationPoolChoices(db: DatabaseSync, owner: string, poolId: string): void {
+  const rows = db.prepare(`SELECT pools.id, profiles.provider FROM subscription_pools pools
+    JOIN subscription_pool_members members ON members.pool_id=pools.id
+    JOIN provider_profiles profiles ON profiles.id=members.profile_id AND profiles.owner=pools.owner
+    WHERE pools.owner=? AND pools.deleted=0 AND profiles.deleted=0 ORDER BY pools.created_at, pools.rowid`).all(owner) as Array<{ id: string; provider: ProfileProvider }>;
+  const providersByPool = new Map<string, Set<ProfileProvider>>();
+  for (const { id, provider } of rows) {
+    if (!providersByPool.has(id)) providersByPool.set(id, new Set());
+    providersByPool.get(id)!.add(provider);
+  }
+  const previous = providersByPool.get(poolId);
+  providersByPool.delete(poolId);
+  const replacementFor = (engine: string | null): string | null => {
+    for (const [id, providers] of providersByPool) {
+      // A webhook can leave its harness automatic. Only substitute a pool with the same provider coverage or better.
+      const compatible = engine ? [...providers].some((provider) => poolMemberCompatible(engine as HarnessId, provider))
+        : previous && [...previous].every((provider) => providers.has(provider));
+      if (compatible) return id;
+    }
+    return null;
+  };
+  replaceAutomationPool(db, owner, poolId, replacementFor);
+  replaceAutoResponderPool(db, owner, poolId, replacementFor);
+}
+
 export function deleteSubscriptionPool(owner: string, id: string): void {
   const pool = getSubscriptionPool(owner, id), db = database();
-  if (db.prepare("SELECT 1 FROM provider_profile_selections WHERE pool_id=? LIMIT 1").get(id)) throw new Error("Remove this pool's selections before deleting it");
-  transaction(db, () => writePool(db, pool, true, stamp(db, origin(db))));
+  transaction(db, () => {
+    syncPoolChoices(owner, id, []);
+    replaceAutomationPoolChoices(db, owner, id);
+    writePool(db, pool, true, stamp(db, origin(db)));
+  });
 }
 /** Assigns a pool to a scope, or clears the scope's pool when `poolId` is null. No provider is chosen: the pool's profiles decide. */
 export function setSubscriptionPoolChoice(owner: string, input: unknown): void {
@@ -236,19 +272,39 @@ export function poolCandidates(pool: SubscriptionPool, preferredProvider: Profil
   return [...profiles.filter((profile) => profile.provider === provider), ...profiles.filter((profile) => profile.provider !== provider)];
 }
 
-export function applySubscriptionPoolEvent(db: DatabaseSync, event: ReplicationEvent): boolean {
-  ensureSubscriptionPoolSchema(db);
+function replicatedPool(db: DatabaseSync, event: ReplicationEvent) {
   const parsed = poolEventSchema.safeParse(event.payload);
-  if (!parsed.success || event.operation !== "upsert" || parsed.data.originNodeId !== event.originNodeId || event.entityKey !== parsed.data.id || parsed.data.username !== adminAccountId(db)) return false;
+  if (!parsed.success || event.operation !== "upsert" || parsed.data.originNodeId !== event.originNodeId || event.entityKey !== parsed.data.id || parsed.data.username !== adminAccountId(db)) return undefined;
+  ensureSubscriptionPoolSchema(db);
   const value = parsed.data;
   const held = db.prepare("SELECT owner,updated_at,origin_node_id FROM subscription_pools WHERE id=?").get(value.id) as { owner: string; updated_at: string; origin_node_id: string } | undefined;
-  if (held && held.owner !== value.username) return false;
-  if (!newer(value, held)) return true;
+  if (held && held.owner !== value.username) return undefined;
+  return { value, isNew: newer(value, held) };
+}
+
+/** Before applying a twin's pool deletion, its local host must clear any cluster that still uses it. */
+export function replicatedPoolDeletionId(db: DatabaseSync, event: ReplicationEvent): string | undefined {
+  const pool = replicatedPool(db, event);
+  if (pool?.isNew && pool.value.deleted) return pool.value.id;
+}
+
+export function applySubscriptionPoolEvent(db: DatabaseSync, event: ReplicationEvent): boolean {
+  const replicated = replicatedPool(db, event);
+  if (!replicated) return false;
+  const { value, isNew } = replicated;
+  if (!isNew) return true;
   const pool: SubscriptionPool = {
     id: value.id, owner: value.username, name: value.name,
     members: value.members.map(({ profileId, position }) => ({ profileId, position })),
     fallbackModels: value.fallbackModels, createdAt: value.createdAt, updatedAt: value.updatedAt,
   };
-  transaction(db, () => writePool(db, pool, value.deleted, value, false));
+  transaction(db, () => {
+    if (value.deleted) {
+      // Also clear choices made here before this twin received the deletion. Keep their stamps.
+      db.prepare("UPDATE provider_profile_selections SET pool_id='' WHERE owner=? AND pool_id=?").run(pool.owner, pool.id);
+      replaceAutomationPoolChoices(db, pool.owner, pool.id);
+    }
+    writePool(db, pool, value.deleted, value, false);
+  });
   return true;
 }

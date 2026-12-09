@@ -7,7 +7,7 @@ import { resolveDataDirectory } from "../data-directory.js";
 import { adminAccountId, localMemberAccount, resourceOwner } from "../ownership.js";
 import { enqueueReplicationEvent, ensureReplicationSchema, type ReplicationEvent } from "../replication.js";
 import { settingsDatabase } from "../settings-store.js";
-import { removeProfileFromPools } from "./pools.js";
+import { ensureSubscriptionPoolSchema, removeProfileFromPools } from "./pools.js";
 
 export const profileProviderSchema = z.enum(["claude", "openai-codex", "pi", "kiro", "antigravity"]);
 const kiroIdentityCenterSchema = z.object({
@@ -354,6 +354,11 @@ export function applyProviderPoolSelectionEvent(db: DatabaseSync, event: Replica
   if (!value || (value.scope === "default") !== (value.scopeId === "")) return false;
   if (event.entityKey !== JSON.stringify([value.username, value.provider, value.scope, value.scopeId])) return false;
   const held = db.prepare("SELECT updated_at,origin_node_id FROM provider_profile_selections WHERE owner=? AND provider=? AND scope=? AND scope_id=?").get(value.username, value.provider, value.scope, value.scopeId) as { updated_at: string; origin_node_id: string } | undefined;
-  if (newer(value, held)) writePoolSelection(db, value.username, { provider: value.provider, scope: value.scope, scopeId: value.scopeId, profileId: null, poolId: value.poolId }, value, false);
+  if (!newer(value, held)) return true;
+  if (value.poolId) {
+    ensureSubscriptionPoolSchema(db);
+    if (db.prepare("SELECT 1 FROM subscription_pools WHERE owner=? AND id=? AND deleted=1").get(value.username, value.poolId)) return true;
+  }
+  writePoolSelection(db, value.username, { provider: value.provider, scope: value.scope, scopeId: value.scopeId, profileId: null, poolId: value.poolId }, value, false);
   return true;
 }

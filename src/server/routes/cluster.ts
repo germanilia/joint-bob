@@ -22,6 +22,8 @@ import { setRelayNodeName } from "../../relay/index.js";
 import { receiveRelay, relayPage, relayPullSchema, relayRequestSchema } from "../cluster-hubs.js";
 import { ClusterV2HttpError } from "../../cluster-v2-errors.js";
 import { isTrustedTwin } from "../../cluster-sharing-policy.js";
+import { replicatedPoolDeletionId } from "../../provider-profiles/pools.js";
+import { clearHostedPoolAssignments } from "./cluster-v2.js";
 import { withoutDiskFlush } from "../../sqlite-statements.js";
 
 app.get("/api/cluster/node", async (_request, response, next) => {
@@ -85,7 +87,20 @@ app.post(["/api/cluster/v2/events", "/api/cluster/v2/system-ai/events", "/api/cl
       sendError(response, 403, "Replication event is outside the authenticated peer's sharing scope");
       return;
     }
-    const received = await receiveReplicationBatch({ ...batch, events: accepted });
+    const ready = [];
+    for (const event of accepted) {
+      const poolId = event.entityType === "provider.pool" ? replicatedPoolDeletionId(db, event) : undefined;
+      if (poolId) {
+        try { await clearHostedPoolAssignments(db, local.id, poolId); }
+        catch (error) {
+          // Leave the deletion unacknowledged until the cluster manager can clear its assignments.
+          if (error instanceof ClusterV2HttpError && [409, 503].includes(error.statusCode)) continue;
+          throw error;
+        }
+      }
+      ready.push(event);
+    }
+    const received = await receiveReplicationBatch({ ...batch, events: ready });
     const applied = batch.events.filter((event) => received.includes(event.id));
     await removeTranscriptsDeletedBy(applied);
     broadcastReplicationInvalidations(applied);
