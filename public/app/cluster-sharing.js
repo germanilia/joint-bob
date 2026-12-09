@@ -17,12 +17,27 @@ function text(tag, value, className) {
   return node;
 }
 
+function scopeRow(kind, id, label, selected) {
+  const row = text("label", "", "checkbox-row");
+  const checkbox = document.createElement("input");
+  Object.assign(checkbox, { type: "checkbox", name: `${kind}Ids`, value: id, checked: selected.includes(id) });
+  checkbox.dataset.testid = `sharing-${kind}-${id}`;
+  row.append(checkbox, document.createTextNode(label));
+  return row;
+}
+
 function scopeList(kind, items, labelKey, selected) {
   const title = { project: "Projects", workspace: "Whole workspaces, including projects added to them later", secret: "Secret accounts" }[kind];
   const group = document.createElement("div"); group.className = "cluster-scope"; group.dataset.testid = `sharing-${kind}-list`;
   const heading = text("p", "", "cluster-scope-title"); heading.dataset.testid = `sharing-${kind}-summary`;
   const list = document.createElement("div"); list.className = "cluster-scroll-list";
-  const updateCount = () => { heading.textContent = `${title} · ${list.querySelectorAll("input:checked").length} of ${items.length}`; };
+  const byLabel = new Map();
+  for (const item of items) {
+    const label = item[labelKey];
+    if (!byLabel.has(label)) byLabel.set(label, []);
+    byLabel.get(label).push(item.id);
+  }
+  const updateCounts = [() => { heading.textContent = `${title} · ${list.querySelectorAll("input:checked").length} of ${items.length}`; }];
   group.append(heading);
   if (items.length > 6) {
     const label = document.createElement("label"); label.className = "cluster-scope-search";
@@ -37,15 +52,21 @@ function scopeList(kind, items, labelKey, selected) {
     });
     label.append(search); group.append(label, empty);
   }
-  for (const item of items) {
-    const row = text("label", "", "checkbox-row");
-    const checkbox = document.createElement("input");
-    Object.assign(checkbox, { type: "checkbox", name: `${kind}Ids`, value: item.id, checked: selected.includes(item.id) });
-    checkbox.dataset.testid = `sharing-${kind}-${item.id}`;
-    row.append(checkbox, document.createTextNode(item[labelKey]));
-    list.append(row);
+  for (const [label, ids] of byLabel) {
+    if (ids.length === 1) {
+      list.append(scopeRow(kind, ids[0], label, selected));
+      continue;
+    }
+    const duplicates = document.createElement("details"); duplicates.className = "cluster-scope-duplicates";
+    const summary = document.createElement("summary"); summary.dataset.testid = `sharing-${kind}-group-${ids[0]}`;
+    const count = text("small", "", "sharing-inherited");
+    summary.append(text("span", label), count);
+    duplicates.append(summary, ...ids.map(id => scopeRow(kind, id, id, selected)));
+    list.append(duplicates);
+    updateCounts.push(() => { count.textContent = ` · ${duplicates.querySelectorAll("input:checked").length} of ${ids.length} selected`; });
   }
   if (!items.length) list.append(text("p", { project: "This node owns no projects yet.", workspace: "No workspaces on this node.", secret: "No secret accounts on this node." }[kind], "cluster-muted"));
+  const updateCount = () => updateCounts.forEach(update => update());
   group.addEventListener("change", updateCount);
   updateCount();
   group.append(list);

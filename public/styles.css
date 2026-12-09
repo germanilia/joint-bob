@@ -3905,6 +3905,8 @@ body:not(.node-admin) :is(#machineAddReveal, #machineInviteReveal) { display: no
 .cluster-scope-search input { width: 100%; min-height: 32px; }
 .cluster-scroll-list { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; }
 .cluster-scroll-list [hidden], .cluster-scope [hidden] { display: none; }
+.cluster-scope-duplicates > summary { cursor: pointer; padding: 3px 0; font-weight: 500; }
+.cluster-scope-duplicates > .checkbox-row { padding-inline-start: 18px; overflow-wrap: anywhere; }
 .cluster-auto-share { color: var(--muted); }
 .cluster-sharing > button { justify-self: start; }
 .cluster-invite { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-ctl); }
