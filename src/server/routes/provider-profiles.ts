@@ -224,11 +224,11 @@ async function scopeAllowed(accountId: string, selection: Pick<z.infer<typeof pr
  * The clusters and relay groups a cluster choice can name: open ones this node is in that this person
  * joined (unlisted, the admin). Relay groups count, because projects are shared through them too.
  */
-async function choosableClusters(accountId: string): Promise<Array<{ id: string; name: string }>> {
+async function choosableClusters(accountId: string): Promise<Array<{ id: string; name: string; managedHere: boolean }>> {
   const db = await clusterV2Database(), local = await getClusterNode();
   const named = db.prepare("SELECT name FROM sharing_clusters WHERE id=? AND closed=0");
   return listSharingMemberships(db, local.id, true).filter(({ clusterId }) => accountInCluster(db, accountId, clusterId))
-    .flatMap(({ clusterId }) => { const row = named.get(clusterId) as { name: string } | undefined; return row ? [{ id: clusterId, name: row.name }] : []; });
+    .flatMap(({ clusterId }) => { const row = named.get(clusterId) as { name: string } | undefined; return row ? [{ id: clusterId, name: row.name, managedHere: clusterManager(db, clusterId) === local.id }] : []; });
 }
 /** Relay rules this machine follows: a pool a relay set for its whole group, which wins over everyone's own choices there. */
 app.get("/api/provider-profiles/relay-rules", route(async (_request, response) => {

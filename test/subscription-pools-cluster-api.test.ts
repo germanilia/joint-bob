@@ -23,6 +23,9 @@ test("ordinary clusters require host consent and manager selection; revocation r
   const invitation = await api<{ link: string }>(nodeA, sessionA, "POST", `/clusters/${clusterId}/invitations`, { expectedEpoch: 1 });
   assert.equal(invitation.status, 201, JSON.stringify(invitation.body));
   const joined = await api(nodeB, sessionB, "POST", "/clusters/join", { link: invitation.body.link, requestId: randomUUID() }); assert.equal(joined.status, 201, JSON.stringify(joined.body));
+  const managedHere = async (node: typeof nodeA, session: string) => (await api<{ clusters: Array<{ id: string; managedHere: boolean }> }>(node, session, "GET", "/provider-profiles/clusters")).body.clusters.find(({ id }) => id === clusterId)?.managedHere;
+  assert.equal(await managedHere(nodeA, sessionA), true, "the manager may assign the cluster pool");
+  assert.equal(await managedHere(nodeB, sessionB), false, "a member is told it cannot assign the cluster pool");
   const profile = await api<{ profile: { id: string } }>(nodeB, sessionB, "POST", "/provider-profiles", { label: "Hosted fixture", provider: "claude" }); assert.equal(profile.status, 201);
   const pool = await api<{ pool: { id: string } }>(nodeB, sessionB, "POST", "/provider-profiles/pools", { name: "Hosted pool", profileIds: [profile.body.profile.id], fallbackModels: {} }); assert.equal(pool.status, 201);
   const selection = { poolId: pool.body.pool.id, poolOwnerNodeId: nodeB.nodeId, expectedEpoch: 1 };

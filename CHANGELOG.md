@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.366.29 — 2026-12-09
+
+- **Only the cluster's manager is offered its pool assignment:** in Settings → Connections, adding a pool assignment for a cluster listed every cluster this machine belongs to. On a member machine, choosing one failed with "Only the cluster manager assigns its mandatory pool" and sent an automatic error report. The pool assignment form now lists only the clusters this machine manages, and choosing a pool for a cluster in a provider exception explains that the cluster's manager assigns it, without sending the request.
 ## 2.366.28 — 2026-12-09
 
 - **A team member whose harness is signed out no longer sends an error report:** when a team member's turn could not run because its harness, for example Google Antigravity, was not signed in on the host machine, the team already told its group that the member stopped and why. The app also sent an automatic error report, as if it were a fault. Signing in is the person's step, so this is now logged as a warning and no report is sent.

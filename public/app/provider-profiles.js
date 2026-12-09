@@ -687,7 +687,8 @@ function exceptionForm(provider) {
   const scope = select(`${prefix}-scope`, (pool ? POOL_SCOPES : SCOPES).map((item) => [item.id, item.label]), exceptionDraft.scope);
   scope.addEventListener("change", () => { exceptionDraft = { scope: scope.value, pool }; rerender("assignments"); });
   const workspace = select(`${prefix}-workspace`, workspaces.map((item) => [item.id, item.label]));
-  const cluster = select(`${prefix}-cluster`, scopeClusters.map((item) => [item.id, item.name]));
+  // Only the cluster manager can assign a cluster's mandatory pool, so a pool assignment lists only those clusters.
+  const cluster = select(`${prefix}-cluster`, scopeClusters.filter((item) => !pool || item.managedHere).map((item) => [item.id, item.name]));
   const project = select(`${prefix}-project`, projects.map((item) => [item.id, item.name]));
   const conversation = select(`${prefix}-conversation`, []);
   const targets = exceptionDraft.scope === "default" ? []
@@ -711,6 +712,7 @@ function exceptionForm(provider) {
     if ((exceptionDraft.scope !== "default" && !scopeId()) || (exceptionDraft.scope === "conversation" && !conversation.value)) throw new Error(`Choose a ${exceptionDraft.scope} first`);
     if (!account.value) throw new Error(pool ? "Choose a pool first" : `Choose a ${providerOf(provider).name} profile or a pool first`);
     const clusterPool = exceptionDraft.scope === "cluster" && (pool || account.value.startsWith("pool:"));
+    if (clusterPool && !scopeClusters.find((item) => item.id === scopeId())?.managedHere) throw new Error("Only the cluster manager can assign this cluster's pool. Assign it there, or choose a profile.");
     const message = clusterPool ? `Every member of this cluster will use this pool for its shared projects. Sign-ins stay on this machine. ${HISTORY_WARNING}` : HISTORY_WARNING;
     if (!await confirmAction({ title: pool ? "Assign pool?" : "Add exception?", message, confirmLabel: pool ? "Assign pool" : "Add exception" })) return;
     const { scope: chosen } = exceptionDraft, target = scopeId();
