@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.13 — 2026-12-09
+
+- **A Pi conversation no longer picks a subscription pool's Claude accounts:** Claude no longer runs in Pi, but a Pi conversation could still pick a pool's Claude account, or a pool made only of Claude accounts. The turn then failed with "No compatible default model for claude" and sent an automatic error report, without trying the pool's other accounts. Pi now leaves Claude accounts out when it chooses a pool and its members. A pool with only Claude accounts is not used for Pi, and the turn runs as if no pool were chosen.
+
 ## 2.366.12 — 2026-12-09
 
 - **Pi conversations that last used a Claude model run again on a subscription pool:** a Pi conversation whose saved model was a Claude model (chosen before Claude stopped running in Pi) failed every pool turn with "Model unavailable in Pi" and sent an automatic error report. The turn now starts from the model the conversation opened on, the same as a turn without a pool, and saves that model for the next turn.

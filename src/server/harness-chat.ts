@@ -459,7 +459,7 @@ async function offeredReasoning(settings: HarnessModelSettings, initial: Harness
 }
 
 /**
- * The models a switch to this member can pick. A Pi turn moving to a Claude or Codex member this node has no sign-in for
+ * The models a switch to this member can pick. A Pi turn moving to a Codex member this node has no sign-in for
  * (a cluster pool's member held on another node) runs on that member's sign-in, so its models come from Pi's catalog.
  * fix: "No compatible default model for claude" on a Mac without a Claude sign-in (HomeMac, 2026-12-05).
  */

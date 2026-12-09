@@ -100,7 +100,7 @@ function fixture(selection: Selection, failure?: string) {
     getSharingCluster: () => ({ name: "Contigos" }),
     getMembershipSnapshot: () => ({ body: { members: [{ nodeId: "node", name: "Homeserver" }] } }),
     getProject: async () => connection.project,
-    clusterOfAssistantsProject: () => undefined, memberClusterSubscriptionPools: () => [], poolMemberCompatible: (engine: string, provider: string) => engine === "claude" ? provider === "claude" : engine === "pi", resolveClusterSubscriptionPools: () => selection === "relay-pool" ? [{ poolId: "pool", poolOwnerNodeId: "node", clusterId: "cluster", manifest: pool }] : [],
+    clusterOfAssistantsProject: () => undefined, memberClusterSubscriptionPools: () => [], resolveClusterSubscriptionPools: () => selection === "relay-pool" ? [{ poolId: "pool", poolOwnerNodeId: "node", clusterId: "cluster", manifest: pool }] : [],
     resolveSubscriptionChoice: (account: string, provider: string, scope: any, usage: string) => {
       lookups.push({ account, provider, scope, usage });
       return selection === "pool" ? { kind: "pool", pool } : undefined;
@@ -387,8 +387,9 @@ test("a pool tries the routed models its members hold before one none of them ho
   assert.ok(f.events.some(event => event.type === "promptRouted" && event.mapped === true && event.modelId === "gpt-terra"));
 });
 
-test("a Pi turn switching to a Claude member this node has no Claude sign-in for picks from Pi's catalog", async () => {
-  // As on a Mac whose Contigos cluster pool holds Claude on another node: this node's Pi lists no Claude models.
+test("a Pi turn skips a pool's Claude member and switches to a Codex member this node has no sign-in for from Pi's catalog", async () => {
+  // As on a Mac whose Contigos cluster pool holds Claude and Codex on another node: Pi runs no Claude model,
+  // and this node's Pi lists no Codex models.
   const f = fixture("pool");
   f.connection.engine = "pi";
   f.shared.engine = "pi";
@@ -397,15 +398,26 @@ test("a Pi turn switching to a Claude member this node has no Claude sign-in for
   f.shared.session.configure = async (value: typeof session) => { session = value; };
   const catalogs: string[] = [];
   Object.assign(f.dependencies, {
-    poolCandidates: () => [{ id: "claude-account", profileId: "claude-account", provider: "claude", label: "claude-account" }],
-    listHarnessModels: async () => [{ provider: "zai", id: "glm-current", thinkingLevels: ["medium"] }, { provider: "openai-codex", id: "gpt-default", thinkingLevels: ["medium"] }],
-    catalogProviderModels: async (provider: string) => { catalogs.push(provider); return [{ provider: "anthropic", id: "claude-catalog", thinkingLevels: ["medium"] }]; },
-    getSettings: () => ({ digestAttachments: false, conversationDefaults: { pi: { provider: "openai-codex", modelId: "gpt-default", thinkingLevel: "medium" } } }),
+    poolCandidates: () => [{ id: "claude-account", profileId: "claude-account", provider: "claude", label: "claude-account" },
+      { id: "codex-account", profileId: "codex-account", provider: "openai-codex", label: "codex-account" }],
+    listHarnessModels: async () => [{ provider: "zai", id: "glm-current", thinkingLevels: ["medium"] }],
+    catalogProviderModels: async (provider: string) => { catalogs.push(provider); return [{ provider: "openai-codex", id: "gpt-catalog", thinkingLevels: ["medium"] }]; },
+    getSettings: () => ({ digestAttachments: false, conversationDefaults: { pi: { provider: "zai", modelId: "glm-current", thinkingLevel: "medium" } } }),
   });
   await runAsAccount(actor("writer"), () => f.exports.dispatch(f.connection, f.queued));
-  assert.deepEqual(catalogs, ["anthropic"]);
-  assert.deepEqual(f.calls.map(call => call.profile), ["claude-account"]);
-  assert.deepEqual({ provider: session.provider, modelId: session.modelId }, { provider: "anthropic", modelId: "claude-catalog" });
+  assert.deepEqual(catalogs, ["openai-codex"]);
+  assert.deepEqual(f.calls.map(call => call.profile), ["codex-account"]);
+  assert.deepEqual({ provider: session.provider, modelId: session.modelId }, { provider: "openai-codex", modelId: "gpt-catalog" });
+});
+
+test("a Pi turn never selects a personal or cluster pool whose only members are Claude accounts", async () => {
+  for (const selection of ["pool", "relay-pool"] as const) {
+    const f = fixture(selection);
+    const request = { provider: "zai", projectId: "project", workspaceId: "workspace", conversationId: "conversation",
+      accountId: "writer", usage: "interactive" as const, fixedProfile: false };
+    assert.equal(await f.exports.resolveSubscriptionPool({ ...request, engine: "pi" }), undefined, selection);
+    assert.ok(await f.exports.resolveSubscriptionPool({ ...request, engine: "claude", provider: "claude" }), selection);
+  }
 });
 
 test("an Antigravity turn in a cluster with only Claude/Codex pool subscriptions falls back to the local Antigravity subscription", async () => {

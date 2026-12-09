@@ -305,7 +305,8 @@ export function poolManifestProfiles(manifest: ClusterSubscriptionPoolManifest):
 export function poolMemberCompatible(engine: HarnessId, provider: ProfileProvider, ownedHere = true): boolean {
   if (engine === "claude") return provider === "claude";
   if (engine === "antigravity") return provider === "antigravity" && ownedHere;
-  if (engine === "pi") return provider === "pi" || provider === "claude" || provider === "openai-codex";
+  // Pi runs no Claude model (pi-model-policy.ts): a Pi turn on a Claude member failed with "No compatible default model for claude".
+  if (engine === "pi") return provider === "pi" || provider === "openai-codex";
   return false;
 }
 
