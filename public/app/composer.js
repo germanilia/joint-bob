@@ -27,7 +27,7 @@ function sendPrompt(message, attachments = state.attachments, clearComposer = tr
   else route = dispatchComposerInput(message, attachments.length > 0, composerCommandHandlers(), submit);
   if (route === "command") return;
   if (!sent) {
-    toast.error("Conversation is not connected yet");
+    toast("Conversation is not connected yet. Try again in a moment.", 8_000, "warning");
     return;
   }
   if (message) rememberPrompt(message);

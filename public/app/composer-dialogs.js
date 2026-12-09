@@ -277,7 +277,7 @@ function toolOption(tool) {
       .map((candidate) => candidate.name);
     if (!sendSocket({ type: "setTools", toolNames })) {
       checkbox.checked = !checkbox.checked;
-      toast.error("Conversation is not connected yet");
+      toast("Conversation is not connected yet. Try again in a moment.", 8_000, "warning");
       return;
     }
     state.toolsLoading = true;
@@ -326,7 +326,7 @@ function openToolsDialog() {
   if (!sendSocket({ type: "tools" })) {
     state.toolsLoading = false;
     renderToolsDialog();
-    toast.error("Conversation is not connected yet");
+    toast("Conversation is not connected yet. Try again in a moment.", 8_000, "warning");
   }
 }
 
@@ -365,7 +365,7 @@ export function composerCommandHandlers() {
     compact: (instructions) => {
       setInputValue("");
       if (!sendSocket({ type: "compact", message: instructions })) {
-        toast.error("Conversation is not connected yet");
+        toast("Conversation is not connected yet. Try again in a moment.", 8_000, "warning");
         return;
       }
       toast("Compacting conversation…");
@@ -373,7 +373,7 @@ export function composerCommandHandlers() {
     bobRestart: () => {
       setInputValue("");
       if (!sendSocket({ type: "restart" })) {
-        toast.error("Conversation is not connected yet");
+        toast("Conversation is not connected yet. Try again in a moment.", 8_000, "warning");
         return;
       }
       toast("Restarting harness…");

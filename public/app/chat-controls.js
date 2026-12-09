@@ -329,7 +329,7 @@ elements.chatHarnessSelect.addEventListener("change", () => {
   elements.chatHarnessSelect.value = selectedHarnessOption();
   const command = selection === FULL_AUTO ? { type: "setRoutingScope", scope: "all" } : { type: "setEngine", engine: selection };
   if (!sendSocket(command)) {
-    toast.error("Conversation is not connected yet");
+    toast("Conversation is not connected yet. Try again in a moment.", 8_000, "warning");
   }
 });
 elements.reasoningLevelSelect.addEventListener("change", changeReasoningLevel);

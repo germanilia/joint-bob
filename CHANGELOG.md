@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.20 — 2026-12-09
+
+- **Acting in a conversation while it reconnects no longer sends an error report:** sending a message, opening tools, compacting, or changing the harness while the conversation's connection was briefly down showed "Conversation is not connected yet" as an error and sent an automatic error report. It is now a warning that asks you to try again in a moment; the conversation reconnects on its own and the unsent message stays in the composer.
+
 ## 2.366.19 — 2026-12-09
 
 - **GPT-6 Luna and GPT-6.1 Terra are back in the Pi model list and in automatic routing:** both were hidden on 4 December together with the older Sol and Astra releases, although neither has a newer release. They can be picked again, and automatic routing uses Terra for the lighter task levels.

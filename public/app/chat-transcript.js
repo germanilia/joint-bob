@@ -922,7 +922,7 @@ export function appendErrorMessage(text, timestamp = true, turnFailure) {
 
 function sendQueuedPromptAction(payload) {
   if (!state.socket || state.socket.readyState !== WebSocket.OPEN) {
-    toast.error("Conversation is not connected yet");
+    toast("Conversation is not connected yet. Try again in a moment.", 8_000, "warning");
     return false;
   }
   state.socket.send(JSON.stringify(payload));
