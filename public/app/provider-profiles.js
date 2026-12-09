@@ -378,10 +378,12 @@ function poolCard(pool) {
     poolMode = "edit"; rerender("pools");
   }, { icon: "pencil" }), actionButton("Test failover", "subscription-pool-test", () => { testedPoolId = pool.id; poolMode = "test"; rerender("pools"); }, { icon: "play" }));
   const remove = actionButton("Delete", "subscription-pool-delete", async () => {
-    if (!await confirmAction({ title: `Delete ${pool.name}?`, message: "Remove its personal choices and cluster assignments first.", destructive: true, confirmLabel: "Delete" })) return;
+    const assignments = uses.length ? ` This also clears these assignments: ${uses.join(", ")}. Affected conversations fall back to their next matching choice.` : "";
+    const message = `The profiles in this pool stay intact.${assignments} Automations using this pool switch to another compatible pool or pause if none is available.`;
+    if (!await confirmAction({ title: `Delete ${pool.name}?`, message, destructive: true, confirmLabel: "Delete" })) return;
     await api(`/api/provider-profiles/pools/${pool.id}`, { method: "DELETE" }); await loadProviderProfiles();
   }, { icon: "trash", className: "ghost danger profile-action" });
-  remove.disabled = uses.length > 0; remove.title = uses.length ? "Remove this pool's choices and cluster assignments first" : ""; actions.append(remove);
+  actions.append(remove);
   card.append(head, members, fallback, used, actions);
   return card;
 }
@@ -744,7 +746,7 @@ async function putSelection(value, path = "/api/provider-profiles/selection") {
   const body = await api(path, { method: "PUT", body: JSON.stringify(value) });
   selections = body.selections;
   relayRules = (await api("/api/provider-profiles/relay-rules")).rules;
-  // Pool cards say where each pool is used, and a pool in use cannot be deleted; the tab counts change too.
+  // Pool cards and tab counts reflect the saved assignments.
   rerender("assignments"); rerender("pools"); showView();
   toast(value.scope === "cluster" && path === POOL_PATH ? "Cluster pool assignment saved for every member." : "Choice saved. Your twins receive it automatically.");
 }

@@ -4,7 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
-import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode, type DevEnvironment, type SeededNode, type SignedIn } from "./dev-nodes.js";
+import { DatabaseSync } from "node:sqlite";
+import { api, pairTwinNodes, seedDevEnvironment, signIn, startDevNode, stopDevNode, type DevEnvironment, type SeededNode, type SignedIn } from "./dev-nodes.js";
 import { signedNodeRequest } from "./signed-node-request.js";
 let root: string, environment: DevEnvironment, nodeA: SeededNode, nodeB: SeededNode;
 let servers: Awaited<ReturnType<typeof startDevNode>>[] = [];
@@ -41,8 +42,50 @@ test("ordinary clusters require host consent and manager selection; revocation r
   const emptied = await api<{ assignment: { poolId: string; manifest: { members: unknown[] } } }>(nodeA, sessionA, "GET", `/clusters/${clusterId}/subscription-pool`);
   assert.equal(emptied.body.assignment.poolId, pool.body.pool.id, "deleting the last profile keeps the mandatory pool rule");
   assert.deepEqual(emptied.body.assignment.manifest.members, []);
+  const deleted = await api(nodeB, sessionB, "DELETE", `/provider-profiles/pools/${pool.body.pool.id}`);
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+  const cleared = await api<{ assignment: unknown }>(nodeA, sessionA, "GET", `/clusters/${clusterId}/subscription-pool`);
+  assert.equal(cleared.body.assignment, null, "deleting the hosted pool clears the rule at the manager");
   const policy = { rules: [{ name: "blocked-fixture", action: "block", harness: "all" }] };
   assert.equal((await api(nodeB, sessionB, "PUT", `/clusters/${clusterId}/agent-policy`, { expectedEpoch: 1, sourceRelayNodeId: null, policy })).status, 403);
   const saved = await api(nodeA, sessionA, "PUT", `/clusters/${clusterId}/agent-policy`, { expectedEpoch: 1, sourceRelayNodeId: null, policy }); assert.equal(saved.status, 200, JSON.stringify(saved.body));
   const stale = await api(nodeA, sessionA, "PUT", `/clusters/${clusterId}/agent-policy`, { expectedEpoch: 2, sourceRelayNodeId: null, policy }); assert.equal(stale.status, 409, JSON.stringify(stale.body));
 });
+
+test("deleting a replicated pool clears assignments hosted on its other twin", { timeout: 90_000 }, async () => {
+  await pairTwinNodes(environment);
+  const profile = await api<{ profile: { id: string } }>(nodeA, sessionA, "POST", "/provider-profiles", { label: "Twin fixture", provider: "claude" });
+  assert.equal(profile.status, 201);
+  const createdPool = await api<{ pool: { id: string } }>(nodeA, sessionA, "POST", "/provider-profiles/pools", { name: "Twin pool", profileIds: [profile.body.profile.id] });
+  assert.equal(createdPool.status, 201);
+  const poolId = createdPool.body.pool.id;
+  await deliverPoolEvents(nodeA, nodeB, [profile.body.profile.id, poolId]);
+  const replica = await api<{ pools: Array<{ id: string }> }>(nodeB, sessionB, "GET", "/provider-profiles/pools");
+  assert.ok(replica.body.pools.some(pool => pool.id === poolId));
+  const created = await api<{ snapshot: { body: { clusterId: string } } }>(nodeA, sessionA, "POST", "/clusters", { name: "Pool host cluster" });
+  assert.equal(created.status, 201);
+  const clusterId = created.body.snapshot.body.clusterId;
+  const assigned = await api(nodeA, sessionA, "PUT", "/provider-profiles/pool-selection", { scope: "cluster", scopeId: clusterId, poolId });
+  assert.equal(assigned.status, 200, JSON.stringify(assigned.body));
+  const deleted = await api(nodeB, sessionB, "DELETE", `/provider-profiles/pools/${poolId}`);
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+  await deliverPoolEvents(nodeB, nodeA, [poolId]);
+  const cleared = await api<{ assignment: unknown }>(nodeA, sessionA, "GET", `/clusters/${clusterId}/subscription-pool`);
+  assert.equal(cleared.body.assignment, null, "the hosted assignment cleared when the deletion replicated");
+});
+
+async function deliverPoolEvents(source: SeededNode, target: SeededNode, ids: string[]): Promise<void> {
+  const db = new DatabaseSync(path.join(source.dataDir, "node.db"), { readOnly: true });
+  const rows = db.prepare(`SELECT event_id AS id,origin_node_id AS originNodeId,entity_type AS entityType,entity_key AS entityKey,operation,payload,created_at AS createdAt
+    FROM replication_outbox WHERE origin_node_id=? AND entity_key IN (${ids.map(() => "?").join(",")}) ORDER BY rowid`).all(source.nodeId, ...ids);
+  db.close();
+  const events = rows.map(row => ({ ...row, payload: JSON.parse(String(row.payload)) }));
+  assert.equal(events.length, ids.length);
+  // Account sync normally records protocol support before the outbox offers a pool event.
+  const peerDb = new DatabaseSync(path.join(target.dataDir, "node.db"));
+  peerDb.prepare("INSERT OR IGNORE INTO account_replication_deliveries VALUES (?,?,?)").run(source.nodeId, "fixture", new Date().toISOString());
+  peerDb.close();
+  const receipt = await signedNodeRequest(environment, source, target, "POST", "/api/cluster/v2/events", { events });
+  assert.equal(receipt.status, 200, await receipt.clone().text());
+  assert.deepEqual((await receipt.json()).received, events.map(event => event.id));
+}

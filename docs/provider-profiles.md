@@ -52,6 +52,8 @@ For a turn, Joint Bob tries profiles from the current provider first, preserving
 
 A retry is allowed only for a recognized subscription quota, authentication, or availability failure before any assistant output or tool execution. The failed attempt is rolled back before the next candidate runs. Generic failures, user cancellation, or failures after output/tool start are returned without retry; no attempt falls back to ambient credentials or a different account. Quota availability is simulated only for that turn and does not disable a member on later turns.
 
+Deleting a pool clears its personal and shared cluster assignments. The affected scopes fall back to the next matching choice. The pool's profiles and sign-ins stay intact. Automations pinned to the deleted pool switch to another compatible pool owned by their creator, or pause if none is available.
+
 ## Cluster assignments and relay
 
 On the cluster manager, assigning a pool to a **Cluster** under **Connections → Assignments** publishes a shared pool rule for every cluster member, including human and automated turns. It grants use of the pool without copying profiles or credentials. Removing that assignment removes the shared rule. Members see inherited assignments even when they have no local profile or pool. Provider badges on the Assignments tab count pool coverage as well as individual profile choices; they do not count signed-in accounts.

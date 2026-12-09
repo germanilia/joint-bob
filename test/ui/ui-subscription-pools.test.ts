@@ -145,7 +145,7 @@ test("subscription pools are built in their own tab, editable, testable, and clu
   await page.getByTestId("settings-tab-connections").click();
   await page.getByTestId("provider-profiles-tab-pools").click();
   assert.match(await editedPool.innerText(), /Used for My default/);
-  assert.equal(await editedPool.getByTestId("subscription-pool-delete").isDisabled(), true, "a pool in use cannot be deleted");
+  assert.equal(await editedPool.getByTestId("subscription-pool-delete").isEnabled(), true, "an assigned pool can be deleted directly");
   assert.equal(await page.locator('[data-testid="cluster-pool-row"]').count(), 0, "no cluster pool has been assigned yet");
 
   // The Connections save publishes the cluster rule server-side, without a second UI mutation.
@@ -198,12 +198,14 @@ test("subscription pools are built in their own tab, editable, testable, and clu
   assert.equal(savedSelections.selections.some((selection: { poolId?: string }) => selection.poolId === poolId), false);
   const savedClusters = await (await page.request.get(`${node.url}/api/clusters`)).json();
   assert.equal(savedClusters.clusters.some((item: { subscriptionPool?: { poolId: string } }) => item.subscriptionPool?.poolId === poolId), false);
+  await choose(page, "provider-assignment-default-select", "Team pool edited", "Team pool edited");
+  await page.getByTestId("confirm-accept-button").click();
+  const defaultPool = page.getByTestId("pool-assignment-row").filter({ hasText: "My default" });
+  await defaultPool.waitFor();
   await page.getByTestId("provider-profiles-tab-pools").click();
-  await page.waitForFunction(() => {
-    const button = document.querySelector('[data-testid="subscription-pool-card"] [data-testid="subscription-pool-delete"]');
-    return button instanceof HTMLButtonElement && !button.disabled;
-  });
   await editedPool.getByTestId("subscription-pool-delete").click();
   await page.getByTestId("confirm-accept-button").click();
   await editedPool.waitFor({ state: "detached" });
+  await page.getByTestId("provider-profiles-tab-assignments").click();
+  assert.equal(await defaultPool.count(), 0, "deleting the pool clears its assignment immediately");
 });
