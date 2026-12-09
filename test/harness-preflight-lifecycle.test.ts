@@ -129,8 +129,9 @@ test("a used-up usage limit is a warning for the page, not a logged fault; a mod
   const logged: unknown[][] = [];
   context.mock.method(console, "error", (...args: unknown[]) => { logged.push(args); });
   const usage = "You have hit your ChatGPT usage limit (pro plan). Try again in ~5389 min.";
+  const spend = "You've hit your org's monthly spend limit · ask your admin to raise it";
   const rate = "429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"This request would exceed your account's rate limit\"}}";
-  for (const { message, warning } of [{ message: usage, warning: true }, { message: rate, warning: false }]) {
+  for (const { message, warning } of [{ message: usage, warning: true }, { message: spend, warning: true }, { message: rate, warning: false }]) {
     const preflight = Promise.reject(new PoolAttemptFailure("quota", false, message, { cause: new Error(message) }));
     preflight.catch(() => {});
     const fixture = await setup(context, preflight, () => {});

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.22 — 2026-12-09
+
+- **A Claude organization spend limit is a warning, not an error report:** when Claude answered "You've hit your org's monthly spend limit", the message was shown as an error and sent an automatic error report, because the check for a used-up plan limit did not allow the apostrophe in "org's". It is now treated like any other used-up usage limit: the conversation shows it as a warning, with no error report.
+
 ## 2.366.21 — 2026-12-09
 
 - **The sign-in card works when the browser was last controlled by someone else:** when a browser waiting for sign-in was already under human control, the card assumed that human was you and read the sign-in step without taking control. If another person, or an earlier session of yours, held control, the card failed with "Only the controlling human can use the sign-in card" and sent an automatic error report. The browser's session details now say whether you hold control, so the card takes control first and then shows the sign-in step.
