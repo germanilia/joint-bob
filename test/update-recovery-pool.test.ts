@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import vm from "node:vm";
 import test from "node:test";
 import ts from "typescript";
-import { classifyPoolAttemptFailure, memberModelLadder, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts } from "../src/provider-profiles/pool-execution.js";
+import { classifyPoolAttemptFailure, usageLimitReached, memberModelLadder, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts } from "../src/provider-profiles/pool-execution.js";
 import { withPoolProfile } from "../src/provider-profiles/context.js";
 
 const require = createRequire(import.meta.url);
@@ -89,7 +89,7 @@ for (const harness of ["claude", "pi"]) for (const choice of ["default", "select
       prompt: async () => { prompted.push(current); if (current === "initial") throw new Error("You've hit your 5-hour limit"); },
     };
     const mocks = new Proxy({
-      runPoolAttempts, runOnModels, memberModelLadder, classifyPoolAttemptFailure, withPoolProfile, resolvePoolModelSettings, resolvePoolSwitchModel,
+      runPoolAttempts, runOnModels, memberModelLadder, classifyPoolAttemptFailure, usageLimitReached, withPoolProfile, resolvePoolModelSettings, resolvePoolSwitchModel,
       getSettings: () => ({ conversationDefaults: { [harness]: { provider, modelId: "default", thinkingLevel: "medium" } } }),
       listHarnessModels: async () => ["default", "picked"].map(id => ({ provider, id, thinkingLevels: ["medium", "high"] })),
       nearestReasoning: (_levels: string[], reasoning: string) => reasoning,
@@ -133,7 +133,7 @@ test("a pool member that hits its limit mid-turn hands the turn to the next, whi
       throw Object.assign(new Error("You've hit your 5-hour limit · resets 3:10am (Asia/Jerusalem)"), { status: 429, code: "rate_limit" });
     },
   };
-  const mocks = new Proxy({ runPoolAttempts, runOnModels, memberModelLadder, classifyPoolAttemptFailure, withPoolProfile, resolvePoolModelSettings, resolvePoolSwitchModel,
+  const mocks = new Proxy({ runPoolAttempts, runOnModels, memberModelLadder, classifyPoolAttemptFailure, usageLimitReached, withPoolProfile, resolvePoolModelSettings, resolvePoolSwitchModel,
     getSettings: () => ({ conversationDefaults: { claude: { provider: "claude", modelId: "sonnet", thinkingLevel: "medium" } } }),
     listHarnessModels: async () => [{ provider: "claude", id: "sonnet", thinkingLevels: ["medium"] }],
     nearestReasoning: (_levels: string[], reasoning: string) => reasoning,
@@ -173,7 +173,7 @@ test("a Claude member whose model is rate-limited answers on its next model befo
       if (current === "claude-fable-5") throw Object.assign(new Error(`429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your account's rate limit. Please try again later."}}`), { status: 429 });
     },
   };
-  const mocks = new Proxy({ runPoolAttempts, runOnModels, memberModelLadder, classifyPoolAttemptFailure, withPoolProfile, resolvePoolModelSettings, resolvePoolSwitchModel,
+  const mocks = new Proxy({ runPoolAttempts, runOnModels, memberModelLadder, classifyPoolAttemptFailure, usageLimitReached, withPoolProfile, resolvePoolModelSettings, resolvePoolSwitchModel,
     getSettings: () => ({ conversationDefaults: { claude: { provider: "claude", modelId: "claude-fable-5", thinkingLevel: "medium" } } }),
     listHarnessModels: async () => ["claude-fable-5", "claude-opus-5-5", "claude-sonnet-5-5"].map(id => ({ provider: "claude", id, thinkingLevels: ["medium"] })),
     nearestReasoning: (_levels: string[], reasoning: string) => reasoning,

@@ -9,7 +9,7 @@ import test from "node:test";
 import ts from "typescript";
 import { actingAccount, asNode, runAsAccount } from "../src/account-context.js";
 import { automationProfileContext, poolProfileContext, withAutomationProfile, withPoolProfile, withoutAutomationProfile } from "../src/provider-profiles/context.js";
-import { classifyPoolAttemptFailure, memberModelLadder, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts } from "../src/provider-profiles/pool-execution.js";
+import { classifyPoolAttemptFailure, usageLimitReached, memberModelLadder, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts } from "../src/provider-profiles/pool-execution.js";
 import { ConversationOwnershipError } from "../src/conversation-ownership.js";
 import { isBobsOwnPrompt } from "../src/control-center/review-check.js";
 import { withGuardianBypass } from "../src/guardian/bypass.js";
@@ -90,7 +90,7 @@ function fixture(selection: Selection, failure?: string) {
     // An ordinary public conversation: nothing about it is kept private.
     conversationPrivacy: () => undefined, keepConversationPrivate: () => {}, privateAttachmentCwd: (sessionId: string) => `/private/${sessionId}`,
     withGuardianBypass, flags: {}, onGuardianEvent: () => {}, actingAccount, asNode, runAsAccount, withPoolProfile, withoutAutomationProfile, automationProfileContext,
-    runPoolAttempts, runOnModels, memberModelLadder, classifyPoolAttemptFailure, resolvePoolModelSettings, resolvePoolSwitchModel, ConversationOwnershipError, QueuedPromptEditorError,
+    runPoolAttempts, runOnModels, memberModelLadder, classifyPoolAttemptFailure, usageLimitReached, resolvePoolModelSettings, resolvePoolSwitchModel, ConversationOwnershipError, QueuedPromptEditorError,
     listHarnessModels: async () => [{ provider: "claude", id: "opus", thinkingLevels: ["high"] }],
     nearestReasoning: (_levels: string[], reasoning: string) => reasoning,
     ownerAsActor: actor, resourceOwner: () => "project-owner",

@@ -74,6 +74,12 @@ export function classifyPoolAttemptFailure(error: unknown, started: boolean): Po
   return reason ? new PoolAttemptFailure(reason, started, error.message, { cause: error }) : undefined;
 }
 
+/** Whether an account ran out of its plan's usage (not a per-model rate limit): the person is told, it is not a fault. */
+export function usageLimitReached(error: unknown): boolean {
+  const failure = classifyPoolAttemptFailure(error, false);
+  return failure?.reason === "quota" && /usage limit|hit your [\w -]*limit|insufficient_quota|quota[_ -]?(?:exceeded|exhausted)/.test(failure.message.toLowerCase());
+}
+
 /** A failure the next pool member can take over from: quota or sign-in at any point, an unusable member before it starts. */
 function handsOver(failure: PoolAttemptFailure): boolean {
   return failure.started ? failure.reason === "quota" || failure.reason === "auth" : ["quota", "auth", "unavailable"].includes(failure.reason);

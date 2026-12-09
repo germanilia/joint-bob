@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.10 — 2026-12-09
+
+- **A team turn that runs out of plan usage is no longer reported as an error:** when a team's Chief or member stopped because its account had used up its plan (for example "You've hit your weekly limit"), the machine sent an automatic error report, even though the team already tells the person the turn stopped and why. A used-up plan is now logged as a warning, the same as in ordinary conversations. Other failures, including per-model rate limits, are still reported.
+
 ## 2.366.9 — 2026-12-09
 
 - **Automatic model choice picks the cheapest model that is good enough:** Bob Auto ranked the signed-in models by their highest score for the task level, so small questions and status checks often ran on the most capable and most expensive model. It now keeps a conversation on its current agent and picks the cheapest model there that meets the level's minimum score. A new conversation starts with the cheapest model across all agents. When no model meets the level, the highest score leads, and a model with no benchmark for the level only leads when nothing else qualifies. A conversation moves to another agent only when its own agent has no model that meets the level.
