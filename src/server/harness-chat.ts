@@ -1656,6 +1656,7 @@ export async function listConversationPiModels(request: Omit<SubscriptionPoolReq
   const { piProfileModelKeys, remotePoolPiModels } = await import("../pi-service.js");
   const { localProviderProfile } = await import("../provider-profiles/store.js");
   const local = await getClusterNode();
+  const mandatory = resolveClusterSubscriptionPools(await clusterV2Database(), local.id, request.projectId);
   const catalogs = new Map<string, ReturnType<typeof piProfileModelKeys>>();
   const catalogFor = (profile: import("../provider-profiles/store.js").ProviderProfile) => {
     let catalog = catalogs.get(profile.id);
@@ -1673,6 +1674,9 @@ export async function listConversationPiModels(request: Omit<SubscriptionPoolReq
       for (const model of remote) if (!offered.some((entry) => entry.id === model.id)) offered.push(model);
     }
     if (!pool) {
+      // A cluster's pool replaces every individual sign-in, so a provider it has no member for offers nothing.
+      // fix: "Selected cluster subscription pool requires pool-aware execution" listing models (joint-bob-contigos, 2026-12-09).
+      if (mandatory.length) return [];
       const profile = await projectProviderProfile(request.projectId, request.conversationId, provider, "pi", { allowMissingSignIn: true });
       const keys = profile && await catalogFor(profile);
       return offered.filter((model) => keys?.has(`${provider}/${model.id}`));

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.366.25 — 2026-12-09
+
+- **Opening the model picker in a project that uses a cluster's subscription pool no longer fails:** when the pool had no account for a provider, for example a Claude-only pool and Pi's Claude or Z.ai models, listing the models looked for a personal sign-in for that provider. Because the cluster's pool replaces personal sign-ins, this failed with "Selected cluster subscription pool requires pool-aware execution" and sent an error report. The picker now leaves out the models that pool cannot run.
+- **Deleting a subscription pool clears its assignments:** personal and cluster assignments of a deleted pool are removed, also on twins. Its profiles are kept, and automations pinned to it move to another compatible pool of the same account or pause.
+- **Automations can choose No pool with a standalone profile:** the automation editor offers the current pool or a standalone provider profile and limits harness, model and reasoning choices to what the running machine can use. A project that requires a cluster pool refuses a standalone automation profile instead of replacing it silently.
+
 ## 2.366.24 — 2026-12-09
 
 - **Kiro profiles can sign in with an API key:** when adding a Kiro profile in Settings → Connections, choose **API key** instead of AWS IAM Identity Center, then use **Sign in** and paste the key. Kiro checks the key before it is saved, so a mistyped key is refused. The key stays in a private file on that machine, never goes to twins or the relay, and reaches Kiro only as `KIRO_API_KEY` in its environment; **Sign out** deletes it.

@@ -70,6 +70,12 @@ test("Antigravity assignments resolve the acting user's private profile and requ
       "a cluster pool without Antigravity subscriptions falls back to the local Antigravity profile");
     await assert.rejects(runAsAccount(actor(owner), () => projectProviderProfile(project.id, "other-conversation", "claude", "claude")),
       /Selected cluster subscription pool requires pool-aware execution/);
+    // fix: the model picker threw this for Pi providers the Claude-only cluster pool cannot serve (joint-bob-contigos, 2026-12-09).
+    const { listConversationPiModels } = await import("../src/server/harness-chat.js");
+    const listed = await runAsAccount(actor(owner), () => listConversationPiModels({
+      projectId: project.id, workspaceId: project.type!, conversationId: "other-conversation", accountId: owner, usage: "interactive",
+    }));
+    assert.deepEqual(listed.filter((model) => model.provider === "anthropic"), [], "Pi offers no Claude models from a Claude-only cluster pool");
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
