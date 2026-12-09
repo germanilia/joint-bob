@@ -47,9 +47,56 @@ DatabaseSync.prototype.prepare = function (this: DatabaseSync, sql: string): Sta
 };
 
 StatementSync.prototype.iterate = function (this: StatementSync, ...parameters: unknown[]) {
+  if (watcher !== undefined) tell(this);
   const origin = origins.get(this);
   return Reflect.apply(iterate, origin ? prepare.call(origin.db, origin.sql) : this, parameters);
 } as StatementSync["iterate"];
+
+/**
+ * Told of every statement that runs while it is set: its connection (undefined when the
+ * statement was compiled some other way) and its text. sqlite-generation.ts sets it while it
+ * works out an answer it may keep, to learn which tables that answer was read from. Unset, a
+ * run costs one comparison more.
+ */
+type StatementWatcher = (db: DatabaseSync | undefined, sql: string | undefined) => void;
+let watcher: StatementWatcher | undefined;
+/** Sets the watcher, or none, and returns the one it replaces. */
+export function watchStatements(next: StatementWatcher | undefined): StatementWatcher | undefined {
+  const previous = watcher;
+  watcher = next;
+  return previous;
+}
+function tell(statement: StatementSync): void {
+  const origin = origins.get(statement);
+  let sql = origin?.sql;
+  if (sql === undefined) { try { sql = statement.sourceSQL; } catch { /* finalized: the run fails on its own */ } }
+  watcher?.(origin?.db, sql);
+}
+const get = StatementSync.prototype.get, all = StatementSync.prototype.all, run = StatementSync.prototype.run;
+StatementSync.prototype.get = function (this: StatementSync, ...parameters: unknown[]) {
+  if (watcher !== undefined) tell(this);
+  return Reflect.apply(get, this, parameters);
+} as StatementSync["get"];
+StatementSync.prototype.all = function (this: StatementSync, ...parameters: unknown[]) {
+  if (watcher !== undefined) tell(this);
+  return Reflect.apply(all, this, parameters);
+} as StatementSync["all"];
+StatementSync.prototype.run = function (this: StatementSync, ...parameters: unknown[]) {
+  if (watcher !== undefined) tell(this);
+  return Reflect.apply(run, this, parameters);
+} as StatementSync["run"];
+
+/** Compiles `sql` apart from the statements callers share, unseen by anyone counting `prepare`: for bookkeeping that is not the caller's query. */
+export function compileApart(db: DatabaseSync, sql: string): StatementSync {
+  return prepare.call(db, sql);
+}
+/** Runs a statement compiled apart, unseen by the watcher and by anyone counting runs. */
+export function allApart(statement: StatementSync): unknown[] {
+  return Reflect.apply(all, statement, []) as unknown[];
+}
+export function getApart(statement: StatementSync): unknown {
+  return Reflect.apply(get, statement, []);
+}
 
 // Closing finalizes every statement of the connection; a reopened one must compile afresh.
 DatabaseSync.prototype.close = function (this: DatabaseSync): void {
@@ -100,13 +147,22 @@ function onlyEnsures(sql: string): boolean {
 DatabaseSync.prototype.exec = function (this: DatabaseSync, sql: string): void {
   if (typeof sql !== "string" || this.isTransaction !== false || !onlyEnsures(sql)) { exec.call(this, sql); return; }
   let own = ensured.get(this);
-  if (!own) ensured.set(this, own = { ran: new Map(), version: prepare.call(this, "PRAGMA schema_version") });
+  if (!own) {
+    ensured.set(this, own = { ran: new Map(), version: prepare.call(this, "PRAGMA schema_version") });
+    // A watcher is told whose statement it is, like any other.
+    origins.set(own.version, { db: this, sql: "PRAGMA schema_version" });
+  }
   const seen = own.ran.get(sql);
   if (seen !== undefined && seen === schemaVersion(own.version)) { scripts.skipped++; return; }
   scripts.ran++;
   exec.call(this, sql);
   own.ran.set(sql, schemaVersion(own.version));
 };
+
+/** Runs `sql` as written, unseen by anyone counting `exec`: for bookkeeping that is not the caller's. */
+export function execApart(db: DatabaseSync, sql: string): void {
+  exec.call(db, sql);
+}
 
 const scripts = { ran: 0, skipped: 0 };
 /** How many such scripts were run and how many were skipped, since this process started. */

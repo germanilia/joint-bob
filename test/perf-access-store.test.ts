@@ -225,8 +225,15 @@ test("one person is answered apart as admin and as member", async (t) => {
   assert.equal(await projectVisible(made.id, admin), true, "a twin's project is the admin's");
   assert.equal(await projectVisible(made.id, sameAsMember), false, "and not a member's, whatever their id");
   assert.equal(await projectVisible(made.id, admin), true);
-  // Worked out again after a write, the answer looks for no table it has found before: at most the team table, which this node may not have yet.
+  // Touching the project's row, which the answer was not read from, leaves it standing.
   db.prepare("UPDATE projects SET updated_at=? WHERE id=?").run(new Date(Date.now() + 1000).toISOString(), made.id);
+  const kept = queries(t);
+  assert.equal(await projectVisible(made.id, admin), true);
+  assert.equal(kept.count(), 1, "a write to a table the answer was not read from leaves it kept: only the id is looked up");
+  kept.reset();
+  t.mock.restoreAll();
+  // Worked out again after a write to a table it was read from, the answer looks for no table it has found before: at most the team table, which this node may not have yet.
+  db.prepare("UPDATE sharing_resource_owners SET owner_node_id=owner_node_id WHERE kind='project' AND resource_id=?").run(made.id);
   const prepare = DatabaseSync.prototype.prepare;
   let asked = 0, lookedFor = 0;
   const spy = t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) { asked++; if (sql.includes("sqlite_master")) lookedFor++; return prepare.call(this, sql); });

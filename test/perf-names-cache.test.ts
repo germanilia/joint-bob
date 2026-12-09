@@ -120,10 +120,17 @@ test("between writes every asker gets the same frozen answer and nothing is read
 test("a write that changes no name costs one read of the rows, and the answer stays the same object", async (t) => {
   const other = otherConnection(t);
   other.exec("CREATE TABLE IF NOT EXISTS perf_unrelated(id INTEGER PRIMARY KEY, n INTEGER)");
-  const elsewhere = other.prepare("INSERT INTO perf_unrelated(id, n) VALUES (1, 0) ON CONFLICT(id) DO UPDATE SET n = n + 1");
+  const unrelated = other.prepare("INSERT INTO perf_unrelated(id, n) VALUES (1, 0) ON CONFLICT(id) DO UPDATE SET n = n + 1");
+  // Rewrites the rows as they are: the table was written, no name changed.
+  const elsewhere = other.prepare("UPDATE name_overrides SET name = name");
   await names.setSessionFeedback("perf-same", { revision: "r1", projectId: "perf-project", engine: "claude", source: "automatic", feedback: null, status: "pending" });
   await names.setSessionTitle("perf-same", "Same");
   const before = await allLookups();
+
+  unrelated.run();
+  const untouched = await countingAsync(allLookups);
+  untouched.result.forEach((answer, index) => assert.equal(answer, before[index]));
+  assert.equal(untouched.statements.filter((sql) => !COUNTERS.test(sql)).length, 0, "a write to a table no lookup reads costs nothing");
 
   elsewhere.run();
   const after = await countingAsync(allLookups);

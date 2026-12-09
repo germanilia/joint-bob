@@ -274,7 +274,12 @@ test("kept answers: what they are kept under, and what is never kept", (t) => {
   computed = 0;
   const onOther = (): unknown => untilWriteOrLeaseEnd(db, "test.on-other-connection", [], () => { computed++; return untilWriteOrLeaseEnd(other, "test.inner", [], () => 1); });
   onOther(); onOther();
-  assert.equal(computed, 2, "an answer built on another connection's is not kept: this connection's counters do not see that one's open transaction");
+  assert.equal(computed, 1, "an answer built on another connection's to the same file is followed by what both read");
+  other.exec("BEGIN");
+  const onOpen = (): unknown => untilWriteOrLeaseEnd(db, "test.on-open-transaction", [], () => { computed++; return untilWriteOrLeaseEnd(other, "test.inner-open", [], () => 1); });
+  onOpen(); onOpen();
+  other.exec("ROLLBACK");
+  assert.equal(computed, 3, "not while that connection has a transaction open: this one cannot see its rows, and they may be rolled back");
 
   computed = 0;
   db.exec("CREATE TABLE notes(id INTEGER PRIMARY KEY, text TEXT)");
