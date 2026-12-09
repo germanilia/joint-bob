@@ -42,16 +42,21 @@ export async function detectHarnessSubscription(harness: { id: string; label: st
   }
 }
 
+/**
+ * Asking Claude takes a CLI start (seconds on a busy machine, up to the 5 s limit), so only the first look waits for it.
+ * After `ttlMs` a look gets the last answer at once while Claude is asked again: a sign-in or sign-out shows on the next
+ * look. The Inbox's system line asks about once a minute and used to wait for the CLI nearly every time.
+ */
 export function createSubscriptionDetectionCollector(execute: SubscriptionDetectionExec = nativeExec, ttlMs = 60_000) {
   let cached: { at: number; detections: SubscriptionDetection[] } | undefined;
   let inFlight: Promise<SubscriptionDetection[]> | undefined;
+  const refresh = (): Promise<SubscriptionDetection[]> => inFlight ??= Promise.all(listDiscoveredHarnesses().map((harness) => detectHarnessSubscription(harness, execute)))
+    .then((detections) => { cached = { at: Date.now(), detections }; return detections; })
+    .finally(() => { inFlight = undefined; });
   return async (): Promise<SubscriptionDetection[]> => {
     if (cached && Date.now() - cached.at < ttlMs) return cached.detections;
-    if (inFlight) return inFlight;
-    inFlight = Promise.all(listDiscoveredHarnesses().map((harness) => detectHarnessSubscription(harness, execute)))
-      .then((detections) => { cached = { at: Date.now(), detections }; return detections; })
-      .finally(() => { inFlight = undefined; });
-    return inFlight;
+    if (cached) { void refresh().catch(() => undefined); return cached.detections; }
+    return refresh();
   };
 }
 export const collectSubscriptionDetections = createSubscriptionDetectionCollector();

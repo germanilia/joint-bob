@@ -5294,3 +5294,17 @@ body:not(.node-admin) [data-admin-only] { display: none !important; }
 .quality-filter-section > button { margin-bottom: 12px; }
 .quality-observation a { display: inline-block; padding-block: 10px; }
 #quality-summary { font-weight: 600; }
+
+/* Between an action and the machine's answer, on every screen (app/action-feedback.js). */
+.action-progress {
+  position: fixed; inset: 0 0 auto 0; width: auto; height: 3px; margin: 0; padding: 0; border: 0;
+  overflow: hidden; background: transparent; pointer-events: none; z-index: 2147483000;
+}
+.action-progress::before {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: 40%; border-radius: 0 2px 2px 0;
+  background: var(--accent); animation: action-progress 1.1s ease-in-out infinite;
+}
+@keyframes action-progress { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+@media (prefers-reduced-motion: reduce) { .action-progress::before { animation: none; width: 100%; opacity: 0.6; } }
+.action-busy { cursor: progress !important; opacity: 0.6; pointer-events: none; }
+.action-removing { display: none !important; }

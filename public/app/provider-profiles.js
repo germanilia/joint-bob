@@ -478,8 +478,8 @@ function profileCard(profile) {
   const head = el("div", { className: "profile-card-head" }); head.append(tile, meta, sharing);
   const status = el("div", { testid: "provider-profile-status", className: "profile-status" }); status.setAttribute("role", "status");
   const login = el("div", { testid: "provider-profile-login", className: "profile-login" });
-  async function checkStatus() {
-    showStatus(status, { kind: "checking", label: "Checking…" });
+  async function checkStatus({ quietly = false } = {}) {
+    if (!quietly) showStatus(status, { kind: "checking", label: "Checking…" });
     const body = await fetchStatus(profile);
     showStatus(status, statusOf(body));
     signIn.hidden = body.signedIn; signOut.hidden = !body.signedIn;
@@ -501,8 +501,11 @@ function profileCard(profile) {
   signOut.hidden = true;
   const share = actionButton(profile.shared ? "Make private" : "Share for automation", "provider-profile-sharing", async () => {
     if (!await confirmAction({ title: profile.shared ? "Make profile private?" : "Share profile for automation?", message: profile.shared ? "Other users' automations using this profile will stop. You can still use it." : "Every user on this node can assign this profile to automations. You can still use it in your own conversations and pools." })) return;
-    await api(`/api/provider-profiles/${profile.id}/sharing`, { method: "PUT", body: JSON.stringify({ shared: !profile.shared }) });
-    await loadProviderProfiles();
+    const { profile: changed } = await api(`/api/provider-profiles/${profile.id}/sharing`, { method: "PUT", body: JSON.stringify({ shared: !profile.shared }) });
+    // Only who may use the profile changed: the card and the lists that show it are drawn again from what the node answered,
+    // without reading the whole page again (that waited for every project and cluster, about six seconds on a busy machine).
+    profiles = profiles.map((item) => item.id === changed.id ? changed : item);
+    render();
   }, { icon: profile.shared ? "lock" : "share" });
   const remove = actionButton("Delete", "provider-profile-delete", async () => {
     const deleting = kiro ? "Its native Kiro sign-in is removed; saved conversation transcripts remain."
@@ -522,7 +525,10 @@ function profileCard(profile) {
   if (profile.provider === "pi") card.append(createPiProfileProviderEditor(profile, login, (state, settled) => showLogin(profile, login, state, settled), checkStatus).root);
   else card.append(login);
   card.append(actions);
-  void checkStatus().catch((error) => showStatus(status, { kind: "error", label: "Status unavailable", detail: error.message }));
+  // A card drawn again keeps the status already read and checks it again without going back to "Checking…".
+  const known = profileStatuses.get(profile.id);
+  if (known) { showStatus(status, statusOf(known)); signIn.hidden = known.signedIn; signOut.hidden = !known.signedIn; }
+  void checkStatus({ quietly: Boolean(known) }).catch((error) => showStatus(status, { kind: "error", label: "Status unavailable", detail: error.message }));
   return card;
 }
 /** One box per sign-in: the provider's question, or its link and code, with Continue and Cancel in one row. */

@@ -186,3 +186,28 @@ test('a host that is away or still starting answers the member machine with 503'
     await stop();
   }
 });
+
+test('a host that stops answering does not hold up the member machine: its teams are given as last seen', { timeout: 180_000 }, async () => {
+  const { host, member, memberAuth, team, down, stop } = await startTeamHubFixture({ memberEnv: { JOINT_BOB_TEAM_HUB_CURRENT_MS: '200' } });
+  // Takes every request and never answers, as a machine that is up but swamped.
+  const held: import('node:http').ServerResponse[] = [];
+  const silent = createServer((_request, response) => { held.push(response); });
+  try {
+    assert.equal((await api<any>(member, memberAuth, 'GET', '/team-hub?fresh=1')).body.teams[0]?.id, team.id);
+    await down('host');
+    await new Promise<void>(resolve => silent.listen(host.port, '127.0.0.1', resolve));
+    // Longer than an answer used to be kept (5 s), so this is past both the old and the shortened current window.
+    await new Promise(resolve => setTimeout(resolve, 5_500));
+    for (const route of ['/team-hub', '/control-center/summary', '/control-center/board']) {
+      const started = Date.now();
+      const answer = await api<any>(member, memberAuth, 'GET', route);
+      assert.equal(answer.status, 200, `${route}: ${JSON.stringify(answer.body)}`);
+      assert.ok(Date.now() - started < 3_000, `${route} waited ${Date.now() - started} ms for the host`);
+      if (route === '/team-hub') assert.equal(answer.body.teams[0]?.id, team.id, 'the team as last seen');
+    }
+  } finally {
+    for (const response of held) response.destroy();
+    await new Promise(resolve => silent.close(resolve));
+    await stop();
+  }
+});

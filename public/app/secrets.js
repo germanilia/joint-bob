@@ -308,7 +308,7 @@ function secretAccountRow(account) {
     const edit = document.createElement("button"); edit.type = "button"; edit.className = "ghost compact"; edit.textContent = "Edit"; edit.dataset.testid = "secret-account-edit-button";
     edit.addEventListener("click", () => openSecretAccount(account));
     const remove = document.createElement("button"); remove.type = "button"; remove.className = "ghost compact danger"; remove.textContent = "Delete"; remove.dataset.testid = "secret-account-delete-button";
-    remove.addEventListener("click", () => deleteSecretAccount(account));
+    remove.addEventListener("click", () => void deleteSecretAccount(account).catch((error) => toast.error(error.message)));
     const { controls, more } = rowActions([share, remove], `Actions for ${account.label}`, edit);
     more.dataset.testid = "secret-account-more";
     row.append(controls);
@@ -403,10 +403,25 @@ async function deleteSecretAccount(account) {
     destructive: true,
   });
   if (!confirmed) return;
-  // A 404 means it is already gone, for example deleted in another window: that is what was asked.
-  const deleted = await api(`/api/secrets/accounts/${encodeURIComponent(account.id)}`, { method: "DELETE", quietStatuses: [404] })
-    .then(() => true, (error) => { if (error.status === 404) return false; throw error; });
-  await loadSecretAccounts();
+  // The row goes at once; the node's answer is the list as it stands now, so nothing is read again. A refused delete
+  // puts the row back where it was and says why (before, nothing moved until two requests had finished, and a refusal
+  // said nothing at all). A 404 means it is already gone, for example deleted in another window: that is what was asked.
+  const index = secretAccounts.findIndex((item) => item.id === account.id);
+  if (index >= 0) { secretAccounts.splice(index, 1); renderSecretAccounts(); }
+  let deleted = true;
+  try {
+    const { accounts } = await api(`/api/secrets/accounts/${encodeURIComponent(account.id)}`, { method: "DELETE", quietStatuses: [404] });
+    secretAccounts.splice(0, secretAccounts.length, ...accounts);
+  } catch (error) {
+    if (error.status !== 404) {
+      if (index >= 0 && !secretAccounts.some((item) => item.id === account.id)) secretAccounts.splice(Math.min(index, secretAccounts.length), 0, account);
+      renderSecretAccounts();
+      throw error;
+    }
+    deleted = false;
+    await loadSecretAccounts();
+  }
+  renderSecretAccounts();
   toast(deleted ? "Secret account deleted" : "Secret account was already deleted");
 }
 

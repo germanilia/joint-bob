@@ -73,3 +73,29 @@ test("a poll that finds a request to the peer already open does not wait on it a
   assert.deepEqual(joined.value, { n: 1 });
   await open;
 });
+
+test("with an answer from moments ago a slow peer holds the caller a quarter second, and a fast one is still shown live", async () => {
+  const key = scope();
+  await peerSnapshot(key, peer, async () => ({ n: 1 }));
+  let started = performance.now();
+  const slow = await peerSnapshot(key, peer, () => new Promise<{ n: number }>((resolve) => setTimeout(() => resolve({ n: 2 }), 700)));
+  const held = performance.now() - started;
+  assert.ok(held >= 200 && held < 600, `held ${Math.round(held)} ms`);
+  assert.equal(slow.fresh, true);
+  assert.deepEqual(slow.value, { n: 1 });
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  started = performance.now();
+  const fast = await peerSnapshot(key, peer, () => new Promise<{ n: number }>((resolve) => setTimeout(() => resolve({ n: 3 }), 20)));
+  assert.ok(performance.now() - started < 200);
+  assert.deepEqual(fast.value, { n: 3 }, "a peer that answers in time is shown as it is now");
+});
+
+test("with an old answer the caller still waits up to a second for the peer", async (t) => {
+  const key = scope();
+  await peerSnapshot(key, peer, async () => ({ n: 1 }));
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 60_000 });
+  const started = performance.now();
+  const answer = await peerSnapshot(key, peer, () => new Promise<{ n: number }>((resolve) => setTimeout(() => resolve({ n: 2 }), 500)));
+  assert.ok(performance.now() - started >= 450);
+  assert.deepEqual(answer.value, { n: 2 });
+});

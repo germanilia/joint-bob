@@ -11,7 +11,7 @@ import { listReviewChecks } from "../control-center/review-check.js";
 import { listSnoozes } from "../control-center/snoozes.js";
 import { getClusterNode } from "../cluster.js";
 import { liveActivity } from "./control-center-live.js";
-import { askRemoteLive } from "./control-center-live-remote.js";
+import { remoteLiveAtOnce } from "./control-center-live-remote.js";
 import type { ProjectRecord, SessionSummary } from "../types.js";
 import { projectsWithSharedNames } from "./projects.js";
 import { noteUnannouncedRunChanges, sharedProjectSessions } from "./sessions-helpers.js";
@@ -51,7 +51,8 @@ async function fillFromOtherMachines(cards: BoardCard[]): Promise<void> {
     byMachine.set(card.executionNodeId, [...byMachine.get(card.executionNodeId) ?? [], card]);
   }
   await Promise.all([...byMachine].map(async ([nodeId, theirs]) => {
-    const live = await askRemoteLive(nodeId, theirs.map(({ projectId, conversationId }) => ({ projectId, conversationId })));
+    // As that machine said last; it is asked again behind this answer (control-center-live-remote.ts).
+    const live = await remoteLiveAtOnce(nodeId, theirs.map(({ projectId, conversationId }) => ({ projectId, conversationId })));
     for (const card of theirs) {
       const found = live.get(`${card.projectId}:${card.conversationId}`);
       if (!found) continue;

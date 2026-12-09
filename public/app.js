@@ -108,7 +108,10 @@ initializeFocusUi({
 if ("serviceWorker" in navigator) {
   // A page that already had a worker is running the previous release once a new one takes
   // over. The worker navigates its clients itself, but Safari web apps can miss that, so the
-  // page reloads on its own too, unless it would throw away a message being typed.
+  // page reloads on its own too, unless it would throw away a message being typed. It waits
+  // WORKER_NAVIGATION_GRACE_MS first: reloading at once as well loaded the app twice after every
+  // update, each load waiting on a machine that had just restarted.
+  const WORKER_NAVIGATION_GRACE_MS = 1_500;
   const hadController = Boolean(navigator.serviceWorker.controller);
   let reloading = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
@@ -118,7 +121,7 @@ if ("serviceWorker" in navigator) {
       return;
     }
     reloading = true;
-    location.reload();
+    setTimeout(() => location.reload(), WORKER_NAVIGATION_GRACE_MS);
   });
   window.addEventListener("load", async () => {
     try {

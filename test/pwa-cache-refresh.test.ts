@@ -65,5 +65,7 @@ test("an updated worker refreshes open clients and keeps checking while the app 
   assert.match(app, /visibilitychange[\s\S]*?updateServiceWorker\(registration\)/);
   // The page reloads itself when a new worker takes over, for browsers that miss client.navigate.
   assert.match(app, /addEventListener\("controllerchange"[\s\S]*?location\.reload\(\)/);
+  // Only when the worker's navigation has not come first: reloading at once too loaded the app twice after an update.
+  assert.match(app, /setTimeout\(\(\) => location\.reload\(\), WORKER_NAVIGATION_GRACE_MS\)/);
   assert.match(app, /hadController/);
 });

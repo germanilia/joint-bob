@@ -161,6 +161,45 @@ test("shared capabilities reach Claude, Pi, and Kiro channels with one logical t
   }
 });
 
+test("a conversation's agents reuse one task token instead of writing the supervisor's database at every turn", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "acap-tok-"));
+  const state = path.join(root, "state");
+  const previousData = process.env.JOINT_BOB_DATA_DIR;
+  process.env.JOINT_BOB_DATA_DIR = state;
+  const supervisor = await startSupervisor(root, state);
+  try {
+    const { agentCapabilityEnvironment, revokeAgentCapabilities } = await import("../src/agent-capabilities.js");
+    const { DatabaseSync } = await import("node:sqlite");
+    const tokens = () => {
+      const database = new DatabaseSync(path.join(state, "supervisor.db"), { readOnly: true });
+      try { return (database.prepare("SELECT count(*) AS n FROM supervisor_task_tokens").get() as { n: number }).n; } finally { database.close(); }
+    };
+    const first = agentCapabilityEnvironment("project", "claude", "conversation").JOINT_BOB_TASK_TOKEN;
+    assert.ok(first);
+    assert.equal(agentCapabilityEnvironment("project", "pi", "conversation").JOINT_BOB_TASK_TOKEN, first, "the same conversation on another harness");
+    assert.equal(agentCapabilityEnvironment("project", "claude", "conversation").JOINT_BOB_TASK_TOKEN, first);
+    assert.equal(tokens(), 1, "one write for three turns");
+    const other = agentCapabilityEnvironment("project", "claude", "other-conversation").JOINT_BOB_TASK_TOKEN;
+    assert.ok(other && other !== first, "each conversation has its own token");
+    assert.equal(tokens(), 2);
+
+    // The reused token still opens the conversation's own tasks.
+    const client = await import("../scripts/supervisor-client.mjs");
+    const control = client.readSupervisorControl(state)!;
+    assert.deepEqual(await client.requestSupervisor(control.socketPath, first, { action: "list" }), []);
+
+    revokeAgentCapabilities("project", "conversation");
+    const after = agentCapabilityEnvironment("project", "claude", "conversation").JOINT_BOB_TASK_TOKEN;
+    assert.ok(after && after !== first, "a revoked conversation's next agent gets a new token");
+    assert.equal(agentCapabilityEnvironment("project", "claude", "other-conversation").JOINT_BOB_TASK_TOKEN, other, "other conversations keep theirs");
+  } finally {
+    await stop(supervisor.child);
+    if (previousData === undefined) delete process.env.JOINT_BOB_DATA_DIR;
+    else process.env.JOINT_BOB_DATA_DIR = previousData;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("web chat instructions override terminal-only Hebrew reversal", async () => {
   const { agentCapabilityInstructionFiles } = await import("../src/agent-capabilities.js");
   const instructions = agentCapabilityInstructionFiles().find((file) => file.path === "/virtual/JOINT_BOB_TEXT.md");

@@ -46,6 +46,7 @@ import { confirmAction, toast } from "./shell.js";
 import { state } from "./state.js";
 
 import { releaseLabel } from "./release-version.js";
+import { readBoardSnapshot, saveBoardSnapshot } from "./board-snapshot.js";
 
 releaseLabel.then((label) => { elements.workspaceVersion.textContent = label; });
 
@@ -1195,6 +1196,8 @@ async function readBoard() {
       }
       if (board.earlier) { earlierRead = board.earlier; earlierReadAt = Date.now(); }
       acceptCards(board.cards || [], Boolean(board.earlier), askedAt);
+      // Drawn at once the next time the page opens (board-snapshot.js); written now and then, and whenever Earlier was read.
+      saveBoardSnapshot(state.accountId, boardCards, earlierRead, { force: Boolean(board.earlier) });
     } while (again);
     void refreshSystemStrip();
   })().catch((error) => console.warn("Could not read the workspace groups", error)).finally(() => { refreshing = null; });
@@ -1552,6 +1555,16 @@ desktop.addEventListener("change", applyLayout);
 applyLayout();
 syncSearchKey();
 syncPerson();
+
+// The page opens on the board this browser last read for this account, until the machine answers (board-snapshot.js).
+window.addEventListener("app-preferences-applied", () => {
+  if (loaded) return;
+  const kept = readBoardSnapshot(state.accountId);
+  if (!kept) return;
+  // Earlier stays due: the first read asks for it.
+  if (kept.earlier) earlierRead = kept.earlier;
+  acceptCards(kept.cards, false);
+});
 
 window.addEventListener("running-refreshed", () => {
   if (started) return;

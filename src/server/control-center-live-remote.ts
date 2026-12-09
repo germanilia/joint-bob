@@ -43,6 +43,37 @@ export async function askRemoteLive(nodeId: string, conversations: Array<{ proje
   return found;
 }
 
+/** How long a machine's answer stands before the board asks it again, behind the answer. */
+const ANSWER_CURRENT_MS = 3_000;
+/** An answer this old is not shown: the machine has not answered since, and what its turns did then is no longer news. */
+const ANSWER_KEPT_MS = 2 * 60_000;
+const answered = new Map<string, { at: number; found: Map<string, RemoteLive> }>();
+const askingNow = new Map<string, Promise<Map<string, RemoteLive>>>();
+
+function askAndKeep(nodeId: string, conversations: Array<{ projectId: string; conversationId: string }>): Promise<Map<string, RemoteLive>> {
+  const pending = askingNow.get(nodeId);
+  if (pending) return pending;
+  const asking = askRemoteLive(nodeId, conversations).then((found) => {
+    // A machine that did not answer keeps what it said last: it is shown until it answers again.
+    if (found.size || !answered.has(nodeId)) answered.set(nodeId, { at: Date.now(), found });
+    return found;
+  }).finally(() => askingNow.delete(nodeId));
+  askingNow.set(nodeId, asking);
+  return asking;
+}
+
+/**
+ * What another machine said about its conversations, without waiting for it: the board is read many times a minute and the
+ * other machine answers through a relay. Only a machine never heard from is waited for, as long as `askRemoteLive` waits.
+ */
+export async function remoteLiveAtOnce(nodeId: string, conversations: Array<{ projectId: string; conversationId: string }>): Promise<Map<string, RemoteLive>> {
+  if (!conversations.length) return new Map();
+  const known = answered.get(nodeId);
+  if (!known || Date.now() - known.at > ANSWER_KEPT_MS) return askAndKeep(nodeId, conversations);
+  if (Date.now() - known.at >= ANSWER_CURRENT_MS) void askAndKeep(nodeId, conversations);
+  return known.found;
+}
+
 /** One of the person's own machines asks about conversations this machine runs. It names projects by its own ids; the answer keeps them. */
 app.post(["/api/cluster/control-center/live", "/api/cluster/v2/runtime/control-center/live"], async (request, response, next) => {
   try {

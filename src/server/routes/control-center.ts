@@ -58,7 +58,8 @@ app.get("/api/control-center/summary", async (_request, response, next) => {
       const keys = conversationsOfMessage(message);
       return keys.length > 0 && keys.every((key) => { const snooze = aside.get(key); return snooze !== undefined && message.createdAt <= snooze.snoozedAt; });
     };
-    const teamAlerts = (await (await import("../team-hub.js")).hubTeams(session).catch(() => []))
+    // Team alerts as last seen: other machines are not waited for (team-hub.ts).
+    const teamAlerts = (await (await import("../team-hub.js")).hubTeamsAtOnce(session).catch(() => []))
       .reduce((total, team) => total + (team.status?.alerts.length ?? 0), 0);
     response.json({ waiting: visible + countBobMessages(db, session.accountId, "important", aboutAside) + teamAlerts });
   } catch (error) { next(error); }
@@ -80,7 +81,7 @@ app.get("/api/control-center/board", async (request, response, next) => {
     // The Inbox (`?look=1`) lists everything, other people's machines included; the control center leaves those to Clusters.
     const { cards, projects, earlier } = await loadBoard(session, { earlier: request.query.earlier === "1", othersMachines: request.query.look === "1" });
     // A conversation of an assistant team says so: the Inbox keeps those in the team's own folder.
-    const teamOf = await (await import("../team-follows.js")).teamOfProjects(session);
+    const teamOf = await (await import("../team-follows.js")).teamOfProjects(session, 1_000);
     // A run of an automation is filed in that automation's folder, under its name when this machine knows it.
     const automationNames = await knownAutomationNames();
     const withTeam = <T extends { projectId: string; automation: BoardAutomation | null }>(row: T) => ({
@@ -89,7 +90,8 @@ app.get("/api/control-center/board", async (request, response, next) => {
       automation: row.automation ? { ...row.automation, name: automationNames.get(row.automation.id) ?? null } : null,
     });
     // Pending team alerts (proposals, access requests, clarifications) show in Needs you so they are never missed.
-    const hub = await (await import("../team-hub.js")).hubTeams(session).catch(() => []);
+    // As last seen, so the board never waits on another machine; the page is told when they change.
+    const hub = await (await import("../team-hub.js")).hubTeamsAtOnce(session).catch(() => []);
     const teamAlertCards = hub.flatMap((team) => (team.status?.alerts ?? []).map((alert) => ({
       projectId: team.projectId,
       projectName: team.name,

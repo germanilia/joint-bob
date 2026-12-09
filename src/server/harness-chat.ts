@@ -2255,9 +2255,11 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
       const transcript = await conversationTranscriptPayload(options.project.id, options.engine, shared.session.id, options.listedSessions, shared.session.messages);
       if (transcript.segments.length > 1) connection.handoffContext = buildHandoffContext(transcript.messages);
     }
-    armSystemControlDeadline(connection, await getAutoRespond(options.project.id, conversationId));
+    const autoRespond = await getAutoRespond(options.project.id, conversationId);
+    armSystemControlDeadline(connection, autoRespond);
     if (options.socket.readyState !== WebSocket.OPEN) return;
-    send(options.socket, { type: "ready", engine: options.engine, sessionId: shared.session.id, conversationId, messages: [], status: harnessStatus(shared), ownership: options.ownership, readOnly: options.readOnly });
+    // The auto reply observer (auto-respond-recovery.ts) stays attached while this says active; without it, it let go and came back every few seconds.
+    send(options.socket, { type: "ready", engine: options.engine, sessionId: shared.session.id, conversationId, messages: [], status: harnessStatus(shared), ownership: options.ownership, readOnly: options.readOnly, autoRespond: autoRespond ?? null });
     refreshHarnessPromptQueue(connection);
   } else for (;;) {
     const inputs = inputState();

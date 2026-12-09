@@ -1,4 +1,5 @@
 import { api, NO_RESPONSE, savePreferencesInBackground, UNCERTAIN_WRITE } from "./api.js";
+import { confirmationOpened } from "./action-feedback.js";
 import { sendSocket } from "./chat-controls.js";
 import { elements } from "./elements.js";
 import { copyErrorReport, downloadErrorReport } from "./error-report.js";
@@ -21,6 +22,9 @@ elements.choiceCancelButton.addEventListener("click", () => elements.choiceDialo
 
 export function confirmAction({ title, message = "", eyebrow = "Confirm", confirmLabel = "Confirm", cancelLabel = "Cancel", destructive = false }) {
   const dialog = elements.confirmDialog;
+  // A confirmed Delete or Remove takes its row off the screen until the change is answered (action-feedback.js).
+  const answered = confirmationOpened();
+  const removes = destructive && /^(delete|remove)\b/i.test(confirmLabel === "Confirm" ? title : confirmLabel);
   elements.confirmEyebrow.textContent = eyebrow;
   elements.confirmTitle.textContent = title;
   elements.confirmMessage.textContent = message;
@@ -34,7 +38,11 @@ export function confirmAction({ title, message = "", eyebrow = "Confirm", confir
   dialog.showModal();
   elements.confirmAcceptButton.focus();
   return new Promise((resolve) => {
-    dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), { once: true });
+    dialog.addEventListener("close", () => {
+      const accepted = dialog.returnValue === "confirm";
+      answered(accepted, { removes, title, message });
+      resolve(accepted);
+    }, { once: true });
   });
 }
 

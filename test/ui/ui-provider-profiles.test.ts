@@ -206,13 +206,23 @@ if(args[0]==='acp'&&args[1]==='--login'){
   await sharing.getByTestId("provider-profile-sharing").click();
   await page.locator("#confirmDialog[open]").waitFor();
   assert.match(await page.locator("#confirmDialog").innerText(), /Every user on this node/);
+  // Sharing changes one profile: the page is drawn again from the answer, not read again (that waited for every project).
+  const reads: string[] = [];
+  const noteRead = (request: { method(): string; url(): string }) => {
+    const pathname = new URL(request.url()).pathname;
+    if (request.method() === "GET" && ["/api/projects", "/api/provider-profiles", "/api/provider-profiles/clusters"].includes(pathname)) reads.push(pathname);
+  };
+  page.on("request", noteRead);
   await page.getByTestId("confirm-accept-button").click();
   await page.getByTestId("provider-profile-row").filter({ hasText: "Account 2" }).filter({ hasText: "Shared for automation" }).waitFor();
+  page.off("request", noteRead);
+  assert.deepEqual(reads, []);
   await page.getByTestId("provider-profiles-tab-assignments").click();
+  // A profile shared for automation stays its owner's to use: the workspace keeps it, and it can still be the default.
   const shared = rows.filter({ hasText: "Account 2" }).getByTestId("provider-exception-choice");
-  assert.match(await shared.innerText(), /Account 2 — unavailable, choose another/);
-  assert.match(await shared.getAttribute("class") ?? "", /invalid/);
+  assert.doesNotMatch(await shared.innerText(), /unavailable/);
+  assert.doesNotMatch(await shared.getAttribute("class") ?? "", /invalid/);
   await page.getByTestId("provider-assignment-default-select").click();
   await page.getByTestId("provider-assignment-default-select-search").fill("Account 2");
-  assert.equal(await page.getByTestId("provider-assignment-default-select-option").count(), 0);
+  assert.equal(await page.getByTestId("provider-assignment-default-select-option").count(), 1);
 });

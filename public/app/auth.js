@@ -20,6 +20,7 @@ import { closeSocket, closeWatchSocket } from "./socket.js";
 import { BOOT_MINIMUM_MS, BOOT_REQUEST_TIMEOUT_MS, bootStartedAt, LEGACY_PREFERENCE_KEYS, shared, state } from "./state.js";
 import { loadWorkspaces } from "./workspaces.js";
 import { watchVisitorProfile } from "./roaming.js";
+import { forgetBoardSnapshots } from "./board-snapshot.js";
 
 // A short-lived password proof, held only in memory. It never authorizes app requests.
 let mfaChallenge = "";
@@ -83,6 +84,8 @@ export function showSignedOut() {
   state.sessions = [];
   state.sessionsProjectId = null;
   state.keptSessionLists.clear();
+  // Nothing of this person's conversations stays in the browser once they are signed out.
+  forgetBoardSnapshots();
   state.quickNotes = [];
   state.pendingQuickNoteConversion = null;
   closeSocket();
@@ -236,6 +239,8 @@ export async function initializeApplication() {
   setShortcutKeymap(state.keymap);
   setMobileView(startingView(preferences));
   revealApplication();
+  // Home and the Inbox can draw the board kept from the last visit now (workspace.js), before the projects are read.
+  window.dispatchEvent(new CustomEvent("app-preferences-applied"));
   void watchVisitorProfile();
   await loadWorkspaces();
   await loadProjects();

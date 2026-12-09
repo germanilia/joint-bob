@@ -169,13 +169,18 @@ test("two real servers move a conversation: now, after its turn, and by stopping
     sockets[2].send(JSON.stringify({ type: "prompt", message: "a long turn on B again", requestId: randomUUID() }));
     await until("the turn to start on B again", async () => (await runs(b)) === 3);
     await until("A to see the turn running on B", async () => (await call<{ cards: Array<{ conversationId: string; column: string }> }>(a, "GET", "/control-center/board")).body.cards.some((card) => card.conversationId === "mesh-session" && card.column === "running"));
-    // A's board shows the summary B keeps for the conversation it runs: A asks B for it.
+    // A's board shows the summary B keeps for the conversation it runs: A asks B for it, a few seconds apart at most.
+    // B writes its own summaries meanwhile, so the card is compared with what B holds at the time, not with a value put there.
     const onB = openNodeDatabase(path.join(b.dataDir, "node.db"));
     try {
       onB.exec("PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS transcript_summaries(kind TEXT NOT NULL, file TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(kind, file))");
       onB.prepare("INSERT OR REPLACE INTO transcript_summaries VALUES ('conversation-digest', ?, ?)").run(`${project.id}:mesh-session`, JSON.stringify({ summary: "**Goal** — Check the mesh, kept on B.", turns: 1, updatedAt: new Date().toISOString() }));
+      const keptOnB = () => (JSON.parse((onB.prepare("SELECT payload FROM transcript_summaries WHERE kind = 'conversation-digest' AND file = ?").get(`${project.id}:mesh-session`) as { payload: string }).payload) as { summary: string }).summary;
+      await until("A's card to show B's summary", async () => {
+        const shown = (await call<{ cards: Array<{ conversationId: string; summary: string | null }> }>(a, "GET", "/control-center/board")).body.cards.find((card) => card.conversationId === "mesh-session")?.summary;
+        return Boolean(shown) && shown === keptOnB();
+      });
     } finally { onB.close(); }
-    await until("A's card to show B's summary", async () => (await call<{ cards: Array<{ conversationId: string; summary: string | null }> }>(a, "GET", "/control-center/board")).body.cards.find((card) => card.conversationId === "mesh-session")?.summary === "**Goal** — Check the mesh, kept on B.");
     // Asked on A to write it, Bob has B, which runs it, write it there: A's chat gets it, and A's card shows it.
     const meshCard = (await call<{ cards: Array<{ conversationId: string; title: string }> }>(a, "GET", "/control-center/board")).body.cards.find((card) => card.conversationId === "mesh-session")!;
     await writeFile(path.join(stubs, "organize.json"), JSON.stringify({ intent: "summarize-conversations", conversations: [`conversation-titled:${meshCard.title}`] }));

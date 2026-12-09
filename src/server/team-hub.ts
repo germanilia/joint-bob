@@ -31,10 +31,19 @@ export interface HubTeam {
 }
 const TARGET = (operation: Operation): string => `/api/cluster/v2/assistant-teams/${operation}`;
 const PEER_TIMEOUT_MS = 8_000;
-const CACHE_MS = 5_000;
+/** How long an answer is current. After that it is still given at once, and looked at again behind it. */
+const CACHE_MS = Number(process.env.JOINT_BOB_TEAM_HUB_CURRENT_MS) || 15_000;
+/** An answer older than this is not given: it is looked for again first. */
+const KEEP_MS = 10 * 60_000;
 const held = new Map<string, { at: number; teams: HubTeam[]; unreachable: string[] }>();
 const inFlight = new Map<string, Promise<{ teams: HubTeam[]; unreachable: string[] }>>();
-export function invalidateTeamHubCache(): void { held.clear(); inFlight.clear(); }
+/** Moves on each invalidation, so a look that began before one does not keep what it found. */
+let generation = 0;
+/** A change made through this machine: the next answer looks again, and waits for it. */
+export function invalidateTeamHubCache(): void { generation++; held.clear(); inFlight.clear(); }
+
+/** What the board and its badge show of the teams: their open alerts. */
+const alertsSeen = (teams: readonly HubTeam[]): string => teams.flatMap((team) => (team.status?.alerts ?? []).map((alert) => `${team.id}:${alert.id}`)).sort().join(",");
 
 /** Runs one team operation on the team's host: here, or on the machine that hosts it. */
 async function call<T>(member: ClusterMember, hostNodeId: string, operation: Operation, body: Record<string, unknown>): Promise<T> {
@@ -68,16 +77,44 @@ async function teamsOn(member: ClusterMember, hostNodeId: string, clusterName: s
 export const hubTeams = async (session: AuthSession, fresh = false): Promise<HubTeam[]> => (await hubOverview(session, fresh)).teams;
 
 /**
+ * The teams as last seen, for the board and its badge, which must not wait on other machines: an answer older than a few
+ * seconds is given as it is while it is looked at again, and the person's pages are told when its alerts changed. With
+ * nothing seen yet, it waits `waitMs` for the machines and then answers with no teams; those pages are told when they arrive.
+ */
+export async function hubTeamsAtOnce(session: AuthSession, waitMs = 1_000): Promise<HubTeam[]> {
+  const known = held.get(session.accountId);
+  if (known && Date.now() - known.at < KEEP_MS) {
+    if (Date.now() - known.at >= CACHE_MS) void hubOverview(session).catch(() => undefined);
+    return known.teams;
+  }
+  const looking = hubOverview(session);
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), waitMs); });
+  try {
+    return (await Promise.race([looking, late]))?.teams ?? [];
+  } finally { clearTimeout(timer); }
+}
+
+/**
  * Every team of the clusters the person joined, on whichever machine hosts it. A machine that cannot be reached offers nothing for
- * now, and its clusters are named `unreachable`: a team there may exist, so no one should be offered a second.
+ * now, and its clusters are named `unreachable`: a team there may exist, so no one should be offered a second. An answer older
+ * than a few seconds is given at once and looked at again behind it; `fresh` waits for the machines.
  */
 export async function hubOverview(session: AuthSession, fresh = false): Promise<{ teams: HubTeam[]; unreachable: string[] }> {
   const known = held.get(session.accountId);
   if (!fresh && known && Date.now() - known.at < CACHE_MS) return known;
-  if (!fresh) {
-    const pending = inFlight.get(session.accountId);
-    if (pending) return pending;
+  const pending = inFlight.get(session.accountId);
+  if (!fresh && known && Date.now() - known.at < KEEP_MS) {
+    if (!pending) void lookAgain(session, known).catch((error) => console.warn("Could not look at the teams again", error instanceof Error ? error.message : error));
+    return known;
   }
+  if (!fresh && pending) return pending;
+  return lookAgain(session, known, fresh);
+}
+
+/** Asks every machine for its teams. Pages are told when what the board shows of them changed since `before`. */
+async function lookAgain(session: AuthSession, before: { teams: HubTeam[] } | undefined, fresh = false): Promise<{ teams: HubTeam[]; unreachable: string[] }> {
+  const began = generation;
   const run = (async () => {
     const context = await peers(), here = await getClusterNode();
     // A person signed in here with their account from another machine is a member through the cluster's signed membership, not a local row.
@@ -103,7 +140,12 @@ export async function hubOverview(session: AuthSession, fresh = false): Promise<
     const teams = found.filter(team => team === (found.find(other => other.id === team.id && !other.shared) ?? found.find(other => other.id === team.id)))
       .sort((a, b) => a.clusterName.localeCompare(b.clusterName) || a.hostName.localeCompare(b.hostName));
     const overview = { at: Date.now(), teams, unreachable: [...unreachable] };
+    if (began !== generation) return overview;
     held.set(session.accountId, overview);
+    // The board and its badge answered from what was seen before: the person's pages read them again when that is no longer so.
+    if (alertsSeen(before?.teams ?? []) !== alertsSeen(teams)) {
+      void import("./realtime.js").then(({ announceToAllClients }) => announceToAllClients({ type: "controlCenterChanged" }, session.accountId)).catch(() => undefined);
+    }
     return overview;
   })();
   if (!fresh) inFlight.set(session.accountId, run);

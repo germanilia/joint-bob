@@ -51,3 +51,27 @@ test("subscription collector shares concurrent work and caches it", async () => 
   assert.equal(await first, await second);
   await collect(); assert.equal(calls, 1);
 });
+
+test("an answer older than its time is given at once while Claude is asked again, and the next look has the new one", async () => {
+  const answers = [JSON.stringify({ loggedIn: true, subscriptionType: "Pro" }), JSON.stringify({ loggedIn: false })];
+  let calls = 0; let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const collect = createSubscriptionDetectionCollector(async () => {
+    const answer = answers[calls++]!;
+    if (calls > 1) await gate;
+    return { stdout: answer };
+  }, 0);
+  const first = await collect();
+  const claudeOf = (detections: Array<{ harnessId: string; status: string }>) => detections.find((detection) => detection.harnessId === "claude");
+  assert.equal(claudeOf(first)?.status, "detected", "the first look waits for Claude");
+  const stale = await collect();
+  assert.equal(stale, first, "an old answer comes back without waiting for the CLI");
+  assert.equal(calls, 2, "while Claude is asked again");
+  assert.equal(await collect(), first, "a look while it is still being asked does not ask again");
+  assert.equal(calls, 2);
+  release();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const next = await collect();
+  assert.equal(claudeOf(next)?.status, "unavailable", "the next look has what Claude said");
+});

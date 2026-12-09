@@ -83,7 +83,9 @@ async function attach(state: AutoRespondState): Promise<void> {
       if (event.type === "ready") {
         clearTimeout(timer);
         if (event.ownership || event.readOnly) { finish(new Error("Auto reply conversation is not writable on this node")); return; }
-        if (event.autoRespond?.status !== "active") finish();
+        // Only a state that says so ends the watch: a ready from a version that leaves the state out would
+        // otherwise end it at once, and the next attachment opens the whole conversation again a few seconds later.
+        if (event.autoRespond !== undefined && event.autoRespond?.status !== "active") finish();
       }
       if (event.type === "autoRespond" && event.state?.status !== "active") finish();
     });
