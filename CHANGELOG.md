@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.21 — 2026-12-09
+
+- **The sign-in card works when the browser was last controlled by someone else:** when a browser waiting for sign-in was already under human control, the card assumed that human was you and read the sign-in step without taking control. If another person, or an earlier session of yours, held control, the card failed with "Only the controlling human can use the sign-in card" and sent an automatic error report. The browser's session details now say whether you hold control, so the card takes control first and then shows the sign-in step.
+
 ## 2.366.20 — 2026-12-09
 
 - **Acting in a conversation while it reconnects no longer sends an error report:** sending a message, opening tools, compacting, or changing the harness while the conversation's connection was briefly down showed "Conversation is not connected yet" as an error and sent an automatic error report. It is now a warning that asks you to try again in a moment; the conversation reconnects on its own and the unsent message stays in the composer.

@@ -320,7 +320,9 @@ export async function localBrowserOperation(input: BrowserOperation, actor: Brow
   const db = await clusterV2Database();
   // Legacy central-runner records name another app node, but their browser
   // history, downloads and profiles still belong to this physical node.
-  const view = (session: BrowserSessionView) => ({ ...session, nodeId: local.id });
+  // A person's view says whether they control the browser, as the live viewer
+  // stream does, so the sign-in card takes control before reading the login step.
+  const view = (session: BrowserSessionView) => ({ ...session, nodeId: local.id, ...(actor.kind === "human" ? { canControl: service.controlledBy(session.id, actor) } : {}) });
   const callerNodeId = machineNodeId ?? local.id;
   // Only this machine and its twins change a profile, and only a profile shared with them.
   const assertManager = async (profile: BrowserProfile): Promise<void> => {

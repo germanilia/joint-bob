@@ -448,6 +448,11 @@ export class BrowserRuntime {
     return this.store.list().filter(row => row.state === "running").length;
   }
 
+  /** Whether this actor is the human currently controlling the live session. */
+  controlledBy(id: string, actor: BrowserActor): boolean {
+    return actor.kind === "human" && this.sessions.get(id)?.human === actor.id;
+  }
+
   async get(id: string): Promise<BrowserSessionView> {
     void this.ready();
     return this.view(id);
@@ -1013,7 +1018,7 @@ export class BrowserRuntime {
     if (value && typeof value === "object" && "type" in value && value.type === "browserState" && "session" in value) {
       const view = value.session as BrowserSessionView;
       const actor = this.viewerActors.get(ws);
-      value = { ...value, session: { ...view, canControl: actor?.kind === "human" && this.sessions.get(view.id)?.human === actor.id } };
+      value = { ...value, session: { ...view, canControl: actor !== undefined && this.controlledBy(view.id, actor) } };
     }
     if (ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 1024 * 1024) ws.send(JSON.stringify(value), () => {});
   }
