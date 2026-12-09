@@ -101,6 +101,16 @@ test("dynamic Pi models are listed and selectable using only the active profile'
   }, selected, () => selected, { text: "fixture" }, (candidate) => attempts.push(candidate.profileId)));
   assert.deepEqual(attempts, [aliceProfile.id], "a Pi profile offering another catalog must not take the selected model's turn");
 
+  // fix: "Configure openai-codex in Pi profile zai on this node" (Mac, 2026-12-09): a Pi profile member got a model its sign-ins lack.
+  const codexTurn = { provider: "openai-codex", modelId: "gpt-5.5", reasoning: "high" };
+  const configuredModels: string[] = [];
+  const piOnly = { ...session, configure: async (settings: typeof selected) => { configuredModels.push(`${settings.provider}/${settings.modelId}`); } } as typeof session;
+  await runAsAccount(actor("fixture-alice"), () => promptOnSubscriptionPool(piOnly, {
+    id: pool.id, name: pool.name, harnessId: "pi", fallbackModels: {}, sameProviderOnly: false,
+    candidates: [{ profileId: aliceProfile.id, provider: aliceProfile.provider, label: aliceProfile.label, profile: aliceProfile, poolId: pool.id }],
+  }, codexTurn, () => codexTurn, { text: "fixture" }, () => {}));
+  assert.deepEqual(configuredModels, [`${provider}/model-a`], "a Pi profile member runs a model it is signed in to, not the turn's Codex model");
+
   let key: string | undefined;
   const runtime = await createSessionModelRuntime(async (id) => id === provider && key ? { type: "api_key", key } : undefined,
     async () => key ? [{ providerId: provider, type: "api_key" }] : []);

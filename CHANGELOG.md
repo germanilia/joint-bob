@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.14 — 2026-12-09
+
+- **A Pi profile in a subscription pool runs a model it is signed in to:** when a Pi turn moved to a pool's Pi profile, the pool kept the turn's model, or used the default model, even if that profile was not signed in to the model's provider. The turn then failed with "Configure openai-codex in Pi profile … on this node" and sent an automatic error report. The pool now picks one of the profile's own models. A Pi profile with no model signed in on this node is skipped, and the pool tries its next account.
+
 ## 2.366.13 — 2026-12-09
 
 - **A Pi conversation no longer picks a subscription pool's Claude accounts:** Claude no longer runs in Pi, but a Pi conversation could still pick a pool's Claude account, or a pool made only of Claude accounts. The turn then failed with "No compatible default model for claude" and sent an automatic error report, without trying the pool's other accounts. Pi now leaves Claude accounts out when it chooses a pool and its members. A pool with only Claude accounts is not used for Pi, and the turn runs as if no pool were chosen.
