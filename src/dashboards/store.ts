@@ -136,7 +136,10 @@ export function listAllDashboards(): DashboardRecord[] {
 export function hostProjectFor(entity: DashboardEntity, workspaceHost?: string): string {
   if (entity.kind === "conversation") return entity.projectId;
   if (entity.kind === "project") return entity.id;
-  if (!workspaceHost) throw new Error(entity.kind === "account" ? "A dashboard over all your projects needs one of them to run in" : "A workspace dashboard needs one of the workspace's projects to run in");
+  if (!workspaceHost) {
+    const message = entity.kind === "account" ? "A dashboard over all your projects needs one of them to run in" : "A workspace dashboard needs one of the workspace's projects to run in";
+    throw Object.assign(new Error(message), { expose: true, status: 400 });
+  }
   return workspaceHost;
 }
 
