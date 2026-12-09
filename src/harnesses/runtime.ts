@@ -27,7 +27,7 @@ export interface HarnessSession {
   cancel(reason?: string): Promise<void>; stopForUpdate(): Promise<void>; dispose(): void;
 }
 /** A selectable model and the reasoning levels it accepts. */
-export type HarnessModel = ModelSummary & { thinkingLevels: string[] };
+export type HarnessModel = ModelSummary & { thinkingLevels: string[]; resolvedModelId?: string };
 export interface HarnessRuntime {
   open(options: HarnessOpenOptions): Promise<HarnessSession>;
   /** Providers with usable configuration on this node; every model the harness lists belongs to one of them. */

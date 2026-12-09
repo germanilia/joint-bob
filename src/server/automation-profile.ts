@@ -2,7 +2,9 @@ import { getSubscriptionPool } from "../provider-profiles/pools.js";
 import { accessibleProviderProfile } from "../provider-profiles/store.js";
 import { withAutomationProfile, withoutAutomationProfile } from "../provider-profiles/context.js";
 
-export interface AutomationAssignment { creatorAccountId?: string | null; providerProfileId?: string | null; providerPoolId?: string | null }
+import type { RoutingScope } from "../prompt-queue.js";
+
+export interface AutomationAssignment { creatorAccountId?: string | null; providerProfileId?: string | null; providerPoolId?: string | null; routingScope?: RoutingScope | null }
 
 export function validateAutomationAssignment(input: AutomationAssignment): void {
   if (input.providerProfileId && input.providerPoolId) throw new Error("Select either a pool or a profile, not both");
@@ -17,7 +19,7 @@ export function automationProfileContext(input: AutomationAssignment) {
   if (!input.creatorAccountId) {
     return undefined;
   }
-  return { accountId: input.creatorAccountId, profileId: input.providerProfileId ?? null, ...(input.providerPoolId ? { poolId: input.providerPoolId } : {}) };
+  return { accountId: input.creatorAccountId, profileId: input.providerProfileId ?? null, ...(input.providerPoolId ? { poolId: input.providerPoolId } : {}), ...(input.routingScope ? { routingScope: input.routingScope } : {}) };
 }
 /** Legacy unassigned jobs retain node defaults. Explicit assignments fail closed. */
 export function runWithAutomationProfile<T>(input: AutomationAssignment, work: () => T): T {

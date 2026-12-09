@@ -313,20 +313,23 @@ export async function piProfileModelKeys(profile: import("./provider-profiles/st
   return new Set((await availablePiProfileModels(profile)).map(({ provider, id }) => `${provider}/${id}`));
 }
 
-/** The app profile's subscription models; API-only credentials never enter Bob Auto's pool. */
-export async function piProfileSubscriptionModels(profile: import("./provider-profiles/store.js").ProviderProfile, provider: string) {
+/** Bob Auto's live offers from this profile, with billing for the credential and endpoint actually used. */
+export async function piProfileRoutingModels(profile: import("./provider-profiles/store.js").ProviderProfile, provider?: string) {
   await ensurePiProviderCatalog();
   if (profile.provider === "pi") {
     const { profileModelRuntime } = await import("./provider-profiles/service.js");
-    const credentials = await (await profileModelRuntime(profile)).listCredentials();
-    if (!credentials.some((entry) => entry.providerId === provider && (provider === "zai" || entry.type === "oauth"))) return [];
-    return (await availablePiProfileModels(profile, provider)).filter((model) => model.provider === provider
-      && (provider !== "zai" || model.baseUrl === "https://api.z.ai/api/coding/paas/v4"))
-      .map((model) => ({ ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model) }));
+    const credentials = new Map((await (await profileModelRuntime(profile)).listCredentials()).map(entry => [entry.providerId, entry.type]));
+    if (provider && !credentials.has(provider)) return [];
+    const models = await availablePiProfileModels(profile, provider);
+    return [...new Map(models.filter(model => credentials.has(model.provider) && (!provider || model.provider === provider)).map(model => {
+      const subscription = credentials.get(model.provider) === "oauth" || (model.provider === "zai" && model.baseUrl === "https://api.z.ai/api/coding/paas/v4");
+      return [`${model.provider}/${model.id}`, { ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model), billing: subscription ? "subscription" as const : "api" as const }];
+    })).values()];
   }
+  if (profile.provider !== "openai-codex" || provider && provider !== profile.provider) return [];
   const keys = await piProfileModelKeys(profile);
-  return modelRuntime.getModels(provider).filter((model) => keys.has(`${provider}/${model.id}`))
-    .map((model) => ({ ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model) }));
+  return modelRuntime.getModels(profile.provider).filter(model => keys.has(`${model.provider}/${model.id}`))
+    .map(model => ({ ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model), billing: "subscription" as const }));
 }
 
 /** The model picker for a named automation profile, including API-key providers. */

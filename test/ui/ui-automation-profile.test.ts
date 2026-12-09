@@ -60,9 +60,9 @@ test("automation pickers follow the selected pool or standalone profile and rest
   const reasoning = page.getByTestId("automation-reasoning");
   const values = (id: string) => page.getByTestId(id).locator("option").evaluateAll(options => options.map(option => (option as HTMLOptionElement).value).filter(Boolean));
   await picker.selectOption(poolId);
-  assert.deepEqual(await values("automation-harness"), ["pi"], "the pool cannot offer the machine's Claude harness");
+  assert.deepEqual(await values("automation-harness"), ["pi", "bob-auto"], "the pool cannot offer the machine's Claude harness");
   assert.equal(await harness.inputValue(), "pi");
-  const pooledModels = await values("automation-model");
+  const pooledModels = (await values("automation-model")).filter(value => value !== "bob-auto");
   assert.ok(pooledModels.length && pooledModels.every(value => value.startsWith("openai-codex|")), "models from the standalone Pi profile are not in the pool");
   const catalogue = await api<{ models: Array<{ provider: string; id: string; thinkingLevels: string[] }> }>(node, auth, "GET", "/automations/options");
   const selected = catalogue.body.models.find(entry => `${entry.provider}|${entry.id}` === (pooledModels[0]));
@@ -107,6 +107,9 @@ test("automation pickers follow the selected pool or standalone profile and rest
   await pickerLoaded();
   assert.equal(await picker.inputValue(), "");
   await picker.selectOption(poolId);
+  await harness.selectOption({ label: "Full Auto" });
+  assert.equal(await model.locator("option:checked").textContent(), "Bob Auto");
+  assert.equal(await reasoning.isDisabled(), true);
   await saveAutomation(page);
   await dismissAddress(page);
   await backToList(page);
@@ -114,6 +117,8 @@ test("automation pickers follow the selected pool or standalone profile and rest
   await editorTab(page, "run");
   await pickerLoaded();
   assert.equal(await picker.inputValue(), poolId);
+  assert.equal(await harness.inputValue(), "bob-auto");
+  assert.equal(await model.inputValue(), "bob-auto");
   await picker.selectOption("");
   await saveAutomation(page);
   await backToList(page);

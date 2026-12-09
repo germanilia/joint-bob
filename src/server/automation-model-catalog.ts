@@ -29,7 +29,7 @@ async function profileModels(profile: ProviderProfile) {
 }
 
 /** Each profile lists its own models, not the union of the machine's sign-ins. */
-export async function automationProfileCatalogues(profiles: ProviderProfile[], cwd = process.cwd()) {
+export async function automationProfileCatalogues(profiles: ProviderProfile[], cwd = process.cwd(), automatic = false) {
   const ids = new Set(profiles.map(profile => automationProfileHarness(profile.provider)));
   const installed = listHarnesses().filter(harness => harness.runtime && ids.has(harness.id));
   const ready = await Promise.all(installed.map(async harness => ({ harness, problems: await (await getHarnessRuntime(harness.id)).readiness(cwd) })));
@@ -44,7 +44,7 @@ export async function automationProfileCatalogues(profiles: ProviderProfile[], c
     return {
       profileId: profile.id,
       harness: { id: harness.id, label: harness.label },
-      models: models.filter(model => !isRetiredModel(model.provider, model.id)),
+      models: automatic ? models : models.filter(model => !isRetiredModel(model.provider, model.id)),
     };
   }))).filter(entry => entry !== null);
 }

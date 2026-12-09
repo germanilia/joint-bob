@@ -10,6 +10,8 @@ import { isHarnessId } from "./types.js";
 import { enqueueReplicationEvent, ensureReplicationSchema, resolveProjectAlias, type ReplicationEvent } from "./replication.js";
 import { messageAuthorSchema, type MessageAuthor } from "./message-author-schema.js";
 import { isBobPrompt } from "./control-center/review-check.js";
+import { routingScopeSchema, type RoutingScope } from "./routing-scope.js";
+export { routingScopeSchema, type RoutingScope } from "./routing-scope.js";
 
 export const queuedSettingsSchema = z.object({
   harnessId: z.string().refine(isHarnessId).optional(),
@@ -19,7 +21,7 @@ export const queuedSettingsSchema = z.object({
   claudeTools: z.object({ available: z.array(z.string()), enabled: z.array(z.string()).nullable() }).strict().optional(),
 }).strict();
 export type QueuedSettings = z.infer<typeof queuedSettingsSchema>;
-export const queuedAutomationProfileSchema = z.object({ accountId: z.string().min(1), profileId: z.string().min(1).nullable(), poolId: z.string().uuid().nullable().optional(), nodeId: z.string().min(1) }).strict();
+export const queuedAutomationProfileSchema = z.object({ accountId: z.string().min(1), profileId: z.string().min(1).nullable(), poolId: z.string().uuid().nullable().optional(), routingScope: routingScopeSchema.optional(), nodeId: z.string().min(1) }).strict();
 const promptSchema = z.object({
   bypassGuardian: z.boolean().optional(),
   waitResult: z.boolean().optional(),
@@ -547,8 +549,6 @@ export function acknowledgeSystemPrompt(queueKey: string, id: string): boolean {
     return true;
   });
 }
-export const routingScopeSchema = z.enum(["harness", "all"]);
-export type RoutingScope = z.infer<typeof routingScopeSchema>;
 export interface ConversationRoutingState { promptCount: number; lastEvalOrdinal: number | null; mode: "auto" | "manual"; scope: RoutingScope | null; /** The configuration the last evaluation ran under, so a configuration switch re-evaluates. Node-local: never replicated. */ configId: string | null; configRevision: number | null }
 
 const initialRoutingState: ConversationRoutingState = { promptCount: 0, lastEvalOrdinal: null, mode: "auto", scope: null, configId: null, configRevision: null };
