@@ -1,5 +1,8 @@
 import os from "node:os";
 import { currentRuntime, runtimeHome } from "../../account-runtime.js";
+import { actingAccount } from "../../account-context.js";
+import { adminAccountId } from "../../ownership.js";
+import { listAccessibleProviderProfiles } from "../../provider-profiles/store.js";
 import { stopProcessGroup } from "../process-lifecycle.js";
 import { execFile } from "../../subprocess.js";
 import { promisify } from "node:util";
@@ -107,24 +110,45 @@ async function openCatalogSession(cwd: string, environment: NodeJS.ProcessEnv, h
 export async function probeAntigravity(cwd = runtimeHome(), environment: NodeJS.ProcessEnv = process.env, home?: string): Promise<unknown> { return openCatalogSession(cwd, environment, home); }
 
 const MODEL_CACHE_MS = 10 * 60_000;
-const modelCache = new Map<string, { at: number; models: Promise<HarnessModel[]> }>();
+const modelCache = new Map<string, { at: number; models: Promise<HarnessModel[] | undefined> }>();
 
 export function invalidateAntigravityModels(): void {
   for (const key of modelCache.keys()) if (key.startsWith(`${currentRuntime().key}\n`)) modelCache.delete(key);
 }
 
+const defaultModels = (): HarnessModel[] => [{ provider: "antigravity", id: "default", label: "Antigravity default", thinkingLevels: ["medium"] }];
+
+/** Why a probe failed, so a journal line separates a timeout, a missing sign-in and a crash. */
+function failureDetails(error: unknown) {
+  return { error: error instanceof Error ? error.message : String(error) };
+}
+
+/** The machine's own sign-in first, then the signed-in Antigravity profiles this account can use: a node that signs in only through profiles still lists its models. */
+async function discoverAntigravityModels(owner: string | undefined): Promise<HarnessModel[] | undefined> {
+  try { return antigravityModelsFromOptions(await probeAntigravity(os.tmpdir())); }
+  catch (error) { console.warn("Google Antigravity model discovery unavailable", failureDetails(error)); }
+  const { prepareAntigravityProfile } = await import("../../antigravity-profiles/native.js");
+  const profiles = owner ? listAccessibleProviderProfiles(owner, "interactive").filter((profile) => profile.provider === "antigravity") : [];
+  for (const profile of profiles) {
+    try { return antigravityModelsFromOptions(await probeAntigravity(os.tmpdir(), process.env, await prepareAntigravityProfile(profile))); }
+    catch (error) { console.warn("Google Antigravity model discovery with a profile unavailable", failureDetails(error)); }
+  }
+  return undefined;
+}
+
 export async function antigravityModels(): Promise<HarnessModel[]> {
   const settings = antigravitySettings();
-  const key = `${currentRuntime().key}\n${settings.executable}\n${settings.configPath}`;
+  const owner = actingAccount()?.accountId ?? adminAccountId();
+  const key = `${currentRuntime().key}\n${settings.executable}\n${settings.configPath}\n${owner ?? ""}`;
   const cached = modelCache.get(key);
-  if (cached && Date.now() - cached.at < MODEL_CACHE_MS) return cached.models;
-  const models = probeAntigravity(os.tmpdir()).then((options) => antigravityModelsFromOptions(options)).catch((error: unknown) => {
-    if (error instanceof Error && error.message.includes("Authentication required")) return [{ provider: "antigravity", id: "default", label: "Antigravity default", thinkingLevels: ["medium"] }];
-    console.warn("Google Antigravity model discovery unavailable", { error: error instanceof Error ? error.message : String(error) });
-    return [{ provider: "antigravity", id: "default", label: "Antigravity default", thinkingLevels: ["medium"] }];
-  });
-  modelCache.set(key, { at: Date.now(), models });
-  return models;
+  if (cached && Date.now() - cached.at < MODEL_CACHE_MS) return (await cached.models) ?? defaultModels();
+  const lookup = discoverAntigravityModels(owner);
+  modelCache.set(key, { at: Date.now(), models: lookup });
+  // A failed lookup is retried on the next request instead of pinning "Antigravity default" for the whole cache period.
+  const models = await lookup;
+  if (models) return models;
+  modelCache.delete(key);
+  return defaultModels();
 }
 
 export async function checkAntigravityExecutable(cwd: string, environment: NodeJS.ProcessEnv = process.env, home?: string): Promise<void> {

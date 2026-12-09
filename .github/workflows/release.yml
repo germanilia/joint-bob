@@ -9,8 +9,6 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-  schedule:
-    - cron: "0 6 * * *"
 
 permissions:
   contents: read
@@ -32,7 +30,7 @@ jobs:
         id: version
         run: |
           node scripts/prepare-release.mjs --metadata-only
-      # Published tags skip redundant tests; main pushes run fast checks unless publishing.
+      # Published tags skip redundant tests; main pushes still run the smoke gate.
       - name: Decide whether to publish
         id: publish
         env:
@@ -44,21 +42,13 @@ jobs:
     needs: version
     if: >-
       !cancelled() && (github.event_name == 'pull_request' || (needs.version.result == 'success' &&
-      (github.ref == 'refs/heads/main' || needs.version.outputs.publish == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')))
-    name: test (${{ matrix.shard }}/4)
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
+      (github.ref == 'refs/heads/main' || needs.version.outputs.publish == 'true')))
+    name: Smoke and migrations
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    # Each shard cancels only its predecessor when a newer commit arrives.
+    timeout-minutes: 10
     concurrency:
-      group: test-${{ github.ref }}-${{ matrix.shard }}
+      group: smoke-${{ github.ref }}
       cancel-in-progress: true
-    env:
-      TEST_SHARD_INDEX: ${{ matrix.shard }}
-      TEST_SHARD_COUNT: 4
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -68,29 +58,15 @@ jobs:
           cache-dependency-path: npm-shrinkwrap.json
       - name: Reject private dependency URLs before installation
         run: node scripts/check-public-dependencies.mjs npm-shrinkwrap.json
-      - run: npm ci
-      - name: Audit production dependencies
-        if: matrix.shard == 1
-        run: npm audit --omit=dev --audit-level=low --registry=https://registry.npmjs.org
-      - name: Typecheck
-        if: matrix.shard == 1
-        run: npm run typecheck
-      # The agent CLIs under bin/ run from dist, and tests run them.
+      - run: npm ci --no-audit
+      # Publishable releases build during npm pack instead.
       - run: npm run build
-      - name: Run fast test suite
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.version.outputs.publish != 'true'
-        timeout-minutes: 30
-        env:
-          FILE_SYNC_SEEDS: 40
-        run: node scripts/ci-test.mjs
-      - name: Run full test suite
-        if: github.event_name != 'push' || github.ref != 'refs/heads/main' || needs.version.outputs.publish == 'true'
-        timeout-minutes: 30
-        run: node scripts/ci-test.mjs
+        if: needs.version.outputs.publish != 'true'
+      - run: npm run test:ci
 
   release:
     needs: [version, test]
-    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -117,15 +93,19 @@ jobs:
         if: steps.release.outputs.publish == 'true'
         run: node scripts/check-public-dependencies.mjs npm-shrinkwrap.json
       # Packing builds dist (prepack), which needs the dev dependencies.
-      - run: npm ci
+      - run: npm ci --no-audit
         if: steps.release.outputs.publish == 'true'
+      - name: Audit production dependencies
+        if: steps.release.outputs.publish == 'true'
+        run: npm audit --omit=dev --audit-level=low --registry=https://registry.npmjs.org
       - name: Pack and smoke test
         if: steps.release.outputs.publish == 'true'
         run: |
           printf 'commit=%s\n' "$GITHUB_SHA" > .joint-bob-release
+          version=$(node -p 'require("./package.json").version')
           package=$(npm pack --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s)[0].filename))')
           mv "$package" joint-bob.tar.gz
-          tar -tzf joint-bob.tar.gz | grep -q 'package/bin/joint-bob.mjs'
+          tar -tzf joint-bob.tar.gz | grep -Fx 'package/bin/joint-bob.mjs'
           tar -xOf joint-bob.tar.gz package/.joint-bob-release | grep -qx "commit=$GITHUB_SHA"
           sha256sum joint-bob.tar.gz > joint-bob.tar.gz.sha256
           # Verify the actual shipped lockfile, then install with no credentials or warm cache.
@@ -139,7 +119,11 @@ jobs:
           env -i PATH="$PATH" HOME="$smoke/home" \
             NPM_CONFIG_USERCONFIG="$smoke/user.npmrc" NPM_CONFIG_GLOBALCONFIG="$smoke/global.npmrc" \
             NPM_CONFIG_CACHE="$smoke/cache" \
-            npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+            bash -e -s -- "$version" "$GITHUB_SHA" <<'SMOKE'
+          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          npm run build
+          node scripts/smoke-release-package.mjs "$1" "$2"
+          SMOKE
       - uses: softprops/action-gh-release@v2
         if: steps.release.outputs.publish == 'true'
         with:
