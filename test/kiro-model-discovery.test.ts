@@ -95,3 +95,36 @@ test("Kiro discovers and refreshes the native model catalogue before a session",
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("Concurrent Kiro model requests share one lookup, and a failed lookup says why", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "kiro-model-lookup-"));
+  const previousSettings = getSettings();
+  const originalWarn = console.warn;
+  try {
+    const executable = path.join(root, "kiro-fixture");
+    const configPath = path.join(root, "config");
+    const sessionPath = path.join(configPath, "sessions");
+    const cataloguePath = path.join(configPath, "catalogue.json");
+    await mkdir(sessionPath, { recursive: true });
+    await writeFile(executable, fixtureSource);
+    await chmod(executable, 0o700);
+    updateSettings({ runtimes: { ...previousSettings.runtimes, kiro: { executable, configPath, sessionPath } } });
+    await writeFile(cataloguePath, JSON.stringify({ models: [{ model_id: "shared-fixture", model_name: "Shared Fixture" }] }));
+    const [first, second] = await Promise.all([kiroModels(), kiroModels()]);
+    assert.deepEqual(first, second);
+    assert.equal(first[0].id, "shared-fixture");
+    assert.deepEqual((await readFile(path.join(configPath, "calls.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line)), [
+      ["whoami"], ["chat", "--no-interactive", "--list-models", "--format", "json"],
+    ]);
+
+    const warnings: unknown[][] = [];
+    console.warn = (...args: unknown[]) => { warnings.push(args); };
+    await writeFile(cataloguePath, "__FAIL__");
+    assert.deepEqual(await kiroModels(), fallback);
+    assert.deepEqual(warnings[0][1], { code: 2, timedOut: false, signal: null, stderr: "" });
+  } finally {
+    console.warn = originalWarn;
+    updateSettings({ runtimes: previousSettings.runtimes });
+    await rm(root, { recursive: true, force: true });
+  }
+});

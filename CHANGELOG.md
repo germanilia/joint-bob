@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.38 — 2026-12-09
+
+- **Kiro models load on a slower node:** the model lookup gave the Kiro service 5 seconds, so on a node where the real catalogue call takes longer (the Contigos node) the picker fell back to "Kiro default" and the log only said `code: null`. It now waits up to 30 seconds, several pickers opening at once share one lookup, and a failed lookup logs whether it timed out and what Kiro said.
+
 ## 2.366.37 — 2026-12-09
 
 - **A busy machine no longer works out who may see what again after every unrelated write:** answers that are read far more often than they change (whether a peer may receive a project, who may see a project, a project's row, settings and names) were kept only until the next write to the database, whatever that write changed. A busy machine writes several times a second to tables none of these answers read (signed-request nonces, runtime leases, peer activity), so on the homeserver they were worked out again all the time, about a tenth of its time. Each answer is now kept until a table it was actually read from changes. Joint Bob learns which tables an answer reads from SQLite's own plan of its queries, and gives those tables small triggers that count their writes in a `write_generations` table, so no list of tables has to be kept up to date by hand. An answer whose reads cannot all be traced this way (another database file, a virtual table, a lookup that finishes later) is kept until any write, as before.
