@@ -140,9 +140,7 @@ function writePool(db: DatabaseSync, pool: SubscriptionPool, deleted: boolean, a
     payload: { username: pool.owner, id: pool.id, name: pool.name, members: pool.members, fallbackModels: pool.fallbackModels, createdAt: pool.createdAt, deleted, ...at } });
 }
 function poolProfiles(owner: string, profileIds: string[]): ProviderProfile[] {
-  const profiles = profileIds.map((id) => providerProfile(owner, id));
-  if (profiles.some((profile) => profile.provider === "kiro")) throw new Error("Kiro profiles are standalone and cannot join subscription pools");
-  return profiles;
+  return profileIds.map((id) => providerProfile(owner, id));
 }
 function poolFromInput(owner: string, id: string, input: unknown, createdAt: string, updatedAt: string): SubscriptionPool {
   const parsed = poolInputSchema.parse(input);

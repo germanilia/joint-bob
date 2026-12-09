@@ -3,7 +3,7 @@ import { isInternalSession } from "../../internal-sessions.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { currentRuntime, runtimeExec, spawnInRuntime, usingServiceRuntime } from "../../account-runtime.js";
 import { execFile, spawn } from "../../subprocess.js";
-import { access } from "node:fs/promises";
+import { access, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { agentCapabilityEnvironment } from "../../agent-capabilities.js";
@@ -29,7 +29,7 @@ import { appendKiroRecord, initializeKiroSession, readKiroSession, type KiroEngi
 import { KiroV3Protocol, kiroV3Configuration, kiroV3ToolAllowed } from "./v3.js";
 import { createKiroConnection } from "./transport.js";
 import { kiroThinkingLevels as levels } from "./models.js";
-import { projectProviderProfile } from "../../provider-profiles/service.js";
+import { ProfileSignInRejected, projectProviderProfile } from "../../provider-profiles/service.js";
 import { useProviderProfile } from "../../provider-profiles/execution.js";
 import type { ProviderProfile } from "../../provider-profiles/store.js";
 import { kiroProfileLaunch, prepareKiroProfile, kiroProfileEnvironment, kiroProfileApiKey, kiroProfileLoginState, kiroProfileAuthBusy } from "../../kiro-profiles/native.js";
@@ -186,12 +186,60 @@ class KiroSession implements HarnessSession {
     const profile = await projectProviderProfile(this.options.projectId, this.options.conversationId ?? this.id, "kiro", "kiro");
     return useProviderProfile(profile, () => this.profileContext.run(profile, async () => {
       if (profile && kiroProfileAuthBusy(profile)) throw new Error(`Finish Kiro sign-in or sign-out before using profile ${profile.label}`);
-      if (profile && !(await kiroProfileLoginState(profile)).signedIn) throw new Error(`Sign in to Kiro profile ${profile.label} on this node. No other account was used.`);
+      if (profile && !(await kiroProfileLoginState(profile)).signedIn) throw new ProfileSignInRejected(`Sign in to Kiro profile ${profile.label} on this node. No other account was used.`);
       return work();
     }));
   }
 
   async preflight(): Promise<void> { return this.withProfile(() => this.checkReady()); }
+
+  async checkpointPoolAttempt(): Promise<unknown> {
+    if (this.running) throw new Error("Cannot checkpoint a busy Kiro session");
+    await this.finishWrites();
+    let aliasContents: Buffer | null = null;
+    if (this.aliasFile) {
+      try { aliasContents = await readFile(this.aliasFile); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
+    return {
+      aliasFile: this.aliasFile, aliasContents, nativeSessionId: this.nativeSessionId, nativeEngine: this.nativeEngine,
+      nativeProfileId: this.nativeProfileId, transcript: structuredClone(this.transcript), title: this.title,
+      handoffPending: this.handoffPending, model: structuredClone(this.model),
+      trustedTools: this.trustedTools ? [...this.trustedTools] : undefined,
+      actualModel: this.actualModel ? structuredClone(this.actualModel) : undefined,
+      displayedReasoning: this.displayedReasoning,
+    };
+  }
+
+  async restorePoolAttempt(checkpoint: unknown): Promise<void> {
+    if (this.running) throw new Error("Cannot restore a busy Kiro session");
+    await this.finishWrites();
+    const value = checkpoint as {
+      aliasFile: string | undefined; aliasContents: Buffer | null; nativeSessionId: string | null; nativeEngine: KiroEngine;
+      nativeProfileId: string | null; transcript: ChatMessage[]; title: string | undefined; handoffPending: boolean;
+      model: HarnessModelSettings; trustedTools: string[] | undefined; actualModel: ModelSummary | undefined;
+      displayedReasoning: string | undefined;
+    };
+    if (!value.aliasFile) {
+      if (this.aliasFile) await rm(this.aliasFile, { force: true });
+    } else if (value.aliasContents) {
+      await writeFile(value.aliasFile, value.aliasContents);
+    } else {
+      await rm(value.aliasFile, { force: true });
+    }
+    if (this.aliasFile && this.aliasFile !== value.aliasFile) await rm(this.aliasFile, { force: true });
+    this.aliasFile = value.aliasFile;
+    this.nativeSessionId = value.nativeSessionId;
+    this.nativeEngine = value.nativeEngine;
+    this.nativeProfileId = value.nativeProfileId;
+    this.transcript = structuredClone(value.transcript);
+    this.title = value.title;
+    this.handoffPending = value.handoffPending;
+    this.model = structuredClone(value.model);
+    this.trustedTools = value.trustedTools ? [...value.trustedTools] : undefined;
+    this.actualModel = value.actualModel ? structuredClone(value.actualModel) : undefined;
+    this.displayedReasoning = value.displayedReasoning;
+  }
 
   private async checkReady(): Promise<void> {
     const settings = runtimeSettings();

@@ -12,12 +12,11 @@ export async function prepareBackgroundTurn(input: {
   /** False keeps the session's own model: a task with no model of its own was never reconfigured. */
   configure?: boolean;
 }): Promise<{ pooled: boolean; prompt: (prompt: HarnessPrompt) => Promise<void> }> {
-  // Kiro uses standalone profiles, never subscription pools.
-  const poolRunner = input.harnessId === "kiro" ? undefined : await import("./harness-chat.js");
+  const poolRunner = await import("./harness-chat.js");
   const { runtime, session, settings } = input;
-  const project = poolRunner ? await asNode(() => getProject(input.projectId)) : undefined;
+  const project = await asNode(() => getProject(input.projectId));
   const automation = automationProfileContext();
-  const pool = poolRunner && await poolRunner.resolveSubscriptionPool({ engine: input.harnessId, provider: settings.provider,
+  const pool = await poolRunner.resolveSubscriptionPool({ engine: input.harnessId, provider: settings.provider,
     // Node-level helpers such as label icons have no workspace or source conversation.
     projectId: input.projectId, workspaceId: project?.type ?? "", conversationId: input.conversationId ?? session.id,
     accountId: automation?.accountId ?? actingAccount()?.accountId,
