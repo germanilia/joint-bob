@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
 import { api, signIn } from "../dev-nodes.js";
+import type { Page } from "playwright-core";
 import { backToList, dismissAddress, editorTab, fillSetup, newAutomation, openAutomationRow, openProjectAutomations, saveAutomation, signInToApp } from "./automation-editor-driver.js";
+
+// At the fixture's 900 px the sidebar leaves the project list one row, under its group's sticky header.
+const roomForProjects = (page: Page) => page.setViewportSize({ width: 1740, height: 1200 });
 
 test("automation pool picker defaults to the current pool and restores an explicit assignment", { timeout: 180_000 }, async t => {
   const { page, environment, node } = await nativeUiFixture(t);
@@ -12,6 +16,7 @@ test("automation pool picker defaults to the current pool and restores an explic
   const created = await api<{ pool: { id: string } }>(node, auth, "POST", "/provider-profiles/pools", { name: "Synthetic pool", profileIds: [profile.body.profile.id], fallbackModels: {} });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   const poolId = created.body.pool.id;
+  await roomForProjects(page);
   await signInToApp(page, node.url, environment.username, environment.password);
   await openProjectAutomations(page);
 
@@ -84,4 +89,35 @@ test("automation pool picker defaults to the current pool and restores an explic
   await responderPool.locator(`option[value="${poolId}"]`).waitFor({ state: "attached" });
   assert.equal(await responderPool.inputValue(), poolId);
   assert.equal(await picker.inputValue(), "");
+});
+
+test("pools the owning machine cannot list are said under Run with pool, without a toast or an error report", { timeout: 120_000 }, async t => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  const reports: string[] = [];
+  await page.route("**/api/client-errors", async route => { reports.push(route.request().postData() || ""); await route.fulfill({ json: {} }); });
+  // The owning machine's answer when it does not reply in time (src/server/automation-peers.ts).
+  let failure = { status: 503, error: "The machine that owns it did not respond. Check its list before retrying." };
+  let served = 0;
+  await page.route("**/api/automations/profiles**", async route => { served += 1; await route.fulfill({ status: failure.status, json: { error: failure.error } }); });
+  await roomForProjects(page);
+  await signInToApp(page, node.url, environment.username, environment.password);
+  await openProjectAutomations(page);
+
+  await newAutomation(page);
+  await editorTab(page, "run");
+  const problem = page.getByTestId("automation-pool-problem");
+  await problem.waitFor({ state: "visible" });
+  assert.equal(await problem.textContent(), "Subscription pools could not be loaded. Reopen the form to retry.");
+  assert.ok(served >= 1, "the picker asked for the pools");
+  assert.equal(await page.locator(".toast", { hasText: "/api/automations/profiles" }).count(), 0, "a 503 raises no toast");
+  await backToList(page);
+
+  // Control: any other failure still toasts and reports, so the empty report list above is not an artifact of the intercept.
+  failure = { status: 500, error: "Synthetic pool failure" };
+  await newAutomation(page);
+  await page.locator(".toast", { hasText: "GET /api/automations/profiles" }).first().waitFor();
+  // Reports are posted in order, so once the 500's report is in, a report of the earlier 503 would be too.
+  for (const deadline = Date.now() + 10_000; !reports.some(report => report.includes("Synthetic pool failure")) && Date.now() < deadline;) await page.waitForTimeout(50);
+  assert.ok(reports.some(report => report.includes("Synthetic pool failure")), "the 500 was reported");
+  assert.deepEqual(reports.filter(report => report.includes("did not respond")), [], "the 503 was never reported");
 });

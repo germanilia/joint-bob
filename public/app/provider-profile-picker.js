@@ -7,6 +7,7 @@ export function createAutomationPoolPicker(anchor, testId, load) {
   const wrapper = field("Run with pool", select, testId);
   const problem = document.createElement("small");
   problem.hidden = true;
+  problem.dataset.testid = `${testId}-problem`;
   wrapper.append(problem);
   anchor.after(wrapper);
   let revision = 0, failure = null;
