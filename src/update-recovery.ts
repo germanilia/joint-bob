@@ -166,6 +166,14 @@ export async function completeUpdateRecovery(id: string, assistantResponse?: str
   const result = db.prepare("DELETE FROM update_recoveries WHERE id = ?").run(id);
   if (!result.changes) throw new Error("Update recovery record not found");
 }
+/** The budget guard denied the prompt before it reached the harness. The queue entry can still run later. */
+export async function discardBudgetRefusedRecovery(id: string): Promise<void> {
+  const db = await recoveryDatabase();
+  if (!db.prepare("DELETE FROM update_recoveries WHERE id=? AND status='active' AND process_group_id IS NULL AND tool_started=0").run(id).changes) {
+    throw new Error("Cannot discard a recovery that may have dispatched");
+  }
+}
+
 export async function failUpdateRecovery(id: string, error: string): Promise<void> {
   const db = await recoveryDatabase();
   const result = db.prepare("UPDATE update_recoveries SET status = 'failed', last_error = ?, updated_at = ? WHERE id = ?").run(error, new Date().toISOString(), id);

@@ -32,7 +32,8 @@ import { classifyPoolAttemptFailure, memberModelLadder, PoolAttemptFailure, reso
 import { relayGaveNoAnswer, relayWaitsEndOn } from "../provider-profiles/relay-proxy.js";
 import type { ProfileProvider } from "../provider-profiles/store.js";
 import { getConversationRecord, ensureConversationRecord, listConversationSegments, setConversationWorktree } from "../conversation-records.js";
-import { beginTurnRecovery, completeUpdateRecovery, failUpdateRecovery, trackRecoveryTools, updateRecoveryPending } from "../update-recovery.js";
+import { beginTurnRecovery, completeUpdateRecovery, discardBudgetRefusedRecovery, failUpdateRecovery, trackRecoveryTools, updateRecoveryPending } from "../update-recovery.js";
+import { BudgetExceededError } from "../budgets.js";
 import { claudeSessionFilePath } from "../claude-service.js";
 import type { UsageDifficulty } from "../usage-types.js";
 import { inheritedDifficulty, latestDifficultyForConversation, saveDifficulty } from "../usage-ledger.js";
@@ -1110,6 +1111,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
     let claimed = false;
     let promptSent = false;
     let checkpointProcess: HarnessPrompt["onProcess"];
+    let observedProcess = false;
     let checkpointTool: (() => void) | undefined;
     let recoveryError: string | undefined;
     let recoverAssistantFrom: number | undefined;
@@ -1168,7 +1170,10 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
           await beforeHarnessStart(connection);
         }
         promptSent = true;
-      }, onProcess: (pid: number, group?: boolean) => checkpointProcess?.(pid, group), onStarted: () => {
+      }, onProcess: (pid: number, group?: boolean) => {
+        observedProcess = true;
+        checkpointProcess?.(pid, group);
+      }, onStarted: () => {
         armAutoCompactAfterPrompt(connection.shared.session);
         if (claimed) return;
         claimed = claimQueuedPrompt(queued.id, currentSettings(connection));
@@ -1206,6 +1211,11 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       // prepared. This one never reached it, so it stays queued and the drain starts it once that turn ends.
       // fix: "Prompt queue failed ... Claude session is busy" when an update recovery resumed first (homeserver, 2026-12-04).
       recoveryError = chatErrorMessage(error);
+      if (checkpointProcess && error instanceof BudgetExceededError && !observedProcess && !claimed) {
+        await discardBudgetRefusedRecovery(queued.id);
+        checkpointProcess = undefined;
+        promptSent = false;
+      }
       const displaced = !promptSent && connection.shared.session.isBusy();
       // An automatic completion may have crossed the harness start boundary even
       // when transport failed before onStarted, so it is retired, never replayed.

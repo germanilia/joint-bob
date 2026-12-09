@@ -195,8 +195,8 @@ test('a machine that comes back asks its hosts, so an answer whose notice was lo
   } finally { release(); await bob.stop(); }
 });
 
-// The host restarting while it works does not leave the person waiting for ever either.
-test('a restart of the team\'s host does not leave Bob waiting for ever', { timeout: 300_000 }, async () => {
+// A team host can recover its interrupted turn and deliver the original answer to Bob on another machine.
+test('a restart of the team\'s host brings the recovered answer to Bob once', { timeout: 300_000 }, async () => {
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   const bob = await bobOnMember({ answer: 'ANSWER_AFTER_HOST_RESTART', hold: () => held });
@@ -206,13 +206,16 @@ test('a restart of the team\'s host does not leave Bob waiting for ever', { time
     await api(member, memberAuth, 'POST', '/control-center/bob/action', { messageId: offer.id, actionId: 'team.run' });
     for (let i = 0; i < 300 && requests.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(requests.length, 1, 'the member is working');
-    const hostAfter = bob.restart('host');
+    const original = bob.follows(member)[0];
+    await bob.down('host');
     release();
-    await hostAfter;
-    // The turn the restart interrupted is gone with it: the host says so when it is back, and Bob tells the person once, plainly.
-    const end = await bob.eventually(memberAuth, /stopped without a result/, 'that the request stopped');
-    assert.match(end.text, /^qa on the .* team stopped without a result: what it already did stays done\. Ask me to run it again/);
-    assert.deepEqual(bob.follows(member).map(row => row.state), ['done']);
-    assert.equal((await bob.messages(memberAuth)).filter(message => /stopped without a result/.test(message.text)).length, 1, 'said once');
+    await bob.up('host');
+    const end = await bob.eventually(memberAuth, /ANSWER_AFTER_HOST_RESTART/, 'the recovered team answer');
+    assert.match(end.text, /^qa on the .* team answered:\n\nANSWER_AFTER_HOST_RESTART/);
+    assert.deepEqual(bob.follows(member).map(row => ({ ...row })), [{ request_id: original.request_id, state: 'done' }]);
+    const prompts = requests.map(request => JSON.stringify(request.messages.at(-1)));
+    assert.equal(prompts.filter(prompt => prompt.includes('A service restart interrupted this turn')).length, 1);
+    assert.equal(prompts.filter(prompt => prompt.includes('Take your time') && !prompt.includes('Review the completed direct specialist work')).length, 1, 'the original specialist prompt is not replayed');
+    assert.equal((await bob.messages(memberAuth)).filter(message => /ANSWER_AFTER_HOST_RESTART/.test(message.text)).length, 1, 'said once');
   } finally { release(); await bob.stop(); }
 });

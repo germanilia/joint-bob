@@ -1,6 +1,7 @@
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -22,6 +23,7 @@ import { saveSecretAccount } from '../src/secrets.js';
 import { systemAiDefaults } from '../src/system-ai-config.js';
 import { save, settingsDatabase } from '../src/settings-store.js';
 import { openNodeDatabase } from "../src/node-database.js";
+import { waitForAssertion } from './async-assertion.js';
 
 test('long delivery preserves the final character and every actual chat/thread receipt without resend',async()=>{
  const f=await fixture(),original=globalThis.fetch,sends:any[]=[];
@@ -34,6 +36,21 @@ test('long delivery preserves the final character and every actual chat/thread r
   assert.ok(sends.length>1);assert.ok(sends.every(send=>send.chat_id==='-1'&&send.message_thread_id===44&&send.reply_parameters.message_id===12));
   assert.deepEqual((await listTeamOutbox(f.team.id)).map(row=>row.receiptId),sends.map((_s,i)=>8001+i));
   await deliverTeamOutbox(f.team.id);assert.equal(sends.length,(await listTeamOutbox(f.team.id)).length);
+ }finally{globalThis.fetch=original;}
+});
+
+test('restarting with a claimed Telegram send but no receipt holds it instead of sending twice', async()=>{
+ const f=await fixture(), db=await deliveryDatabase(), id='lost-telegram-receipt';
+ enqueueTeamOutput(db,{id,teamId:f.team.id,rootId:id,assignmentId:null,kind:'clarify',text:'May already have reached Telegram',chatId:'-1',threadId:44,replyTo:12,requestedBy:f.member.accountId,role:'bob',subjectId:null});
+ // The process stopped after persisting its send claim, before recording Telegram's response.
+ assert.equal(db.prepare("UPDATE assistant_team_outbox SET state='sending' WHERE id=?").run(`${id}:0`).changes,1);
+ const original=globalThis.fetch;let sends=0;
+ globalThis.fetch=async()=>{sends++;return Response.json({ok:true,result:{message_id:999}});};
+ try{
+  await recoverTeamWork(f.team.id);
+  await recoverTeamWork(f.team.id);
+  const row=(await listTeamOutbox(f.team.id)).find(row=>row.rootId===id);
+  assert.equal(row?.state,'uncertain');assert.equal(row.receiptId,null);assert.equal(sends,0);
  }finally{globalThis.fetch=original;}
 });
 
@@ -159,6 +176,9 @@ test('loopback Telegram HTTP → durable queue → Pi tools: four private specia
   const last=input.messages.at(-1);
   const isBob=input.tools?.some((t:any)=>t.function.name==='mcp__joint_bob__team_delegate');
   const isDirectReview=isBob&&lastUser.includes('Review the completed direct specialist work');
+  if(lastUser.includes('HOLD_TELEGRAM_RESTART')&&!isDirectReview){
+   res.writeHead(200,{'Content-Type':'text/event-stream'});res.flushHeaders();await once(res,'close');return;
+  }
   let role:string|undefined;
   if(isBob&&!isDirectReview&&last.role!=='tool'){
    const previous=roles.filter(r=>JSON.stringify(input.messages).includes(`PRIVATE_${r}_RESULT`));role=roles[previous.length];
@@ -269,5 +289,45 @@ test('loopback Telegram HTTP → durable queue → Pi tools: four private specia
   assert.equal((await hook(message(4,directText))).status,200);
   assert.equal((await api(node,await signIn(env,node),'GET',`${base}/assignments`)).status,200);
   assert.equal(requests.length,count);assert.equal(sends.length,sendCount);
+
+  const recoveringMessage=message(7,'/qa HOLD_TELEGRAM_RESTART',{message_thread_id:44});
+  assert.equal((await hook(recoveringMessage)).status,200);
+  let original!: {id:string;requestId:string;subjectId:string;conversationId:string};
+  await waitForAssertion(async()=>{
+   assert.ok(requests.some(request=>JSON.stringify(request.messages.at(-1)).includes('HOLD_TELEGRAM_RESTART')));
+   const active=db!.prepare(`SELECT a.record,c.session_id FROM assistant_team_assignments a
+    JOIN update_recoveries c ON json_extract(c.checkpoint,'$.requestId')=a.request_id
+    JOIN assistant_team_messages m ON m.id=json_extract(a.record,'$.sourceMessageId')
+    WHERE a.team_id=? AND m.message_id=7 AND c.status='active'`).get(team.id);
+   assert.ok(active,'the Telegram assignment has a durable recovery checkpoint');
+   original={...JSON.parse(String(active.record)),conversationId:active.session_id};
+   assert.ok(original.conversationId);
+  },15000);
+  const crashed=once(child,'exit');child.kill('SIGKILL');await crashed;
+  child=await startDevNode(env,node,extra);
+  const answer=await waitSend(body=>body.reply_parameters?.message_id===7).catch(error=>{
+   const recovery=db!.prepare("SELECT status,last_error FROM update_recoveries WHERE json_extract(checkpoint,'$.requestId')=?").get(original.requestId);
+   const receipt=db!.prepare('SELECT status,response FROM personal_assistant_turns WHERE request_id=?').get(original.requestId);
+   const work=db!.prepare("SELECT phase,json_extract(record,'$.reason') reason FROM assistant_team_work WHERE assignment_id=?").get(original.id);
+   throw new Error(`Telegram recovery: ${JSON.stringify({recovery,receipt,work,invocations:requests.length-count})}`,{cause:error});
+  });
+  assert.equal(answer.text,'bob: REVIEWED_DIRECT_QA_RESULT');
+  assert.equal(answer.chat_id,'-1');assert.equal(answer.message_thread_id,44);
+  await waitForAssertion(async()=>{
+   const recovered=db!.prepare(`SELECT a.record,w.record AS work,t.status FROM assistant_team_assignments a
+    JOIN assistant_team_work w ON w.assignment_id=a.id JOIN personal_assistant_turns t ON t.request_id=a.request_id
+    WHERE a.id=?`).get(original.id);
+   assert.ok(recovered);
+   assert.equal(recovered.status,'completed');
+   assert.equal(JSON.parse(String(recovered.record)).requestId,original.requestId);
+   assert.equal(JSON.parse(String(recovered.work)).conversationId,original.conversationId);
+   assert.equal(db!.prepare('SELECT subject_id FROM assistant_team_outputs WHERE team_id=? AND chat_id=? AND message_id=?').get(team.id,'-1',answer.receipt)?.subject_id,original.subjectId);
+  },10000);
+  await stopDevNode(child);child=undefined;child=await startDevNode(env,node,extra);
+  assert.equal((await hook(recoveringMessage)).status,200);
+  assert.equal((await api(node,await signIn(env,node),'GET',`${base}/assignments`)).status,200);
+  assert.equal(requests.filter(request=>{const last=JSON.stringify(request.messages.at(-1));return last.includes('HOLD_TELEGRAM_RESTART')&&!last.includes('Review the completed direct specialist work');}).length,1);
+  assert.equal(requests.filter(request=>JSON.stringify(request.messages.at(-1)).includes('A service restart interrupted this turn')).length,1);
+  assert.equal(sends.filter(body=>body.reply_parameters?.message_id===7).length,1);
  }finally{if(child)await stopDevNode(child);if(homeChild)await stopDevNode(homeChild);if(outsiderChild)await stopDevNode(outsiderChild);db?.close();await new Promise<void>(resolve=>fixtureServer.close(()=>resolve()));await rm(root,{recursive:true,force:true});}
 });

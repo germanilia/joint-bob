@@ -26,8 +26,13 @@ test("update recovery records persist queues and stop failed records retrying", 
 
     const requestId = "run-id";
     const turn = { ...chatRecord, id: "queue-id", checkpoint: { conversationId: "root", requestId } };
-    const onProcess = await recovery.beginTurnRecovery(turn);
+    await recovery.beginTurnRecovery(turn);
+    await assert.rejects(recovery.beginTurnRecovery(turn), /UNIQUE constraint failed/);
+    await recovery.discardBudgetRefusedRecovery(turn.id);
+    assert.equal(await recovery.turnRecoveryOutcome("project", "root", requestId), undefined);
+    const onProcess = await recovery.beginTurnRecovery({ ...turn, createdAt: new Date().toISOString() });
     onProcess(12345, false);
+    await assert.rejects(recovery.discardBudgetRefusedRecovery(turn.id), /may have dispatched/);
     await recovery.recoverInterruptedTurns();
     assert.equal((await recovery.listPendingUpdateRecoveries())[0].checkpoint?.requestId, requestId);
     assert.equal(await recovery.turnRecoveryOutcome("project", "root", requestId).then(result => result?.status), "pending");

@@ -145,7 +145,7 @@ test("a scheduled run without a responder is pushed to completion, and one that 
   }
 });
 
-test("webhook and scheduled runs cut off by a restart are picked up and finished; a run that had already stopped is left alone", { timeout: 300_000 }, async () => {
+test("webhook and scheduled responders finish after restart; a stranded webhook without a receipt is marked interrupted", { timeout: 300_000 }, async () => {
   const root = await temporaryRoot("automation-restart-");
   let server: Awaited<ReturnType<typeof startDevNode>> | undefined;
   try {
@@ -187,7 +187,8 @@ test("webhook and scheduled runs cut off by a restart are picked up and finished
     db.close();
     server = await startDevNode(environment, node);
     await until(() => runs().slice(1).every((run) => run.status !== "running"));
-    assert.deepEqual(runs().map((run) => run.status), ["running", "succeeded", "succeeded"]);
+    assert.deepEqual(runs().map((run) => run.status), ["interrupted", "succeeded", "succeeded"]);
+    assert.match(query<{ error: string }>("SELECT error FROM automation_executions WHERE id='old'")[0].error, /could not|recorded an outcome/);
   } finally {
     if (server) await stopDevNode(server);
     await rm(root, { recursive: true, force: true });

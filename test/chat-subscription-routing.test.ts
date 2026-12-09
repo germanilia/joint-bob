@@ -16,6 +16,7 @@ import { withGuardianBypass } from "../src/guardian/bypass.js";
 import { poolMemberCompatible } from "../src/provider-profiles/pool-sharing.js";
 import { piModelAllowed } from "../src/pi-model-policy.js";
 import { socketMessageSchema } from "../src/server/schemas.js";
+import { BudgetExceededError } from "../src/budgets.js";
 
 const require = createRequire(import.meta.url);
 function load(file: string, dependencies: Record<string, any>, extra = ""): any {
@@ -116,6 +117,9 @@ function fixture(selection: Selection, failure?: string) {
       return null;
     },
     getProjectLock: async () => undefined, conversationBelongsToDoneTask: async () => false,
+    claudeSessionFilePath: () => "/synthetic/conversation.jsonl",
+    beginTurnRecovery: async () => () => {}, trackRecoveryTools: async () => () => {},
+    completeUpdateRecovery: async () => {}, failUpdateRecovery: async () => {}, BudgetExceededError,
     requireLocalConversationOwner: async () => {}, listConversationSegments: async () => [],
     catchUpGitHead: async () => {}, genericSecretEnvironment: () => ({}),
     queuedAttachments: async () => ({ text: queued.promptText, images: [] }),
