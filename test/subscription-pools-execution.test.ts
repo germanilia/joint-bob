@@ -240,6 +240,18 @@ test("a stale relay proxy token retries the same member once, continuing a start
   assert.deepEqual(attempts, [{ id: "a", continuing: false }, { id: "a", continuing: true }]);
 });
 
+test("an OAuth token revoked while a turn held it retries the same member once on its current token", async () => {
+  const revoked = new PoolAttemptFailure("auth", true, "Failed to authenticate: OAuth token revoked. Please log in again or contact your administrator.");
+  const attempts: Array<{ id: string; continuing: boolean }> = [];
+  const result = await runPoolAttempts([candidates[0]], "claude", async (candidate, continuing) => {
+    attempts.push({ id: candidate.id, continuing });
+    if (attempts.length === 1) throw revoked;
+    return "done";
+  }, async () => async () => {});
+  assert.equal(result, "done");
+  assert.deepEqual(attempts, [{ id: "a", continuing: false }, { id: "a", continuing: true }]);
+});
+
 test("a stale relay proxy token that persists after the retry fails the turn instead of looping", async () => {
   let attempted = 0;
   await assert.rejects(runPoolAttempts([candidates[0]], "claude", async () => {
