@@ -10,8 +10,9 @@ const dispatchSource = source.statements.find(statement => ts.isFunctionDeclarat
 const compiled = ts.transpileModule(`${dispatchSource}\nexports.dispatchWithProfile = dispatchWithProfile;`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
 
 class AssignmentStoppedError extends Error {}
+class UnassignedTeamPromptError extends Error {}
 
-function fixture(refusal: Error) {
+function fixture(refusal: Error, prompt: Record<string, unknown> = {}) {
   const calls: string[] = [];
   const published: Array<Record<string, unknown>> = [];
   const session = {
@@ -19,9 +20,9 @@ function fixture(refusal: Error) {
     prompt: async () => { calls.push("prompt"); },
   };
   const connection = { project: { id: "project" }, conversationId: "conversation", engine: "pi", cwd: "/synthetic", shared: { session, turnInFlight: 0 } };
-  const queued = { id: "stale-team-prompt", revision: 1, requestId: "request", promptText: "team work", messageText: "team work", settings: null };
+  const queued = { id: "stale-team-prompt", revision: 1, requestId: "request", promptText: "team work", messageText: "team work", settings: null, ...prompt };
   const stubs: Record<string, unknown> = {
-    exports: {}, AssignmentStoppedError, startingIds: new Set(),
+    exports: {}, AssignmentStoppedError, UnassignedTeamPromptError, startingIds: new Set(),
     ensureCurrentSession: async () => {}, actingAccount: () => undefined, markHarnessInput: () => {},
     teamQueuedTurn: async () => { throw refusal; },
     writable: async () => { calls.push("writable"); }, queueKey: () => "project:conversation", readRoutingState: () => ({ mode: "automatic" }),
@@ -55,6 +56,17 @@ test("a queued team prompt whose work stopped is retired and only its own waiter
   await run.run();
   assert.deepEqual(run.calls, ["writable", "claim stale-team-prompt", "refresh"], "the prompt leaves the queue without reaching the harness");
   assert.deepEqual(run.published, [{ type: "promptFailed", queueId: "stale-team-prompt", error: "Team assignment stopped without a result" }]);
+  assert.equal(run.connection.shared.turnInFlight, 0);
+});
+
+// fix: "Team release_manager turn failed Error: Team conversation requires a live assignment" (Contigos 2.366.39, 2026-12-09).
+// A member armed a conversation wait and ended its turn. The wait result, queued like a system event, has no team assignment,
+// so every drain refused it, left it at the head of the queue and broadcast the refusal, which ended the next team turn there.
+test("a prompt no team work issued is retired from a team conversation and only its own waiter hears why", async () => {
+  const run = fixture(new UnassignedTeamPromptError("Team conversation requires a live assignment"), { id: "wait-result", requestId: "wait-result", systemEventId: "wait-result", waitResult: true, messageText: null });
+  await run.run();
+  assert.deepEqual(run.calls, ["writable", "claim wait-result", "refresh"], "the prompt leaves the queue without reaching the harness");
+  assert.deepEqual(run.published, [{ type: "promptFailed", queueId: "wait-result", error: "Team conversation requires a live assignment" }]);
   assert.equal(run.connection.shared.turnInFlight, 0);
 });
 

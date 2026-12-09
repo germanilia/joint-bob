@@ -7,7 +7,7 @@ import { actingAccount, runAsAccount, type ActingAccount } from "../account-cont
 import { withoutAutomationProfile } from "../provider-profiles/context.js";
 import { filterPersonalAssistantTools, personalAssistantContext, personalAssistantSettings, personalAssistantToolBaseline } from "../personal-assistants.js";
 import { TEAM_AGENT_TOOL_NAMES } from '../assistant-teams/tools.js';
-import { teamQueuedTurn, teamConversation, AssignmentStoppedError } from '../assistant-teams/runtime.js';
+import { teamQueuedTurn, teamConversation, AssignmentStoppedError, UnassignedTeamPromptError } from '../assistant-teams/runtime.js';
 import { revokeBrowserAgentTokens } from "../browser-agent.js";
 import { attachMessageAuthors, authoredPromptText, recordMessageAuthor, type MessageAuthor } from "../message-authors.js";
 import { isBobsOwnPrompt } from "../control-center/review-check.js";
@@ -1093,12 +1093,14 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
     try {
       teamTurn = await teamQueuedTurn(connection.project.id, connection.conversationId, queued.requestId, queued.author?.accountId, queued.automationProfile?.accountId, queued.messageText);
     } catch (error) {
-      if (!(error instanceof AssignmentStoppedError)) throw error;
-      // The team work stopped while its prompt waited here (cancelled, or held after a restart with the group told to /retry).
+      if (!(error instanceof AssignmentStoppedError || error instanceof UnassignedTeamPromptError)) throw error;
+      // The team work stopped while its prompt waited here (cancelled, or held after a restart with the group told to /retry),
+      // or no team work issued the prompt at all (a person's own message, a wait result, a sign-in continuation).
       // The prompt is retired, never replayed, only its own waiter hears why, and the queue moves on. Failing the drain
       // instead broadcast the refusal, which ended every other team turn waiting in this conversation, and left the prompt
       // in place to refuse the next one the same way.
       // fix: "Team chief turn failed Error: Team assignment stopped without a result" (Contigos 2.366.37, 2026-12-09).
+      // fix: "Team release_manager turn failed Error: Team conversation requires a live assignment" (Contigos 2.366.39, 2026-12-09).
       await writable(connection);
       claimQueuedPrompt(queued.id);
       publish(connection, { type: "promptFailed", queueId: queued.id, error: chatErrorMessage(error) });

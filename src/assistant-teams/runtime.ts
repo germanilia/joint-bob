@@ -60,6 +60,8 @@ export async function teamConversation(projectId: string, conversationId: string
     WHERE c.project_id=? AND c.conversation_id=?`).get(projectId, conversationId) as { teamId: string; role: TeamRole; subjectId: string } | undefined ?? null;
 }
 export class AssignmentStoppedError extends TeamError {}
+/** No team assignment issued this prompt (a person's own message, a wait result, a sign-in continuation): it never runs in a team conversation. */
+export class UnassignedTeamPromptError extends TeamError {}
 export async function validateTeamAssignment(assignment: TeamAssignment) {
   const stored = await getTeamAssignment(assignment.id);
   if (!stored || !isDeepStrictEqual(stored, assignment)) throw new TeamError('Invalid or stale team assignment', 403);
@@ -82,7 +84,7 @@ export async function teamQueuedTurn(projectId: string, conversationId: string, 
   const context = await teamConversation(projectId, conversationId); if (!context) return null;
   const db = await database();
   const row = requestId && db.prepare('SELECT record FROM assistant_team_assignments WHERE team_id=? AND request_id=?').get(context.teamId, requestId) as { record: string } | undefined;
-  if (!row) throw new TeamError('Team conversation requires a live assignment', 403);
+  if (!row) throw new UnassignedTeamPromptError('Team conversation requires a live assignment', 403);
   const validated = await validateTeamAssignment(JSON.parse(row.record));
   const map = db.prepare('SELECT 1 FROM assistant_team_conversations WHERE team_id=? AND subject_id=? AND assistant_id=? AND project_id=? AND conversation_id=?').get(context.teamId, validated.assignment.subjectId!, validated.profile.id, projectId, conversationId);
   if (!map || validated.member.accountId !== accountId || executionAccountId !== validated.profile.accountId) throw new TeamError('Assignment destination or initiating member mismatch', 403);

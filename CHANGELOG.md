@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.45 — 2026-12-09
+
+- **A team member's conversation no longer gets stuck behind a wait result:** on the Contigos node the release manager armed a conversation wait (`joint-bob-task wait`) for a regression run and ended its turn. When the run finished, the wait result was queued in its team conversation, but only team work runs there, so the queue refused it, kept it at the front and sent the refusal to everything waiting in the conversation. Every later request to the release manager on that subject then stopped with "Team conversation requires a live assignment" and was sent as an error report. A prompt that no team work issued (a wait result, a sign-in continuation, a person's own message) is now taken out of the queue without being run, only its own sender hears why, and the next team request runs. Team members can no longer arm a wait: the command tells them to wait within the turn or report what is still pending, because their answer goes back when the turn ends.
+
 ## 2.366.44 — 2026-12-09
 
 - **A Claude turn stopped for an update is a warning, not an error:** when a node prepares to install an update, it stops the Claude turns that are running so they can resume after the restart. The stopped turn failed with a plain "Joint Bob stopped Claude to install an update" error, so the open page showed a red error and sent it as an error report, on a Mac running 2.366.40. That stop is now an expected outcome: the page shows it as a warning and nothing is reported. Any other way a Claude turn fails is still reported.
