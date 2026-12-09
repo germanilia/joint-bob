@@ -117,6 +117,12 @@ class ConversationBusyError extends Error {}
 
 /** A pick the conversation's connections do not offer, such as a signed-out provider: answered to the person, not a server fault. */
 class ModelUnavailableError extends Error {}
+
+/**
+ * A write sent while this node prepares to restart for an update, before the page heard it is restarting: answered to the person, not a server fault.
+ * fix: backend report "Chat command failed in pi:… Error: An update is being prepared" (joint-bob-contigos 2.366.24, 2026-12-09).
+ */
+class UpdatePreparingError extends Error {}
 const idleWakes = new Map<string, () => void>();
 const pausedDrains = new Set<string>();
 const stops = new Map<string, Promise<void>>();
@@ -604,7 +610,7 @@ export async function announceRecoveryConnection(shared: SharedHarnessSession): 
 }
 
 async function writable(connection: HarnessChatConnection): Promise<void> {
-  if (flags.updatePreparing) throw new Error("An update is being prepared");
+  if (flags.updatePreparing) throw new UpdatePreparingError("Joint Bob is restarting for an update; send this again once it reconnects");
   const local = await getClusterNode();
   const lock = await getProjectLock(connection.project.id);
   if (lock && lock.nodeId !== local.id) throw new Error(`Project is locked by ${lock.nodeName}`);
@@ -2084,7 +2090,7 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
 /**
  * A correct refusal (Guardian's included), a relay out of reach, a sign-in the provider refused, or a write
  * fenced because another node owns or also claims the conversation (the page shows that node in its
- * ownership banner): the page shows a warning and nothing is reported.
+ * ownership banner) or because this node is preparing an update: the page shows a warning and nothing is reported.
  */
 /**
  * The subscription's usage limit ran out ("You have hit your ChatGPT usage limit", "You've hit your 5-hour limit") with no pool member
@@ -2092,7 +2098,7 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
  * fix: client report "You have hit your ChatGPT usage limit (pro plan)" (Ido's Mac, 2026-12-08).
  */
 function expectedChatFailure(error: unknown): boolean {
-  return error instanceof ConversationBusyError || error instanceof AssignmentStoppedError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error) || usageLimitReached(error);
+  return error instanceof ConversationBusyError || error instanceof AssignmentStoppedError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || error instanceof UpdatePreparingError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error) || usageLimitReached(error);
 }
 
 function chatErrorFrame(error: unknown): { type: "error"; error: string; warning?: true } {

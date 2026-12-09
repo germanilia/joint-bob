@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.34 — 2026-12-09
+
+- **A message sent just as Joint Bob starts restarting for an update is a warning, not an error report:** while a machine prepares an update it stops accepting new messages, and open pages are told it is restarting half a second later. A message sent in that moment was refused with "An update is being prepared", shown as an error and sent as an automatic error report. It is now a warning that says Joint Bob is restarting for an update and to send the message again once it reconnects, and no report is sent.
+
 ## 2.366.33 — 2026-12-09
 
 - **Finished background tasks no longer pile up on disk:** every shell command an agent runs is kept as a background task with a log file and a row in supervisor.db. Nothing removed them while their conversation was still kept, so one machine collected 105,000 log files (1.3 GB) and a 224 MB supervisor.db, and its disk slowed the whole app. An hourly sweep now removes tasks that finished more than three days ago, up to 10,000 a pass. Running tasks and recently finished ones stay, and the conversation's transcript still holds what the agent read from each task.

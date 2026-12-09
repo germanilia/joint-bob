@@ -347,6 +347,33 @@ test("a write fenced by an ownership conflict is a warning beside the ownership 
   f.closeSocket();
 });
 
+test("a prompt sent while the node prepares an update is a warning, not an error report", async () => {
+  const f = fixture({
+    // The node began preparing to restart before the page heard it is restarting.
+    flags: { updatePreparing: true },
+    ConversationOwnershipError: class extends Error {}, QueuedPromptEditorError: class extends Error {}, chatErrorMessage: (error: Error) => error.message,
+    parseBobGoalCommand: () => null,
+    // None of the other expected refusals apply.
+    guardianRefused: () => false, relayGaveNoAnswer: () => false, profileSignInRejected: () => false, usageLimitReached: () => false,
+  });
+  const logged: unknown[][] = [];
+  const consoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    if (typeof args[0] === "string" && args[0].startsWith("Chat command failed in ")) logged.push(args);
+    else consoleError(...args);
+  };
+  try {
+    await f.exports.attachHarnessChat(f.options);
+    f.receive({ type: "prompt", message: "Continue" });
+    for (let turn = 0; turn < 100 && !f.frames.some(frame => frame.type === "error"); turn++) await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(f.frames.filter(frame => frame.type === "error"), [{ type: "error", error: "Joint Bob is restarting for an update; send this again once it reconnects", warning: true }]);
+    assert.deepEqual(logged, [], "the update fence must not reach the error reports");
+  } finally {
+    console.error = consoleError;
+    f.closeSocket();
+  }
+});
+
 test("already attached client keeps one prompt through starting and claim", async () => {
   const f = fixture();
   await f.exports.attachHarnessChat(f.options);
