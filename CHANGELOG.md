@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.40 — 2026-12-09
+
+- **Antigravity models load when you sign in through a profile:** the model list asked only the machine's own Antigravity sign-in, so a node that signs in through profiles (Settings → Providers) showed only "Antigravity default". When the machine has no sign-in, the lookup now asks the signed-in Antigravity profiles of the account, and a failed lookup is no longer remembered for the whole cache period, so it is retried on the next request instead of pinning the default. The journal line now says why a lookup failed.
+
 ## 2.366.39 — 2026-12-09
 
 - **A stopped team request no longer stops the next one in the same conversation:** when a team member's work stopped while its prompt still waited in the member's conversation (a restart left its outcome unknown and the group was told to `/retry`, or a person cancelled it), that prompt stayed queued. Every time the conversation started work again, it refused the prompt and sent that refusal to everything waiting in the conversation. So the `/retry`, or the Chief's next turn on the same subject, stopped too with "Team assignment stopped without a result" and was sent as an error report. The stopped prompt is now taken out of the queue without being run, only the request it belonged to hears why, and the next one runs.
