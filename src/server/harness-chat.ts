@@ -76,6 +76,7 @@ import { measureOperation } from "./performance-diagnostics.js";
 import { broadcastToProject, chatErrorMessage, send } from "./realtime.js";
 import { autoRespondHeldBack } from "./control-center-watch.js";
 import { withGuardianBypass } from "../guardian/bypass.js";
+import { StoppedForUpdateError } from "../updater.js";
 import { cancelGuardianReviews, decideGuardianReview, guardianRefused, onGuardianEvent, pendingGuardianReviews } from "../guardian/reviews.js";
 import { isInternalSession } from "../internal-sessions.js";
 import { conversationLiveModel, requestDigestQuietly, summaryPolicyNow, summaryPolicyView } from "./conversation-digest-runner.js";
@@ -2173,7 +2174,7 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
 /**
  * A correct refusal (Guardian's included), a relay out of reach, a sign-in the provider refused, or a write
  * fenced because another node owns or also claims the conversation (the page shows that node in its
- * ownership banner) or because this node is preparing an update: the page shows a warning and nothing is reported.
+ * ownership banner) or because this node is preparing an update, or a turn the update stopped: the page shows a warning and nothing is reported.
  */
 /**
  * The subscription's usage limit ran out ("You have hit your ChatGPT usage limit", "You've hit your 5-hour limit") with no pool member
@@ -2181,7 +2182,7 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
  * fix: client report "You have hit your ChatGPT usage limit (pro plan)" (Ido's Mac, 2026-12-08).
  */
 function expectedChatFailure(error: unknown): boolean {
-  return error instanceof ConversationBusyError || error instanceof AssignmentStoppedError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || error instanceof UpdatePreparingError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error) || usageLimitReached(error);
+  return error instanceof ConversationBusyError || error instanceof AssignmentStoppedError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || error instanceof UpdatePreparingError || error instanceof StoppedForUpdateError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error) || usageLimitReached(error);
 }
 
 function chatErrorFrame(error: unknown): { type: "error"; error: string; warning?: true } {
