@@ -49,6 +49,8 @@ const poolEventSchema = z.object({
   fallbackModels: fallbackModelsSchema,
   createdAt: z.string().datetime(),
   deleted: z.boolean(),
+  // Sent only when set, so machines that predate the field keep accepting every other pool.
+  automation: z.literal(true).optional(),
   updatedAt: z.string().datetime(),
   originNodeId: z.string().min(1).max(100),
 }).strict().superRefine(({ members }, ctx) => {
@@ -68,6 +70,8 @@ export interface SubscriptionPool {
   name: string;
   members: Array<{ profileId: string; position: number }>;
   fallbackModels: Partial<Record<string, string>>;
+  /** Marked for automation: automations may run on it, and its profiles count as shared for automation. */
+  automation: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -86,13 +90,43 @@ export function ensureSubscriptionPoolSchema(db: DatabaseSync): void {
     pool_id TEXT NOT NULL, profile_id TEXT NOT NULL, position INTEGER NOT NULL,
     PRIMARY KEY(pool_id,profile_id), UNIQUE(pool_id,position)
   );`);
+  // NULL until markAutomationPools has decided it once on this machine.
+  const columns = db.prepare("PRAGMA table_info(subscription_pools)").all() as Array<{ name: string }>;
+  if (!columns.some(({ name }) => name === "automation")) db.exec("ALTER TABLE subscription_pools ADD COLUMN automation INTEGER");
 }
 function database(): DatabaseSync {
   const db = settingsDatabase();
   if (prepared === db) return db;
   ensureSubscriptionPoolSchema(db);
-  prepared = db;
+  // Until this node has an identity, the pools wait to be marked and the check runs again.
+  if (markAutomationPools(db)) prepared = db;
   return db;
+}
+/**
+ * Once, when pools gain the automation mark: the pools that automations already run on are
+ * marked, so they keep running. The mark is published so twins agree on it.
+ */
+function markAutomationPools(db: DatabaseSync): boolean {
+  const pending = db.prepare("SELECT * FROM subscription_pools WHERE automation IS NULL AND deleted=0").all() as Array<Record<string, unknown>>;
+  if (pending.length) {
+    const node = db.prepare("SELECT id FROM cluster_node WHERE singleton=1").get() as { id: string } | undefined;
+    if (!node) return false;
+    const used = automationPoolIds(db);
+    transaction(db, () => {
+      for (const row of pending) {
+        if (used.has(String(row.id))) writePool(db, { ...poolFromRow(db, row), automation: true }, false, stamp(db, node.id));
+        else db.prepare("UPDATE subscription_pools SET automation=0 WHERE id=?").run(String(row.id));
+      }
+    });
+  }
+  db.exec("UPDATE subscription_pools SET automation=0 WHERE automation IS NULL");
+  return true;
+}
+/** Pools that automations (webhooks and schedules) or their auto replies are set to run on. */
+function automationPoolIds(db: DatabaseSync): Set<string> {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='webhooks'").get()) return new Set();
+  const rows = db.prepare("SELECT provider_pool_id AS pool, json_extract(auto_respond, '$.providerPoolId') AS reply FROM webhooks").all() as Array<{ pool: string | null; reply: string | null }>;
+  return new Set(rows.flatMap(({ pool, reply }) => [pool, reply]).filter((id): id is string => Boolean(id)));
 }
 function transaction<T>(db: DatabaseSync, work: () => T): T {
   db.exec("SAVEPOINT subscription_pool_write");
@@ -119,13 +153,13 @@ function poolFromRow(db: DatabaseSync, row: Record<string, unknown>): Subscripti
   const members = (db.prepare("SELECT profile_id AS profileId,position FROM subscription_pool_members WHERE pool_id=? ORDER BY position").all(String(row.id)) as Array<{ profileId: string; position: number }>).map(({ profileId, position }) => ({ profileId, position }));
   return {
     id: String(row.id), owner: String(row.owner), name: String(row.name), members,
-    fallbackModels: fallbackModels(String(row.fallback_models)), createdAt: String(row.created_at), updatedAt: String(row.updated_at),
+    fallbackModels: fallbackModels(String(row.fallback_models)), automation: row.automation === 1, createdAt: String(row.created_at), updatedAt: String(row.updated_at),
   };
 }
 function writePool(db: DatabaseSync, pool: SubscriptionPool, deleted: boolean, at: PoolStamp, publish = true): void {
-  db.prepare(`INSERT INTO subscription_pools (id,owner,name,fallback_models,created_at,deleted,updated_at,origin_node_id) VALUES(?,?,?,?,?,?,?,?)
-    ON CONFLICT(id) DO UPDATE SET name=excluded.name,fallback_models=excluded.fallback_models,deleted=excluded.deleted,updated_at=excluded.updated_at,origin_node_id=excluded.origin_node_id`)
-    .run(pool.id, pool.owner, pool.name, JSON.stringify(pool.fallbackModels), pool.createdAt, deleted ? 1 : 0, at.updatedAt, at.originNodeId);
+  db.prepare(`INSERT INTO subscription_pools (id,owner,name,fallback_models,created_at,deleted,updated_at,origin_node_id,automation) VALUES(?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET name=excluded.name,fallback_models=excluded.fallback_models,deleted=excluded.deleted,updated_at=excluded.updated_at,origin_node_id=excluded.origin_node_id,automation=excluded.automation`)
+    .run(pool.id, pool.owner, pool.name, JSON.stringify(pool.fallbackModels), pool.createdAt, deleted ? 1 : 0, at.updatedAt, at.originNodeId, pool.automation ? 1 : 0);
   db.prepare("DELETE FROM subscription_pool_members WHERE pool_id=?").run(pool.id);
   if (!deleted) {
     const insert = db.prepare("INSERT INTO subscription_pool_members (pool_id,profile_id,position) VALUES(?,?,?)");
@@ -137,19 +171,19 @@ function writePool(db: DatabaseSync, pool: SubscriptionPool, deleted: boolean, a
   }
   if (!publish) return;
   enqueueReplicationEvent(db, { originNodeId: at.originNodeId, entityType: "provider.pool", entityKey: pool.id, operation: "upsert",
-    payload: { username: pool.owner, id: pool.id, name: pool.name, members: pool.members, fallbackModels: pool.fallbackModels, createdAt: pool.createdAt, deleted, ...at } });
+    payload: { username: pool.owner, id: pool.id, name: pool.name, members: pool.members, fallbackModels: pool.fallbackModels, createdAt: pool.createdAt, deleted, ...(pool.automation ? { automation: true } : {}), ...at } });
 }
 function poolProfiles(owner: string, profileIds: string[]): ProviderProfile[] {
   return profileIds.map((id) => providerProfile(owner, id));
 }
-function poolFromInput(owner: string, id: string, input: unknown, createdAt: string, updatedAt: string): SubscriptionPool {
+function poolFromInput(owner: string, id: string, input: unknown, automation: boolean, createdAt: string, updatedAt: string): SubscriptionPool {
   const parsed = poolInputSchema.parse(input);
   poolProfiles(owner, parsed.profileIds);
   return {
     id, owner, name: parsed.name,
     members: parsed.profileIds.map((profileId, position) => ({ profileId, position })),
     fallbackModels: parsed.fallbackModels,
-    createdAt, updatedAt,
+    automation, createdAt, updatedAt,
   };
 }
 
@@ -157,7 +191,7 @@ export function createSubscriptionPool(owner: string, input: unknown): Subscript
   const db = database();
   const now = new Date().toISOString();
   const at = stamp(db, origin(db));
-  const pool = poolFromInput(owner, randomUUID(), input, now, at.updatedAt);
+  const pool = poolFromInput(owner, randomUUID(), input, false, now, at.updatedAt);
   transaction(db, () => writePool(db, pool, false, at));
   return getSubscriptionPool(owner, pool.id);
 }
@@ -192,12 +226,22 @@ export function updateSubscriptionPool(owner: string, id: string, input: unknown
   const previous = getSubscriptionPool(owner, id);
   const db = database();
   const at = stamp(db, origin(db));
-  const updated = poolFromInput(owner, id, input, previous.createdAt, at.updatedAt);
+  const updated = poolFromInput(owner, id, input, previous.automation, previous.createdAt, at.updatedAt);
   transaction(db, () => {
     writePool(db, updated, false, at);
     syncPoolChoices(owner, id, poolProviders(owner, updated));
   });
   return getSubscriptionPool(owner, id);
+}
+/** Marks or unmarks a pool for automation. An automation left on an unmarked pool stops with a reason at its next run. */
+export function setSubscriptionPoolAutomation(owner: string, id: string, automation: boolean): SubscriptionPool {
+  const pool = getSubscriptionPool(owner, id), db = database();
+  transaction(db, () => writePool(db, { ...pool, automation }, false, stamp(db, origin(db))));
+  return getSubscriptionPool(owner, id);
+}
+/** An automation may run on a pool marked for automation, or on one holding a profile shared for automation. */
+export function automationSelectablePool(pool: SubscriptionPool): boolean {
+  return pool.automation || poolProfiles(pool.owner, pool.members.map(({ profileId }) => profileId)).some((profile) => profile.shared);
 }
 function replaceAutomationPoolChoices(db: DatabaseSync, owner: string, poolId: string): void {
   const rows = db.prepare(`SELECT pools.id, profiles.provider FROM subscription_pools pools
@@ -294,7 +338,7 @@ export function applySubscriptionPoolEvent(db: DatabaseSync, event: ReplicationE
   const pool: SubscriptionPool = {
     id: value.id, owner: value.username, name: value.name,
     members: value.members.map(({ profileId, position }) => ({ profileId, position })),
-    fallbackModels: value.fallbackModels, createdAt: value.createdAt, updatedAt: value.updatedAt,
+    fallbackModels: value.fallbackModels, automation: value.automation === true, createdAt: value.createdAt, updatedAt: value.updatedAt,
   };
   transaction(db, () => {
     if (value.deleted) {

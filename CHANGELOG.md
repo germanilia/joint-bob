@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.366.52 — 2026-12-09
+## 2.366.53 — 2026-12-09
 
 - **A conversation opens on its newest messages:** opening a conversation waited for up to 500 of its messages before anything was drawn; for one on another machine that was 8 to 38 seconds today. It now opens on its latest turns (at most 120 messages), drawn as soon as they arrive. "Show earlier messages" at the top brings the rest and keeps you on the message you were reading. The conversation's total time still counts every turn.
 - **Every action shows at once that it was taken, on every screen:** each screen saved its own way (send the change, often read its whole list again, then draw), and on a busy machine nothing on screen moved for seconds, so a click looked lost. Now any change that has not been answered within a tenth of a second runs a thin bar along the top of the page, over open dialogs too, and the button that started it is marked busy and takes no second click, until the change and the list it reads again have answered.
@@ -13,6 +13,10 @@
 - **No more five-second freezes when an agent starts:** each turn of each conversation wrote a new 30-day task token into the supervisor's database on the main thread, waiting up to five seconds for its lock. The Mac had 93,000 of them, mostly for the same few conversations, and froze for 5.5 seconds there once today. A conversation now keeps its token for a day.
 - **Sharing a profile for automation is instant:** the Connections page read everything again after the change (every project, cluster and rule, about six seconds on a busy machine) and set every profile back to "Checking…". It now draws the changed profile from the machine's answer, and statuses already known stay on screen while they are checked again.
 - **Background tasks and browsers of another machine show up sooner:** a conversation's lists of these waited up to a second for every other machine, even one that had answered moments ago. With an answer from the last 30 seconds the wait is now a quarter second: a machine on the same network is still shown live, and one behind the relay shows the answer it gave moments ago.
+
+## 2.366.52 — 2026-12-09
+
+- **Pools can be marked for automations, and an automation's marked pool replaces its cluster's mandatory pool:** a cluster's mandatory pool also decided for automations, so an automation that should run on separate accounts (for example Kiro and leftover Claude credits) in a project whose cluster mandates a personal pool was refused with "This project requires its cluster subscription pool; the automation selected a different pool", or moved to the cluster pool's personal accounts. A pool card in Settings → Connections → Pools now has **Use for automations**. Marking a pool makes every profile in it count as shared for automation. An automation's **Run with pool** offers only marked pools and pools holding a profile shared for automation, and saving or running with another pool is refused with "Pool … is not available for automations". An automation on such a pool runs on it even where the cluster mandates another pool; conversations, automations without a pool and standalone profiles still follow the cluster pool. On update, the pools that automations and their automatic replies already use are marked, and twins receive the mark, so existing automations keep running. This replaces 2.366.51 for automations on such a pool; any other pool is still refused where the cluster mandates one.
 
 ## 2.366.51 — 2026-12-09
 

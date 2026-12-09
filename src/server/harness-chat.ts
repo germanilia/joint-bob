@@ -24,7 +24,7 @@ import { clusterOfAssistantsProject } from "../cluster-assistants.js";
 import { clusterSubscriptionMissing } from "../provider-profiles/cluster-assistant-subscriptions.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
 import { memberClusterSubscriptionPools, poolMemberCompatible, projectClusterIds, resolveClusterSubscriptionPools, type ClusterSubscriptionPoolAssignment } from "../provider-profiles/pool-sharing.js";
-import { automationFallbackPool, getSubscriptionPool, poolCandidates, resolveSubscriptionChoice } from "../provider-profiles/pools.js";
+import { automationFallbackPool, automationSelectablePool, getSubscriptionPool, poolCandidates, resolveSubscriptionChoice } from "../provider-profiles/pools.js";
 import { profileSignInRejected, projectProviderProfile } from "../provider-profiles/service.js";
 import { withPoolProfile, type AutomationProfileContext, type PoolProfileContext } from "../provider-profiles/context.js";
 import { piModelAllowed } from "../pi-model-policy.js";
@@ -401,7 +401,12 @@ export async function resolveSubscriptionPool(request: SubscriptionPoolRequest):
   const preferred = profileProviderForRuntime(request.provider);
   const local = await getClusterNode(), db = await clusterV2Database();
   const assignments = resolveClusterSubscriptionPools(db, local.id, request.projectId);
-  if (assignments.length) {
+  // An automation runs only on a pool available for automations, and that pool takes the place of the cluster's.
+  const automationPool = usage === "automation" && request.poolId && accountId ? getSubscriptionPool(accountId, request.poolId) : undefined;
+  if (automationPool && !automationSelectablePool(automationPool)) {
+    throw new Error(`Pool "${automationPool.name}" is not available for automations. Mark it for automations in Settings → Connections → Pools, or choose another pool`);
+  }
+  if (assignments.length && !automationPool) {
     const signatures = new Set(assignments.map(({ poolOwnerNodeId, poolId, manifest }) => JSON.stringify([poolOwnerNodeId, poolId, manifest])));
     if (signatures.size > 1) throw new Error("This project has conflicting cluster subscription pools");
     const assignment = assignments[0];

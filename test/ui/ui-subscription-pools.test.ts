@@ -117,6 +117,12 @@ test("subscription pools are built in their own tab, editable, testable, and clu
   assert.deepEqual(savedPools.pools.find((item: { name: string }) => item.name === "Team pool edited").fallbackModels, {}, "a mixed-provider pool saves without any selected model");
   const poolId = await editedPool.getAttribute("data-pool-id");
   assert.ok(poolId);
+  await editedPool.getByTestId("subscription-pool-automation").click();
+  await page.getByTestId("confirm-accept-button").click();
+  await editedPool.getByTestId("subscription-pool-automation-badge").waitFor();
+  const markedPools = await page.evaluate(async () => (await fetch("/api/provider-profiles/pools")).json());
+  assert.equal(markedPools.pools.find((item: { id: string }) => item.id === poolId).automation, true, "the card marks the pool for automations");
+  assert.equal((await editedPool.getByTestId("subscription-pool-automation").innerText()).trim(), "Stop automations");
 
   await page.getByTestId("provider-profiles-tab-assignments").click();
   const defaultChoice = page.getByTestId("provider-assignment-default-select");

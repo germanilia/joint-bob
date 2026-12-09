@@ -48,7 +48,8 @@ let prepared: DatabaseSync | undefined;
 function database() {
   const db = settingsDatabase();
   if (prepared === db) return db;
-  ensureProviderProfileSchema(db);
+  // Also the pool tables: a profile in a pool marked for automation counts as shared for automation.
+  ensureSubscriptionPoolSchema(db);
   // Until this node has an identity, the unstamped rows wait and the check runs again.
   if (publishUnstamped(db)) prepared = db;
   return db;
@@ -165,16 +166,20 @@ export function setProviderProfileShared(owner: string, id: string, shared: bool
   return providerProfile(owner, id);
 }
 
+/** Shared for automation itself, or through a pool marked for automation. */
+const SHARED_FOR_AUTOMATION = `(shared=1 OR id IN (SELECT members.profile_id FROM subscription_pool_members members
+  JOIN subscription_pools pools ON pools.id=members.pool_id WHERE pools.deleted=0 AND pools.automation=1))`;
+
 export function listAccessibleProviderProfiles(accountId: string, usage: ProfileUsage): ProviderProfile[] {
   const rows = usage === "automation"
-    ? database().prepare("SELECT * FROM provider_profiles WHERE (owner=? OR shared=1) AND deleted=0 ORDER BY created_at,rowid").all(accountId)
+    ? database().prepare(`SELECT * FROM provider_profiles WHERE (owner=? OR ${SHARED_FOR_AUTOMATION}) AND deleted=0 ORDER BY created_at,rowid`).all(accountId)
     : database().prepare("SELECT * FROM provider_profiles WHERE owner=? AND deleted=0 ORDER BY created_at,rowid").all(accountId);
   return (rows as Array<Record<string, unknown>>).map(fromRow);
 }
 
 export function accessibleProviderProfile(accountId: string, id: string, usage: ProfileUsage): ProviderProfile {
-  const row = database().prepare("SELECT * FROM provider_profiles WHERE id=? AND deleted=0").get(id) as Record<string, unknown> | undefined;
-  if (!row || (row.owner !== accountId && !(usage === "automation" && row.shared === 1))) throw new Error("Provider profile not found or access revoked on this node");
+  const row = database().prepare(`SELECT *, ${SHARED_FOR_AUTOMATION} AS automation_shared FROM provider_profiles WHERE id=? AND deleted=0`).get(id) as Record<string, unknown> | undefined;
+  if (!row || (row.owner !== accountId && !(usage === "automation" && row.automation_shared === 1))) throw new Error("Provider profile not found or access revoked on this node");
   return fromRow(row);
 }
 

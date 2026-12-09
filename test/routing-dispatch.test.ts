@@ -530,6 +530,8 @@ test("schedules and webhooks use a Kiro-only Auto pool even when Claude is the p
   assert.equal(profile.status, 201, JSON.stringify(profile.body));
   const pool = await api<{ pool: { id: string } }>(node, session, "POST", "/provider-profiles/pools", { name: "Kiro only", profileIds: [profile.body.profile.id], fallbackModels: {} });
   assert.equal(pool.status, 201, JSON.stringify(pool.body));
+  const marked = await api<{ pool: { automation: boolean } }>(node, session, "PUT", `/provider-profiles/pools/${pool.body.pool.id}/automation`, { automation: true });
+  assert.equal(marked.body.pool.automation, true, JSON.stringify(marked.body));
   const base = { target: { kind: "project", projectId, engine: "claude" }, context: "Verify the chosen pool", routingScope: "all", providerPoolId: pool.body.pool.id, runInWorktree: false };
   const db = openNodeDatabase(path.join(node.dataDir, "node.db"));
   try {

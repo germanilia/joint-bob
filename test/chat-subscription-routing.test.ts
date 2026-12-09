@@ -107,6 +107,7 @@ function fixture(selection: Selection, failure?: string) {
       return selection === "pool" ? { kind: "pool", pool } : undefined;
     },
     poolCandidates: () => profiles, automationFallbackPool: () => undefined, projectProviderProfile: async () => ({ label: selectedProfile() }),
+    automationSelectablePool: (selected: { automation?: boolean }) => selected.automation === true,
     conversationWaitActive: () => false, getAutoRespond: async () => undefined, findHarnessSession: () => shared,
     teamQueuedTurn: async () => undefined, teamConversation: async () => undefined, AssignmentStoppedError: class extends Error {}, StoppedForUpdateError: class extends Error {},
     getSettings: () => ({ digestAttachments: false, conversationDefaults: { claude: { provider: "claude", modelId: "opus", thinkingLevel: "high" } } }), markHarnessInput: () => {},
@@ -463,19 +464,24 @@ test("an Antigravity turn in a cluster with only Claude/Codex pool subscriptions
   assert.equal(f.events.find(event => event.type === "turnConnection")?.profile?.label, "Local Antigravity");
 });
 
-test("an automation's own pool never bypasses its project's mandatory cluster pool, even for an agent that pool cannot run", async () => {
-  // docs/provider-profiles.md: a mandatory cluster pool overrides pinned automation choices, and unsupported harnesses stop.
+test("only an automation's own pool marked for automations takes the place of its project's mandatory cluster pool", async () => {
   // As on Contigos (2026-12-09): "GH AI Tasks" runs Kiro on its own pool in a project whose cluster pool holds only Pi,
-  // Claude and Codex members. 2.366.50 ran it on its own pool; it must stop instead.
+  // Claude and Codex members. The owner decided automations may run on pools marked for automations instead of the cluster pool.
   const f = fixture("relay-pool");
-  const ownPool = { id: "own-pool", name: "own-pool", fallbackModels: {}, members: [{ id: "kiro-account", profileId: "kiro-account", provider: "kiro", label: "kiro-account" }] };
-  const used: string[] = [];
-  Object.assign(f.dependencies, { getSubscriptionPool: (_account: string, id: string) => (used.push(id), ownPool), poolCandidates: (pool: typeof ownPool) => pool.members });
+  const ownPool = { id: "own-pool", name: "own-pool", fallbackModels: {}, automation: false, members: [{ id: "kiro-account", profileId: "kiro-account", provider: "kiro", label: "kiro-account" }] };
+  Object.assign(f.dependencies, { getSubscriptionPool: (_account: string, id: string) => (assert.equal(id, "own-pool"), ownPool), poolCandidates: (pool: typeof ownPool) => pool.members });
   const request = { projectId: "project", workspaceId: "workspace", conversationId: "conversation", accountId: "creator", usage: "automation" as const, fixedProfile: false, poolId: "own-pool" };
   for (const engine of ["kiro", "claude"]) {
-    await assert.rejects(f.exports.resolveSubscriptionPool({ ...request, engine, provider: engine }), /This project requires its cluster subscription pool; the automation selected a different pool/, engine);
+    await assert.rejects(f.exports.resolveSubscriptionPool({ ...request, engine, provider: engine }), /Pool "own-pool" is not available for automations/, engine);
   }
-  assert.deepEqual(used, [], "the automation's own pool is never opened");
+  ownPool.automation = true;
+  const kiro = await f.exports.resolveSubscriptionPool({ ...request, engine: "kiro", provider: "kiro" });
+  assert.equal(kiro?.id, "own-pool");
+  assert.deepEqual(kiro?.candidates.map((member: { profileId: string }) => member.profileId), ["kiro-account"]);
+  // The marked pool has no Claude member: the run never moves to the cluster pool's accounts.
+  assert.equal(await f.exports.resolveSubscriptionPool({ ...request, engine: "claude", provider: "claude" }), undefined);
+  // A conversation naming another pool still runs only on the cluster pool.
+  await assert.rejects(f.exports.resolveSubscriptionPool({ ...request, usage: "interactive", engine: "claude", provider: "claude" }), /This project requires its cluster subscription pool; the automation selected a different pool/);
 });
 
 test("a Pi pool turn with Claude settings saved before Claude left Pi runs on the model the session opened on", async () => {

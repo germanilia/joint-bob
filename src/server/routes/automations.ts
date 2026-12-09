@@ -9,7 +9,7 @@ import { z } from "zod";
 import { actingAccount } from "../../account-context.js";
 import type { AuthSession } from "../../auth.js";
 import { DEFAULT_AUTO_RESPOND_INSTRUCTIONS, DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, listActiveAutoResponders, validateAutoRespondProfile } from "../../conversation-auto-respond.js";
-import { listSubscriptionPools, poolCandidates, getSubscriptionPool } from "../../provider-profiles/pools.js";
+import { automationSelectablePool, listSubscriptionPools, poolCandidates, getSubscriptionPool, type SubscriptionPool } from "../../provider-profiles/pools.js";
 import { validateAutomationAssignment } from "../automation-profile.js";
 import { accessibleProviderProfile, listAccessibleProviderProfiles } from "../../provider-profiles/store.js";
 import { getClusterNode } from "../../cluster.js";
@@ -62,6 +62,11 @@ function handle(work: (request: Request, response: Response) => Promise<void>) {
   };
 }
 
+/** Another machine may set a pool whose every profile is shared for automation; marking the pool shares them all. */
+function peerAutomationPool(pool: SubscriptionPool): boolean {
+  return pool.automation || poolCandidates(pool, "claude").every(profile => profile.shared);
+}
+
 /**
  * An automation runs on its creator's pool or profile. An assignment they cannot use is
  * for the person to change, not a server error.
@@ -77,7 +82,9 @@ function checkAssignments(input: WebhookInput, creatorAccountId: string | null |
   for (const poolId of [input.providerPoolId, input.autoRespond?.providerPoolId]) {
     if (!poolId) continue;
     if (!creatorAccountId) throw new WebhookError(400, "Sign in to select a pool");
-    if (!listSubscriptionPools(creatorAccountId).some(pool => pool.id === poolId)) throw new WebhookError(400, "The selected pool is not one of the automation creator's pools on this machine; choose another pool");
+    const pool = listSubscriptionPools(creatorAccountId).find(pool => pool.id === poolId);
+    if (!pool) throw new WebhookError(400, "The selected pool is not one of the automation creator's pools on this machine; choose another pool");
+    if (!automationSelectablePool(pool)) throw new WebhookError(400, `Pool "${pool.name}" is not available for automations. Mark it for automations in Settings → Connections → Pools, or choose another pool`);
   }
 }
 
@@ -238,7 +245,7 @@ function assertAutomationPeerScope(db: Awaited<ReturnType<typeof clusterV2Databa
     if (!assignment?.providerPoolId) continue;
     validateAutomationAssignment({ ...assignment, creatorAccountId });
     const pool = getSubscriptionPool(creatorAccountId!, assignment.providerPoolId);
-    if (!poolCandidates(pool, "claude").every(profile => profile.shared)) throw new WebhookError(403, "Select a pool of shared automation profiles on this machine");
+    if (!peerAutomationPool(pool)) throw new WebhookError(403, "Select a pool marked for automations, or one of shared automation profiles, on this machine");
   }
   if (command.action === "skill-inventory" || command.action === "skill-import-existing") throw new WebhookError(403, "Machine-local skill imports require a trusted twin; upload a skill or import it from Git instead");
 }
@@ -284,7 +291,7 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
   if (scope) assertAutomationPeerScope(db, command, scope);
   if (command.action === "profiles") {
     const profiles = command.accountId ? listAccessibleProviderProfiles(command.accountId, "automation").filter(profile => !scope || profile.shared) : [];
-    const pools = command.accountId ? listSubscriptionPools(command.accountId).filter(pool => !scope || poolCandidates(pool, "claude").every(profile => profile.shared)) : [];
+    const pools = command.accountId ? listSubscriptionPools(command.accountId).filter(pool => automationSelectablePool(pool) && (!scope || peerAutomationPool(pool))) : [];
     return { profiles, pools, ...(command.models ? { catalogues: await automationProfileCatalogues(profiles) } : {}) };
   }
   if ("id" in command && transferring.has(command.id)) throw new WebhookError(409, "Webhook transfer is in progress; wait before changing it");

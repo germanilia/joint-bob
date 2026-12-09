@@ -34,6 +34,10 @@ test("automation pickers follow the selected pool or standalone profile and rest
   const pooled = await api<{ pool: { id: string } }>(node, auth, "POST", "/provider-profiles/pools", { name: "Codex only", profileIds: [codex.body.profile.id], fallbackModels: {} });
   assert.equal(pooled.status, 201);
   const poolId = pooled.body.pool.id;
+  for (const id of [responderPoolId, poolId]) {
+    const marked = await api(node, auth, "PUT", `/provider-profiles/pools/${id}/automation`, { automation: true });
+    assert.equal(marked.status, 200, JSON.stringify(marked.body));
+  }
   await roomForProjects(page);
   await signInToApp(page, node.url, environment.username, environment.password);
   await openProjectAutomations(page);
