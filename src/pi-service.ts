@@ -416,7 +416,7 @@ export async function modelIsRunnable(provider: string, modelId: string): Promis
 
 export async function runnablePiModel(provider: string, modelId: string) {
   const model = (await availableModelsWithProfiles({ provider, modelId })).find((model) => model.provider === provider && model.id === modelId);
-  return model && { ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model) };
+  return model && { ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model), contextWindow: model.contextWindow };
 }
 
 function thinkingLevels(model: AvailableModel): string[] {
@@ -433,7 +433,7 @@ export async function catalogModelSummary(provider: string, modelId: string) {
   await ensurePiProviderCatalog();
   if (modelRuntime.getRegisteredNativeProvider(provider)?.refreshModels) return runnablePiModel(provider, modelId);
   const model = modelRuntime.getModel(provider, modelId);
-  return model && { ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model) };
+  return model && { ...summarizeModel(model)!, thinkingLevels: thinkingLevels(model), contextWindow: model.contextWindow };
 }
 
 /** A provider's selectable models from the catalog a switch reads, signed in here or not, sorted by id as listAvailableModels sorts them. */

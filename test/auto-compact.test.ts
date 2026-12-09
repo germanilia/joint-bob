@@ -3,6 +3,10 @@ import test from "node:test";
 import { armAutoCompactAfterPrompt, autoCompactBetweenTurns } from "../src/server/harness-chat.js";
 import { COMPACTION_INACTIVITY_TIMEOUT_MS } from "../src/conversation-watchdog.js";
 import { harnessSessionKey, harnessSessions, reapInactiveHarnessSessions, type SharedHarnessSession } from "../src/server/harness-sessions.js";
+import { createAgentSession, SessionManager, SettingsManager } from "../src/pi-sdk.js";
+import { createSessionModelRuntime } from "../src/provider-profiles/pi.js";
+import { withPoolProfile } from "../src/provider-profiles/context.js";
+import { PiSession } from "../src/harnesses/pi/runtime.js";
 
 let sessions = 0;
 
@@ -94,4 +98,48 @@ test("the watchdog lets a silent compaction run past the turn timeout and releas
   } finally {
     harnessSessions.clear();
   }
+});
+
+test("a Pi model picked on a pool that cannot hold the conversation is never asked to summarize it", async () => {
+  // The conversation, last measured at 300,000 tokens, fits the session's glm-5.3 (1,000,000-token window) but not
+  // glm-5-turbo (about 200,000), picked while the conversation runs on a pool. compact() applies the pick inside the member's
+  // attempt before it summarizes, so its usage must be measured against the pick, not the model the session still runs.
+  // fix: "Summarization failed: generation hit the token cap" on glm-5-turbo (joint-bob-contigos, 2026-12-09).
+  let pinned = false;
+  const runtime = await createSessionModelRuntime(async (provider) => pinned && provider === "zai" ? { type: "api_key" as const, key: "fixture-profile-zai" } : undefined,
+    async () => pinned ? [{ providerId: "zai", type: "api_key" as const }] : [], () => pinned);
+  const { session } = await createAgentSession({ modelRuntime: runtime, model: runtime.getModel("zai", "glm-5.3"),
+    sessionManager: SessionManager.inMemory(), settingsManager: SettingsManager.inMemory(), noTools: "all" });
+  const sessionWindow = runtime.getModel("zai", "glm-5.3")!.contextWindow;
+  const pickWindow = runtime.getModel("zai", "glm-5-turbo")!.contextWindow;
+  assert.ok(pickWindow < 300_000 && 300_000 < sessionWindow, "the conversation fits the session's model but not the pick");
+  session.sessionManager.appendMessage({ role: "user", content: [{ type: "text", text: "Earlier work" }], timestamp: Date.now() } as never);
+  session.sessionManager.appendMessage({ role: "assistant", content: [{ type: "text", text: "Done." }], api: "openai-completions", provider: "zai", model: "glm-5.3",
+    usage: { input: 300_000, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 300_000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: "stop", timestamp: Date.now() } as never);
+  // Every summary request goes through the session's compact(); record the model it would be sent to instead of calling Z.ai.
+  const summarizedOn: string[] = [];
+  session.compact = (async () => { summarizedOn.push(`${session.model?.provider}/${session.model?.id}`); }) as never;
+  const handle = { session, safeguardsEnabled: true, dispose: () => session.dispose(), modelFromPool: async () => true,
+    withModelProfile: async <T>(_provider: string, work: () => Promise<T>) => {
+      if (!pinned) throw new Error("Selected cluster subscription pool requires pool-aware execution");
+      return work();
+    } };
+  const harness = new PiSession({ projectId: "fixture", cwd: process.cwd(), sessionId: session.sessionId }, handle as never);
+  const member = { profileId: "member", provider: "pi" as const, label: "zai", poolId: "pool" };
+  // As compactConversation runs a pool's compaction: inside the member's attempt, where its sign-in is available.
+  const compactOnMember = () => withPoolProfile(member, async () => { pinned = true; try { await harness.compact(); } finally { pinned = false; } });
+  const shared = { engine: "pi", session: harness, turnInFlight: 0, clients: new Set() } as unknown as SharedHarnessSession;
+  try {
+    assert.deepEqual(harness.status().contextUsage, { usedTokens: 300_000, contextWindow: sessionWindow, percent: Math.round(30_000_000 / sessionWindow) }, "measured on the session's model");
+    await harness.configure({ provider: "zai", modelId: "glm-5-turbo", reasoning: "medium" });
+    assert.equal(session.model?.id, "glm-5.3", "the pick waits for a member's attempt");
+
+    const outcome = await autoCompactBetweenTurns(shared, 20, compactOnMember).then((compacted) => compacted, (error: unknown) => error);
+    assert.deepEqual(summarizedOn, [], "no summary is requested from the pick");
+    assert.ok(String(outcome).includes(`larger than zai/glm-5-turbo's ${pickWindow.toLocaleString("en-US")}-token context window`), String(outcome));
+    assert.deepEqual(harness.status().contextUsage, { usedTokens: 300_000, contextWindow: pickWindow, percent: Math.round(30_000_000 / pickWindow) }, "the picker's usage is the pick's");
+    assert.equal(session.model?.id, "glm-5.3", "the pick was not applied");
+    assert.equal(shared.turnInFlight, 0);
+  } finally { harness.dispose(); }
 });
