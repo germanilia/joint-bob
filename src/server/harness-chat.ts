@@ -482,7 +482,11 @@ async function preparePoolSwitch(session: HarnessSession, pool: TurnSubscription
     const model = models.find((model) => model.provider === settings.provider && model.id === settings.modelId)!;
     return { ...settings, reasoning: nearestReasoning(model.thinkingLevels, settings.reasoning) };
   };
-  const settings = settingsFor(pool.fallbackModels[engine]);
+  // A Pi member keeps the turn's model when it holds it and holds no configured fallback, instead of the conversation default.
+  const holds = (key?: string) => Boolean(key) && models.some((model) => key === `${model.provider}/${model.id}` || key === model.id);
+  const current = `${initial.provider}/${initial.modelId}`;
+  const fallback = pool.fallbackModels[engine];
+  const settings = settingsFor(memberModels && !holds(fallback) && holds(current) ? current : fallback);
   try {
     await session.configure(settings);
     await session.preflight();

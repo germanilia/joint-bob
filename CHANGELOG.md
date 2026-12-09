@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.15 — 2026-12-09
+
+- **A Pi profile taking over a pool turn keeps the turn's model:** when a Pi turn moved to another Pi profile in a subscription pool, for example after Z.ai answered "Insufficient balance", the pool chose the conversation's default model or the first model the profile holds, even when that profile could run the model the turn was already using. The pool now keeps the turn's model when the profile holds it and holds no configured fallback model.
+
 ## 2.366.14 — 2026-12-09
 
 - **A Pi profile in a subscription pool runs a model it is signed in to:** when a Pi turn moved to a pool's Pi profile, the pool kept the turn's model, or used the default model, even if that profile was not signed in to the model's provider. The turn then failed with "Configure openai-codex in Pi profile … on this node" and sent an automatic error report. The pool now picks one of the profile's own models. A Pi profile with no model signed in on this node is skipped, and the pool tries its next account.

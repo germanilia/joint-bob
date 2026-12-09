@@ -469,3 +469,45 @@ test("a Pi pool turn with Claude settings saved before Claude left Pi runs on th
   assert.deepEqual(f.calls.map(call => call.profile), ["codex-account"]);
   assert.deepEqual({ provider: session.provider, modelId: session.modelId }, { provider: "openai-codex", modelId: "gpt-6.2-sol" });
 });
+
+test("a Pi pool member taking over a Z.ai turn keeps the turn's model instead of a Codex default its profile cannot run", async () => {
+  // As on 2026-12-09: Z.ai answered 429 "Insufficient balance", and the next Pi member ("zai", Z.ai key only) was switched to
+  // the conversation's openai-codex default, which its profile refused with "Configure openai-codex in Pi profile zai".
+  const f = fixture("pool");
+  f.connection.engine = "pi";
+  f.shared.engine = "pi";
+  const holdings: Record<string, string[]> = { "glm-key": ["zai/glm-5.4"], zai: ["zai/glm-5.4", "zai/glm-5-turbo"] };
+  let session = { provider: "zai", modelId: "glm-5.4", reasoning: "high" };
+  const configured: string[] = [];
+  f.shared.session.settings = () => session;
+  // The Pi runtime's credential boundary: a Pi profile runs only providers it holds.
+  f.shared.session.configure = async (value: typeof session) => {
+    const member = poolProfileContext()!;
+    configured.push(`${member.profileId}:${value.provider}/${value.modelId}`);
+    if (!holdings[member.profileId].some((key) => key.startsWith(`${value.provider}/`))) {
+      throw classifyPoolAttemptFailure(Object.assign(new Error(`Configure ${value.provider} in Pi profile ${member.label} on this node. No other account was used.`), { status: 401 }), false);
+    }
+    session = value;
+  };
+  f.shared.session.prompt = async (input: any) => {
+    await input.beforeStart?.();
+    const member = poolProfileContext()!.profileId;
+    f.calls.push({ account: actingAccount()?.accountId, profile: member, text: input.text });
+    if (member === "glm-key") throw Object.assign(new Error('429: {"code":"1113","message":"Insufficient balance or no resource package. Please recharge."}'), { status: 429 });
+    input.onStarted?.();
+    f.shared.session.messages.push({ role: "assistant", text: "Finished.\nBOB_GOAL_COMPLETE" });
+  };
+  const members = ["glm-key", "zai"].map((id) => ({ id, profileId: id, label: id, provider: "pi", profile: { id, provider: "pi" } }));
+  Object.assign(f.dependencies, {
+    poolCandidates: () => members,
+    piProfileModelKeys: async (profile: { id: string }) => new Set(holdings[profile.id] ?? []),
+    localProviderProfile: () => undefined,
+    listHarnessModels: async () => [{ provider: "openai-codex", id: "gpt-6-astra", thinkingLevels: ["high"] },
+      { provider: "zai", id: "glm-5-turbo", thinkingLevels: ["high"] }, { provider: "zai", id: "glm-5.4", thinkingLevels: ["high"] }],
+    getSettings: () => ({ digestAttachments: false, conversationDefaults: { pi: { provider: "openai-codex", modelId: "gpt-6-astra", thinkingLevel: "high" } } }),
+  });
+  await runAsAccount(actor("writer"), () => f.exports.dispatch(f.connection, f.queued));
+  assert.deepEqual(f.calls.map((call) => call.profile), ["glm-key", "zai"]);
+  assert.deepEqual(configured, ["glm-key:zai/glm-5.4", "zai:zai/glm-5.4"]);
+  assert.deepEqual({ provider: session.provider, modelId: session.modelId }, { provider: "zai", modelId: "glm-5.4" });
+});
