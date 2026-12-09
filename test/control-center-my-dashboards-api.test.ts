@@ -75,8 +75,15 @@ test("the control center keeps a person's dashboards over all their projects: as
 
     // They are shown in the Dashboard view, not as cards of the Dashboards tab, and their page and data are the ordinary dashboard's.
     assert.deepEqual((await api<{ dashboards: unknown[] }>(node, auth, "GET", "/control-center/dashboards")).body.dashboards, []);
-    const detail = await api<{ dashboard: { approved: boolean; entity: { kind: string } } }>(node, auth, "GET", `/dashboards/${spend.id}?projectId=${spend.hostProjectId}`);
+    const detail = await api<{ dashboard: { approved: boolean; entity: { kind: string; id: string } } }>(node, auth, "GET", `/dashboards/${spend.id}?projectId=${spend.hostProjectId}`);
     assert.deepEqual([detail.status, detail.body.dashboard.approved, detail.body.dashboard.entity.kind], [200, true, "account"]);
+    // Made in the Dashboard view: it names the project it runs in, and without one the person is told why.
+    const account = { kind: "account", id: detail.body.dashboard.entity.id };
+    const missing = await api<{ error: string }>(node, auth, "POST", "/dashboards", { entity: account, projectId: spend.hostProjectId });
+    assert.deepEqual([missing.status, missing.body.error], [400, "A dashboard over all your projects needs one of them to run in"]);
+    const made = await api<{ dashboard: { id: string } }>(node, auth, "POST", "/dashboards", { entity: account, projectId: spend.hostProjectId, hostProjectId: spend.hostProjectId });
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    assert.equal((await api(node, auth, "DELETE", `/dashboards/${made.body.dashboard.id}?projectId=${spend.hostProjectId}`)).status, 200);
     const frame = await fetch(`${node.url}/api/dashboards/${spend.id}/frame?projectId=${spend.hostProjectId}&theme=dark`, { headers: { cookie: auth.cookie } });
     assert.equal(frame.status, 200);
     assert.match(await frame.text(), /"waiting":3/);
