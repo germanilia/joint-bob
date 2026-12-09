@@ -21,6 +21,7 @@ import { claudeConversationDefault } from "../claude.defaults.js";
 import { claudeModelLabel, effortIds } from "./models.js";
 import type { ChatMessage, ContextUsage, SessionStatus } from "../../types.js";
 import { stopProcessGroup } from "../process-lifecycle.js";
+import { StoppedForUpdateError } from "../../updater.js";
 import type {
   HarnessEvent,
   HarnessModelSettings,
@@ -64,7 +65,7 @@ class ClaudeSession implements HarnessSession {
   /** The turn's answer is out; the process only lives on for its own background tasks. */
   private answered = false;
   /** Why Joint Bob stopped the running process, which is the turn's failure reason rather than how the process died. */
-  private stopReason: string | undefined;
+  private stopReason: Error | undefined;
   private readonly listeners = new Set<Listener>();
   private enabledTools: string[] | undefined;
   private availableTools: string[] = [];
@@ -304,7 +305,7 @@ class ClaudeSession implements HarnessSession {
       stopClaudeSession(this.id, this.nativeFile ?? claudeSessionFilePath(this.options.cwd, this.id));
     }
     this.pushAssistant(turn);
-    if (!result.ok && this.stopReason) throw new Error(this.stopReason);
+    if (!result.ok && this.stopReason) throw this.stopReason;
     if (!result.ok) {
       const error = new Error(result.error ?? (result.sawOutput ? "Claude prompt failed after output" : "Claude prompt failed before output"));
       // The status and code let a subscription pool tell a usage limit or sign-in failure from any other.
@@ -387,13 +388,13 @@ class ClaudeSession implements HarnessSession {
 
   async cancel(reason?: string): Promise<void> {
     if (!this.child) throw new Error("Claude session is not running");
-    this.stopReason = reason ?? "Joint Bob stopped Claude";
+    this.stopReason = new Error(reason ?? "Joint Bob stopped Claude");
     await stopProcessGroup(this.child, "Claude");
   }
 
   async stopForUpdate(): Promise<void> {
     if (!this.child) return;
-    this.stopReason = "Joint Bob stopped Claude to install an update";
+    this.stopReason = new StoppedForUpdateError("Joint Bob stopped Claude to install an update");
     await stopProcessGroup(this.child, "Claude");
   }
 
