@@ -64,7 +64,7 @@ function board(fixture: Fixture) {
   return { projects: [assistant, bob, infra].map(({ id, name }) => ({ id, name })), cards: [card(assistant, "c1", "Assistant task"), card(bob, "c2", "Joint Bob task"), card(infra, "c3", "Infra task")] };
 }
 
-async function signedIn(t: test.TestContext) {
+async function signedIn(t: test.TestContext, openProject = true) {
   const fixture = await nativeUiFixture(t, (root) => {
     const module = path.join(root, "dashboard-agent.mjs");
     writeFileSync(module, AGENT);
@@ -80,9 +80,11 @@ async function signedIn(t: test.TestContext) {
   await waitInPage(page, async () => (await import("/app/state.js")).state.preferencesLoaded);
   // Boot resets the view to the project list as its last step; open the control center only after that.
   await page.waitForTimeout(500);
-  // With a project open the page listens for what the server announces, such as Bob's messages.
-  await page.locator("#projectList .list-row").first().click();
-  await waitInPage(page, async () => (await import("/app/state.js")).state.watchSocket?.readyState === 1);
+  if (openProject) {
+    // With a project open the page listens for what the server announces, such as Bob's messages.
+    await page.locator("#projectList .list-row").first().click();
+    await waitInPage(page, async () => (await import("/app/state.js")).state.watchSocket?.readyState === 1);
+  }
   return fixture;
 }
 
@@ -101,6 +103,34 @@ async function mockBoard(page: Page, boardBody: unknown): Promise<void> {
     };
   })()`);
 }
+
+test("Home creates an overview dashboard that runs in the selected project", { timeout: 90_000 }, async (t) => {
+  const { page, node } = await signedIn(t, false);
+  await page.getByTestId("workspace-nav-home-button").click();
+  await page.getByTestId("home-tab-dashboard").click();
+  await page.getByTestId("home-dashboard-empty-new").click();
+
+  const picker = page.getByLabel("Runs in project");
+  await picker.waitFor({ timeout: 5_000 });
+  assert.deepEqual((await picker.locator("option").allTextContents()).sort(), ["Infra Scripts", "Internal Assistant", "Joint Bob"]);
+  const defaultProjectId = await picker.inputValue();
+  const selected = node.projects.find((project) => project.id !== defaultProjectId)!;
+  await picker.selectOption(selected.id);
+  await page.getByTestId("dashboard-request").fill("Count bugs across my projects\nTitle: All bugs");
+  const createdResponse = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/dashboards" && response.request().method() === "POST");
+  const creatorResponse = page.waitForResponse((response) => /^\/api\/dashboards\/[^/]+\/messages$/.test(new URL(response.url()).pathname) && response.request().method() === "POST");
+  await page.getByTestId("dashboard-create").click();
+  const created = await createdResponse;
+  assert.equal(created.status(), 200);
+  const { dashboard } = await created.json();
+  assert.equal(dashboard.entity.kind, "account");
+  assert.equal(dashboard.hostProjectId, selected.id);
+  const creator = await creatorResponse;
+  assert.equal(creator.status(), 202);
+  assert.equal(creator.request().postDataJSON().projectId, selected.id);
+  await page.getByTestId("dashboard-creator").waitFor();
+  await settled(page, dashboard.id, selected.id);
+});
 
 test("the Dashboards tab lists dashboards, shows one over the page, and every Inbox row's menu has its project's dashboard", { timeout: 240_000 }, async (t) => {
   const fixture = await signedIn(t);
