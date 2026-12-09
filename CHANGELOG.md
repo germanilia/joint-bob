@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.47 — 2026-12-09
+
+- **Only a real Kiro sign-out is shown as a sign-in warning:** 2.366.46 treated every `kiro-cli whoami` failure with exit code 1 as "Kiro is not signed in on this node". Kiro settings errors exit with 1 too, for example `error: Not a directory (os error 20)` when Kiro's settings folder points under a file, and they were hidden behind the sign-in warning and never reported. The warning now appears only when `whoami` prints "Not logged in"; every other failure shows the real error and is reported.
+
 ## 2.366.46 — 2026-12-09
 
 - **A signed-out Kiro is a warning, not an error:** before each Kiro turn that uses the machine's own Kiro sign-in, Joint Bob runs `kiro-cli whoami`. On a Mac where Kiro was signed out, that check failed with a bare "Command failed: …/kiro-cli whoami", so the page showed a red error and sent it as an error report. A signed-out Kiro now says "Kiro is not signed in on this node" with how to fix it (run `kiro-cli login` on that machine, or choose a signed-in Kiro profile for the project in Settings → Profiles, then press Force start); the page shows it as a warning, the message stays queued and nothing is reported. Any other way the check fails is still reported.
