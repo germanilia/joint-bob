@@ -233,14 +233,18 @@ export function createRunTab(ctx) {
   }
 
   function syncKind() {
+    const isCommand = ctx.state.executionMode === "command";
     const picked = kind.value();
-    const isConversation = picked === "conversation";
-    const isAssistant = picked === "assistant";
+    const isConversation = !isCommand && picked === "conversation";
+    const isAssistant = !isCommand && picked === "assistant";
+    kind.element.hidden = isCommand;
     conversationField.hidden = !isConversation;
     assistantNote.hidden = !isAssistant;
-    profileField.hidden = isAssistant || pool.select.value !== "none";
-    harness.disabled = isConversation || isAssistant;
-    for (const node of [harnessField, modelField, reasoningField, preserve.row]) node.hidden = isAssistant;
+    pool.element.hidden = isCommand || isAssistant;
+    profileField.hidden = isCommand || isAssistant || pool.select.value !== "none";
+    harness.disabled = isCommand || isConversation || isAssistant;
+    for (const node of [harnessField, modelField, reasoningField, preserve.row]) node.hidden = isCommand || isAssistant;
+    for (const node of [markForReview.row, hideFromHistory.row, bypass.row, autoReply]) node.hidden = isCommand;
     if (cleanup.input.checked) {
       worktree.input.checked = true;
       preserve.input.checked = false;
@@ -331,7 +335,7 @@ export function createRunTab(ctx) {
       const modelKey = item?.model ? `${item.model.provider}|${item.model.modelId}` : "";
       void refreshSources(item);
       fillHarnesses(engine, modelKey, item?.reasoning ?? "", Boolean(item));
-      worktree.input.checked = item?.runInWorktree ?? true;
+      worktree.input.checked = item?.runInWorktree ?? (ctx.state.executionMode !== "command");
       preserve.input.checked = item?.preserveFiles ?? false;
       cleanup.input.checked = item?.cleanupAfterRun ?? false;
       pauseOnFailure.input.checked = item?.pauseOnFailure ?? false;
@@ -349,8 +353,17 @@ export function createRunTab(ctx) {
       loadAuto().then(() => { editAutoReply(item?.autoRespond ?? null); autoReady = true; }).catch((error) => ctx.say(error.message, "error"));
     },
     read(shared) {
-      const picked = kind.value();
       const projectId = shared.projectId;
+      if (ctx.state.executionMode === "command") {
+        return {
+          target: { kind: "project", projectId },
+          model: null, reasoning: null, providerProfileId: null, providerPoolId: null,
+          runInWorktree: worktree.input.checked, cleanupAfterRun: cleanup.input.checked, preserveFiles: false, bypassGuardian: false,
+          markForReview: false, hideFromHistory: false, pauseOnFailure: pauseOnFailure.input.checked,
+          autoRespond: null,
+        };
+      }
+      const picked = kind.value();
       if (picked === "conversation" && !conversation.value) throw new Error("Choose the conversation each run adds to");
       if (!autoReady) throw new Error("Auto reply settings are still loading");
       const target = picked === "assistant" ? { kind: "assistant", projectId, assistantId }
@@ -388,6 +401,13 @@ export function createRunTab(ctx) {
       reportSaved = reportChoice();
     },
     onShow: syncKind,
+    onExecutionMode(mode) {
+      if (!ctx.state.item && mode === "command") {
+        worktree.input.checked = false;
+        cleanup.input.checked = false;
+      }
+      syncKind();
+    },
     /** Resolves when the machine's pools are in, so a save pressed right after a machine change sees them. */
     onNode() {
       renderMachine();

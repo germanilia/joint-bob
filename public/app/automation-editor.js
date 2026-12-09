@@ -25,9 +25,25 @@ const TRIGGERS = {
     warning: "Switching to a webhook stops the schedule and makes a secret address when you save. It is shown once, right after saving.",
   },
 };
+const EXECUTION_MODES = {
+  agent: {
+    title: "Run an agent",
+    hint: "Starts or updates a conversation with an LLM using your instructions.",
+    summary: "Agent",
+  },
+  command: {
+    title: "Run a command / script",
+    hint: "Runs a shell command directly on the execution machine with no LLM.",
+    summary: "Command",
+    scheduleLabel: "Command or script to run",
+    scheduleHelp: "Runs with sh -c in the project directory (or fresh worktree). Attached secrets, $JOINT_BOB_SECRET_CLI and $JOINT_BOB_NTFY_CLI are available. Exit 0 succeeds; non-zero fails.",
+    webhookLabel: "Command or script to run",
+    webhookHelp: "Runs with sh -c in the project directory (or fresh worktree). Request body goes to stdin; headers/query/method/sender go to JOINT_BOB_WEBHOOK_* env vars. Attached secrets, $JOINT_BOB_SECRET_CLI and $JOINT_BOB_NTFY_CLI are available.",
+  },
+};
 const TABS = [["setup", "Setup"], ["trigger", "Trigger"], ["run", "Run"], ["context", "Context"], ["history", "History"]];
-const INPUT_KEYS = ["trigger", "name", "target", "context", "enabled", "tags", "model", "reasoning", "titleTemplate", "secretAccountIds", "providerProfileId", "providerPoolId",
-  "bypassGuardian", "markForReview", "hideFromHistory", "preserveFiles", "runInWorktree", "autoRespond", "pauseOnFailure", "schedule", "attachments", "senders"];
+const INPUT_KEYS = ["trigger", "executionMode", "name", "target", "context", "enabled", "tags", "model", "reasoning", "titleTemplate", "secretAccountIds", "providerProfileId", "providerPoolId",
+  "bypassGuardian", "markForReview", "hideFromHistory", "preserveFiles", "runInWorktree", "cleanupAfterRun", "autoRespond", "pauseOnFailure", "schedule", "attachments", "senders"];
 const NO_TAGS = { managedTagIds: [], manualTags: [] };
 const BADGE_TONES = { ok: "ok", succeeded: "ok", delivered: "ok", failed: "bad", refused: "bad" };
 
@@ -72,7 +88,7 @@ function card(title, hint) {
 
 // ── Setup ─────────────────────────────────────────────────────────────────────────────────────────────
 
-function createSetupTab(ctx, { onPick, onProject }) {
+function createSetupTab(ctx, { onPick, onPickMode, onProject }) {
   const { state } = ctx;
   const element = makeNode("div", "automation-panel");
   let originalTrigger = null;
@@ -98,6 +114,24 @@ function createSetupTab(ctx, { onPick, onProject }) {
   warning.hidden = true;
   choice.append(picker, warning);
 
+  const modeChoice = card("What runs", "Choose whether each run invokes an LLM agent or executes a shell command directly.");
+  const modePicker = makeNode("div", "automation-trigger-cards");
+  modePicker.setAttribute("role", "radiogroup");
+  modePicker.setAttribute("aria-label", "What runs");
+  const modeCards = Object.entries(EXECUTION_MODES).map(([mode, copy]) => {
+    const button = makeNode("button", "automation-trigger-card");
+    button.type = "button";
+    button.setAttribute("role", "radio");
+    button.dataset.testid = `automation-mode-${mode}`;
+    const text = makeNode("span", "automation-trigger-text");
+    text.append(makeNode("b", "", copy.title), makeNode("small", "", copy.hint));
+    button.append(makeNode("span", "automation-radio"), text);
+    button.addEventListener("click", () => onPickMode(mode));
+    modePicker.append(button);
+    return [mode, button];
+  });
+  modeChoice.append(modePicker);
+
   const name = makeNode("input");
   name.type = "text";
   name.maxLength = 120;
@@ -113,16 +147,17 @@ function createSetupTab(ctx, { onPick, onProject }) {
   titleTemplate.type = "text";
   titleTemplate.maxLength = 120;
   titleTemplate.dataset.testid = "automation-setup-title";
+  const titleTemplateField = labeled("Conversation title", titleTemplate, "Optional. Blank uses the name.");
   const tags = makeNode("div");
   const tagPicker = createAutomationTagPicker(tags, "automation-tags");
   const pair = makeNode("div", "automation-grid");
   pair.append(
     labeled("Name", name, "For new conversations the agent fills [placeholders] in the name. Text outside brackets stays fixed."),
-    labeled("Project", project, "Each run starts a conversation here, with the project's settings and inherited credentials."),
+    labeled("Project", project, "Each run runs in this project, with its settings and inherited credentials."),
   );
   const tagField = makeNode("div", "automation-field");
   tagField.append(makeNode("span", "automation-field-label", "Tags"), tags);
-  element.append(choice, pair, instructionsField, labeled("Conversation title", titleTemplate, "Optional. Blank uses the name."), tagField);
+  element.append(choice, modeChoice, pair, instructionsField, titleTemplateField, tagField);
 
   const fillProjects = () => {
     project.replaceChildren(...state.options.projects.map((option) => new Option(option.name, option.id)));
@@ -131,6 +166,27 @@ function createSetupTab(ctx, { onPick, onProject }) {
   const syncWorkspace = async () => {
     const { project: chosen } = await api(`/api/projects/${encodeURIComponent(project.value)}`);
     await tagPicker.setWorkspace(chosen.type ?? "personal");
+  };
+  const syncCopy = () => {
+    for (const [candidate, button] of cards) {
+      button.classList.toggle("picked", candidate === state.trigger);
+      button.setAttribute("aria-checked", String(candidate === state.trigger));
+    }
+    for (const [candidate, button] of modeCards) {
+      button.classList.toggle("picked", candidate === state.executionMode);
+      button.setAttribute("aria-checked", String(candidate === state.executionMode));
+    }
+    const isCommand = state.executionMode === "command";
+    instructionsField.firstChild.textContent = isCommand
+      ? (state.trigger === "schedule" ? EXECUTION_MODES.command.scheduleLabel : EXECUTION_MODES.command.webhookLabel)
+      : TRIGGERS[state.trigger].label;
+    instructionsField.lastChild.textContent = isCommand
+      ? (state.trigger === "schedule" ? EXECUTION_MODES.command.scheduleHelp : EXECUTION_MODES.command.webhookHelp)
+      : TRIGGERS[state.trigger].help;
+    instructions.placeholder = isCommand ? "e.g. /home/ubuntu/.local/share/jb-ops/run-stuck-alarm.sh" : "";
+    titleTemplateField.hidden = isCommand;
+    warning.hidden = !originalTrigger || originalTrigger === state.trigger;
+    warning.textContent = TRIGGERS[state.trigger].warning;
   };
 
   element.addEventListener("input", ctx.markDirty);
@@ -150,26 +206,21 @@ function createSetupTab(ctx, { onPick, onProject }) {
       instructions.value = item?.context ?? "";
       titleTemplate.value = item?.titleTemplate ?? "";
       fillProjects();
-      project.disabled = (item?.target ?? defaults.target)?.kind === "assistant";
+      const isAssistant = (item?.target ?? defaults.target)?.kind === "assistant";
+      project.disabled = isAssistant;
+      modeChoice.hidden = isAssistant;
       await syncWorkspace();
       tagPicker.setValue(item?.tags ?? NO_TAGS);
-      this.onTrigger(state.trigger);
+      syncCopy();
     },
     read() {
       if (!name.value.trim()) throw new Error("Give the automation a name.");
-      if (state.trigger === "schedule" && !instructions.value.trim()) throw new Error("Say what the agent should do each time.");
-      return { name: name.value, context: instructions.value, tags: tagPicker.getValue(), titleTemplate: titleTemplate.value };
+      if (state.executionMode === "command" && !instructions.value.trim()) throw new Error("Enter the command or script to run.");
+      if (state.executionMode !== "command" && state.trigger === "schedule" && !instructions.value.trim()) throw new Error("Say what the agent should do each time.");
+      return { name: name.value, context: instructions.value, tags: tagPicker.getValue(), titleTemplate: state.executionMode === "command" ? "" : titleTemplate.value };
     },
-    onTrigger(kind) {
-      for (const [candidate, button] of cards) {
-        button.classList.toggle("picked", candidate === kind);
-        button.setAttribute("aria-checked", String(candidate === kind));
-      }
-      instructionsField.firstChild.textContent = TRIGGERS[kind].label;
-      instructionsField.lastChild.textContent = TRIGGERS[kind].help;
-      warning.hidden = !originalTrigger || originalTrigger === kind;
-      warning.textContent = TRIGGERS[kind].warning;
-    },
+    onTrigger() { syncCopy(); },
+    onExecutionMode() { syncCopy(); },
     onNode: fillProjects,
   };
 }
@@ -284,7 +335,7 @@ export async function openAutomationEditor({ item = null, projectId = null, node
   host.append(element);
 
   const state = {
-    item, nodeId: nodeId ?? "", trigger: item?.trigger ?? "schedule", projectId: item?.target.projectId ?? target?.projectId ?? projectId ?? "",
+    item, nodeId: nodeId ?? "", trigger: item?.trigger ?? "schedule", executionMode: item?.executionMode ?? "agent", projectId: item?.target.projectId ?? target?.projectId ?? projectId ?? "",
     options: { harnesses: [], models: [], secretAccounts: [], projects: [], owners: [] }, telegramSenderFields: [],
   };
   let enabled = item?.enabled ?? true;
@@ -355,7 +406,7 @@ export async function openAutomationEditor({ item = null, projectId = null, node
       markDirty();
     },
   };
-  const setup = createSetupTab(ctx, { onPick: pickTrigger, onProject: changeProject });
+  const setup = createSetupTab(ctx, { onPick: pickTrigger, onPickMode: pickExecutionMode, onProject: changeProject });
   const tabs = {
     setup, trigger: createTriggerTab(ctx), run: createRunTab(ctx), context: createContextTab(ctx),
     history: createHistoryTab(ctx, { onAdopt: adopt }),
@@ -514,13 +565,14 @@ export async function openAutomationEditor({ item = null, projectId = null, node
     saveButton.textContent = saved ? "Save changes" : "Create automation";
   }
 
-  /** The save bar's one line: what starts it, where it runs and with which model. */
+  /** The save bar's one line: what starts it, where it runs and with which model (or command). */
   function paintSummary() {
     unsaved.hidden = !dirty;
     const owner = state.options.owners.find((candidate) => ownerKey(candidate) === state.nodeId);
     const parts = [TRIGGERS[state.trigger].summary, owner?.name];
+    if (state.executionMode === "command") parts.push(EXECUTION_MODES.command.summary);
     // Mid-edit a field can be invalid; the line then simply leaves the model out.
-    try { parts.push(tabs.run.read({ projectId: state.projectId, trigger: state.trigger, nodeId: state.nodeId }).model?.modelId); } catch { /* shown when saving */ }
+    else try { parts.push(tabs.run.read({ projectId: state.projectId, trigger: state.trigger, nodeId: state.nodeId }).model?.modelId); } catch { /* shown when saving */ }
     summary.textContent = parts.filter(Boolean).join(" · ");
   }
 
@@ -548,6 +600,7 @@ export async function openAutomationEditor({ item = null, projectId = null, node
     state.item = automations.find((candidate) => candidate.id === state.item.id);
     enabled = state.item.enabled;
     state.trigger = state.item.trigger;
+    state.executionMode = state.item.executionMode ?? "agent";
     await fillAll();
   }
 
@@ -555,6 +608,14 @@ export async function openAutomationEditor({ item = null, projectId = null, node
     if (next === state.trigger) return;
     state.trigger = next;
     for (const tab of Object.values(tabs)) tab.onTrigger?.(next);
+    paintHeader();
+    markDirty();
+  }
+
+  function pickExecutionMode(next) {
+    if (next === state.executionMode) return;
+    state.executionMode = next;
+    for (const tab of Object.values(tabs)) tab.onExecutionMode?.(next);
     paintHeader();
     markDirty();
   }
@@ -569,7 +630,7 @@ export async function openAutomationEditor({ item = null, projectId = null, node
     if (busy) return current.then(save);
     return run(async () => {
       const shared = { projectId: state.projectId, trigger: state.trigger, nodeId: state.nodeId };
-      const input = { trigger: state.trigger, enabled, ...setup.read(), ...tabs.trigger.read(shared), ...tabs.run.read(shared), ...tabs.context.read(shared) };
+      const input = { trigger: state.trigger, executionMode: state.executionMode, enabled, ...setup.read(), ...tabs.trigger.read(shared), ...tabs.run.read(shared), ...tabs.context.read(shared) };
       const creating = !state.item;
       const missingFile = creating ? tabs.context.missingStaged() : null;
       if (missingFile) throw new Error(missingFile);

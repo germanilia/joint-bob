@@ -28,7 +28,7 @@ export type ConversationEngineId = HarnessId;
 /** A conversation is identified by `<engine>:<sessionId>`. A brand-new conversation has no
     id until its engine reports one, so the accounts chosen in the new-conversation dialog
     travel as `accountIds` until `persistConversationSecretAccounts` can store them. */
-export interface SecretConversation { engine: ConversationEngineId; sessionId?: string; accountIds?: string[] }
+export interface SecretConversation { engine: ConversationEngineId | "command"; sessionId?: string; accountIds?: string[] }
 export interface SecretVariable { name: string; kind: SecretKind; configured: true }
 /** `projectId` marks an account owned by one project: attached on creation and usable only
     in that project. Twins preserve this restriction; cluster export requires an explicit grant. */
@@ -128,7 +128,7 @@ function assertAccountId(id: string): void {
   if (!UUID_PATTERN.test(id)) throw new Error("Secret account ID must be a UUID");
 }
 
-export function conversationScopeId(engine: ConversationEngineId, sessionId: string): string {
+export function conversationScopeId(engine: ConversationEngineId | "command", sessionId: string): string {
   return `${engine}:${sessionId}`;
 }
 

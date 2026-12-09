@@ -19,9 +19,12 @@ function db(): DatabaseSync {
     database.exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS secret_agent_tokens (
         token_hash TEXT PRIMARY KEY, project_id TEXT NOT NULL,
-        engine TEXT NOT NULL, session_id TEXT NOT NULL, expires_at INTEGER NOT NULL
+        engine TEXT NOT NULL, session_id TEXT NOT NULL, expires_at INTEGER NOT NULL,
+        account_ids TEXT
       );
       CREATE INDEX IF NOT EXISTS secret_agent_tokens_expiry ON secret_agent_tokens(expires_at);`);
+    const columns = database.prepare("PRAGMA table_info(secret_agent_tokens)").all() as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === "account_ids")) database.exec("ALTER TABLE secret_agent_tokens ADD COLUMN account_ids TEXT");
   }
   database.prepare("DELETE FROM secret_agent_tokens WHERE expires_at <= ?").run(Date.now());
   return database;
@@ -29,9 +32,13 @@ function db(): DatabaseSync {
 
 export function secretAgentIdentity(token: string): { projectId: string; conversation: SecretConversation } {
   if (!/^[a-f0-9]{64}$/.test(token)) throw new Error("Secret account access is unavailable");
-  const row = db().prepare("SELECT project_id AS projectId, engine, session_id AS sessionId FROM secret_agent_tokens WHERE token_hash=? AND expires_at>?")
-    .get(createHash("sha256").update(token).digest("hex"), Date.now()) as { projectId: string; engine: HarnessId; sessionId: string } | undefined;
-  if (!row || !isHarnessId(row.engine)) throw new Error("Secret account access is unavailable");
+  const row = db().prepare("SELECT project_id AS projectId, engine, session_id AS sessionId, account_ids AS accountIds FROM secret_agent_tokens WHERE token_hash=? AND expires_at>?")
+    .get(createHash("sha256").update(token).digest("hex"), Date.now()) as { projectId: string; engine: string; sessionId: string; accountIds: string | null } | undefined;
+  if (!row || (row.engine !== "command" && !isHarnessId(row.engine))) throw new Error("Secret account access is unavailable");
+  if (row.engine === "command") {
+    const accountIds = row.accountIds ? JSON.parse(row.accountIds) as string[] : [];
+    return { projectId: row.projectId, conversation: { engine: "command", ...(accountIds.length ? { accountIds } : {}) } };
+  }
   return { projectId: row.projectId, conversation: { engine: row.engine, sessionId: row.sessionId } };
 }
 
@@ -43,6 +50,21 @@ export function secretAgentEnvironment(projectId: string, engine: HarnessId, ses
   return {
     JOINT_BOB_SECRET_CLI: fileURLToPath(new URL("../bin/joint-bob-secret.mjs", import.meta.url)),
     JOINT_BOB_SECRET_TOKEN: token,
+  };
+}
+
+export function secretCommandEnvironment(projectId: string, requestId: string, accountIds: string[] = []): { env: NodeJS.ProcessEnv; revoke: () => void } {
+  if (!projectId || !requestId) throw new Error("Secret command requires a project and request identity");
+  const token = randomBytes(32).toString("hex");
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  db().prepare("INSERT INTO secret_agent_tokens (token_hash, project_id, engine, session_id, expires_at, account_ids) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(tokenHash, projectId, "command", requestId, Date.now() + lifetime, accountIds.length ? JSON.stringify(accountIds) : null);
+  return {
+    env: {
+      JOINT_BOB_SECRET_CLI: fileURLToPath(new URL("../bin/joint-bob-secret.mjs", import.meta.url)),
+      JOINT_BOB_SECRET_TOKEN: token,
+    },
+    revoke: () => { db().prepare("DELETE FROM secret_agent_tokens WHERE token_hash = ?").run(tokenHash); },
   };
 }
 

@@ -90,6 +90,7 @@ async function checkTarget(input: WebhookInput): Promise<void> {
     catch { throw new WebhookError(400, "Selected secret accounts are unavailable for this project or conflict"); }
   }
   if (input.reply) throw new WebhookError(400, "Connect Telegram from the assistant's Resources");
+  if (input.executionMode === "command") return;
   let selectedEngine = input.target.kind === "assistant" ? defaultAutomationEngine() : input.target.engine ?? await automationEngineFor(input.model);
   if (input.target.kind === "assistant") {
     const assistant = input.creatorAccountId ? await getPersonalAssistant(input.creatorAccountId, input.target.assistantId) : undefined;
@@ -244,8 +245,8 @@ export const automationItem = (db: Awaited<ReturnType<typeof clusterV2Database>>
   ({ ...hook, lastDelivery: webhookDeliveries(db, hook.id)[0] ?? null, lastRun: hook.trigger === "schedule" ? cronStore().history(hook.id, 1)[0] ?? null : null });
 
 /** A scheduled automation runs the way a scheduled task always did, so it is held to the same checks before it is saved. */
-async function checkSchedule(input: WebhookInput, ownerNodeId: string): Promise<{ engine: string }> {
-  const engine = await scheduleEngine(input);
+async function checkSchedule(input: WebhookInput, ownerNodeId: string): Promise<{ engine: string | null }> {
+  const engine = input.executionMode === "command" ? null : await scheduleEngine(input);
   cronInputSchema.parse(cronInputOf(input, ownerNodeId, engine));
   if (input.autoRespond) {
     if (!input.creatorAccountId) throw new WebhookError(400, "Sign in to configure auto reply");
@@ -371,7 +372,7 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
     if (transferredWebhook(db, id) && getWebhook(db, id)!.target.projectId === project.id) {
       if (!await finishSourceTransfer(db, id)) throw new WebhookError(409, "Earlier runs are still finishing on this destination");
     }
-    const installed = await installWebhookTransfer(db, command.bundle, local.id, input.trigger === "schedule" ? await scheduleEngine(input) : undefined);
+    const installed = await installWebhookTransfer(db, command.bundle, local.id, input.trigger === "schedule" && input.executionMode !== "command" ? await scheduleEngine(input) : undefined);
     pushToTwins(db);
     return { automation: automationItem(db, installed.webhook), secret: installed.secret, bases: installed.secret ? await urlBases() : [] };
   }
@@ -411,7 +412,7 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
     const workspace = automationWorkspaceIdentity(db, local.id, tagProject.type ?? "personal");
     validateAutomationTagAssignments(db, workspace.workspaceId, command.input.tags, workspace.ownerNodeId);
     const scheduled = command.input.trigger === "schedule" ? await checkSchedule(command.input, local.id) : undefined;
-    const options = { ownerNodeId: local.id, engine: scheduled?.engine };
+    const options = { ownerNodeId: local.id, engine: scheduled?.engine ?? undefined };
     ensureWebhookAgentSchema(db);
     const saved = command.action === "create" ? createAutomation(db, command.input, options) : updateAutomation(db, command.id, command.input, options);
     if (command.action === "update") await updateWebhookHistory(saved.webhook);

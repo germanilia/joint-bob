@@ -31,9 +31,9 @@ export const cronInputSchema = z.object({
   titleTemplate: webhookTitleTemplateSchema,
   tags: automationTagAssignmentSchema.default({ managedTagIds: [], manualTags: [] }),
   projectId: z.string().min(1).max(240), name: z.string().trim().min(1).max(120),
+  executionMode: z.enum(["agent", "command"]).default("agent"),
   prompt: z.string().trim().min(1).max(100000), ownerNodeId: z.string().uuid(),
-  engine: z.string().refine(isHarnessId, "Harness ID is invalid")
-    .refine(id => listDiscoveredHarnesses().some(adapter => adapter.id === id && adapter.runtime), "Harness is not registered on this node"),
+  engine: z.string().nullable().default(null),
   model: cronModelSchema.nullable().optional(), reasoning: reasoningSchema.optional(),
   autoRespond: autoRespondConfigSchema.nullable().optional(),
   runInWorktree: z.boolean().default(true),
@@ -43,6 +43,14 @@ export const cronInputSchema = z.object({
   schedule: scheduleSchema,
 }).strict().superRefine((input, context) => {
   if (input.cleanupAfterRun && !input.runInWorktree) context.addIssue({ code: z.ZodIssueCode.custom, path: ["runInWorktree"], message: "Cleanup requires a fresh worktree" });
+  if (input.executionMode === "command") {
+    if (input.assistantId || input.sessionId) context.addIssue({ code: z.ZodIssueCode.custom, path: ["sessionId"], message: "Command tasks run in a project, not a conversation or assistant" });
+    if (input.model || input.reasoning || input.providerProfileId || input.providerPoolId) context.addIssue({ code: z.ZodIssueCode.custom, path: ["model"], message: "Command tasks do not use a model, profile, or pool" });
+    if (input.autoRespond) context.addIssue({ code: z.ZodIssueCode.custom, path: ["autoRespond"], message: "Command tasks do not use auto reply" });
+    return;
+  }
+  if (!input.engine || !isHarnessId(input.engine)) { context.addIssue({ code: z.ZodIssueCode.custom, path: ["engine"], message: "Harness ID is invalid" }); return; }
+  if (!listDiscoveredHarnesses().some(adapter => adapter.id === input.engine && adapter.runtime)) { context.addIssue({ code: z.ZodIssueCode.custom, path: ["engine"], message: "Harness is not registered on this node" }); return; }
   if (input.assistantId && input.sessionId) context.addIssue({ code: z.ZodIssueCode.custom, path: ["sessionId"], message: "Assistant tasks route to the assistant, not a pinned conversation" });
   const adapter = listDiscoveredHarnesses().find((candidate) => candidate.id === input.engine);
   if (!adapter?.configuration) return;
@@ -68,22 +76,22 @@ type Row = Record<string, unknown>;
 /** The column values of a scheduled task. Columns a webhook alone uses stay empty; the secret is set only when a row is made. */
 function taskColumns(data: CronInput): Record<string, string | number | null> {
   return {
-    name: data.name, target_kind: data.sessionId ? "conversation" : "project", project_id: data.projectId, session_id: data.sessionId, engine: data.engine, assistant_id: data.assistantId, context: data.prompt,
+    name: data.name, target_kind: data.sessionId ? "conversation" : "project", project_id: data.projectId, session_id: data.sessionId, engine: data.executionMode === "command" ? null : data.engine, assistant_id: data.assistantId, context: data.prompt,
     enabled: data.enabled ? 1 : 0, attachments: 0, preserve_files: 0, mark_for_review: data.markForReview ? 1 : 0, senders: null, model: data.model ? JSON.stringify(data.model) : null, reasoning: data.reasoning ?? null,
     secret_account_ids: JSON.stringify(data.secretAccountIds), title_template: data.titleTemplate, creator_account_id: data.creatorAccountId ?? null, provider_profile_id: data.providerProfileId ?? null,
     provider_pool_id: data.providerPoolId ?? null, tags: JSON.stringify(data.tags), hide_from_history: data.hideFromHistory ? 1 : 0, reply: null, run_in_worktree: data.runInWorktree ? 1 : 0,
-    bypass_guardian: data.bypassGuardian ? 1 : 0, trigger_kind: "schedule", schedule: JSON.stringify(data.schedule), auto_respond: data.autoRespond ? JSON.stringify(data.autoRespond) : null,
+    bypass_guardian: data.bypassGuardian ? 1 : 0, trigger_kind: "schedule", execution_mode: data.executionMode, schedule: JSON.stringify(data.schedule), auto_respond: data.autoRespond ? JSON.stringify(data.autoRespond) : null,
     pause_on_failure: data.pauseOnFailure ? 1 : 0, owner_node_id: data.ownerNodeId, cleanup_after_run: data.cleanupAfterRun ? 1 : 0,
   };
 }
 
 /** A scheduled automation's settings as the task they run as, so the checks a task has always had can be applied before it is saved. */
 export function cronInputOf(input: { creatorAccountId?: string | null; providerProfileId?: string | null; providerPoolId?: string | null; secretAccountIds: string[]; titleTemplate: string; tags: CronInput["tags"];
-  name: string; context: string; model: { provider: string; modelId: string } | null; reasoning: string | null; autoRespond: CronInput["autoRespond"]; runInWorktree: boolean; cleanupAfterRun: boolean; bypassGuardian: boolean; enabled: boolean;
-  pauseOnFailure: boolean; markForReview: boolean; hideFromHistory: boolean; schedule: Schedule | null; target: { kind: string; projectId: string; sessionId?: string; assistantId?: string } }, ownerNodeId: string, engine: string): unknown {
+  name: string; executionMode?: "agent" | "command"; context: string; model: { provider: string; modelId: string } | null; reasoning: string | null; autoRespond: CronInput["autoRespond"]; runInWorktree: boolean; cleanupAfterRun: boolean; bypassGuardian: boolean; enabled: boolean;
+  pauseOnFailure: boolean; markForReview: boolean; hideFromHistory: boolean; schedule: Schedule | null; target: { kind: string; projectId: string; sessionId?: string; assistantId?: string } }, ownerNodeId: string, engine: string | null): unknown {
   return {
     creatorAccountId: input.creatorAccountId ?? null, assistantId: input.target.kind === "assistant" ? input.target.assistantId : null, providerProfileId: input.providerProfileId ?? null, providerPoolId: input.providerPoolId ?? null,
-    secretAccountIds: input.secretAccountIds, titleTemplate: input.titleTemplate, tags: input.tags, projectId: input.target.projectId, name: input.name, prompt: input.context, ownerNodeId, engine,
+    secretAccountIds: input.secretAccountIds, titleTemplate: input.titleTemplate, tags: input.tags, projectId: input.target.projectId, name: input.name, executionMode: input.executionMode ?? "agent", prompt: input.context, ownerNodeId, engine,
     model: input.model, ...(input.reasoning ? { reasoning: input.reasoning } : {}), autoRespond: input.autoRespond, runInWorktree: input.runInWorktree, cleanupAfterRun: input.cleanupAfterRun, bypassGuardian: input.bypassGuardian,
     sessionId: input.target.kind === "conversation" ? input.target.sessionId : null, enabled: input.enabled, pauseOnFailure: input.pauseOnFailure, markForReview: input.markForReview,
     hideFromHistory: input.hideFromHistory, schedule: input.schedule,
@@ -95,7 +103,7 @@ function taskInput(row: Row): CronInput {
   return cronInputSchema.parse({
     creatorAccountId: row.creator_account_id ?? null, assistantId: row.assistant_id ?? null, providerProfileId: row.provider_profile_id ?? null, providerPoolId: row.provider_pool_id ?? null,
     secretAccountIds: JSON.parse(String(row.secret_account_ids ?? "[]")), titleTemplate: String(row.title_template ?? ""), tags: JSON.parse(String(row.tags || "{}")),
-    projectId: String(row.project_id), name: String(row.name), prompt: String(row.context), ownerNodeId: String(row.owner_node_id), engine: String(row.engine),
+    projectId: String(row.project_id), name: String(row.name), executionMode: row.execution_mode === "command" ? "command" : "agent", prompt: String(row.context), ownerNodeId: String(row.owner_node_id), engine: row.engine ? String(row.engine) : null,
     model: row.model ? JSON.parse(String(row.model)) : null, ...(row.reasoning ? { reasoning: String(row.reasoning) } : {}), autoRespond: row.auto_respond ? JSON.parse(String(row.auto_respond)) : null,
     runInWorktree: row.run_in_worktree === 1, cleanupAfterRun: row.cleanup_after_run === 1, bypassGuardian: row.bypass_guardian === 1, sessionId: row.session_id ? String(row.session_id) : null, enabled: row.enabled === 1,
     pauseOnFailure: row.pause_on_failure === 1, markForReview: row.mark_for_review === 1, hideFromHistory: row.hide_from_history === 1, schedule: JSON.parse(String(row.schedule)),
@@ -192,7 +200,7 @@ export class CronStore {
     this.db.prepare("UPDATE cron_runs SET session_id = ? WHERE id = ?").run(sessionId, id);
     this.db.prepare("UPDATE automation_executions SET session_id = ?, engine = ? WHERE request_id = ?").run(sessionId, engine, id);
   }
-  started(id: string, sessionId: string): void {
+  started(id: string, sessionId: string | null): void {
     this.db.prepare("UPDATE cron_runs SET status = 'running', session_id = ? WHERE id = ?").run(sessionId, id);
   }
   finish(id: string, status: "succeeded" | "failed", error: string | null): void {

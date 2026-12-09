@@ -30,6 +30,7 @@ import { runPersonalAssistantAutomationTurn } from "./routes/personal-assistants
 import { startTeamAutomationRequest } from "../assistant-teams/assignments.js";
 import { automationCleanupInstruction, automationWorktreeInstruction, withAutomationWorktree } from "./automation-worktree.js";
 import { attachAutomationSecrets, automationResourceContext, bindAutomationConversation } from "./automation-context.js";
+import { runAutomationCommandProcess } from "./automation-command.js";
 
 export async function cronConversationReady(projectId: string, sessionId: string, engine: string): Promise<boolean> {
   const project = await getProject(projectId);
@@ -41,7 +42,7 @@ export async function cronConversationReady(projectId: string, sessionId: string
   return !session.running;
 }
 
-async function prepareConversation(task: CronTask): Promise<string> {
+async function prepareConversation(task: CronTask & { engine: string }): Promise<string> {
   const local = await getClusterNode();
   const project = await getProject(task.projectId);
   if (!project) throw new Error("Scheduled project not found");
@@ -68,7 +69,7 @@ async function prepareConversation(task: CronTask): Promise<string> {
   return task.sessionId;
 }
 
-export async function queuedCronPrompt(task: CronTask, run: CronRun, sessionId: string, worktreeId?: string): Promise<void> {
+export async function queuedCronPrompt(task: CronTask & { engine: string }, run: CronRun, sessionId: string, worktreeId?: string): Promise<void> {
   const reasoning = task.reasoning ?? task.model?.reasoning;
   let titleInstruction = "";
   if (!task.sessionId) {
@@ -100,48 +101,87 @@ export async function queuedCronPrompt(task: CronTask, run: CronRun, sessionId: 
 }
 
 export async function executeCronRun(task: CronTask, run: CronRun): Promise<void> {
-  let destination = !task.runInWorktree && task.sessionId ? { sessionId: task.sessionId, engine: task.engine } : undefined;
+  if (task.executionMode === "command") {
+    try {
+      await withAutomationWorktree(task, run.id, async worktree => {
+        const local = await getClusterNode();
+        const project = await getProject(task.projectId);
+        if (!project) throw new Error("Scheduled project not found");
+        const lock = await getProjectLock(task.projectId);
+        if (lock && lock.nodeId !== local.id) throw new Error(`Project is locked by ${lock.nodeName}`);
+        await runAutomationCommandProcess({
+          automationId: task.id,
+          automationName: task.name,
+          trigger: "schedule",
+          requestId: run.id,
+          projectId: project.id,
+          projectPath: project.path,
+          cwd: worktree?.path ?? project.path,
+          command: task.prompt,
+          secretAccountIds: task.secretAccountIds,
+          onStarted: () => {
+            cronStore().started(run.id, null);
+            void clusterV2Database().then(db => transitionAutomationExecution(db, run.id, "running"));
+          },
+        });
+      });
+      transitionAutomationExecution(await clusterV2Database(), run.id, "succeeded");
+      cronStore().finish(run.id, "succeeded", null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (task.pauseOnFailure) {
+        const { id, nextRun, lastRun, ...input } = cronStore().get(task.id)!;
+        cronStore().update(id, { ...input, enabled: false });
+      }
+      transitionAutomationExecution(await clusterV2Database(), run.id, "failed", message);
+      cronStore().finish(run.id, "failed", message);
+    }
+    return;
+  }
+  const engine = task.engine!;
+  const agentTask = { ...task, engine };
+  let destination = !task.runInWorktree && task.sessionId ? { sessionId: task.sessionId, engine } : undefined;
   try {
-    await runWithAutomationProfile(task, () => withAutomationWorktree(task, run.id, async worktree => {
+    await runWithAutomationProfile(agentTask, () => withAutomationWorktree(agentTask, run.id, async worktree => {
       // Isolation never moves or reuses a pinned conversation in the shared project.
-      if (worktree) task = { ...task, sessionId: null };
-      if (task.assistantId) {
-        if (!task.creatorAccountId) throw new Error("Assistant scheduled task has no creator account");
-        const resourceContext = await automationResourceContext(task.id);
+      const currentTask = worktree ? { ...agentTask, sessionId: null } : agentTask;
+      if (currentTask.assistantId) {
+        if (!currentTask.creatorAccountId) throw new Error("Assistant scheduled task has no creator account");
+        const resourceContext = await automationResourceContext(currentTask.id);
         // A team member's schedule asks its team, so the answer lands in the team chat; the team runs the work from there.
-        const day = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: task.schedule.timezone });
-        const teamRequest = await startTeamAutomationRequest(task.assistantId, task.creatorAccountId, `${task.name} · ${day}`,
-          [scheduledPromptText(task.prompt), resourceContext].filter(Boolean).join("\n\n"), run.id);
+        const day = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: currentTask.schedule.timezone });
+        const teamRequest = await startTeamAutomationRequest(currentTask.assistantId, currentTask.creatorAccountId, `${currentTask.name} · ${day}`,
+          [scheduledPromptText(currentTask.prompt), resourceContext].filter(Boolean).join("\n\n"), run.id);
         if (teamRequest) return;
-        const turn = await runPersonalAssistantAutomationTurn(task.creatorAccountId, task.assistantId, run.id, [scheduledPromptText(task.prompt), resourceContext, worktree ? automationWorktreeInstruction : "", task.cleanupAfterRun ? automationCleanupInstruction : ""].filter(Boolean).join("\n\n"), {
-          bypassGuardian: task.bypassGuardian,
-          worktreeId: worktree?.id, label: "Scheduled", origin: "scheduled", automationProfile: automationProfileContext(task), scheduledAutoRespond: task.autoRespond ?? undefined,
+        const turn = await runPersonalAssistantAutomationTurn(currentTask.creatorAccountId, currentTask.assistantId, run.id, [scheduledPromptText(currentTask.prompt), resourceContext, worktree ? automationWorktreeInstruction : "", currentTask.cleanupAfterRun ? automationCleanupInstruction : ""].filter(Boolean).join("\n\n"), {
+          bypassGuardian: currentTask.bypassGuardian,
+          worktreeId: worktree?.id, label: "Scheduled", origin: "scheduled", automationProfile: automationProfileContext(currentTask), scheduledAutoRespond: currentTask.autoRespond ?? undefined,
           prepare: async target => {
             destination = target;
             cronStore().target(run.id, target.sessionId, target.engine);
-            if (target.isNew) await markCronConversation(task.projectId, target.engine, target.sessionId, task.id, task.ownerNodeId);
-            await attachAutomationSecrets(task, task.projectId, target.engine, target.sessionId);
-            await bindAutomationConversation(task.id, task.projectId, target.sessionId, target.isNew);
+            if (target.isNew) await markCronConversation(currentTask.projectId, target.engine, target.sessionId, currentTask.id, currentTask.ownerNodeId);
+            await attachAutomationSecrets(currentTask, currentTask.projectId, target.engine, target.sessionId);
+            await bindAutomationConversation(currentTask.id, currentTask.projectId, target.sessionId, target.isNew);
           },
           onStarted: destination => {
             cronStore().started(run.id, destination.sessionId);
             void clusterV2Database().then(db => transitionAutomationExecution(db, run.id, "running", null, destination.sessionId, destination.engine));
           },
         });
-        const [engine, ...sessionParts] = turn.topicId.split(":");
+        const [turnEngine, ...sessionParts] = turn.topicId.split(":");
         const sessionId = sessionParts.join(":");
-        if (!engine || !sessionId) throw new Error("Assistant scheduled turn has no conversation target");
-        cronStore().target(run.id, sessionId, engine);
+        if (!turnEngine || !sessionId) throw new Error("Assistant scheduled turn has no conversation target");
+        cronStore().target(run.id, sessionId, turnEngine);
         return;
       }
-      const sessionId = await prepareConversation(task);
-      destination = { sessionId, engine: task.engine };
-      await ensureConversationRecord(task.projectId, task.engine, sessionId, task.ownerNodeId);
-      await markCronConversation(task.projectId, task.engine, sessionId, task.id, task.ownerNodeId);
-      cronStore().target(run.id, sessionId, task.engine);
-      await attachAutomationSecrets(task, task.projectId, task.engine, sessionId);
-      await bindAutomationConversation(task.id, task.projectId, sessionId, !task.sessionId);
-      await queuedCronPrompt(task, run, sessionId, worktree?.id);
+      const sessionId = await prepareConversation(currentTask);
+      destination = { sessionId, engine: currentTask.engine };
+      await ensureConversationRecord(currentTask.projectId, currentTask.engine, sessionId, currentTask.ownerNodeId);
+      await markCronConversation(currentTask.projectId, currentTask.engine, sessionId, currentTask.id, currentTask.ownerNodeId);
+      cronStore().target(run.id, sessionId, currentTask.engine);
+      await attachAutomationSecrets(currentTask, currentTask.projectId, currentTask.engine, sessionId);
+      await bindAutomationConversation(currentTask.id, currentTask.projectId, sessionId, !currentTask.sessionId);
+      await queuedCronPrompt(currentTask, run, sessionId, worktree?.id);
     }));
     transitionAutomationExecution(await clusterV2Database(), run.id, "succeeded");
     cronStore().finish(run.id, "succeeded", null);
@@ -177,7 +217,7 @@ export async function dispatchCronTasks(now = Date.now()): Promise<void> {
 export async function repairScheduleEngines(): Promise<void> {
   const db = await clusterV2Database();
   ensureWebhookSchema(db);
-  for (const { id } of db.prepare("SELECT id FROM webhooks WHERE trigger_kind='schedule' AND engine IS NULL").all() as Array<{ id: string }>) {
+  for (const { id } of db.prepare("SELECT id FROM webhooks WHERE trigger_kind='schedule' AND execution_mode='agent' AND engine IS NULL").all() as Array<{ id: string }>) {
     db.prepare("UPDATE webhooks SET engine=? WHERE id=?").run(await scheduleEngine(getWebhook(db, id)!), id);
   }
 }
@@ -185,7 +225,7 @@ export async function startCronScheduler(): Promise<void> {
   await repairScheduleEngines();
   const continuing = new Set<string>();
   for (const task of cronStore().list()) {
-    if (!cronStore().active(task.id) || !task.lastRun?.sessionId) continue;
+    if (!cronStore().active(task.id) || !task.lastRun?.sessionId || !task.engine) continue;
     const record = await getConversationRecord(task.projectId, task.engine, task.lastRun.sessionId);
     const conversationId = record?.conversationId ?? task.lastRun.sessionId;
     const responder = await getAutoRespond(task.projectId, conversationId);

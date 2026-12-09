@@ -36,6 +36,7 @@ import { telegramChatId, telegramText } from "../webhook-telegram.js";
 import { announceWebhookCall } from "../control-center/triggers-observe.js";
 import type { ProjectWorktree } from "../project-worktrees.js";
 import { automationCleanupInstruction, automationWorktreeInstruction, withAutomationWorktree } from "./automation-worktree.js";
+import { runAutomationCommandProcess } from "./automation-command.js";
 
 /** What one chat-socket prompt may carry, as for a browser message (src/server/schemas.ts). */
 const SOCKET_IMAGES = 4;
@@ -113,8 +114,39 @@ function webhookForDelivery(db: DatabaseSync, id: string, call: WebhookCall): We
   return current;
 }
 
-/** Checks the target and queues the message. Throws when the target cannot take it. */
-async function deliver(webhook: Webhook, call: WebhookCall): Promise<string> {
+async function deliverCommand(webhook: Webhook, call: WebhookCall): Promise<null> {
+  return withAutomationWorktree({ ...webhook, projectId: webhook.target.projectId }, call.requestId!, async worktree => {
+    const local = await getClusterNode();
+    const project = await getProject(webhook.target.projectId);
+    if (!project) throw new WebhookError(404, "The webhook's project no longer exists");
+    const lock = await getProjectLock(project.id);
+    if (lock && lock.nodeId !== local.id) throw new WebhookError(409, `Project is locked by ${lock.nodeName}`);
+    const db = await clusterV2Database();
+    webhookForDelivery(db, webhook.id, call);
+    const result = await runAutomationCommandProcess({
+      automationId: webhook.id,
+      automationName: webhook.name,
+      trigger: "webhook",
+      requestId: call.requestId!,
+      projectId: project.id,
+      projectPath: project.path,
+      cwd: worktree?.path ?? project.path,
+      command: webhook.context,
+      secretAccountIds: webhook.secretAccountIds,
+      webhookCall: { method: call.method, query: call.query, headers: call.headers, body: call.body, sender: call.sender?.value },
+      onStarted: () => {
+        void clusterV2Database().then(database => transitionAutomationExecution(database, call.requestId!, "running"));
+      },
+    });
+    call.started = true;
+    recordWebhookDelivery(await clusterV2Database(), webhook.id, "delivered", result.summary, call.sender?.value ?? null, null);
+    return null;
+  });
+}
+
+/** Checks the target and queues the message (or executes the command). Throws when the target cannot take it. */
+async function deliver(webhook: Webhook, call: WebhookCall): Promise<string | null> {
+  if (webhook.executionMode === "command") return deliverCommand(webhook, call);
   return runWithAutomationProfile(webhook, () => withAutomationWorktree({ ...webhook, projectId: webhook.target.projectId }, call.requestId!, worktree => deliverWithProfile(webhook, call, worktree)));
 }
 
