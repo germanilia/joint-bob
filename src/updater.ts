@@ -39,6 +39,12 @@ export class ReleaseFeedError extends Error {}
 /** A request an installed node will not act on: wrong environment, downgrade, or a job already running. */
 export class UpdateRefusalError extends Error {}
 
+/**
+ * A turn this node stopped to install an update: its work resumes after the restart, so it is answered to the person, not a fault.
+ * fix: client report "Joint Bob stopped Claude to install an update" (ilia-mac-2.local 2.366.40, 2026-12-09).
+ */
+export class StoppedForUpdateError extends Error {}
+
 /** A validated GitHub release this node can install. */
 export interface ReleaseInfo {
   version: string;

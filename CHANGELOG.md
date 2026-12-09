@@ -1,7 +1,8 @@
 # Changelog
 
-## 2.366.44 — 2026-12-09
+## 2.366.51 — 2026-12-09
 
+- **A conversation opens on its newest messages:** opening a conversation waited for up to 500 of its messages before anything was drawn; for one on another machine that was 8 to 38 seconds today. It now opens on its latest turns (at most 120 messages), drawn as soon as they arrive. "Show earlier messages" at the top brings the rest and keeps you on the message you were reading. The conversation's total time still counts every turn.
 - **Every action shows at once that it was taken, on every screen:** each screen saved its own way (send the change, often read its whole list again, then draw), and on a busy machine nothing on screen moved for seconds, so a click looked lost. Now any change that has not been answered within a tenth of a second runs a thin bar along the top of the page, over open dialogs too, and the button that started it is marked busy and takes no second click, until the change and the list it reads again have answered.
 - **A confirmed Delete or Remove takes its row away at once, everywhere:** the row or card the delete was asked from leaves the moment it is confirmed, instead of when the screen has read everything again. It comes back, and the reason is shown, if the machine refuses. Secret accounts also take the list from the delete's own answer instead of reading it again.
 - **Home, the Inbox and the waiting badge no longer wait for other machines:** every read of the board asked each assistant team's host machine for its teams and their alerts (up to 8 seconds) and each other machine of yours for what its conversations are doing (up to 1.5 seconds), about twenty times a minute. On the Mac the board took 2.2 seconds on average, the badge's count up to 5 seconds when a host was slow, and the team list 5.3 seconds. They now answer with what those machines said last, ask them again behind the answer, and tell the page when a team's alerts changed. A machine never heard from is waited for once, for a second at most.
@@ -12,6 +13,34 @@
 - **No more five-second freezes when an agent starts:** each turn of each conversation wrote a new 30-day task token into the supervisor's database on the main thread, waiting up to five seconds for its lock. The Mac had 93,000 of them, mostly for the same few conversations, and froze for 5.5 seconds there once today. A conversation now keeps its token for a day.
 - **Sharing a profile for automation is instant:** the Connections page read everything again after the change (every project, cluster and rule, about six seconds on a busy machine) and set every profile back to "Checking…". It now draws the changed profile from the machine's answer, and statuses already known stay on screen while they are checked again.
 - **Background tasks and browsers of another machine show up sooner:** a conversation's lists of these waited up to a second for every other machine, even one that had answered moments ago. With an answer from the last 30 seconds the wait is now a quarter second: a machine on the same network is still shown live, and one behind the relay shows the answer it gave moments ago.
+
+## 2.366.50 — 2026-12-09
+
+- **An automation's own pool runs agents its project's cluster pool cannot:** since 2.366.41, an automation with a selected subscription pool failed every run with "This project requires its cluster subscription pool; the automation selected a different pool" whenever its project's cluster has a required pool, even when that cluster pool has no member for the automation's agent. On the Contigos node a Kiro webhook on its own pool stopped this way, because the cluster pool holds only Pi, Claude and Codex subscriptions. The cluster pool now decides only for agents it can run, the same rule a pinned profile already follows: the Kiro run uses the automation's pool again, and an automation whose agent the cluster pool serves is still refused if it selects another pool.
+
+## 2.366.49 — 2026-12-09
+
+- **A queued message that changed before you acted on it is a warning, not an error report:** Delete, Edit or Force start on a queued message whose status the page showed out of date (for example a second tap on Delete after the first one already removed it) is refused with "Queued message changed. Its status has been updated; try again if it is still queued." and the page gets the current queue. That refusal was also sent as a server error report, from a Mac running 2.366.47. It now shows as a warning and nothing is reported.
+
+## 2.366.48 — 2026-12-09
+
+- **A message that failed to start can be started again:** before a message is handed to its agent, Joint Bob records the turn so a restart can resume it. That record took the queued message's id, and it stayed behind when the start failed or when a restart cut the start off and the turn was resumed. Starting the same message again (Force start, or the queue's next try) then failed with "UNIQUE constraint failed: update_recoveries.id", every time, on a Mac running 2.366.47, and the message stayed stuck at the front of its queue. A new start now replaces the finished record of the earlier attempt; a record that is still running or waiting to be resumed is never replaced.
+
+## 2.366.47 — 2026-12-09
+
+- **Only a real Kiro sign-out is shown as a sign-in warning:** 2.366.46 treated every `kiro-cli whoami` failure with exit code 1 as "Kiro is not signed in on this node". Kiro settings errors exit with 1 too, for example `error: Not a directory (os error 20)` when Kiro's settings folder points under a file, and they were hidden behind the sign-in warning and never reported. The warning now appears only when `whoami` prints "Not logged in"; every other failure shows the real error and is reported.
+
+## 2.366.46 — 2026-12-09
+
+- **A signed-out Kiro is a warning, not an error:** before each Kiro turn that uses the machine's own Kiro sign-in, Joint Bob runs `kiro-cli whoami`. On a Mac where Kiro was signed out, that check failed with a bare "Command failed: …/kiro-cli whoami", so the page showed a red error and sent it as an error report. A signed-out Kiro now says "Kiro is not signed in on this node" with how to fix it (run `kiro-cli login` on that machine, or choose a signed-in Kiro profile for the project in Settings → Profiles, then press Force start); the page shows it as a warning, the message stays queued and nothing is reported. Any other way the check fails is still reported.
+
+## 2.366.45 — 2026-12-09
+
+- **A team member's conversation no longer gets stuck behind a wait result:** on the Contigos node the release manager armed a conversation wait (`joint-bob-task wait`) for a regression run and ended its turn. When the run finished, the wait result was queued in its team conversation, but only team work runs there, so the queue refused it, kept it at the front and sent the refusal to everything waiting in the conversation. Every later request to the release manager on that subject then stopped with "Team conversation requires a live assignment" and was sent as an error report. A prompt that no team work issued (a wait result, a sign-in continuation, a person's own message) is now taken out of the queue without being run, only its own sender hears why, and the next team request runs. Team members can no longer arm a wait: the command tells them to wait within the turn or report what is still pending, because their answer goes back when the turn ends.
+
+## 2.366.44 — 2026-12-09
+
+- **A Claude turn stopped for an update is a warning, not an error:** when a node prepares to install an update, it stops the Claude turns that are running so they can resume after the restart. The stopped turn failed with a plain "Joint Bob stopped Claude to install an update" error, so the open page showed a red error and sent it as an error report, on a Mac running 2.366.40. That stop is now an expected outcome: the page shows it as a warning and nothing is reported. Any other way a Claude turn fails is still reported.
 
 ## 2.366.43 — 2026-12-09
 

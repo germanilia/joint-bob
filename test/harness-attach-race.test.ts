@@ -326,6 +326,29 @@ test("deleting a prompt that has just started is a warning for the page, not a l
   }
 });
 
+test("deleting a queued prompt the page showed with an old status is a warning for the page, not a logged fault", async () => {
+  const f = fixture({
+    ConversationOwnershipError: class extends Error {}, QueuedPromptEditorError: class extends Error {}, chatErrorMessage: (error: Error) => error.message,
+    // A first tap on Delete already removed it, so the store refuses the second one.
+    cancelQueuedPrompt: () => null,
+  });
+  const logged: unknown[][] = [];
+  const consoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    if (typeof args[0] === "string" && args[0].startsWith("Chat command failed in ")) logged.push(args);
+    else consoleError(...args);
+  };
+  try {
+    await f.exports.attachHarnessChat(f.options);
+    f.receive({ type: "cancelQueuedPrompt", queueId: f.queued.id, queueRevision: 1 });
+    for (let turn = 0; turn < 100 && !f.frames.some(frame => frame.type === "error"); turn++) await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(f.frames.filter(frame => frame.type === "error"), [{ type: "error", error: "Queued message changed. Its status has been updated; try again if it is still queued.", warning: true }]);
+    assert.deepEqual(logged, [], "a correct refusal must not reach the error reports");
+  } finally {
+    console.error = consoleError;
+  }
+});
+
 test("a write fenced by an ownership conflict is a warning beside the ownership banner, not an error report", async () => {
   class ConversationOwnershipError extends Error {
     constructor(readonly ownership: unknown) { super("Conversation ownership is conflicted; writes are fenced"); }

@@ -16,7 +16,8 @@ import { addClusterLocalMember } from '../src/cluster-accounts.js';
 import { createMembershipCluster } from '../src/cluster-membership.js';
 import { requireClusterMember } from '../src/assistant-teams/access.js';
 import { teamDatabase, createTeam, prepareTeamProject, insertTeamAssignment } from '../src/assistant-teams/store.js';
-import { runTeamTurn, teamConversation, teamAssignmentDestination, teamQueuedTurn, AssignmentStoppedError } from '../src/assistant-teams/runtime.js';
+import { runTeamTurn, teamConversation, teamAssignmentDestination, teamQueuedTurn, AssignmentStoppedError, UnassignedTeamPromptError } from '../src/assistant-teams/runtime.js';
+import { startConversationWait } from '../src/server/conversation-waits.js';
 import { getPersonalAssistant, getPersonalAssistantSourceHistory, savePersonalAssistant, beginPersonalAssistantTurn } from '../src/personal-assistants.js';
 import { DEFAULT_GUARDIAN_SETTINGS } from '../src/guardian/rules.js';
 import { PRODUCTION_RULE } from '../src/guardian/production-rule.js';
@@ -69,6 +70,9 @@ test('picked members with free roles keep their own settings; assignment and mac
   await assert.rejects(teamQueuedTurn(team.projectId, resolved.destination.sessionId, assignment.requestId, account, account, 'hello'), /member mismatch/);
   await assert.rejects(teamQueuedTurn(team.projectId, resolved.destination.sessionId, assignment.requestId, second.accountId), /member mismatch/);
   await assert.rejects(teamQueuedTurn(team.projectId, resolved.destination.sessionId, assignment.requestId, second.accountId, account, 'different'), /server-issued/);
+  // A wait result or a person's own message has no assignment; the queue retires it instead of failing every turn there.
+  await assert.rejects(teamQueuedTurn(team.projectId, resolved.destination.sessionId, randomUUID(), second.accountId, account, 'hello'), UnassignedTeamPromptError);
+  await assert.rejects(startConversationWait({ projectId: team.projectId, conversationId: resolved.destination.sessionId }, 'token', { action: 'wait', id: randomUUID(), name: 'Regression', timeoutSeconds: 60, executable: 'true', args: [], cwd: '/', env: {} }), /not available in team work/);
   await assert.rejects(runTeamTurn({ assignment: { ...assignment, role: 'bob' }, message: 'hello' }), /assignment/i);
   for (const [change, refusal] of [[{ subjectId: null }, /not executable \(accepted\)/], [{ state: 'waiting_for_human' as const }, /not executable \(waiting_for_human\)/], [{ state: 'cancelled' as const }, AssignmentStoppedError], [{ state: 'uncertain' as const }, AssignmentStoppedError]] as const) {
     const blocked = { ...assignment, ...change, id: randomUUID(), requestId: randomUUID() };

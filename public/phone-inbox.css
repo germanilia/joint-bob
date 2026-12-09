@@ -43,7 +43,7 @@
   body.focus-ui .message-content.md :is(h1, h2, h3) { margin-top: 18px; font-size: 1.15em; border-bottom: 0; padding-bottom: 0; }
   body.focus-ui .message-content.md .code-block { margin-inline: -2px; }
   body.focus-ui .message-time, body.focus-ui .message-receipt, body.focus-ui .conversation-start { font: 400 12.5px/1.4 var(--sans); }
-  body.focus-ui .message-attribution { height: 28px; padding: 0 10px; border: 0; background: var(--field); font: 500 12px/1 var(--sans); }
+  body.focus-ui .message-attribution { min-height: 28px; padding: 5px 10px; border: 0; background: var(--field); font: 500 12px/1.4 var(--sans); }
   body.focus-ui .message.assistant + .message-actions { margin-left: 2px; }
 
   /* Queued words: one soft box, the buttons as a quiet row under it. */

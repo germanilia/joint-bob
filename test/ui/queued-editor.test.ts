@@ -222,6 +222,54 @@ test("assistant messages show harness, model, and reasoning attribution", async 
   ]);
 });
 
+for (const width of [1440, 390]) {
+  test(`assistant message attribution stays readable at ${width}px`, async () => {
+    const originalClasses = await page.locator("body").getAttribute("class");
+    try {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate(async (phone) => {
+        const transcript = await import("/app/chat-transcript.js");
+        const { state } = await import("/app/state.js");
+        transcript.clearChat();
+        document.body.classList.remove("view-projects", "view-sessions", "view-control");
+        document.body.classList.add("view-chat");
+        document.body.classList.toggle("focus-ui", phone);
+        state.engine = "claude";
+        state.activeModelKey = "claude/claude-opus-5-5";
+        state.thinkingLevel = "medium";
+        state.turnConnection = {
+          nodeName: "Fixture execution node",
+          clusterName: "fixture-cluster",
+          poolName: "fixture-account-pool",
+          profileLabel: "fixture-profile",
+        };
+        transcript.appendMessage("assistant", "Live answer");
+      }, width < 700);
+      const label = page.getByTestId("assistant-attribution");
+      await label.waitFor({ state: "visible" });
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const layout = await label.evaluate((badge) => {
+        const bounds = badge.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(badge);
+        const content = range.getBoundingClientRect();
+        const message = badge.parentElement.previousElementSibling.getBoundingClientRect();
+        return { bounds: bounds.toJSON(), content: content.toJSON(), messageRight: message.right };
+      });
+      assert.match(await label.innerText(), /pool fixture-account-pool · profile fixture-profile$/);
+      assert.ok(layout.content.right <= layout.bounds.right && layout.content.bottom <= layout.bounds.bottom,
+        `label clips its content: ${JSON.stringify(layout)}`);
+      assert.ok(layout.bounds.right <= layout.messageRight, `label spills out of the chat: ${JSON.stringify(layout)}`);
+    } finally {
+      await page.evaluate(async (classes) => {
+        document.body.setAttribute("class", classes);
+        (await import("/app/state.js")).state.turnConnection = null;
+      }, originalClasses);
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+  });
+}
+
 test("replayed messages without recorded attribution use the conversation's selected model", async () => {
   await page.evaluate(async () => {
     const { handleSocketPayload } = await import("/app/socket.js");

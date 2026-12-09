@@ -7,7 +7,7 @@ import { actingAccount, runAsAccount, type ActingAccount } from "../account-cont
 import { withoutAutomationProfile } from "../provider-profiles/context.js";
 import { filterPersonalAssistantTools, personalAssistantContext, personalAssistantSettings, personalAssistantToolBaseline } from "../personal-assistants.js";
 import { TEAM_AGENT_TOOL_NAMES } from '../assistant-teams/tools.js';
-import { teamQueuedTurn, teamConversation, AssignmentStoppedError } from '../assistant-teams/runtime.js';
+import { teamQueuedTurn, teamConversation, AssignmentStoppedError, UnassignedTeamPromptError } from '../assistant-teams/runtime.js';
 import { revokeBrowserAgentTokens } from "../browser-agent.js";
 import { attachMessageAuthors, authoredPromptText, recordMessageAuthor, type MessageAuthor } from "../message-authors.js";
 import { isBobsOwnPrompt } from "../control-center/review-check.js";
@@ -76,6 +76,7 @@ import { measureOperation } from "./performance-diagnostics.js";
 import { broadcastToProject, chatErrorMessage, send } from "./realtime.js";
 import { autoRespondHeldBack } from "./control-center-watch.js";
 import { withGuardianBypass } from "../guardian/bypass.js";
+import { StoppedForUpdateError } from "../updater.js";
 import { cancelGuardianReviews, decideGuardianReview, guardianRefused, onGuardianEvent, pendingGuardianReviews } from "../guardian/reviews.js";
 import { isInternalSession } from "../internal-sessions.js";
 import { conversationLiveModel, requestDigestQuietly, summaryPolicyNow, summaryPolicyView } from "./conversation-digest-runner.js";
@@ -127,6 +128,12 @@ class ModelUnavailableError extends Error {}
  * fix: backend report "Chat command failed in pi:… Error: An update is being prepared" (joint-bob-contigos 2.366.24, 2026-12-09).
  */
 class UpdatePreparingError extends Error {}
+
+/**
+ * A queue action on a message the page showed with an old status, such as a second tap on Delete: the page gets the current queue and a warning, not a server fault.
+ * fix: backend report "Chat command failed in claude:… Error: Queued message changed" (ilia-mac-2.local 2.366.47, 2026-12-09).
+ */
+class QueuedPromptChangedError extends Error {}
 const idleWakes = new Map<string, () => void>();
 const pausedDrains = new Set<string>();
 const stops = new Map<string, Promise<void>>();
@@ -400,7 +407,9 @@ export async function resolveSubscriptionPool(request: SubscriptionPoolRequest):
     const assignment = assignments[0];
     if (!assignment.manifest) throw new Error("The cluster pool manifest is unavailable");
     const pool = clusterTurnPool(db, local.id, assignment, engine);
-    if (request.poolId && request.poolId !== assignment.poolId) throw new Error("This project requires its cluster subscription pool; the automation selected a different pool");
+    // Like a pinned profile below, another pool is refused only for an agent the cluster pool can run; any other agent keeps its own choice.
+    // fix: "Prompt queue failed in kiro:… the automation selected a different pool" (Contigos 2.366.47, 2026-12-09).
+    if (pool && request.poolId && request.poolId !== assignment.poolId) throw new Error("This project requires its cluster subscription pool; the automation selected a different pool");
     if (pool && request.fixedProfile && usage === "automation") throw new Error("This project requires a cluster subscription pool; an automation cannot use a standalone profile here");
     if (pool) return pool;
   }
@@ -1094,12 +1103,14 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
     try {
       teamTurn = await teamQueuedTurn(connection.project.id, connection.conversationId, queued.requestId, queued.author?.accountId, queued.automationProfile?.accountId, queued.messageText);
     } catch (error) {
-      if (!(error instanceof AssignmentStoppedError)) throw error;
-      // The team work stopped while its prompt waited here (cancelled, or held after a restart with the group told to /retry).
+      if (!(error instanceof AssignmentStoppedError || error instanceof UnassignedTeamPromptError)) throw error;
+      // The team work stopped while its prompt waited here (cancelled, or held after a restart with the group told to /retry),
+      // or no team work issued the prompt at all (a person's own message, a wait result, a sign-in continuation).
       // The prompt is retired, never replayed, only its own waiter hears why, and the queue moves on. Failing the drain
       // instead broadcast the refusal, which ended every other team turn waiting in this conversation, and left the prompt
       // in place to refuse the next one the same way.
       // fix: "Team chief turn failed Error: Team assignment stopped without a result" (Contigos 2.366.37, 2026-12-09).
+      // fix: "Team release_manager turn failed Error: Team conversation requires a live assignment" (Contigos 2.366.39, 2026-12-09).
       await writable(connection);
       claimQueuedPrompt(queued.id);
       publish(connection, { type: "promptFailed", queueId: queued.id, error: chatErrorMessage(error) });
@@ -2045,7 +2056,7 @@ async function startQueuedPastBackgroundTasks(connection: HarnessChatConnection)
 /** A refused queue action means the page showed an old copy, so it gets the current queue instead of a request to reload. */
 function queuedPromptChanged(connection: HarnessChatConnection): Error {
   refreshHarnessPromptQueue(connection);
-  return new Error("Queued message changed. Its status has been updated; try again if it is still queued.");
+  return new QueuedPromptChangedError("Queued message changed. Its status has been updated; try again if it is still queued.");
 }
 
 async function applyQueueCommand(connection: HarnessChatConnection, message: ReturnType<typeof socketMessageSchema.parse>): Promise<void> {
@@ -2175,7 +2186,7 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
 /**
  * A correct refusal (Guardian's included), a relay out of reach, a sign-in the provider refused, or a write
  * fenced because another node owns or also claims the conversation (the page shows that node in its
- * ownership banner) or because this node is preparing an update: the page shows a warning and nothing is reported.
+ * ownership banner) or because this node is preparing an update, or a turn the update stopped: the page shows a warning and nothing is reported.
  */
 /**
  * The subscription's usage limit ran out ("You have hit your ChatGPT usage limit", "You've hit your 5-hour limit") with no pool member
@@ -2183,7 +2194,7 @@ export async function handleHarnessChatMessage(connection: HarnessChatConnection
  * fix: client report "You have hit your ChatGPT usage limit (pro plan)" (Ido's Mac, 2026-12-08).
  */
 function expectedChatFailure(error: unknown): boolean {
-  return error instanceof ConversationBusyError || error instanceof AssignmentStoppedError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || error instanceof UpdatePreparingError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error) || usageLimitReached(error);
+  return error instanceof ConversationBusyError || error instanceof AssignmentStoppedError || error instanceof ModelUnavailableError || error instanceof QueuedPromptEditorError || error instanceof ConversationOwnershipError || error instanceof UpdatePreparingError || error instanceof QueuedPromptChangedError || error instanceof StoppedForUpdateError || guardianRefused(error) || relayGaveNoAnswer(error) || profileSignInRejected(error) || usageLimitReached(error);
 }
 
 function chatErrorFrame(error: unknown): { type: "error"; error: string; warning?: true } {

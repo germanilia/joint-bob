@@ -2,6 +2,7 @@ import WebSocket from "ws";
 import { z } from "zod";
 import { readPersistedBackgroundTask } from "../background-tasks.js";
 import type { BackgroundTaskAgentIdentity } from "../background-task-agent.js";
+import { teamConversation } from "../assistant-teams/runtime.js";
 import { getClusterNode } from "../cluster.js";
 import { getConversationOwnership } from "../conversation-ownership.js";
 import { listConversationSegments } from "../conversation-records.js";
@@ -38,6 +39,12 @@ function publishWait({ projectId, conversationId }: BackgroundTaskAgentIdentity)
 }
 
 export async function startConversationWait(scope: BackgroundTaskAgentIdentity, token: string, input: z.infer<typeof waitLaunchSchema>) {
+  // A team member's answer goes back when its turn ends, and only team work runs in its conversation, so a wait result
+  // could never be delivered there. fix: a release_manager's wait result blocked its conversation (Contigos, 2026-12-09).
+  if (await teamConversation(scope.projectId, scope.conversationId)) {
+    // The task CLI shows the server's message only up to 200 characters.
+    throw new TaskRequestError(409, "Waits are not available in team work: your answer goes back when this turn ends. Wait for the condition within this turn, or report what is still pending.");
+  }
   const target = await destination(scope);
   if (!target?.writable || flags.updatePreparing) throw new TaskRequestError(409, "The conversation is not writable on this node");
   const { id, name, timeoutSeconds, action: _action, ...command } = input;

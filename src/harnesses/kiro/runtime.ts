@@ -42,6 +42,7 @@ type Listener = (event: HarnessEvent) => void;
 type JsonObject = Record<string, unknown>;
 type Connection = ReturnType<typeof createKiroConnection>;
 type CompactionTerminal = { type: "completed" } | { type: "failed"; error: string };
+const KIRO_SIGNED_OUT = "Kiro is not signed in on this node, and this conversation uses this node's own Kiro sign-in. Run `kiro-cli login` on this node, or choose a signed-in Kiro profile for this project in Settings → Profiles, then press Force start.";
 
 function object(value: unknown, label: string): JsonObject {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`Invalid Kiro ACP ${label}`);
@@ -248,7 +249,14 @@ class KiroSession implements HarnessSession {
     for (const args of this.profile ? [["--version"]] : [["--version"], ["whoami"]]) {
       const native = this.profile ? await kiroProfileLaunch(this.profile, env, args) : { command: settings.executable || "kiro-cli", args, env };
       const launch = runtimeExec(native.command, native.args, native.env);
-      await execute(launch.command, launch.args, { cwd: usingServiceRuntime() ? this.options.cwd : undefined, env: launch.env, timeout: 5_000 });
+      await execute(launch.command, launch.args, { cwd: usingServiceRuntime() ? this.options.cwd : undefined, env: launch.env, timeout: 5_000 }).catch((error: unknown) => {
+        // `kiro-cli whoami` exits 1 and prints "Not logged in" when signed out. Signing in is the person's answer, so it is a
+        // warning, not a fault. Other exit-1 failures (a settings error such as "Not a directory" on stderr) stay faults.
+        // fix: "Prompt queue failed in kiro:… Command failed: …/kiro-cli whoami" (ilia-mac-2.local, 2026-12-09).
+        const { code, stdout } = error as { code?: unknown; stdout?: unknown };
+        if (args[0] === "whoami" && code === 1 && String(stdout).includes("Not logged in")) throw new ProfileSignInRejected(KIRO_SIGNED_OUT);
+        throw error;
+      });
     }
   }
 
