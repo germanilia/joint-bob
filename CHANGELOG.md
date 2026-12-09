@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.18 — 2026-12-09
+
+- **Making a dashboard over all your projects from Home works again:** creating one from Home's Dashboard tab failed with "A dashboard over all your projects needs one of them to run in" and sent an automatic error report, because the request did not say which project the dashboard runs in. The creator now has a "Runs in project" choice listing your projects, and the dashboard runs in the one you pick. A request that names no project now gets that message back as a refusal, with no error report.
+
 ## 2.366.17 — 2026-12-09
 
 - **An automation form whose machine does not answer no longer sends an error report:** opening or editing an automation that belongs to another machine loads that machine's subscription pools for "Run with pool". When the machine did not answer in time, the app showed a toast and sent an automatic error report, although saving already refuses with "Subscription pools could not be loaded. Reopen the form to retry." That message now shows under "Run with pool" as soon as the load fails, and no error report is sent.
