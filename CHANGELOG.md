@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.366.26 — 2026-12-09
+
+- **Kiro profiles can join connection pools:** Kiro profiles (API key or AWS IAM Identity Center) now appear in the pool member picker and can be assigned through pools on the node that holds their sign-in. Credentials remain private and node-local and are never shared over the relay.
+
 ## 2.366.25 — 2026-12-09
 
 - **Opening the model picker in a project that uses a cluster's subscription pool no longer fails:** when the pool had no account for a provider, for example a Claude-only pool and Pi's Claude or Z.ai models, listing the models looked for a personal sign-in for that provider. Because the cluster's pool replaces personal sign-ins, this failed with "Selected cluster subscription pool requires pool-aware execution" and sent an error report. The picker now leaves out the models that pool cannot run.
