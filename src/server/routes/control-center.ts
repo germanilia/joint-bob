@@ -119,6 +119,7 @@ app.get("/api/control-center/board", async (request, response, next) => {
       snooze: null,
       worktree: null,
       pinEngine: "team",
+      engines: ["team"],
       scheduled: false,
       automation: null,
       parentPath: null,

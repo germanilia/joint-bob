@@ -477,9 +477,9 @@ function agentsCanFork(engines) {
   return engines.every((engine) => state.harnesses.find(({ id }) => id === engine)?.forks);
 }
 
-/** An Inbox card names its first agent (`pinEngine`) and its current one; the list's own menu checks every segment once it opens. */
+/** An Inbox card lists the agent of every segment, as the conversation's own menu checks them. */
 function cardCanFork(card) {
-  return agentsCanFork([card.pinEngine ?? card.harnessId, card.harnessId]);
+  return agentsCanFork(card.engines ?? [card.harnessId]);
 }
 
 /** Every other row action lives in the overflow menu, so the row itself stays one tap target. */

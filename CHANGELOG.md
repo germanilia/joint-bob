@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.19 — 2026-12-10
+
+- **The Inbox checks every part of a conversation before offering Fork or Move or copy:** 2.367.17 looked only at a conversation's first and current agent, so one that had passed through Antigravity in the middle still showed both entries in the Inbox and failed when chosen. Inbox rows now carry the agent of every part, as the conversation's own menu does.
+
 ## 2.367.18 — 2026-12-10
 
 - **New worktrees are ready in about a quarter of the time:** a new worktree also gets a copy of the project's small git-ignored folders, meant for local settings. Folders of build or test output that stayed under 8 MiB were copied too: in Joint Bob's own project they were 6,600 of a new worktree's 9,590 files, and all of it was copied a second time as the worktree's starting snapshot. Ignored folders with more than 200 files are now left out like the large ones. The snapshot also copies several files at a time. Creating a Joint Bob worktree went from 8.3–9.2 seconds to 1.8–2.2 seconds, and from 20,574 files to 5,440.

@@ -49,6 +49,8 @@ export interface BoardCard {
   worktree: { id: string; name: string; color: string } | null;
   /** The engine the conversation's pin names: its first segment's, which never changes, so a pin survives a switch of agent. */
   pinEngine: string;
+  /** The agent of every segment of the conversation, for the menu entries that copy all of its history (Fork, Move or copy). */
+  engines: string[];
   /** A run of a scheduled automation, for the Inbox's Hide automations switch. */
   scheduled: boolean;
   /** The automation that started it, if one did: the Inbox files it in that automation's folder, out of the person's groups. */
@@ -141,6 +143,7 @@ export function buildBoard(projects: BoardProject[], sources: BoardSources, now 
         reviewCheck,
         snooze: snoozed && snooze ? { until: snooze.until, snoozedAt: snooze.snoozedAt } : null,
         pinEngine: session.segments?.[0]?.engine ?? session.harnessId,
+        engines: session.segments?.map(({ engine }) => engine) ?? [session.harnessId],
         scheduled: Boolean(session.cronTaskId),
         automation: automationOf(session),
         parentPath: session.parentSessionPath ?? null,

@@ -32,6 +32,7 @@ export interface EarlierConversation {
   fresh: boolean;
   worktree: { id: string; name: string; color: string } | null;
   pinEngine: string;
+  engines: string[];
   parentPath: string | null;
   classification: string | null;
   authorIds: string[];
@@ -124,6 +125,7 @@ export function earlierConversations(groups: BoardProject[], cards: BoardCard[],
       harnessId: entry.harnessId, agentLabel: entry.agentLabel, agentModel: entry.agentModel ?? null, title: entry.title, updatedAt: entry.updatedAt ?? null, done: Boolean(entry.doneAt),
       executionNodeId: entry.executionNodeId ?? null, scheduled: Boolean(entry.cronTaskId), automation: automationOf(entry), readOnly: Boolean(entry.readOnly), fresh: !written(entry),
       pinEngine: entry.segments?.[0]?.engine ?? entry.harnessId,
+      engines: entry.segments?.map(({ engine }) => engine) ?? [entry.harnessId],
       parentPath: entry.parentSessionPath ?? null,
       classification: entry.classification ?? null,
       authorIds: entry.authorIds ?? [],
@@ -139,6 +141,8 @@ export function earlierConversations(groups: BoardProject[], cards: BoardCard[],
 export interface PastConversation {
   projectId: string; projectName: string; conversationId: string; sessionId: string; path: string; harnessId: string;
   agentLabel: string; agentModel: string | null; title: string; doneAt: string | null; updatedAt: string | null; executionNodeId: string | null;
+  /** The agent of every segment, for the menu entries that copy all of its history. */
+  engines: string[];
   /** The running summary, cut: the list searches it, the panel shows it. */
   summary: string | null;
 }
@@ -162,6 +166,7 @@ export function pastConversations(groups: BoardProject[], summaryOf: (projectId:
       projectId: group.projectId, projectName: group.projectName, conversationId, sessionId: entry.id, path: entry.path, harnessId: entry.harnessId,
       agentLabel: entry.agentLabel, agentModel: entry.agentModel ?? null, title: entry.title, doneAt: entry.doneAt ?? null, updatedAt: entry.updatedAt ?? null,
       executionNodeId: entry.executionNodeId ?? null,
+      engines: entry.segments?.map(({ engine }) => engine) ?? [entry.harnessId],
       summary: summaryOf(group.projectId, conversationId)?.slice(0, PAST_SUMMARY_CHARACTERS) ?? null,
     };
   });

@@ -19,7 +19,7 @@ const code = [
   "this.sessionMenuItems = sessionMenuItems; this.SESSION_ACTIONS = SESSION_ACTIONS;",
 ].join("\n");
 
-const harnesses = [{ id: "claude", forks: true }, { id: "pi", forks: true }, { id: "antigravity", forks: false }];
+const harnesses = [{ id: "claude", forks: true }, { id: "pi", forks: true }, { id: "kiro", forks: true }, { id: "antigravity", forks: false }];
 const known: Record<string, unknown> = {
   state: { harnesses, activeProjectId: "project" },
   sessionEngine: (session: { harnessId: string }) => session.harnessId,
@@ -49,13 +49,36 @@ test("the conversation menu offers Fork and Move or copy only when every segment
   }
 });
 
-test("the Inbox row menu offers Fork and Move or copy only when the card's agents can fork", () => {
-  for (const card of [{ harnessId: "claude" }, { harnessId: "pi", pinEngine: "claude" }]) {
-    assert.ok(["fork", "transfer"].every((id) => inboxIds(card).includes(id)), `missing for ${JSON.stringify(card)}`);
-  }
-  for (const card of [{ harnessId: "antigravity" }, { harnessId: "claude", pinEngine: "antigravity" }, { harnessId: "antigravity", pinEngine: "claude" }]) {
+test("the Inbox row menu offers Fork and Move or copy only when every segment's agent can fork", () => {
+  for (const card of [
+    { harnessId: "claude", engines: ["claude"] },
+    { harnessId: "pi", engines: ["claude", "pi"] },
+    { harnessId: "pi", engines: ["claude", "kiro", "pi"] },
+  ]) assert.ok(["fork", "transfer"].every((id) => inboxIds(card).includes(id)), `missing for ${JSON.stringify(card)}`);
+  for (const card of [
+    { harnessId: "antigravity", engines: ["antigravity"] },
+    { harnessId: "claude", engines: ["antigravity", "claude"] },
+    { harnessId: "claude", engines: ["claude", "antigravity", "claude"] }, // only a middle segment
+    { harnessId: "antigravity", engines: ["claude", "antigravity"] },
+  ]) {
     const ids = inboxIds(card);
     assert.ok(!ids.includes("fork") && !ids.includes("transfer"), `offered for ${JSON.stringify(card)}`);
     assert.ok(ids.includes("rename") && ids.includes("delete"), "the rest of the menu stays");
   }
+});
+
+test("the conversation menu hides both when only a middle segment cannot fork", () => {
+  const testids = menuTestids({ id: "e", harnessId: "claude", segments: [{ engine: "claude" }, { engine: "antigravity" }, { engine: "claude" }] });
+  for (const testid of forkEntries) assert.ok(!testids.includes(testid));
+  const supported = menuTestids({ id: "f", harnessId: "pi", segments: [{ engine: "claude" }, { engine: "pi" }, { engine: "claude" }] });
+  for (const testid of forkEntries) assert.ok(supported.includes(testid));
+});
+
+test("every kind of Inbox row carries the agent of each segment", () => {
+  for (const file of ["../src/control-center/board.ts", "../src/server/control-center-board.ts"]) {
+    const text = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.match(text, /engines: [a-z]+\.segments\?\.map\(\(\{ engine \}\) => engine\) \?\? \[[a-z]+\.harnessId\]/, file);
+  }
+  const board = readFileSync(new URL("../src/server/control-center-board.ts", import.meta.url), "utf8");
+  assert.equal(board.match(/engines: entry\.segments/g)?.length, 2, "Earlier and Past rows both list their engines");
 });
