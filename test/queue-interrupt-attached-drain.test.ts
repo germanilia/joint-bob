@@ -14,7 +14,7 @@ function fixture() {
   const sent: unknown[] = [];
   let failTurn: (error: Error) => void = () => {};
   const drains = new Map<string, Promise<void>>();
-  const connection = { shared: { session: { cancel: async (reason: string) => failTurn(new Error(reason)) } } };
+  const connection = { project: { id: "project" }, engine: "claude", shared: { session: { id: "session", cancel: async (reason: string) => failTurn(new Error(reason)) } } };
   const stubs: Record<string, unknown> = {
     exports: {}, drains, pausedDrains: new Set<string>(), queueKey: () => "project:conversation",
     refreshHarnessPromptQueue: () => {}, sendHarnessStatus: () => {}, publish: () => {},
@@ -22,6 +22,7 @@ function fixture() {
     drainHarnessPromptQueue: async () => {}, promptQueueFailed: () => () => {},
     logChatFailure: (_label: string, _connection: unknown, error: Error) => logged.push(error.message),
     send: (_socket: unknown, frame: unknown) => sent.push(frame),
+    require: () => ({ yieldResumedTurnToPerson: () => {} }),
   };
   const scope = new Proxy(stubs, {
     has: () => true,
