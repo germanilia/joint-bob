@@ -75,7 +75,7 @@ import { flags } from "./state.js";
 import { measureOperation } from "./performance-diagnostics.js";
 import { broadcastToProject, chatErrorMessage, send } from "./realtime.js";
 import { autoRespondHeldBack } from "./control-center-watch.js";
-import { NUDGE_MODEL, NUDGE_REASON, NUDGE_REPLY, shouldNudge, systemNudgeModel } from "../auto-respond-nudge.js";
+import { decisionModelJudge, NUDGE_REASON, NUDGE_REPLY, parseSmallModelAnswer, shouldNudge, smallestModel, smallModelPrompt, systemNudgeModel, type NudgeJudge } from "../auto-respond-nudge.js";
 import { withGuardianBypass } from "../guardian/bypass.js";
 import { StoppedForUpdateError } from "../updater.js";
 import { cancelGuardianReviews, decideGuardianReview, guardianRefused, onGuardianEvent, pendingGuardianReviews } from "../guardian/reviews.js";
@@ -1467,19 +1467,49 @@ async function runCompletionCheck(connection: HarnessChatConnection, state: Auto
   return false;
 }
 
-/** A quick decision-model check before the responder: an agent that only stopped mid-work is nudged on at once. */
-async function nudgeInstead(connection: HarnessChatConnection, state: AutoRespondState, turns: AutoRespondTurn[]): Promise<boolean> {
-  let nudge: boolean;
-  try { nudge = await shouldNudge(turns, state.stopInstructions, await systemNudgeModel()); }
-  catch (error) {
-    // No decision model is set up on this machine: the responder decides, as before.
-    console.warn(`Auto respond nudge check skipped: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`);
-    return false;
-  }
-  if (!nudge) return false;
-  // A person may have typed, pressed Stop or changed the settings while the decision model answered.
+/** The smallest model of the responder's agent and provider here, or null when none is recognised or the agent lists none. */
+async function smallestResponderModel(state: AutoRespondState): Promise<string | null> {
+  // Cached: listing Kiro's models runs its command-line tool.
+  const listed = await routingModelsHere(state.harnessId);
+  if (!listed) return null;
+  const prefix = `${state.provider}\0`;
+  return smallestModel([...listed].filter((entry) => entry.startsWith(prefix)).map((entry) => entry.slice(prefix.length)));
+}
+
+/** The check holds the prompt queue, so a slow small model gives way to the responder quickly. */
+const SMALL_MODEL_NUDGE_TIMEOUT_MS = 30_000;
+
+/** The responder's agent on its smallest model, text only, as the judge when no decision model answers. */
+function smallModelJudge(connection: HarnessChatConnection, state: AutoRespondState): NudgeJudge {
+  return async (input) => {
+    const modelId = await smallestResponderModel(state);
+    if (!modelId) return null;
+    const output = await runAutoResponder({
+      projectId: connection.project.id, conversationId: connection.conversationId, cwd: connection.cwd, accountIds: connection.accountIds, creatorAccountId: state.creatorAccountId,
+      config: { ...state, modelId, thinkingLevel: "off", useTools: false }, prompt: smallModelPrompt(input), signal: AbortSignal.timeout(SMALL_MODEL_NUDGE_TIMEOUT_MS), onStep: () => undefined,
+    }).catch((error: unknown) => {
+      console.warn(`Auto respond nudge check on ${modelId} failed: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`);
+      return "";
+    });
+    const verdict = parseSmallModelAnswer(output);
+    return verdict ? { nudge: verdict === "continue", by: modelId } : null;
+  };
+}
+
+/**
+ * A quick check before the responder: an agent that only stopped mid-work is nudged on at once. The decision model judges;
+ * without one, or when it gives no answer, the responder's agent on its smallest model does. Returns who decided to nudge, or null.
+ */
+async function nudgeInstead(connection: HarnessChatConnection, state: AutoRespondState, turns: AutoRespondTurn[]): Promise<string | null> {
+  const judges: NudgeJudge[] = [];
+  try { judges.push(decisionModelJudge(await systemNudgeModel())); }
+  catch (error) { console.warn(`Auto respond nudge check has no decision model: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`); }
+  judges.push(smallModelJudge(connection, state));
+  const verdict = await shouldNudge(turns, state.stopInstructions, judges);
+  if (!verdict?.nudge) return null;
+  // A person may have typed, pressed Stop or changed the settings while the judge answered.
   const latest = await getAutoRespond(connection.project.id, connection.conversationId);
-  return latest?.status === "active" && latest.revision === state.revision && !harnessSessionBusy(connection.shared);
+  return latest?.status === "active" && latest.revision === state.revision && !harnessSessionBusy(connection.shared) ? verdict.by : null;
 }
 
 /** When the agent has stopped and auto respond is on, writes the next user message in its place. Returns true when it queued one. */
@@ -1511,8 +1541,9 @@ async function runAutoResponse(connection: HarnessChatConnection): Promise<boole
     await stopAutoRespondFor(connection, "limit", `Reached the limit of ${state.maxResponses} responses`);
     return false;
   }
-  if (await nudgeInstead(connection, state, turns)) {
-    await queueAutoReply(connection, state, key, NUDGE_REPLY, NUDGE_REASON, NUDGE_MODEL);
+  const nudgedBy = await nudgeInstead(connection, state, turns);
+  if (nudgedBy) {
+    await queueAutoReply(connection, state, key, NUDGE_REPLY, NUDGE_REASON, nudgedBy);
     return true;
   }
   const controller = new AbortController();

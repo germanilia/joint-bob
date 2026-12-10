@@ -103,6 +103,7 @@ const fixtureSource = `#!/usr/bin/env node
 ${kiroV3SessionFixture}
 const readline = require("node:readline");
 if (process.argv.includes("--version") || process.argv.includes("whoami")) process.exit(0);
+if (process.argv.includes("--list-models")) { process.stdout.write(JSON.stringify({models:[{model_id:"claude-sonnet-4.5",model_name:"Sonnet"},{model_id:"claude-haiku-4.5",model_name:"Haiku"}]})); process.exit(0); }
 const send = value => process.stdout.write(JSON.stringify(value) + "\\n");
 const rl = readline.createInterface({input:process.stdin});
 rl.on("line", line => {
@@ -122,6 +123,11 @@ rl.on("close", () => process.exit(0));
 // Replies "continue N" until the agent's last message says STOPNOW, then stops.
 const responderSource = `let calls = 0;
 export default async function responder(input) {
+  // The nudge check, on the smallest model, when no decision model is set up.
+  if (input.prompt.includes("CONTINUE or OTHER")) {
+    if (process.env.NUDGE_LOG) (await import("node:fs")).appendFileSync(process.env.NUDGE_LOG, input.config.modelId + "\\n");
+    return "OTHER";
+  }
   calls += 1;
   if (input.prompt.includes("<last-message>\\nagent heard: STOPNOW")) return "DECISION: STOP\\nREASON: the agent said it is finished";
   return "DECISION: RESPOND\\nREASON: keep it moving\\n---\\ncontinue " + calls;
@@ -157,7 +163,8 @@ test("auto respond answers for the user until a limit or a stop instruction ends
     await chmod(executable, 0o700);
     await writeFile(responder, responderSource);
     configureKiro(node.dataDir, executable, configPath, sessionPath);
-    server = await startDevNode(environment, node, { JOINT_BOB_AUTO_RESPONDER: responder });
+    const nudgeLog = path.join(root, "nudge.log");
+    server = await startDevNode(environment, node, { JOINT_BOB_AUTO_RESPONDER: responder, NUDGE_LOG: nudgeLog });
     const auth = await signIn(environment, node);
     const project = projectNamed(node, "Joint Bob");
     const chat = openChat(node.url, auth.cookie, project.id, "kiro:new");
@@ -211,6 +218,9 @@ test("auto respond answers for the user until a limit or a stop instruction ends
     await waitFor(chat.messages, () => chat.messages.some((message) => message.type === "textDelta" && message.text === "agent heard: one more"));
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.equal(chat.messages.filter((message) => message.type === "userMessage" && message.auto).length, answered);
+    // Without a decision model, the smallest Kiro model judged each stop before the responder.
+    const judged = (await readFile(nudgeLog, "utf8")).trim().split("\n");
+    assert.ok(judged.length >= 3 && judged.every((model) => model === "claude-haiku-4.5"), judged.join(","));
   } finally {
     for (const socket of sockets) socket.close();
     if (server) await stopDevNode(server);
@@ -317,7 +327,7 @@ test("auto respond judges a native runtime event after the agent's last answer",
       { type: "assistant", message: { role: "assistant", content: "Waiting for verification." } },
       { type: "user", promptSource: "system", origin: { kind: "worker-status" }, message: { role: "user", content: "Worker interrupted; inspect partial results." } },
     ].map((record) => JSON.stringify({ ...record, cwd: project.path, timestamp: new Date().toISOString() })).join("\n") + "\n");
-    await writeFile(responder, `export default async function(input) {
+    await writeFile(responder, `export default async function(input) { if (input.prompt.includes("CONTINUE or OTHER")) return "OTHER";
       if (!input.prompt.includes("Runtime event:\\nWorker interrupted; inspect partial results.") || !input.prompt.includes("<last-message>\\nWaiting for verification.")) throw new Error("Missing runtime context");
       return "DECISION: STOP\\nREASON: Runtime event reached the responder";
     }`);
@@ -388,7 +398,7 @@ test("transient responder failures and malformed decisions retry without consumi
     const responder = path.join(root, "responder.mjs");
     const { environment, node } = await prepareKiroNode(root, responder);
     await writeFile(responder, `let attempts = 0;
-      export default async function () {
+      export default async function(input) { if (input.prompt.includes("CONTINUE or OTHER")) return "OTHER";
         attempts++;
         if (attempts === 1) throw new Error("Temporary provider failure");
         if (attempts <= 3) return "not a decision";
@@ -428,7 +438,7 @@ test("a failed agent turn is inspected and recovered rather than disabling auto 
     const { environment, node } = await prepareKiroNode(root, responder);
     await writeFile(path.join(environment.home, "bin", "kiro-fixture"), fixtureSource.replace('const text = request.params.prompt[0].text;', 'const text = request.params.prompt[0].text; if (text === "retry-trigger") return send({jsonrpc:"2.0",id:request.id,error:{code:-32603,message:"Temporary agent turn failure"}});'));
     await writeFile(responder, `let attempts = 0;
-      export default async function (input) {
+      export default async function(input) { if (input.prompt.includes("CONTINUE or OTHER")) return "OTHER";
         attempts++;
         if (attempts === 1) return "DECISION: RESPOND\\nREASON: continue\\n---\\nretry-trigger";
         if (!input.prompt.includes("Temporary agent turn failure")) throw new Error("Missing failed-turn evidence");
@@ -459,7 +469,7 @@ test("scheduled auto reply survives a restart without a browser and finishes its
   try {
     const responder = path.join(root, "responder.mjs");
     const { environment, node } = await prepareKiroNode(root, responder);
-    await writeFile(responder, `export default async function () {
+    await writeFile(responder, `export default async function(input) { if (input.prompt.includes("CONTINUE or OTHER")) return "OTHER";
       await new Promise(resolve => setTimeout(resolve, 1000));
       return "DECISION: RESPOND\\nREASON: continue verification\\n---\\nInspect current state and continue.";
     }`);
@@ -500,7 +510,7 @@ test("scheduled auto-reply runs sharing a conversation do not replace each other
   try {
     const responder = path.join(root, "responder.mjs");
     const { environment, node } = await prepareKiroNode(root, responder);
-    await writeFile(responder, `let calls = 0; export default async function () {
+    await writeFile(responder, `let calls = 0; export default async function(input) { if (input.prompt.includes("CONTINUE or OTHER")) return "OTHER";
       if (++calls === 1) throw new Error("Temporary responder outage");
       return "DECISION: RESPOND\\nREASON: continue\\n---\\nVerify and continue.";
     }`);
@@ -597,7 +607,7 @@ test("a responder cancelled before its turn starts never prompts its harness", a
   }
 });
 
-const slowResponderSource = `export default async function responder(input) {
+const slowResponderSource = `export default async function responder(input) { if (input.prompt.includes("CONTINUE or OTHER")) return "OTHER";
   input.onStep("Bash · npm test");
   await new Promise(() => {});
 }
