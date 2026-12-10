@@ -9,7 +9,7 @@
 // report success while testing nothing.
 import assert from "node:assert/strict";
 import { type ChildProcess } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
@@ -563,12 +563,8 @@ test("file action buttons stay aligned with and without a browser link", async (
 });
 
 test("a markdown file opens as raw source and previews beside it", async () => {
-  // A fresh load, because an earlier test may have left a dialog open. The dialog is
-  // then reached the way a person reaches it: a file mentioned in a conversation.
-  await page.goto(node.url, { waitUntil: "domcontentloaded" });
-  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().waitFor({ timeout: 20_000 });
-  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
-  await page.locator(".session-card", { hasText: "Thread-Based Agent Builder" }).first().click();
+  const project = node.projects.find((candidate) => candidate.name === "Internal Assistant")!;
+  await page.goto(`${node.url}/?projectId=${encodeURIComponent(project.id)}&sessionId=thread-based-agent-builder`, { waitUntil: "domcontentloaded" });
   await page.getByTestId("chat-file-link").first().click();
 
   await page.locator("#fileActionDialog[open]").waitFor({ timeout: 20_000 });
@@ -623,11 +619,9 @@ test("a markdown file opens as raw source and previews beside it", async () => {
   await page.locator("#fileActionDialog[open]").waitFor({ state: "detached", timeout: 10_000 });
 });
 
-test("View opens the file inside the dialog, read-only", async () => {
-  await page.goto(node.url, { waitUntil: "domcontentloaded" });
-  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().waitFor({ timeout: 20_000 });
-  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
-  await page.locator(".session-card", { hasText: "Thread-Based Agent Builder" }).first().click();
+test("Markdown View shows only the preview and lets you edit and save", async () => {
+  const project = node.projects.find((candidate) => candidate.name === "Internal Assistant")!;
+  await page.goto(`${node.url}/?projectId=${encodeURIComponent(project.id)}&sessionId=thread-based-agent-builder`, { waitUntil: "domcontentloaded" });
   await page.getByTestId("chat-file-link").first().click();
 
   await page.locator("#fileActionDialog[open]").waitFor({ timeout: 20_000 });
@@ -636,16 +630,31 @@ test("View opens the file inside the dialog, read-only", async () => {
   await page.locator("#fileEditorView:not([hidden])").waitFor({ timeout: 20_000 });
   assert.equal(page.context().pages().length, before, "viewing stays in the dialog instead of opening a tab");
 
-  // A markdown file opens as the rendered document beside its source.
-  const heading = page.locator('[data-testid="file-editor-preview"] h1');
+  const preview = page.getByTestId("file-editor-preview");
+  const heading = preview.locator("h1");
   await heading.waitFor({ timeout: 10_000 });
   assert.equal((await heading.innerText()).trim(), "Internal Assistant");
-  assert.equal(await page.getByTestId("file-editor-save-button").isVisible(), false, "a read-only view offers no Save");
-  const readOnly = await page.evaluate(() =>
-    (document.querySelector("#fileEditorView .CodeMirror") as HTMLElement & { CodeMirror: { getOption(name: string): unknown } }).CodeMirror.getOption("readOnly"));
-  assert.equal(readOnly, true, "the buffer is locked while viewing");
+  const source = page.locator("#fileEditorView .CodeMirror");
+  assert.equal(await source.isVisible(), false, "the reading view shows no raw source");
+  const panes = await preview.evaluate((element) => ({ width: element.clientWidth, available: element.parentElement!.clientWidth }));
+  assert.ok(panes.width >= panes.available - 2, "the rendered document uses the full pane");
+  const save = page.getByTestId("file-editor-save-button");
+  assert.equal(await save.isVisible(), false, "the reading view offers no Save");
 
-  await page.getByTestId("file-editor-cancel-button").click();
+  await page.getByTestId("file-editor-edit-button").click();
+  await source.waitFor();
+  assert.equal(await preview.isVisible(), false, "editing starts in the source pane");
+  const filename = path.join(project.path, "README.md");
+  const original = await readFile(filename, "utf8");
+  try {
+    await page.getByTestId("file-editor-input").press("Shift+A");
+    await page.keyboard.type(" edited");
+    await save.click();
+    await page.locator("#fileActionDialog[open]").waitFor({ state: "detached", timeout: 10_000 });
+    assert.equal(await readFile(filename, "utf8"), original.replace("# Internal Assistant", "# Internal Assistant edited"));
+  } finally {
+    await writeFile(filename, original);
+  }
 });
 
 test("the View link renders a markdown file as a document", async () => {

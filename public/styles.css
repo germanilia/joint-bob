@@ -3596,15 +3596,15 @@ html:is([data-motion="playful"], [data-motion="calm"]) .toast.toast-leaving { an
 #fileEditorView { display: grid; gap: 12px; }
 #fileEditorView[hidden] { display: none; }
 .file-editor-label { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.file-editor-label[hidden], .file-editor-card .CodeMirror[hidden] { display: none; }
 .file-editor-label-tools { display: flex; align-items: center; gap: 8px; }
 #fileEditorPreviewButton { min-height: 0; padding: 4px 8px; border-radius: 4px; font: 700 10px/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
 #fileEditorPreviewButton[hidden] { display: none; }
 #fileEditorMode { padding: 3px 6px; border-radius: 4px; color: var(--muted); background: var(--field); font: 700 10px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
 .file-editor-textarea { width: 100%; font-family: var(--mono); }
-/* Preview sits beside the source rather than replacing it, so the document can be read
-   and edited in the same glance. One column until it is asked for. */
+/* Split only when both the source and its rendered preview are visible. */
 .file-editor-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: stretch; }
-.file-editor-split:has(#fileEditorPreview:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+@media (min-width: 901px) { .file-editor-split:has(.CodeMirror:not([hidden]) + #fileEditorPreview:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 .file-editor-preview { height: var(--file-editor-height); min-height: 420px; max-height: min(80dvh, 880px); padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--panel); overflow: auto; }
 .file-editor-preview[hidden] { display: none; }
 .file-editor-card .CodeMirror { height: var(--file-editor-height); min-height: 420px; max-height: min(80dvh, 880px); border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--code-bg); color: var(--code-text); font-family: var(--mono); }
@@ -3647,8 +3647,6 @@ html:is([data-motion="playful"], [data-motion="calm"]) .toast.toast-leaving { an
 /* The literal #, *, ` and [] always stay in the buffer so the cursor lands where it looks;
    they just recede so the prose still reads first. */
 .file-editor-markdown .cm-formatting { color: var(--muted); font-weight: 400; font-size: 1em; opacity: 0.62; }
-/* Two panes need room. Below that the preview stacks under the source instead. */
-@media (max-width: 900px) { .file-editor-split:has(#fileEditorPreview:not([hidden])) { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 600px) { .file-editor-card, .file-editor-card:has(#fileEditorView:not([hidden])), .file-editor-card:has(#fileBinaryView:not([hidden])) { width: calc(100vw - 16px); } .file-editor-card { --file-editor-height: 60dvh; } .file-editor-card .CodeMirror, .file-editor-preview { min-height: 180px; max-height: 70dvh; } }
 @media (max-width: 430px) { .file-editor-open-actions, .file-editor-open-actions:has(#fileActionBrowserLink[hidden]) { grid-template-columns: minmax(0, 1fr); } }
 
