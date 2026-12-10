@@ -339,16 +339,20 @@ app.post("/api/client-errors", (request, response) => {
 });
 
 // `ready` means installed and signed in on this node; the UI offers only ready harnesses for new work.
-app.get("/api/harnesses", async (_request, response, next) => {
+app.get("/api/harnesses", async (request, response, next) => {
   try {
+    // `checks=0` describes the agents without asking each one whether it is installed and signed in. Settings needs only
+    // the description, and the checks took 4 s on average (Pi's sign-in check 4 s, Antigravity's 2.7 s) on 2026-12-10,
+    // so the whole Settings page said "Loading settings…" that long each time it opened.
+    const checks = request.query.checks !== "0";
     response.json({ harnesses: await Promise.all(listHarnesses().map(async ({ id, label, paths, configuration, defaults, runtime }) => {
       // One harness that cannot load (a Pi package npm cannot install) is listed as not ready. It must not take the others down.
-      const problems = runtime
+      const problems = !checks ? undefined : runtime
         ? await harnessProblems(id).catch((error: unknown) => [error instanceof Error ? error.message : String(error)])
         : ["No runtime on this node"];
       return {
         id, label, newSessionPath: paths.newSession, defaults, runtimeConfigured: Boolean(runtime),
-        ready: !problems.length, ...(problems.length ? { unavailableReason: problems.join("\n") } : {}),
+        ...(problems ? { ready: !problems.length } : {}), ...(problems?.length ? { unavailableReason: problems.join("\n") } : {}),
         ...(configuration ? { configuration: { fixedProvider: configuration.fixedProvider, thinkingLevels: configuration.thinkingLevels } } : {}),
       };
     })) });

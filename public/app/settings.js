@@ -319,10 +319,23 @@ function createHarnessPanel(descriptor, settings, defaults) {
     syncEnabled();
     panel.append(label, hint);
   }
-  if (descriptor.id === "antigravity") panel.append(antigravityLoginControls(descriptor.ready, async () => {
+  if (descriptor.id === "antigravity") panel.append(antigravitySignIn = antigravityLoginControls(descriptor.ready, async () => {
     await Promise.all([conversation.refresh(), loadHarnesses()]);
   }));
   panel.append(output, ...conversation.controls, runtime.fieldset); return panel;
+}
+
+let antigravitySignIn = null;
+/**
+ * Settings opens on the agents' descriptions; whether each one is signed in is asked after, since that asks every agent's
+ * CLI. A node that predates `checks=0` already answered with it, and is not asked twice.
+ */
+async function showHarnessReadiness(descriptors) {
+  if (descriptors.every(({ ready }) => ready !== undefined)) return;
+  try {
+    const { harnesses } = await api("/api/harnesses");
+    antigravitySignIn?.setReady?.(harnesses.find(({ id }) => id === "antigravity")?.ready);
+  } catch (error) { console.warn("Could not check which agents are signed in", error); }
 }
 
 function selectHarnessTab(name) {
@@ -555,7 +568,7 @@ export function closeSettings() {
 
 async function loadSettings() {
   const admin = isNodeAdmin();
-  const [settings, defaults, harnessBody] = await Promise.all([api("/api/settings"), admin ? api("/api/settings/runtime-defaults") : null, api("/api/harnesses")]);
+  const [settings, defaults, harnessBody] = await Promise.all([api("/api/settings"), admin ? api("/api/settings/runtime-defaults") : null, api("/api/harnesses?checks=0")]);
   runtimeDefaults = defaults;
   harnessDescriptors = harnessBody.harnesses.filter(({ configuration }) => configuration);
   clearedHarnessesOnSave.clear();
@@ -566,6 +579,7 @@ async function loadSettings() {
   document.querySelector("#settingsEmailStatus").textContent = "";
   for (const input of [elements.settingsCurrentPassword, elements.settingsNewPassword, elements.settingsNewPasswordRepeat]) input.value = "";
   renderHarnessSettings(harnessDescriptors, settings, defaults);
+  void showHarnessReadiness(harnessBody.harnesses);
   void fillShortcutSettings();
   elements.settingsRestartMessage.hidden = true;
   elements.settingsRestartMessage.textContent = "";

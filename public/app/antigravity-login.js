@@ -22,7 +22,7 @@ export function antigravityLoginControls(ready, onComplete) {
   function render(login) {
     current = login;
     const waiting = login?.state === "waiting";
-    status.textContent = login?.message || (ready ? "Google Antigravity is signed in on this node" : "Sign in with Google to use Antigravity on this node");
+    status.textContent = login?.message || (ready === undefined ? "Checking whether Google Antigravity is signed in on this node…" : ready ? "Google Antigravity is signed in on this node" : "Sign in with Google to use Antigravity on this node");
     start.disabled = busy || waiting; cancel.hidden = !waiting; cancel.disabled = busy;
     link.hidden = !login?.url;
     if (login?.url) link.href = login.url; else link.removeAttribute("href");
@@ -59,6 +59,8 @@ export function antigravityLoginControls(ready, onComplete) {
   submit.addEventListener("click", answer);
   input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); answer(); } });
   render(null); void refresh();
+  /** `ready` is unknown (undefined) until the agent's sign-in check answers, which can take seconds. */
+  root.setReady = (value) => { ready = value; render(current); };
   return root;
 }
 

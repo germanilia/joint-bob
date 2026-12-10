@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.367.8 — 2026-12-10
+
+- **Settings opens at once:** Settings said "Loading settings…" for 4 to 6 seconds every time it opened. It waited for each agent (Claude, Pi, Kiro, Antigravity) to confirm it was installed and signed in, and the Pi check alone took 4 seconds. Settings now opens without waiting. The Antigravity sign-in line says it is checking, then shows the answer when it comes.
+- **Teams no longer ask every machine every 12 seconds:** each open window refreshed the team list by asking every machine in every cluster, and waited for the slowest (2.7 seconds a time, five times a minute on the Mac). It now gets the list the machine saw in the last 15 seconds, at once, and the machine looks again in the background.
+
 ## 2.367.7 — 2026-12-10
 
 - **Less work for every open window:** when a conversation changed anywhere (an agent writing on another machine, a run starting or ending), every open window reloaded the conversation list of the project it was showing, whichever project had changed. On the Mac that came about 40 times a minute. Now a window reloads its list only when its own project changed; the running list and the Inbox still follow every change.
