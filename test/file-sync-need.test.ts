@@ -139,6 +139,8 @@ interface Queue {
   /** A local row, as a scan writes it (need moves in the same transaction). */
   local(fields: Partial<IndexEntry>): LocalEntry;
   changed: string[];
+  /** Another engine on the same database, as a worker start makes one (nothing synced yet). */
+  restart(): NeedEngine;
 }
 
 function queue(t: TestContext, options: { kind?: ShareKind; phase?: NeedShare["phase"]; peers?: string[] } = {}): Queue {
@@ -159,14 +161,22 @@ function queue(t: TestContext, options: { kind?: ShareKind; phase?: NeedShare["p
     ignored: (relative) => [...state.ignored].some((prefix) => relative === prefix || relative.startsWith(`${prefix}/`)),
   });
   const changed: string[] = [];
-  const need: NeedEngine = new NeedEngine({
-    db, nodeId: "node-b", clock, settleMs: 1000, share: (wanted) => wanted === key ? share() : undefined,
-    localChanged: () => {}, comparisonChanged: () => {}, needChanged: (changedKey) => changed.push(changedKey),
-  });
+  const engines: NeedEngine[] = [];
+  const makeEngine = (): NeedEngine => {
+    const made = new NeedEngine({
+      db, nodeId: "node-b", clock, settleMs: 1000, share: (wanted) => wanted === key ? share() : undefined,
+      localChanged: () => {}, comparisonChanged: () => {}, needChanged: (changedKey) => changed.push(changedKey),
+    });
+    engines.push(made);
+    return made;
+  };
+  t.after(() => { for (const made of engines.slice(1)) made.close(); });
+  const need: NeedEngine = makeEngine();
   need.syncNeed(key);
   const seqs = new Map<string, number>();
   return {
     db, need, clock, state, changed,
+    restart: makeEngine,
     async pull(peer, entries) {
       const since = db.cursor(key, peer)?.seq ?? 0;
       let seq = seqs.get(peer) ?? 0;
@@ -420,6 +430,53 @@ test("rule and peer changes recompute need from the stored rows, without a pull"
   q.need.recomputeNeed(KEY);
   await q.need.idle();
   assert.deepEqual([q.db.needRow(KEY, "src/b.ts"), q.db.needCount(KEY)], [undefined, 2]);
+});
+
+// 2026-12-10: every worker start computed every share in full again, 80% of a core for six minutes on the Mac.
+test("a worker start keeps the need rows a full computation left, unless peers changed or the computation never finished", async (t) => {
+  const q = queue(t, { peers: ["p1", "p2"] });
+  await q.need.idle();
+  await q.pull("p1", [{ path: "src/a.ts", sha256: SHA_X, version: { p1: 1 } }]);
+  await q.pull("p2", [{ path: "src/b.ts", sha256: SHA_Y, version: { p2: 1 } }]);
+  await q.need.idle(); // A peer's first whole listing computes the share in full once more.
+  assert.equal(q.db.needCount(KEY), 2);
+  const original = q.db.entriesAfter.bind(q.db);
+  let full = 0;
+  q.db.entriesAfter = (...args: Parameters<FileSyncDb["entriesAfter"]>) => { full++; return original(...args); };
+  q.need.close();
+
+  const started = q.restart();
+  q.changed.length = 0;
+  started.syncNeed(KEY);
+  await started.idle();
+  assert.equal(full, 0, "nothing computed in full");
+  assert.equal(q.db.needCount(KEY), 2);
+  assert.ok(q.changed.includes(KEY), "the stored rows are handed out");
+  // Kept up to date from here as before: a later pull lands in the rows.
+  await (async () => {
+    const since = q.db.cursor(KEY, "p1")!.seq;
+    await started.storeRemote(KEY, "p1", since, { indexId: "p1-gen", maxSeq: since + 1, digest: "0".repeat(64), prunedBelow: 0, builtinSince: null, more: false,
+      entries: [entry({ path: "src/c.ts", sha256: SHA_Z, version: { p1: 2 }, seq: since + 1 })] });
+  })();
+  assert.equal(q.db.needRow(KEY, "src/c.ts")?.action, "fetch");
+  started.close();
+
+  // p2 left while the worker was stopped: its rows no longer count, so the start computes in full.
+  q.state.peers = ["p1"];
+  const regrouped = q.restart();
+  regrouped.syncNeed(KEY);
+  await regrouped.idle();
+  assert.ok(full > 0, "computed in full");
+  assert.equal(q.db.needRow(KEY, "src/b.ts"), undefined);
+
+  // A full computation stopped half way (the worker stopping) leaves nothing that a start would take as complete.
+  regrouped.recomputeNeed(KEY);
+  regrouped.close();
+  full = 0;
+  const after = q.restart();
+  after.syncNeed(KEY);
+  await after.idle();
+  assert.ok(full > 0, "the next start computes in full again");
 });
 
 test("a share in shadow mode never gets need rows; leaving builtin drops them", async (t) => {

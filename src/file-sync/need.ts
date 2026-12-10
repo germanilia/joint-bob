@@ -1,4 +1,8 @@
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import nodePath from "node:path";
 import { performance } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
 import { decideGlobal, pickTarget, sameContent, sameMeta, type Decision } from "./conflicts.js";
 import { HIDDEN_DIFF, type CursorRow, type FileSyncDb, type LocalEntry, type NeedAction, type NeedRow } from "./db.js";
 import { caseFoldKey, isSameOrInside, normalizeRelativePath, parentKey } from "./paths.js";
@@ -16,6 +20,26 @@ import { WireError, type IndexPage } from "./wire.js";
 
 /** Rows read per recompute query; how many of them one slice evaluates is up to its time budget. */
 const RECOMPUTE_CHUNK = 500;
+
+/*
+ * A share's need rows are computed in full once its index is complete, and kept up to date in the same transactions
+ * as the rows they come from while it stays so. That state lived in memory only, so every worker start computed every
+ * share in full again: 2026-12-10 on the Mac, 2.7 million paths against four peers, 80% of a core for six minutes after
+ * each release. What a full computation is known to have left behind is kept in `meta` now: the share's index
+ * generation, its rules, its peers, and the code that decides. A start that finds the same is ready at once; anything
+ * that ends readiness or starts a full computation clears it first, so a stop in between finds none.
+ */
+const DECISION_CODE = (() => {
+  try {
+    const here = fileURLToPath(import.meta.url), extension = nodePath.extname(here);
+    const hash = createHash("sha256");
+    for (const name of ["need", "conflicts", "vectors", "paths", "ignore", "builtin-rules", "types", "db"]) hash.update(readFileSync(nodePath.join(nodePath.dirname(here), `${name}${extension}`)));
+    return hash.digest("hex").slice(0, 24);
+  } catch {
+    return randomUUID(); // Unreadable: nothing kept matches, every start computes in full as before.
+  }
+})();
+const completeKey = (key: string): string => `need_complete:${key}`;
 /** Rows per write transaction when an expired priority is put back. */
 const PRIORITY_CHUNK = 2000;
 /** Rows between two looks at the clock inside a slice. */
@@ -643,15 +667,20 @@ export class NeedEngine {
     if (!share || this.closed) return;
     const { db } = this.deps;
     if (share.phase !== "builtin") {
-      this.ready.delete(key);
+      this.unready(key);
       if (db.needCount(key)) { db.writeTx(() => db.deleteNeeds(key)); this.touchNeed(key); }
       return;
     }
     const generation = db.share(key)?.indexId;
-    if (!this.indexComplete(share) || generation === undefined) { this.ready.delete(key); return; }
+    if (!this.indexComplete(share) || generation === undefined) { this.unready(key); return; }
     if (this.ready.get(key) === generation) return;
-    // Complete now, or a new generation completed: every path is decided from the stored rows.
     this.ready.set(key, generation);
+    // A worker start after a full computation that nothing undid since: the stored rows are what it would give.
+    if (db.meta(completeKey(key)) === this.completeSignature(share)) {
+      if (db.needCount(key)) this.touchNeed(key);
+      return;
+    }
+    // Complete now, or a new generation completed: every path is decided from the stored rows.
     this.recomputeNeed(key);
     // Rows it kept while incomplete (a rescan under new rules) are handed out again: if the recompute changes none of them,
     // nothing else would tell the transfer loop they are wanted again.
@@ -668,7 +697,25 @@ export class NeedEngine {
   rootAvailable(key: string): void { if (this.waitingForRoot.has(key)) this.wake(key); }
 
   /** The share stopped running here: its rows stay, the next syncNeed decides again. */
-  forgetNeed(key: string): void { this.ready.delete(key); this.wantedRoots.delete(key); }
+  forgetNeed(key: string): void { this.unready(key); this.wantedRoots.delete(key); }
+
+  /** Not kept up to date from now on: a later start must not take the stored rows as complete. */
+  private unready(key: string): void {
+    this.ready.delete(key);
+    this.setComplete(key, "");
+  }
+
+  private completeSignature(share: NeedShare): string {
+    return [DECISION_CODE, this.deps.db.share(share.key)?.indexId ?? "", share.rulesHash, share.kind ?? "project", [...share.peers()].sort().join(",")].join("|");
+  }
+
+  private setComplete(key: string, signature: string): void {
+    const { db } = this.deps;
+    if ((db.meta(completeKey(key)) ?? "") === signature) return;
+    // Inside a caller's transaction it commits (or rolls back) with what that transaction changes.
+    if (db.inTransaction) db.setMeta(completeKey(key), signature);
+    else db.writeTx(() => db.setMeta(completeKey(key), signature));
+  }
 
   /**
    * Every path of the share decided again from the stored rows, replacing stored targets even with older
@@ -677,16 +724,20 @@ export class NeedEngine {
    */
   recomputeNeed(key: string): void {
     if (this.closed || !this.isNeedActive(key)) return;
+    this.setComplete(key, "");
     const run = this.needRuns.get(key);
     if (run) { run.again = true; return; }
     const state = { again: false };
     this.needRuns.set(key, state);
     const work: Promise<void> = (async () => {
       try {
+        let complete = false;
         do {
           state.again = false;
-          await this.recomputeNeedOnce(key);
+          complete = await this.recomputeNeedOnce(key);
         } while (state.again && !this.closed);
+        const share = this.deps.share(key);
+        if (complete && !this.closed && share && this.needActive(share)) this.setComplete(key, this.completeSignature(share));
       } catch (error) {
         if (!this.closed) this.deps.warn?.(`fileSync:${key}:need`, `File sync could not work out what ${key} needs: ${(error as Error).message}`);
       } finally {
@@ -697,10 +748,11 @@ export class NeedEngine {
     this.running.add(tracked);
   }
 
-  private async recomputeNeedOnce(key: string): Promise<void> {
+  /** Whether every path was decided (false when the share stopped or left builtin on the way). */
+  private async recomputeNeedOnce(key: string): Promise<boolean> {
     const { db } = this.deps;
     const start = this.deps.share(key);
-    if (!start) return;
+    if (!start) return false;
     const lists: Array<{ list: (after: string) => string[]; remoteOnly: boolean }> = [
       { list: (after) => db.entriesAfter(key, after, RECOMPUTE_CHUNK).map((row) => row.path), remoteOnly: false },
       // Remote paths without a local row; the local pass decided the others.
@@ -712,7 +764,7 @@ export class NeedEngine {
       let after = "";
       for (;;) {
         const share = this.deps.share(key);
-        if (this.closed || !share || !this.needActive(share)) return;
+        if (this.closed || !share || !this.needActive(share)) return false;
         const paths = list(after);
         if (!paths.length) break;
         const deadline = performance.now() + this.sliceMs();
@@ -732,6 +784,7 @@ export class NeedEngine {
         await this.yieldNow();
       }
     }
+    return true;
   }
 
   // A target, or a local version of another type, that the local rules ignore: nothing here may touch it.
