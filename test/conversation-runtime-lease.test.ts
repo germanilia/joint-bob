@@ -123,11 +123,11 @@ test("replaying an expired snapshot after sweeping cannot resurrect a run", asyn
   });
 });
 
-test("leases with out-of-band TTL or skewed timestamps are rejected", async () => {
+test("leases with out-of-band TTL or skewed timestamps are rejected as the peer's bad request", async () => {
   await withRuntime((runtime, db) => {
     const now = new Date("2026-09-01T12:00:00.000Z");
-    assert.throws(() => runtime.applyRuntimeLeaseSnapshot(db, "node-b", "2026-09-01T12:00:00.000Z", [lease({ expiresAt: new Date("2026-09-01T13:00:00.000Z").toISOString() })], now), /TTL is out of bounds/);
-    assert.throws(() => runtime.applyRuntimeLeaseSnapshot(db, "node-b", "2026-09-01T10:00:00.000Z", [lease({ updatedAt: "2026-09-01T10:00:00.000Z", expiresAt: "2026-09-01T10:00:15.000Z" })], now), /too far from the receiver clock/);
+    assert.throws(() => runtime.applyRuntimeLeaseSnapshot(db, "node-b", "2026-09-01T12:00:00.000Z", [lease({ expiresAt: new Date("2026-09-01T13:00:00.000Z").toISOString() })], now), { message: /TTL is out of bounds/, status: 400, expose: true });
+    assert.throws(() => runtime.applyRuntimeLeaseSnapshot(db, "node-b", "2026-09-01T10:00:00.000Z", [lease({ updatedAt: "2026-09-01T10:00:00.000Z", expiresAt: "2026-09-01T10:00:15.000Z" })], now), { message: /generation time is too far from the receiver clock/, status: 400, expose: true });
     return Promise.resolve();
   });
 });

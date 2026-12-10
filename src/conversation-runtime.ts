@@ -114,14 +114,21 @@ function staleIncoming(incoming: RuntimeLeaseInput, stored: RuntimeLeaseInput): 
   return incoming.ownershipEpoch === stored.ownershipEpoch && incoming.updatedAt <= stored.updatedAt;
 }
 
+/* A snapshot the receiver will not apply is the peer's input refused, not a fault here: a
+   peer suspended or stalled between building a snapshot and signing its push delivers it
+   too old, and its next push two seconds later carries a fresh one. */
+function rejectedSnapshot(message: string): Error {
+  return Object.assign(new Error(message), { expose: true, status: 400 });
+}
+
 function validatedLease(lease: RuntimeLeaseInput, snapshotTime: number, now: number): RuntimeLeaseInput {
   const updatedAt = Date.parse(lease.updatedAt);
   const expiresAt = Date.parse(lease.expiresAt);
-  if (!Number.isFinite(updatedAt) || !Number.isFinite(expiresAt)) throw new Error("Runtime lease timestamps are invalid");
+  if (!Number.isFinite(updatedAt) || !Number.isFinite(expiresAt)) throw rejectedSnapshot("Runtime lease timestamps are invalid");
   const ttl = expiresAt - updatedAt;
-  if (ttl < MIN_LEASE_TTL_MS || ttl > MAX_LEASE_TTL_MS) throw new Error("Runtime lease TTL is out of bounds");
-  if (Math.abs(updatedAt - snapshotTime) > 1_000) throw new Error("Runtime lease timestamps disagree within their snapshot");
-  if (Math.abs(updatedAt - now) > MAX_LEASE_SKEW_MS) throw new Error("Runtime lease timestamp is too far from the receiver clock");
+  if (ttl < MIN_LEASE_TTL_MS || ttl > MAX_LEASE_TTL_MS) throw rejectedSnapshot("Runtime lease TTL is out of bounds");
+  if (Math.abs(updatedAt - snapshotTime) > 1_000) throw rejectedSnapshot("Runtime lease timestamps disagree within their snapshot");
+  if (Math.abs(updatedAt - now) > MAX_LEASE_SKEW_MS) throw rejectedSnapshot("Runtime lease timestamp is too far from the receiver clock");
   // The receiver's clock decides when the lease dies, so a peer cannot pin a
   // lease into the future or have one expire instantly through skew.
   const clampedTtl = Math.min(Math.max(ttl, MIN_LEASE_TTL_MS), MAX_LEASE_TTL_MS);
@@ -140,8 +147,8 @@ function validatedLease(lease: RuntimeLeaseInput, snapshotTime: number, now: num
 export function applyRuntimeLeaseSnapshot(db: DatabaseSync, nodeId: string, generatedAt: string, leases: RuntimeLeaseInput[], now = new Date()): string[] {
   ensureConversationRuntimeSchema(db);
   const generatedTime = Date.parse(generatedAt);
-  if (!Number.isFinite(generatedTime)) throw new Error("Runtime snapshot generation time is invalid");
-  if (Math.abs(generatedTime - now.getTime()) > MAX_LEASE_SKEW_MS) throw new Error("Runtime snapshot generation time is too far from the receiver clock");
+  if (!Number.isFinite(generatedTime)) throw rejectedSnapshot("Runtime snapshot generation time is invalid");
+  if (Math.abs(generatedTime - now.getTime()) > MAX_LEASE_SKEW_MS) throw rejectedSnapshot("Runtime snapshot generation time is too far from the receiver clock");
   const validated = leases.map((lease) => validatedLease(lease, generatedTime, now.getTime()));
   const incoming = new Map(validated.map((lease) => [`${lease.engine}\n${lease.sessionId}`, lease]));
   const changed: string[] = [];
