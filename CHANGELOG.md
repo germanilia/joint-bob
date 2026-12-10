@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.14 — 2026-12-10
+
+- **Fork and Move or copy are no longer offered for Antigravity conversations:** a conversation's menu offered Fork conversation and Move or copy to project for every agent, but Antigravity conversations cannot be copied yet, so choosing either failed with "This provider does not support conversation forks" and sent an error report. The menu now shows these entries only when every agent in the conversation can copy its history.
+
 ## 2.367.13 — 2026-12-10
 
 - **Mobile Inbox keeps automations and teams separate:** the automation status sections start collapsed, keep their counts visible, and stay labeled as you scroll. Each project's conversation list also separates automation runs that need attention, are running, or are ready for review from older runs.

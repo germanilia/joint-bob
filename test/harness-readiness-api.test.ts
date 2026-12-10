@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode, type DevEnvironment } from "./dev-nodes.js";
 
-interface HarnessStatus { id: string; ready: boolean; unavailableReason?: string }
+interface HarnessStatus { id: string; ready: boolean; forks: boolean; unavailableReason?: string }
 interface RuntimeSettings { executable: string; configPath: string; sessionPath: string }
 
 let root: string;
@@ -61,6 +61,14 @@ test("seeded harnesses are ready and uninstalled Antigravity is unavailable", { 
     { id: "antigravity", ready: false },
   ]);
   assert.match(statuses.find(({ id }) => id === "antigravity")!.unavailableReason!, /Google Antigravity CLI unavailable/);
+});
+
+test("the harness list says which agents' conversations can be forked", { timeout: 60_000 }, async () => {
+  const statuses = await harnessStatuses();
+  assert.deepEqual(statuses.map(({ id, forks }) => ({ id, forks })), [
+    { id: "pi", forks: true }, { id: "claude", forks: true }, { id: "kiro", forks: true },
+    { id: "antigravity", forks: false },
+  ]);
 });
 
 test("a signed-out harness is reported unavailable with the reason", { timeout: 60_000 }, async () => {

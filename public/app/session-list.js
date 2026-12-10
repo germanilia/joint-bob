@@ -478,6 +478,9 @@ function sessionMenuItems(session, sessionActive) {
   const runnerRefused = runnerRefusesThisMachine(session, sessionActive);
   const readOnly = runnerRefused || session.readOnly === true;
   const pinned = isSessionPinned(session);
+  // Fork, move and copy snapshot every segment's transcript; an agent without a snapshot (Antigravity) refuses them.
+  const engines = session.segments?.map(({ engine }) => engine) ?? [sessionEngine(session)];
+  const forkable = engines.every((engine) => state.harnesses.find(({ id }) => id === engine)?.forks);
   return [
     {
       label: pinned ? "Unpin" : "Pin",
@@ -494,20 +497,20 @@ function sessionMenuItems(session, sessionActive) {
       onSelect: () => openBudgetDialog(conversationBudgetTarget(state.activeProjectId, session.conversationId || session.id, name)).catch((error) => toast.error(error.message)),
     },
     // A fork is made where its source runs: a refusing machine would hold one this machine can't write in either.
-    ...(runnerRefused ? [] : [{
+    ...(runnerRefused || !forkable ? [] : [{
       label: "Fork conversation",
       icon: "copy",
       testid: "session-fork-button",
       title: "Copy history and settings into an independent conversation",
       onSelect: () => forkSessionFromRow(session).catch((error) => toast.error(error.message)),
     }]),
-    {
+    ...(forkable ? [{
       label: "Move or copy to project…",
       icon: "copy",
       testid: "session-transfer-button",
       title: "Move this conversation to another project, or copy it there",
       onSelect: () => transferSessionFromRow(session, sessionActive).catch((error) => toast.error(error.message)),
-    },
+    }] : []),
     // Mark reviewed shares its row with Mark done; it is always offered, and greyed when nothing waits for review.
     {
       label: "Mark reviewed",

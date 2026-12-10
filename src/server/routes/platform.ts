@@ -345,13 +345,14 @@ app.get("/api/harnesses", async (request, response, next) => {
     // the description, and the checks took 4 s on average (Pi's sign-in check 4 s, Antigravity's 2.7 s) on 2026-12-10,
     // so the whole Settings page said "Loading settings…" that long each time it opened.
     const checks = request.query.checks !== "0";
-    response.json({ harnesses: await Promise.all(listHarnesses().map(async ({ id, label, paths, configuration, defaults, runtime }) => {
+    response.json({ harnesses: await Promise.all(listHarnesses().map(async ({ id, label, paths, configuration, defaults, runtime, fork }) => {
       // One harness that cannot load (a Pi package npm cannot install) is listed as not ready. It must not take the others down.
       const problems = !checks ? undefined : runtime
         ? await harnessProblems(id).catch((error: unknown) => [error instanceof Error ? error.message : String(error)])
         : ["No runtime on this node"];
       return {
-        id, label, newSessionPath: paths.newSession, defaults, runtimeConfigured: Boolean(runtime),
+        // `forks`: its conversations can be forked, moved or copied (all three snapshot the transcript).
+        id, label, newSessionPath: paths.newSession, defaults, runtimeConfigured: Boolean(runtime), forks: Boolean(fork),
         ...(problems ? { ready: !problems.length } : {}), ...(problems?.length ? { unavailableReason: problems.join("\n") } : {}),
         ...(configuration ? { configuration: { fixedProvider: configuration.fixedProvider, thinkingLevels: configuration.thinkingLevels } } : {}),
       };
