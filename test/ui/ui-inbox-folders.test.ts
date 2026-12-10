@@ -38,7 +38,8 @@ function boardFor(projects: Array<{ id: string; name: string }>, withTools = fal
   };
   if (withTools) {
     // A sub-agent under the running conversation, and labels, for the tools below.
-    result.cards.push(board("a1", second, "Nightly cost digest run", "review", "2026-11-18T07:30:00Z", { scheduled: true }));
+    result.cards.push(board("a1", second, "Nightly cost digest run", "review", "2026-11-18T07:30:00Z", { scheduled: true, automation: { kind: "schedule", id: "nightly", name: "Nightly digest" } }));
+    result.cards.push(board("t1", first, "whatsapp: Morning routine", "needs-you", "2026-11-18T07:20:00Z", { team: { id: "team1", name: "Chief" } }));
     result.cards.push(board("r2", first, "Sub-agent: check the schema", "running", "2026-11-18T09:30:00Z", { turnRunning: true, parentPath: "/r1" }));
     result.earlier[1] = earlier("e1", first, "Old design notes", "2026-11-17T07:00:00Z", { classification: "research" });
   }
@@ -412,12 +413,16 @@ test("the column's project filter opens a list wide enough for one line per proj
   assert.ok(lines.every((count) => count <= 1), `one line per project: ${lines.join(", ")}`);
 });
 
-test("Hide automations leaves the conversations schedules start out of every list, and Show all too", { timeout: 120_000 }, async (t) => {
+test("automations have their own Needs you and To review, and Hide automations leaves them and teams' runs out of every list", { timeout: 120_000 }, async (t) => {
   const { page } = await open(t, true);
-  const column = () => page.locator('[data-testid="workspace-group-row"]').filter({ hasText: "Nightly cost digest run" });
-  await column().waitFor();
+  // A schedule's run and a team's conversation are in the Automations groups, not in the person's own.
+  await page.getByTestId("workspace-group-automations-review").getByText("Nightly cost digest run").waitFor();
+  await page.getByTestId("workspace-group-automations-needs-you").getByText("whatsapp: Morning routine").waitFor();
+  assert.equal(await page.getByTestId("workspace-group-review").getByText("Nightly cost digest run").count(), 0);
+  assert.equal(await page.getByTestId("workspace-group-needs-you").getByText("whatsapp: Morning routine").count(), 0);
   await page.getByTestId("inboxColumn-automations").click();
-  await page.waitForFunction(() => !document.body.innerText.includes("Nightly cost digest run"));
+  await page.waitForFunction(() => !document.body.innerText.includes("Nightly cost digest run") && !document.body.innerText.includes("whatsapp: Morning routine"));
+  assert.equal(await page.getByTestId("workspace-group-automations-review").count(), 0, "an emptied Automations group is not drawn");
   assert.equal(await page.getByTestId("inboxColumn-automations").textContent(), "Automations hidden");
   // By project and by folder too, and the choice is kept.
   await page.getByTestId("workspace-mode-project").click();
@@ -427,7 +432,27 @@ test("Hide automations leaves the conversations schedules start out of every lis
   // The scheduled group's own Show all page is empty while they are hidden; showing them again brings them back.
   await page.getByTestId("workspace-mode-state").click();
   await page.getByTestId("inboxColumn-automations").click();
-  await page.getByTestId("workspace-group-review").getByText("Nightly cost digest run").waitFor();
+  await page.getByTestId("workspace-group-automations-review").getByText("Nightly cost digest run").waitFor();
+});
+
+test("Hide automations also leaves out assistant teams' conversations and webhook runs, but not a team's alert", { timeout: 120_000 }, async (t) => {
+  const { page } = await open(t);
+  const shown = await page.evaluate(async () => {
+    const filters = await import("/app/inbox-filters.js");
+    const human = { column: "review", scheduled: false, automation: null, team: null, authorIds: [] };
+    const cards = {
+      human,
+      schedule: { ...human, scheduled: true, automation: { kind: "schedule", id: "s" } },
+      webhook: { ...human, automation: { kind: "webhook", id: "w" } },
+      team: { ...human, team: { id: "t", name: "Chief" } },
+      teamAlert: { ...human, team: { id: "t", name: "Chief" }, teamAlert: { teamId: "t" } },
+    };
+    filters.setAutomationsHidden(true);
+    const hidden = Object.fromEntries(Object.entries(cards).map(([name, card]) => [name, filters.shownCard(card)]));
+    filters.setAutomationsHidden(false);
+    return hidden;
+  });
+  assert.deepEqual(shown, { human: true, schedule: false, webhook: false, team: false, teamAlert: true });
 });
 
 test("a group's heading is larger than the rows under it", { timeout: 120_000 }, async (t) => {

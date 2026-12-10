@@ -1203,6 +1203,7 @@ body:is(.ws-column-projects, .projects-collapsed, .ws-auto-rail, .focus-ui) .ws-
 .ws-project-tool:hover { background: var(--field); color: var(--text); }
 .ws-project-head .ws-pills { margin-left: auto; }
 .ws-pills { display: inline-flex; gap: 3px; flex: none; }
+.ws-project-background .ws-pills { margin-left: 6px; vertical-align: middle; }
 .ws-pill { min-width: 18px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--c, var(--muted)) 16%, transparent); color: var(--c, var(--muted)); font: 700 11px/18px var(--sans); font-style: normal; text-align: center; }
 .ws-pill.needs-you { --c: var(--ws-need); }
 .ws-pill.running { --c: var(--ws-run); }

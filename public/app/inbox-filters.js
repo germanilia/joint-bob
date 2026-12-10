@@ -16,7 +16,7 @@
 
 import { api } from "./api.js";
 import { chooseConversationFeedback } from "./conversation-feedback.js";
-import { deleteConversations, isKept } from "./control-marks.js";
+import { deleteConversations, isBackground, isKept } from "./control-marks.js";
 import { startMoving } from "./control-moves.js";
 import { createMineToggle, mineOnly, onMineChange, passesMine, setMineOnly } from "./mine-filter.js";
 import { chosenProjects as projects, chooseProjects, createProjectPicker, onProjectFilterChange } from "./project-filter.js";
@@ -122,7 +122,8 @@ export function resetInboxFilters() {
 /** Applies status, project and source choices. Show all skips the phone's Earlier range. */
 export function filterInbox(groupId, cards, allEarlier = false) {
   const mixedStatus = groupId === "pinned" || groupId === "starred";
-  if (!mixedStatus && statuses.size && !statuses.has(groupId)) return [];
+  // An Automations group ("automations-review") has the status of the person's group of the same name.
+  if (!mixedStatus && statuses.size && !statuses.has(groupId.replace(/^automations-/, ""))) return [];
   const inProjects = cards.filter((card) => shownCard(card) && (!mixedStatus || !statuses.size || statuses.has(card.column))
     && (!projects.size || projects.has(card.projectId)) && (!sources.size || sources.has(sourceOf(card)))
     && (!labels.size || labels.has(card.classification ? `label:${card.classification}` : "unclassified")) && (!worktrees.size || worktrees.has(card.worktree?.id ?? "project")));
@@ -239,14 +240,16 @@ export function createAutomationToggle(testid) {
   const sync = () => {
     toggle.setAttribute("aria-pressed", String(hideAutomations));
     toggle.textContent = hideAutomations ? "Automations hidden" : "Hide automations";
-    toggle.title = hideAutomations ? "Show the conversations that schedules and webhooks start" : "Leave out the conversations that schedules and webhooks start";
+    toggle.title = hideAutomations ? "Show the conversations that schedules, webhooks and assistant teams start" : "Leave out the conversations that schedules, webhooks and assistant teams start";
   };
   toggle.addEventListener("click", () => setAutomationsHidden(!hideAutomations));
   viewListeners.add(sync);
   sync();
   return toggle;
 }
-export const shownCard = (card) => !(hideAutomations && card.scheduled) && passesMine(card);
+/** What "Hide automations" leaves out: runs of schedules and webhooks, and conversations of assistant teams. A team's alert is not a conversation; it waits for the person, so it stays. */
+const isAutomationRun = (card) => !card.teamAlert && (card.scheduled || isBackground(card));
+export const shownCard = (card) => !(hideAutomations && isAutomationRun(card)) && passesMine(card);
 export const inChosenProjects = (cards) => cards.filter((card) => shownCard(card) && (!projects.size || projects.has(card.projectId)));
 
 /**

@@ -38,7 +38,7 @@ import { currentMobileView, setMobileView } from "./layout.js";
 import { startGlobalConversation } from "./new-session.js";
 import { openMobileProjectFilters } from "./focus-project-controls.js";
 import { createMineToggle } from "./mine-filter.js";
-import { createAutomationToggle, shownCard, createInboxSelection, createInboxToolbar, createProjectFilter, filterInbox, inChosenProjects, inboxFilterKey, inboxMode, inboxSignature, isSelected, isSelecting, onInboxView, resetInboxFilters, setInboxMode, sourceName, toggleSelected } from "./inbox-filters.js";
+import { automationsHidden, createAutomationToggle, shownCard, createInboxSelection, createInboxToolbar, createProjectFilter, filterInbox, inChosenProjects, inboxFilterKey, inboxMode, inboxSignature, isSelected, isSelecting, onInboxView, resetInboxFilters, setInboxMode, sourceName, toggleSelected } from "./inbox-filters.js";
 import { drawChunked } from "./long-scroll.js";
 import { openQuickNote } from "./quick-notes.js";
 import { openSpotlight } from "./spotlight.js";
@@ -506,6 +506,10 @@ export const GROUPS = [
   { id: "needs-you", title: "Needs you", dot: "need", empty: "Nothing waits for you." },
   { id: "running", title: "Running", dot: "run", empty: "Nothing is running." },
   { id: "review", title: "To review", dot: "rev", empty: "Nothing to review." },
+  // The same three for what teams, schedules and webhooks started, so their runs never crowd the person's own (`status` is the column).
+  { id: "automations-needs-you", status: "needs-you", automations: true, title: "Automations need you", dot: "need", empty: "No automation waits for you." },
+  { id: "automations-running", status: "running", automations: true, title: "Automations running", dot: "run", empty: "No automation is running." },
+  { id: "automations-review", status: "review", automations: true, title: "Automations to review", dot: "rev", empty: "No automation run to review." },
   // Every other conversation of every project, so the Inbox leaves nothing out (the server lists them with the board).
   { id: "scheduled", title: "Scheduled", dot: "sch", empty: "No scheduled runs." },
   { id: "earlier", title: "Earlier", dot: "old", empty: "No earlier conversations." },
@@ -550,12 +554,16 @@ function syncEarlier() {
   });
 }
 
+/** The person's own live groups: a team's or an automation's conversation in these columns is in the Automations groups instead. */
+const LIVE = ["needs-you", "running", "review"];
 /** Marks span all folders and statuses; team and filing rules still apply to the status groups. */
 function cardsIn(groupId) {
   const marked = MARK_GROUPS.find((group) => group.id === groupId);
   if (marked) return allCards().filter(marked.mark);
+  const automations = GROUPS.find((group) => group.id === groupId && group.automations);
+  if (automations) return cards.filter((card) => card.column === automations.status && isBackground(card));
   const listed = OFF_BOARD.includes(groupId) ? earlierRows.filter((card) => card.column === groupId && !folderOf(card)) : cards.filter((card) => card.column === groupId);
-  return listed.filter(forThePerson);
+  return listed.filter((card) => (LIVE.includes(groupId) ? !isBackground(card) : forThePerson(card)));
 }
 const TEAM_PAGE = "team:";
 /**
@@ -990,8 +998,7 @@ function renderGroups(refit = true) {
     return phone ? filterInbox(group.id, list) : inChosenProjects(list);
   });
   // What needs the person or runs is never to be lost behind a filter set long ago: the phone says how many are out of sight and clears the filters in one tap.
-  const liveGroups = ["needs-you", "running", "review"];
-  const hiddenLive = !phone ? 0 : GROUPS.reduce((sum, group, index) => sum + (liveGroups.includes(group.id) ? groupCards[index].filter(unpinned).length - visibleGroups[index].length : 0), 0);
+  const hiddenLive = !phone ? 0 : GROUPS.reduce((sum, group, index) => sum + (LIVE.includes(group.status ?? group.id) ? groupCards[index].filter(unpinned).length - visibleGroups[index].length : 0), 0);
   const listIn = (index) => nestRows(visibleGroups[index]);
   const counts = visibleGroups.map((list) => list.length);
   const sample = groupsHost.querySelector(".ws-row");
@@ -1036,6 +1043,9 @@ function renderGroups(refit = true) {
   const scroll = groupsHost.scrollTop;
   const chunked = [];
   groupsHost.replaceChildren(...GROUPS.map((group, index) => {
+    // The Automations groups are drawn only when there is something in them, and not while automations are hidden (the
+    // phone's note still counts what that hides).
+    if (group.automations && (!groupCards[index].length || (automationsHidden() && !counts[index]))) return null;
     const section = document.createElement("section");
     section.className = "ws-group";
     section.dataset.group = group.id;
@@ -1078,7 +1088,7 @@ function renderGroups(refit = true) {
     } else if (phone) for (const card of listIn(index)) chunked.push({ make: () => cardRow(card, group, "workspace-group-row", true), into: section });
     else for (const card of listIn(index).slice(0, shown[index])) section.append(cardRow(card, group, "workspace-group-row", true));
     return section;
-  }));
+  }).filter(Boolean));
   const folders = teamFolders();
   if (folders.length) {
     const section = document.createElement("section");
@@ -1165,7 +1175,7 @@ function renderModeList() {
 }
 
 function syncInboxNote() {
-  const needs = cardsIn("needs-you").length;
+  const needs = cardsIn("needs-you").length + cardsIn("automations-needs-you").length;
   const note = byId("workspaceInboxNote");
   note.textContent = needs ? `${needs} need${needs === 1 ? "s" : ""} you` : "";
   note.classList.toggle("needs", needs > 0);
@@ -1386,7 +1396,8 @@ function renderGroupPage() {
   const listing = listingPage(pageGroup);
   if (listing) { renderListingPage(pageGroup, listing); return; }
   // Snoozed is a tab of its own while there are any, or while it is the one open.
-  const tabs = [...MARK_GROUPS, ...GROUPS];
+  // An Automations tab is there while it has conversations, or while it is the one open.
+  const tabs = [...MARK_GROUPS, ...GROUPS.filter((group) => !group.automations || group.id === pageGroup || cardsIn(group.id).length)];
   if (cardsIn(SNOOZED.id).length || pageGroup === SNOOZED.id) tabs.push(SNOOZED);
   const group = tabs.find((item) => item.id === pageGroup) ?? GROUPS[0];
   byId("workspaceGroupTitle").textContent = group.title;

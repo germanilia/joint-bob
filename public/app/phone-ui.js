@@ -46,10 +46,12 @@ function syncGreeting() {
   const line = byId("phoneCounts");
   line.classList.toggle("loading", !counts);
   if (!counts) { line.textContent = ""; return; }
-  const need = counts["needs-you"] ?? 0;
+  // Everything that needs the person is counted, their own and the automations' (workspace.js lists them apart).
+  const total = (id) => (counts[id] ?? 0) + (counts[`automations-${id}`] ?? 0);
+  const need = total("needs-you");
   const needs = document.createElement(need ? "b" : "span");
   needs.textContent = `${need} need${need === 1 ? "s" : ""} you`;
-  line.replaceChildren(needs, ` · ${counts.running ?? 0} running · ${counts.review ?? 0} to review`);
+  line.replaceChildren(needs, ` · ${total("running")} running · ${total("review")} to review`);
   const badge = byId("phoneInboxBadge");
   badge.hidden = !need;
   badge.textContent = need ? String(need) : "";
