@@ -359,7 +359,10 @@ function renderSidebarTeams() {
   }
 }
 window.addEventListener('team-read-updated', () => renderSidebarTeams());
-setInterval(() => { if (!document.hidden && hubTeams.size) void loadTeams(true, { fresh: true }).catch(() => {}); }, 12_000);
+// The server answers with the teams it saw in the last 15 s and looks again behind its answer (team-hub.ts), telling the
+// pages when their alerts changed. A fresh look from every open window every 12 s asked every machine of every cluster
+// each time, and the window waited for the slowest: 2.7 s a request, five a minute, on the Mac on 2026-12-10.
+setInterval(() => { if (!document.hidden && hubTeams.size) void loadTeams(true, { fresh: false }).catch(() => {}); }, 12_000);
 
 const syncMobile = () => {
   mobileSelect.replaceChildren(...[...select.options].map(option => new Option(option.text, option.value)));
