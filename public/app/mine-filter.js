@@ -1,4 +1,4 @@
-// "Mine": only the conversations the person has written in (their account is among its `authorIds`). One choice, kept in
+// "Mine": only the conversations the person has written in (their account id or email is among its `authorIds`). One choice, kept in
 // this browser, shared by the Inbox's filters (inbox-filters.js) and a project's "Only mine" checkbox (session-list.js).
 // A conversation nobody's messages were recorded for (one started before authors were kept, or outside Joint Bob) is not mine.
 
@@ -9,7 +9,8 @@ let onlyMine = (() => { try { return localStorage.getItem(MINE_KEY) === "1"; } c
 const listeners = new Set();
 
 export const mineOnly = () => onlyMine;
-export const isMine = (entry) => Boolean(state.accountId && entry.authorIds?.includes(state.accountId));
+// The same email on another node is the same person, though that node gives them another account id.
+export const isMine = (entry) => Boolean((state.accountId && entry.authorIds?.includes(state.accountId)) || (state.email && entry.authorIds?.includes(state.email.toLowerCase())));
 /** Other people wrote in it and the person did not: what "Only conversations I'm in" keeps quiet. A conversation with no
     recorded author is nobody else's, so a notification the person turned on for it still comes. */
 export const isOthers = (entry) => Boolean(entry.authorIds?.length && !isMine(entry));
