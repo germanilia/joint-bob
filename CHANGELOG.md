@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.21 — 2026-12-10
+
+- **Only a caller's own cancellation of a conversation transfer is treated as quiet:** 2.367.16 stopped reporting an error when the page closed during a transfer, but it also silenced any other failure that happened after that moment. Now only the cancellation the caller caused is logged as a warning; every other failure of the transfer is still reported.
+
 ## 2.367.20 — 2026-12-10
 
 - **An away machine no longer raises an error report when the automation editor opens:** opening an automation whose machine did not answer showed "Could not load automation settings" with a Retry button, as intended, but also an error toast and an error report ("Could not complete GET /api/automations/options: The machine that owns it did not respond"). The editor's own message and Retry now cover it.

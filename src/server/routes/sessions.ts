@@ -34,6 +34,7 @@ import { promptQueueIsDraining } from "../chat.js";
 import { peerMayRunHere } from "../cluster-helpers.js";
 import { sendError } from "../http-auth.js";
 import { isPeerUnreachable } from "../peer-availability.js";
+import { callerLeftTakeover, takeoverSignal } from "../takeover-cancel.js";
 import { flushReplicationOutbox } from "../maintenance.js";
 import { flushPushSubscriptionOutbox } from "../push-flush.js";
 import { ConversationForkError, forkLocalConversation } from "../conversation-fork.js";
@@ -998,20 +999,6 @@ app.get("/api/running", async (_request, response, next) => {
     next(error);
   }
 });
-
-function takeoverSignal(response: import("express").Response): AbortSignal {
-  const controller = new AbortController();
-  if (response.destroyed) controller.abort(new Error("Transfer cancelled by the caller"));
-  response.once("close", () => { if (!response.writableEnded) controller.abort(new Error("Transfer cancelled by the caller")); });
-  return controller.signal;
-}
-
-/** The caller closed the request mid-transfer: nobody is waiting for the answer, so this is not a fault. */
-function callerLeftTakeover(request: import("express").Request, signal: AbortSignal, error: unknown): boolean {
-  if (!signal.aborted) return false;
-  console.warn(`${request.method} ${request.path} stopped after the caller closed the request: ${error instanceof Error ? error.message : String(error)}`);
-  return true;
-}
 
 app.post(["/api/cluster/sessions/take-ownership", "/api/cluster/v2/runtime/sessions/take-ownership"], async (request, response, next) => {
   const signal = takeoverSignal(response);
