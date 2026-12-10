@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.9 — 2026-12-10
+
+- **A file link whose machine is away no longer raises an error report:** opening a file link from a conversation while the machine holding the file was briefly unreachable showed a toast and sent an error report, although the file dialog already said the machine did not answer. That answer now shows only in the dialog, like a missing file.
+
 ## 2.367.8 — 2026-12-10
 
 - **Settings opens at once:** Settings said "Loading settings…" for 4 to 6 seconds every time it opened. It waited for each agent (Claude, Pi, Kiro, Antigravity) to confirm it was installed and signed in, and the Pi check alone took 4 seconds. Settings now opens without waiting. The Antigravity sign-in line says it is checking, then shows the answer when it comes.
