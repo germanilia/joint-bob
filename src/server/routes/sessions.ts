@@ -21,6 +21,7 @@ import { askBobRecheck } from "../../control-center/bob-store.js";
 import { markConversationReviewed, markConversationsReviewed } from "../../conversation-reviews.js";
 import { notificationConversationId, setConversationNotification } from "../../conversation-notifications.js";
 import { clearHarnessSessionCache, getHarness, listHarnessSessions } from "../../harnesses.js";
+import { conversationWorktreeMissingHere } from "../../project-worktrees.js";
 import { getNtfyService } from "../../ntfy.js";
 import { deleteNtfySubscriptions, ntfySubscription, savePushSubscription } from "../../push.js";
 import { listQueuedPrompts, queuedPromptSnapshot, setPromptQueuePaused } from "../../prompt-queue.js";
@@ -784,6 +785,9 @@ export async function takeLocalSessionOwnership(project: ProjectRecord, payload:
   if (payload.force && payload.offlineOwnerNodeId) throw new ConversationTransferError("Choose either force transfer or an offline takeover");
   if (payload.force && matching.draft) throw new ConversationTransferError("Wait for the conversation transcript to synchronize before forcing ownership");
   await assertDraftTakeoverReady(project, matching, local.id, peers);
+  // Owned here without its worktree, the conversation would run in the project's own folder.
+  const missingWorktree = await conversationWorktreeMissingHere(project.id, matching.harnessId, matching.id);
+  if (missingWorktree) throw new ConversationTransferError(`Wait for the worktree "${missingWorktree.name}" to synchronize to this node before taking ownership: the conversation works in it`);
   const engine: ConversationEngine = matching.harnessId;
   const sessionId = matching.id;
   if (!payload.force && conversationIsActive(project.id, engine, sessionId, matching.path)) throw new ConversationTransferError("Wait for the current turn to finish before taking ownership");
