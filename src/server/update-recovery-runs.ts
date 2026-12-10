@@ -29,6 +29,8 @@ import { claimQueuedPrompt, listQueuedPrompts, promptQueuePaused, setPromptQueue
 import { recordTurnFailure } from "../turn-failures.js";
 
 const restartContinuationPrompt = "A service restart interrupted this turn. Continue the unfinished work from the transcript. Do not repeat actions whose outcome is uncertain.";
+/** The agent had already answered or used tools: it checks what finished before going on, instead of the person doing it. */
+const midTurnContinuationPrompt = "A service restart interrupted this turn after you had started answering or using tools. First check what already finished: the transcript, the working tree, and any processes, pushes, deploys or messages you started. Do not repeat an action whose outcome is uncertain without confirming it did not happen. Then continue the unfinished work.";
 
 /** Every interrupted turn resumes at once after an update, and they compete for the sign-in lock. These fail before the turn starts. */
 const SIGN_IN_BUSY = /Profile authority busy|auth status --json/;
@@ -72,16 +74,17 @@ async function recoverChat(record: UpdateRecoveryRecord): Promise<void> {
     const receipt = await getPersonalAssistantTurn(identity.accountId, identity.id, record.checkpoint.requestId);
     if (receipt?.status === "completed") { await completeUpdateRecovery(record.id); return; }
   }
+  let midTurn = false;
   const resume = async () => {
     const assistant = await recoveryAssistant(record, conversationId);
     const project = identity?.team ? await asNode(() => getProject(record.projectId)) : await getProject(record.projectId);
     if (!project) throw new Error("The project is unavailable to the account that started the interrupted turn.");
     if (record.checkpoint) {
       await requireRecoveryDestination(record, conversationId);
-      await checkTurnCheckpoint(record, key);
+      midTurn = await checkTurnCheckpoint(record, key);
     }
     const shared = await openHarnessSession(record.engine, { projectId: record.projectId, cwd: record.cwd, sessionId: record.sessionId, sessionPath: record.sessionPath, conversationId });
-    await resumeRegisteredTurn(record, shared, project.type!, assistant, actor?.accountId ?? null);
+    await resumeRegisteredTurn(record, shared, project.type!, assistant, actor?.accountId ?? null, midTurn);
   };
   await runAsAccount(actor, () => profile
     ? runWithAutomationProfile({ creatorAccountId: profile.accountId, providerProfileId: profile.profileId, providerPoolId: profile.poolId }, resume)
@@ -105,7 +108,7 @@ async function recoveryAssistant(record: UpdateRecoveryRecord, conversationId: s
   return assistant;
 }
 
-async function resumeRegisteredTurn(record: UpdateRecoveryRecord, shared: SharedHarnessSession, workspaceId: string, assistant: PersonalAssistant | undefined, actorId: string | null): Promise<void> {
+async function resumeRegisteredTurn(record: UpdateRecoveryRecord, shared: SharedHarnessSession, workspaceId: string, assistant: PersonalAssistant | undefined, actorId: string | null, midTurn: boolean): Promise<void> {
   shared.turnInFlight += 1;
   shared.turnAccountId = actorId;
   const requestId = record.checkpoint?.requestId;
@@ -115,7 +118,7 @@ async function resumeRegisteredTurn(record: UpdateRecoveryRecord, shared: Shared
   if (requestId) promptStarted(shared.projectId, shared.conversationId, requestId);
   broadcastToProject(shared.projectId, { type: "sessionsChanged" });
   try {
-    await resumeChat(record, shared, workspaceId, assistant);
+    await resumeChat(record, shared, workspaceId, midTurn, assistant);
     if (assistant && requestId) {
       const answer = shared.session.messages.slice(previous).filter(message => message.role === "assistant" && message.source !== "runtime").at(-1);
       if (!answer && !record.checkpoint?.assistant?.team) throw new Error("The recovered assistant turn has no confirmed answer");
@@ -140,7 +143,8 @@ async function requireRecoveryDestination(record: UpdateRecoveryRecord, conversa
   if (latest && (latest.engine !== record.engine || latest.sessionId !== record.sessionId)) throw new Error("Conversation has continued in a newer segment");
 }
 
-async function checkTurnCheckpoint(record: UpdateRecoveryRecord, key: string): Promise<void> {
+/** Whether the agent had already answered or used tools when the restart interrupted it. */
+async function checkTurnCheckpoint(record: UpdateRecoveryRecord, key: string): Promise<boolean> {
   if (!record.processGroupId || process.platform === "win32") {
     throw new Error("Joint Bob could not verify the previous harness stopped. Check the interrupted turn before continuing.");
   }
@@ -159,7 +163,7 @@ async function checkTurnCheckpoint(record: UpdateRecoveryRecord, key: string): P
   const start = messages.findIndex(message => message.role === "user" && message.source !== "runtime" && message.timestamp && message.timestamp >= record.createdAt);
   if (start < 0) throw new Error("The restart interrupted dispatch. Joint Bob could not confirm the original message reached the agent.");
   if (listQueuedPrompts(key).some(prompt => prompt.id === record.id)) claimQueuedPrompt(record.id);
-  if (record.toolStarted || messages.slice(start + 1).some(message => message.role !== "user")) throw new Error("The restart interrupted the turn after the agent began answering or using tools. Check what finished before continuing.");
+  return Boolean(record.toolStarted) || messages.slice(start + 1).some(message => message.role !== "user");
 }
 
 /** The conversation's queue waits while its recovery is pending (drainLoop), so it starts once the record is completed or failed. */
@@ -169,7 +173,7 @@ function drainAfterRecovery(record: UpdateRecoveryRecord): void {
   if (connection) void drainHarnessPromptQueue(connection).catch((error) => console.warn("Post-recovery queue failed", error));
 }
 
-async function resumeChat(record: UpdateRecoveryRecord, shared: SharedHarnessSession, workspaceId: string, assistant?: PersonalAssistant): Promise<void> {
+async function resumeChat(record: UpdateRecoveryRecord, shared: SharedHarnessSession, workspaceId: string, midTurn: boolean, assistant?: PersonalAssistant): Promise<void> {
   const legacySettings = !record.settings && (record.model !== null || record.effort !== null)
     ? { ...shared.session.settings(), ...(record.model !== null ? { modelId: record.model } : {}), ...(record.effort !== null ? { reasoning: record.effort } : {}) }
     : undefined;
@@ -190,7 +194,7 @@ async function resumeChat(record: UpdateRecoveryRecord, shared: SharedHarnessSes
   }
   const initial = shared.session.settings();
   const onProcess = record.checkpoint ? await trackRecoveryProcess(record.id) : undefined;
-  for (const prompt of [record.checkpoint ? restartContinuationPrompt : updateContinuationPrompt, ...record.queuedPrompts]) {
+  for (const prompt of [midTurn ? midTurnContinuationPrompt : record.checkpoint ? restartContinuationPrompt : updateContinuationPrompt, ...record.queuedPrompts]) {
     const input: HarnessPrompt = { text: prompt, onProcess, beforeStart: async () => {
       if (flags.updatePreparing) throw new Error("An update is being prepared");
       await requireLocalConversationOwner(shared.engine, record.sessionId);

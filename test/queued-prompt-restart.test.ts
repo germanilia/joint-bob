@@ -10,6 +10,7 @@ import { configure, environment, gatedClaude, killNode, login, openChat, queuedT
 import { openNodeDatabase } from "../src/node-database.js";
 
 const continuation = "A service restart interrupted this turn. Continue the unfinished work from the transcript. Do not repeat actions whose outcome is uncertain.";
+const midTurnContinuation = "A service restart interrupted this turn after you had started answering or using tools. First check what already finished: the transcript, the working tree, and any processes, pushes, deploys or messages you started. Do not repeat an action whose outcome is uncertain without confirming it did not happen. Then continue the unfinished work.";
 
 for (const state of ["pending", "paused", "uncertain"] as const) test(`a queued prompt in the ${state} state can recover after a node crash`, async () => {
   const root = await temporaryRoot("joint-bob-queue-restart-");
@@ -119,7 +120,7 @@ test("a turn already sent to Claude resumes after a crash without anyone opening
   }
 });
 
-for (const blocker of ["tool", "live process"] as const) test(`a crash with an uncertain ${blocker} needs attention instead of continuing blindly`, async () => {
+for (const blocker of ["tool", "live process"] as const) test(blocker === "tool" ? "a crash after the agent used a tool resumes with a check of what finished" : "a crash with a live process needs attention instead of continuing blindly", async () => {
   const root = await temporaryRoot("joint-bob-blocked-restart-");
   const previous = { ...process.env };
   Object.assign(process.env, environment(root));
@@ -149,11 +150,16 @@ for (const blocker of ["tool", "live process"] as const) test(`a crash with an u
     if (blocker === "tool") await appendFile(transcript, JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), message: { role: "assistant", content: [{ type: "tool_use", id: "fixture-call", name: "Bash", input: { command: "echo fixture" } }] } }) + "\n");
     const port = await freePort();
     node = await spawnNode(root, port);
+    if (blocker === "tool") {
+      // The agent is asked to check what finished, instead of the recovery failing and pausing the conversation.
+      await waitForInvocations(["first", midTurnContinuation], 8000);
+      return;
+    }
     const db = openNodeDatabase(path.join(root, "data", "node.db"), { readOnly: true });
     try {
       const state = db.prepare("SELECT status, last_error FROM update_recoveries WHERE engine = 'claude'");
       await waitFor([], () => state.get()?.status === "failed", 5000);
-      assert.match(String(state.get()?.last_error), blocker === "tool" ? /using tools/ : /still running/);
+      assert.match(String(state.get()?.last_error), /still running/);
       await waitForInvocations(["first"]);
     } finally { db.close(); }
   } finally {
