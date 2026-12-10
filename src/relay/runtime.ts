@@ -98,6 +98,8 @@ export interface RuntimeHandlers {
   channelOpenMs?: number;
   /** Override only in isolated transport tests. */
   probeAnswerMs?: number;
+  /** How long long-polling retries a failed request before it closes the connection (poll.ts). */
+  pollRetryMs?: number;
   /** Override only in isolated transport tests: multiplies every reconnect wait. */
   reconnectScale?: number;
 }
@@ -203,7 +205,7 @@ class RelayConnection {
     const current = this.membership;
     if (!current || this.stopped) return;
     const ws: FrameSocket = this.usePoll
-      ? new PollClient(relayPollUrl(current.origin))
+      ? new PollClient(relayPollUrl(current.origin), this.runtime.handlers.pollRetryMs)
       : new WebSocket(relayConnectUrl(current.origin), { maxPayload: MAX_FRAME, perMessageDeflate: false, handshakeTimeout: 15_000 });
     this.ws = ws;
     let opened = false;
@@ -316,6 +318,9 @@ class RelayConnection {
       updateMembership(this.runtime.db, this.id, { lastError: failure });
       this.record(transport, "error", failure);
     });
+    // Long-polling with acknowledgements rides out a failed request; the channels stay open meanwhile.
+    ws.on("interrupted", (error: Error) => { if (ws === this.ws) this.record("poll", "interrupted", transportError(error)); });
+    ws.on("resumed", () => { if (ws === this.ws) { heard(); this.record("poll", "resumed"); } });
   }
 
   /** The exchange before a relay admits this machine: hello, then auth, then pending, welcome or denied. */
