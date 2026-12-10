@@ -103,25 +103,29 @@ document.addEventListener("open-instructions-editor", (event) => {
   void openProjectFile(readOnly);
 });
 
-// Editing always happens on the raw source: every `#`, `*` and backtick stays visible and
-// every line has its own number, because an editor that hides the syntax it is editing
-// makes the cursor land somewhere other than where it looks. Reading is the other half of
-// the job, so Preview puts the rendered document beside the source instead of replacing it.
 function applyFileEditorView(markdown, preview) {
-  const showPreview = markdown && preview;
+  const { readOnly, instructions } = state.fileEditor;
+  const previewOnly = markdown && readOnly;
+  const showPreview = markdown && (readOnly || preview);
   Object.assign(state.fileEditor, { markdown, preview: showPreview });
+  fileEditor.setOption("readOnly", readOnly);
   fileEditor.setOption("lineWrapping", markdown);
   fileEditor.setOption("lineNumbers", true);
-  fileEditor.getWrapperElement().classList.toggle("file-editor-markdown", markdown);
-  elements.fileEditorPreviewButton.hidden = !markdown;
+  const source = fileEditor.getWrapperElement();
+  source.classList.toggle("file-editor-markdown", markdown);
+  source.hidden = previewOnly;
+  elements.fileEditorLabel.hidden = previewOnly;
+  elements.fileEditorEditButton.hidden = !previewOnly || !!instructions;
+  elements.fileEditorSaveButton.hidden = readOnly;
+  elements.fileEditorCancelButton.textContent = previewOnly ? "Close" : "Cancel";
+  elements.fileEditorPreviewButton.hidden = !markdown || readOnly;
   elements.fileEditorPreviewButton.textContent = showPreview ? "Hide preview" : "Preview";
   elements.fileEditorPreviewButton.setAttribute("aria-pressed", String(showPreview));
   elements.fileEditorPreview.hidden = !showPreview;
   if (showPreview) renderMarkdown(elements.fileEditorPreview, fileEditor.getValue());
 }
 
-// Viewing and editing are the same dialog: viewing locks the buffer, hides Save, and
-// opens markdown on its rendered half, so reading a file never leaves the app.
+// View locks the buffer. Markdown uses only the rendered pane until the person enters Edit.
 async function openProjectFile(readOnly) {
   const { contentUrl, viewUrl, path } = state.fileEditor;
   if (!contentUrl) return;
@@ -157,14 +161,13 @@ async function openProjectFile(readOnly) {
     // and the Preview toggle is what shows the rendered document.
     const markdown = spec?.mode === "markdown" || spec?.mode === "gfm";
     fileEditor.setOption("mode", markdown ? { name: spec.mode, highlightFormatting: true } : spec?.mime ?? spec?.mode ?? null);
-    fileEditor.setOption("readOnly", readOnly);
-    elements.fileEditorSaveButton.hidden = readOnly;
-    applyFileEditorView(markdown, readOnly);
+    applyFileEditorView(markdown, false);
     if (spec) window.CodeMirror.autoLoadMode(fileEditor, spec.mode);
     elements.fileActionView.hidden = true;
     elements.fileEditorView.hidden = false;
     elements.fileEditorStatus.textContent = "";
-    requestAnimationFrame(() => { fileEditor.refresh(); fileEditor.focus(); });
+    if (markdown && readOnly) elements.fileEditorPreview.focus();
+    else requestAnimationFrame(() => { fileEditor.refresh(); fileEditor.focus(); });
   } catch (error) { toast.error(error.message); elements.fileEditorStatus.textContent = error.message; }
   finally { state.fileEditor.loading = false; elements.fileActionViewButton.disabled = false; elements.fileActionEditButton.disabled = false; }
 }
@@ -208,6 +211,13 @@ async function saveProjectFile(closeAfterSave = true) {
   } catch (error) { toast.error(error.message); }
   finally { state.fileEditor.saving = false; elements.fileEditorSaveButton.disabled = false; }
 }
+
+elements.fileEditorEditButton.addEventListener("click", () => {
+  state.fileEditor.readOnly = false;
+  applyFileEditorView(true, false);
+  fileEditor.refresh();
+  fileEditor.focus();
+});
 
 elements.fileEditorPreviewButton.addEventListener("click", () => {
   applyFileEditorView(true, !state.fileEditor.preview);
