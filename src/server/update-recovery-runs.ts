@@ -19,7 +19,7 @@ import { asNode, runAsAccount } from "../account-context.js";
 import { ownerAsActor, resourceOwner } from "../ownership.js";
 import { resolvePoolModelSettings } from "../provider-profiles/pool-execution.js";
 import { getProject } from "../store.js";
-import { completeUpdateRecovery, failUpdateRecovery, listPendingUpdateRecoveries, settledAssistantRecoveries, trackRecoveryProcess, trackRecoveryTools, type UpdateRecoveryRecord } from "../update-recovery.js";
+import { completeUpdateRecovery, failUpdateRecovery, listPendingUpdateRecoveries, settledAssistantRecoveries, trackRecoveryProcess, trackRecoveryTools, type UpdateRecoveryEngine, type UpdateRecoveryRecord } from "../update-recovery.js";
 import { announceRecoveryConnection, announceSharedConnection, drainHarnessPromptQueue, harnessChatConnections, promptOnSubscriptionPool, resolveRecoverySubscriptionPool } from "./harness-chat.js";
 import { openHarnessSession, sendHarnessStatus, type SharedHarnessSession } from "./harness-sessions.js";
 import { broadcastToProject, send } from "./realtime.js";
@@ -221,9 +221,25 @@ export async function reconcileAssistantRecoveryReceipts(): Promise<void> {
   }
 }
 
+/** Turns resuming here, by project, engine and session; `overtaken` once the person stopped one to run a queued message now. */
+const resumingTurns = new Map<string, { overtaken: boolean }>();
+
+/**
+ * The person started a queued message now over a resumed turn (interruptTurnForQueue). Stopping it was their choice,
+ * as for any turn stopped for the queue: it is not shown as a failure, and the queue runs their message after it.
+ * fix: client report "Stopped to run the queued prompt you started now", which also left that message paused (phone, 2026-12-10).
+ */
+export function yieldResumedTurnToPerson(projectId: string, engine: UpdateRecoveryEngine, sessionId: string): void {
+  const resuming = resumingTurns.get(`${projectId}:${engine}:${sessionId}`);
+  if (resuming) resuming.overtaken = true;
+}
+
 /** Resumes the conversation turns an update interrupted. A "task" row comes from the removed project board and is only failed. */
 export async function recoverPendingUpdateRuns(): Promise<void> {
   await Promise.all((await listPendingUpdateRecoveries()).map(async (record) => {
+    const resumingKey = `${record.projectId}:${record.engine}:${record.sessionId}`;
+    const resuming = { overtaken: false };
+    resumingTurns.set(resumingKey, resuming);
     try {
       if (record.kind !== "chat") throw new Error("Board tasks were removed");
       await recoverChat(record);
@@ -233,14 +249,18 @@ export async function recoverPendingUpdateRuns(): Promise<void> {
       if (record.checkpoint) {
         const { assistant, requestId } = record.checkpoint;
         if (assistant && requestId) await finishPersonalAssistantTurn(assistant.accountId, assistant.id, requestId, `Interrupted: ${message}`, true);
-        const failure = recordTurnFailure(record.engine, record.sessionId, message);
-        for (const connection of harnessChatConnections) if (connection.project.id === record.projectId && connection.shared.session.id === record.sessionId) {
-          send(connection.socket, { type: "error", nonFatal: true, error: message, turnFailure: { id: failure.id, engine: record.engine, sessionId: record.sessionId } });
+        if (!resuming.overtaken) {
+          const failure = recordTurnFailure(record.engine, record.sessionId, message);
+          for (const connection of harnessChatConnections) if (connection.project.id === record.projectId && connection.shared.session.id === record.sessionId) {
+            send(connection.socket, { type: "error", nonFatal: true, error: message, turnFailure: { id: failure.id, engine: record.engine, sessionId: record.sessionId } });
+          }
+          setPromptQueuePaused(`${record.projectId}:${record.checkpoint.conversationId}`, true);
         }
-        setPromptQueuePaused(`${record.projectId}:${record.checkpoint.conversationId}`, true);
         broadcastToProject(record.projectId, { type: "sessionsChanged" });
       }
       await failUpdateRecovery(record.id, message);
+    } finally {
+      resumingTurns.delete(resumingKey);
     }
     drainAfterRecovery(record);
   }));

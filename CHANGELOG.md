@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.1 — 2026-12-10
+
+- **Start now on a queued message no longer fails while an interrupted turn resumes:** after an update or restart, Joint Bob resumes the turn it interrupted. Pressing Start now on a queued message during that resumed turn stopped it as asked, but then showed "Stopped to run the queued prompt you started now" as an error, sent an error report, and paused the queue, so the message did not start until Start now was pressed again. Stopping the resumed turn this way is now treated like stopping any other turn for a queued message: no error is shown and the message starts as soon as the turn has stopped. A resumed turn that fails on its own still shows the error and pauses the queue.
+
 ## 2.367.0 — 2026-12-10
 
 - **Closing the browser's microphone prompt is no longer reported as an error:** tapping the microphone in a conversation or a team chat and then closing or refusing the browser's request to use the microphone showed an error and sent an error report. Refusing or closing that request, or a device with no microphone, now shows a warning that the microphone could not be used. Other microphone failures are still reported.

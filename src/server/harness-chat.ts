@@ -2074,6 +2074,8 @@ async function standBobDown(connection: HarnessChatConnection, automation: boole
 
 /** Stops the running turn and lets the drain start the next queued prompt. */
 async function interruptTurnForQueue(connection: HarnessChatConnection, reason: string): Promise<void> {
+  // A turn an update interrupted resumes outside the drain, so its recovery learns that this stop is the person's.
+  (await import("./update-recovery-runs.js")).yieldResumedTurnToPerson(connection.project.id, connection.engine, connection.shared.session.id);
   const key = queueKey(connection);
   const draining = drains.get(key);
   pausedDrains.add(key);
