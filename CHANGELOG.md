@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.23 — 2026-12-10
+
+- **Older conversations can move to another machine again:** machines offered each other only the 50 most recent conversations of each project, the number a history list shows. A conversation that dropped out of those before it was copied could never reach another machine, so moving it there was refused with "Wait for the conversation transcript to synchronize". The same limit hid older conversations from the checks a move and a file link make. Every conversation is offered and found now. The first time a machine runs this release, its peers copy the older conversations they were missing.
+
 ## 2.367.22 — 2026-12-10
 
 - **Conversation lists cost less to rebuild, so machines in a busy project stay responsive:** a project's conversation records can name transcripts that were written on another machine, outside every folder the project lists. Every rebuild of the project's list handed all of them to the kept list again, though they could never join it, and re-read each one. In the Contigos project that was about 1,000 transcripts per rebuild, and the rebuilds took a tenth of the Mac's CPU. Each such transcript is now handed over once, and again only after it changes. A Pi transcript nothing has changed since it was last read is no longer reopened. In a test with 1,000 such transcripts a rebuild went from 110–200 ms to 38–49 ms.

@@ -64,6 +64,23 @@ test("a project's inventory is kept until its conversations change, while a name
   assert.equal(mine(await sharedTranscriptInventory(f.peer, f.project.id))?.hash, hash(f.content + later), "a change in the project is listed again");
 });
 
+test("a project's inventory offers every conversation, not only the 50 a history list shows", async (t) => {
+  const f = await fixture(t);
+  const root = path.dirname(f.destination);
+  await mkdir(root, { recursive: true });
+  // 55 conversations, one minute apart: the oldest is past the 50 most recent.
+  const ids: string[] = [];
+  for (let index = 0; index < 55; index += 1) {
+    const sessionId = randomUUID(), at = new Date(Date.now() - (index + 1) * 60_000).toISOString();
+    ids.push(sessionId);
+    await ensureConversationRecord(f.project.id, "pi", sessionId, f.peer);
+    await writeFile(path.join(root, `${sessionId}.jsonl`), JSON.stringify({ type: "session", version: 3, id: sessionId, cwd: f.project.path, timestamp: at }) + "\n"
+      + JSON.stringify({ type: "message", id: `${sessionId}-first`, parentId: null, timestamp: at, message: { role: "user", content: [{ type: "text", text: `Turn ${index}` }], timestamp: Date.parse(at) } }) + "\n");
+  }
+  const offered = new Set((await sharedTranscriptInventory(f.peer, f.project.id)).map((entry) => entry.sessionId));
+  assert.equal(ids.filter((id) => !offered.has(id)).length, 0, "an older conversation can still be copied to, and moved to, another machine");
+});
+
 // A twin catching up asks for one conversation and its file; each of those used to list the
 // project's whole history. A deletion written straight into node.db, which announces nothing,
 // shows which answers come from the kept list and which listed the project again.

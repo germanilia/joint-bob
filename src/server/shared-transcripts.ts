@@ -101,7 +101,9 @@ async function sourceTranscript(peer:string,projectId:string,engine:string,sessi
  return find(await sourceTranscripts(peer,projectId))??find(await sourceTranscripts(peer,projectId,true));
 }
 async function listSourceTranscripts(project:ProjectRecord):Promise<SourceTranscript[]>{
- const projectId=project.id,sessions=await listHarnessSessions({...project,additionalPaths:await projectAdditionalPaths(projectId)});
+ // Every conversation, not the 50 most recent a history list shows: one never copied before it dropped out of those
+ // could not be copied, or moved, afterwards.
+ const projectId=project.id,sessions=await listHarnessSessions({...project,additionalPaths:await projectAdditionalPaths(projectId)},[],[],Infinity,{usage:false});
  const local=await getClusterNode();
  const entries:SourceTranscript[]=sessions.flatMap(session=>session.segments?.length?session.segments.map(segment=>({engine:segment.engine,id:segment.sessionId,path:segment.path,conversationId:session.conversationId??session.id})): [{engine:session.harnessId,id:session.id,path:session.path,subagent:Boolean(session.parentSessionPath),conversationId:session.conversationId??session.id.split('/',1)[0]}]);
  // A leftover copy of a conversation deleted on any node is never offered.

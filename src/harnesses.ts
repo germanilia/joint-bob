@@ -538,7 +538,12 @@ export async function findSessionById(project: HarnessProject, engine: HarnessId
   return recordedDraft(record, (await conversationLabels(project.id)).overrides);
 }
 
-export async function listHarnessSessions(project: HarnessProject, pinnedSessionPaths: string[] = [], pinnedSessionIds: string[] = [], rootLimit = 50): Promise<SessionSummary[]> {
+/**
+ * A project's conversations, newest first. `rootLimit` caps the conversations a history list shows; code that looks
+ * one up or hands every one to another machine passes Infinity, or a conversation past the 50 most recent is missed.
+ * `usage: false` leaves out each conversation's usage, a query per conversation that only lists show.
+ */
+export async function listHarnessSessions(project: HarnessProject, pinnedSessionPaths: string[] = [], pinnedSessionIds: string[] = [], rootLimit = 50, options: { usage?: boolean } = {}): Promise<SessionSummary[]> {
   const [labels, initialSessions, records, deleted] = await Promise.all([
     conversationLabels(project.id),
     sessionCatalog.list(project),
@@ -635,7 +640,7 @@ export async function listHarnessSessions(project: HarnessProject, pinnedSession
     ...ordered.filter(isPinned),
     ...ordered.filter((session) => !isPinned(session) && !session.doneAt),
     ...ordered.filter((session) => !isPinned(session) && session.doneAt),
-  ], rootLimit).map((session) => ({
+  ], rootLimit).map((session) => options.usage === false ? session : ({
     ...session,
     usage: session.readOnly
       ? usageTotals({ projectIds: [project.id], projectId: project.id, sessionId: session.id })

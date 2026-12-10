@@ -451,7 +451,7 @@ async function projectFileContent(projectId: string, requestedPath: string): Pro
 }
 
 async function assertProjectFileConversationOwner(project: ProjectRecord, sessionId: string): Promise<void> {
-  const session = (await listHarnessSessions(project)).find((candidate) => candidate.id === sessionId);
+  const session = (await listHarnessSessions(project, [], [], Infinity, { usage: false })).find((candidate) => candidate.id === sessionId);
   if (!session) throw new ProjectFileError(409, "Conversation was not found on this node");
   try {
     await requireLocalConversationOwner(session.harnessId, session.id);
