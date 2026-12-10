@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.20 — 2026-12-10
+
+- **An away machine no longer raises an error report when the automation editor opens:** opening an automation whose machine did not answer showed "Could not load automation settings" with a Retry button, as intended, but also an error toast and an error report ("Could not complete GET /api/automations/options: The machine that owns it did not respond"). The editor's own message and Retry now cover it.
+
 ## 2.367.19 — 2026-12-10
 
 - **The Inbox checks every part of a conversation before offering Fork or Move or copy:** 2.367.17 looked only at a conversation's first and current agent, so one that had passed through Antigravity in the middle still showed both entries in the Inbox and failed when chosen. Inbox rows now carry the agent of every part, as the conversation's own menu does.

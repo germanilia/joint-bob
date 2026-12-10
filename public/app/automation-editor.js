@@ -367,12 +367,13 @@ export async function openAutomationEditor({ item = null, projectId = null, node
   }
   /** Reads what the chosen machine offers: its projects, models and accounts. */
   async function loadMachine() {
-    const signal = AbortSignal.timeout(20_000);
-    const [list, options, { projects }] = await Promise.all([api(endpoint(""), { signal }), api(endpoint("/options"), { signal }), api(endpoint("/projects"), { signal })]);
+    // An away machine answers 503; the editor shows that inline with Retry, so it is not reported as a fault.
+    const request = { signal: AbortSignal.timeout(20_000), quietStatuses: [503] };
+    const [list, options, { projects }] = await Promise.all([api(endpoint(""), request), api(endpoint("/options"), request), api(endpoint("/projects"), request)]);
     state.projectId ||= projects[0]?.id ?? "";
     state.telegramSenderFields = list.telegramSenderFields;
     state.options = { ...options, projects, owners: state.options.owners };
-    if (state.projectId) await loadOwners(signal);
+    if (state.projectId) await loadOwners(request.signal);
   }
   let loadMessage = "";
   try {
