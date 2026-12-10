@@ -629,6 +629,12 @@ export function accountIdForUser(userId: string): string | undefined {
   return account || undefined;
 }
 
+/** The signed-in user's email in lower case: the same email on another node is the same person. */
+export function emailForUser(userId: string): string | undefined {
+  const row = authDatabase().prepare("SELECT email FROM users WHERE id = ?").get(userId) as { email: string | null } | undefined;
+  return row?.email?.toLowerCase() || undefined;
+}
+
 export function userIdForAccount(accountId: string): string | undefined {
   const db = authDatabase();
   const rows = db.prepare("SELECT id, username, home_node_id, account_id FROM users").all() as unknown as Array<{ id: string; username: string; home_node_id: string | null; account_id: string | null }>;

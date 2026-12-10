@@ -99,12 +99,18 @@ export function conversationAuthors(projectId: string, conversationId: string): 
   return (db.prepare("SELECT DISTINCT account_id FROM conversation_message_authors WHERE project_id = ? AND conversation_id = ?").all(resolveProjectAlias(db, projectId), conversationId) as unknown as Array<{ account_id: string }>).map((row) => row.account_id);
 }
 
-/** Everyone who has written in each of a project's conversations, by conversation id. */
+/** Everyone who has written in each of a project's conversations, by conversation id: each author's account id and their
+    email (lower case). An account id belongs to one node's login, so the same person signed in on another node has another
+    id; the email is how "mine" still recognises them there. */
 export function projectConversationAuthors(projectId: string): Map<string, string[]> {
   const db = authorDatabase();
-  const rows = db.prepare("SELECT DISTINCT conversation_id, account_id FROM conversation_message_authors WHERE project_id = ?").all(resolveProjectAlias(db, projectId)) as unknown as Array<{ conversation_id: string; account_id: string }>;
+  const rows = db.prepare("SELECT DISTINCT conversation_id, account_id, email FROM conversation_message_authors WHERE project_id = ?").all(resolveProjectAlias(db, projectId)) as unknown as Array<{ conversation_id: string; account_id: string; email: string | null }>;
   const authors = new Map<string, string[]>();
-  for (const row of rows) authors.set(row.conversation_id, [...authors.get(row.conversation_id) ?? [], row.account_id]);
+  for (const row of rows) {
+    const known = authors.get(row.conversation_id) ?? [];
+    for (const identity of [row.account_id, row.email?.toLowerCase()]) if (identity && !known.includes(identity)) known.push(identity);
+    authors.set(row.conversation_id, known);
+  }
   return authors;
 }
 
