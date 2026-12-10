@@ -480,9 +480,12 @@ app.post(["/api/cluster/sessions/ownership/apply", "/api/cluster/v2/runtime/sess
 
 interface ConversationTranscriptPresence { found: boolean; hasTranscript: boolean }
 
-/** Worktree conversations live outside the project folder; a lookup that misses them sees only their draft record. */
+/**
+ * Worktree conversations live outside the project folder; a lookup that misses them sees only their draft record.
+ * Every conversation is listed: these lookups find one by id, and an older one is past a history list's 50.
+ */
 async function listProjectScopeSessions(project: ProjectRecord): Promise<SessionSummary[]> {
-  return listHarnessSessions({ ...project, additionalPaths: await projectAdditionalPaths(project.id) });
+  return listHarnessSessions({ ...project, additionalPaths: await projectAdditionalPaths(project.id) }, [], [], Infinity, { usage: false });
 }
 
 async function localConversationTranscriptPresence(project: ProjectRecord, engine: ConversationEngine, sessionId: string): Promise<ConversationTranscriptPresence> {
