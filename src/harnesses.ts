@@ -135,6 +135,7 @@ export class HarnessSessionCatalog<TAdapters extends readonly HarnessAdapter[]> 
   async refresh(projectId: string, changedFiles: string[]): Promise<void> {
     // A transcript the watcher reports may be the one an open is looking for.
     if (changedFiles.length) this.walks.clear();
+    for (const known of this.offered.values()) for (const file of changedFiles) known.delete(file);
     let entries = [...this.entries.entries()].filter(([, entry]) => entry.project.id === projectId);
     if (!changedFiles.length) {
       // A refresh that names no files rescans each scope it touches. Only the scope listed last
@@ -160,8 +161,26 @@ export class HarnessSessionCatalog<TAdapters extends readonly HarnessAdapter[]> 
 
   clear(projectId?: string): void {
     this.walks.clear();
-    if (!projectId) { this.entries.clear(); return; }
+    if (!projectId) { this.entries.clear(); this.offered.clear(); return; }
+    this.offered.delete(projectId);
     for (const [key, entry] of this.entries) if (entry.project.id === projectId) this.entries.delete(key);
+  }
+
+  /**
+   * Transcripts a project's records name that its kept scopes did not list, by project. One still left out after
+   * it was offered lies outside every scope (a twin's transcript keeps the folder it was written in), and offering
+   * it again cannot add it. On 2026-12-10 the Contigos project's listings each offered about 1,000 such
+   * transcripts, and checking them against every scope took a tenth of the Mac's CPU. A transcript is offered again
+   * once it is reported changed or the project's catalog is cleared.
+   */
+  private offered = new Map<string, Set<string>>();
+  async offer(projectId: string, files: string[]): Promise<void> {
+    let known = this.offered.get(projectId);
+    const fresh = known ? files.filter((file) => !known!.has(file)) : files;
+    if (!fresh.length) return;
+    await this.refresh(projectId, fresh);
+    if (!known) this.offered.set(projectId, known = new Set());
+    for (const file of fresh) known.add(file);
   }
 
   private async listAdapter(adapter: HarnessAdapter, project: HarnessProject): Promise<SessionSummary[]> {
@@ -556,7 +575,7 @@ export async function listHarnessSessions(project: HarnessProject, pinnedSession
   const discoveredRecords = initialMissingRecords.filter((record) => filesByEngine.get(record.engine)!.has(record.sessionId));
   const discovered = discoveredRecords.map((record) => filesByEngine.get(record.engine)!.get(record.sessionId)!);
   if (discovered.length) {
-    await sessionCatalog.refresh(project.id, discovered);
+    await sessionCatalog.offer(project.id, discovered);
     const transcriptProject = {
       ...project,
       includedSessionIds: [...new Set([...(project.includedSessionIds ?? []), ...discoveredRecords.map((record) => `${record.engine}:${record.sessionId}`)])],
