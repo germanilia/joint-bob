@@ -50,11 +50,18 @@ test("project file references resolve only within their project", async () => {
     assert.equal((await content.json() as { content: string }).content, "export const config = true;\n");
 
     // An agent's temporary folder removed while the search walks the project is skipped, not a server error.
-    const vanishing = path.join(await realpath(projectPath), ".tmp", "dev-db-tools", "bin");
+    const realProject = await realpath(projectPath);
+    const vanishing = path.join(realProject, "scratch", "dev-db-tools", "bin");
     await mkdir(vanishing, { recursive: true });
+    // Git's store and installed dependencies are not searched for a bare name: on 2026-12-10 listing them ran a link past 30 s.
+    await mkdir(path.join(realProject, ".git", "objects", "ab"), { recursive: true });
+    await mkdir(path.join(realProject, "node_modules", "left-pad"), { recursive: true });
+    await writeFile(path.join(realProject, "node_modules", "left-pad", "index.js"), "module.exports = 1;\n");
     const originalReaddir = fs.promises.readdir;
     let removedMidWalk = false;
+    const read: string[] = [];
     fs.promises.readdir = (async (...args: Parameters<typeof originalReaddir>) => {
+      read.push(String(args[0]));
       if (String(args[0]) === vanishing) { await rm(vanishing, { recursive: true }); removedMidWalk = true; }
       return originalReaddir(...args);
     }) as typeof fs.promises.readdir;
@@ -64,9 +71,35 @@ test("project file references resolve only within their project", async () => {
       assert.equal(searched.status, 200);
       assert.equal((await searched.json() as { path: string }).path, "src/config.ts");
       assert.equal(removedMidWalk, true, "the search reached the folder after listing it");
+      assert.deepEqual(read.filter((folder) => /[\\/](\.git|node_modules)([\\/]|$)/.test(folder)), [], "neither .git nor node_modules was read");
+      // A link that names the dependency folder still finds the file in it.
+      const dependency = await fetch(`${baseUrl}/api/projects/${project.id}/file-resolution?path=${encodeURIComponent("/old/checkout/node_modules/left-pad/index.js")}`, { headers });
+      assert.equal(dependency.status, 200);
+      assert.equal((await dependency.json() as { path: string }).path, "node_modules/left-pad/index.js");
     } finally {
       fs.promises.readdir = originalReaddir;
       syncBuiltinESMExports();
+    }
+
+    // A search on a slow disk answers within its limit, as not found, instead of holding the link until the asking machine gives up.
+    const slow = path.join(realProject, "deep");
+    await mkdir(path.join(slow, "1", "2", "3", "4", "5", "6", "7", "8"), { recursive: true });
+    fs.promises.readdir = (async (...args: Parameters<typeof originalReaddir>) => {
+      if (String(args[0]).startsWith(slow)) await new Promise((resolve) => setTimeout(resolve, 1_500));
+      return originalReaddir(...args);
+    }) as typeof fs.promises.readdir;
+    syncBuiltinESMExports();
+    try {
+      const started = Date.now();
+      const limited = await fetch(`${baseUrl}/api/projects/${project.id}/file-resolution?path=never-written.txt`, { headers });
+      const waited = Date.now() - started;
+      assert.equal(limited.status, 404);
+      assert.match((await limited.json() as { error: string }).error, /stopped looking after 10 seconds/);
+      assert.ok(waited >= 9_000 && waited < 13_000, `answered after ${waited} ms`);
+    } finally {
+      fs.promises.readdir = originalReaddir;
+      syncBuiltinESMExports();
+      await rm(slow, { recursive: true });
     }
 
     // An HTML file opens as its own page, sandboxed away from the app's origin; a

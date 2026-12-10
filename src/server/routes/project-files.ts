@@ -16,6 +16,7 @@ import { streamBody } from "../../response-stream.js";
 import { getProject } from "../../store.js";
 import { expectedWorktreePath, projectWorktreeRoot, ProjectWorktreeError, worktreeRoot } from "../../project-worktrees.js";
 import { TICKET_BASELINE_DIR, TICKET_MERGE_DIR } from "../../task-workspaces.js";
+import { worktreeHeavyDirectories, worktreeLinkedDirectories } from "../../worktree-filters.js";
 import type { ProjectRecord } from "../../types.js";
 import { sendError } from "../http-auth.js";
 import { assertProjectEditable } from "../projects.js";
@@ -70,52 +71,90 @@ async function verifiedProjectFile(projectRoot: string, candidate: string): Prom
   return { resolved, info };
 }
 
+/** Installed dependencies and git's own store: a link names a file in them by its path, never by its name alone. */
+const SEARCHED_ONLY_WHEN_NAMED = new Set<string>([".git", ...worktreeLinkedDirectories]);
+/** Build, cache and scratch folders can hold what an agent made, so they are searched too, after the rest found nothing. */
+const SEARCHED_LAST = new Set<string>(worktreeHeavyDirectories.filter((name) => !SEARCHED_ONLY_WHEN_NAMED.has(name)));
 /**
- * Every entry under `root`, read folder by folder. Agents create and remove temporary folders while they work:
- * one removed between being listed and being read is skipped, where `readdir(root, { recursive: true })` fails
- * the whole search with ENOENT.
+ * A file link answers within this, found or not. The search used to list every folder of the project, `.git` and its
+ * dependencies included, one at a time, before looking at a name. On the Contigos EC2 node on 2026-12-10 that ran past
+ * the 30 s the asking machine waits, four times in a row, and the link said "The machine holding this file did not answer".
  */
-async function projectEntries(root: string): Promise<Dirent[]> {
-  const entries: Dirent[] = [];
-  const pending = [root];
-  while (pending.length) {
-    const folder = pending.pop()!;
-    let listed: Dirent[];
-    try { listed = await readdir(folder, { withFileTypes: true }); }
-    catch (error) {
-      if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) continue;
-      throw error;
-    }
-    for (const entry of listed) {
-      entries.push(entry);
-      if (entry.isDirectory()) pending.push(path.join(folder, entry.name));
-    }
+const SEARCH_LIMIT_MS = 10_000;
+/** Folders read at once: enough to keep libuv's four file threads busy. */
+const SEARCH_READERS = 8;
+type SearchStep = "now" | "later" | "never";
+
+/**
+ * The files named `basename` under `folders`, read level by level, SEARCH_READERS folders at a time. A folder `step`
+ * puts off is handed back in `later`. Agents create and remove temporary folders while they work: one removed between
+ * being listed and being read is skipped, where `readdir(root, { recursive: true })` fails the whole search with ENOENT.
+ */
+async function filesNamed(folders: string[], basename: string | undefined, step: (name: string, parent: string) => SearchStep, deadline: number): Promise<{ files: string[]; later: string[] }> {
+  const files: string[] = [], later: string[] = [];
+  let level = folders;
+  while (level.length) {
+    const current = level, next: string[] = [];
+    let index = 0;
+    const read = async (): Promise<void> => {
+      while (index < current.length) {
+        if (Date.now() > deadline) throw new ProjectFileError(404, `File not found: stopped looking after ${SEARCH_LIMIT_MS / 1000} seconds`);
+        const folder = current[index++];
+        let listed: Dirent[];
+        try { listed = await readdir(folder, { withFileTypes: true }); }
+        catch (error) {
+          if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) continue;
+          throw error;
+        }
+        for (const entry of listed) {
+          if (entry.isFile()) { if (entry.name === basename) files.push(path.join(folder, entry.name)); continue; }
+          if (!entry.isDirectory()) continue;
+          const decided = step(entry.name, folder);
+          if (decided === "now") next.push(path.join(folder, entry.name));
+          else if (decided === "later") later.push(path.join(folder, entry.name));
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(SEARCH_READERS, current.length) }, read));
+    level = next;
   }
-  return entries;
+  return { files, later };
 }
 
-async function searchProjectFile(projectRoot: string, requestedPath: string): Promise<{ resolved: string; relativePath: string; info: Awaited<ReturnType<typeof stat>> }> {
+async function searchProjectFile(projectRoot: string, requestedPath: string, deadline = Date.now() + SEARCH_LIMIT_MS): Promise<{ resolved: string; relativePath: string; info: Awaited<ReturnType<typeof stat>> }> {
   const requestedParts = portablePathParts(requestedPath);
   const basename = requestedParts.at(-1);
-  const entries = await projectEntries(projectRoot);
-  const matches: Array<{ resolved: string; relativePath: string; info: Awaited<ReturnType<typeof stat>>; score: number }> = [];
-  for (const entry of entries) {
-    if (!entry.isFile() || entry.name !== basename) continue;
-    const candidate = path.join(entry.parentPath, entry.name);
+  const named = new Set(requestedParts.slice(0, -1));
+  const step = (name: string, parent: string): SearchStep => {
+    if (named.has(name)) return "now";
     // The baseline snapshot and merge staging area mirror the whole tree; a
     // basename match inside them is a copy of the real file, never the answer.
-    const relative = path.relative(projectRoot, candidate).split(path.sep).join("/");
-    if (relative.startsWith(`${TICKET_BASELINE_DIR}/`) || relative.startsWith(`${TICKET_MERGE_DIR}/`)) continue;
-    const verified = await verifiedProjectFile(projectRoot, candidate);
-    if (!verified) continue;
-    const relativePath = path.relative(projectRoot, verified.resolved).split(path.sep).join("/");
-    matches.push({ ...verified, relativePath, score: matchingPathSuffix(portablePathParts(relativePath), requestedParts) });
+    if (parent === projectRoot && (name === TICKET_BASELINE_DIR || name === TICKET_MERGE_DIR)) return "never";
+    if (SEARCHED_ONLY_WHEN_NAMED.has(name)) return "never";
+    return SEARCHED_LAST.has(name) ? "later" : "now";
+  };
+  const first = await filesNamed([projectRoot], basename, step, deadline);
+  let matches = await scoredMatches(projectRoot, first.files, requestedParts);
+  if (!matches.length && first.later.length) {
+    const rest = await filesNamed(first.later, basename, (name, parent) => step(name, parent) === "never" ? "never" : "now", deadline);
+    matches = await scoredMatches(projectRoot, rest.files, requestedParts);
   }
   if (!matches.length) throw new ProjectFileError(404, "File not found");
   const score = Math.max(...matches.map((match) => match.score));
   const best = matches.filter((match) => match.score === score).sort((left, right) => left.relativePath.localeCompare(right.relativePath));
   if (best.length > 1) throw new ProjectFileError(409, `File reference is ambiguous: ${best.slice(0, 5).map((match) => match.relativePath).join(", ")}`);
   return best[0];
+}
+
+async function scoredMatches(projectRoot: string, candidates: string[], requestedParts: string[]): Promise<Array<{ resolved: string; relativePath: string; info: Awaited<ReturnType<typeof stat>>; score: number }>> {
+  const matches: Array<{ resolved: string; relativePath: string; info: Awaited<ReturnType<typeof stat>>; score: number }> = [];
+  for (const candidate of candidates) {
+    const verified = await verifiedProjectFile(projectRoot, candidate);
+    if (!verified) continue;
+    const relativePath = path.relative(projectRoot, verified.resolved).split(path.sep).join("/");
+    matches.push({ ...verified, relativePath, score: matchingPathSuffix(portablePathParts(relativePath), requestedParts) });
+  }
+  return matches;
 }
 
 async function existingRealpath(file: string): Promise<string | null> {
@@ -154,7 +193,7 @@ async function worktreeContaining(projectId: string, file: string): Promise<stri
   return path.join(root, relative.split(path.sep)[0]);
 }
 
-async function resolveProjectFile(projectId: string, requestedPath: string): Promise<{ project: ProjectRecord; resolved: string; relativePath: string; info: Awaited<ReturnType<typeof stat>> }> {
+async function resolveProjectFile(projectId: string, requestedPath: string, deadline?: number): Promise<{ project: ProjectRecord; resolved: string; relativePath: string; info: Awaited<ReturnType<typeof stat>> }> {
   const project = await getProject(projectId);
   if (!project) throw new ProjectFileError(404, "Project not found");
   const pathValue = requestedPath.trim();
@@ -193,7 +232,7 @@ async function resolveProjectFile(projectId: string, requestedPath: string): Pro
     const relativePath = path.relative(projectRoot, direct.resolved).split(path.sep).join("/");
     return { project, resolved: direct.resolved, relativePath, info: direct.info };
   }
-  const match = await searchProjectFile(projectRoot, pathValue);
+  const match = await searchProjectFile(projectRoot, pathValue, deadline);
   return { project, resolved: match.resolved, relativePath: match.relativePath, info: match.info };
 }
 
@@ -205,11 +244,13 @@ export async function resolutionRoot(projectId: string, projectPath: string): Pr
 
 async function projectFileResolution(projectId: string, requestedPath: string, worktreeId: string): Promise<{ path: string }> {
   const pathValue = requestedPath.trim();
+  // The worktree and then the project folder are searched within one limit.
+  const deadline = Date.now() + SEARCH_LIMIT_MS;
   if (worktreeId && pathValue && !path.isAbsolute(pathValue) && !portablePathParts(pathValue).includes("..")) {
-    const inWorktree = await worktreeFileResolution(projectId, pathValue, worktreeId);
+    const inWorktree = await worktreeFileResolution(projectId, pathValue, worktreeId, deadline);
     if (inWorktree) return inWorktree;
   }
-  return { path: (await resolveProjectFile(projectId, requestedPath)).relativePath };
+  return { path: (await resolveProjectFile(projectId, requestedPath, deadline)).relativePath };
 }
 
 /**
@@ -217,7 +258,7 @@ async function projectFileResolution(projectId: string, requestedPath: string, w
  * lacks. The absolute path is returned so the file links open it through the worktree branch of resolveProjectFile.
  * Null sends the caller back to the project folder: the worktree is gone (removed after its run) or lacks the file.
  */
-async function worktreeFileResolution(projectId: string, requestedPath: string, worktreeId: string): Promise<{ path: string } | null> {
+async function worktreeFileResolution(projectId: string, requestedPath: string, worktreeId: string, deadline: number): Promise<{ path: string } | null> {
   if (!await getProject(projectId)) throw new ProjectFileError(404, "Project not found");
   let root: string;
   try { root = await realpath(expectedWorktreePath(projectId, worktreeId)); }
@@ -227,7 +268,7 @@ async function worktreeFileResolution(projectId: string, requestedPath: string, 
   }
   try {
     const direct = await verifiedProjectFile(root, path.resolve(root, requestedPath.replace(/\\/g, path.sep)));
-    return { path: (direct ?? await searchProjectFile(root, requestedPath)).resolved };
+    return { path: (direct ?? await searchProjectFile(root, requestedPath, deadline)).resolved };
   } catch (error) {
     // Not found here, or a link out of the worktree (its node_modules points at the project folder's).
     if (error instanceof ProjectFileError && [403, 404].includes(error.status)) return null;
