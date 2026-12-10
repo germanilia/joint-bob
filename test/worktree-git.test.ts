@@ -103,15 +103,19 @@ test("automation worktrees refuse a failed origin main fetch instead of copying 
 
 test("a large ignored folder is left out of a new worktree while small ignored files come along", async (t) => {
   const { project, worktrees } = await repositories(t);
-  await writeFile(path.join(project.path, ".gitignore"), "local.config\nbig-output/\nsmall-local/\n");
+  await writeFile(path.join(project.path, ".gitignore"), "local.config\nbig-output/\nsmall-local/\nmany-files/\n");
   git(project.path, "add", ".gitignore"); git(project.path, "commit", "-qm", "ignore folders"); git(project.path, "push", "-q", "origin", "main");
   await mkdir(path.join(project.path, "big-output"));
   for (let index = 0; index < 9; index += 1) await writeFile(path.join(project.path, "big-output", `part-${index}.txt`), "x".repeat(1_000_000));
   await mkdir(path.join(project.path, "small-local"));
   await writeFile(path.join(project.path, "small-local", "settings.txt"), "keep\n");
+  // A test build's output: hundreds of small files, well under the size limit, and still generated, not local configuration.
+  await mkdir(path.join(project.path, "many-files", "nested"), { recursive: true });
+  for (let index = 0; index < 250; index += 1) await writeFile(path.join(project.path, "many-files", "nested", `module-${index}.js`), `export const n = ${index};\n`);
 
   const worktree = await createProjectWorktree(project, { name: "Large ignored" }, worktrees);
   assert.equal(await exists(path.join(worktree.path, "big-output")), false);
+  assert.equal(await exists(path.join(worktree.path, "many-files")), false, "a folder of 250 files is left out");
   assert.equal(await readFile(path.join(worktree.path, "small-local", "settings.txt"), "utf8"), "keep\n");
 });
 
