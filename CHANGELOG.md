@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.26 — 2026-12-10
+
+- **File sync no longer works out everything again after each restart:** on every start, file sync decided from scratch what each folder needs from every other machine, path by path. On the Mac that was 2.7 million paths against four machines, and it kept a core busy for about six minutes after every update. The answer was already stored, and it is kept up to date as files and other machines' lists change. Now a start reuses it when a full working-out had finished and nothing has invalidated it since. It is worked out again when the shared machines change, when the folder's rules change, when the decision code changes in an update, or when the previous working-out never finished.
+
 ## 2.367.25 — 2026-12-10
 
 - **A Claude conversation copied from another machine is listed even before that machine's folders are known here:** a Claude transcript was listed only when its working folder was one this machine knows for the project. A worktree conversation copied from another machine names that machine's worktree folder. Until the worktree's own files reached this machine, the listing dropped the transcript. Because the file was on disk, it did not show the conversation as a draft either, so moving the conversation here was refused with "Conversation was not found on the destination node". A conversation the project has a record of is now listed wherever it ran, as Pi conversations already were.
