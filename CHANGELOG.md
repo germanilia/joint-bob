@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.367.0 — 2026-12-10
+
+- **Closing the browser's microphone prompt is no longer reported as an error:** tapping the microphone in a conversation or a team chat and then closing or refusing the browser's request to use the microphone showed an error and sent an error report. Refusing or closing that request, or a device with no microphone, now shows a warning that the microphone could not be used. Other microphone failures are still reported.
+- **Auto reply nudges an agent that stops after announcing its next step:** some agents end a turn with "Now let me inspect the code." without doing it, and auto reply then waited for its responder, about 20 minutes a step. Before the responder runs, the decision model set up in System AI is asked whether the agent stopped mid-work on a step it can do itself. When it is sure, a short "go on" is sent at once. With no decision model, or no answer from it, the responder's own agent asks its smallest model the same question, with a 30-second limit. An unsure answer, or a stop right after a nudge, still goes to the responder, and nudges count toward the run's response limit. The Auto badge names the judge that decided.
+- **A turn that an update or restart interrupted mid-work resumes by itself:** recovery used to stop such a turn with "Check what finished before continuing." and hold the conversation's queue until someone stepped in. It now continues, first checking what already finished (the transcript, the working tree, and any processes, pushes, deploys or messages it started) and not repeating anything whose outcome is uncertain. A turn whose earlier agent process is still running, or whose original message cannot be confirmed, still stops as before.
+
 ## 2.366.55 — 2026-12-10
 
 - **The lists right after an update come back sooner:** a restarted machine has no lists kept, so the running list, the review inbox and the board asked for every project's list at once. On the Mac that meant 44 projects at once, each waiting on all the others for about 14 seconds, and the project you had open waited behind them. They are now built a few at a time, and the project you are looking at goes first. In a test with 20 projects, the first lists after a restart came in 4 to 5 seconds instead of 13, and the open project's own list in about a tenth of a second instead of half a second.
