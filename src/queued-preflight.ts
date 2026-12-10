@@ -41,7 +41,11 @@ export async function preflightQueuedClaude(cwd: string, env: NodeJS.ProcessEnv)
     stdout = (error as { stdout?: unknown }).stdout;
     if (!readStatus(stdout)) throw error;
   }
-  const status = readStatus(stdout) ?? authStatus.parse(JSON.parse(String(stdout)));
+  const status = readStatus(stdout);
+  // It exits 0 only when signed in. When the event loop freezes past the timeout, Node can drop the output
+  // of a check that already exited 0, so an exit 0 with nothing readable is still a signed-in answer.
+  // fix: "Prompt queue failed in claude:… SyntaxError: Unexpected end of JSON input" (joint-bob-contigos, 2026-12-10).
+  if (!status) return;
   // Signing in again is the person's answer, not a fault: the page shows a warning and nothing is reported.
   // fix: "Prompt queue failed in claude:… Claude is signed out on MacBookPro-2.lan" (HomeMac, 2026-12-09).
   if (status.loggedIn) return;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.3 — 2026-12-10
+
+- **A Claude message no longer fails with "Unexpected end of JSON input" when its machine is busy:** before a queued Claude message starts, Joint Bob asks Claude whether that machine is signed in. When the machine froze for longer than that check's 10 seconds, the check's answer could be lost even though Claude had already answered that it was signed in. The message then failed with "SyntaxError: Unexpected end of JSON input" and sent an error report. An answer that says signed in now counts even when its details were lost, and the message starts.
+
 ## 2.367.2 — 2026-12-10
 
 - **A machine's late running-state update is no longer reported as an error:** machines tell each other every two seconds which conversations they are running. When one of those updates arrived more than a minute after it was put together, for example from a machine that paused or went to sleep in between, the receiving machine refused it, as it should, but answered with a server error and sent an error report. It now refuses it as a bad request and logs a warning. The sender's next update, two seconds later, is applied as before.

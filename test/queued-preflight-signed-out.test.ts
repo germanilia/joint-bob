@@ -18,6 +18,7 @@ test("a signed-out Claude preflight names the expired sign-in instead of a faile
 import { readFileSync } from "node:fs";
 const status = JSON.parse(readFileSync(${JSON.stringify(statusFile)}, "utf8"));
 if (status.raw) { process.stderr.write(status.raw); process.exit(2); }
+if (status.silent) process.exit(0);
 console.log(JSON.stringify(status, null, 2));
 process.exit(status.loggedIn ? 0 : 1);
 `, { mode: 0o755 });
@@ -44,6 +45,10 @@ process.exit(status.loggedIn ? 0 : 1);
     await assert.rejects(preflightQueuedClaude(projectCwd, {}), (error: Error) => !/time limit/.test(error.message) && /signed out/.test(error.message));
 
     await writeFile(statusFile, JSON.stringify({ loggedIn: true, authMethod: "claude.ai" }));
+    await preflightQueuedClaude(projectCwd, {});
+
+    // A frozen event loop can drop the output of a check that already exited 0: still signed in.
+    await writeFile(statusFile, JSON.stringify({ silent: true }));
     await preflightQueuedClaude(projectCwd, {});
 
     // A crash without a status is still reported as the failure it is.
