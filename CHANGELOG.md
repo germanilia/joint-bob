@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.5 — 2026-12-10
+
+- **A message Bob Auto moves to an agent without a pool no longer fails with "Selected subscription pool requires pool-aware execution":** a message queued on an agent whose subscription choice is a pool, such as Claude or Pi, can be routed by Bob Auto to an agent that has no pool, such as Kiro. Joint Bob then named the sign-in under the message from the agent it was queued on, which looked up that agent's pool outside a pool attempt. The message failed with that error, stayed queued and sent an error report. The sign-in shown is now the one of the agent and model the turn starts on.
+
 ## 2.367.4 — 2026-12-10
 
 - **Automations have their own Needs you, Running and To review:** runs that schedules, webhooks and assistant teams start were mixed into your own groups, so on the phone the morning and evening team runs filled the Inbox. They are now listed apart, under Automations need you, Automations running and Automations to review, after your own groups; each is shown only while it has something in it. The greeting and the Inbox badge still count everything that waits for you. By project, a project's "Automations & teams" line shows its own need-you, running and to-review counts.

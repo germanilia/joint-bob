@@ -142,7 +142,7 @@ function fixture(selection: Selection, failure?: string) {
     recordConversationGoalResponse: async () => { completed = true; return { status: "completed" }; },
     blockConversationGoal: async (_project: string, _conversation: string, _at: string, error: string) => { blocked = error; return { status: "blocked" }; },
   };
-  const exports = load("server/harness-chat.ts", dependencies, "exports.dispatch = dispatch; exports.runGoalTurn = runGoalTurn; exports.drainLoop = drainLoop;");
+  const exports = load("server/harness-chat.ts", dependencies, "exports.dispatch = dispatch; exports.runGoalTurn = runGoalTurn; exports.drainLoop = drainLoop; exports.announceTurnConnection = announceTurnConnection;");
   Object.assign(dependencies, { resolveSubscriptionPool: exports.resolveSubscriptionPool, promptOnSubscriptionPool: exports.promptOnSubscriptionPool });
   Object.assign(dependencies, load("server/background-turn.ts", dependencies));
   exports.harnessChatConnections.add(connection);
@@ -462,6 +462,22 @@ test("an Antigravity turn in a cluster with only Claude/Codex pool subscriptions
   await runAsAccount(actor("writer"), () => f.exports.dispatch(f.connection, f.queued));
   assert.deepEqual(f.calls.map(call => call.profile), ["local-antigravity"]);
   assert.equal(f.events.find(event => event.type === "turnConnection")?.profile?.label, "Local Antigravity");
+});
+
+test("a turn Bob Auto moved off its queued agent's pool names the sign-in it now runs on", async () => {
+  // As on Ilia's Mac (2026-12-10): the message was queued on Claude, whose choice is a pool, and Bob Auto routed it to Kiro,
+  // which has none. Naming the turn's sign-in looked up Claude's pool outside a pool attempt and failed the message with
+  // "Selected subscription pool requires pool-aware execution".
+  const f = fixture("pool");
+  f.queued.settings = { harnessId: "claude", provider: "claude", modelId: "opus", reasoning: "high" };
+  f.connection.engine = "kiro";
+  f.shared.session.settings = () => ({ provider: "kiro", modelId: "auto", reasoning: "medium" });
+  f.dependencies.projectProviderProfile = async (_projectId: string, _conversationId: string, provider: string, engine: string) => {
+    if (engine !== "kiro" || provider !== "kiro") throw new Error("Selected subscription pool requires pool-aware execution");
+    return undefined;
+  };
+  await runAsAccount(actor("writer"), () => f.exports.announceTurnConnection(f.connection, f.queued));
+  assert.deepEqual(f.events.find(event => event.type === "turnConnection"), { type: "turnConnection", queueId: "queued", profile: { label: "this machine's sign-in" } });
 });
 
 test("only an automation's own pool marked for automations takes the place of its project's mandatory cluster pool", async () => {

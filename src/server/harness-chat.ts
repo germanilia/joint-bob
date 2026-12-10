@@ -617,9 +617,13 @@ async function profileConnectionView(projectId: string, conversationId: string, 
   const profile = await projectProviderProfile(projectId, conversationId, provider, engine);
   return { profile: { label: profile?.label ?? "this machine's sign-in" } };
 }
+/**
+ * Names the agent and model the turn starts on now. The queued settings are already applied, and Bob Auto may since
+ * have moved the turn to another agent whose sign-in has no pool; the queued agent's pool must not be looked up then.
+ * fix: client report "Selected subscription pool requires pool-aware execution" (ilia-mac-2.local 2.367.1, 2026-12-10).
+ */
 async function announceTurnConnection(connection: HarnessChatConnection, queued: QueuedPrompt): Promise<void> {
-  const view = await profileConnectionView(connection.project.id, connection.conversationId, queued.settings?.harnessId ?? connection.engine,
-    queued.settings?.provider ?? connection.shared.session.settings().provider);
+  const view = await profileConnectionView(connection.project.id, connection.conversationId, connection.engine, connection.shared.session.settings().provider);
   if (view) announceConnection(connection, queued.id, view);
 }
 /** Names the profile an update recovery without a pool resumes on. */
