@@ -305,6 +305,7 @@
   body:not(.focus-ui) :is(.new-chat-mobile, .quick-note-mobile, .projects-quick-note-mobile) { display: none; }
   /* The projects' cluster filter folds behind its button, as a project's filters do (app/workspace.js). */
   body:not(.focus-ui) #projectFilterRow { flex: none; margin: 0 0 6px; }
+  body:not(.focus-ui) #projectFilterRow .searchable-select-popover { z-index: 4; } /* Above sticky project group headings. */
   body:not(.focus-ui) #projectsPanel:not(.filters-open) > #projectFilterRow { display: none; }
 
   /* A project's list: start a conversation with an agent, Conversations or Notes, then the search and its filters. */

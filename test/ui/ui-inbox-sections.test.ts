@@ -86,6 +86,27 @@ test("the project picker fits the sidebar and shares its selection with Projects
   assert.equal(await inbox.textContent(), "All projects");
 });
 
+test("the Projects dropdown opens above the workspace headings", { timeout: 90_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await page.goto(node.url);
+  await page.getByTestId("login-username-input").fill(environment.username);
+  await page.getByTestId("login-password-input").fill(environment.password);
+  await page.getByTestId("login-submit-button").click();
+  const heading = page.getByTestId("project-group-toggle").first();
+  await heading.waitFor();
+  await page.getByTestId("project-list-projects-trigger").click();
+  const menu = page.getByTestId("project-list-projects").locator(".searchable-select-popover");
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const popup = (await menu.boundingBox())!;
+  const group = (await heading.boundingBox())!;
+  const left = Math.max(popup.x, group.x), right = Math.min(popup.x + popup.width, group.x + group.width);
+  const top = Math.max(popup.y, group.y), bottom = Math.min(popup.y + popup.height, group.y + group.height);
+  assert.ok(left < right && top < bottom, "the open menu overlaps a workspace heading");
+  assert.equal(await menu.evaluate((element, { x, y }) => element.contains(document.elementFromPoint(x, y)), {
+    x: (left + right) / 2, y: (top + bottom) / 2,
+  }), true, "the open menu receives clicks where it overlaps a workspace heading");
+});
+
 test("a narrow sidebar keeps the filtered Needs you heading and actions above the first row", { timeout: 90_000 }, async (t) => {
   const { page, project } = await openInbox(t);
   await page.setViewportSize({ width: 1000, height: 900 });
