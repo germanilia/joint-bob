@@ -75,6 +75,7 @@ import { flags } from "./state.js";
 import { measureOperation } from "./performance-diagnostics.js";
 import { broadcastToProject, chatErrorMessage, send } from "./realtime.js";
 import { autoRespondHeldBack } from "./control-center-watch.js";
+import { NUDGE_MODEL, NUDGE_REASON, NUDGE_REPLY, shouldNudge, systemNudgeModel } from "../auto-respond-nudge.js";
 import { withGuardianBypass } from "../guardian/bypass.js";
 import { StoppedForUpdateError } from "../updater.js";
 import { cancelGuardianReviews, decideGuardianReview, guardianRefused, onGuardianEvent, pendingGuardianReviews } from "../guardian/reviews.js";
@@ -1425,14 +1426,14 @@ function deferredAutoPrompt(prompt: QueuedPrompt, state: AutoRespondState): bool
 }
 
 /** Writes the next user message in the person's place, unless one is already waiting. */
-async function queueAutoReply(connection: HarnessChatConnection, state: AutoRespondState, key: string, reply: string, reason: string): Promise<void> {
+async function queueAutoReply(connection: HarnessChatConnection, state: AutoRespondState, key: string, reply: string, reason: string, modelId: string): Promise<void> {
   const projectId = connection.project.id;
   if (listQueuedPrompts(queueKey(connection)).some(prompt => !deferredAutoPrompt(prompt, state))) return;
   const automationProfile = connection.automationProfile ?? (state.creatorAccountId ? { accountId: state.creatorAccountId, profileId: null, nodeId: (await getClusterNode()).id } : undefined);
   const queued = enqueuePrompt(queueKey(connection), reply, reply, { bypassGuardian: state.bypassGuardian, automationProfile, ...(state.enabledBy ? { author: state.enabledBy } : {}), messageText: reply, promptSuffix: "", displaySuffix: "", attachmentPaths: [], images: [], settings: null });
   markHarnessInput(connection.shared);
-  await recordAutoReply(projectId, connection.conversationId, reply, state.modelId, reason);
-  publish(connection, { type: "userMessage", text: reply, timestamp: queued.createdAt, queued: true, queueId: queued.id, revision: queued.revision, editableText: queued.messageText, settings: queued.settings, auto: { modelId: state.modelId, reason } });
+  await recordAutoReply(projectId, connection.conversationId, reply, modelId, reason);
+  publish(connection, { type: "userMessage", text: reply, timestamp: queued.createdAt, queued: true, queueId: queued.id, revision: queued.revision, editableText: queued.messageText, settings: queued.settings, auto: { modelId, reason } });
   refreshHarnessPromptQueue(connection);
   publishAutoRespond(connection, await recordAutoResponse(projectId, connection.conversationId, state.revision, key));
 }
@@ -1458,12 +1459,27 @@ async function runCompletionCheck(connection: HarnessChatConnection, state: Auto
   }
   const decision = completionDecision(turns, state.responses);
   if (decision.decision === "push") {
-    await queueAutoReply(connection, state, key, decision.reply, decision.reason);
+    await queueAutoReply(connection, state, key, decision.reply, decision.reason, state.modelId);
     return true;
   }
   if (decision.decision === "give-up") await stopAutoRespondFor(connection, "limit", decision.reason);
   else await turnOffAutoRespond(connection);
   return false;
+}
+
+/** A quick decision-model check before the responder: an agent that only stopped mid-work is nudged on at once. */
+async function nudgeInstead(connection: HarnessChatConnection, state: AutoRespondState, turns: AutoRespondTurn[]): Promise<boolean> {
+  let nudge: boolean;
+  try { nudge = await shouldNudge(turns, state.stopInstructions, await systemNudgeModel()); }
+  catch (error) {
+    // No decision model is set up on this machine: the responder decides, as before.
+    console.warn(`Auto respond nudge check skipped: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`);
+    return false;
+  }
+  if (!nudge) return false;
+  // A person may have typed, pressed Stop or changed the settings while the decision model answered.
+  const latest = await getAutoRespond(connection.project.id, connection.conversationId);
+  return latest?.status === "active" && latest.revision === state.revision && !harnessSessionBusy(connection.shared);
 }
 
 /** When the agent has stopped and auto respond is on, writes the next user message in its place. Returns true when it queued one. */
@@ -1494,6 +1510,10 @@ async function runAutoResponse(connection: HarnessChatConnection): Promise<boole
   if (state.maxResponses !== null && state.responses >= state.maxResponses) {
     await stopAutoRespondFor(connection, "limit", `Reached the limit of ${state.maxResponses} responses`);
     return false;
+  }
+  if (await nudgeInstead(connection, state, turns)) {
+    await queueAutoReply(connection, state, key, NUDGE_REPLY, NUDGE_REASON, NUDGE_MODEL);
+    return true;
   }
   const controller = new AbortController();
   const deciding: AutoDecision = { controller, startedAt: new Date().toISOString(), step: null };
@@ -1527,7 +1547,7 @@ async function runAutoResponse(connection: HarnessChatConnection): Promise<boole
       await stopAutoRespondFor(connection, "stop-instruction", decision.reason);
       return false;
     }
-    await queueAutoReply(connection, state, key, decision.reply, decision.reason);
+    await queueAutoReply(connection, state, key, decision.reply, decision.reason, state.modelId);
     return true;
   } catch (error) {
     if (controller.signal.aborted) return controller.signal.reason !== "user-stop";
