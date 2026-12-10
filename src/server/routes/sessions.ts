@@ -33,6 +33,7 @@ import type { ProjectRecord, SessionSummary } from "../../types.js";
 import { promptQueueIsDraining } from "../chat.js";
 import { peerMayRunHere } from "../cluster-helpers.js";
 import { sendError } from "../http-auth.js";
+import { isPeerUnreachable } from "../peer-availability.js";
 import { flushReplicationOutbox } from "../maintenance.js";
 import { flushPushSubscriptionOutbox } from "../push-flush.js";
 import { ConversationForkError, forkLocalConversation } from "../conversation-fork.js";
@@ -1029,10 +1030,17 @@ app.post("/api/projects/:projectId/sessions/take-ownership", async (request, res
     if (payload.peerId === local.id) { response.json(await takeLocalSessionOwnership(project, { ...payload, projectId: project.id }, false, signal)); return; }
     const peer = await getRuntimePeer(payload.peerId);
     if (!peer) { sendError(response, 404, "Peer not found"); return; }
-    const routed = await runtimeFetch(`${peer.url}/api/cluster/sessions/take-ownership`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, projectId: project.id }), signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
-    });
+    let routed: globalThis.Response;
+    try {
+      routed = await runtimeFetch(`${peer.url}/api/cluster/sessions/take-ownership`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, projectId: project.id }), signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
+      });
+    } catch (error) {
+      // An away machine is an answer, not a fault. A timed-out request may still have moved the conversation.
+      if (isPeerUnreachable(error)) { sendError(response, 503, `${peer.name} did not answer. Reopen the conversation to check which machine owns it before trying again.`); return; }
+      throw error;
+    }
     response.status(routed.status).json(await routed.json());
   } catch (error) {
     if (error instanceof ConversationTransferError) { sendError(response, 409, error.message); return; }

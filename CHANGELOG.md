@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.11 — 2026-12-10
+
+- **Moving a conversation to a machine that is away no longer raises an error report:** choosing another machine for a conversation, or taking ownership there, while that machine was briefly unreachable failed with "fetch failed" and sent an error report. It now shows a warning that names the machine and asks you to reopen the conversation to check which machine owns it, since a move that timed out may still have gone through.
+
 ## 2.367.10 — 2026-12-10
 
 - **File links answer within seconds:** clicking a file named in a conversation could wait 30 seconds and then say "The machine holding this file did not answer", even though the machine was up. When the link's path didn't match a file exactly, the machine listed every folder of the project to find it by name, including git's own store and installed dependencies, one folder at a time. On a large project that took longer than the 30 seconds the asking machine waits. The search now skips git's store and installed dependencies unless the link names them, and searches build and scratch folders only when nothing else matched. It reads several folders at once and gives up after 10 seconds with "File not found" rather than leaving the link waiting.
