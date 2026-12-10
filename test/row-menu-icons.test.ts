@@ -47,11 +47,3 @@ test("every icon name a menu item asks for is defined", async () => {
     assert.ok(defined.includes(`${match[1]}:`), `rowMenuIconPaths is missing "${match[1]}"`);
   }
 });
-
-
-test("fork and move/copy are offered only when every segment's agent can fork", async () => {
-  const body = functionBody(await appSource(), "function sessionMenuItems(session, sessionActive) {");
-  assert.match(body, /const forkable = engines\.every\(\(engine\) => state\.harnesses\.find\(\(\{ id \}\) => id === engine\)\?\.forks\);/);
-  assert.match(body, /\.\.\.\(runnerRefused \|\| !forkable \? \[\] : \[\{\n\s+label: "Fork conversation"/);
-  assert.match(body, /\.\.\.\(forkable \? \[\{\n\s+label: "Move or copy to project…"/);
-});

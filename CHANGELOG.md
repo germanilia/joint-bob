@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.17 — 2026-12-10
+
+- **The Inbox no longer offers Fork or Move or copy for Antigravity conversations:** 2.367.14 removed these entries from a conversation's own menu, but an Inbox row's menu still listed them, and choosing one failed with "That action is not available for this conversation". The Inbox now uses the same check: both entries appear only when the conversation's agents can copy its history.
+
 ## 2.367.16 — 2026-12-10
 
 - **Leaving during a conversation transfer no longer raises an error report:** closing the page or the request while a conversation was moving to this machine cancelled the transfer, as intended, but the cancellation was then reported as an unexpected server error ("Transfer cancelled by the caller"). Nobody is waiting for that answer, so it is now only noted in the log.

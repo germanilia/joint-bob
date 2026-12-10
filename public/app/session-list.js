@@ -472,15 +472,23 @@ function canMarkReviewed(session) {
   return Boolean(session?.reviewState === "needs_review" && session.updatedAt && !session.readOnly);
 }
 
+/** Fork, move and copy snapshot every segment's transcript; an agent without a snapshot (Antigravity) refuses them. */
+function agentsCanFork(engines) {
+  return engines.every((engine) => state.harnesses.find(({ id }) => id === engine)?.forks);
+}
+
+/** An Inbox card names its first agent (`pinEngine`) and its current one; the list's own menu checks every segment once it opens. */
+function cardCanFork(card) {
+  return agentsCanFork([card.pinEngine ?? card.harnessId, card.harnessId]);
+}
+
 /** Every other row action lives in the overflow menu, so the row itself stays one tap target. */
 function sessionMenuItems(session, sessionActive) {
   const name = shortSessionTitle(session);
   const runnerRefused = runnerRefusesThisMachine(session, sessionActive);
   const readOnly = runnerRefused || session.readOnly === true;
   const pinned = isSessionPinned(session);
-  // Fork, move and copy snapshot every segment's transcript; an agent without a snapshot (Antigravity) refuses them.
-  const engines = session.segments?.map(({ engine }) => engine) ?? [sessionEngine(session)];
-  const forkable = engines.every((engine) => state.harnesses.find(({ id }) => id === engine)?.forks);
+  const forkable = agentsCanFork(session.segments?.map(({ engine }) => engine) ?? [sessionEngine(session)]);
   return [
     {
       label: pinned ? "Unpin" : "Pin",
@@ -585,8 +593,8 @@ function sessionMenuItems(session, sessionActive) {
 export const SESSION_ACTIONS = [
   { id: "done", testid: "session-done-button", icon: "check", label: (card) => (card.done ? "Mark not done" : "Mark done"), title: "Done conversations leave the active groups for Done" },
   { id: "rename", testid: "session-rename-button", icon: "pencil", label: () => "Rename" },
-  { id: "fork", testid: "session-fork-button", icon: "copy", label: () => "Fork conversation", title: "Copy history and settings into an independent conversation" },
-  { id: "transfer", testid: "session-transfer-button", icon: "copy", label: () => "Move or copy to project…" },
+  { id: "fork", testid: "session-fork-button", icon: "copy", label: () => "Fork conversation", title: "Copy history and settings into an independent conversation", when: cardCanFork },
+  { id: "transfer", testid: "session-transfer-button", icon: "copy", label: () => "Move or copy to project…", when: cardCanFork },
   { id: "budget", testid: "session-budget-button", icon: "sliders", label: () => "Budget…", title: "Limit what this conversation may spend" },
   { id: "notify", testid: "session-review-notifications-button", icon: "sliders", label: () => "Review notifications" },
   { id: "ntfy", testid: "session-ntfy-button", icon: "sliders", label: () => "ntfy notifications" },
