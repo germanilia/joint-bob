@@ -133,7 +133,7 @@ async function takeLockedConversationOwnership(force = false, takeBackHere = fal
     renderConversationLock();
     const result = await api(`/api/projects/${encodeURIComponent(projectId)}/sessions/take-ownership`, {
       method: "POST", body: JSON.stringify({ peerId: destination.id, sessionId: sessionId || undefined, sessionPath: session?.path || sessionPath, sessionName: title.slice(0, 120), ...(force ? { force: true } : {}), ...(historyOwnerNodeId ? { historyOwnerNodeId } : {}) }),
-      signal: takeoverController.signal, quietStatuses: [503],
+      signal: takeoverController.signal, quietStatuses: [409, 503],
     });
     if (state.activeProjectId === projectId && state.activeSessionPath === sessionPath) {
       state.activeNodeId = destination.id;
@@ -149,6 +149,8 @@ async function takeLockedConversationOwnership(force = false, takeBackHere = fal
     resetOwnershipWait();
     // The destination machine is away: the server says so, and that is not a fault to report.
     if (error.status === 503) { toast(error.cause.message, 12000, "warning"); return; }
+    // A 409 is the destination refusing for now (transcript not synced yet, a turn running, ownership changed): the person acts on it.
+    if (error.status === 409) { toast(error.cause.message, 12000, "warning"); return; }
     if (error.cancelled) { toast("Cancellation requested. Reopen the conversation to check which machine owns it; the transfer may already have completed.", 12000); return; }
     if (force || !await reconcileTranscriptConflict(error, { projectId, engine: session.harnessId, sessionId,
       transfer: { ownerName: owner.nodeName, destinationName: destination.name, accept: () => transfer(owner.nodeId) },

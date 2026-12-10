@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.15 — 2026-12-10
+
+- **A refused ownership move no longer raises an error report:** forcing ownership, taking ownership, or moving a conversation to another machine while that machine could not accept it yet (for example, its copy of the conversation had not finished synchronizing, or a turn was still running) showed an error toast and sent an error report. The machine's answer, such as "Wait for the conversation transcript to synchronize before forcing ownership", now shows as a warning, since it tells you what to wait for.
+
 ## 2.367.14 — 2026-12-10
 
 - **Fork and Move or copy are no longer offered for Antigravity conversations:** a conversation's menu offered Fork conversation and Move or copy to project for every agent, but Antigravity conversations cannot be copied yet, so choosing either failed with "This provider does not support conversation forks" and sent an error report. The menu now shows these entries only when every agent in the conversation can copy its history.

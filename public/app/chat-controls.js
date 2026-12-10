@@ -307,14 +307,14 @@ elements.chatNodeSelect.addEventListener("change", async () => {
   if (session.draft) {
     try {
       const result = await api(`/api/projects/${encodeURIComponent(state.activeProjectId)}/sessions/take-ownership`, {
-        method: "POST", body: JSON.stringify({ peerId: destination.id, sessionId: session.id, sessionPath: session.path, sessionName: shortSessionTitle(session) }), quietStatuses: [503],
+        method: "POST", body: JSON.stringify({ peerId: destination.id, sessionId: session.id, sessionPath: session.path, sessionName: shortSessionTitle(session) }), quietStatuses: [409, 503],
       });
       state.activeNodeId = destination.id;
       if (state.preferencesLoaded) savePreferencesInBackground({ activeNodeId: destination.id });
       openSession(result.sessionPath, shortSessionTitle(session), false);
     } catch (error) {
       elements.chatNodeSelect.value = state.activeNodeId;
-      if (error.status === 503) toast(error.cause.message, 12000, "warning");
+      if (error.status === 409 || error.status === 503) toast(error.cause.message, 12000, "warning");
       else toast.error(error.message);
     }
     return;
