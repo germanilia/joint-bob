@@ -25,7 +25,7 @@ import {
 import type { RelayServer } from "./relay-server.js";
 import { RelayChannelError, RelayStream } from "./stream.js";
 import { PollClient, relayPollUrl, type FrameSocket } from "./poll.js";
-import { createMembership, deleteMembership, lastPeerRoutes, listMemberships, membership, membershipByOrigin, recordPeerRoute, recordRelayTransportEvent, updateMembership, type RelayMembership } from "./store.js";
+import { createMembership, deleteMembership, lastPeerRoutes, listMemberships, membership, membershipByOrigin, recordPeerRoute, recordRelayTransportEvent, SILENT_FALLBACK_DETAIL, updateMembership, websocketsWentSilent, type RelayMembership } from "./store.js";
 import { receiveRelayPolicy } from "./resource-policy.js";
 import { outsideBackground } from "../peer-presence.js";
 import { recordRelaySharingHeartbeat } from "../cluster-sharing-policy.js";
@@ -64,6 +64,14 @@ const SILENCE_LIMIT_MS = 90_000;
  * every test costs one silent stretch, while long-polling keeps working.
  */
 const SILENT_WEBSOCKET_RETRY_FACTOR = 6;
+/**
+ * A request waiting on a WebSocket pings the relay; no frame at all for this long means the link went silent.
+ * Through some VPNs a relay WebSocket stops delivering frames seconds after it opens. The silence limit noticed that
+ * only after 90 to 120 s, and every request and every retry of a conversation opening waited on the dead link.
+ */
+const PROBE_ANSWER_MS = 8_000;
+/** A silent fallback this recent is remembered across a restart, so the machine starts on long-polling. */
+const SILENT_MEMORY_MS = 12 * 60 * 60_000;
 /** How long a channel may take to open. A relay link that went silent never answers the open. */
 const CHANNEL_OPEN_MS = 15_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -88,6 +96,8 @@ export interface RuntimeHandlers {
   silenceLimitMs?: number;
   /** Override only in isolated transport tests. */
   channelOpenMs?: number;
+  /** Override only in isolated transport tests. */
+  probeAnswerMs?: number;
   /** Override only in isolated transport tests: multiplies every reconnect wait. */
   reconnectScale?: number;
 }
@@ -123,6 +133,8 @@ class RelayConnection {
   /** Polling because WebSockets went silent, not because they failed to open. */
   private silentFallback = false;
   private admittedAt = 0;
+  /** Pings the relay over the current WebSocket and ends the link if nothing comes back (PROBE_ANSWER_MS). */
+  private checkLink: (() => void) | undefined;
   hub: ChannelHub | undefined;
   readonly online = new Set<string>();
   connected = false;
@@ -141,6 +153,26 @@ class RelayConnection {
 
   constructor(private readonly runtime: RelayRuntime, readonly id: string) {
     this.usePoll = runtime.handlers.preferPoll === true;
+    // On a network where WebSockets went silent, a restart (every update is one) tried them again and lost minutes:
+    // two silent stretches of 90 to 120 s each before polling took over, with requests to peers hanging meanwhile.
+    if (!this.usePoll && websocketsWentSilent(runtime.db, id, SILENT_MEMORY_MS)) {
+      this.usePoll = true;
+      this.silentFallback = true;
+    }
+  }
+
+  /** A request is waiting on this link: find out now whether the relay still answers, not at the silence limit. */
+  probe(): void { this.checkLink?.(); }
+
+  /** On another network, what was learned about WebSockets on the last one no longer holds: test them again sooner. */
+  networkChanged(): void {
+    if (!this.silentFallback && !this.wentSilent) return;
+    this.silentFallback = false;
+    this.wentSilent = 0;
+    if (!this.websocketRetry) return;
+    clearTimeout(this.websocketRetry);
+    this.websocketRetry = undefined;
+    this.scheduleWebSocketRetry();
   }
 
   get membership(): RelayMembership | undefined { return membership(this.runtime.db, this.id); }
@@ -186,6 +218,8 @@ class RelayConnection {
       this.refreshWorkspaceLease(lastHeard);
       // A WebSocket still heard well past the silence limit works on this network again.
       if (transport === "websocket" && this.connected && ws === this.ws && lastHeard - this.admittedAt > silenceLimit * 2) {
+        // Recorded so that a restart no longer starts on long-polling (websocketsWentSilent).
+        if (this.wentSilent || this.silentFallback) this.record("websocket", "stable", "WebSocket stayed up past the silence limit");
         this.wentSilent = 0;
         this.silentFallback = false;
       }
@@ -199,8 +233,28 @@ class RelayConnection {
       }
     }, silenceLimit / 3);
     watchdog.unref();
+    let probe: NodeJS.Timeout | undefined;
+    const probeMs = this.runtime.handlers.probeAnswerMs ?? PROBE_ANSWER_MS;
+    this.checkLink = () => {
+      if (transport !== "websocket" || ws !== this.ws || !this.connected || probe) return;
+      const askedAt = Date.now();
+      try { (ws as WebSocket).ping(); } catch { return; }
+      let extended = false;
+      const judge = (): void => {
+        probe = undefined;
+        if (ws !== this.ws || lastHeard >= askedAt) return;
+        // This machine's own frames still queued: the ping may not have left yet, so give it one more stretch.
+        if (!extended && (ws as WebSocket).bufferedAmount > 0) { extended = true; probe = setTimeout(judge, probeMs); probe.unref(); return; }
+        silent = true;
+        failure = `No answer from the relay for ${Math.round(probeMs / 1000)} seconds while a request waited`;
+        ws.terminate();
+      };
+      probe = setTimeout(judge, probeMs);
+      probe.unref();
+    };
     ws.on("open", () => { opened = true; this.failedToOpen = 0; heard(); });
     ws.on("ping", heard);
+    ws.on("pong", heard);
     const handshake: AdmissionHandshake = { origin: current.origin, machineNonce: randomBytes(32).toString("base64url"), relayNonce: "", relayPublicKey: "" };
     ws.on("message", (data: Buffer | Buffer[], isBinary: boolean) => {
       heard();
@@ -219,6 +273,8 @@ class RelayConnection {
     });
     ws.on("close", (code?: number) => {
       clearInterval(watchdog);
+      if (probe) clearTimeout(probe);
+      probe = undefined;
       if (ws !== this.ws) return;
       if (!this.stopped && !this.retryingWebSocket) {
         const detail = failure || `Closed (${code ?? "unknown"})${opened ? " after opening" : " before opening"}`;
@@ -246,7 +302,7 @@ class RelayConnection {
           this.usePoll = true;
           this.silentFallback = true;
           this.wentSilent = 0;
-          this.record("poll", "fallback", "WebSocket went silent after opening");
+          this.record("poll", "fallback", SILENT_FALLBACK_DETAIL);
         }
       }
       this.teardown("Relay connection closed");
@@ -608,6 +664,7 @@ export class RelayRuntime extends EventEmitter {
   networkTick(slept: boolean, addresses = localAddressSignature()): number {
     const changed = addresses !== this.addresses;
     this.addresses = addresses;
+    if (changed) for (const connection of this.connections.values()) connection.networkChanged();
     if (!slept && !changed) return 0;
     let retried = 0;
     for (const connection of this.connections.values()) if (connection.retryIfUnreachable()) retried += 1;
@@ -760,6 +817,8 @@ export class RelayRuntime extends EventEmitter {
         transport: current === LOCAL_RELAY_ID ? "local" : this.connections.get(current)!.ws instanceof PollClient ? "poll" : "websocket",
       };
       route.hub.openWith(stream, nodeId, kind);
+      // Through some VPNs a WebSocket that opened stops delivering frames: find out now, not at the silence limit.
+      if (current !== LOCAL_RELAY_ID) this.connections.get(current)?.probe();
       return true;
     };
     // A relay that cannot reach the peer after all hands the stream to the next one.

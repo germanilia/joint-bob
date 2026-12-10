@@ -426,6 +426,21 @@ export function listRelayTransportEvents(db: DatabaseSync, id: string): RelayTra
     .all(id) as unknown as RelayTransportEvent[];
 }
 
+/** The detail of the event that moves a relay connection to long-polling because its WebSockets went silent. */
+export const SILENT_FALLBACK_DETAIL = "WebSocket went silent after opening";
+
+/**
+ * Whether WebSockets to this relay last ended in a silent fallback less than `withinMs` ago, with no WebSocket that
+ * stayed up since. A restart then starts on long-polling instead of losing minutes to silent WebSockets again.
+ */
+export function websocketsWentSilent(db: DatabaseSync, id: string, withinMs: number, at = Date.now()): boolean {
+  ensureRelaySchema(db);
+  const last = db.prepare(`SELECT event, at FROM relay_transport_events WHERE membership_id=?
+    AND ((event='fallback' AND detail=?) OR (transport='websocket' AND event='stable')) ORDER BY id DESC LIMIT 1`)
+    .get(id, SILENT_FALLBACK_DETAIL) as { event: string; at: string } | undefined;
+  return last?.event === "fallback" && at - Date.parse(last.at) < withinMs;
+}
+
 export function deleteMembership(db: DatabaseSync, id: string): void {
   db.prepare("DELETE FROM relay_transport_events WHERE membership_id=?").run(id);
   db.prepare("DELETE FROM relay_memberships WHERE id=?").run(id);
