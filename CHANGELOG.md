@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.7 — 2026-12-10
+
+- **Less work for every open window:** when a conversation changed anywhere (an agent writing on another machine, a run starting or ending), every open window reloaded the conversation list of the project it was showing, whichever project had changed. On the Mac that came about 40 times a minute. Now a window reloads its list only when its own project changed; the running list and the Inbox still follow every change.
+
 ## 2.367.6 — 2026-12-10
 
 - **Conversations on other machines open on a VPN:** a VPN such as Citrix blocks Tailscale, so every other machine is reached through a relay. The VPN lets a relay connection open, then stops delivering anything on it. Joint Bob noticed only after 90 to 120 seconds, and every open and every retry waited on the dead connection meanwhile. A conversation took 66 seconds to open, and others stopped at "Execution node connection timed out". Now a request that waits on a relay asks it for an answer, and a relay that stays silent for 8 seconds is replaced at once.
