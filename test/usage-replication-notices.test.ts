@@ -35,7 +35,8 @@ test("usage from another machine reaches the pages at most once per interval, ot
   broadcastReplicationInvalidations([event("conversation.record", "record"), event("usage.difficulty", "difficulty")] as never);
   assert.deepEqual(received, ["sessionsChanged"], "a changed conversation is announced at once");
   t.mock.timers.tick(USAGE_ANNOUNCE_MS);
-  assert.deepEqual(received, ["sessionsChanged", "projectsChanged"], "the notice already sent covers the usage waiting for it");
+  // The conversation's notice names its project, so pages showing another one skip it; the usage still reaches them.
+  assert.deepEqual(received, ["sessionsChanged", "projectsChanged", "sessionsChanged"], "the usage waiting still goes out once, with the interval");
 
   received.length = 0;
   t.mock.timers.tick(USAGE_ANNOUNCE_MS);

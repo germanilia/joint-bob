@@ -863,9 +863,14 @@ const INVALIDATION_HANDLERS = {
     if (state.activeProjectId) loadHiddenCronTasks(state.activeProjectId).catch((error) => console.warn("Could not load scheduled task visibility", error));
   },
   sessionsChanged: (payload) => {
-    refreshSessionsQuietly();
-    // A worktree that arrived by sync has no notice of its own; the list refresh picks it up.
-    refreshWorktreesSoon();
+    // A notice that names the projects it concerns (`projectIds`: those of them this page shows) leaves this project's
+    // list alone when it is not among them. A notice that names none may concern any project.
+    const named = Array.isArray(payload.projectIds) ? payload.projectIds : null;
+    if (!named || named.includes(state.activeProjectId)) {
+      refreshSessionsQuietly();
+      // A worktree that arrived by sync has no notice of its own; the list refresh picks it up.
+      refreshWorktreesSoon();
+    }
     // The two scans below list every project, and a running conversation sends a notice
     // about its own project every second. That project's list refresh reruns them itself
     // when its running or review set changes, so only other notices start them here.

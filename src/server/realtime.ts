@@ -136,11 +136,31 @@ export async function projectAudience(projectId: string): Promise<(payload: unkn
   return (payload) => { for (const socket of audience) send(socket, payload); };
 }
 export function broadcastSessionsChangedToAllProjects(): void { broadcastToAllClients({ type: "sessionsChanged" }); }
+/**
+ * Tells every page that conversations of these projects changed (of any project when undefined). Each page learns only
+ * which of the projects it shows are among them, never the others, and a page whose own project is not among them does
+ * not read its conversation list again. On 2026-12-10 these notices came about 40 times a minute from conversations
+ * running on other machines, named no project, and every open page read its own project's list again for each.
+ */
+function announceSessionsChanged(projectIds: Iterable<string> | undefined): void {
+  if (!projectIds) { announceToAllClients({ type: "sessionsChanged" }); return; }
+  const changed = new Set(projectIds);
+  const shown = new Map<WebSocket, Set<string>>();
+  const show = (socket: WebSocket, projectId: string): void => {
+    const projects = shown.get(socket) ?? new Set<string>();
+    projects.add(projectId);
+    shown.set(socket, projects);
+  };
+  for (const [projectId, clients] of watchClients) for (const client of clients) show(client, projectId);
+  for (const session of harnessSessions.values()) for (const client of session.clients) show(client, session.projectId);
+  for (const [socket, projects] of shown) send(socket, { type: "sessionsChanged", projectIds: [...projects].filter((id) => changed.has(id)) });
+}
 /** Tells every page that conversations changed, as above, but marks only the lists of the
     projects those conversations belong to (session-listing-revisions.ts). */
 export function announceConversationsChanged(conversations: Iterable<{ engine: string; sessionId: string }>): void {
-  conversationsChanged(conversations);
-  announceToAllClients({ type: "sessionsChanged" });
+  const list = [...conversations];
+  conversationsChanged(list);
+  announceSessionsChanged(conversationProjects(list));
 }
 /** Review notifications for the projects these conversations belong to; for every project when one cannot be placed. */
 export async function scheduleReviewNotificationsFor(conversations: Iterable<{ engine: string; sessionId: string }>): Promise<void> {
@@ -188,7 +208,14 @@ export function broadcastReplicationInvalidations(events: ReplicationBatch["even
   if (events.some((event) => event.entityType === "instructions.global")) markHarnessSessionsStale();
   const usage = events.filter((event) => USAGE_EVENTS.has(event.entityType));
   const immediate = replicationInvalidations(events.filter((event) => !USAGE_EVENTS.has(event.entityType)));
-  for (const type of immediate) { announceToAllClients({ type }); deferredUsageInvalidations.delete(type); }
+  // A review check names no project; every other event that changes conversations was placed above, or set `everywhere`.
+  const placedOnly = !everywhere && !events.some((event) => event.entityType === "control.reviewCheck");
+  for (const type of immediate) {
+    // Usage waiting for this notice is for every page's list, so a notice to some pages leaves it waiting.
+    if (type === "sessionsChanged" && placedOnly) { announceSessionsChanged(changed); continue; }
+    announceToAllClients({ type });
+    deferredUsageInvalidations.delete(type);
+  }
   deferUsageInvalidations(replicationInvalidations(usage).filter((type) => !immediate.includes(type)));
   if (events.some((event) => event.entityType === "conversation.record" && event.operation === "delete")) announceToAllClients({ type: "conversationsRemoved" });
 }
