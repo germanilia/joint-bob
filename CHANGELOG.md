@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.18 — 2026-12-10
+
+- **New worktrees are ready in about a quarter of the time:** a new worktree also gets a copy of the project's small git-ignored folders, meant for local settings. Folders of build or test output that stayed under 8 MiB were copied too: in Joint Bob's own project they were 6,600 of a new worktree's 9,590 files, and all of it was copied a second time as the worktree's starting snapshot. Ignored folders with more than 200 files are now left out like the large ones. The snapshot also copies several files at a time. Creating a Joint Bob worktree went from 8.3–9.2 seconds to 1.8–2.2 seconds, and from 20,574 files to 5,440.
+
 ## 2.367.17 — 2026-12-10
 
 - **The Inbox no longer offers Fork or Move or copy for Antigravity conversations:** 2.367.14 removed these entries from a conversation's own menu, but an Inbox row's menu still listed them, and choosing one failed with "That action is not available for this conversation". The Inbox now uses the same check: both entries appear only when the conversation's agents can copy its history.

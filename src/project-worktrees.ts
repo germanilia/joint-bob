@@ -25,6 +25,12 @@ const heavyDirectories = new Set<string>([...worktreeHeavyDirectories, WORKTREE_
 const MAX_FILE_BYTES = 1024 * 1024;
 /** An ignored folder bigger than this is a build output, cache or tool workspace, not local configuration. */
 const MAX_IGNORED_DIRECTORY_BYTES = 8 * 1024 * 1024;
+/**
+ * Nor is one with more files than this, however small they are. On 2026-12-10, test build folders of about 760 files
+ * each, and `dist`, stayed just under 8 MiB and made up 6,600 of a new Joint Bob worktree's 9,590 files. They were
+ * copied, then copied again into its baseline, and creation took 12-19 s.
+ */
+const MAX_IGNORED_DIRECTORY_FILES = 200;
 export const WORKTREE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // Vivid hues first: a worktree must stand out in the list, and slate reads as no colour.
 const DEFAULT_COLOR_ORDER: ProjectColor[] = ["teal", "violet", "amber", "blue", "magenta", "green", "red", "slate"];
@@ -475,9 +481,9 @@ export async function ensureWorktreeLocalFiles(projectPath: string, worktree: st
   return { envFiles, links };
 }
 
-/** True when the folder holds more than `limit` bytes; stops reading as soon as it does. */
-async function exceedsSize(folder: string, limit: number): Promise<boolean> {
-  let total = 0;
+/** True when the folder holds more than `bytes` bytes or `files` files; stops reading as soon as it does. */
+async function exceedsSize(folder: string, bytes: number, files: number): Promise<boolean> {
+  let total = 0, count = 0;
   const pending = [folder];
   while (pending.length) {
     const current = pending.pop()!;
@@ -485,8 +491,9 @@ async function exceedsSize(folder: string, limit: number): Promise<boolean> {
       const child = path.join(current, entry.name);
       if (entry.isDirectory()) pending.push(child);
       else if (entry.isFile()) {
+        if (++count > files) return true;
         total += (await fs.lstat(child).catch(() => null))?.size ?? 0;
-        if (total > limit) return true;
+        if (total > bytes) return true;
       }
     }
   }
@@ -511,8 +518,8 @@ async function copyRemoteBase(source: string, staging: string, gitEnvironment: N
   for (const entry of await ignoredPaths(source, gitEnvironment)) {
     const target = path.join(staging, entry);
     if (await lstatOrNull(target)) continue;
-    if (await exceedsSize(path.join(source, entry), MAX_IGNORED_DIRECTORY_BYTES)) {
-      console.info(`Worktree leaves out the ignored folder ${entry}: over ${MAX_IGNORED_DIRECTORY_BYTES / 1024 / 1024} MiB`);
+    if (await exceedsSize(path.join(source, entry), MAX_IGNORED_DIRECTORY_BYTES, MAX_IGNORED_DIRECTORY_FILES)) {
+      console.info(`Worktree leaves out the ignored folder ${entry}: over ${MAX_IGNORED_DIRECTORY_BYTES / 1024 / 1024} MiB or ${MAX_IGNORED_DIRECTORY_FILES} files`);
       continue;
     }
     await fs.cp(path.join(source, entry), target, { recursive: true, force: false, errorOnExist: false, filter: (file) => copyCandidate(source, file) });

@@ -9,6 +9,8 @@ export const TICKET_BASELINE_DIR = ".joint-bob-baseline";
 /** Staged merge tree and conflict state inside a worktree. */
 export const TICKET_MERGE_DIR = ".joint-bob-merge";
 
+/** Baseline files copied at once: enough to keep libuv's four file threads busy. */
+const BASELINE_COPIES = 8;
 const excludedDirectories = new Set([
   ".git", "node_modules", ".venv", "venv", "dist", "build", "coverage", "test-results", "playwright-report", ".pytest_cache", ".mypy_cache", ".ruff_cache", "__pycache__",
   ".joint-bob", ".joint-bob-attachments", ".pi-mobile-web", "logs",
@@ -64,25 +66,34 @@ export async function captureBaseline(workspace: string, allowed: (root: string,
   const baseline = path.join(workspace, TICKET_BASELINE_DIR);
   await fs.rm(baseline, { recursive: true, force: true });
   await fs.mkdir(baseline, { recursive: true });
-  const files: Record<string, { sha256: string; mode: number } | { symlink: true }> = {};
   // Walk the just-written copy, not the live source: concurrent edits to the
   // project during creation can otherwise leave workspace and baseline disagreeing.
-  for (const entry of await listTreeEntries(workspace)) {
-    const sourcePath = entry.path;
-    const top = path.relative(workspace, sourcePath).split(path.sep)[0];
-    if (top === TICKET_BASELINE_DIR || skipTopLevel.includes(top)) continue;
-    if (!allowed(workspace, sourcePath)) continue;
-    const relative = path.relative(workspace, sourcePath).split(path.sep).join("/");
-    if (entry.symlink) {
-      files[relative] = { symlink: true };
-      continue;
+  const entries = (await listTreeEntries(workspace)).filter((entry) => {
+    const top = path.relative(workspace, entry.path).split(path.sep)[0];
+    return top !== TICKET_BASELINE_DIR && !skipTopLevel.includes(top) && allowed(workspace, entry.path);
+  });
+  // Copied BASELINE_COPIES at a time, each folder made once. The manifest keeps the walk's order, so its digest
+  // does not depend on which copy finished first.
+  const recorded: Array<[string, { sha256: string; mode: number } | { symlink: true }]> = new Array(entries.length);
+  const folders = new Map<string, Promise<unknown>>();
+  let next = 0;
+  const copy = async (): Promise<void> => {
+    while (next < entries.length) {
+      const index = next++;
+      const sourcePath = entries[index].path;
+      const relative = path.relative(workspace, sourcePath).split(path.sep).join("/");
+      if (entries[index].symlink) { recorded[index] = [relative, { symlink: true }]; continue; }
+      const [bytes, info] = await Promise.all([fs.readFile(sourcePath), fs.stat(sourcePath)]);
+      const target = path.join(baseline, relative);
+      const folder = path.dirname(target);
+      if (!folders.has(folder)) folders.set(folder, fs.mkdir(folder, { recursive: true }));
+      await folders.get(folder);
+      await fs.writeFile(target, bytes, { mode: info.mode });
+      recorded[index] = [relative, { sha256: createHash("sha256").update(bytes).digest("hex"), mode: info.mode & 0o7777 }];
     }
-    const [bytes, info] = await Promise.all([fs.readFile(sourcePath), fs.stat(sourcePath)]);
-    const target = path.join(baseline, relative);
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(target, bytes, { mode: info.mode });
-    files[relative] = { sha256: createHash("sha256").update(bytes).digest("hex"), mode: info.mode & 0o7777 };
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(BASELINE_COPIES, entries.length) }, copy));
+  const files: Record<string, { sha256: string; mode: number } | { symlink: true }> = Object.fromEntries(recorded);
   const manifest = `${JSON.stringify({ version: 1, files }, null, 2)}\n`;
   await fs.writeFile(path.join(baseline, "manifest.json"), manifest);
   return createHash("sha256").update(manifest).digest("hex");
