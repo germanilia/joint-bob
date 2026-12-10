@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.367.25 — 2026-12-10
+
+- **A Claude conversation copied from another machine is listed even before that machine's folders are known here:** a Claude transcript was listed only when its working folder was one this machine knows for the project. A worktree conversation copied from another machine names that machine's worktree folder. Until the worktree's own files reached this machine, the listing dropped the transcript. Because the file was on disk, it did not show the conversation as a draft either, so moving the conversation here was refused with "Conversation was not found on the destination node". A conversation the project has a record of is now listed wherever it ran, as Pi conversations already were.
+- **A worktree conversation moves only once its worktree has arrived:** a conversation opened on a machine without its worktree ran in the project's own folder. Taking ownership of one now waits, saying which worktree is still synchronizing.
+
 ## 2.367.24 — 2026-12-10
 
 - **File sync can profile itself:** after a restart the file-sync worker kept a core busy for about six minutes, and nothing could say what it was doing. The server's own profile covers only its main thread. A file named `file-sync-cpu-profile.request` placed beside the log now makes the worker write `file-sync-cpu-profile.cpuprofile`. The file may hold the number of seconds to profile, at most 120. If the file is there before a restart, the profile covers the worker's start.

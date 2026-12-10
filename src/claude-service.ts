@@ -430,11 +430,15 @@ async function summarizeClaudeTranscript(project: SessionProjectPaths, filePath:
   // Opening a new chat writes only the automatic setup command. It is not a
   // conversation until the user has supplied a real prompt, but it can still be opened.
   if ((!facts.prompt && !project.includeUnstarted) || facts.internal || isInternalSession(path.basename(path.dirname(path.dirname(filePath))))) return null;
-  const projectCwds = sessionCwdSet(project);
-  if (![...facts.cwds].some((cwd) => projectCwds.has(cwd))) return null;
   const subagentParentId = path.basename(path.dirname(filePath)) === "subagents"
     ? path.basename(path.dirname(path.dirname(filePath)))
     : undefined;
+  // A conversation this project records belongs to it wherever it ran. One copied from another machine names that
+  // machine's folder (a worktree there, say), which this node may not know yet; dropped here, with its transcript on
+  // disk it was neither listed nor a draft, and a move to this node was refused as "not found".
+  const recorded = project.recordSessionIds?.includes(`claude:${subagentParentId ?? path.basename(filePath, ".jsonl")}`);
+  const projectCwds = sessionCwdSet(project);
+  if (!recorded && ![...facts.cwds].some((cwd) => projectCwds.has(cwd))) return null;
   return {
     id: subagentParentId ? `${subagentParentId}/${path.basename(filePath, ".jsonl")}` : path.basename(filePath, ".jsonl"),
     path: `claude:${filePath}`,

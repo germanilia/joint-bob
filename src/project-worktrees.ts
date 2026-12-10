@@ -4,7 +4,7 @@ import path from "node:path";
 import { getClusterNode } from "./cluster.js";
 import { mapWithConcurrency } from "./concurrency.js";
 import { conversationPrivacy } from "./conversation-privacy.js";
-import { syncConversationWorktrees } from "./conversation-records.js";
+import { getConversationRecord, syncConversationWorktrees, type ConversationWorktree } from "./conversation-records.js";
 import { managedHomePaths } from "./managed-home.js";
 import { applyMergeTransaction, recordMergeTransaction, rollbackMergeTransaction, type MergeOp } from "./merge-journal.js";
 import { useWorktreeFiles, worktreeFilesChanged, worktreeFolderRemoving, worktreeHasPendingFiles } from "./file-sync/facade.js";
@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import { execFile, spawn } from "./subprocess.js";
 import { captureBaseline, copyAllowed, listTreeEntries, TICKET_BASELINE_DIR, TICKET_MERGE_DIR } from "./task-workspaces.js";
 import { prepareTicketMerge, readBaseline } from "./ticket-merge-ops.js";
-import { PROJECT_COLORS, type ProjectColor, type ProjectRecord } from "./types.js";
+import { PROJECT_COLORS, type HarnessId, type ProjectColor, type ProjectRecord } from "./types.js";
 import { exportWorktreeBase, ignoredPaths, type WorktreeChanges, type WorktreeFileChange } from "./worktree-git.js";
 import { WORKTREE_META_DIR, worktreeBinaryExtensions, worktreeHeavyDirectories, worktreeLinkedDirectories } from "./worktree-filters.js";
 
@@ -383,6 +383,16 @@ export async function worktreeCopyNodeIds(worktree: ProjectWorktree): Promise<st
   const directory = path.join(worktree.path, WORKTREE_META_DIR, 'nodes');
   const entries = await fs.readdir(directory).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
   return entries.filter(file => file.endsWith('.json')).map(file => file.slice(0, -5));
+}
+
+/**
+ * The worktree a conversation works in when this node does not have it (its metadata has not arrived): opened here, the
+ * conversation would find no worktree and run in the project's own folder. Reads only; nothing is marked as used.
+ */
+export async function conversationWorktreeMissingHere(projectId: string, engine: HarnessId, sessionId: string, root = worktreeRoot()): Promise<ConversationWorktree | undefined> {
+  const worktree = (await getConversationRecord(projectId, engine, sessionId))?.worktree;
+  if (!worktree) return undefined;
+  return await readMetadata(expectedWorktreePath(projectId, worktree.id, root)) ? undefined : worktree;
 }
 
 export async function getProjectWorktree(projectId: string, worktreeId: string, root = worktreeRoot()): Promise<ProjectWorktree | undefined> {
