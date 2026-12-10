@@ -1,3 +1,4 @@
+import path from "node:path";
 import { isMainThread, parentPort, workerData, type MessagePort } from "node:worker_threads";
 import { z } from "zod";
 import { createWorkerCore, type CoreDeps, type FileSyncCore, type PeerResponse, type PeerTransport, type WorkerCore } from "./core.js";
@@ -8,6 +9,7 @@ import {
   type ServeHead,
 } from "./protocol.js";
 import { NONCE_TTL_MS } from "./signing.js";
+import { watchProfileRequests } from "./self-profile.js";
 import { systemClock } from "./types.js";
 
 /* The worker thread's entry: a port adapter around the core (FILE-SYNC design §5.1). Requests are
@@ -415,6 +417,7 @@ interface WorkerStart { nodeId: string; dataDir: string; watch?: boolean; /** Te
 const start = workerData as Partial<WorkerStart> | null;
 if (!isMainThread && parentPort && typeof start?.nodeId === "string" && typeof start.dataDir === "string" && start.manual !== true) {
   const { nodeId, dataDir, watch } = start;
+  watchProfileRequests(path.join(dataDir, "logs"));
   attachWorkerPort(parentPort, {
     nodeId,
     core: ({ transport, emit, origins }) => createWorkerCore({ nodeId, dataDir, clock: systemClock, random: Math.random, watch: watch !== false, transport, emit, origins }),

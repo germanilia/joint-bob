@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.24 — 2026-12-10
+
+- **File sync can profile itself:** after a restart the file-sync worker kept a core busy for about six minutes, and nothing could say what it was doing. The server's own profile covers only its main thread. A file named `file-sync-cpu-profile.request` placed beside the log now makes the worker write `file-sync-cpu-profile.cpuprofile`. The file may hold the number of seconds to profile, at most 120. If the file is there before a restart, the profile covers the worker's start.
+
 ## 2.367.23 — 2026-12-10
 
 - **Older conversations can move to another machine again:** machines offered each other only the 50 most recent conversations of each project, the number a history list shows. A conversation that dropped out of those before it was copied could never reach another machine, so moving it there was refused with "Wait for the conversation transcript to synchronize". The same limit hid older conversations from the checks a move and a file link make. Every conversation is offered and found now. The first time a machine runs this release, its peers copy the older conversations they were missing.
