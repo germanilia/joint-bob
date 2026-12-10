@@ -19,6 +19,7 @@ import { ChannelHub } from "../src/relay/hub.js";
 import { RelayStream, relayPeerOf } from "../src/relay/stream.js";
 import { streamBody } from "../src/response-stream.js";
 import { peerFetch, peerWebSocket, setRelayTransport } from "../src/relay/transport.js";
+import { PollClient } from "../src/relay/poll.js";
 import { beforePeerRequest, inBackground, markPeerUnreachable, PeerUnreachableError } from "../src/peer-presence.js";
 import { WebSocketServer } from "ws";
 import { ensurePeerEndpointSchema } from "../src/cluster-peer-endpoints.js";
@@ -556,10 +557,79 @@ test("a machine that cannot use WebSockets connects by long-polling and still re
   assert.equal((await inbound.json() as { echo: string; from: string }).echo, "pushed-to-poller");
 });
 
+// 2026-12-10: behind a VPN that silences WebSockets, the proxy in front of a relay answered a poll with 502 every few
+// minutes, and each one closed the whole session: every request and conversation open to that machine failed at once.
+test("long-polling keeps its channels through failed requests, even ones the relay had already answered", async () => {
+  const polled = await machine("flaky-proxy", () => [b.nodeId], { preferPoll: true });
+  polled.runtime.addWithToken(token("flaky-proxy"));
+  await eventually(() => assert.equal(listMemberships(polled.db)[0]?.status, "admitted"));
+  pin(polled, b);
+  pin(b, polled);
+  polled.runtime.refreshWatch();
+  await eventually(() => assert.ok(polled.runtime.hasRoute(b.nodeId)));
+  setRelayTransport(polled.runtime);
+  const id = listMemberships(polled.db)[0].id;
+  const connection = (polled.runtime as any).connections.get(id);
+  const client = connection.ws;
+  assert.equal(client.acks, true, "the relay agreed to acknowledgements");
+  // Every third request is acted on by the relay and its answer then lost: a receive whose frames the relay handed
+  // out, or a send it delivered. Sent again, neither may lose or repeat a frame, or the encrypted channels break.
+  const real = client.request.bind(client);
+  let calls = 0;
+  client.request = async (...args: unknown[]) => {
+    const answer = await real(...args);
+    calls += 1;
+    if (calls % 3 === 0) throw Object.assign(new Error("Relay poll failed (HTTP 502)"), { status: 502 });
+    return answer;
+  };
+  try {
+    const body = "x".repeat(300 * 1024);
+    const echoed = await peerFetch(`${virtualRelayUrl(b.nodeId)}/through-flaky-proxy`, { method: "POST", body });
+    assert.equal((await echoed.json() as { echo: string }).echo, body);
+    const big = await peerFetch(`${virtualRelayUrl(b.nodeId)}/big`);
+    assert.equal(Buffer.from(await big.arrayBuffer()).length, 40 * 64 * 1024);
+    assert.ok(calls >= 6, `${calls} requests`);
+    assert.equal(connection.ws, client, "one session carried everything");
+    const events = listRelayTransportEvents(polled.db, id);
+    assert.ok(events.some((entry) => entry.event === "interrupted"));
+    assert.ok(events.some((entry) => entry.event === "resumed"));
+    assert.ok(!events.some((entry) => entry.transport === "poll" && entry.event === "closed"));
+  } finally {
+    client.request = real;
+  }
+});
+
+test("against a relay that does not know acknowledgements, long-polling closes on a failed request as before", async () => {
+  const prototype = PollClient.prototype as unknown as { request: (query: string, ...rest: unknown[]) => Promise<unknown> };
+  const original = prototype.request;
+  // An older relay ignores `acks=1` and answers without it.
+  prototype.request = function (this: unknown, query: string, ...rest: unknown[]) { return original.call(this, query.replace("&acks=1", ""), ...rest); };
+  try {
+    const client = await machine("older-relay", () => [b.nodeId], { preferPoll: true, reconnectScale: 0.01 });
+    client.runtime.addWithToken(token("older-relay"));
+    await eventually(() => assert.equal(listMemberships(client.db)[0]?.status, "admitted"));
+    pin(client, b);
+    pin(b, client);
+    client.runtime.refreshWatch();
+    await eventually(() => assert.ok(client.runtime.hasRoute(b.nodeId)));
+    setRelayTransport(client.runtime);
+    const id = listMemberships(client.db)[0].id;
+    const connection = (client.runtime as any).connections.get(id);
+    const dropped = connection.ws;
+    assert.equal(dropped.acks, false);
+    dropped.request = () => Promise.reject(Object.assign(new Error("Relay poll failed (HTTP 502)"), { status: 502 }));
+    await peerFetch(`${virtualRelayUrl(b.nodeId)}/to-older-relay`, { method: "POST", body: "{}", signal: AbortSignal.timeout(5_000) }).catch(() => undefined);
+    await eventually(() => assert.ok(connection.ws && connection.ws !== dropped && connection.connected));
+    assert.ok(!listRelayTransportEvents(client.db, id).some((entry) => entry.event === "interrupted"));
+  } finally {
+    prototype.request = original;
+  }
+});
+
 // Background sync that found the relay gone reconnected inside its own context, and every request
 // that later arrived over that connection, a person's takeover included, was then refused peers as background sync.
 test("a relay connection that background sync found dead and reopened still takes ordinary requests", async () => {
-  const client = await machine("background-reconnect", () => [b.nodeId], { preferPoll: true, reconnectScale: 0.01 });
+  const client = await machine("background-reconnect", () => [b.nodeId], { preferPoll: true, reconnectScale: 0.01, pollRetryMs: 300 });
   client.runtime.addWithToken(token("background-reconnect"));
   await eventually(() => assert.equal(listMemberships(client.db)[0]?.status, "admitted"));
   pin(client, b);

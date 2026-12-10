@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.12 — 2026-12-10
+
+- **Connections over a VPN survive a dropped request:** where a VPN blocks WebSockets, a machine reaches the relay by sending ordinary web requests (long-polling). When one of those requests failed, even with a brief error from the proxy in front of the relay, the machine dropped the whole connection, and every open conversation and request to that machine failed at the same moment. On 2026-12-10 this happened every few minutes with the Contigos relay, and moving a conversation to Contigos failed after 93 seconds. The machine now retries a failed request for up to 30 seconds while the connection stays open. Both sides confirm what they received, so a retry never loses or repeats data. A relay that hasn't been updated works as before.
+
 ## 2.367.11 — 2026-12-10
 
 - **Moving a conversation to a machine that is away no longer raises an error report:** choosing another machine for a conversation, or taking ownership there, while that machine was briefly unreachable failed with "fetch failed" and sent an error report. It now shows a warning that names the machine and asks you to reopen the conversation to check which machine owns it, since a move that timed out may still have gone through.
