@@ -14,7 +14,7 @@ import { getOrCreateClusterIdentity, pinClusterPublicKey } from "../src/cluster-
 import { FRAME_DATA, decodeFrame, encodeControl, pairingCode, virtualRelayUrl } from "../src/relay/protocol.js";
 import { RelayServer } from "../src/relay/relay-server.js";
 import { RelayRuntime, localAddressSignature, relayReconnectDelay } from "../src/relay/runtime.js";
-import { createRelayToken, ensureRelaySchema, lastPeerRoutes, listMemberships, listRelayTransportEvents, recordRelayTransportEvent, relayMachine, saveServingSettings } from "../src/relay/store.js";
+import { createRelayToken, ensureRelaySchema, lastPeerRoutes, listMemberships, listRelayTransportEvents, recordRelayTransportEvent, relayMachine, saveServingSettings, SILENT_FALLBACK_DETAIL, websocketsWentSilent } from "../src/relay/store.js";
 import { ChannelHub } from "../src/relay/hub.js";
 import { RelayStream, relayPeerOf } from "../src/relay/stream.js";
 import { streamBody } from "../src/response-stream.js";
@@ -767,6 +767,85 @@ test("a WebSocket that opens and then goes silent, as through some VPNs, moves t
   assert.equal(silentWebSockets.length, 2, "two silent WebSockets in a row, then polling");
   await eventually(() => assert.ok(listRelayTransportEvents(client.db, id).some((entry) => entry.transport === "poll" && entry.event === "connected")));
   assert.equal((client.runtime as any).connections.get(id).usePoll, true);
+});
+
+test("a request waiting on a WebSocket that went silent finds out in seconds, not at the silence limit", async (t) => {
+  const other = await secondRelay();
+  const sockets: unknown[] = [];
+  const silenced = new Set<unknown>();
+  const original = other.server.handleUpgrade;
+  other.server.handleUpgrade = function (request, socket, head) {
+    sockets.push(socket);
+    const write = socket.write.bind(socket) as (...args: unknown[]) => boolean;
+    (socket as any).write = (...args: unknown[]) => {
+      if (!silenced.has(socket)) return write(...args);
+      // As through the VPN: the relay's frames are taken and never arrive.
+      const done = args.find((item) => typeof item === "function") as (() => void) | undefined;
+      if (done) process.nextTick(done);
+      return true;
+    };
+    return original.call(this, request, socket, head);
+  };
+  let q: Machine | undefined;
+  const p = await machine("probe-p", () => q ? [q.nodeId] : [], { probeAnswerMs: 1_000 });
+  t.after(() => { setRelayTransport(undefined); p.runtime.stop(); q?.runtime.stop(); other.close(); });
+  p.runtime.addWithToken(other.token("probe-p"));
+  await eventually(() => assert.equal(listMemberships(p.db)[0]?.status, "admitted"));
+  const linkOfP = sockets.at(-1);
+  q = await machine("probe-q", () => [p.nodeId]);
+  q.runtime.addWithToken(other.token("probe-q"));
+  await eventually(() => assert.equal(listMemberships(q!.db)[0]?.status, "admitted"));
+  pin(p, q);
+  p.runtime.refreshWatch();
+  await eventually(() => assert.ok(p.runtime.hasRoute(q!.nodeId)));
+  setRelayTransport(p.runtime);
+  const id = listMemberships(p.db)[0].id;
+  silenced.add(linkOfP);
+  const started = Date.now();
+  // The default silence limit is 90 s; the request's own ping finds the dead link.
+  await peerFetch(`${virtualRelayUrl(q.nodeId)}/into-the-silence`, {}, q.nodeId).then((response) => response.arrayBuffer(), () => undefined);
+  assert.ok(Date.now() - started < 6_000, `the request waited ${Date.now() - started} ms`);
+  assert.ok(listRelayTransportEvents(p.db, id).some((entry) => entry.transport === "websocket" && entry.event === "closed" && entry.detail.startsWith("No answer from the relay")));
+  await eventually(() => assert.ok(p.runtime.hasRoute(q!.nodeId)));
+  assert.equal((await peerFetch(`${virtualRelayUrl(q.nodeId)}/after-the-silence`, {}, q.nodeId)).status, 200, "the new link carries the next request");
+});
+
+test("a silent fallback is remembered for half a day, until a WebSocket stays up", () => {
+  const db = new DatabaseSync(":memory:");
+  ensureRelaySchema(db);
+  const id = randomUUID();
+  assert.equal(websocketsWentSilent(db, id, 60_000), false);
+  recordRelayTransportEvent(db, id, "poll", "fallback", SILENT_FALLBACK_DETAIL);
+  recordRelayTransportEvent(db, id, "poll", "connected");
+  assert.equal(websocketsWentSilent(db, id, 60_000), true);
+  assert.equal(websocketsWentSilent(db, id, 60_000, Date.now() + 120_000), false, "too long ago");
+  recordRelayTransportEvent(db, id, "websocket", "stable", "WebSocket stayed up past the silence limit");
+  assert.equal(websocketsWentSilent(db, id, 60_000), false);
+  assert.equal(websocketsWentSilent(db, randomUUID(), 60_000), false, "per relay");
+});
+
+test("after WebSockets went silent, a restart starts on long-polling, and another network tests them again sooner", async () => {
+  const c = await machine("remembers-silence", () => []);
+  c.runtime.addWithToken(token("remembers-silence"));
+  await eventually(() => assert.equal(listMemberships(c.db)[0]?.status, "admitted"));
+  const id = listMemberships(c.db)[0].id;
+  const restart = (): any => {
+    c.runtime.stop();
+    c.runtime = new RelayRuntime(c.db, c.nodeId, c.server, { knownPeers: () => [], peerOnline: () => undefined, membershipsChanged: () => undefined, nodeName: () => c.name }, new RelayServer(c.db, c.nodeId, () => c.name, () => undefined));
+    c.runtime.start();
+    return (c.runtime as any).connections.get(id);
+  };
+  recordRelayTransportEvent(c.db, id, "poll", "fallback", SILENT_FALLBACK_DETAIL);
+  let connection = restart();
+  assert.equal(connection.usePoll, true, "starts on long-polling");
+  assert.equal(connection.silentFallback, true, "and tests WebSockets rarely");
+  await eventually(() => assert.deepEqual([listRelayTransportEvents(c.db, id)[0].transport, listRelayTransportEvents(c.db, id)[0].event], ["poll", "connected"]));
+  c.runtime.networkTick(false, "en0=192.0.2.10");
+  assert.equal(connection.silentFallback, false, "on another network WebSockets are tested at the usual interval");
+  recordRelayTransportEvent(c.db, id, "websocket", "stable", "WebSocket stayed up past the silence limit");
+  connection = restart();
+  assert.equal(connection.usePoll, false, "a WebSocket that stayed up since is used again");
+  await eventually(() => assert.deepEqual([listRelayTransportEvents(c.db, id)[0].transport, listRelayTransportEvents(c.db, id)[0].event], ["websocket", "connected"]));
 });
 
 test("a request reaches only the peer the caller named, whatever URL it was given", async () => {

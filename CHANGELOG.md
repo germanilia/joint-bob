@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.367.5 — 2026-12-10
+
+- **Conversations on other machines open on a VPN:** a VPN such as Citrix blocks Tailscale, so every other machine is reached through a relay. The VPN lets a relay connection open, then stops delivering anything on it. Joint Bob noticed only after 90 to 120 seconds, and every open and every retry waited on the dead connection meanwhile. A conversation took 66 seconds to open, and others stopped at "Execution node connection timed out". Now a request that waits on a relay asks it for an answer, and a relay that stays silent for 8 seconds is replaced at once.
+- **An update no longer breaks the relays again on such a network:** each restart had forgotten that WebSockets go silent there, and lost about four minutes to silent connections before switching to the slower but working method. A machine now starts on the working method for half a day after that happened. When the network changes, or a WebSocket stays up again, it goes back to WebSockets.
+
 ## 2.367.4 — 2026-12-10
 
 - **Automations have their own Needs you, Running and To review:** runs that schedules, webhooks and assistant teams start were mixed into your own groups, so on the phone the morning and evening team runs filled the Inbox. They are now listed apart, under Automations need you, Automations running and Automations to review, after your own groups; each is shown only while it has something in it. The greeting and the Inbox badge still count everything that waits for you. By project, a project's "Automations & teams" line shows its own need-you, running and to-review counts.
