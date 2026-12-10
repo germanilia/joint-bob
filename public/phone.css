@@ -132,6 +132,7 @@
   body.focus-ui .ws-groups .ws-group + .ws-group { margin-top: 8px; }
   body.focus-ui .ws-lab { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 42px; padding: 10px 2px 4px; color: var(--heading); font: 400 17px/1.2 var(--serif); }
   body.focus-ui .ws-lab i { color: var(--muted); font: 500 13px/1 var(--sans); font-style: normal; }
+  body.focus-ui .ws-groups .ws-state-heading { position: sticky; top: 0; z-index: 2; height: 46px; padding-block: 0; background: var(--bg); }
   /* Filters hide part of what needs you, runs or waits for review: say so, and clear them in one tap. */
   body.focus-ui .ws-filter-note { display: flex; align-items: center; gap: 12px; margin: 4px 0 8px; padding: 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 12%, var(--field)); color: var(--text); font: 500 14px/1.35 var(--sans); }
   body.focus-ui .ws-filter-note span { flex: 1 1 auto; min-width: 0; }
@@ -185,6 +186,7 @@
   body.focus-ui :is(.project-card, .session-card) :is(span, small, p, em, time, b) { font-size: max(13px, 1em); }
   body.focus-ui :is(.project-card, .session-card) .project-sync-status { font-family: var(--sans); }
   body.focus-ui :is(.pin-button, .row-menu-button) { min-width: 44px; min-height: 44px; font-size: 13px; }
+  body.focus-ui .session-automations-heading { min-height: 44px; font-size: 14px; }
   body.focus-ui .project-card .project-sync-status, body.focus-ui .project-group-count { font-size: 13px; }
   body.focus-ui :is(#brandMark, #workspaceDashboardButton, [data-testid="workspace-dashboard-button"], .project-group-toggle) { min-width: 44px; min-height: 44px; }
   body.focus-ui #brandMark { display: grid; place-items: center; }

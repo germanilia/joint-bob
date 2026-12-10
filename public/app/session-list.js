@@ -1,4 +1,5 @@
 import { api, savePreferencesInBackground } from "./api.js";
+import { AUTOMATION_GROUPS } from "./automation-groups.js";
 import { chooseConversationFeedback } from "./conversation-feedback.js";
 import { openAutomationsFor, openNewAutomation } from "./control-automations.js";
 import { cardListedSession } from "./control-center.js";
@@ -146,10 +147,13 @@ export function renderSessions() {
   // The rows are made as the person scrolls to them (long-scroll.js): what is listed here are the entries, in order.
   const entries = [worktreesHeading()];
   let activeAt = -1;
-  const addRow = (row) => {
+  const addRow = (row, readRun = false) => {
     const active = sessionIsActive(row.session);
     if (active && activeAt < 0) activeAt = entries.length;
-    entries.push(() => sessionRow(row, active));
+    entries.push(() => {
+      const element = sessionRow(row, active);
+      return readRun ? readOnOpen(element, row.session) : element;
+    });
   };
   if (state.worktrees.length) entries.push(otherWorktreesSection(state.worktrees, otherWorktreesOpen));
   // One continuous list that scrolls; another project, search or filter is another list and starts at the top.
@@ -166,43 +170,57 @@ export function renderSessions() {
     draw();
     return;
   }
-  // What a schedule or a webhook started is one group at the end, closed until opened; a sub-agent stays with its parent.
-  const automationRows = [];
-  let root = null;
+  const runsByStatus = new Map();
+  let status = null;
   for (const row of rows) {
-    if (!row.depth) root = row.session;
-    if (root && isAutomationRun(root)) automationRows.push(row);
-    else addRow(row);
-  }
-  if (automationRows.length) {
-    const open = automationsOpen.has(project.id) || state.chatFilters.has("cron") || automationRows.some((row) => sessionIsActive(row.session));
-    entries.push(automationsHeading(project.id, automationRows, open));
-    if (open) for (const row of automationRows) {
-      const active = sessionIsActive(row.session);
-      if (active && activeAt < 0) activeAt = entries.length;
-      entries.push(() => readOnOpen(sessionRow(row, active), row.session));
+    // A sub-agent's row stays with the automation run that started it.
+    if (!row.depth) status = isAutomationRun(row.session) ? automationSessionStatus(row.session) : null;
+    if (!status) addRow(row);
+    else {
+      if (!runsByStatus.has(status)) runsByStatus.set(status, []);
+      runsByStatus.get(status).push(row);
     }
   }
+  if (runsByStatus.size) addAutomationSections(entries, project.id, runsByStatus, sessionIsActive, addRow);
   draw();
   showOpenConversation(list);
 }
 
-/** The projects whose Automations group is open, for this page's life. */
-const automationsOpen = new Set();
+function automationSessionStatus(session) {
+  if (session.guardianPending) return "needs-you";
+  if (session.doneAt) return "history";
+  if (session.turnRunning || session.waitActive) return "running";
+  if (session.pendingPromptCount || (session.reviewState === "needs_review" && session.autoRespond?.status === "stopped")) return "needs-you";
+  const status = sessionDisplayState(session);
+  if (status === "active" || status === "background") return "running";
+  return status === "review" ? "review" : "history";
+}
 
-function automationsHeading(projectId, rows, open) {
-  const fresh = rows.filter((row) => !row.depth && canMarkReviewed(row.session) && !row.session.running).length;
+const automationSections = [...AUTOMATION_GROUPS, { status: "history", title: "Automations" }];
+const automationSectionChoices = new Map();
+
+function addAutomationSections(entries, projectId, runsByStatus, sessionIsActive, addRow) {
+  for (const { status, title } of automationSections) {
+    const rows = runsByStatus.get(status) ?? [];
+    if (!rows.length) continue;
+    const key = `${projectId}:${status}`;
+    const open = automationSectionChoices.get(key) ?? (state.chatFilters.has("cron") || rows.some((row) => sessionIsActive(row.session)));
+    entries.push(automationsHeading(key, status, title, rows.filter((row) => !row.depth).length, open));
+    if (open) for (const row of rows) addRow(row, status === "review");
+  }
+}
+
+function automationsHeading(key, status, title, count, open) {
   const heading = document.createElement("button");
   heading.type = "button";
   heading.className = "ghost session-automations-heading";
-  heading.dataset.testid = "session-automations-group";
+  heading.dataset.testid = status === "history" ? "session-automations-group" : `session-automations-group-${status}`;
   heading.setAttribute("aria-expanded", String(open));
-  const runs = rows.filter((row) => !row.depth).length;
-  heading.textContent = `${open ? "▾" : "▸"} Automations · ${runs}${fresh ? ` · ${fresh} new` : ""}`;
-  heading.title = "Conversations that schedules and webhooks started. Opening one marks it read.";
+  heading.textContent = `${open ? "▾" : "▸"} ${title} · ${count}`;
   heading.addEventListener("click", () => {
-    if (!automationsOpen.delete(projectId)) automationsOpen.add(projectId);
+    automationSectionChoices.set(key, !open);
     renderSessions();
+    elements.sessionList.querySelector(`[data-testid="${heading.dataset.testid}"]`)?.focus({ preventScroll: true });
   });
   return heading;
 }

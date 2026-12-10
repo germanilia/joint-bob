@@ -12,6 +12,7 @@
 // listener, shortcut and test id stays with its element. Docs: docs/superpowers/specs/2026-11-10-ui-redo-paper-design.md.
 
 import { api } from "./api.js";
+import { AUTOMATION_GROUPS } from "./automation-groups.js";
 import { chordLabel, normalizeKeymap } from "../keymap.js";
 import { openAppearance, themeLabel } from "./appearance.js";
 import { currentControlView, showControlView } from "./control-views.js";
@@ -506,10 +507,7 @@ export const GROUPS = [
   { id: "needs-you", title: "Needs you", dot: "need", empty: "Nothing waits for you." },
   { id: "running", title: "Running", dot: "run", empty: "Nothing is running." },
   { id: "review", title: "To review", dot: "rev", empty: "Nothing to review." },
-  // The same three for what teams, schedules and webhooks started, so their runs never crowd the person's own (`status` is the column).
-  { id: "automations-needs-you", status: "needs-you", automations: true, title: "Automations need you", dot: "need", empty: "No automation waits for you." },
-  { id: "automations-running", status: "running", automations: true, title: "Automations running", dot: "run", empty: "No automation is running." },
-  { id: "automations-review", status: "review", automations: true, title: "Automations to review", dot: "rev", empty: "No automation run to review." },
+  ...AUTOMATION_GROUPS,
   // Every other conversation of every project, so the Inbox leaves nothing out (the server lists them with the board).
   { id: "scheduled", title: "Scheduled", dot: "sch", empty: "No scheduled runs." },
   { id: "earlier", title: "Earlier", dot: "old", empty: "No earlier conversations." },
@@ -921,7 +919,7 @@ export function useNeedCards(render) {
 }
 
 /** A group's heading is a button that folds the group away; the choice is kept in this browser, on the phone and the desktop. */
-function sectionHeading(id, title, count, collapsed) {
+function sectionHeading(id, title, count, collapsed = collapsedGroups.has(id), key = id) {
   const label = document.createElement("div");
   label.className = "ws-lab ws-state-heading";
   const name = document.createElement("span");
@@ -934,11 +932,12 @@ function sectionHeading(id, title, count, collapsed) {
   toggle.append(name, count);
   toggle.addEventListener("click", () => {
     const hadFocus = document.activeElement === toggle;
-    if (collapsed) collapsedGroups.delete(id);
-    else collapsedGroups.add(id);
+    if (!collapsedGroups.delete(key)) collapsedGroups.add(key);
     try { localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify([...collapsedGroups])); } catch { /* the choice lasts the page */ }
     renderGroups();
-    if (hadFocus) groupsHost.querySelector(`[data-testid="${toggle.dataset.testid}"]`)?.focus({ preventScroll: true });
+    const heading = groupsHost.querySelector(`[data-testid="${toggle.dataset.testid}"]`);
+    if (phoneHomeShown() && !collapsed) heading?.scrollIntoView({ block: "nearest" });
+    if (hadFocus) heading?.focus({ preventScroll: true });
   });
   label.append(toggle);
   return label;
@@ -951,13 +950,12 @@ function prependPinned(pins, chunked) {
   section.dataset.group = "pinned";
   section.dataset.testid = "workspace-group-pinned";
   const phone = phoneHomeShown();
-  const collapsed = collapsedGroups.has("pinned");
   const count = Object.assign(document.createElement("i"), { textContent: String(pins.length) });
-  const label = sectionHeading("pinned", "Pinned", count, collapsed);
+  const label = sectionHeading("pinned", "Pinned", count);
   if (!phone) label.append(showAllButton("pinned", "Pinned", pins.length));
   section.append(label);
   groupsHost.prepend(section);
-  if (!collapsed) for (const card of pins) chunked.push({ make: () => cardRow(card, groupOfCard(card), "workspace-group-row", true, false), into: section });
+  if (!collapsedGroups.has("pinned")) for (const card of pins) chunked.push({ make: () => cardRow(card, groupOfCard(card), "workspace-group-row", true, false), into: section });
 }
 
 function showAllButton(id, title, count) {
@@ -1043,9 +1041,9 @@ function renderGroups(refit = true) {
   const scroll = groupsHost.scrollTop;
   const chunked = [];
   groupsHost.replaceChildren(...GROUPS.map((group, index) => {
-    // The Automations groups are drawn only when there is something in them, and not while automations are hidden (the
-    // phone's note still counts what that hides).
-    if (group.automations && (!groupCards[index].length || (automationsHidden() && !counts[index]))) return null;
+    // Keep the phone's automation headings in place even at zero. Hide automations can still remove them;
+    // the filter note counts hidden runs, and team alerts remain visible.
+    if (group.automations && ((!phone && !groupCards[index].length) || (automationsHidden() && !counts[index]))) return null;
     const section = document.createElement("section");
     section.className = "ws-group";
     section.dataset.group = group.id;
@@ -1059,8 +1057,11 @@ function renderGroups(refit = true) {
       count.title = `Matching filters: ${counts[index]} of ${total} conversations`;
       count.setAttribute("aria-label", count.title);
     }
-    const collapsed = collapsedGroups.has(group.id);
-    const label = sectionHeading(group.id, group.title, count, collapsed);
+    // The phone has no preview limit. Start these sections folded without changing desktop choices.
+    const phoneFold = phone && group.automations;
+    const foldKey = phoneFold ? `phone-open:${group.id}` : group.id;
+    const collapsed = Boolean(phoneFold) !== collapsedGroups.has(foldKey);
+    const label = sectionHeading(group.id, group.title, count, collapsed, foldKey);
     const snoozed = group.id === "needs-you" ? cardsIn(SNOOZED.id).length : 0;
     if (snoozed) {
       const link = document.createElement("button");
@@ -1090,13 +1091,13 @@ function renderGroups(refit = true) {
     return section;
   }).filter(Boolean));
   const folders = teamFolders();
-  if (folders.length) {
+  if (folders.length || (phone && !automationsHidden())) {
     const section = document.createElement("section");
     section.className = "ws-group ws-folders";
     section.dataset.testid = "workspace-team-folders";
     const foldersCollapsed = collapsedGroups.has(TEAM_FOLDERS_GROUP);
     const foldersCount = Object.assign(document.createElement("i"), { textContent: String(folders.length) });
-    section.append(sectionHeading(TEAM_FOLDERS_GROUP, "Automations & teams", foldersCount, foldersCollapsed));
+    section.append(sectionHeading(TEAM_FOLDERS_GROUP, "Automations & teams", foldersCount));
     if (!foldersCollapsed) for (const folder of folders) {
       const row = document.createElement("button");
       row.type = "button";

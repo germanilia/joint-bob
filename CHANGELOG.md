@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.13 — 2026-12-10
+
+- **Mobile Inbox keeps automations and teams separate:** the automation status sections start collapsed, keep their counts visible, and stay labeled as you scroll. Each project's conversation list also separates automation runs that need attention, are running, or are ready for review from older runs.
+
 ## 2.367.12 — 2026-12-10
 
 - **Connections over a VPN survive a dropped request:** where a VPN blocks WebSockets, a machine reaches the relay by sending ordinary web requests (long-polling). When one of those requests failed, even with a brief error from the proxy in front of the relay, the machine dropped the whole connection, and every open conversation and request to that machine failed at the same moment. On 2026-12-10 this happened every few minutes with the Contigos relay, and moving a conversation to Contigos failed after 93 seconds. The machine now retries a failed request for up to 30 seconds while the connection stays open. Both sides confirm what they received, so a retry never loses or repeats data. A relay that hasn't been updated works as before.
