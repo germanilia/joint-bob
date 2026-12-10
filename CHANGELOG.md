@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.2 — 2026-12-10
+
+- **A machine's late running-state update is no longer reported as an error:** machines tell each other every two seconds which conversations they are running. When one of those updates arrived more than a minute after it was put together, for example from a machine that paused or went to sleep in between, the receiving machine refused it, as it should, but answered with a server error and sent an error report. It now refuses it as a bad request and logs a warning. The sender's next update, two seconds later, is applied as before.
+
 ## 2.367.1 — 2026-12-10
 
 - **Start now on a queued message no longer fails while an interrupted turn resumes:** after an update or restart, Joint Bob resumes the turn it interrupted. Pressing Start now on a queued message during that resumed turn stopped it as asked, but then showed "Stopped to run the queued prompt you started now" as an error, sent an error report, and paused the queue, so the message did not start until Start now was pressed again. Stopping the resumed turn this way is now treated like stopping any other turn for a queued message: no error is shown and the message starts as soon as the turn has stopped. A resumed turn that fails on its own still shows the error and pauses the queue.
