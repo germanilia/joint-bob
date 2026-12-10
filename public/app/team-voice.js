@@ -2,11 +2,14 @@
 // until it is tapped again, with the time so far and a way to cancel; and the player for an answer read back.
 import { apiBlob } from './api.js';
 import { makeButton, makeNode } from './relay-ui.js';
+import { toast } from './shell.js';
 
 /** A recording stops by itself here, far under the server's 10 MB. */
 const MAX_SECONDS = 300;
 /** A press held this long records only while held; a shorter one records until the button is tapped again. */
 const HOLD_MS = 450;
+/** getUserMedia refusals that come from the person or their device, not from Joint Bob. */
+const PERSON_SETTLED = new Set(['NotAllowedError', 'NotFoundError']);
 
 export const canRecord = () => Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
 
@@ -84,7 +87,11 @@ export function createVoiceRecorder(row, { onRecorded, fail }) {
     starting = attempt;
     attempt.done = start(attempt).catch(error => {
       if (starting === attempt) starting = null;
-      fail(new Error(`The microphone could not be used: ${error.message}`));
+      const message = `The microphone could not be used: ${error.message}`;
+      // Refusing or dismissing the browser's microphone prompt, or having no microphone, is for the person to settle:
+      // a warning, not a reported error.
+      if (PERSON_SETTLED.has(error.name)) toast(message, 8000, 'warning');
+      else fail(new Error(message));
     });
   };
   // Leaving the page never keeps the microphone on.
