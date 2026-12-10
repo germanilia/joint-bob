@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.367.4 — 2026-12-10
+
+- **Automations have their own Needs you, Running and To review:** runs that schedules, webhooks and assistant teams start were mixed into your own groups, so on the phone the morning and evening team runs filled the Inbox. They are now listed apart, under Automations need you, Automations running and Automations to review, after your own groups; each is shown only while it has something in it. The greeting and the Inbox badge still count everything that waits for you. By project, a project's "Automations & teams" line shows its own need-you, running and to-review counts.
+- **Hide automations also hides assistant teams' conversations and webhook runs:** it hid only the runs of schedules. A team's alert (a proposal or an access request) stays, since it waits for you, and the phone's note still counts what the filter hides.
+
 ## 2.367.3 — 2026-12-10
 
 - **A Claude message no longer fails with "Unexpected end of JSON input" when its machine is busy:** before a queued Claude message starts, Joint Bob asks Claude whether that machine is signed in. When the machine froze for longer than that check's 10 seconds, the check's answer could be lost even though Claude had already answered that it was signed in. The message then failed with "SyntaxError: Unexpected end of JSON input" and sent an error report. An answer that says signed in now counts even when its details were lost, and the message starts.
