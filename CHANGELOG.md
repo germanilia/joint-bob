@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.16 — 2026-12-10
+
+- **Leaving during a conversation transfer no longer raises an error report:** closing the page or the request while a conversation was moving to this machine cancelled the transfer, as intended, but the cancellation was then reported as an unexpected server error ("Transfer cancelled by the caller"). Nobody is waiting for that answer, so it is now only noted in the log.
+
 ## 2.367.15 — 2026-12-10
 
 - **A refused ownership move no longer raises an error report:** forcing ownership, taking ownership, or moving a conversation to another machine while that machine could not accept it yet (for example, its copy of the conversation had not finished synchronizing, or a turn was still running) showed an error toast and sent an error report. The machine's answer, such as "Wait for the conversation transcript to synchronize before forcing ownership", now shows as a warning, since it tells you what to wait for.

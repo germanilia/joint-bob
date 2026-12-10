@@ -1006,27 +1006,36 @@ function takeoverSignal(response: import("express").Response): AbortSignal {
   return controller.signal;
 }
 
+/** The caller closed the request mid-transfer: nobody is waiting for the answer, so this is not a fault. */
+function callerLeftTakeover(request: import("express").Request, signal: AbortSignal, error: unknown): boolean {
+  if (!signal.aborted) return false;
+  console.warn(`${request.method} ${request.path} stopped after the caller closed the request: ${error instanceof Error ? error.message : String(error)}`);
+  return true;
+}
+
 app.post(["/api/cluster/sessions/take-ownership", "/api/cluster/v2/runtime/sessions/take-ownership"], async (request, response, next) => {
+  const signal = takeoverSignal(response);
   try {
     if (!response.locals.machineAuth) { sendError(response, 401, "Unauthorized"); return; }
     if (!await peerMayRunHere(response.locals.machineNodeId, "conversations")) { sendError(response, 403, "This node does not accept runs from other nodes"); return; }
     const payload = routedSessionTakeOwnershipSchema.parse(request.body);
     const project = await getProject(payload.projectId);
     if (!project) { sendError(response, 404, "Project not found"); return; }
-    response.json(await takeLocalSessionOwnership(project, payload, false, takeoverSignal(response)));
+    response.json(await takeLocalSessionOwnership(project, payload, false, signal));
   } catch (error) {
+    if (callerLeftTakeover(request, signal, error)) return;
     if (error instanceof ConversationTransferError) { sendError(response, 409, error.message); return; }
     next(error);
   }
 });
 
 app.post("/api/projects/:projectId/sessions/take-ownership", async (request, response, next) => {
+  const signal = takeoverSignal(response);
   try {
     const project = await getProject(request.params.projectId);
     if (!project) { sendError(response, 404, "Project not found"); return; }
     const payload = sessionTakeOwnershipSchema.parse(request.body);
     const local = await getClusterNode();
-    const signal = takeoverSignal(response);
     if (payload.peerId === local.id) { response.json(await takeLocalSessionOwnership(project, { ...payload, projectId: project.id }, false, signal)); return; }
     const peer = await getRuntimePeer(payload.peerId);
     if (!peer) { sendError(response, 404, "Peer not found"); return; }
@@ -1043,6 +1052,7 @@ app.post("/api/projects/:projectId/sessions/take-ownership", async (request, res
     }
     response.status(routed.status).json(await routed.json());
   } catch (error) {
+    if (callerLeftTakeover(request, signal, error)) return;
     if (error instanceof ConversationTransferError) { sendError(response, 409, error.message); return; }
     next(error);
   }
