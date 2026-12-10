@@ -58,6 +58,33 @@ test("recorded shared transcripts join the listing without replacing its cached 
   assert.equal(scans.mock.callCount(), 1, "record discovery must not evict the scope it was discovered from");
 });
 
+test("a recorded transcript written elsewhere is offered to the kept scopes once, and again when it changes", async (t) => {
+  const project = { id: randomUUID(), name: "Recorded elsewhere", path: path.join(os.homedir(), randomUUID()) };
+  const sessionId = randomUUID();
+  // Its folder is another machine's, so no scope of this project lists it; only the record binds it here.
+  const piPath = path.join(os.homedir(), ".pi/agent/sessions", `${sessionId}.jsonl`);
+  const message = (text: string, at: string) => JSON.stringify({ type: "message", id: `${sessionId}-${text}`, parentId: null, timestamp: at, message: { role: "user", content: [{ type: "text", text }], timestamp: Date.parse(at) } });
+  const started = new Date(Date.now() - 60_000).toISOString();
+  await mkdir(path.dirname(piPath), { recursive: true });
+  await writeFile(piPath, `${JSON.stringify({ type: "session", version: 3, id: sessionId, cwd: "/home/twin/project", timestamp: started })}\n${message("first", started)}\n`);
+  await ensureConversationRecord(project.id, "pi", sessionId, "fixture-node");
+  t.after(async () => { clearHarnessSessionCache(project.id); await rm(piPath); });
+  const pi = listHarnesses().find((adapter) => adapter.id === "pi")!;
+  const refreshes = t.mock.method(pi.sessions, "refresh");
+  // The kept scopes are offered the transcript without the record's widened scope; the listing's own summary has it.
+  const offers = () => refreshes.mock.calls.filter((call) => !(call.arguments[0] as { recordSessionIds?: string[] }).recordSessionIds?.length).length;
+  for (let listing = 0; listing < 3; listing++) assert.equal((await listHarnessSessions(project)).find((session) => session.id === sessionId)?.path, piPath);
+  assert.equal(offers(), 1, "a transcript still outside every scope is not offered again on every listing");
+
+  // It grows here (the conversation moved to this machine) and the watcher reports it: the listing shows the new activity.
+  const later = new Date().toISOString();
+  await writeFile(piPath, `${message("second", later)}\n`, { flag: "a" });
+  await refreshHarnessSessions(project.id, [piPath]);
+  refreshes.mock.resetCalls();
+  for (let listing = 0; listing < 2; listing++) assert.equal((await listHarnessSessions(project)).find((session) => session.id === sessionId)?.updatedAt, later);
+  assert.equal(offers(), 1, "after a reported change the next listing offers it again, once");
+});
+
 test("records without a transcript here do not walk the transcript folders on every listing", async (t) => {
   const project = { id: randomUUID(), name: "Records elsewhere", path: path.join(os.homedir(), randomUUID()) };
   const sessionId = randomUUID();

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.22 — 2026-12-10
+
+- **Conversation lists cost less to rebuild, so machines in a busy project stay responsive:** a project's conversation records can name transcripts that were written on another machine, outside every folder the project lists. Every rebuild of the project's list handed all of them to the kept list again, though they could never join it, and re-read each one. In the Contigos project that was about 1,000 transcripts per rebuild, and the rebuilds took a tenth of the Mac's CPU. Each such transcript is now handed over once, and again only after it changes. A Pi transcript nothing has changed since it was last read is no longer reopened. In a test with 1,000 such transcripts a rebuild went from 110–200 ms to 38–49 ms.
+
 ## 2.367.21 — 2026-12-10
 
 - **Only a caller's own cancellation of a conversation transfer is treated as quiet:** 2.367.16 stopped reporting an error when the page closed during a transfer, but it also silenced any other failure that happened after that moment. Now only the cancellation the caller caused is logged as a warning; every other failure of the transfer is still reported.

@@ -638,6 +638,11 @@ interface PiTranscriptSummaryState {
 
 const PI_SUMMARY_TAIL_BYTES = 512;
 const piTranscriptSummaryCache = new Map<string, PiTranscriptSummaryState>();
+/** The file as it was when its kept summary was read: identity, size, modification and status change times. */
+const piTranscriptStamps = new Map<string, string>();
+function piTranscriptStamp(info: { dev: number; ino: number; size: number; mtimeMs: number; ctimeMs: number }): string {
+  return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+}
 
 /** Bump when the summary fields or how they are derived change, so old stored ones are ignored. */
 const PI_SUMMARY_KIND = "pi-summary-v1";
@@ -696,6 +701,11 @@ function newPiSummaryState(header: UnknownRecord, identity: string, birthtime: D
 
 async function readPiSummaryState(filePath: string): Promise<PiTranscriptSummaryState | null> {
   const resolved = path.resolve(filePath);
+  // A transcript nothing has written to or touched since it was last read is not opened again: listings summarize
+  // every transcript they keep, and a project's records can name a thousand written elsewhere. The status change
+  // time is part of the check because a rewrite can keep the size and put the modification time back.
+  const kept = piTranscriptSummaryCache.get(resolved);
+  if (kept && piTranscriptStamps.get(resolved) === piTranscriptStamp(await stat(resolved))) return kept;
   const file = await open(resolved, "r");
   try {
     const info = await file.stat();
@@ -721,6 +731,7 @@ async function readPiSummaryState(filePath: string): Promise<PiTranscriptSummary
     if (completeBytes) state.tail = Buffer.from(buffer.subarray(Math.max(0, completedEnd - PI_SUMMARY_TAIL_BYTES), completedEnd));
     applyPiSummaryRecords(state, records);
     piTranscriptSummaryCache.set(resolved, state);
+    piTranscriptStamps.set(resolved, piTranscriptStamp(info));
     if (!cached || cached.identity !== state.identity || cached.size !== state.size || cached.modifiedAt !== state.modifiedAt) {
       storeTranscriptSummary(PI_SUMMARY_KIND, resolved, { ...state, tail: state.tail.toString("base64") });
     }
@@ -737,6 +748,7 @@ async function summarizePiTranscript(filePath: string, scope: PiListingScope): P
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       piTranscriptSummaryCache.delete(path.resolve(filePath));
+      piTranscriptStamps.delete(path.resolve(filePath));
       forgetTranscriptSummary(PI_SUMMARY_KIND, path.resolve(filePath));
       return null;
     }
