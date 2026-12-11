@@ -758,7 +758,10 @@ export class BrowserRuntime {
       case "click": await page.mouse.click(command.x, command.y, { button: command.button, clickCount: command.clickCount }); break;
       case "key": await page.keyboard.press(command.key); break;
       case "text": await page.keyboard.insertText(command.text); break;
-      case "scroll": await page.mouse.wheel(command.x, command.y); break;
+      case "scroll":
+        if (command.pointerX !== undefined && command.pointerY !== undefined) await page.mouse.move(command.pointerX, command.pointerY);
+        await page.mouse.wheel(command.x, command.y);
+        break;
       case "setViewport":
         await page.setViewportSize({ width: command.width, height: command.height });
         session.viewportOverrides.add(page);

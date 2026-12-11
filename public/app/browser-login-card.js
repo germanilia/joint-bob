@@ -19,14 +19,13 @@ export function createBrowserLoginCard(host, { api, session: initial, isCurrent,
   );
   const content = node("div", { class: "browser-login-card-content" });
   content.append(
-    header,
     node("p", { "data-testid": "browser-login-origin", class: "browser-login-card-origin" }),
     node("p", { class: "browser-login-card-privacy" }, "Credentials go directly to your browser—not into this conversation."),
     node("p", { "data-testid": "browser-login-status", role: "status", "aria-live": "polite" }, "Connecting to sign-in…"),
     node("form", { "data-testid": "browser-login-form" }),
     footer,
   );
-  host.replaceChildren(content);
+  host.replaceChildren(header, content);
   const get = id => host.querySelector(`[data-testid="browser-login-${id}"]`);
   const form = get("form"), status = get("status"), done = get("done");
   const current = () => !disposed && isCurrent();

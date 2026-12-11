@@ -485,11 +485,11 @@ test("a finger drag on the remote screen scrolls the remote page", { timeout: 12
 
   const login = await signIn(environment, node);
   await page.context().addCookies(login.cookie.split("; ").map(cookie => ({ name: cookie.slice(0, cookie.indexOf("=")), value: cookie.slice(cookie.indexOf("=") + 1), url: node.url })));
+  await page.setViewportSize({ width: 412, height: 730 });
   await page.goto(node.url);
   await page.locator("#projectList").getByText("Internal Assistant", { exact: true }).click();
   await page.locator("#sessionList .list-row").filter({ has: page.locator("strong", { hasText: "Short one" }) }).first().click();
   await page.locator("#sessionTitle").filter({ hasText: "Short one" }).waitFor();
-  await page.setViewportSize({ width: 412, height: 730 });
 
   const activeIdentity = await page.evaluate(async () => { const { state } = await import("/app/state.js"); return { projectId: state.activeProjectId, engine: state.engine, conversationId: state.activeConversationId || state.activeSessionId, appNodeId: state.conversationLock?.nodeId || state.activeNodeId }; });
   Object.assign(session, activeIdentity);
@@ -519,6 +519,8 @@ test("a finger drag on the remote screen scrolls the remote page", { timeout: 12
   assert.ok(scrolls.length > 0, "a finger drag must send remote scroll commands");
   const total = scrolls.reduce((sum, m) => sum + m.command.y, 0);
   assert.ok(total > 0, `an upward swipe must scroll the page downward (total deltaY ${total})`);
+  assert.ok(scrolls.every(m => Number.isFinite(m.command.pointerX) && Number.isFinite(m.command.pointerY)), "scrolls must target the touched region, not the remote browser's last mouse position");
+  assert.ok(scrolls.every(m => m.command.pointerX >= 0 && m.command.pointerX <= frameWidth && m.command.pointerY >= 0 && m.command.pointerY <= frameHeight));
 });
 
 // A finger drag fires touchmove ~60 times a second. Sending one command per

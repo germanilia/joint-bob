@@ -787,7 +787,10 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     if (!canType() || (document.activeElement !== screen && document.activeElement !== typing)) return;
     event.preventDefault();
     const multiplier = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? frameSize?.height || 800 : 1;
-    sendInput({ action: "scroll", x: Math.max(-20000, Math.min(20000, event.deltaX * multiplier)), y: Math.max(-20000, Math.min(20000, event.deltaY * multiplier)) });
+    const rect = screen.getBoundingClientRect();
+    sendInput({ action: "scroll", x: Math.max(-20000, Math.min(20000, event.deltaX * multiplier)), y: Math.max(-20000, Math.min(20000, event.deltaY * multiplier)),
+      pointerX: Math.max(0, Math.min(frameSize.width, (event.clientX - rect.left) / rect.width * frameSize.width)),
+      pointerY: Math.max(0, Math.min(frameSize.height, (event.clientY - rect.top) / rect.height * frameSize.height)) });
   }, { passive: false });
   // Phones never emit wheel events, so a finger drag on the remote screen must
   // become remote scroll commands. A small dead zone keeps taps as clicks.
@@ -807,7 +810,7 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     scrollTimer = 0; lastScrollAt = Date.now();
     const delta = pendingScroll; pendingScroll = null;
     if (!delta || (!Math.round(delta.x) && !Math.round(delta.y))) return;
-    sendInput({ action: "scroll", x: Math.max(-20000, Math.min(20000, delta.x)), y: Math.max(-20000, Math.min(20000, delta.y)) });
+    sendInput({ action: "scroll", x: Math.max(-20000, Math.min(20000, delta.x)), y: Math.max(-20000, Math.min(20000, delta.y)), pointerX: delta.pointerX, pointerY: delta.pointerY });
   }
   function scheduleScroll() {
     if (scrollTimer) return;
@@ -823,6 +826,9 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     pendingScroll = pendingScroll || { x: 0, y: 0 };
     pendingScroll.x += (touchScroll.x - touch.clientX) * scale;
     pendingScroll.y += (touchScroll.y - touch.clientY) * scale;
+    const rect = screen.getBoundingClientRect();
+    pendingScroll.pointerX = Math.max(0, Math.min(frameSize.width, (touch.clientX - rect.left) * scale));
+    pendingScroll.pointerY = Math.max(0, Math.min(frameSize.height, (touch.clientY - rect.top) * scale));
     touchScroll.x = touch.clientX; touchScroll.y = touch.clientY;
     scheduleScroll();
   }, { passive: false });

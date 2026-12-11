@@ -108,7 +108,7 @@ export const browserCommandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("click"), x: z.number().finite().min(0).max(20000), y: z.number().finite().min(0).max(20000), button: z.enum(["left", "right", "middle"]).optional(), clickCount: z.number().int().min(1).max(3).optional() }),
   z.object({ action: z.literal("key"), key: z.string().min(1).max(100) }),
   z.object({ action: z.literal("text"), text }),
-  z.object({ action: z.literal("scroll"), x: z.number().finite().min(-20000).max(20000), y: z.number().finite().min(-20000).max(20000) }),
+  z.object({ action: z.literal("scroll"), x: z.number().finite().min(-20000).max(20000), y: z.number().finite().min(-20000).max(20000), pointerX: z.number().finite().min(0).max(20000).optional(), pointerY: z.number().finite().min(0).max(20000).optional() }),
   z.object({ action: z.literal("setViewport"), width: z.number().int().min(320).max(3840), height: z.number().int().min(320).max(2160) }),
   z.object({ action: z.literal("clickElement"), selector }),
   z.object({ action: z.literal("fill"), selector, text, expectedOrigin: browserWebUrlSchema.optional() }),
