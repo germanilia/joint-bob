@@ -114,12 +114,14 @@ test("pending browser login popup preserves ownership through failure, dismissal
     else if (url.pathname === "/api/browser/profiles") result = { profiles: [] };
     await route.fulfill({ json: result });
   });
-  // A background sign-in notice names its conversation from that project's list (2b87f5b43). The
-  // background project exists only in this test, so its list is served here.
+  // A background sign-in notice names its conversation by looking that one conversation up (2b87f5b43).
+  // The plain list holds only the newest conversations, so it is served without it here (2.367.28).
   const backgroundTitle = "Background sign-in conversation";
-  await page.route(`**/api/projects/${backgroundProjectId}/sessions*`, route => route.fulfill({ json: { sessions: [{
-    id: backgroundConversationId, conversationId: backgroundConversationId, harnessId: "kiro", title: backgroundTitle, path: `kiro:${backgroundConversationId}`,
-  }] } }));
+  await page.route(`**/api/projects/${backgroundProjectId}/sessions*`, route => route.fulfill({ json: {
+    sessions: new URL(route.request().url()).searchParams.get("sessionId") === backgroundConversationId ? [{
+      id: backgroundConversationId, conversationId: backgroundConversationId, harnessId: "kiro", title: backgroundTitle, path: `kiro:${backgroundConversationId}`,
+    }] : [],
+  } }));
   await page.routeWebSocket(/\/ws\?mode=browser/, ws => {
     const url = new URL(ws.url()); assert.equal(url.searchParams.get("browserSessionId"), sessionId); assert.equal(url.searchParams.get("nodeId"), ownerNodeId);
     sockets.push(url); liveSockets.add(ws);
