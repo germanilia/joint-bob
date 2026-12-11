@@ -15,6 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 import { resolveDataDirectory } from "../src/data-directory.js";
 import { closeBackgroundTaskReaders } from "../src/background-tasks.js";
 import { withAutomationWorktree } from "../src/server/automation-worktree.js";
+import { removeEndedAutomationWorktrees } from "../src/server/worktree-cleanup.js";
 import { cronStore } from "../src/cron.js";
 import { deleteProjectWorktree, listProjectWorktrees, markWorktreeConversation } from "../src/project-worktrees.js";
 import { dispatchCronTasks } from "../src/server/cron.js";
@@ -23,7 +24,7 @@ import { flags, server, webSocketServer } from "../src/server/state.js";
 import { acceptWebhookCall, webhookDeliveryPending } from "../src/server/webhooks.js";
 import { addProject } from "../src/store.js";
 import { createWebhook, webhookInputSchema } from "../src/webhooks.js";
-import { automationRunOf } from "../src/automation-executions.js";
+import { automationRunOf, createAutomationExecution } from "../src/automation-executions.js";
 
 async function until(predicate: () => boolean | Promise<boolean>): Promise<void> {
   for (let attempt = 0; attempt < 400; attempt++) {
@@ -49,6 +50,50 @@ test("a completed automation never deletes a worktree still used by a background
       supervisor.prepare("INSERT INTO supervisor_tasks(id,identity,status) VALUES(?,?,'running')").run(sessionId, JSON.stringify([project.id, sessionId]));
     }), /Cleanup failed:.*still has active work; it was retained/);
     assert.equal((await listProjectWorktrees(project.id)).length, 1);
+  } finally {
+    supervisor.prepare("DELETE FROM supervisor_tasks WHERE id=?").run(sessionId);
+    closeBackgroundTaskReaders();
+    supervisor.close();
+    for (const tree of await listProjectWorktrees(project.id)) await deleteProjectWorktree(project.id, tree.id);
+  }
+});
+
+test("the sweep finishes removing a worktree its run kept, once the run has ended and its work stopped", async context => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "jb-automation-ended-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const project = await addProject("Ended automation", path.join(root, "project"), { writeInstructions: false });
+  const local = await getClusterNode();
+  const db = await clusterV2Database();
+  const execution = (requestId: string, status: "running" | "failed") => createAutomationExecution(db, {
+    id: randomUUID(), sourceKind: "scheduled", sourceId: "nightly", sourceName: "Nightly", workspaceId: null, projectId: project.id, ownerNodeId: local.id,
+    engine: "pi", requestId, sessionId: null, tags: [], status, error: null, acceptedAt: new Date().toISOString(), startedAt: null, finishedAt: null,
+  });
+  const sessionId = randomUUID();
+  const ended = randomUUID();
+  const running = randomUUID();
+  const supervisor = new DatabaseSync(path.join(resolveDataDirectory(), "supervisor.db"));
+  supervisor.exec("CREATE TABLE IF NOT EXISTS supervisor_tasks(id TEXT PRIMARY KEY, identity TEXT NOT NULL, status TEXT NOT NULL)");
+  try {
+    // The run ends while a background task still works in its worktree, so the run keeps it.
+    await assert.rejects(withAutomationWorktree({ projectId: project.id, name: "Nightly", runInWorktree: true, cleanupAfterRun: true }, ended, async worktree => {
+      await ensureConversationRecord(project.id, "pi", sessionId, local.id);
+      await markWorktreeConversation(project.id, worktree!.id, "pi", sessionId);
+      await setConversationWorktree(project.id, "pi", sessionId, worktree!, local.id);
+      supervisor.prepare("INSERT INTO supervisor_tasks(id,identity,status) VALUES(?,?,'running')").run(sessionId, JSON.stringify([project.id, sessionId]));
+    }), /still has active work; it was retained/);
+    execution(ended, "failed");
+    // Another run is still going: its worktree is never touched.
+    await withAutomationWorktree({ projectId: project.id, name: "Nightly", runInWorktree: true }, running, async () => {
+      execution(running, "running");
+      assert.deepEqual(await removeEndedAutomationWorktrees(project), [], "nothing goes while the kept run's task still works");
+      supervisor.prepare("DELETE FROM supervisor_tasks WHERE id=?").run(sessionId);
+      closeBackgroundTaskReaders();
+      const removed = await removeEndedAutomationWorktrees(project);
+      assert.equal(removed.length, 1);
+      const left = await listProjectWorktrees(project.id);
+      assert.deepEqual(left.map(tree => tree.name), [`Nightly ${running}`]);
+      await access(path.join(path.dirname(left[0].path), ".retired", `${removed[0]}.json`));
+    });
   } finally {
     supervisor.prepare("DELETE FROM supervisor_tasks WHERE id=?").run(sessionId);
     closeBackgroundTaskReaders();
