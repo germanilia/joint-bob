@@ -6,3 +6,4 @@
 - [conversation-retention](conversation-retention.md) — Pinned and starred conversations are never deleted by any automatic process (1 rule)
 - [inbox-folders](inbox-folders.md) — Filing a conversation never hides what needs the person or runs; folders are paths (2 rules)
 - [conversation-ownership](conversation-ownership.md) — The node running a conversation wins an ownership conflict automatically (1 rule)
+- [project-ownership](project-ownership.md) — Ownership moves only by an explicit hand-over to a cluster member; the old owner keeps a copy (1 rule)

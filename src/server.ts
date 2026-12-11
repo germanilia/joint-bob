@@ -25,6 +25,7 @@ import { announceReturn, resumeDeliveriesOnReturn } from "./server/peer-return.j
 import { runReplicationHousekeeping } from "./server/replication-housekeeping.js";
 import { removeAllDeletedTranscripts } from "./server/deleted-transcripts.js";
 import { flushSuccessionNotices } from "./server/succession.js";
+import { flushOwnerTransferNotices } from "./server/project-owner-transfer.js";
 import { measureOperation } from "./server/performance-diagnostics.js";
 import { flushReplicationOutbox, flushRoutingConfigDeliveries, initializeStartupReadiness, pushRuntimeLeaseSnapshots, reconcileManagedAgentResources, reapInactiveConversations, sweepRuntimeLeases, sweepStaleConversations } from "./server/maintenance.js";
 import { runSyncCheck } from "./server/sync-check.js";
@@ -70,6 +71,7 @@ import "./server/routes/twins.js";
 import "./server/routes/machine-links.js";
 import "./server/routes/sharing.js";
 import "./server/routes/resource-policy.js";
+import "./server/routes/project-owner-transfer.js";
 import "./server/routes/preferences.js";
 import "./server/routes/provider-profiles.js";
 import "./server/routes/automation-tags.js";
@@ -248,6 +250,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       flush("replication", flushReplicationOutbox, "Replication flush failed");
       flush("hubs", flushHubDeliveries, "Hub delivery failed");
       flush("succession", flushSuccessionNotices, "Succession notice delivery failed");
+      flush("owner_transfers", flushOwnerTransferNotices, "Ownership transfer notice delivery failed");
       flush("runtime_leases", pushRuntimeLeaseSnapshots, "Runtime lease push failed");
       flush("routing", flushRoutingConfigDeliveries, "Routing configuration flush failed");
       flush("budgets", flushBudgetPolicies, "Budget policy delivery failed");
