@@ -104,10 +104,12 @@ function queueNotices(db: DatabaseSync, transferId: string, recipients: Array<{ 
   for (const recipient of recipients) if (!skip.includes(recipient.peer)) insert.run(transferId, recipient.peer, recipient.kind, recipient.id);
 }
 
-/** The shares the new owner can keep: clusters it belongs to, nodes that are still members. */
+/** The shares the new owner can keep: clusters it knows and belongs to, nodes that are still members.
+    The old owner may share into clusters the new owner was never in; those are left out. */
 function keptShares(db: DatabaseSync, local: string, shares: OwnerTransferCertificate["body"]["shares"]): ResourceShare[] {
+  const known = db.prepare("SELECT 1 FROM sharing_clusters WHERE id=?");
   return shares.flatMap((share): ResourceShare[] => {
-    if (getSharingCluster(db, share.clusterId).closed) return [];
+    if (!known.get(share.clusterId) || getSharingCluster(db, share.clusterId).closed) return [];
     const members = listSharingClusterMembers(db, share.clusterId).map((member) => member.nodeId);
     if (!members.includes(local)) return [];
     if (!share.nodeIds) return [{ clusterId: share.clusterId, projectId: null }];
