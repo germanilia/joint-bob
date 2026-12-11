@@ -119,6 +119,12 @@ export interface BridgeOptions {
 interface Pending { op: string; resolve(value: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout; /** Runs as the answer is read, before the next message: serve registers its stream here. */ onResult?(result: unknown): void }
 interface Relay { controller: AbortController; window: StreamWindow }
 
+function fileSyncHeapMb(): number {
+  const mb = Number(process.env.JOINT_BOB_FILE_SYNC_HEAP_MB ?? 512);
+  if (!Number.isSafeInteger(mb) || mb < 128 || mb > 16384) throw new Error("JOINT_BOB_FILE_SYNC_HEAP_MB must be an integer between 128 and 16384");
+  return mb;
+}
+
 const LOG_KEY = "fileSync:worker";
 /** §6.2: relayed transfers pause while main's event loop is busier than this over a whole window. */
 const PACE_BUSY = 0.7;
@@ -280,7 +286,7 @@ export class WorkerBridge {
       const options = {
         execArgv: [],
         workerData: { ...this.options.workerData, dataDir: this.options.dataDir ?? resolveDataDirectory(), nodeId: this.options.nodeId },
-        resourceLimits: this.options.resourceLimits ?? { maxOldGenerationSizeMb: 512 },
+        resourceLimits: this.options.resourceLimits ?? { maxOldGenerationSizeMb: fileSyncHeapMb() },
       };
       worker = launch.tsx ? new Worker(tsxBootstrap({ url: launch.url, tsx: launch.tsx }), { ...options, eval: true }) : new Worker(launch.url, options);
     } catch (error) {
