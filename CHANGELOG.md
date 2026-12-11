@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.31 — 2026-12-11
+
+- **An empty profile name is a hint, not an error report:** choosing Add profile in Settings › Connections without a name showed "Enter a profile name first." as an error and sent an error report. It is now a short warning next to the focused name field, and nothing is reported.
+
 ## 2.367.30 — 2026-12-11
 
 - **Secrets created from a conversation menu are attached immediately:** saving a new secret there no longer requires a second Save accounts click before the agent can use it. Existing selections in the picker stay untouched.
