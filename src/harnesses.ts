@@ -1,4 +1,4 @@
-import { readdir } from "node:fs/promises";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { isInternalSession } from "./internal-sessions.js";
@@ -8,6 +8,8 @@ import { projectQueuedAuthors } from "./prompt-queue.js";
 import { sessionClassificationOverrides, sessionColorOverrides, sessionDoneOverrides, sessionFeedbackOverrides, sessionTitleOverrides } from "./names.js";
 import { privateConversationVisible } from "./conversation-privacy.js";
 import { actingAccount } from "./account-context.js";
+import { confinedToRuntime, currentRuntime } from "./account-runtime.js";
+import { clusterV2Database } from "./cluster-v2-store.js";
 import { conversationDraftPath, deletedConversationKeys, getConversationRecord, listConversationRecords, listConversationSegments, parseConversationDraftPath, type ConversationRecord } from "./conversation-records.js";
 import { listDiscoveredHarnesses, resolveHarnessForSessionPath } from "./harnesses/registry.js";
 import type { HarnessAdapter, HarnessProject } from "./harnesses/contract.js";
@@ -345,7 +347,35 @@ interface TranscriptFiles {
 const TRANSCRIPT_FILES_KEPT_MS = 60_000;
 const transcriptFileListings = new Map<string, TranscriptFiles>();
 
-/** A project's transcripts of one harness by session id, from directory listings alone. */
+/** Sync keeps the sender's relative filename, even for a folder no longer registered on either machine. */
+async function addReceivedTranscriptPaths(projectId: string, adapter: HarnessAdapter, bySessionId: Map<string, string>): Promise<void> {
+  const db = await clusterV2Database();
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='cluster_v2_transcript_receipts'").get()) return;
+  const rows = db.prepare("SELECT DISTINCT session_id, path FROM cluster_v2_transcript_receipts WHERE project_id=? AND engine=? ORDER BY path")
+    .all(projectId, adapter.id) as Array<{ session_id: string; path: string }>;
+  const candidates = rows.filter((row) => !bySessionId.has(row.session_id) && adapter.paths.ownsTranscript(row.path)
+    && (adapter.paths.sessionId(row.path) ?? adapter.paths.sessionId(`${adapter.id}:${row.path}`)) === row.session_id);
+  if (!candidates.length) return;
+  const root = await realpath(adapter.sync.transcriptRoot()).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  if (!root || !confinedToRuntime(currentRuntime(), root)) return;
+  for (const row of candidates) {
+    if (bySessionId.has(row.session_id)) continue;
+    try {
+      const info = await lstat(row.path);
+      if (!info.isFile()) continue;
+      const relative = path.relative(root, await realpath(row.path));
+      if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue;
+      bySessionId.set(row.session_id, row.path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as NodeJS.ErrnoException).code !== "ENOTDIR") throw error;
+    }
+  }
+}
+
+/** A project's transcripts of one harness by session id, from directory listings and sync receipts. */
 async function transcriptFilesById(project: HarnessProject, engine: HarnessId): Promise<Map<string, string>> {
   const key = projectCacheKey(project, engine);
   const now = Date.now();
@@ -353,13 +383,14 @@ async function transcriptFilesById(project: HarnessProject, engine: HarnessId): 
   if (kept && now - kept.readAt < TRANSCRIPT_FILES_KEPT_MS) return (await kept.files).bySessionId;
   for (const [candidate, entry] of transcriptFileListings) if (now - entry.readAt >= TRANSCRIPT_FILES_KEPT_MS) transcriptFileListings.delete(candidate);
   const adapter = adapterFor(engine);
-  const files = adapter.sessions.files(project).then((filePaths) => {
+  const files = adapter.sessions.files(project).then(async (filePaths) => {
     const bySessionId = new Map<string, string>();
     for (const filePath of filePaths) {
       const sessionId = adapter.paths.sessionId(filePath) ?? adapter.paths.sessionId(`${adapter.id}:${filePath}`);
       if (sessionId) bySessionId.set(sessionId, filePath);
     }
-    return { bySessionId, paths: new Set(filePaths.map((filePath) => path.resolve(filePath))) };
+    await addReceivedTranscriptPaths(project.id, adapter, bySessionId);
+    return { bySessionId, paths: new Set([...filePaths, ...bySessionId.values()].map((filePath) => path.resolve(filePath))) };
   });
   const entry: TranscriptFiles = { projectId: project.id, harnessId: engine, readAt: now, files };
   transcriptFileListings.set(key, entry);
@@ -486,7 +517,8 @@ export async function findConversation(project: HarnessProject, opened: { engine
   const [labels, records, openedSession] = await Promise.all([
     conversationLabels(project.id),
     listConversationSegments(project.id, conversationId),
-    sessionCatalog.find(project, opened.engine, opened.sessionPath, opened.sessionId),
+    getConversationRecord(project.id, opened.engine, opened.sessionId).then(record => sessionCatalog.find(
+      record ? withRecordedSessions(project, [`${opened.engine}:${opened.sessionId}`]) : project, opened.engine, opened.sessionPath, opened.sessionId)),
   ]);
   if (!openedSession || !privateConversationVisible(conversationId)) return undefined;
   const isOpened = (record: ConversationRecord) => record.engine === opened.engine && record.sessionId === opened.sessionId;
@@ -502,7 +534,7 @@ export async function findConversation(project: HarnessProject, opened: { engine
     else {
       const file = filesByEngine.get(record.engine)?.get(record.sessionId);
       // A transcript the harness leaves out (an unstarted one) stays out of the group, as in a listing.
-      if (file) session = (await adapterFor(record.engine).sessions.refresh(project, [], [file])).find((candidate) => candidate.id === record.sessionId);
+      if (file) session = (await adapterFor(record.engine).sessions.refresh(withRecordedSessions(project, [`${record.engine}:${record.sessionId}`]), [], [file])).find((candidate) => candidate.id === record.sessionId);
       else session = recordedDraft(record, labels.overrides);
     }
     if (!session || !session.path || seen.has(session.path) || isInternalSession(session.id, session.firstMessage) && !isOpened(record)) continue;
@@ -530,12 +562,21 @@ export async function findSessionById(project: HarnessProject, engine: HarnessId
   if (file && switched) return findConversation(project, { engine, sessionPath: file, sessionId }, conversationId);
   if (file) {
     // As the catalog's find: a transcript holding only the automatic start command is still the conversation opened.
-    const session = (await adapterFor(engine).sessions.refresh({ ...project, includeUnstarted: true }, [], [file])).find((candidate) => candidate.id === sessionId);
+    const scope = record ? withRecordedSessions(project, [`${engine}:${sessionId}`]) : project;
+    const session = (await adapterFor(engine).sessions.refresh({ ...scope, includeUnstarted: true }, [], [file])).find((candidate) => candidate.id === sessionId);
     if (session) applyConversationRecord(session, record);
     return session;
   }
   if (!record || switched) return undefined;
   return recordedDraft(record, (await conversationLabels(project.id)).overrides);
+}
+
+function withRecordedSessions(project: HarnessProject, ids: string[]): HarnessProject {
+  return {
+    ...project,
+    includedSessionIds: [...new Set([...(project.includedSessionIds ?? []), ...ids])],
+    recordSessionIds: [...new Set([...(project.recordSessionIds ?? []), ...ids])],
+  };
 }
 
 /**
@@ -581,11 +622,7 @@ export async function listHarnessSessions(project: HarnessProject, pinnedSession
   const discovered = discoveredRecords.map((record) => filesByEngine.get(record.engine)!.get(record.sessionId)!);
   if (discovered.length) {
     await sessionCatalog.offer(project.id, discovered);
-    const transcriptProject = {
-      ...project,
-      includedSessionIds: [...new Set([...(project.includedSessionIds ?? []), ...discoveredRecords.map((record) => `${record.engine}:${record.sessionId}`)])],
-      recordSessionIds: [...new Set([...(project.recordSessionIds ?? []), ...discoveredRecords.map((record) => `${record.engine}:${record.sessionId}`)])],
-    };
+    const transcriptProject = withRecordedSessions(project, discoveredRecords.map((record) => `${record.engine}:${record.sessionId}`));
     // Summarize only the recorded transcripts into this listing. Listing the widened
     // scope through the catalog replaced this scope's cached scan, so every listing
     // rescanned every transcript twice.

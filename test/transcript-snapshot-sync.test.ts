@@ -42,7 +42,36 @@ async function fixture(t: TestContext) {
   return { db, local, peer, remote, relationshipId: invite.body.relationshipId, project, sessionId, destination, content };
 }
 
-// First in this file: the tests below leave transcripts that are not valid ones in the shared folder.
+test("received Pi and Claude transcripts in an old folder replace unnamed drafts", async (t) => {
+  const f = await fixture(t);
+  const { findSessionById, listHarnessSessions } = await import("../src/harnesses.js");
+  const { claudeProjectDir } = await import("../src/session-paths.js");
+  sharedTranscriptStatus(f.db, f.local.id, f.peer);
+  const legacy = path.join(os.homedir(), "legacy", randomUUID());
+  const at = new Date().toISOString();
+  for (const engine of ["pi", "claude"] as const) {
+    const id = randomUUID();
+    const root = getHarness(engine).sync.transcriptRoot();
+    const dir = engine === "pi" ? path.join(root, `--${legacy.slice(1).replaceAll("/", "-")}--`) : claudeProjectDir(legacy, root);
+    const file = path.join(dir, engine === "pi" ? `${at.replaceAll(":", "-").replaceAll(".", "-")}_${id}.jsonl` : `${id}.jsonl`);
+    const message = { role: "user", content: [{ type: "text", text: "Review the legacy changes" }] };
+    const events = engine === "pi" ? [
+      { type: "session", version: 3, id, cwd: legacy, timestamp: at },
+      { type: "message", id: "first", parentId: null, timestamp: at, message },
+    ] : [{ type: "user", cwd: legacy, sessionId: id, timestamp: at, message }];
+    const content = events.map(event => JSON.stringify(event)).join("\n") + "\n";
+    await mkdir(dir, { recursive: true });
+    await writeFile(file, content);
+    await ensureConversationRecord(f.project.id, engine, id, f.peer);
+    f.db.prepare("INSERT INTO cluster_v2_transcript_receipts VALUES(?,?,?,?,?,?)").run(f.peer, f.project.id, engine, id, file, hash(content));
+    const listed = (await listHarnessSessions(f.project)).find(row => row.id === id);
+    assert.equal(listed?.draft, undefined, `${engine} must resolve its received file`);
+    assert.match(listed?.title ?? "", /Review the legacy changes/i);
+    assert.equal((await findSessionById(f.project, engine, id))?.title, listed!.title);
+  }
+});
+
+// The tests below leave transcripts that are not valid ones in the shared folder.
 test("a project's inventory is kept until its conversations change, while a named conversation is always read afresh", async (t) => {
   const { sessionListingChanged } = await import("../src/session-listing-revisions.js");
   const f = await fixture(t);
