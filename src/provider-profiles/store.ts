@@ -208,9 +208,22 @@ export function deleteProviderProfile(owner: string, id: string): void {
     removeProfileFromPools(owner, id);
     writeProfile(db, { ...profile, deleted: true }, stamp(db, origin(db)));
   });
-  // Kiro's logout can leave a child writing into the folder for a moment; retries cover ENOTEMPTY from that race.
-  if (profile.provider === "kiro") rmSync(path.join(resolveDataDirectory(), "kiro-profile-auth", profile.id), { recursive: true, force: true, maxRetries: 3 });
-  if (profile.provider === "antigravity") rmSync(path.join(resolveDataDirectory(), "provider-profile-auth", profile.id), { recursive: true, force: true });
+  if (profile.provider === "kiro") removeProfileAuthDirectory(path.join(resolveDataDirectory(), "kiro-profile-auth", profile.id));
+  if (profile.provider === "antigravity") removeProfileAuthDirectory(path.join(resolveDataDirectory(), "provider-profile-auth", profile.id));
+}
+/**
+ * A Kiro process that is still exiting after logout can add a file after the removal listed the folder.
+ * Node 22's recursive rmSync then fails with ENOTEMPTY even with maxRetries, which retries only the
+ * final rmdir, so the whole removal starts over instead.
+ */
+function removeProfileAuthDirectory(directory: string): void {
+  for (let attempt = 1; ; attempt += 1) {
+    try { rmSync(directory, { recursive: true, force: true }); return; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOTEMPTY" || attempt === 5) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt * 50);
+    }
+  }
 }
 export function listProviderProfileSelections(owner: string): ProfileSelection[] {
   return database().prepare("SELECT provider,scope,scope_id AS scopeId,profile_id AS profileId FROM provider_profile_selections WHERE owner=? AND profile_id<>''").all(owner) as unknown as ProfileSelection[];
@@ -337,7 +350,7 @@ export function applyProviderProfileEvent(db: DatabaseSync, event: ReplicationEv
   if (!newer(value, held)) return true;
   writeProfile(db, { id: value.id, owner: value.username, label: value.label, provider: value.provider, createdAt: value.createdAt, shared: value.shared, deleted: value.deleted, ...(value.kiro ? { kiro: value.kiro } : {}) }, value, false);
   // The deleting twin removed its own sign-in; this node's sign-in for the profile goes too.
-  if (value.deleted && held?.deleted === 0) rmSync(path.join(resolveDataDirectory(), value.provider === "kiro" ? "kiro-profile-auth" : "provider-profile-auth", value.id), { recursive: true, force: true });
+  if (value.deleted && held?.deleted === 0) removeProfileAuthDirectory(path.join(resolveDataDirectory(), value.provider === "kiro" ? "kiro-profile-auth" : "provider-profile-auth", value.id));
   return true;
 }
 

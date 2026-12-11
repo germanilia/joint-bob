@@ -130,3 +130,27 @@ process.exit(2);
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("deleting a Kiro profile removes its sign-in folder when Kiro adds a file after the removal read the folder", async () => {
+  const { deleteProviderProfile } = await import("../src/provider-profiles/store.js");
+  const { kiroProfileDirectory } = await import("../src/kiro-profiles/native.js");
+  const { existsSync } = await import("node:fs");
+  const { Worker } = await import("node:worker_threads");
+  const profile = createProviderProfile("kiro-late-writer", input);
+  const logs = path.join(kiroProfileDirectory(profile), "logs");
+  await mkdir(logs, { recursive: true });
+  // Enough files that their removal outlasts the writer's reaction time.
+  await Promise.all(Array.from({ length: 4000 }, (_, index) => writeFile(path.join(logs, `entry-${index}`), "")));
+  // A thread stands in for a Kiro process that is still exiting: once the removal starts deleting
+  // the entries it already listed, it writes one more file that the removal never listed.
+  const writer = new Worker(`
+    const { existsSync, writeFileSync } = require("node:fs"); const { parentPort, workerData } = require("node:worker_threads");
+    parentPort.postMessage("ready");
+    while (workerData.entries.every((entry) => existsSync(entry)));
+    writeFileSync(workerData.late, "");
+  `, { eval: true, workerData: { entries: [0, 1999, 3999].map((index) => path.join(logs, `entry-${index}`)), late: path.join(logs, "late") } });
+  await new Promise((resolve) => writer.once("message", resolve));
+  try { deleteProviderProfile("kiro-late-writer", profile.id); }
+  finally { await new Promise((resolve) => writer.once("exit", resolve)); }
+  assert.equal(existsSync(kiroProfileDirectory(profile)), false);
+});

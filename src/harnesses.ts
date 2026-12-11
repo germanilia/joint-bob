@@ -571,6 +571,18 @@ export async function findSessionById(project: HarnessProject, engine: HarnessId
   return recordedDraft(record, (await conversationLabels(project.id)).overrides);
 }
 
+/**
+ * Refreshes one agent's conversations inside a list that holds every agent's. An agent's refresh answers for its
+ * own conversations only: Antigravity's returns its own listing and nothing of what it was given. Handed the whole
+ * list, it replaced it, and on 2026-12-11 a project with one such Antigravity record listed no Claude, Pi or Kiro
+ * conversation; the retention sweep then took switched conversations for empty and deleted them.
+ */
+async function refreshAgentSessions(adapter: HarnessAdapter, project: HarnessProject, sessions: SessionSummary[], files: string[]): Promise<SessionSummary[]> {
+  const own = sessions.filter((session) => session.harnessId === adapter.id);
+  const refreshed = await adapter.sessions.refresh(project, own, files);
+  return [...sessions.filter((session) => session.harnessId !== adapter.id), ...refreshed.filter((session) => session.harnessId === adapter.id)];
+}
+
 function withRecordedSessions(project: HarnessProject, ids: string[]): HarnessProject {
   return {
     ...project,
@@ -605,7 +617,7 @@ export async function listHarnessSessions(project: HarnessProject, pinnedSession
     if (!adapter.paths.ownsTranscript(filePath)) continue;
     pinnedFilesByAdapter.set(adapter, [...(pinnedFilesByAdapter.get(adapter) ?? []), filePath]);
   }
-  for (const [adapter, paths] of pinnedFilesByAdapter) sessions = await adapter.sessions.refresh(project, sessions, paths);
+  for (const [adapter, paths] of pinnedFilesByAdapter) sessions = await refreshAgentSessions(adapter, project, sessions, paths);
   const pinnedPaths = new Set(pinnedSessionPaths);
   const pinnedIds = new Set(pinnedSessionIds);
   const recordsBySession = new Map(records.map((record) => [`${record.engine}:${record.sessionId}`, record]));
@@ -631,7 +643,7 @@ export async function listHarnessSessions(project: HarnessProject, pinnedSession
       const adapter = adapters.find((candidate) => candidate.id === record.engine)!;
       discoveredFilesByAdapter.set(adapter, [...(discoveredFilesByAdapter.get(adapter) ?? []), filesByEngine.get(record.engine)!.get(record.sessionId)!]);
     }
-    for (const [adapter, files] of discoveredFilesByAdapter) sessions = await adapter.sessions.refresh(transcriptProject, sessions, files);
+    for (const [adapter, files] of discoveredFilesByAdapter) sessions = await refreshAgentSessions(adapter, transcriptProject, sessions, files);
   }
   for (const session of sessions) applyConversationRecord(session, recordsBySession.get(`${session.harnessId}:${session.id}`));
   // A harness can intentionally omit an unstarted transcript. Its record must

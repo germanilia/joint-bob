@@ -1,8 +1,17 @@
 # Changelog
 
-## 2.367.33 — 2026-12-11
+## 2.367.36 — 2026-12-11
 
 - **Machines talk to each other directly when they can:** another machine was reached through the relay whenever the relay saw it online, even when its own address worked. On 2026-12-10 the homeserver, the home Mac and Contigos answered directly over Tailscale in 0.06–0.65 s, while hundreds of requests relayed to them timed out. Contigos team screens and file sync went over that relay. Now a machine's own address is used once a quick check shows it answers, and the relay carries a request until then. If the address stops answering, for example when a VPN blocks Tailscale, requests go back to the relay for a while. Machines that can only be reached through the relay are unchanged.
+
+## 2.367.35 — 2026-12-11
+
+- **Deleting a Kiro profile on Node 22 no longer fails while Kiro finishes signing out:** the 2.367.32 retry only repeated the last step of the folder removal, so a file Kiro wrote after the removal listed the folder still failed the delete with "ENOTEMPTY: directory not empty". The whole removal now starts over, on every Node version.
+
+## 2.367.34 — 2026-12-11
+
+- **Conversations no longer vanish from a project's list:** since 2.367.28 a project that held one Google Antigravity conversation with nothing in it yet could list only its Antigravity conversations and unstarted ones. Every Claude, Pi and Kiro conversation was still on disk but missing from the list, including one just started. They are listed again.
+- **The hourly clean-up no longer deletes a conversation that has messages as "empty":** with the list broken as above, a conversation that began on one agent and continued on another looked empty, and the clean-up deleted it an hour later, messages included. The clean-up now checks every part of a conversation on record before it treats it as empty or as too old, whatever the list shows.
 
 ## 2.367.32 — 2026-12-11
 

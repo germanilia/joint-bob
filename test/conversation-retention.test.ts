@@ -115,9 +115,32 @@ test("the sweep deletes this node's expired and empty conversations and keeps th
   unchecked.close();
   db.close();
 
-  const { clearHarnessSessionCache } = await import("../src/harnesses.js");
+  // A conversation that began on Claude and ran on Pi: the Claude record never gets a transcript, the Pi segment
+  // has one. On 2026-12-11 a listing lost every Pi conversation, and the sweep deleted such conversations as empty.
+  const switchedId = randomUUID(), switchedPi = randomUUID(), switchedAt = new Date(Date.now() - 2 * EMPTY_CONVERSATION_GRACE_MS).toISOString();
+  const switchedFile = path.join(root, "pi-sessions", `${switchedAt.replace(/[:.]/g, "-")}_${switchedPi}.jsonl`);
+  await mkdir(path.dirname(switchedFile), { recursive: true });
+  await writeFile(switchedFile, `${JSON.stringify({ type: "session", version: 3, id: switchedPi, cwd: projectPath, timestamp: switchedAt })}\n${JSON.stringify({ type: "message", id: randomUUID(), parentId: null, timestamp: switchedAt, message: { role: "user", content: [{ type: "text", text: "A real turn" }] } })}\n`);
+  await ensureConversationRecord(project.id, "claude", switchedId, local.id, undefined, { conversationId: switchedId, segmentIndex: 0 });
+  await ensureConversationRecord(project.id, "pi", switchedPi, local.id, undefined, { conversationId: switchedId, segmentIndex: 1 });
+  await claimConversationOwnership("claude", switchedId, local.id);
+  await claimConversationOwnership("pi", switchedPi, local.id);
+  const aged = openNodeDatabase(path.join(root, "node.db"));
+  aged.exec("PRAGMA busy_timeout = 5000");
+  aged.prepare("UPDATE conversation_records SET created_at = ?, updated_at = ? WHERE project_id = ? AND session_id IN (?, ?)").run(switchedAt, switchedAt, project.id, switchedId, switchedPi);
+  aged.close();
+
+  const { clearHarnessSessionCache, listHarnesses } = await import("../src/harnesses.js");
   clearHarnessSessionCache(project.id);
-  assert.equal(await sweepConversationRetention(), 3);
+  // The listing the sweep reads leaves the Pi segment out, as the broken one did.
+  const pi = listHarnesses().find((adapter) => adapter.id === "pi")!;
+  const piList = pi.sessions.list, piRefresh = pi.sessions.refresh;
+  pi.sessions.list = async () => [];
+  pi.sessions.refresh = async (_project, previous) => previous;
+  try { assert.equal(await sweepConversationRetention(), 3); }
+  finally { pi.sessions.list = piList; pi.sessions.refresh = piRefresh; }
+  assert.equal(await access(switchedFile).then(() => true, () => false), true, "a switched conversation whose started segment the listing misses is not empty");
+  assert.ok(!(await deletedConversationKeys(project.id)).has(`claude:${switchedId}`), "the switched conversation is not deleted");
   const exists = (file: string) => access(file).then(() => true, () => false);
   assert.equal(await exists(expired.file), false, "the 45-day-old transcript is deleted");
   assert.equal(await exists(recent.file), true);
