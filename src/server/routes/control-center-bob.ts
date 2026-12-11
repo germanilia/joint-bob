@@ -10,8 +10,7 @@ import { fileAttachmentSchema, imageAttachmentSchema } from "../schemas.js";
 import { appearanceContextSchema } from "../control-center-display.js";
 import { replyToItem, settleItem } from "../control-center-items.js";
 import { app } from "../state.js";
-import { readReviewCheck } from "../../control-center/review-check.js";
-import { lastReviewSkip } from "../control-center-review-check.js";
+import { listReviewSkips, listReviewVerdicts, readReviewCheck } from "../../control-center/review-check.js";
 import { projectVisible } from "../../store.js";
 // A press of a message another of the person's machines wrote is run there.
 import "../control-center-bob-remote.js";
@@ -81,7 +80,8 @@ app.get("/api/control-center/bob/review-check", async (request, response, next) 
     const check = readReviewCheck(await bobDatabase(), projectId, conversationId);
     response.json({
       check: check ? { verdict: check.verdict, reason: check.reason, by: check.by, pushes: check.pushes, needsYou: check.needsYou, checkedAt: check.checkedAt } : null,
-      skipped: lastReviewSkip(projectId, conversationId),
+      skips: listReviewSkips(await bobDatabase(), projectId, conversationId),
+      checks: listReviewVerdicts(await bobDatabase(), projectId, conversationId),
     });
   } catch (error) {
     if (error instanceof z.ZodError) { sendError(response, 400, "Invalid request"); return; }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.368.2 — 2026-12-11
+
+- **Bob's review check no longer gives up on a conversation you stopped:** stopping a turn, or editing a message Bob had queued, made Bob leave the conversation alone for good, so a later turn that stopped half done was never checked or pushed on. On 2026-12-11 "Install Contigos" ended with work left and sat in Needs review. Now Bob judges it again once you write a new message.
+- **Each answer says what Bob decided about it:** every verdict Bob reaches (done, go on, needs you) and every time he passes over a turn without judging it is now kept, with the reason and who decided, and shows as a note under the answer it was about. Before, only the newest verdict was kept, and the reason for a skip was lost on restart.
+
 ## 2.368.1 — 2026-12-11
 
 - **Logging out no longer fills the screen with "Unauthorized" errors:** background refreshes still in flight at sign-out came back refused and each raised its own red error. Now the sign-in screen is the only message. A wrong password on the sign-in form is still reported.

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
-  GOAL_BLOCKED_BY, goalBlockedVerdict, latestRequest, MAX_PUSHES, nextStep, parseAgentVerdict, PUSH_PREFIX, pushesSoFar, readReviewCheck, reasonFromAnswer, REVIEW_INSTRUCTIONS, REVIEW_QUESTION, reviewState, verdictOf, writeReviewCheck, type ReviewCheck,
+  GOAL_BLOCKED_BY, goalBlockedVerdict, latestRequest, MAX_PUSHES, nextStep, parseAgentVerdict, personSpokeSince, PUSH_PREFIX, pushesSoFar, listReviewSkips, listReviewVerdicts, recordReviewSkip, recordReviewVerdict, readReviewCheck, reasonFromAnswer, REVIEW_INSTRUCTIONS, REVIEW_QUESTION, reviewState, verdictOf, writeReviewCheck, type ReviewCheck,
 } from "../src/control-center/review-check.js";
 
 const check = (overrides: Partial<ReviewCheck> = {}): ReviewCheck => ({
@@ -83,4 +83,33 @@ test("an answer that ends with BOB_GOAL_BLOCKED waits for the person without ask
   // Only the last line counts: a quoted protocol line earlier, or a finished goal, is for the models to judge.
   assert.equal(goalBlockedVerdict("BOB_GOAL_BLOCKED: old\nThen I carried on and finished."), null);
   assert.equal(goalBlockedVerdict("Done.\nBOB_GOAL_COMPLETE"), null);
+});
+
+test("a stand-back ends when the person writes again, but not for Bob's own pushes or untimed messages", () => {
+  const since = "2026-12-11T16:59:49.214Z";
+  const before = { role: "user", text: "go on", timestamp: "2026-12-11T16:00:00.000Z" };
+  assert.equal(personSpokeSince([before, { role: "assistant", text: "ok", timestamp: "2026-12-11T20:00:00.000Z" }], since), false);
+  assert.equal(personSpokeSince([before, { role: "user", text: `${PUSH_PREFIX} (x). Keep going`, timestamp: "2026-12-11T20:00:00.000Z" }], since), false);
+  assert.equal(personSpokeSince([before, { role: "user", text: "go implement it" }], since), false);
+  assert.equal(personSpokeSince([before, { role: "user", text: "go implement it", timestamp: "2026-12-11T18:04:08.000Z" }], since), true);
+});
+
+test("every skip is kept with its reason, oldest first, per conversation, and the oldest are dropped past the limit", () => {
+  const db = new DatabaseSync(":memory:");
+  recordReviewSkip(db, "p", "c", { reason: "a wait", at: "2026-12-11T10:00:00.000Z" });
+  recordReviewSkip(db, "p", "c", { reason: "you stepped in", at: "2026-12-11T09:00:00.000Z" });
+  recordReviewSkip(db, "p", "other", { reason: "elsewhere", at: "2026-12-11T11:00:00.000Z" });
+  assert.deepEqual(listReviewSkips(db, "p", "c").map((skip) => skip.reason), ["you stepped in", "a wait"]);
+  for (let index = 0; index < 120; index++) recordReviewSkip(db, "p", "many", { reason: `r${index}`, at: new Date(Date.UTC(2026, 11, 11, 0, 0, index)).toISOString() });
+  const kept = listReviewSkips(db, "p", "many");
+  assert.equal(kept.length, 100);
+  assert.equal(kept.at(-1)!.reason, "r119");
+});
+
+test("every verdict is kept, not only the newest, oldest first and per conversation", () => {
+  const db = new DatabaseSync(":memory:");
+  recordReviewVerdict(db, "p", "c", { verdict: "continue", reason: "tests left", by: "Decision model 95%", pushes: 1, at: "2026-12-11T10:00:00.000Z" });
+  recordReviewVerdict(db, "p", "c", { verdict: "done", reason: "finished", by: "Decision model 97%", pushes: 1, at: "2026-12-11T11:00:00.000Z" });
+  recordReviewVerdict(db, "p", "other", { verdict: "done", reason: "x", by: "y", pushes: 0, at: "2026-12-11T12:00:00.000Z" });
+  assert.deepEqual(listReviewVerdicts(db, "p", "c").map((record) => `${record.verdict}:${record.by}`), ["continue:Decision model 95%", "done:Decision model 97%"]);
 });
