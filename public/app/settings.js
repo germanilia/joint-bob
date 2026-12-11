@@ -2,6 +2,7 @@ import { rowActions } from "./list-pager.js";
 import { api, savePreferencesInBackground } from "./api.js";
 import { loadProviderProfiles } from "./provider-profiles.js";
 import { antigravityLoginControls } from "./antigravity-login.js";
+import { codexLoginControls } from "./codex-login.js";
 import { loadHarnesses } from "./chat-controls.js";
 import { brandIcon, menuIcon } from "./icons.js";
 import { applyAdminVisibility, isNodeAdmin, loadNodeBlocks, loadTerminalPolicy, loadUsers, saveChangedTerminalPolicy } from "./node-admin.js";
@@ -319,13 +320,16 @@ function createHarnessPanel(descriptor, settings, defaults) {
     syncEnabled();
     panel.append(label, hint);
   }
-  if (descriptor.id === "antigravity") panel.append(antigravitySignIn = antigravityLoginControls(descriptor.ready, async () => {
-    await Promise.all([conversation.refresh(), loadHarnesses()]);
-  }));
+  if (descriptor.id === "antigravity" || descriptor.id === "codex") {
+    const controls = descriptor.id === "codex" ? codexLoginControls : antigravityLoginControls;
+    const signIn = controls(descriptor.ready, async () => { await Promise.all([conversation.refresh(), loadHarnesses()]); });
+    harnessSignIns.set(descriptor.id, signIn);
+    panel.append(signIn);
+  }
   panel.append(output, ...conversation.controls, runtime.fieldset); return panel;
 }
 
-let antigravitySignIn = null;
+const harnessSignIns = new Map();
 /**
  * Settings opens on the agents' descriptions; whether each one is signed in is asked after, since that asks every agent's
  * CLI. A node that predates `checks=0` already answered with it, and is not asked twice.
@@ -334,7 +338,7 @@ async function showHarnessReadiness(descriptors) {
   if (descriptors.every(({ ready }) => ready !== undefined)) return;
   try {
     const { harnesses } = await api("/api/harnesses");
-    antigravitySignIn?.setReady?.(harnesses.find(({ id }) => id === "antigravity")?.ready);
+    for (const { id, ready } of harnesses) harnessSignIns.get(id)?.setReady(ready);
   } catch (error) { console.warn("Could not check which agents are signed in", error); }
 }
 

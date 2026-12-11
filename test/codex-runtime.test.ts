@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import codex from "../src/harnesses/codex.harness.js";
+import { getSettings, updateSettings } from "../src/settings.js";
+import { addProject } from "../src/store.js";
+
+const fixture = `#!/bin/sh
+exec '${process.execPath}' -e '
+const rl = require("node:readline").createInterface({input:process.stdin});
+const fs = require("node:fs"), path = require("node:path");
+const send = msg => console.log(JSON.stringify(msg));
+const native = path.join(process.env.CODEX_HOME, "sessions", "native.jsonl");
+const thread = {id:"native", path:native};
+const event = (method, data) => send({method,params:{threadId:thread.id,...data}});
+rl.on("line", line => {
+  const msg = JSON.parse(line);
+  if (!msg.id) return;
+  const p = msg.params;
+  let result;
+  if (msg.method === "initialize") result = {};
+  else if (msg.method === "account/read") result = {account:{type:"chatgpt"},requiresOpenaiAuth:true};
+  else if (msg.method === "model/list") result = {data:[{id:"fixture",model:"fixture",displayName:"Fixture",hidden:false,supportedReasoningEfforts:[{reasoningEffort:"medium"}]}],nextCursor:null};
+  else if (msg.method === "thread/start") {
+    if (p.sandbox !== "read-only" || p.approvalPolicy !== "never") process.exit(10);
+    result = {thread};
+  } else if (msg.method === "thread/read" || msg.method === "thread/resume") {
+    if (!fs.existsSync(native)) process.exit(11);
+    result = {thread};
+  } else if (msg.method === "turn/start") {
+    const text = p.input[0].text;
+    if (text === "first" && !p.input[1]?.url.startsWith("data:image/png;base64,")) process.exit(12);
+    if (text === "again" && !fs.readFileSync(native,"utf8").includes("first")) process.exit(13);
+    fs.appendFileSync(native,text+"\\n");
+    const turn = {id:"native-turn",status:"inProgress"};
+    send({id:msg.id,result:{turn}});
+    event("item/agentMessage/delta",{turnId:turn.id,delta:"reply: " + text});
+    if (text !== "stop") event("turn/completed",{turn:{id:turn.id,status:"completed"}});
+    return;
+  } else if (msg.method === "thread/compact/start") {
+    result = {};
+    event("item/completed", { item: { type: "contextCompaction", id: "compact" } });
+    event("turn/completed", { turn: { id: "compact", status: "completed" } });
+  } else if (msg.method === "turn/interrupt") {
+    result = {};
+    event("turn/completed",{turn:{id:p.turnId,status:"interrupted"}});
+  } else process.exit(14);
+  send({id:msg.id,result});
+});'
+`;
+
+test("native Codex opens, streams, takes images, persists, resumes and stops via the shared runtime", { timeout: 20_000 }, async () => {
+  const previous = getSettings();
+  const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-codex-runtime-"));
+  try {
+    const executable = path.join(root, "fixture");
+    const configPath = path.join(root, "native");
+    await mkdir(path.join(configPath, "sessions"), { recursive: true });
+    await writeFile(executable, fixture, { mode: 0o755 });
+    updateSettings({ ...previous, runtimes: { ...previous.runtimes, codex: { executable, configPath, sessionPath: path.join(root, "joint-bob-sessions") } } });
+    const runtime = await codex.runtime!();
+    const project = await addProject("Codex runtime fixture", root, { writeInstructions: false });
+    const options = { cwd: root, projectId: project.id, sessionId: randomUUID() };
+    const conversation = await runtime.open(options);
+    const streamed: string[] = [];
+    const unsubscribe = conversation.subscribe((event) => { if (event.type === "textDelta") streamed.push(String(event.text)); });
+    const callbacks: string[] = [];
+    await conversation.prompt({ text: "first", images: [{ type: "image", mimeType: "image/png", data: "Zml4dHVyZQ==" }],
+      beforeStart: async () => { callbacks.push("fence"); }, onProcess: (pid, group) => { assert.ok(pid > 0 && group); callbacks.push("process"); },
+      onStarted: () => { callbacks.push("started"); } });
+    assert.deepEqual(callbacks, ["fence", "process", "started"]);
+    assert.deepEqual(streamed, ["reply: first"]);
+    unsubscribe();
+    const sessionPath = conversation.file;
+    assert.ok(sessionPath);
+    conversation.dispose();
+    const forkId = randomUUID();
+    const fork = (await codex.fork!())({ project, sessionId: options.sessionId, sessionPath, newSessionId: forkId, title: "Codex fork", timestamp: new Date().toISOString(), draft: false });
+    assert.equal(fork.files.length, 1);
+    await writeFile(fork.files[0].destination, fork.files[0].contents);
+    const branched = await runtime.open({ ...options, sessionId: forkId, sessionPath: fork.sessionPath });
+    assert.equal(branched.status().sessionName, "Codex fork");
+    assert.deepEqual(branched.messages.map(({ text }) => text), ["first", "reply: first"]);
+    branched.dispose();
+    const resumed = await runtime.open({ ...options, sessionPath });
+    try {
+      assert.deepEqual(resumed.messages.map(({ text }) => text), ["first", "reply: first"]);
+      await resumed.prompt({ text: "again" });
+      let compactionFenced = false;
+      await resumed.compact(undefined, async () => { compactionFenced = true; });
+      assert.equal(compactionFenced, true);
+      assert.equal(resumed.messages.length, 4);
+      let requested = false;
+      resumed.subscribe((event) => {
+        if (event.type === "textDelta" && !requested) { requested = true; queueMicrotask(() => { void resumed.cancel(); }); }
+      });
+      await assert.rejects(resumed.prompt({ text: "stop" }), /Codex turn interrupted/);
+      assert.equal(resumed.isBusy(), false);
+      assert.deepEqual(resumed.messages.map(({ text }) => text), ["first", "reply: first", "again", "reply: again", "stop", "reply: stop"]);
+    } finally { resumed.dispose(); }
+  } finally {
+    updateSettings(previous);
+    await rm(root, { recursive: true, force: true });
+  }
+});
