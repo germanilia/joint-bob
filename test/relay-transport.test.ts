@@ -18,7 +18,7 @@ import { createRelayToken, ensureRelaySchema, lastPeerRoutes, listMemberships, l
 import { ChannelHub } from "../src/relay/hub.js";
 import { RelayStream, relayPeerOf } from "../src/relay/stream.js";
 import { streamBody } from "../src/response-stream.js";
-import { peerFetch, peerWebSocket, setRelayTransport } from "../src/relay/transport.js";
+import { peerFetch, peerUsesRelay, peerWebSocket, setRelayTransport } from "../src/relay/transport.js";
 import { PollClient } from "../src/relay/poll.js";
 import { beforePeerRequest, inBackground, markPeerUnreachable, PeerUnreachableError } from "../src/peer-presence.js";
 import { WebSocketServer } from "ws";
@@ -785,14 +785,41 @@ async function directAddress(t: TestContext, peer: Machine): Promise<string> {
   return `http://127.0.0.1:${port}`;
 }
 
-test("a peer a relay reports online is reached through the relay even while its own address works", async (t) => {
+// 2026-12-10: the homeserver, the home Mac and Contigos answered on the tailnet in 0.06–0.65 s while hundreds of
+// requests relayed to them timed out. Relay-first (2026-11-03) is kept only until the peer's own address answers.
+test("a peer's own address is used once it answers a check; until then the relay carries the request", async (t) => {
   const direct = await directAddress(t, b);
   setRelayTransport(a.runtime);
   a.runtime.ensureWatched(b.nodeId);
   await eventually(() => assert.ok(a.runtime.hasRoute(b.nodeId)));
-  const response = await peerFetch(`${direct}/relay-first`, { method: "POST", body: "relay-first" }, b.nodeId);
-  assert.equal((await response.json() as { echo: string }).echo, "relay-first");
-  assert.equal(b.requests.at(-1)?.transport, "peer", "it arrived on a relay channel, not on the open direct address");
+  assert.equal(peerUsesRelay(b.nodeId, direct), true);
+  const first = await peerFetch(`${direct}/before-the-check`, { method: "POST", body: "before-the-check" }, b.nodeId);
+  assert.equal((await first.json() as { echo: string }).echo, "before-the-check");
+  assert.equal(b.requests.at(-1)?.transport, "peer", "nothing has checked the address yet: the relay carries it");
+  await eventually(async () => {
+    await (await peerFetch(`${direct}/after-the-check`, {}, b.nodeId)).arrayBuffer();
+    assert.deepEqual({ url: b.requests.at(-1)?.url, transport: b.requests.at(-1)?.transport }, { url: "/after-the-check", transport: undefined }, "it answered: requests go to it");
+  });
+  assert.equal(peerUsesRelay(b.nodeId, direct), false);
+});
+
+test("a peer's own address that stops answering hands its requests back to the relay", async () => {
+  const server = http.createServer((request, response) => b.server.emit("request", request, response));
+  const direct = `http://127.0.0.1:${await listen(server)}`;
+  setRelayTransport(a.runtime);
+  a.runtime.ensureWatched(b.nodeId);
+  await eventually(() => assert.ok(a.runtime.hasRoute(b.nodeId)));
+  await eventually(async () => {
+    await (await peerFetch(`${direct}/direct`, {}, b.nodeId)).arrayBuffer();
+    assert.equal(b.requests.at(-1)?.transport, undefined);
+  });
+  // The address goes away (a VPN switched on, the tailnet down): the request still arrives, through the relay.
+  server.closeAllConnections();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  const response = await peerFetch(`${direct}/address-gone`, { method: "POST", body: "address-gone" }, b.nodeId);
+  assert.equal((await response.json() as { echo: string }).echo, "address-gone");
+  assert.equal(b.requests.at(-1)?.transport, "peer");
+  assert.equal(peerUsesRelay(b.nodeId, direct), true, "and the relay stays first for a while");
 });
 
 test("when the relay does not open a channel in time, the request goes to the peer's own address, which stays first for a while", async (t) => {
