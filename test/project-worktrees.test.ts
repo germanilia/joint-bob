@@ -260,6 +260,16 @@ test("a node that receives a worktree through sync provisions its own .env and d
     assert.ok((await lstat(path.join(worktree.path, "web/node_modules"))).isSymbolicLink());
     assert.deepEqual(await ensureWorktreeLocalFiles(project.path, worktree.path), { envFiles: 0, links: 0 });
     assert.equal(await exists(path.join(worktree.path, "rust/target")), false, "excluded build trees are never linked");
+
+    // Later opens: an install removed one link and put its own folder in place of another; .env was deleted on purpose.
+    await rm(path.join(worktree.path, "node_modules"));
+    await rm(path.join(worktree.path, ".venv"));
+    await mkdir(path.join(worktree.path, ".venv/own"), { recursive: true });
+    await rm(path.join(worktree.path, ".env"));
+    assert.deepEqual(await ensureWorktreeLocalFiles(project.path, worktree.path), { envFiles: 0, links: 1 });
+    assert.equal(await realpath(path.join(worktree.path, "node_modules")), await realpath(path.join(project.path, "node_modules")));
+    assert.ok(await exists(path.join(worktree.path, ".venv/own")), "a worktree's own installed folder is left alone");
+    assert.equal(await exists(path.join(worktree.path, ".env")), false, ".env files are copied only once per node");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

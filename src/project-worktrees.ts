@@ -460,11 +460,13 @@ async function lstatOrNull(file: string): Promise<Stats | null> {
   }
 }
 
-/** Copies the project's `.env` files and links its dependency folders into the worktree, once per node.
-    Neither syncs, so every node that runs a conversation in the worktree provisions its own. */
+/** Copies the project's `.env` files into the worktree once per node, and links its dependency folders each time
+    it opens. Neither syncs, so every node that runs a conversation in the worktree provisions its own. A link that
+    went missing (an install removed it) or a folder the project installed later is linked again; a real folder a
+    worktree installed for itself is left alone. */
 export async function ensureWorktreeLocalFiles(projectPath: string, worktree: string): Promise<{ envFiles: number; links: number }> {
   const marker = path.join(worktree, LOCAL_FILES_MARKER);
-  if (await lstatOrNull(marker)) return { envFiles: 0, links: 0 };
+  const provisioned = Boolean(await lstatOrNull(marker));
   const source = path.resolve(projectPath);
   let envFiles = 0;
   let links = 0;
@@ -482,12 +484,12 @@ export async function ensureWorktreeLocalFiles(projectPath: string, worktree: st
       } else if (entry.isDirectory()) {
         // Only folders the copy kept: excluded trees (.git, builds, caches) are never walked.
         if ((await lstatOrNull(target))?.isDirectory()) pending.push(child);
-      } else if (entry.isFile() && (entry.name === ".env" || entry.name.startsWith(".env."))) {
+      } else if (!provisioned && entry.isFile() && (entry.name === ".env" || entry.name.startsWith(".env."))) {
         if (!await lstatOrNull(target)) { await fs.copyFile(path.join(source, child), target, fs.constants.COPYFILE_EXCL); envFiles += 1; }
       }
     }
   }
-  await writeAtomic(marker, `${JSON.stringify({ provisionedAt: new Date().toISOString(), envFiles, links })}\n`);
+  if (!provisioned) await writeAtomic(marker, `${JSON.stringify({ provisionedAt: new Date().toISOString(), envFiles, links })}\n`);
   return { envFiles, links };
 }
 
