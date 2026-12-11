@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.18
+
+- Create Codex’s private home before first launch and keep the shared picker working if Codex cannot start.
+
 ## 2.368.17 — 2026-12-11
 
 - **Conversation lists stop re-reading transcripts kept in other folders:**
