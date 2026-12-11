@@ -27,18 +27,22 @@ type Turn = { id: string; status: string; error?: { message: string } | null };
 type Thread = { id: string; path: string | null };
 type Completion = { threadId: string; turn: Turn };
 
-export async function codexModels() {
-  if (codexLogins.busy()) throw new Error("Finish the native Codex sign-in on this node first.");
+export async function codexModels(strict = false) {
+  const unavailable = !managedCodexInstalled() ? codexNotInstalled : codexLogins.busy() ? "Finish the native Codex sign-in on this node first." : undefined;
+  if (unavailable) {
+    if (strict) throw new Error(unavailable);
+    return [];
+  }
   const server = startCodex(runtimeHome(), process.env, () => {});
   try {
     await server.initialize();
-    return await discoverCodexModels(server);
+    return await discoverCodexModels(server, strict);
   } finally { await server.stop(); }
 }
 
 async function modelSettings(settings: HarnessModelSettings) {
   if (settings.provider !== codexProvider.id) throw new Error("Provider must be openai-codex for native Codex.");
-  const models = await codexModels();
+  const models = await codexModels(true);
   const model = settings.modelId === "default" ? models[0] : models.find(({ id }) => id === settings.modelId);
   if (!model) throw new Error(`Native Codex does not offer model ${settings.modelId}.`);
   if (settings.reasoning !== "off" && !model.thinkingLevels.includes(settings.reasoning)) throw new Error(`Unsupported reasoning level for ${model.id}: ${settings.reasoning}.`);
@@ -274,7 +278,7 @@ const runtime: HarnessRuntime = {
     return managedCodexInstalled() ? [] : [codexNotInstalled];
   },
   async signInProblems() {
-    try { return (await codexModels()).length ? [] : ["Native Codex offers no selectable models."]; }
+    try { return (await codexModels(true)).length ? [] : ["Native Codex offers no selectable models."]; }
     catch (error) { return [error instanceof Error ? error.message : String(error)]; }
   },
 };
