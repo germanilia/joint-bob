@@ -7,6 +7,7 @@ import { withResourcePass } from "./resource-pass.js";
 import { mapWithConcurrency } from "./concurrency.js";
 import { jsonlLineSlices, parseJsonlLineSkippingDamage, parseJsonlSkippingDamage } from "./jsonl.js";
 import { mkdtemp, open, readdir, rm, stat, symlink } from "node:fs/promises";
+import { listingStat } from "./listing-facts.js";
 import { tmpdir } from "node:os";
 import path, { basename } from "node:path";
 import type { AgentSession, Skill, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
@@ -569,14 +570,16 @@ export async function piSessionFiles(project: SessionProjectPaths): Promise<stri
   return [...new Set(groups.flat().map((filePath) => path.resolve(filePath)))];
 }
 
-async function piFilesInHistory(project: SessionProjectPaths & { historyDays?: number; includedSessionPaths?: string[]; includedSessionIds?: string[] }, files: string[]): Promise<string[]> {
+/** `shared`: a whole listing, which may use the file facts every project's listing shares (listing-facts.ts). A refresh
+    names transcripts reported changed, so it reads them afresh. */
+async function piFilesInHistory(project: SessionProjectPaths & { historyDays?: number; includedSessionPaths?: string[]; includedSessionIds?: string[] }, files: string[], shared = false): Promise<string[]> {
   if (!project.historyDays) return files;
   const cutoff = Date.now() - project.historyDays * 86_400_000;
   const included = new Set((project.includedSessionPaths ?? []).map((filePath) => path.resolve(filePath)));
   const includedIds = new Set(project.includedSessionIds ?? []);
   const selected = await mapWithConcurrency(files, PI_LIST_CONCURRENCY, async (filePath) => {
     if (included.has(filePath) || includedIds.has(`pi:${piSessionIdFromFileName(path.basename(filePath))}`)) return filePath;
-    try { return (await stat(filePath)).mtimeMs >= cutoff ? filePath : null; }
+    try { return (await (shared ? listingStat : stat)(filePath)).mtimeMs >= cutoff ? filePath : null; }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
   });
   return selected.filter((filePath): filePath is string => filePath !== null);
@@ -609,7 +612,7 @@ function piTranscriptOutsideListing(filePath: string, scope: PiListingScope): bo
 export async function listPiSessions(project: SessionProjectPaths & { historyDays?: number; includedSessionPaths?: string[]; includedSessionIds?: string[] }): Promise<SessionSummary[]> {
   const scope = piListingScope(project);
   const candidates = (await piSessionFiles(project)).filter((filePath) => !piTranscriptOutsideListing(filePath, scope));
-  const summaries = await mapWithConcurrency(await piFilesInHistory(project, candidates), PI_LIST_CONCURRENCY, (filePath) => summarizePiTranscript(filePath, scope));
+  const summaries = await mapWithConcurrency(await piFilesInHistory(project, candidates, true), PI_LIST_CONCURRENCY, (filePath) => summarizePiTranscript(filePath, scope, true));
   return summaries.filter((session): session is SessionSummary => session !== null);
 }
 
@@ -699,13 +702,13 @@ function newPiSummaryState(header: UnknownRecord, identity: string, birthtime: D
   };
 }
 
-async function readPiSummaryState(filePath: string): Promise<PiTranscriptSummaryState | null> {
+async function readPiSummaryState(filePath: string, shared = false): Promise<PiTranscriptSummaryState | null> {
   const resolved = path.resolve(filePath);
   // A transcript nothing has written to or touched since it was last read is not opened again: listings summarize
   // every transcript they keep, and a project's records can name a thousand written elsewhere. The status change
   // time is part of the check because a rewrite can keep the size and put the modification time back.
   const kept = piTranscriptSummaryCache.get(resolved);
-  if (kept && piTranscriptStamps.get(resolved) === piTranscriptStamp(await stat(resolved))) return kept;
+  if (kept && piTranscriptStamps.get(resolved) === piTranscriptStamp(await (shared ? listingStat : stat)(resolved))) return kept;
   const file = await open(resolved, "r");
   try {
     const info = await file.stat();
@@ -741,10 +744,10 @@ async function readPiSummaryState(filePath: string): Promise<PiTranscriptSummary
   }
 }
 
-async function summarizePiTranscript(filePath: string, scope: PiListingScope): Promise<SessionSummary | null> {
+async function summarizePiTranscript(filePath: string, scope: PiListingScope, shared = false): Promise<SessionSummary | null> {
   let state: PiTranscriptSummaryState | null;
   try {
-    state = await readPiSummaryState(filePath);
+    state = await readPiSummaryState(filePath, shared);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       piTranscriptSummaryCache.delete(path.resolve(filePath));

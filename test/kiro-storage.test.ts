@@ -6,6 +6,7 @@ import { appendFile, mkdtemp, readFile, rm, unlink, utimes } from "node:fs/promi
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { forgetListingFacts } from "../src/listing-facts.js";
 import { resolveDataDirectory } from "../src/data-directory.js";
 import {
   appendKiroRecord,
@@ -139,12 +140,51 @@ test("Kiro listings reuse unchanged transcripts and reread appended ones", async
     assert.equal(transcriptReads, 0, "an unchanged transcript is not parsed again");
 
     await appendKiroRecord(file, { type: "title", title: "Renamed later", timestamp: "2025-01-01T00:00:02Z" });
+    // The watcher reports the change (refreshHarnessSessions); listings otherwise share file facts for a few seconds.
+    forgetListingFacts([file]);
     const [listed] = await listKiroSessions(base);
     assert.equal(listed.title, "Renamed later");
     assert.equal(listed.updatedAt, "2025-01-01T00:00:02Z");
     assert.equal(transcriptReads, 1, "a changed transcript is parsed once");
   } finally {
     fs.promises.readFile = originalReadFile;
+    syncBuiltinESMExports();
+  }
+});
+
+// 2026-12-12: Kiro keeps every project's transcripts in one folder, and each project's listing checked every file in it.
+// After a restart about forty projects are listed in several scopes each: up to 1.5 million file calls a minute on the Mac.
+test("projects listed together check a shared Kiro transcript once, and a refresh or reported change reads it again", async (t) => {
+  const { root, file } = await fixture();
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  await appendKiroRecord(file, { type: "message", role: "user", text: "shared folder", timestamp: "2025-01-01T00:00:01Z" });
+  forgetListingFacts();
+  const other = { ...project(path.join(root, "other")), id: "q" };
+  const originals = { lstat: fs.promises.lstat, stat: fs.promises.stat };
+  let checks = 0;
+  const counted = <T extends (...args: never[]) => Promise<unknown>>(original: T): T => (async (...args: Parameters<T>) => {
+    if (path.resolve(String(args[0])) === file) checks += 1;
+    return original(...args);
+  }) as T;
+  fs.promises.lstat = counted(originals.lstat);
+  fs.promises.stat = counted(originals.stat);
+  syncBuiltinESMExports();
+  try {
+    assert.equal((await listKiroSessions(project(root))).length, 1);
+    const first = checks;
+    assert.ok(first > 0);
+    assert.equal((await listKiroSessions(other)).length, 0, "the transcript is not the other project's");
+    await listKiroSessionFiles(project(root));
+    assert.equal(checks, first, "the other listings reuse what the first one checked");
+    await refreshKiroSessions(project(root), [], [file]);
+    assert.ok(checks > first, "a refresh names a changed transcript, so it reads it afresh");
+    const refreshed = checks;
+    forgetListingFacts([`kiro:${file}`]);
+    await listKiroSessions(other);
+    assert.ok(checks > refreshed, "a reported change is checked again by the next listing");
+  } finally {
+    fs.promises.lstat = originals.lstat;
+    fs.promises.stat = originals.stat;
     syncBuiltinESMExports();
   }
 });

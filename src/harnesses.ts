@@ -18,6 +18,7 @@ import type { HarnessId, SessionSummary } from "./types.js";
 import { conversationUsage, usageTotals } from "./usage-ledger.js";
 import { scheduleUsageIngest } from "./usage-ingest.js";
 import { sessionListingChanged } from "./session-listing-revisions.js";
+import { forgetListingFacts } from "./listing-facts.js";
 import { autoRespondListing } from "./conversation-auto-respond.js";
 import { measureOperation } from "./server/performance-diagnostics.js";
 import { isRetiredModel } from "./retired-models.js";
@@ -319,6 +320,8 @@ export function harnessForSessionPath(sessionPath: string): HarnessAdapter {
 }
 
 export function refreshHarnessSessions(projectId: string, changedFiles: string[]): Promise<void> {
+  // A refresh naming no file reads its scopes again, so nothing kept may answer it.
+  forgetListingFacts(changedFiles.length ? changedFiles : undefined);
   forgetTranscriptFiles(projectId, changedFiles);
   // Marked once the catalog holds the change, so a listing computed meanwhile is not kept as current.
   return sessionCatalog.refresh(projectId, changedFiles).finally(() => sessionListingChanged(projectId));
@@ -329,6 +332,7 @@ export function findHarnessSession(project: HarnessProject, harnessId: HarnessId
 }
 
 export function clearHarnessSessionCache(projectId?: string): void {
+  forgetListingFacts();
   sessionCatalog.clear(projectId);
   forgetTranscriptFiles(projectId);
   sessionListingChanged(projectId);

@@ -3,6 +3,7 @@ import { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promi
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { forgetListingFacts } from "../src/listing-facts.js";
 import { openNodeDatabase } from "../src/node-database.js";
 
 // Listing re-reads a Pi transcript only when it changes and skips files outside
@@ -57,6 +58,8 @@ test("Pi session summaries are cached and old transcripts load only on demand", 
     // Same byte length and mtime must not hide changed transcript contents.
     await writeFile(sessionFile, transcript("Secnd"));
     await utimes(sessionFile, stamp, stamp);
+    // The watcher reports the change (refreshHarnessSessions); listings otherwise share file facts for a few seconds.
+    forgetListingFacts([sessionFile]);
     const cached = await pi.listPiSessions({ path: projectCwd });
     assert.equal(cached.length, 1);
     assert.equal(cached[0].title, "Secnd");
@@ -64,6 +67,7 @@ test("Pi session summaries are cached and old transcripts load only on demand", 
     // A metadata-only mtime change does not change transcript activity.
     const newer = new Date(1700000060000);
     await utimes(sessionFile, newer, newer);
+    forgetListingFacts([sessionFile]);
     const refreshed = await pi.listPiSessions({ path: projectCwd });
     assert.equal(refreshed.length, 1);
     assert.equal(refreshed[0].title, "Secnd");
@@ -72,6 +76,7 @@ test("Pi session summaries are cached and old transcripts load only on demand", 
     assert.equal(incremental[0].updatedAt, refreshed[0].updatedAt, "cold and incremental listings agree");
 
     await utimes(sessionFile, stamp, stamp);
+    forgetListingFacts([sessionFile]);
     assert.deepEqual(await pi.listPiSessions({ path: projectCwd, historyDays: 1 }), [], "old transcripts stay out of the catalog");
     const included = await pi.listPiSessions({ path: projectCwd, historyDays: 1, includedSessionPaths: [sessionFile] });
     assert.equal(included[0].path, sessionFile, "a directly referenced old transcript remains discoverable");
@@ -107,6 +112,7 @@ test("Pi session summaries are cached and old transcripts load only on demand", 
     await utimes(oldPath, new Date("2020-01-01"), new Date("2020-01-01"));
     await utimes(unreadOldPath, new Date("2020-01-01"), new Date("2020-01-01"));
     await utimes(sessionFile, new Date(), new Date());
+    forgetListingFacts([sessionFile, oldPath, unreadOldPath]);
     const windowed = await pi.listPiSessions({ path: projectCwd, historyDays: 30 });
     assert.deepEqual(windowed.map((session) => session.id), ["session-0"]);
     assert.equal((await pi.loadPiMessages(oldPath))[0].text, "Old conversation", "opening bypasses the summary window");

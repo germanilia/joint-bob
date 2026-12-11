@@ -10,6 +10,7 @@ import type { ChatMessage, SessionSummary } from "../../types.js";
 import type { HarnessProject } from "../contract.js";
 import type { HarnessModelSettings, HarnessOpenOptions } from "../runtime.js";
 import { configuredSessionPath } from "../runtime-configuration.js";
+import { listingLstat, listingRealpath, listingStat } from "../../listing-facts.js";
 
 const safeId = /^[a-zA-Z0-9_-]+$/;
 type KiroRecord = Record<string, unknown>;
@@ -84,6 +85,18 @@ async function validateFilePath(sessionPath: string): Promise<string> {
     throw new Error("Kiro transcript is outside its alias root");
   }
   const info = await lstat(resolved);
+  if (info.isSymbolicLink() || !info.isFile()) throw new Error("Kiro transcript must be a regular file");
+  return resolved;
+}
+
+/** validateFilePath for listings, from the facts every project's listing shares (listing-facts.ts). */
+async function validateListedFile(sessionPath: string): Promise<string> {
+  const resolved = path.resolve(sessionPath);
+  const [root, parent] = await Promise.all([listingRealpath(aliasRoot()), listingRealpath(path.dirname(resolved))]);
+  if (parent !== root || path.extname(resolved) !== ".jsonl") {
+    throw new Error("Kiro transcript is outside its alias root");
+  }
+  const info = await listingLstat(resolved);
   if (info.isSymbolicLink() || !info.isFile()) throw new Error("Kiro transcript must be a regular file");
   return resolved;
 }
@@ -249,14 +262,16 @@ export async function initializeKiroSession(options: HarnessOpenOptions, setting
   return file;
 }
 
-async function filesInHistory(project: HarnessProject, files: string[]): Promise<string[]> {
+/** `shared`: a whole listing, which may use the file facts every project's listing shares (listing-facts.ts). A refresh
+    names transcripts reported changed, so it reads them afresh. */
+async function filesInHistory(project: HarnessProject, files: string[], shared = false): Promise<string[]> {
   if (!project.historyDays) return files;
   const cutoff = Date.now() - project.historyDays * 86_400_000;
   const included = new Set((project.includedSessionPaths ?? []).map((value) => path.resolve(value.replace(/^kiro:/, ""))));
   const includedIds = new Set(project.includedSessionIds ?? []);
   const selected = await mapWithConcurrency(files, 8, async (file) => {
     if (included.has(path.resolve(file)) || includedIds.has(`kiro:${path.basename(file, ".jsonl")}`)) return file;
-    try { return (await stat(file)).mtimeMs >= cutoff ? file : null; }
+    try { return (await (shared ? listingStat : stat)(file)).mtimeMs >= cutoff ? file : null; }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
   });
   return selected.filter((file): file is string => file !== null);
@@ -272,9 +287,9 @@ async function projectKiroListings(project: HarnessProject): Promise<Array<{file
   }
   const candidates = entries.filter((entry) => entry.isFile() && safeId.test(path.basename(entry.name, ".jsonl")) && entry.name.endsWith(".jsonl"))
     .map((entry) => path.join(aliasRoot(), entry.name));
-  const filtered = await filesInHistory(project, candidates);
+  const filtered = await filesInHistory(project, candidates, true);
   const cwdSet = new Set(sessionCwds(project).map((cwd) => path.resolve(cwd)));
-  const sessions = await mapWithConcurrency(filtered, 8, async (file) => ({ file, value: await readKiroListing(file) }));
+  const sessions = await mapWithConcurrency(filtered, 8, async (file) => ({ file, value: await readKiroListing(file, true) }));
   return sessions.filter(({ value }) => cwdSet.has(path.resolve(value.cwd)));
 }
 
@@ -289,9 +304,9 @@ type KiroListing = Pick<KiroStoredSession, "id" | "cwd" | "modelId" | "title" | 
 // saturated the event loop, so listings reuse a parse until the file changes.
 const listingCache = new Map<string, { mtimeMs: number; size: number; listing: KiroListing }>();
 
-async function readKiroListing(sessionPath: string): Promise<KiroListing> {
-  const file = await validateFilePath(sessionPath);
-  const info = await stat(file);
+async function readKiroListing(sessionPath: string, shared = false): Promise<KiroListing> {
+  const file = shared ? await validateListedFile(sessionPath) : await validateFilePath(sessionPath);
+  const info = await (shared ? listingStat : stat)(file);
   const cached = listingCache.get(file);
   if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.listing;
   const session = await readKiroSession(file);
