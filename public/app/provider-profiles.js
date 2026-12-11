@@ -224,7 +224,7 @@ function addProfileForm(provider) {
   const name = el("input", { testid: "provider-profile-label" }); name.maxLength = 80; name.placeholder = `${providerOf(provider).name} profile name, e.g. Work account`; name.setAttribute("aria-label", "Profile name");
   const kiro = provider === "kiro" ? kiroFields() : null;
   const add = actionButton("Add profile", "provider-profile-add", async () => {
-    if (!name.value.trim()) { name.focus(); throw new Error("Enter a profile name first."); }
+    if (!name.value.trim()) { name.focus(); toast("Enter a profile name first.", 4000, "warning"); return; }
     await api("/api/provider-profiles", { method: "POST", body: JSON.stringify({ provider, label: name.value, ...(kiro ? { kiro: kiro.value() } : {}) }) });
     await loadProviderProfiles();
   }, { icon: "plus", className: "primary profile-action" });
