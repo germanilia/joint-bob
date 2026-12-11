@@ -14,9 +14,12 @@ interface CodexModelPage {
   nextCursor: string | null;
 }
 
-export async function discoverCodexModels(connection: Connection): Promise<HarnessModel[]> {
+export async function discoverCodexModels(connection: Connection, strict = true): Promise<HarnessModel[]> {
   const account = await connection.request<{ account: object | null; requiresOpenaiAuth: boolean }>("account/read", { refreshToken: false });
-  if (!account.account && account.requiresOpenaiAuth) throw new Error("Sign in to native Codex on this execution node first.");
+  if (!account.account && account.requiresOpenaiAuth) {
+    if (strict) throw new Error("Sign in to native Codex on this execution node first.");
+    return [];
+  }
   const models: HarnessModel[] = [];
   const cursors = new Set<string>();
   let cursor: string | null = null;

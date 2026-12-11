@@ -62,6 +62,9 @@ test("seeded harnesses are ready and unconfigured native harnesses are unavailab
     { id: "antigravity", ready: false }, { id: "codex", ready: false },
   ]);
   assert.match(statuses.find(({ id }) => id === "antigravity")!.unavailableReason!, /Google Antigravity CLI unavailable/);
+  const codex = await api(node, session, "GET", "/harnesses/codex/model-options");
+  assert.equal(codex.status, 200);
+  assert.deepEqual(codex.body, { providers: [], models: [] });
 });
 
 test("app-managed Codex becomes selectable without using an external executable", { timeout: 60_000 }, async () => {
