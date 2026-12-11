@@ -54,6 +54,7 @@ const phonePanel = (testid, label) => {
   return panel;
 };
 const threadsWorkspacePanel = phonePanel('team-threads-view', 'Threads');
+const teamSessions = tagged(makeNode('section', 'team-session-list'), 'team-sessions-view');
 const hubWorkspacePanel = phonePanel('team-hub-view', 'Settings');
 // Tabs drawn in the team workspace itself rather than as control views.
 const workspacePanels = { storage: storageWorkspacePanel, telegram: telegramWorkspacePanel, channels: channelsWorkspacePanel, settings: settingsWorkspacePanel, threads: threadsWorkspacePanel, hub: hubWorkspacePanel };
@@ -135,6 +136,7 @@ workspaceBar.dataset.testid = 'team-workspace-tabs';
 workspaceBar.hidden = true;
 const TAB_DEFS = [
   ['live', 'Chat'],
+  ['threads', 'Conversations'],
   ['assistants', 'Members & Work'],
   ['memory', 'Memory'],
   ['storage', 'Storage'],
@@ -253,10 +255,44 @@ function switchTeamTab(id) {
 /** The team's chat, its threads and its Settings place, once its chat is made. */
 function placeWork(local) {
   panels.live.append(work.node);
-  threadsWorkspacePanel.replaceChildren(work.threads);
+  threadsWorkspacePanel.replaceChildren(teamSessions, work.threads);
+  renderTeamSessions();
   hubWorkspacePanel.replaceChildren(teamSettingsHub(local, id => switchTeamTab(id)));
   switchTeamTab('live');
 }
+
+let conversationCards = [];
+let sessionsSignature = '';
+function renderTeamSessions() {
+  const teamId = select.value.replace(/^remote:/, '');
+  const cards = conversationCards.filter(card => card.team.id === teamId);
+  const signature = JSON.stringify([teamId, cards.map(card => [card.projectId, card.conversationId, card.title, card.column, card.updatedAt])]);
+  if (signature === sessionsSignature) return;
+  sessionsSignature = signature;
+  const groups = [
+    ['needs-you', 'Needs you'], ['running', 'Running'], ['review', 'To review'],
+    ['other', 'Earlier'],
+  ];
+  teamSessions.replaceChildren(makeNode('h2', 'team-phone-heading', 'Team conversations'));
+  for (const [status, label] of groups) {
+    const listed = cards.filter(card => status === 'other' ? !['needs-you', 'running', 'review'].includes(card.column) : card.column === status)
+      .sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')));
+    if (!listed.length) continue;
+    const section = makeNode('section', 'team-session-group');
+    section.append(makeNode('h3', '', `${label} · ${listed.length}`));
+    for (const card of listed) {
+      const row = makeButton('', 'team-session-row', () => openConversation(card), 'team-thread-row');
+      row.append(makeNode('strong', '', card.title || 'Conversation'), makeNode('small', '', card.projectName));
+      section.append(row);
+    }
+    teamSessions.append(section);
+  }
+  if (!cards.length) teamSessions.append(makeNode('p', 'team-muted', 'No team conversations yet.'));
+}
+window.addEventListener('team-conversation-cards', event => {
+  conversationCards = event.detail.cards;
+  renderTeamSessions();
+});
 
 function exitTeamContext() {
   if (!select.value) return;
@@ -1328,6 +1364,7 @@ select.addEventListener('change', () => {
   editingSettings = false; memoryDirty = false; memoryQuery = ''; error.textContent = ''; gone.hidden = true;
   activeSettingsSubtab = 'general'; mountedShortTerm = { teamId: null, role: null, node: null };
   work?.stop(); work = undefined;
+  sessionsSignature = '';
   syncMobile();
   const inTeam = Boolean(select.value);
   syncTeamManifest(select.value);

@@ -270,6 +270,10 @@ body.teams-view #controlViews > .team-phone-context { display: none !important; 
 .team-scroll-bottom:hover { background: var(--field); color: var(--accent); }
 .team-scroll-bottom[hidden] { display: none; }
 .team-threads:has(> .team-loading-center) { display: flex; align-items: center; justify-content: center; min-height: 45vh; }
+.team-session-list { padding: 16px; }
+.team-session-group { margin-top: 18px; }
+.team-session-group h3 { margin: 0 0 10px; color: var(--muted); font-size: 14px; font-weight: 600; }
+.team-session-list + .team-threads { margin-top: 20px; }
 .team-phone-context { display: none !important; }
 .team-thread { flex: 1; min-height: 0; overflow: auto; padding: 18px; display: flex; flex-direction: column; gap: 14px; }
 .team-thread > *, .team-work-form > * { width: 100%; max-width: 720px; margin-inline: auto; }

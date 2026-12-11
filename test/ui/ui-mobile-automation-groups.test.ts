@@ -17,7 +17,7 @@ async function signIn(page: Page, url: string, username: string, password: strin
   await page.getByTestId("phone-tab-projects").waitFor();
 }
 
-test("mobile Inbox keeps team and automation runs in their own collapsible sections", { timeout: 120_000 }, async t => {
+test("mobile Inbox keeps automation runs but sends team conversations to Teams", { timeout: 120_000 }, async t => {
   const { page, node, environment } = await mobileFixture(t);
   const project = node.projects[0];
   const review = {
@@ -27,15 +27,17 @@ test("mobile Inbox keeps team and automation runs in their own collapsible secti
   const automation = { kind: "webhook", id: "nightly", name: "Nightly checks" };
   const run = { ...review, conversationId: "auto-review", sessionId: "auto-review", path: "/auto-review", title: "Nightly report", automation };
   const running = { ...run, conversationId: "auto-running", sessionId: "auto-running", path: "/auto-running", title: "Nightly in progress", column: "running", turnRunning: true };
+  const alert = { ...review, conversationId: "team-alert:approval", sessionId: "team-alert:approval", title: "Team approval needed", column: "needs-you", team: { id: "team-reports", name: "Reports" }, teamAlert: { teamId: "team-reports", kind: "approval", alertId: "approval" } };
   const team = Array.from({ length: 12 }, (_, index) => ({
     ...review, conversationId: `team-${index}`, sessionId: `team-${index}`, path: `/team-${index}`, title: `Team report ${index}`, team: { id: "team-reports", name: "Reports" },
   }));
-  await page.route("**/api/control-center/board*", route => route.fulfill({ json: { projects: [project], cards: [review, run, running, ...team], earlier: [] } }));
+  await page.route("**/api/control-center/board*", route => route.fulfill({ json: { projects: [project], cards: [review, run, running, alert, ...team], earlier: [] } }));
   await signIn(page, node.url, environment.username, environment.password);
   await page.getByTestId("phone-tab-inbox").click();
   const group = (id: string) => page.getByTestId(`workspace-group-${id}`);
   await group("review").getByText(review.title, { exact: true }).waitFor();
-  for (const [id, count] of [["automations-needs-you", "0"], ["automations-running", "1"], ["automations-review", "13"]]) {
+  await group("needs-you").getByText(alert.title, { exact: true }).waitFor();
+  for (const [id, count] of [["automations-needs-you", "0"], ["automations-running", "1"], ["automations-review", "1"]]) {
     const heading = page.getByTestId(`workspace-group-toggle-${id}`);
     await heading.waitFor({ timeout: 3000 });
     assert.equal(await page.getByTestId(`workspace-group-count-${id}`).textContent(), count);
@@ -45,18 +47,13 @@ test("mobile Inbox keeps team and automation runs in their own collapsible secti
   await reviews.click();
   await group("automations-review").getByText(run.title, { exact: true }).waitFor();
   assert.deepEqual(await group("review").getByTestId("workspace-group-row").locator("b").allTextContents(), [review.title]);
-  const list = page.getByTestId("workspace-groups");
-  await list.evaluate(host => {
-    const section = host.querySelector('[data-group="automations-review"]')!;
-    host.scrollTop += section.getBoundingClientRect().top - host.getBoundingClientRect().top + 220;
-  });
-  const listTop = (await list.boundingBox())!.y;
-  assert.ok(Math.abs((await reviews.boundingBox())!.y - listTop) <= 4, "the heading stays at the top while scrolling through a long group");
+  assert.ok(!(await page.getByTestId("workspace-groups").innerText()).includes("Team report"), "no team conversation in Inbox");
   await page.reload();
   await group("automations-review").getByText(run.title, { exact: true }).waitFor();
   await reviews.click();
   await page.getByTestId("workspace-group-toggle-team-folders").click();
   await page.getByTestId("workspace-team-folder").getByText(automation.name, { exact: true }).waitFor();
+  assert.equal(await page.getByTestId("workspace-team-folder").filter({ hasText: "Reports team" }).count(), 0);
 });
 
 test("mobile Projects separates live automation runs by status and leaves reviewed runs in history", { timeout: 120_000 }, async t => {

@@ -142,8 +142,8 @@ test('a team hosted on another machine is in the picker and takes work from here
   assert.deepEqual(posts.at(-1), { role: 'qa', message: 'Check it' });
 });
 
-// A team's conversations live in the team's own folder in the Inbox, not mixed into Needs you, Running and To review.
-test('a team\'s conversations are in its own Inbox folder, which opens to all of them', { timeout: 240_000 }, async t => {
+// Team-owned sessions belong only in Teams, regardless of their state or project.
+test('team conversations stay out of Inbox and appear in Teams conversations', { timeout: 240_000 }, async t => {
   const { page, environment, node } = await nativeUiFixture(t);
   const auth = await signIn(environment, node);
   const cluster = await api<any>(node, auth, 'POST', '/clusters', { name: 'Folder team' });
@@ -173,23 +173,34 @@ test('a team\'s conversations are in its own Inbox folder, which opens to all of
   await page.locator('#loginSubmitButton').click();
   await page.waitForFunction(() => !document.body.classList.contains('booting'));
   await page.locator('#workspaceInboxButton').click();
-  const folder = page.locator('[data-testid="workspace-team-folder"]');
-  // Automations & teams start folded.
-  await page.getByTestId('workspace-group-toggle-team-folders').click();
-  await folder.waitFor();
-  assert.match(await folder.innerText(), /Folder team/);
-  const inGroups = await page.locator('[data-testid="workspace-group-row"]').allInnerTexts();
-  assert.ok(!inGroups.some(text => /Folder check/.test(text)), 'not mixed into the groups');
-  await folder.click();
-  await page.locator('[data-testid="workspace-team-page-row"]').first().waitFor();
-  assert.match(await page.locator('#workspaceGroupTitle').innerText(), /Folder team team/);
-  assert.match(await page.locator('[data-testid="workspace-team-page-row"]').first().innerText(), /qa: Folder check/);
-  // Bob's inbox list keeps the same conversations in the team's folder: out of its Inbox scope, listed under the folder.
-  const marks = await page.evaluate(async (card) => {
-    const m = await import('/app/control-marks.js');
-    return { folder: m.folderOf(card), names: m.folderNames([card]) };
+  await page.waitForFunction(() => document.querySelector('[data-testid="workspace-group-count-review"]')?.textContent !== '…');
+  assert.ok(!(await page.locator('#workspaceGroups').innerText()).includes('Folder check'), 'not in Inbox state groups or its folders');
+  await page.getByTestId('workspace-mode-project').click();
+  assert.ok(!(await page.locator('#workspaceGroups').innerText()).includes('Folder check'), 'not in Inbox project view');
+  await page.getByTestId('workspace-projects-button').click();
+  await page.evaluate(async projectId => {
+    const { selectProject } = await import('/app/project-selection.js');
+    await selectProject(projectId);
+  }, teamCards[0].projectId);
+  await page.waitForFunction(() => document.querySelector('#sessionList') && !document.querySelector('[data-testid="session-list-loading"]'));
+  assert.ok(!(await page.locator('#sessionList').innerText()).includes('Folder check'), 'not in the project conversation list');
+  await page.getByTestId('projects-open-control-center-button').click();
+  await page.getByTestId(`team-sidebar-item-${created.body.team.id}`).click();
+  await page.getByTestId('team-tab-threads').click();
+  const teamRow = page.getByTestId('team-session-row').filter({ hasText: 'Folder check' });
+  await teamRow.waitFor();
+  assert.match(await page.getByTestId('team-sessions-view').innerText(), /Team conversations/);
+  assert.equal(await teamRow.count(), 1, 'one session in the team, not duplicated');
+  const grouped = await page.evaluate(card => {
+    window.dispatchEvent(new CustomEvent('team-conversation-cards', { detail: { cards: [
+      { ...card, conversationId: 'waiting', title: 'Needs team attention', column: 'needs-you' },
+      { ...card, conversationId: 'unread', title: 'Review team answer', column: 'review' },
+    ] } }));
+    return document.querySelector('[data-testid="team-sessions-view"]')?.textContent;
   }, teamCards[0]);
-  assert.deepEqual(marks, { folder: 'Folder team team', names: ['Folder team team'] });
+  assert.match(grouped!, /Needs you · 1.*Needs team attention.*To review · 1.*Review team answer/s);
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.getByTestId('team-sessions-view').isVisible(), true, 'the team list is also in phone Threads');
 });
 
 // A team is made by its own button, not by choosing an entry in the Context selector.

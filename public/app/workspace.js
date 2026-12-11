@@ -61,7 +61,7 @@ try {
   const saved = JSON.parse(localStorage.getItem(COLLAPSED_GROUPS_KEY) ?? "[]");
   if (Array.isArray(saved)) saved.forEach((id) => collapsedGroups.add(id));
 } catch { /* storage is unavailable or the saved choice is invalid */ }
-// Automations & teams start folded. The marker is saved with the person's first fold or unfold, so their choice is kept after it.
+// Automation folders start folded. The marker is saved with the person's first fold or unfold, so their choice is kept after it.
 if (!collapsedGroups.has(TEAM_FOLDERS_SEEDED)) {
   collapsedGroups.add(TEAM_FOLDERS_SEEDED);
   collapsedGroups.add(TEAM_FOLDERS_GROUP);
@@ -552,43 +552,39 @@ function syncEarlier() {
   });
 }
 
-/** The person's own live groups: a team's or an automation's conversation in these columns is in the Automations groups instead. */
+/** The person's live groups; automation runs have their own groups and team conversations belong in Teams. */
 const LIVE = ["needs-you", "running", "review"];
-/** Marks span all folders and statuses; team and filing rules still apply to the status groups. */
+/** Marks span all folders and statuses, except team conversations. */
 function cardsIn(groupId) {
   const marked = MARK_GROUPS.find((group) => group.id === groupId);
   if (marked) return allCards().filter(marked.mark);
   const automations = GROUPS.find((group) => group.id === groupId && group.automations);
-  if (automations) return cards.filter((card) => card.column === automations.status && isBackground(card));
-  const listed = OFF_BOARD.includes(groupId) ? earlierRows.filter((card) => card.column === groupId && !folderOf(card)) : cards.filter((card) => card.column === groupId);
-  return listed.filter((card) => (LIVE.includes(groupId) ? !isBackground(card) : forThePerson(card)));
+  if (automations) return cards.filter((card) => card.column === automations.status && card.automation && !card.team);
+  const listed = OFF_BOARD.includes(groupId) ? earlierRows.filter((card) => !card.team && card.column === groupId && !folderOf(card)) : cards.filter((card) => (!card.team || card.teamAlert) && card.column === groupId);
+  return listed.filter((card) => (LIVE.includes(groupId) ? !isBackground(card) || card.teamAlert : forThePerson(card)));
 }
 const TEAM_PAGE = "team:";
 /**
- * The folders of what the person did not start: one per team and one per automation that has conversations, with everything of
- * it, newest first. Their conversations are listed there, not in the person's groups, unless they need the person.
+ * A folder per automation with conversations, newest first. Team conversations belong in Teams.
  */
-function teamFolders() {
+function automationFolders() {
   const folders = new Map();
   for (const card of [...cards, ...earlierRows]) {
-    if (!isBackground(card)) continue;
-    const id = card.team ? card.team.id : `auto:${card.automation.id}`;
-    const folder = folders.get(id) ?? (card.team
-      ? { id, name: `${card.team.name} team`, line: card.team.host ? `on ${card.team.host}` : "", cards: [] }
-      : { id, name: automationName(card.automation), line: card.automation.kind === "schedule" ? "Schedule" : "Webhook", cards: [] });
+    if (!card.automation || card.team) continue;
+    const id = `auto:${card.automation.id}`;
+    const folder = folders.get(id) ?? { id, name: automationName(card.automation), line: card.automation.kind === "schedule" ? "Schedule" : "Webhook", cards: [] };
     folder.cards.push(card);
     folders.set(id, folder);
   }
   for (const folder of folders.values()) folder.cards.sort((a, b) => String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")));
-  // Teams first, then the automations, each by name.
-  return [...folders.values()].sort((a, b) => Number(a.id.startsWith("auto:")) - Number(b.id.startsWith("auto:")) || a.name.localeCompare(b.name));
+  return [...folders.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 /** A team's or an automation's conversation not yet read: opening it from its folder marks it read. */
 const unread = (card) => card.column === "review";
 /** The group a team conversation would be in: its dot in the folder says where it stands. */
 const groupOfCard = (card) => (card.column === "snoozed" ? SNOOZED : GROUPS.find((group) => group.id === (card.column ?? "earlier")) ?? GROUPS[GROUPS.length - 1]);
 
-const allCards = () => [...cards, ...earlierRows];
+const allCards = () => [...cards, ...earlierRows].filter((card) => !card.team || card.teamAlert);
 const pinnedCards = () => allCards().filter(isPinned).sort(byUrgency);
 const unpinned = (card) => !isPinned(card);
 const visiblePins = () => phoneHomeShown() ? filterInbox("pinned", pinnedCards()) : inChosenProjects(pinnedCards());
@@ -1007,7 +1003,7 @@ function renderGroups(refit = true) {
   const cardHeight = cardSample ? cardSample.getBoundingClientRect().height + 8 : 160;
   const heightOf = (index) => (cardsHere && GROUPS[index].id === "needs-you" ? cardHeight : rowHeight);
   const room = groupsHost.clientHeight;
-  const folderCount = teamFolders().length;
+  const folderCount = automationFolders().length;
   let budget = room - GROUPS.length * cssHeight("--ws-lab-height", LABEL_HEIGHT) - counts.filter((count) => !count).length * cssHeight("--ws-empty-height", EMPTY_HEIGHT)
     - (folderCount ? cssHeight("--ws-lab-height", LABEL_HEIGHT) + folderCount * rowHeight : 0);
   const shown = GROUPS.map(() => 0);
@@ -1035,7 +1031,7 @@ function renderGroups(refit = true) {
   if (!phone) GROUPS.forEach((group, index) => { shown[index] = collapsedGroups.has(group.id) ? 0 : Math.min(counts[index], COLUMN_ROWS); });
   // Nothing that is drawn changed (a refresh found the same board): the rows, and a deck being swiped, stay as they are.
   const fullCounts = GROUPS.map((group, index) => (phone ? filterInbox(group.id, groupCards[index]) : inChosenProjects(groupCards[index])).length);
-  const signature = JSON.stringify([loaded, phone, cardsHere, groupsHost.clientWidth, counts, fullCounts, cardsIn(SNOOZED.id).length, inboxSignature(), hiddenLive, [...collapsedGroups], pins.map(rowSignature), GROUPS.map((_, index) => listIn(index).slice(0, shown[index]).map(rowSignature)), teamFolders().map((folder) => [folder.id, folder.cards.length, folder.cards.map((card) => card.column).join()])]);
+  const signature = JSON.stringify([loaded, phone, cardsHere, groupsHost.clientWidth, counts, fullCounts, cardsIn(SNOOZED.id).length, inboxSignature(), hiddenLive, [...collapsedGroups], pins.map(rowSignature), GROUPS.map((_, index) => listIn(index).slice(0, shown[index]).map(rowSignature)), automationFolders().map((folder) => [folder.id, folder.cards.length, folder.cards.map((card) => card.column).join()])]);
   if (groupsHost.childElementCount && groupsHost.dataset.signature === signature) { syncInboxNote(); return; }
   groupsHost.dataset.signature = signature;
   const scroll = groupsHost.scrollTop;
@@ -1090,14 +1086,14 @@ function renderGroups(refit = true) {
     else for (const card of listIn(index).slice(0, shown[index])) section.append(cardRow(card, group, "workspace-group-row", true));
     return section;
   }).filter(Boolean));
-  const folders = teamFolders();
+  const folders = automationFolders();
   if (folders.length || (phone && !automationsHidden())) {
     const section = document.createElement("section");
     section.className = "ws-group ws-folders";
     section.dataset.testid = "workspace-team-folders";
     const foldersCollapsed = collapsedGroups.has(TEAM_FOLDERS_GROUP);
     const foldersCount = Object.assign(document.createElement("i"), { textContent: String(folders.length) });
-    section.append(sectionHeading(TEAM_FOLDERS_GROUP, "Automations & teams", foldersCount));
+    section.append(sectionHeading(TEAM_FOLDERS_GROUP, "Automations", foldersCount));
     if (!foldersCollapsed) for (const folder of folders) {
       const row = document.createElement("button");
       row.type = "button";
@@ -1325,6 +1321,7 @@ pageList.before(pageToolbar.root);
 /** Home (home.js) draws the cards in the middle: the same ones the column's groups list, so a team's or an automation's only when it needs the person. */
 function announceCards() {
   window.dispatchEvent(new CustomEvent("workspace-cards", { detail: { cards: cards.filter(shownCard).filter(forThePerson) } }));
+  window.dispatchEvent(new CustomEvent("team-conversation-cards", { detail: { cards: [...cards, ...earlierRows].filter((card) => card.team && !card.teamAlert) } }));
 }
 onInboxView(() => {
   announceCards();
@@ -1361,8 +1358,8 @@ function renderListingPage(id, { title, crumb, cards: listed }) {
 function renderTeamPage(teamId) {
   const projectId = teamId.startsWith("project:") ? teamId.slice("project:".length) : null;
   const projectCards = projectId ? allCards().filter((card) => card.projectId === projectId && isBackground(card)).sort((a, b) => String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? ""))) : null;
-  const folder = projectCards ? { name: `${projectCards[0]?.projectName ?? "Project"}: automations & teams`, cards: projectCards } : teamFolders().find((item) => item.id === teamId);
-  byId("workspaceGroupTitle").textContent = folder ? folder.name : "Automations & teams";
+  const folder = projectCards ? { name: `${projectCards[0]?.projectName ?? "Project"}: automations`, cards: projectCards } : automationFolders().find((item) => item.id === teamId);
+  byId("workspaceGroupTitle").textContent = folder ? folder.name : "Automations";
   byId("workspaceGroupTabs").replaceChildren();
   const scroll = pageList.scrollTop;
   pageList.replaceChildren();

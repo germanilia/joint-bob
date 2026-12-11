@@ -1,4 +1,4 @@
-// The Inbox lists every conversation and groups it by state, by project or by folder: Scheduled and Done are groups of their own,
+// The Inbox lists personal and automation conversations by state, project or folder: Scheduled and Done are groups of their own,
 // a row carries its tags and a menu button, and folders (with subfolders) file conversations the way a mailbox does.
 //
 // Run with `npm run test:file -- test/ui/ui-inbox-folders.test.ts`.
@@ -413,15 +413,13 @@ test("the column's project filter opens a list wide enough for one line per proj
   assert.ok(lines.every((count) => count <= 1), `one line per project: ${lines.join(", ")}`);
 });
 
-test("automations have their own Needs you and To review, and Hide automations leaves them and teams' runs out of every list", { timeout: 120_000 }, async (t) => {
+test("automations keep their own To review, and team conversations never enter Inbox", { timeout: 120_000 }, async (t) => {
   const { page } = await open(t, true);
-  // A schedule's run and a team's conversation are in the Automations groups, not in the person's own.
   await page.getByTestId("workspace-group-automations-review").getByText("Nightly cost digest run").waitFor();
-  await page.getByTestId("workspace-group-automations-needs-you").getByText("whatsapp: Morning routine").waitFor();
   assert.equal(await page.getByTestId("workspace-group-review").getByText("Nightly cost digest run").count(), 0);
-  assert.equal(await page.getByTestId("workspace-group-needs-you").getByText("whatsapp: Morning routine").count(), 0);
+  assert.ok(!(await page.getByTestId("workspace-groups").innerText()).includes("whatsapp: Morning routine"));
   await page.getByTestId("inboxColumn-automations").click();
-  await page.waitForFunction(() => !document.body.innerText.includes("Nightly cost digest run") && !document.body.innerText.includes("whatsapp: Morning routine"));
+  await page.waitForFunction(() => !document.body.innerText.includes("Nightly cost digest run"));
   assert.equal(await page.getByTestId("workspace-group-automations-review").count(), 0, "an emptied Automations group is not drawn");
   assert.equal(await page.getByTestId("inboxColumn-automations").textContent(), "Automations hidden");
   // By project and by folder too, and the choice is kept.
@@ -435,7 +433,7 @@ test("automations have their own Needs you and To review, and Hide automations l
   await page.getByTestId("workspace-group-automations-review").getByText("Nightly cost digest run").waitFor();
 });
 
-test("Hide automations also leaves out assistant teams' conversations and webhook runs, but not a team's alert", { timeout: 120_000 }, async (t) => {
+test("Hide automations leaves out webhook runs, but not a team's alert",  { timeout: 120_000 }, async (t) => {
   const { page } = await open(t);
   const shown = await page.evaluate(async () => {
     const filters = await import("/app/inbox-filters.js");

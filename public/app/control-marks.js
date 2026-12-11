@@ -32,11 +32,8 @@ export const folderOf = (card) => state.controlCenter.folders[markKey(card)] ?? 
 export const folderNames = (cards = []) => [...new Set([...Object.values(state.controlCenter.folders), ...cards.flatMap((card) => (ownFolderOf(card) ? [ownFolderOf(card)] : []))])].sort((a, b) => a.localeCompare(b));
 /** Started by a team or an automation, not by the person. */
 export const isBackground = (card) => Boolean(card.team || card.automation);
-/**
- * Whether a conversation belongs in the person's own groups (Needs you, Running, To review and the rest). A team's or an
- * automation's is in its folder instead, so its runs do not crowd them, but it still comes to Needs you when it waits for the person.
- */
-export const forThePerson = (card) => !isBackground(card) || card.column === "needs-you" || card.column === "snoozed" || Boolean(card.pendingReviews?.length);
+/** Team conversations stay in Teams, including ones that need attention or review. */
+export const forThePerson = (card) => Boolean(card.teamAlert) || (!card.team && (!card.automation || card.column === "needs-you" || card.column === "snoozed" || Boolean(card.pendingReviews?.length)));
 /** Pinned or starred: nothing automatic may delete it. */
 export const isKept = (card) => isPinned(card) || isStarred(card);
 

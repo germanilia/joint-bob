@@ -229,7 +229,17 @@ function isDoneConversation(session) {
  * Project lists and badges share visibility, including saved settings for unopened projects. Automation runs are only in the
  * list's own Automations group (`automations`): they never count in a project's badges.
  */
+const teamConversationKeys = new Set();
+window.addEventListener("team-conversation-cards", (event) => {
+  const next = new Set(event.detail.cards.map((card) => `${card.projectId}:${card.conversationId}`));
+  if (next.size === teamConversationKeys.size && [...next].every((key) => teamConversationKeys.has(key))) return;
+  teamConversationKeys.clear();
+  for (const key of next) teamConversationKeys.add(key);
+  window.dispatchEvent(new Event("team-conversations-changed"));
+});
+
 export function sessionIsVisible(session, projectId = state.activeProjectId, automations = false) {
+  if (teamConversationKeys.has(`${projectId}:${session.conversationId || session.id}`)) return false;
   const active = projectId === state.activeProjectId;
   const visibility = active ? { done: state.showDoneConversations } : state.projectConversationVisibility[projectId] || {};
   // Other projects' snapshots already exclude schedules hidden from history on the server.

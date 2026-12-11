@@ -107,7 +107,7 @@ export function drawByProject(host, { cards, makeRow, groupOf, openPage, newIn, 
     section.dataset.project = project.id;
     const head = el("div", "ws-lab ws-project-head");
     const name = button("ws-project-name", `${project.name}: every conversation`, "workspace-project-name", () => openPage(`project:${project.id}`), project.name);
-    // A team's or an automation's runs are one line at the end of the project, with their own counts, apart from the person's.
+    // An automation's runs are one line at the end of the project, with their own counts, apart from the person's.
     const background = project.cards.filter(isBackground);
     const own = project.cards.filter((card) => !isBackground(card));
     head.append(name, pills(own));
@@ -126,7 +126,7 @@ export function drawByProject(host, { cards, makeRow, groupOf, openPage, newIn, 
     }
     if (background.length) {
       const fresh = background.filter((card) => card.column === "review").length;
-      const words = `Automations & teams · ${background.length}${fresh ? ` · ${fresh} new` : ""}`;
+      const words = `Automations · ${background.length}${fresh ? ` · ${fresh} new` : ""}`;
       const line = button("ws-show-all ws-project-background", `${project.name}: ${words}`, "workspace-project-background", () => openPage(`team:project:${project.id}`), words);
       line.append(pills(background));
       section.append(line);
