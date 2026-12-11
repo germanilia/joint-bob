@@ -22,7 +22,7 @@ import { loadConversationMessages } from "./conversation-turns.js";
 import { runGitReview } from "./git-review-run.js";
 import { harnessSessions, onConversationMessage, type SharedHarnessSession } from "./harness-sessions.js";
 import { agentFor } from "../background-agent.js";
-import { broadcastToAllClients, send } from "./realtime.js";
+import { announceToAllClients, send } from "./realtime.js";
 
 export class DigestError extends Error {
   constructor(readonly status: number, message: string) {
@@ -183,8 +183,9 @@ async function writeDigest(project: ProjectRecord, conversationId: string, live:
   if (!reply.summary) throw new DigestError(502, "The agent returned an empty summary; try again");
   const digest: ConversationDigest = { summary: reply.summary, messages: said.length, turns: turnCount(said), updatedAt: new Date().toISOString(), model };
   saveDigest(project.id, conversationId, digest);
-  // The control center's cards show this summary as their live line.
-  broadcastToAllClients({ type: "controlCenterChanged" });
+  // The control center's cards show this summary as their live line. The board reads it on each load (storedDigest) and no
+  // conversation list holds it, so pages are told without every project's list being marked changed and built again.
+  announceToAllClients({ type: "controlCenterChanged" });
   if (knowledge && learningContributes() && !conversationPrivacy(conversationId)) await recordKnowledge(project, conversationId, knowledge, reply);
   return digest;
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.12 — 2026-12-11
+
+- **A new conversation summary no longer rebuilds every conversation list:** when the summary shown on a control center card was rewritten, every project's conversation list was rebuilt. The board reads summaries itself, so pages are now just told to refresh.
+
 ## 2.368.11 — 2026-12-11
 
 - **Sync between machines no longer times out because the Homeserver is overloaded:** each time a machine sent the Homeserver a person's profile (their pins, recent conversations and preferences), the Homeserver threw away every project's conversation list for every person and rebuilt them all. On 2026-12-11 profiles arrived several times a minute. That meant about 290 rebuilds a minute and a server busy 95% of the time, so other machines' requests timed out whether they came directly or through a relay. Now a profile only refreshes that person's own lists.
