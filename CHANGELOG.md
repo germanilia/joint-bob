@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.14
+
+- Keep the shared model picker working when Codex is not installed or signed in.
+
 ## 2.368.13
 
 - Install and verify Joint Bob’s own OpenAI Codex engine before sign-in. An external executable or path is no longer needed.
