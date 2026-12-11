@@ -75,8 +75,15 @@ function chooseRoute(url: URL, peerId: string | undefined): Route {
   // Without relays, or without knowing which peer is meant, the request goes direct as before relays existed.
   if (!peerId || !runtime?.hasAnyRelay()) return { kind: "direct" };
   runtime.ensureWatched(peerId);
-  // A relay that reports the peer online is the default way there; the peer's own URL is the fallback.
-  if (runtime.hasRoute(peerId) && !relayFailedRecently(peerId)) return { kind: "relay", nodeId: peerId, direct: true };
+  if (runtime.hasRoute(peerId) && !relayFailedRecently(peerId)) {
+    // The peer's own address while it answers; a relay is a detour. 2026-12-10: the homeserver, the home Mac and
+    // Contigos answered on the tailnet in 0.06–0.65 s while hundreds of relayed requests to them timed out. Until a
+    // check says it answers (or after it failed), the relay carries the request and the peer's URL is its fallback;
+    // a VPN that blocks the address keeps failing the check, and the relay stays first there.
+    if (directAnswering(url.origin)) return { kind: "direct", nodeId: peerId };
+    if (!directFailedRecently(url.origin)) void directReachable(url);
+    return { kind: "relay", nodeId: peerId, direct: true };
+  }
   if (directFailedRecently(url.origin)) {
     if (runtime.hasRoute(peerId)) return { kind: "relay", nodeId: peerId };
     // Reached through a relay before, its own address not working, and no relay reporting it
@@ -87,6 +94,13 @@ function chooseRoute(url: URL, peerId: string | undefined): Route {
 }
 
 function directFailedRecently(origin: string): boolean { return (directFailedUntil.get(origin) ?? 0) > Date.now(); }
+
+/** The peer's own address answered its last check (a TCP connect or a request) and has not failed since. */
+function directAnswering(origin: string): boolean {
+  if (directFailedRecently(origin)) return false;
+  const probe = probes.get(origin);
+  return Boolean(probe && !probe.pending && probe.ok);
+}
 function relayFailedRecently(nodeId: string): boolean { return (relayFailedUntil.get(nodeId) ?? 0) > Date.now(); }
 
 function markRelayFailed(nodeId: string): void {
@@ -331,8 +345,12 @@ export function peerWebSocket(address: string | URL, options: ClientOptions = {}
 /** Whether a peer is reached through a relay right now (for the UI). */
 export function peerUsesRelay(nodeId: string, peerUrl: string | undefined): boolean {
   if (!runtime || !runtime.hasRoute(nodeId)) return false;
-  if (!peerUrl || virtualRelayNodeId(peerUrl) || !relayFailedRecently(nodeId)) return true;
-  try { return directFailedRecently(new URL(peerUrl).origin); } catch { return true; }
+  if (!peerUrl || virtualRelayNodeId(peerUrl)) return true;
+  try {
+    const origin = new URL(peerUrl).origin;
+    if (directAnswering(origin)) return false;
+    return !relayFailedRecently(nodeId) || directFailedRecently(origin);
+  } catch { return true; }
 }
 
 export function resetDirectFailures(): void { directFailedUntil.clear(); directWorked.clear(); relayFailedUntil.clear(); probes.clear(); }

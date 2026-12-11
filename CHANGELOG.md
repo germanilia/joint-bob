@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.33 — 2026-12-11
+
+- **Machines talk to each other directly when they can:** another machine was reached through the relay whenever the relay saw it online, even when its own address worked. On 2026-12-10 the homeserver, the home Mac and Contigos answered directly over Tailscale in 0.06–0.65 s, while hundreds of requests relayed to them timed out. Contigos team screens and file sync went over that relay. Now a machine's own address is used once a quick check shows it answers, and the relay carries a request until then. If the address stops answering, for example when a VPN blocks Tailscale, requests go back to the relay for a while. Machines that can only be reached through the relay are unchanged.
+
 ## 2.367.32 — 2026-12-11
 
 - **Deleting a Kiro profile no longer fails while Kiro finishes signing out:** Kiro's logout can still be writing into the profile's sign-in folder when the folder is removed, which made the delete show "ENOTEMPTY: directory not empty" even though the profile was already gone. The removal now retries briefly.
