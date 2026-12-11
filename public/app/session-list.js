@@ -101,6 +101,10 @@ document.querySelector("#chatCronButton").addEventListener("click", () => {
   else openAutomationsFor(state.activeProjectId);
 });
 
+window.addEventListener("team-conversations-changed", () => {
+  if (state.activeProjectId && !state.sessionsLoading) renderSessions();
+});
+
 export function renderSessions() {
   reportLearning();
   syncRecentSessionActivity();

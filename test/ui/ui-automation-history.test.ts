@@ -94,11 +94,11 @@ test("a webhook's conversations stay in their own group and folder, out of To re
   assert.deepEqual(before?.automation, { kind: "webhook", id: created.body.automation.id, name: "Log reports" });
   await page.locator("#workspaceInboxButton").click();
   const folder = page.locator('[data-testid="workspace-team-folder"]', { hasText: "Log reports" });
-  // Automations & teams start folded: the heading counts the folders, and opening it is kept over a reload.
+  // Automations start folded: the heading counts the folders, and opening it is kept over a reload.
   const foldersToggle = page.getByTestId("workspace-group-toggle-team-folders");
   await foldersToggle.waitFor();
   assert.equal(await foldersToggle.getAttribute("aria-expanded"), "false");
-  assert.match(await foldersToggle.innerText(), /Automations & teams\s*\d+/);
+  assert.match(await foldersToggle.innerText(), /Automations\s*\d+/);
   assert.equal(await page.locator('[data-testid="workspace-team-folder"]').count(), 0, "folded by default");
   await foldersToggle.click();
   await folder.waitFor();
