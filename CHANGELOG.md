@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.368.7 — 2026-12-11
+
+- **Answers this machine keeps until their data changes are kept again:**
+  - 2.368.4 added logging for slow database queries. The way it timed them made the app's cache treat every stored answer from its main database as out of date.
+  - From 2.368.4 on, settings, sharing checks and many other reads were worked out again on almost every call. That kept the app busy and made screens such as Settings → Cluster slow to load.
+  - Queries are now timed in a way the cache recognizes. A test checks that stored answers survive writes to other tables.
+- **Fewer conversation-list rebuilds:**
+  - A transcript received from another machine now updates only that conversation. Before, the app reread every transcript folder of the project, up to eleven times a minute on the Mac.
+  - A machine that resends project locations no longer rebuilds lists when no location moved.
+  - The check for whether team tables exist is remembered once the table is found.
+
 ## 2.368.6 — 2026-12-11
 
 - Hourly cleanup now releases verified idle workspace files on this machine without deleting conversations or other machines’ copies. Reopening restores the same workspace.

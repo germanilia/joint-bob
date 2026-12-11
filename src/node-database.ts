@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type DatabaseSyncOptions } from "node:sqlite";
 import { PostgresDatabase } from "./postgres/connection.js";
-import { timedNodeDatabase } from "./slow-queries.js";
 
 /**
  * Where the node keeps its own database. Without `JOINT_BOB_DATABASE_URL` it is SQLite's
@@ -38,7 +37,7 @@ export function openNodeDatabase(file: string, options?: DatabaseSyncOptions): D
     if (existsSync(marker)) {
       throw new Error(`This node keeps its database in PostgreSQL (${marker}). Set ${DATABASE_URL_VARIABLE} in ~/.joint-bob/env and restart, or delete that file to start again with an empty SQLite database.`);
     }
-    return timedNodeDatabase(options ? new DatabaseSync(file, options) : new DatabaseSync(file));
+    return options ? new DatabaseSync(file, options) : new DatabaseSync(file);
   }
   if (!existsSync(marker)) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -47,7 +46,7 @@ export function openNodeDatabase(file: string, options?: DatabaseSyncOptions): D
   // Tests give every data directory a schema of its own, as each has its own node.db.
   // Named from the real path: two spellings of one folder (macOS /var and /private/var) are one node.db.
   const schema = testContext() ? `jb_test_${createHash("sha256").update(realpathSync(directory)).digest("hex").slice(0, 16)}` : undefined;
-  return timedNodeDatabase(new PostgresDatabase(url, schema) as unknown as DatabaseSync);
+  return new PostgresDatabase(url, schema) as unknown as DatabaseSync;
 }
 
 /** Which database this node uses, checked by connecting; the address never includes the password. */

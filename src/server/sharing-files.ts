@@ -24,9 +24,13 @@ function projectLocations(db:DatabaseSync,ids:string[]):Array<{projectId:string;
 }
 function receiveLocations(db:DatabaseSync,local:string,peer:string,locations:Array<{projectId:string;path:string}>):void{
  const save=db.prepare("INSERT INTO project_locations VALUES(?,?,?) ON CONFLICT(project_id,node_id) DO UPDATE SET path=excluded.path");
+ const stored=db.prepare("SELECT path FROM project_locations WHERE project_id=? AND node_id=?");
  for(const location of locations){
   if(!mayShareProject(db,local,peer,location.projectId))throw new ClusterV2HttpError(403,"Project is not shared with this node");
   if(!db.prepare("SELECT 1 FROM projects WHERE id=?").get(location.projectId))continue;
+  // Each exchange sends every location again. One that did not move changes no list: a twin's repair rebuilt every
+  // shared project's conversations on the Mac for nothing (33 of 97 list rebuilds in a minute, 2026-12-11).
+  if((stored.get(location.projectId,peer) as {path:string}|undefined)?.path===location.path)continue;
   save.run(location.projectId,peer,location.path);clearHarnessSessionCache(location.projectId);
  }
 }

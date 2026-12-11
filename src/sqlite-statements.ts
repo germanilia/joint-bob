@@ -72,18 +72,48 @@ function tell(statement: StatementSync): void {
   if (sql === undefined) { try { sql = statement.sourceSQL; } catch { /* finalized: the run fails on its own */ } }
   watcher?.(origin?.db, sql);
 }
+
+/**
+ * Told of every get, all, run or exec that took `slowMs` or more, with its text (the server's performance log sets
+ * it, slow-queries.ts names the statement). It is timed here, on the statements themselves: 2.368.4 timed them by
+ * handing callers a wrapper around the database instead, and the wrapper was not the connection the statements
+ * reported, so every answer sqlite-generation.ts keeps until its tables change was worked out again on each call.
+ * Unset, a run costs one comparison more.
+ */
+type SlowWatcher = (sql: string, durationMs: number) => void;
+let slowWatcher: SlowWatcher | undefined;
+let slowMs = Infinity;
+/** Sets the slow-statement watcher, or none. */
+export function watchSlowStatements(next: SlowWatcher | undefined, thresholdMs: number): void {
+  slowWatcher = next;
+  slowMs = next ? thresholdMs : Infinity;
+}
+function sqlOf(statement: StatementSync): string {
+  const origin = origins.get(statement);
+  if (origin) return origin.sql;
+  try { return statement.sourceSQL; } catch { return ""; }
+}
+function timed(method: (...parameters: unknown[]) => unknown, statement: StatementSync, parameters: unknown[]): unknown {
+  if (slowWatcher === undefined) return Reflect.apply(method, statement, parameters);
+  const started = performance.now();
+  try { return Reflect.apply(method, statement, parameters); } finally {
+    const durationMs = performance.now() - started;
+    if (durationMs >= slowMs) slowWatcher?.(sqlOf(statement), durationMs);
+  }
+}
+
 const get = StatementSync.prototype.get, all = StatementSync.prototype.all, run = StatementSync.prototype.run;
 StatementSync.prototype.get = function (this: StatementSync, ...parameters: unknown[]) {
   if (watcher !== undefined) tell(this);
-  return Reflect.apply(get, this, parameters);
+  return timed(get as (...parameters: unknown[]) => unknown, this, parameters);
 } as StatementSync["get"];
 StatementSync.prototype.all = function (this: StatementSync, ...parameters: unknown[]) {
   if (watcher !== undefined) tell(this);
-  return Reflect.apply(all, this, parameters);
+  return timed(all as (...parameters: unknown[]) => unknown, this, parameters);
 } as StatementSync["all"];
 StatementSync.prototype.run = function (this: StatementSync, ...parameters: unknown[]) {
   if (watcher !== undefined) tell(this);
-  return Reflect.apply(run, this, parameters);
+  return timed(run as (...parameters: unknown[]) => unknown, this, parameters);
 } as StatementSync["run"];
 
 /** Compiles `sql` apart from the statements callers share, unseen by anyone counting `prepare`: for bookkeeping that is not the caller's query. */
@@ -144,8 +174,17 @@ function onlyEnsures(sql: string): boolean {
   return known;
 }
 
+function timedExec(db: DatabaseSync, sql: string): void {
+  if (slowWatcher === undefined) { exec.call(db, sql); return; }
+  const started = performance.now();
+  try { exec.call(db, sql); } finally {
+    const durationMs = performance.now() - started;
+    if (durationMs >= slowMs) slowWatcher?.(typeof sql === "string" ? sql : "", durationMs);
+  }
+}
+
 DatabaseSync.prototype.exec = function (this: DatabaseSync, sql: string): void {
-  if (typeof sql !== "string" || this.isTransaction !== false || !onlyEnsures(sql)) { exec.call(this, sql); return; }
+  if (typeof sql !== "string" || this.isTransaction !== false || !onlyEnsures(sql)) { timedExec(this, sql); return; }
   let own = ensured.get(this);
   if (!own) {
     ensured.set(this, own = { ran: new Map(), version: prepare.call(this, "PRAGMA schema_version") });
@@ -155,7 +194,7 @@ DatabaseSync.prototype.exec = function (this: DatabaseSync, sql: string): void {
   const seen = own.ran.get(sql);
   if (seen !== undefined && seen === schemaVersion(own.version)) { scripts.skipped++; return; }
   scripts.ran++;
-  exec.call(this, sql);
+  timedExec(this, sql);
   own.ran.set(sql, schemaVersion(own.version));
 };
 

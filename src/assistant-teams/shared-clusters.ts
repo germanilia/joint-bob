@@ -3,7 +3,16 @@ import type { DatabaseSync } from 'node:sqlite';
 // A team belongs to one cluster and may be shared with others its host is in. Members of a shared cluster use the team
 // exactly as its own cluster's members do. These reads have no imports, so the project and sharing stores can ask them.
 
-const exists = (db: DatabaseSync, table: string): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table));
+// Asked for every project of every list a page loads: reading sqlite_master each time was 3% of a busy Mac's main thread
+// (2026-12-11). A table, once made, stays (a rebuild renames its copy into place), so only its existence is kept.
+const tables = new WeakMap<DatabaseSync, Set<string>>();
+const exists = (db: DatabaseSync, table: string): boolean => {
+  const known = tables.get(db);
+  if (known?.has(table)) return true;
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) return false;
+  if (known) known.add(table); else tables.set(db, new Set([table]));
+  return true;
+};
 const column = (rows: unknown[]): string[] => rows.map(row => String(Object.values(row as Record<string, unknown>)[0]));
 
 /** The clusters a team is shared with, beyond its own. */
