@@ -4,6 +4,10 @@
 
 - **Sub-agent usage in conversation lists is read through an index:** each sub-agent run's usage check read every usage row of its project (up to about 4,500). It ran for every sub-agent run each time a list was rebuilt.
 
+## 2.368.20 — 2026-12-12
+
+- **Finished automation runs no longer leave their worktrees behind:** a run removes its worktree once, when it ends. A restart, an interrupted run or work still active at that moment skipped it, and nothing tried again. One machine had kept 230 such worktrees, which every machine then listed. The worktree sweep, every 30 minutes, now finishes removing them for runs that have ended, on the machine that ran them. Worktrees with live work are still kept, and other machines drop their copies when the removal reaches them.
+
 ## 2.368.19 — 2026-12-12
 
 - **Twin transcript checks are cheaper:** when a twin asked which transcripts a shared project has, each transcript took four file checks. It now takes one, plus one per folder. Links leading out of an agent's folder are still refused.
