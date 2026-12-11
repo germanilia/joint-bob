@@ -13,6 +13,10 @@ import { listProjects } from "../store.js";
 import { isHarnessId, type ProjectRecord } from "../types.js";
 import { findHarnessSession, harnessSessionBusy, harnessSessions } from "./harness-sessions.js";
 import { assertProjectEditable, ProjectLockedError } from "./projects.js";
+import { removeAutomationWorktree } from "./automation-worktree.js";
+import { automationRunOf } from "../automation-executions.js";
+import { clusterV2Database } from "../cluster-v2-store.js";
+import { getClusterNode } from "../cluster.js";
 import { broadcastToProject } from "./realtime.js";
 
 interface CleanupResult {
@@ -32,12 +36,17 @@ export async function cleanupDoneWorktrees(project: ProjectRecord): Promise<Clea
   finally { pending.delete(project.id); }
 }
 
-/** Reconcile verified finish and previously retired folders. */
+/** Reconcile verified finish, previously retired folders, and worktrees of automation runs that ended without removing them. */
 export async function sweepWorktrees(): Promise<string[]> {
   const deleted: string[] = [];
   for (const project of await listProjects()) {
-    try { deleted.push(...(await cleanupDoneWorktrees(project)).deletedWorktreeIds); }
-    catch (error) { console.warn(`Worktree sweep failed for ${project.id}`, error); }
+    try {
+      deleted.push(...(await cleanupDoneWorktrees(project)).deletedWorktreeIds);
+      await assertProjectEditable(project);
+      deleted.push(...await removeEndedAutomationWorktrees(project));
+    } catch (error) {
+      if (!(error instanceof ProjectLockedError)) console.warn(`Worktree sweep failed for ${project.id}`, error);
+    }
   }
   return deleted;
 }
@@ -161,4 +170,29 @@ async function changedSince(dir: string, since: number, strict = false): Promise
     if (entry.isDirectory() && await changedSince(full, since, strict)) return true;
   }
   return false;
+}
+
+/**
+ * Finishes removing the worktrees of runs that ended without it: a restart or an interrupted run skips the removal, and
+ * work still active at the end keeps the worktree. Nothing retried them, so they piled up (230 from one node on
+ * 2026-12-11) and every machine listed them. Only the machine that ran an automation knows how its runs ended, so each
+ * machine finishes its own; the removal reaches the others as a retirement. Active work still keeps a worktree.
+ */
+export async function removeEndedAutomationWorktrees(project: ProjectRecord): Promise<string[]> {
+  const db = await clusterV2Database();
+  const local = await getClusterNode();
+  const removed: string[] = [];
+  for (const worktree of await listProjectWorktrees(project.id)) {
+    const requestId = / ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(worktree.name)?.[1];
+    if (!requestId || worktree.createdByNodeId !== local.id) continue;
+    const run = automationRunOf(db, requestId);
+    if (!run || run.status === "queued" || run.status === "running") continue;
+    try {
+      await removeAutomationWorktree(worktree);
+      removed.push(worktree.id);
+    } catch (error) {
+      console.warn(`Automation worktree ${worktree.id} kept`, error instanceof Error ? error.message : error);
+    }
+  }
+  return removed;
 }
