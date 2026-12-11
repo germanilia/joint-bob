@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.38 — 2026-12-11
+
+- **A machine's new address reaches every cluster, even when one is off:** saving a machine's name or Discoverable URL sends it to each cluster's manager in turn, and the first manager that didn't answer stopped the rest. On 2026-12-11 ai-kms-test had been off since the day before, so this Mac's address could never reach the Home or Contigos clusters after it, and Settings showed "Cluster peer is unavailable". Now an unreachable manager is skipped, the save succeeds, and Settings names the clusters not reached yet. Those clusters get the address the next time the machine starts or a relay reconnects.
+
 ## 2.367.37 — 2026-12-11
 
 - **A setting changed while the conversation reconnects is a hint, not an error report:** changing the model, thinking level or automatic replies while the page was briefly disconnected, for example right after a Mac wakes, showed "Not connected" as an error and sent an error report. It now shows the same short warning as other actions in that moment, "Conversation is not connected yet. Try again in a moment.", and nothing is reported.

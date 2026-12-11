@@ -264,22 +264,73 @@ export function clusterManager(db: DatabaseSync, clusterId: string): string {
   return manager;
 }
 
+/** A cluster or twin that did not hear this node's new name and URL. */
+export interface UnreachedDescriptorTarget { kind: "cluster" | "twin"; id: string; name: string }
+
 /** Sends this node's current name and URL to every peer that stores it: each cluster
-    through its manager, which republishes the signed membership, and each twin directly. */
-export async function publishNodeDescriptor(): Promise<void> {
+    through its manager, which republishes the signed membership, and each twin directly.
+    One that cannot be reached is skipped and named in `unreached`, not waited on by the
+    rest. 2026-12-11: ai-kms-test had been off since the day before and its cluster sorted
+    first, so a saved address never reached the Home or Contigos clusters after it.
+    `onlyStale` sends only to clusters whose membership still lists another name or URL
+    for this node. That is the catch-up at start (publishStaleNodeDescriptor). Twins are
+    left out of it: nothing here records which address a twin holds. */
+export async function publishNodeDescriptor(options: { onlyStale?: boolean } = {}): Promise<{ unreached: UnreachedDescriptorTarget[] }> {
   const db = await clusterV2Database(), local = await getClusterNode();
   const url = await advertisedNodeUrl(local);
-  if (!url) return;
+  const unreached: UnreachedDescriptorTarget[] = [];
+  if (!url) return { unreached };
   const descriptor = { name: local.name, url };
+  const attempt = async (target: UnreachedDescriptorTarget, send: () => Promise<unknown>): Promise<void> => {
+    try { await send(); } catch (error) {
+      unreached.push(target);
+      console.warn(`This machine's address did not reach ${target.kind} ${target.name}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
   for (const membership of listSharingMemberships(db, local.id)) {
-    const manager = clusterManager(db, membership.clusterId);
-    if (manager === local.id) updateMembershipDescriptor(db, local.id, membership.clusterId, { nodeId: local.id, ...descriptor });
-    else await signedPost(db, local.id, manager, membership.clusterId, "/api/cluster/v2/membership/descriptor", { clusterId: membership.clusterId, ...descriptor });
+    if (options.onlyStale && listsDescriptor(db, membership.clusterId, local.id, descriptor)) continue;
+    const target = { kind: "cluster" as const, id: membership.clusterId, name: getSharingCluster(db, membership.clusterId).name };
+    await attempt(target, async () => {
+      const manager = clusterManager(db, membership.clusterId);
+      if (manager === local.id) updateMembershipDescriptor(db, local.id, membership.clusterId, { nodeId: local.id, ...descriptor });
+      else await signedPost(db, local.id, manager, membership.clusterId, "/api/cluster/v2/membership/descriptor", { clusterId: membership.clusterId, ...descriptor });
+    });
   }
-  for (const twin of listTwinUpdateTargets(db, local.id)) {
-    await signedPeerPost(twin, "/api/cluster/v2/twins/descriptor", { relationshipId: twin.relationshipId, ...descriptor });
+  if (!options.onlyStale) {
+    for (const twin of listTwinUpdateTargets(db, local.id)) {
+      await attempt({ kind: "twin", id: twin.relationshipId, name: twin.name }, () => signedPeerPost(twin, "/api/cluster/v2/twins/descriptor", { relationshipId: twin.relationshipId, ...descriptor }));
+    }
   }
   await flushV2MembershipOutbox();
+  return { unreached };
+}
+
+/** Whether the cluster's signed membership already lists this node under `descriptor`. */
+function listsDescriptor(db: DatabaseSync, clusterId: string, nodeId: string, descriptor: { name: string; url: string }): boolean {
+  const listed = db.prepare("SELECT name, url FROM cluster_v2_membership_nodes WHERE cluster_id=? AND node_id=?").get(clusterId, nodeId) as { name: string; url: string } | undefined;
+  return Boolean(listed && listed.name === descriptor.name && sameOrigin(listed.url, descriptor.url));
+}
+
+function sameOrigin(a: string, b: string): boolean {
+  try { return new URL(a).origin === new URL(b).origin; } catch { return a === b; }
+}
+
+let staleDescriptorRun: Promise<void> | undefined;
+let staleDescriptorAgain = false;
+
+/** Catch-up after a start or a relay (re)connect: clusters whose manager missed this node's
+    address, because it was off or the save failed, get it now. One run at a time; a call
+    during a run makes one more run after it, as the relays that just came up may reach a
+    manager the running one could not. */
+export function publishStaleNodeDescriptor(): Promise<void> {
+  if (staleDescriptorRun) { staleDescriptorAgain = true; return staleDescriptorRun; }
+  staleDescriptorRun = (async () => {
+    do {
+      staleDescriptorAgain = false;
+      await publishNodeDescriptor({ onlyStale: true }).catch((error) => console.warn("Publishing this machine's address failed", error));
+    } while (staleDescriptorAgain);
+  })().finally(() => { staleDescriptorRun = undefined; });
+  return staleDescriptorRun;
 }
 
 

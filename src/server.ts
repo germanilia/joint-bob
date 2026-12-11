@@ -221,6 +221,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     void startQuickNoteScheduler().catch(error => console.error("Quick note recovery failed; scheduler not started", error));
     // Relays connect out at once: a machine without a direct URL is reachable only through them.
     void startRelay().catch(error => console.error("Relay startup failed", error));
+    // A cluster manager that was off when this machine's address changed gets it now; each relay that connects tries again.
+    void import("./server/cluster-v2.js").then(({ publishStaleNodeDescriptor }) => publishStaleNodeDescriptor())
+      .catch(error => console.warn("Publishing this machine's address failed", error));
     // A change to one conversation marks its own project's list, not every project's (session-listing-revisions.ts).
     void clusterV2Database().then((db) => {
       ensureConversationRecordSchema(db);

@@ -95,6 +95,9 @@ export function startRelay(): Promise<void> {
     runtime.on("workspace-sharing-ready", () => {
       void import("../server/shared-workspaces.js").then(({ syncSharedWorkspaces }) => syncSharedWorkspaces())
         .catch((error) => console.warn("Relay workspace sync failed", error));
+      // A cluster manager reached only through a relay may have missed this machine's address while it was away.
+      void import("../server/cluster-v2.js").then(({ publishStaleNodeDescriptor }) => publishStaleNodeDescriptor())
+        .catch((error) => console.warn("Publishing this machine's address failed", error));
       void import("../social/catch-up.js").then(({ socialCatchUp }) => socialCatchUp())
         .catch((error) => console.warn("Relay social catch-up failed", error));
     });
