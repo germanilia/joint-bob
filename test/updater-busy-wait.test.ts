@@ -62,7 +62,8 @@ test("with a newer release and a turn still being finished, the scheduler starts
   const recovery = { id: "busy-wait-recovery", kind: "chat" as const, engine: "claude" as const, projectId: "project", cwd: "/tmp", sessionId: "session", sessionPath: "claude:/tmp/session.jsonl", queuedPrompts: [], model: null, effort: null, createdAt: new Date().toISOString() };
   await saveUpdateRecoveries([recovery]);
   t.after(() => completeUpdateRecovery(recovery.id));
-  const release = { tag_name: "v999.0.0", name: "v999.0.0", body: "", published_at: new Date().toISOString(), assets: [
+  // Out 20 minutes: a fresher release waits to settle first (updater-release-settle.test.ts).
+  const release = { tag_name: "v999.0.0", name: "v999.0.0", body: "", published_at: new Date(Date.now() - 20 * 60_000).toISOString(), assets: [
     { name: "joint-bob.tar.gz", url: `${api}/releases/assets/1`, browser_download_url: "https://example.invalid/archive" },
     { name: "joint-bob.tar.gz.sha256", url: `${api}/releases/assets/2`, browser_download_url: "https://example.invalid/checksum" },
   ] };

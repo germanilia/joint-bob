@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.39 — 2026-12-11
+
+- **One restart for a run of releases:** each automatic update restarts the app, reloads open windows and starts a catch-up. When several releases came out close together, a machine installed them one by one, because each restart checked again two minutes later and found the next release. On 2026-12-11 the Mac restarted six times between 15:37 and 16:02. Now an automatic update waits until the newest release has been out 15 minutes, then installs it, so a run of releases ends in one restart. "Update all nodes" and installing an update from Settings are not delayed.
+
 ## 2.367.38 — 2026-12-11
 
 - **A machine's new address reaches every cluster, even when one is off:** saving a machine's name or Discoverable URL sends it to each cluster's manager in turn, and the first manager that didn't answer stopped the rest. On 2026-12-11 ai-kms-test had been off since the day before, so this Mac's address could never reach the Home or Contigos clusters after it, and Settings showed "Cluster peer is unavailable". Now an unreachable manager is skipped, the save succeeds, and Settings names the clusters not reached yet. Those clusters get the address the next time the machine starts or a relay reconnects.
