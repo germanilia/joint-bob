@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.9
+
+- Add a read-only OpenAI Codex preview with node-local ChatGPT sign-in from Settings and native model discovery in the chat and automation pickers. Pi remains unchanged.
+
 ## 2.368.8 — 2026-12-11
 
 - **Twins stop refusing each other's sync with "Peer returned 403":**
