@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.35 — 2026-12-11
+
+- **Deleting a Kiro profile on Node 22 no longer fails while Kiro finishes signing out:** the 2.367.32 retry only repeated the last step of the folder removal, so a file Kiro wrote after the removal listed the folder still failed the delete with "ENOTEMPTY: directory not empty". The whole removal now starts over, on every Node version.
+
 ## 2.367.34 — 2026-12-11
 
 - **Conversations no longer vanish from a project's list:** since 2.367.28 a project that held one Google Antigravity conversation with nothing in it yet could list only its Antigravity conversations and unstarted ones. Every Claude, Pi and Kiro conversation was still on disk but missing from the list, including one just started. They are listed again.
