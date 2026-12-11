@@ -387,6 +387,24 @@ test("what is pending under a worktree counts only its own rows, and what only a
   assert.equal(q.need.pendingUnder(key, "", []).errors, 4, "the whole-share prefix still includes every error");
 });
 
+test("need counts track queue changes, rollback and worker restart", async (t) => {
+  const q = queue(t, { peers: ["p1"] });
+  await q.pull("p1", [{ path: "a", sha256: SHA_X, size: 3, version: { p1: 1 } }, { path: "b", sha256: SHA_Y, size: 4, version: { p1: 1 } }]);
+  const counts = () => q.db.needSummary(KEY);
+  const totals = () => ({ ...q.db['db'].prepare('SELECT files, bytes, blocked FROM temp.need_totals WHERE share = ?').get(KEY) });
+  assert.deepEqual(totals(), { files: 2, bytes: 7, blocked: 0 });
+  q.need.block(KEY, "a", "blocked");
+  assert.deepEqual(counts(), { files: 1, bytes: 4, blocked: 1 });
+  await q.pull("p1", [{ path: "b", sha256: SHA_X, size: 8, version: { p1: 2 } }]);
+  assert.deepEqual(counts(), { files: 1, bytes: 8, blocked: 1 });
+  assert.throws(() => q.db.writeTx(() => { q.db.deleteNeed(KEY, "a"); throw Error("rollback"); }), /rollback/);
+  assert.deepEqual(counts(), { files: 1, bytes: 8, blocked: 1 });
+  const reopened = new FileSyncDb(q.db.file, "node-b");
+  try { assert.deepEqual(reopened.needSummary(KEY), counts()); } finally { reopened.close(); }
+  q.db.writeTx(() => q.db.deleteNeeds(KEY));
+  assert.deepEqual(q.db.needSummary(KEY), { files: 0, bytes: 0, blocked: 0 });
+});
+
 test("blocked rows are left out of the queue and the pending count, listed as problems, and tried again when something related changes", async (t) => {
   const q = queue(t, { peers: ["p1"] });
   await q.pull("p1", [{ path: "docs/readme.md", sha256: SHA_X, size: 3, version: { p1: 1 } }, { path: "x.txt", sha256: SHA_Y, size: 4, version: { p1: 1 } }]);

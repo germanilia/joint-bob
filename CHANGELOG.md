@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.21 — 2026-12-12
+
+- File sync now updates pending-transfer counts as files change instead of recounting the entire queue for every status report. This keeps status checks responsive during large syncs.
+
 ## 2.368.20 — 2026-12-12
 
 - **Sub-agent usage in conversation lists is read through an index:** each sub-agent run's usage check read every usage row of its project (up to about 4,500). It ran for every sub-agent run each time a list was rebuilt.

@@ -208,6 +208,7 @@ export const MIGRATIONS: ReadonlyArray<string> = [
   `CREATE TABLE workspace_releases(share TEXT NOT NULL,root TEXT NOT NULL,revision TEXT NOT NULL, PRIMARY KEY(share,root)) WITHOUT ROWID;
    CREATE TABLE workspace_release_entries AS SELECT * FROM entries WHERE 0;
    CREATE UNIQUE INDEX workspace_release_paths ON workspace_release_entries(share,path);`,
+
 ];
 
 /**
@@ -347,7 +348,28 @@ export class FileSyncDb {
     this.secure();
     this.db.exec("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)");
     this.migrate(nodeId);
+    this.initializeNeedTotals();
     this.clockValue = Number(this.meta("clock") ?? 0) || 0;
+  }
+
+  /** One count on startup, then track queue changes in the same transaction, without changing the disk schema. */
+  private initializeNeedTotals(): void {
+    this.db.exec(`CREATE TEMP TABLE need_totals(share TEXT PRIMARY KEY, files INTEGER NOT NULL, bytes INTEGER NOT NULL, blocked INTEGER NOT NULL) WITHOUT ROWID;
+   INSERT INTO need_totals SELECT share, SUM(blocked = 0), SUM(CASE WHEN blocked = 0 THEN t_size ELSE 0 END), SUM(blocked = 1) FROM need GROUP BY share;
+   CREATE TEMP TRIGGER need_totals_insert AFTER INSERT ON main.need BEGIN
+     INSERT INTO need_totals VALUES(NEW.share, NEW.blocked = 0, CASE WHEN NEW.blocked = 0 THEN NEW.t_size ELSE 0 END, NEW.blocked = 1)
+     ON CONFLICT(share) DO UPDATE SET files = files + excluded.files, bytes = bytes + excluded.bytes, blocked = blocked + excluded.blocked;
+   END;
+   CREATE TEMP TRIGGER need_totals_delete AFTER DELETE ON main.need BEGIN
+     UPDATE need_totals SET files = files - (OLD.blocked = 0), bytes = bytes - CASE WHEN OLD.blocked = 0 THEN OLD.t_size ELSE 0 END,
+       blocked = blocked - (OLD.blocked = 1) WHERE share = OLD.share;
+   END;
+   CREATE TEMP TRIGGER need_totals_update AFTER UPDATE OF blocked, t_size ON main.need
+   WHEN OLD.blocked <> NEW.blocked OR OLD.t_size <> NEW.t_size BEGIN
+     UPDATE need_totals SET files = files + (NEW.blocked = 0) - (OLD.blocked = 0),
+       bytes = bytes + CASE WHEN NEW.blocked = 0 THEN NEW.t_size ELSE 0 END - CASE WHEN OLD.blocked = 0 THEN OLD.t_size ELSE 0 END,
+       blocked = blocked + (NEW.blocked = 1) - (OLD.blocked = 1) WHERE share = NEW.share;
+   END;`);
   }
 
   private secure(): void {
@@ -886,8 +908,8 @@ export class FileSyncDb {
   }
 
   needSummary(share: string): { files: number; bytes: number; blocked: number } {
-    const row = this.statement("SELECT COALESCE(SUM(blocked = 0), 0) AS files, COALESCE(SUM(CASE WHEN blocked = 0 THEN t_size ELSE 0 END), 0) AS bytes, COALESCE(SUM(blocked = 1), 0) AS blocked FROM need WHERE share = ?").get(share) as Row;
-    return { files: row.files as number, bytes: row.bytes as number, blocked: row.blocked as number };
+    const row = this.statement("SELECT files, bytes, blocked FROM need_totals WHERE share = ?").get(share) as { files: number; bytes: number; blocked: number } | undefined;
+    return row ? { files: row.files, bytes: row.bytes, blocked: row.blocked } : { files: 0, bytes: 0, blocked: 0 };
   }
 
   // ---- need queue (§5.4) ----
