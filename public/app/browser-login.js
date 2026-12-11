@@ -187,7 +187,7 @@ async function discover() {
     }
   } catch (error) {
     // A lost connection already shows the one connection notice (api.js); it is not an error to report.
-    if (!discoveryOutage && !error.message.includes(NO_RESPONSE)) toast.error("Could not check for browser sign-in requests. Check your connection.");
+    if (!discoveryOutage && error.status !== 401 && !error.message.includes(NO_RESPONSE)) toast.error("Could not check for browser sign-in requests. Check your connection.");
     discoveryOutage = true;
   }
   finally {

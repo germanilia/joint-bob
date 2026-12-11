@@ -8,10 +8,16 @@ import { requestStarted } from "./action-feedback.js";
 import { state } from "./state.js";
 
 export const NO_RESPONSE = "No response was received. Check your connection.";
+const SIGN_IN_PATHS = ["/api/auth/status", "/api/auth/login", "/api/auth/login/mfa"];
 export const UNCERTAIN_WRITE = "Check whether the change took effect before trying again.";
 
 function headers() {
   return state.csrfToken ? { "X-CSRF-Token": state.csrfToken, "Content-Type": "application/json" } : { "Content-Type": "application/json" };
+}
+
+// A 401 on any other request means the session ended: the sign-in screen is the whole message.
+function isSignedOutAnswer(status, path) {
+  return status === 401 && !SIGN_IN_PATHS.includes(path);
 }
 
 function requestFailure(error, path, options, status) {
@@ -49,7 +55,7 @@ function requestFailure(error, path, options, status) {
   // `quietStatuses` are outcomes the caller handles itself: no toast and no error report.
   // `background` marks best-effort housekeeping (read watermarks, recents, telemetry): a dropped
   // connection still logs locally, but does not pin the disconnect / unsaved-change banner.
-  if (!cancelled && !options.quietStatuses?.includes(status)) {
+  if (!cancelled && !isSignedOutAnswer(status, path) && !options.quietStatuses?.includes(status)) {
     recordFailure({ method, path: requestPath, status, name: cause.name, message: cause.message, reason, details: cause.details, cancelled, uncertainWrite });
     console.warn("API request failed", { method, path: requestPath, status, name: cause.name, message: reason });
     if (!(options.background && noAnswer) && !turnRunning && !ownershipConflict) {
@@ -117,7 +123,7 @@ async function send(path, options, consume) {
     status = response.status;
     window.dispatchEvent(new Event("joint-bob-server-answered"));
     if (!response.ok) {
-      if (status === 401 && !["/api/auth/status", "/api/auth/login", "/api/auth/login/mfa"].includes(path)) showSignedOut();
+      if (isSignedOutAnswer(status, path)) showSignedOut();
       const body = await response.json().catch((error) => {
         if (error.name !== "SyntaxError") throw error;
         return { error: response.statusText || `HTTP ${status}` };
