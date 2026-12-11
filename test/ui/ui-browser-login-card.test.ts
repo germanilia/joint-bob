@@ -47,6 +47,14 @@ for (const width of [412, 1440]) {
     assert.match(await panel.innerText(), /https:\/\/accounts.example.test/);
     const box = (await panel.boundingBox())!;
     assert.ok(box.width <= width && box.height < 500, `card geometry ${JSON.stringify(box)}`);
+    if (width === 412) {
+      await panel.evaluate(element => { element.style.maxHeight = "160px"; element.querySelector(".browser-login-card-content")!.scrollTop = element.querySelector(".browser-login-card-content")!.scrollHeight; });
+      const dismiss = panel.getByTestId("browser-login-dismiss");
+      const dismissBox = (await dismiss.boundingBox())!;
+      const cardBox = (await panel.boundingBox())!;
+      assert.ok(dismissBox.y >= cardBox.y && dismissBox.y + dismissBox.height <= cardBox.y + cardBox.height, `dismiss must stay reachable while card content scrolls: ${JSON.stringify({ dismissBox, cardBox })}`);
+      await panel.evaluate(element => { element.style.maxHeight = ""; element.querySelector(".browser-login-card-content")!.scrollTop = 0; });
+    }
     await form.getByLabel("Email", { exact: true }).fill("synthetic@example.test");
     await panel.getByTestId("browser-login-submit").click();
     await form.getByLabel("Password", { exact: true }).waitFor();
