@@ -59,6 +59,15 @@ test("a batch with an event this node may not take still delivers the rest", asy
   assert.equal(acceptableReplicationEvents(db, LOCAL, randomUUID(), [mine]), undefined, "a node that is not a peer is refused");
 });
 
+test("a twin's own administrator, on record here as its visitor, is not a stranger", async () => {
+  const db = await settingsDatabase();
+  ensureTwinSchema(db);
+  const relationshipId = randomUUID(), account = "cd".repeat(16);
+  db.prepare("INSERT OR IGNORE INTO cluster_v2_twin_relationships (relationship_id, local_node_id, peer_node_id, body, acceptor_signature, status) VALUES (?,?,?,?,?,'active')").run(relationshipId, LOCAL, TWIN, "{}", "s");
+  db.prepare("INSERT INTO users (id, username, password_hash, password_salt, must_change_password, home_node_id, account_id, created_at, updated_at) VALUES ('v2','owner',x'00',x'00',0,?,?,'','')").run(TWIN, account);
+  assert.deepEqual(acceptableReplicationEvents(db, LOCAL, TWIN, [{ ...event("own", account), entityType: "user.recent" }])?.map((item) => item.id), ["own"]);
+});
+
 test("events waiting to go out are renamed in their key and their payload together", async () => {
   const db = await settingsDatabase();
   const { ensureReplicationSchema } = await import("../src/replication.js");
