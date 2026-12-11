@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { applyBobEvent, applyBobMessageEvent, applyReviewCheckEvent, backfillChat, publishBobAccount, publishBobMessage, publishReviewCheck } from "../src/control-center/bob-sync.js";
+import { applyBobEvent, applyBobMessageEvent, applyReviewCheckEvent, backfillChat, localBobAccounts, publishBobAccount, publishBobMessage, publishReviewCheck } from "../src/control-center/bob-sync.js";
 import { registerBobAction, runBobAction, setRemoteBobAction } from "../src/control-center/bob-actions.js";
 import { appendBobMessage, bobMessageOrigin, clearBobActions, ensureBobSchema, getBobMessage, listBobAccounts, listBobMessages, onBobMessageWritten, readBobSettings, resolveBobMessage, storeBobSettings, type BobMessage } from "../src/control-center/bob-store.js";
 import type { AuthSession } from "../src/auth.js";
@@ -139,4 +139,13 @@ test("the chat written before it followed the person is sent to their other mach
   assert.deepEqual(sent(mac).map((event) => event.entityKey), [`${ACCOUNT}:${older.id}`], "once, and only what this machine wrote");
   for (const event of sent(mac)) applyBobMessageEvent(server, event);
   assert.deepEqual(listBobMessages(server, ACCOUNT).map((message) => message.text), ["an older question"]);
+});
+
+test("only this machine's own Bob users are sent again at start; one that came from another machine is that machine's to send", () => {
+  const db = machine();
+  db.exec("CREATE TABLE users (account_id TEXT, home_node_id TEXT)");
+  const own = "aa".repeat(16), visitor = "bb".repeat(16), unknown = "cc".repeat(16);
+  db.prepare("INSERT INTO users VALUES (?, NULL), (?, 'another-machine')").run(own, visitor);
+  for (const accountId of [own, visitor, unknown]) db.prepare("INSERT INTO control_center_bob_accounts (account_id, actor, seen_at) VALUES (?, '{}', '')").run(accountId);
+  assert.deepEqual(localBobAccounts(db), [own]);
 });

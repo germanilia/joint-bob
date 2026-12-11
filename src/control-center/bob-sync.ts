@@ -139,11 +139,20 @@ export function startBobSync(): void {
   onSnoozeWritten((snooze) => send((db, nodeId) => publishSnooze(db, nodeId, snooze)));
   // Settings, and the chat written before this machine could send it, reach the other machines.
   void bobDatabase().then((db) => send((sendDb, nodeId) => {
-    for (const row of db.prepare("SELECT account_id FROM control_center_bob_accounts").all() as Array<{ account_id: string }>) {
-      publishBobAccount(sendDb, nodeId, row.account_id);
-      backfillChat(sendDb, nodeId, row.account_id);
+    for (const accountId of localBobAccounts(db)) {
+      publishBobAccount(sendDb, nodeId, accountId);
+      backfillChat(sendDb, nodeId, accountId);
     }
   })).catch((error) => console.warn("Bob could not tell your other machines", error instanceof Error ? error.message : error));
+}
+
+/** The Bob users whose home is this machine. An account that came from another machine (a visitor, or
+    a former twin's administrator) is that machine's to send: sent from here, the person's machines
+    refused it as a stranger's, with 403 on every start (2026-12-11). */
+export function localBobAccounts(db: DatabaseSync): string[] {
+  return (db.prepare(`SELECT b.account_id FROM control_center_bob_accounts b
+    WHERE EXISTS (SELECT 1 FROM users u WHERE u.account_id = b.account_id AND u.home_node_id IS NULL)`).all() as Array<{ account_id: string }>)
+    .map((row) => row.account_id);
 }
 
 const BACKFILL_MESSAGES = 500;
