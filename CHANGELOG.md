@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.1 — 2026-12-11
+
+- **Logging out no longer fills the screen with "Unauthorized" errors:** background refreshes still in flight at sign-out came back refused and each raised its own red error. Now the sign-in screen is the only message. A wrong password on the sign-in form is still reported.
+
 ## 2.368.0 — 2026-12-11
 
 - **A project can be handed to another machine:** in Settings → Clusters, each member's row now has "Make owner of a project" for the projects this machine owns and shares in that cluster. The chosen machine becomes the project's owner and decides who it is shared with. It keeps the clusters it belongs to, and the project's settings now come from it. This machine keeps its copy and gets the project like any other member. The new owner must be online and already have the project. If it cannot be reached or refuses, nothing changes. Machines that are offline learn of the new owner when they reconnect.
