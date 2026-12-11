@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
-import { BUILD_SLOT_MS, BUILDS_AT_ONCE, conversationIdProjects, conversationProjects, conversationsChanged, listingsChanged, onSessionListingChange, placeConversationsWith, resetSharedProjectListings, SHARED_LISTING_MAX_AGE_MS, sessionListingChanged, sharedProjectListing } from "../src/session-listing-revisions.js";
+import { accountListingChanged, accountListingRevision, BUILD_SLOT_MS, BUILDS_AT_ONCE, conversationIdProjects, conversationProjects, conversationsChanged, listingsChanged, onSessionListingChange, placeConversationsWith, resetSharedProjectListings, SHARED_LISTING_MAX_AGE_MS, sessionListingChanged, sharedProjectListing } from "../src/session-listing-revisions.js";
 
 function counter() {
   const computed: string[] = [];
@@ -29,6 +29,17 @@ test("a change in one project recomputes that project only", async () => {
   sessionListingChanged();
   await Promise.all([list("a"), list("b"), list("c")]);
   assert.equal(computed.length, 7, "a change that names no project reaches all of them");
+});
+
+test("a change to one person's pins or recents recomputes that person's lists only, in every project", async () => {
+  resetSharedProjectListings();
+  const computed: string[] = [];
+  const list = (projectId: string, viewer: string) => sharedProjectListing(projectId, `${projectId}:${viewer}`, async () => { computed.push(`${projectId}:${viewer}`); return 1; }, accountListingRevision(`user-${viewer}`, viewer));
+  const everyone = () => Promise.all(["a", "b"].flatMap((projectId) => ["ilia", "visitor"].map((viewer) => list(projectId, viewer))));
+  await everyone();
+  accountListingChanged("user-visitor", "visitor");
+  await everyone();
+  assert.deepEqual(computed.slice(4), ["a:visitor", "b:visitor"]);
 });
 
 test("an answer in flight when the project changes is not kept as current", async () => {
