@@ -33,6 +33,8 @@ const BY_ID: Array<[table: string, column: string, extra?: string]> = [
   ["cluster_v2_transcript_conflicts", "session_id"],
   ["control_center_bob_started", "session_id"],
   ["control_center_review_checks", "conversation_id"],
+  ["control_center_review_skips", "conversation_id"],
+  ["control_center_review_verdicts", "conversation_id"],
   ["conversation_goals", "conversation_id"],
   ["conversation_auto_responders", "conversation_id"],
   ["conversation_auto_replies", "conversation_id"],

@@ -102,9 +102,10 @@ test("a conversation that stops before its task is done is told to go on, one th
     assert.equal(card.reviewCheck?.verdict, "done");
     assert.notEqual(card.column, "needs-you");
     // The conversation reads the same check, with which model decided and how sure it was.
-    const shown = await api<{ check: { verdict: string; by: string } | null; skipped: unknown }>(node, auth, "GET", `/control-center/bob/review-check?projectId=${encodeURIComponent(card.projectId)}&conversationId=${encodeURIComponent(card.conversationId)}`);
+    const shown = await api<{ check: { verdict: string; by: string } | null; skips: unknown[]; checks: Array<{ verdict: string }> }>(node, auth, "GET", `/control-center/bob/review-check?projectId=${encodeURIComponent(card.projectId)}&conversationId=${encodeURIComponent(card.conversationId)}`);
     assert.equal(shown.status, 200, JSON.stringify(shown.body));
     assert.equal(shown.body.check?.verdict, "done");
+    assert.equal(shown.body.checks.at(-1)?.verdict, "done", "the verdict is also kept in the conversation's history");
     assert.match(shown.body.check?.by ?? "", /^Decision model 97% \(TypeSafe said done; threshold \d+%\)$/);
     // Bob's note was about the turn he pushed: it leaves the chat as soon as the conversation runs again (the board shows it),
     // or, when that turn already ended, once he checked it; at once either way, not at the next sweep.

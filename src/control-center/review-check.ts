@@ -60,6 +60,52 @@ export function listReviewChecks(db: DatabaseSync): ReviewCheck[] {
   return (db.prepare("SELECT * FROM control_center_review_checks").all() as unknown as Row[]).map(fromRow);
 }
 
+/** Why Bob passed over a turn without judging it, kept so the reason is still there after a restart. */
+export interface ReviewSkip { reason: string; at: string }
+const SKIPS_KEPT = 100;
+
+function ensureSkipSchema(db: DatabaseSync): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS control_center_review_skips (
+    project_id TEXT NOT NULL, conversation_id TEXT NOT NULL, reason TEXT NOT NULL, at TEXT NOT NULL)`);
+  db.exec("CREATE INDEX IF NOT EXISTS control_center_review_skips_conversation ON control_center_review_skips (project_id, conversation_id, at)");
+}
+
+export function recordReviewSkip(db: DatabaseSync, projectId: string, conversationId: string, skip: ReviewSkip): void {
+  ensureSkipSchema(db);
+  db.prepare("INSERT INTO control_center_review_skips (project_id, conversation_id, reason, at) VALUES (?, ?, ?, ?)").run(projectId, conversationId, skip.reason, skip.at);
+  db.prepare(`DELETE FROM control_center_review_skips WHERE project_id = ? AND conversation_id = ? AND rowid NOT IN
+    (SELECT rowid FROM control_center_review_skips WHERE project_id = ? AND conversation_id = ? ORDER BY at DESC LIMIT ?)`).run(projectId, conversationId, projectId, conversationId, SKIPS_KEPT);
+}
+
+/** The conversation's skips, oldest first. */
+export function listReviewSkips(db: DatabaseSync, projectId: string, conversationId: string): ReviewSkip[] {
+  ensureSkipSchema(db);
+  return db.prepare("SELECT reason, at FROM control_center_review_skips WHERE project_id = ? AND conversation_id = ? ORDER BY at").all(projectId, conversationId) as unknown as ReviewSkip[];
+}
+
+/** One verdict Bob reached, kept for good (the check itself holds only the newest), so every answer can show what was decided about it. */
+export interface ReviewVerdictRecord { verdict: ReviewVerdict; reason: string; by: string; pushes: number; at: string }
+
+function ensureVerdictSchema(db: DatabaseSync): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS control_center_review_verdicts (
+    project_id TEXT NOT NULL, conversation_id TEXT NOT NULL, verdict TEXT NOT NULL, reason TEXT NOT NULL, decided_by TEXT NOT NULL, pushes INTEGER NOT NULL, at TEXT NOT NULL)`);
+  db.exec("CREATE INDEX IF NOT EXISTS control_center_review_verdicts_conversation ON control_center_review_verdicts (project_id, conversation_id, at)");
+}
+
+export function recordReviewVerdict(db: DatabaseSync, projectId: string, conversationId: string, record: ReviewVerdictRecord): void {
+  ensureVerdictSchema(db);
+  db.prepare("INSERT INTO control_center_review_verdicts (project_id, conversation_id, verdict, reason, decided_by, pushes, at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .run(projectId, conversationId, record.verdict, record.reason, record.by, record.pushes, record.at);
+  db.prepare(`DELETE FROM control_center_review_verdicts WHERE project_id = ? AND conversation_id = ? AND rowid NOT IN
+    (SELECT rowid FROM control_center_review_verdicts WHERE project_id = ? AND conversation_id = ? ORDER BY at DESC LIMIT ?)`).run(projectId, conversationId, projectId, conversationId, SKIPS_KEPT);
+}
+
+/** The conversation's verdicts, oldest first. */
+export function listReviewVerdicts(db: DatabaseSync, projectId: string, conversationId: string): ReviewVerdictRecord[] {
+  ensureVerdictSchema(db);
+  return db.prepare("SELECT verdict, reason, decided_by AS by, pushes, at FROM control_center_review_verdicts WHERE project_id = ? AND conversation_id = ? ORDER BY at").all(projectId, conversationId) as unknown as ReviewVerdictRecord[];
+}
+
 const writeListeners = new Set<(check: ReviewCheck) => void>();
 
 /** Hears each check made on this machine, so the person's other machines can show it too. */
@@ -122,6 +168,14 @@ export function isBobPrompt(text: string): boolean {
 /** Whether Bob alone wrote the message: his push or restart, with none of the person's own instructions before it. */
 export function isBobsOwnPrompt(text: string): boolean {
   return text.startsWith(PUSH_PREFIX) || text.startsWith(STUCK_PREFIX);
+}
+
+/**
+ * Whether the person wrote a message after `since` (an ISO time): a stand-back ends when they ask for something new, since the
+ * turn that answers it is theirs to be judged. Bob's own pushes do not count; a message without a time cannot prove it.
+ */
+export function personSpokeSince(messages: ReadonlyArray<{ role: string; text?: string; timestamp?: string }>, since: string): boolean {
+  return messages.some((message) => message.role === "user" && message.text?.trim() && !isBobPrompt(message.text) && !isWaitResultPrompt(message.text) && Date.parse(message.timestamp ?? "") > Date.parse(since));
 }
 
 /**

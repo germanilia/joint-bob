@@ -11,7 +11,7 @@ import { isLeased } from "../control-center/leases.js";
 import { createMoveEnvironment } from "../control-center/moves-runtime.js";
 import { bobStarter } from "../control-center/started.js";
 import {
-  answerHash, goalBlockedVerdict, latestRequest, MAX_PUSHES, nextStep, PUSH_PREFIX, parseAgentVerdict, pushesSoFar, readReviewCheck, reasonFromAnswer, REVIEW_INSTRUCTIONS, REVIEW_QUESTION, reviewState,
+  answerHash, goalBlockedVerdict, latestRequest, MAX_PUSHES, personSpokeSince, nextStep, PUSH_PREFIX, parseAgentVerdict, pushesSoFar, readReviewCheck, recordReviewSkip, recordReviewVerdict, reasonFromAnswer, REVIEW_INSTRUCTIONS, REVIEW_QUESTION, reviewState,
   verdictOf, writeReviewCheck, type ReviewCheck, type ReviewVerdict,
 } from "../control-center/review-check.js";
 import { getAutoRespond } from "../conversation-auto-respond.js";
@@ -136,19 +136,14 @@ const pushAction = (conversation: Conversation): BobAction => ({ id: "review.pus
 const doneAction = (conversation: Conversation): BobAction => ({ id: "conversation.done", label: "Done", data: { ...conversation } });
 const abandonAction = (conversation: Conversation): BobAction => ({ id: "conversation.abandon", label: "Abandon", style: "warn", data: { ...conversation } });
 
-/** Why Bob last passed over a turn without judging it, per conversation, so the conversation can say so. Kept on this machine only. */
-const skips = new Map<string, { reason: string; at: string }>();
-
 function skip(shared: Pick<SharedHarnessSession, "projectId" | "conversationId">, reason: string): void {
-  skips.set(`${shared.projectId}:${shared.conversationId}`, { reason, at: new Date().toISOString() });
+  const at = new Date().toISOString();
   console.info(`Bob's review check passed over ${shared.projectId}:${shared.conversationId}: ${reason}`);
-  // The open conversation reads it again, as it does after a check.
-  announceToAllClients({ type: "controlCenterChanged" });
-}
-
-/** Why Bob last passed over this conversation's turn on this machine, if he did. */
-export function lastReviewSkip(projectId: string, conversationId: string): { reason: string; at: string } | null {
-  return skips.get(`${projectId}:${conversationId}`) ?? null;
+  // Kept on disk, so the reason for each turn is still there after a restart.
+  void bobDatabase().then((db) => recordReviewSkip(db, shared.projectId, shared.conversationId, { reason, at }))
+    .catch((error) => console.warn("Could not record why Bob passed over a turn", error instanceof Error ? error.message : error))
+    // The open conversation reads it again, as it does after a check.
+    .finally(() => announceToAllClients({ type: "controlCenterChanged" }));
 }
 
 /** Checks one conversation whose turn ended, as the person whose conversation it is, and acts on what is found. "busy" means the turn is still settling. */
@@ -173,7 +168,8 @@ async function check(shared: SharedHarnessSession, actor: ActingAccount, turnEnd
   const answer = [...messages].reverse().find((message) => message.role === "assistant")?.text?.trim();
   if (!answer) return skip(shared, "the turn ended without an answer");
   const previous = readReviewCheck(db, shared.projectId, shared.conversationId);
-  if (previous?.by === TAKEN_OVER_BY) return skip(shared, "you stepped in, so Bob leaves it to you until you hand it back");
+  // Stepping in (a stop, an edited queued message) ends when the person asks for something new: that turn is judged again.
+  if (previous?.by === TAKEN_OVER_BY && !personSpokeSince(messages, previous.checkedAt)) return skip(shared, "you stepped in, so Bob leaves it to you until you hand it back or write again");
   // The same words can end two turns ("Done."); the count of messages tells the turns apart.
   const hash = answerHash(`${messages.length}:${answer}`);
   if (previous?.answerHash === hash) return;
@@ -192,6 +188,7 @@ async function check(shared: SharedHarnessSession, actor: ActingAccount, turnEnd
     projectId: project.id, conversationId: shared.conversationId, accountId: actor.accountId, verdict: decided.verdict, reason: decided.reason, by: decided.by, answerHash: hash,
     pushes, pushPending: false, needsYou: step === "tell" || step === "ask", checkedAt: new Date().toISOString(),
   };
+  recordReviewVerdict(db, project.id, shared.conversationId, { verdict: decided.verdict, reason: decided.reason, by: decided.by, pushes: step === "push" ? pushes + 1 : pushes, at: record.checkedAt });
   const label = { projectId: project.id, projectName: project.name, via: `Review check · ${decided.by}` };
   if (step === "push") {
     await push(actor, conversation, decided.reason);
