@@ -47,6 +47,12 @@ let openWasMoving = false;
 
 function plural(count, one, many = `${one}s`) { return `${count} ${count === 1 ? one : many}`; }
 
+/** A status counts a pair's differences up to 10,000 (need.ts, COUNTED_DIFFERENCES); a count or sum above it says "more than". */
+const COUNTED_DIFFERENCES = 10_000;
+function differenceCount(count, one, many = `${one}s`) {
+  return count > COUNTED_DIFFERENCES ? `More than ${COUNTED_DIFFERENCES.toLocaleString("en-US")} ${many}` : plural(count, one, many);
+}
+
 function duration(ms) {
   const minutes = Math.floor(Math.max(0, ms) / 60_000);
   if (minutes < 1) return "less than a minute";
@@ -107,7 +113,7 @@ function sameEverywhere(shares) {
 
 function factsOf(project, view) {
   // "Same files" only once a comparison said so.
-  const facts = [project.differences > 0 ? `${plural(project.differences, "file")} differ right now`
+  const facts = [project.differences > 0 ? `${differenceCount(project.differences, "file")} differ right now`
     : sameEverywhere(view.shares) ? "Same files on every machine" : "Not compared with the other machines yet"];
   if (view.left.files > 0) facts.push(`${plural(view.left.files, "file")} left to copy (${formatBytes(view.left.bytes)})`);
   return facts;
@@ -435,7 +441,7 @@ function differenceRows() {
 
 function renderDiffCount() {
   const total = (status?.shares ?? []).reduce((sum, share) => sum + (share.peers ?? []).reduce((count, peer) => count + peer.differences, 0), 0);
-  byId("fileSyncDifferencesCount").textContent = total ? String(total) : "";
+  byId("fileSyncDifferencesCount").textContent = !total ? "" : total > COUNTED_DIFFERENCES ? `${COUNTED_DIFFERENCES.toLocaleString("en-US")}+` : String(total);
 }
 
 const diffList = createFittedList({
@@ -449,7 +455,7 @@ const diffList = createFittedList({
     row.dataset.peer = item.peer;
     const main = makeNode("div", "relay-row-main");
     const title = makeNode("div", "relay-row-title");
-    const count = makeBadge(item.differences ? plural(item.differences, "difference") : "Same files", item.differences ? "error" : "ok");
+    const count = makeBadge(item.differences ? differenceCount(item.differences, "difference") : "Same files", item.differences ? "error" : "ok");
     count.dataset.testid = "file-sync-diff-count";
     title.append(makeNode("strong", "relay-row-name", `${item.name} with ${nodeName(item.peer)}`), count);
     main.append(title, makeNode("p", "relay-row-meta", matchingText(item.cleanSince)));

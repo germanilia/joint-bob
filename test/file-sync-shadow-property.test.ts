@@ -321,7 +321,7 @@ async function assertConverged(cluster: Cluster, context: string): Promise<void>
       assert.equal(peer.rulesMatch, true, `${where}: rules match`);
       assert.equal(peer.caughtUp, true, `${where}: caught up`);
       assert.equal(peer.differences, 0, `${where}: settled differences`);
-      assert.equal(node.core.need.pendingDifferences(SHARE, peer.peer), 0, `${where}: no difference at all`);
+      assert.equal(node.core.need.hasPendingDifferences(SHARE, peer.peer), false, `${where}: no difference at all`);
       assert.notEqual(node.core.need.comparison(SHARE, peer.peer), undefined, `${where}: compared`);
       assert.notEqual(peer.cleanSince, null, `${where}: clean`);
     }
