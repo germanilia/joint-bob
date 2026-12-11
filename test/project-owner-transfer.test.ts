@@ -103,3 +103,19 @@ test("transfers are idempotent and refuse tampering, stale and unknown state", (
     assert.throws(() => applyOwnerTransfer(c, C, certificate), /Stale ownership transfer/);
   } finally { close(); }
 });
+
+test("the new owner leaves out shares into clusters it does not know", () => {
+  const { a, b, close } = cluster();
+  try {
+    const H = "10000000-0000-4000-8000-000000000002";
+    // A also shares p into a cluster only A belongs to; B has never heard of it.
+    createSharingCluster(a, { id: H, name: "Home" }, A);
+    updateResourceSharing(a, A, "project", "p", 2, [{ clusterId: X, projectId: null }, { clusterId: H, projectId: null }]);
+    deliver(a, A, b, B);
+    const certificate = signOwnerTransfer(a, A, "p", B, T1);
+    assert.deepEqual(certificate.body.shares.map((share) => share.clusterId).sort(), [X, H].sort());
+    assert.equal(applyOwnerTransfer(b, B, certificate), true);
+    assert.equal(getResourcePolicyState(b, "project", "p").ownerNodeId, B);
+    assert.deepEqual(listResourceShares(b, "project", "p"), [{ clusterId: X, projectId: null }]);
+  } finally { close(); }
+});

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.3 — 2026-12-11
+
+- **Handing a project to another machine no longer fails when the project is also shared into a cluster that machine is not in:** the new owner refused it with "Unknown cluster: …". It now keeps the shares into the clusters it belongs to and leaves the others out, as intended.
+
 ## 2.368.2 — 2026-12-11
 
 - **Bob's review check no longer gives up on a conversation you stopped:** stopping a turn, or editing a message Bob had queued, made Bob leave the conversation alone for good, so a later turn that stopped half done was never checked or pushed on. On 2026-12-11 "Install Contigos" ended with work left and sat in Needs review. Now Bob judges it again once you write a new message.
