@@ -3,9 +3,9 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import { callerOf, queryLabel, SLOW_QUERY_MS } from "../slow-queries.js";
-import { EMPTY_DIGEST } from "./digest.js";
+import { Digest, EMPTY_DIGEST } from "./digest.js";
 import { parentKey } from "./paths.js";
-import type { EntryType, IndexEntry, ShareKind, Vector } from "./types.js";
+import { FILE, type EntryType, type IndexEntry, type ShareKind, type Vector } from "./types.js";
 import { bump, raiseClock } from "./vectors.js";
 
 /* file-sync.db: the worker's regenerable index state (FILE-SYNC design §4). Only the worker opens it,
@@ -13,7 +13,7 @@ import { bump, raiseClock } from "./vectors.js";
    schema from a newer release is dropped and rebuilt rather than migrated down. The node clock in
    meta is the one value kept across such a rebuild: counters must never go back. */
 
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 /** Index entry plus what only this node needs: the on-disk spelling and the stat fingerprint. */
 export interface LocalEntry extends IndexEntry {
@@ -205,6 +205,9 @@ export const MIGRATIONS: ReadonlyArray<string> = [
   ALTER TABLE shares ADD COLUMN records_pruned_below INTEGER NOT NULL DEFAULT 0;
   UPDATE shares SET records_pruned_below = pruned_below;
   `,
+  `CREATE TABLE workspace_releases(share TEXT NOT NULL,root TEXT NOT NULL,revision TEXT NOT NULL, PRIMARY KEY(share,root)) WITHOUT ROWID;
+   CREATE TABLE workspace_release_entries AS SELECT * FROM entries WHERE 0;
+   CREATE UNIQUE INDEX workspace_release_paths ON workspace_release_entries(share,path);`,
 ];
 
 /**
@@ -216,8 +219,8 @@ export const HIDDEN_DIFF = "ignored";
 /** A worktree's own metadata folder (worktree-filters.ts WORKTREE_META_DIR), which reaches every node that shares the worktrees. */
 const WORKTREE_META = ".joint-bob-worktree";
 
-const INDEX_TABLES = ["shares", "entries", "remote", "cursors", "acks", "need", "diffs", "shadow_clean", "errors", "nonces", "trash_index", "wanted", "unshared_roots", "forgotten"];
-const SHARE_TABLES = ["entries", "remote", "cursors", "acks", "need", "diffs", "shadow_clean", "errors", "wanted", "unshared_roots", "forgotten"];
+const INDEX_TABLES = ["shares", "entries", "remote", "cursors", "acks", "need", "diffs", "shadow_clean", "errors", "nonces", "trash_index", "wanted", "unshared_roots", "forgotten", "workspace_releases", "workspace_release_entries"];
+const SHARE_TABLES = ["entries", "remote", "cursors", "acks", "need", "diffs", "shadow_clean", "errors", "wanted", "unshared_roots", "forgotten", "workspace_releases", "workspace_release_entries"];
 
 type Row = Record<string, unknown>;
 
@@ -679,6 +682,50 @@ export class FileSyncDb {
   }
 
   /** Worktree folders of the share whose files this node downloads (need.ts). */
+  /** Lazy payloads may have no need rows. Missing or differing live peer files still prevent release. */
+  workspaceMatchesPeers(share:string,root:string,peers:readonly string[]):boolean {
+    const mismatch = this.statement(`SELECT 1 FROM remote r LEFT JOIN entries e ON e.share=r.share AND e.path=r.path
+      WHERE r.share=? AND r.peer=? AND r.path>=? AND r.path<? AND r.deleted=0
+      AND (e.path IS NULL OR e.deleted=1 OR r.type<>e.type OR r.sha256 IS NOT e.sha256 OR r.target IS NOT e.target OR r.mode<>e.mode) LIMIT 1`);
+    return peers.every(peer=>!mismatch.get(share,peer,...below(root)));
+  }
+
+  releasedWorkspaces(share: string): Map<string,string> {
+    const rows = this.statement('SELECT root,revision FROM workspace_releases WHERE share=?').all(share);
+    return new Map(rows.map(row => [String(row.root),String(row.revision)]));
+  }
+
+  recordWorkspaceRelease(share: string, root: string, revision: string): void {
+    this.requireTx();
+    this.statement('INSERT INTO workspace_releases(share,root,revision) VALUES(?,?,?)').run(share,root,revision);
+    this.statement('DELETE FROM wanted WHERE share=? AND root=?').run(share,root);
+    const meta = `${root}/.joint-bob-worktree`;
+    this.statement(`INSERT INTO workspace_release_entries SELECT * FROM entries WHERE share=? AND path>=? AND path<?
+      AND path<>? AND NOT (path>=? AND path<?)`).run(share,...below(root),meta,...below(meta));
+  }
+
+  /** After verified materialization, publish the old causal versions at new cursor positions. */
+  restoreWorkspaceIndex(key: string, root: string, revision: string): void {
+    this.requireTx();
+    if (this.releasedWorkspaces(key).get(root) !== revision) throw new Error('Workspace recovery revision changed');
+    const share = this.share(key)!;
+    let {maxSeq,liveFiles,liveBytes} = share;
+    const digest = new Digest(share.digest);
+    for (const row of this.statement('SELECT * FROM workspace_release_entries WHERE share=? AND path>=? AND path<?').iterate(key,...below(root))) {
+      const entry = toEntry(row);
+      if (this.entry(key,entry.path)) throw new Error('Workspace still has resident index entries');
+      this.putEntry(key,{...entry,seq:++maxSeq});
+      digest.change(undefined,entry);
+      if (!entry.deleted && entry.type === FILE) { liveFiles++; liveBytes += entry.size; }
+    }
+    this.updateShare(key,{maxSeq,liveFiles,liveBytes,digest:digest.toString()});
+    this.statement('DELETE FROM workspace_release_entries WHERE share=? AND path>=? AND path<?').run(key,...below(root));
+    this.statement('DELETE FROM workspace_releases WHERE share=? AND root=?').run(key,root);
+    this.addWanted(key,root,Date.now());
+    // Remote changes received while released were deliberately not queued.
+    this.setMeta(`need_complete:${key}`, '');
+  }
+
   wantedRoots(share: string): string[] {
     return (this.statement("SELECT root FROM wanted WHERE share = ?").all(share) as Row[]).map((row) => row.root as string);
   }

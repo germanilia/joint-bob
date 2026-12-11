@@ -184,6 +184,7 @@ export type FilesEndpoint = "shares" | "index" | "changed" | "fetch" | "file" | 
 
 export const opSchemas = {
   configure: configureSchema,
+  workspaceResidency: z.object({share:z.string(), id:z.string().uuid(), action:z.enum(['release','restore','peek'])}),
   scan: z.object({ share: z.string(), scope: scanScopeSchema, reason: z.string() }),
   flush: z.object({ share: z.string(), subtree: z.string().optional() }),
   /** The app removes the folder `path` of the share itself: sent with `done: false` before, and `done: true` once it is gone or failed. */
@@ -227,6 +228,7 @@ export interface ServeAnswer { status: number; headers: Record<string, string>; 
 
 export interface OpResults {
   configure: { origins: string[] };
+  workspaceResidency: { released: boolean };
   scan: ScanResult;
   flush: ScanResult;
   removal: Record<string, never>;

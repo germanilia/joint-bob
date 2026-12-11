@@ -2,6 +2,7 @@ import { existsSync, lstatSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { Applier, type ApplyShare } from "./apply.js";
+import { releaseQuiescentWorkspace, restoreQuiescentWorkspace } from './workspace-residency.js';
 import { FileSyncDb, fileSyncDbPath } from "./db.js";
 import { compileRules, effectiveRules } from "./ignore.js";
 import { DEFAULT_SETTLE_MS, NeedEngine, type NeedShare } from "./need.js";
@@ -338,7 +339,10 @@ class Core implements WorkerCore {
     if (LATER_OPS.has(op)) throw new UnavailableOpError(op, "a later phase of the engine adds it");
     if (NETWORK_OPS.has(op) && !this.sync) throw new UnavailableOpError(op);
     switch (op) {
-      case "configure": return this.configure(args as ConfigureArgs);
+      case 'workspaceResidency': return this.workspaceResidency(args.share,args.id,args.action);
+      case "configure":
+        if (this.transition) throw new Error('Workspace residency transition in progress');
+        return this.configure(args as ConfigureArgs);
       case "scan": return this.scan(args.share, args.scope, args.reason);
       case "flush": return this.flush(args.share, args.subtree);
       case "removal": return this.removal(args.share, args.path, args.done);
@@ -382,6 +386,40 @@ class Core implements WorkerCore {
     const runtime = this.shares.get(key);
     if (!runtime) throw new Error(`File sync share not found: ${key}`);
     return runtime;
+  }
+
+  private transition = false;
+
+  private async workspaceResidency(key: string,id: string,action: 'peek'|'release'|'restore') {
+    if (this.transition) throw new Error('Workspace residency transition in progress');
+    const runtime = this.runtime(key), config = this.config!;
+    if (runtime.spec.kind !== 'worktrees' || runtime.spec.phase !== 'builtin') throw new Error('Workspace sync unavailable');
+    const store = path.join(this.deps.dataDir,'workspace-recovery',runtime.spec.projectId);
+    const released = this.db.releasedWorkspaces(key).has(id);
+    if (!released && existsSync(path.join(store,`retained-${id}`))) throw new Error('Workspace recovery index unavailable; retained revision kept');
+    if (action === 'peek' || (action === 'release') === released) return {released};
+    this.transition = true;
+    try {
+      const scanned = await this.scan(key,{paths:[id]},'workspace-residency');
+      if (scanned.error || !this.statusOf(runtime).indexed) throw new Error('Workspace index incomplete');
+      await this.need.idle();
+      const pending = this.need.pendingUnder(key,id,runtime.spec.peers);
+      if (action === 'release' && !this.db.workspaceMatchesPeers(key,id,runtime.spec.peers)) throw new Error('Local workspace does not match the synchronized payload');
+      if (pending.errors || pending.blocked || pending.files || pending.waiting.files) throw new Error('Workspace files are not synchronized');
+      this.closeRuntime(runtime);
+      this.shares.delete(key);
+      this.need.forgetNeed(key);
+      await runtime.draining;
+      await this.sync?.idle();
+      if (action === 'release') await releaseQuiescentWorkspace(this.db,key,id,store);
+      else await restoreQuiescentWorkspace(this.db,key,id,store);
+    } finally {
+      try { await this.configure({...config,dropShares:[]}); } finally { this.transition = false; }
+    }
+    const result = await this.scan(key,{paths:[id]},'workspace-residency');
+    if (result.error) throw new Error('Workspace scan incomplete');
+    await this.need.idle();
+    return {released: action === 'release'};
   }
 
   // ---- configure ----

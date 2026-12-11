@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.6 — 2026-12-11
+
+- Hourly cleanup now releases verified idle workspace files on this machine without deleting conversations or other machines’ copies. Reopening restores the same workspace.
+
 ## 2.368.5 — 2026-12-11
 
 - **A newly ignored file no longer makes other machines re-download a whole file list:**

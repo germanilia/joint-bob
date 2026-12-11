@@ -61,6 +61,7 @@ function standIn(): Stand {
     fileSyncRescanProject: async (projectId) => { stand.calls.rescan.push(projectId); return stand.rescan ?? []; },
     fileSyncScanPaths: (projectId, kind, paths) => { stand.calls.scan.push({ projectId, kind, paths: [...paths] }); },
     fileSyncRemoving: async () => () => {},
+    fileSyncWorkspaceResidency: async () => { throw new Error('Unexpected residency change'); },
     fileSyncPrioritize: (projectId, kind, prefix) => { stand.calls.prioritize.push({ projectId, kind, prefix }); },
     fileSyncPulledSinceStart: (key, peer) => stand.pulled.has(`${key}\n${peer}`),
     fileSyncPendingFiles: async (projectId, kind, prefix, availablePeers) => {

@@ -34,7 +34,7 @@ export function unavailableProjectStatus(message = "This project is not shared w
 /** The engine's main-thread answers the facade uses (index.ts); tests stand one in with useFacadeEngineForTests. */
 export type EngineApi = Pick<typeof import("./index.js"),
   "fileSyncProjectViews" | "fileSyncPeerFacts" | "fileSyncRescanProject" | "fileSyncScanPaths" | "fileSyncRemoving"
-  | "fileSyncPrioritize" | "fileSyncPulledSinceStart" | "fileSyncPendingFiles">;
+  | "fileSyncWorkspaceResidency" | "fileSyncPrioritize" | "fileSyncPulledSinceStart" | "fileSyncPendingFiles">;
 
 let engineModule: Promise<EngineApi> | undefined;
 let engineOverride: EngineApi | undefined;
@@ -46,6 +46,10 @@ function engineApi(): Promise<EngineApi> {
 /** Tests: the engine's main-thread answers from a stand-in; undefined restores the real one. */
 export function useFacadeEngineForTests(engine: EngineApi | undefined): void {
   engineOverride = engine;
+}
+
+export async function changeWorkspaceResidency(projectId:string,id:string,action:'release'|'restore') {
+  return (await engineApi()).fileSyncWorkspaceResidency(projectId,id,action);
 }
 
 export function filesEngineOf(phase: Phase | undefined): ProjectFilesEngine {

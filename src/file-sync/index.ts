@@ -855,6 +855,24 @@ export async function fileSyncRemoving(projectId: string, kind: ShareKind, targe
   return () => { void tell(true); };
 }
 
+export async function fileSyncWorkspaceResidency(projectId:string,id:string,action:'release'|'restore'|'peek') {
+  const current = configuredEngine();
+  const [spec] = reportedShares(current,projectId,['worktrees']);
+  if (!spec) throw new Error('Workspace sync is not available on this machine');
+  const checkPeers = () => {
+    const report = statuses.get(spec.key);
+    if (!report?.indexed || spec.peers.some(peer => peerAway(peer) || !fileSyncPulledSinceStart(spec.key,peer) || !report.peers.some(p => p.peer === peer && p.caughtUp && p.rulesMatch))) throw new Error('Workspace sync has not caught up with every peer');
+  };
+  checkPeers();
+  const result = await neutral(() => current.bridge.call('workspaceResidency',{share:spec.key,id,action},{timeoutMs: RESCAN_TIMEOUT_MS}));
+  if (action === 'restore') {
+    checkPeers();
+    const pending = await fileSyncPendingFiles(projectId,'worktrees',id,spec.peers,false);
+    if (!pending || pending.blocked || pending.errors || pending.files || pending.waiting.files) throw new Error('Restored workspace is waiting for synchronized files. Try again shortly.');
+  }
+  return result;
+}
+
 const PENDING_TIMEOUT_MS = 2_000;
 
 /**

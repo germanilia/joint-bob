@@ -2,7 +2,7 @@ import path from "node:path";
 import { backgroundTaskConversationId, readActiveBackgroundTaskIdentities } from "../background-tasks.js";
 import { resolveDataDirectory } from "../data-directory.js";
 import { getProjectLock } from "../project-locks.js";
-import { createProjectWorktree, deleteProjectWorktree, getProjectWorktree, type ProjectWorktree } from "../project-worktrees.js";
+import { createProjectWorktree, deleteProjectWorktree, peekProjectWorktree, type ProjectWorktree } from "../project-worktrees.js";
 import { genericSecretEnvironment } from "../secrets.js";
 import { getProject } from "../store.js";
 import { getClusterNode } from "../cluster.js";
@@ -47,7 +47,7 @@ export async function withAutomationWorktree<T>(source: { projectId: string; nam
 
 export async function removeAutomationWorktree(worktree: ProjectWorktree): Promise<void> {
   // A verified merge can already have retired it. Never remove live agent or background work.
-  if (!await getProjectWorktree(worktree.projectId, worktree.id)) return;
+  if (!await peekProjectWorktree(worktree.projectId, worktree.id)) return;
   const sessions = [...harnessSessions.values()].filter(session => session.cwd === worktree.path || session.cwd.startsWith(`${worktree.path}${path.sep}`));
   const records = await listConversationRecords(worktree.projectId);
   const conversations = new Set(records.filter(record => record.worktree?.id === worktree.id).map(record => record.conversationId ?? record.sessionId));

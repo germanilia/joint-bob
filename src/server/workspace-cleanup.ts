@@ -1,8 +1,10 @@
 import path from 'node:path';
-import { z } from 'zod';
+import { statfs } from 'node:fs/promises';
+import { changeWorkspaceResidency } from '../file-sync/facade.js';
+import { fenceLocalWorkspace, localWorkspaceState } from '../workspace-local-state.js';
 import { asNode } from '../account-context.js';
 import { backgroundTaskConversationId, readActiveBackgroundTaskIdentities } from '../background-tasks.js';
-import { getClusterNode } from '../cluster.js';
+
 import { listConversationRecords } from '../conversation-records.js';
 import { conversationLeaseRunning } from '../conversation-runtime.js';
 import { conversationWorkActive } from '../conversation-work.js';
@@ -10,17 +12,17 @@ import { resolveDataDirectory } from '../data-directory.js';
 import { projectFilesEngine, worktreeSweepRefusal } from '../file-sync/facade.js';
 import { listHarnessSessions } from '../harnesses.js';
 import { withProjectRuntime } from '../project-runtime.js';
-import { claimWorktreeCleanup, deleteProjectWorktree, listProjectWorktrees, ProjectWorktreeError, worktreeConversationIndex, worktreeCopyNodeIds, type ProjectWorktree } from '../project-worktrees.js';
+import { claimWorktreeCleanup, listProjectWorktrees, ProjectWorktreeError, worktreeConversationIndex, type ProjectWorktree } from '../project-worktrees.js';
 import { settingsDatabase, value } from '../settings-store.js';
 import { listProjects } from '../store.js';
 import { terminalOpenIn } from '../terminal-session.js';
 import { isHarnessId, type ProjectRecord } from '../types.js';
 import { worktreeIntegrationPending } from '../worktree-integration.js';
-import { inspectWorkspaceChanges, saveWorkspaceStash, UnverifiedWorkspaceError, type WorkspaceChanges } from '../workspace-cleanup-git.js';
+import { inspectWorkspaceChanges, UnverifiedWorkspaceError, type WorkspaceChanges } from '../workspace-cleanup-git.js';
 import { findHarnessSession, harnessSessionBusy, harnessSessions } from './harness-sessions.js';
 import { assertProjectEditable } from './projects.js';
-import { broadcastToProject } from './realtime.js';
-import { listRuntimePeers, runtimeFetch } from './runtime-peers.js';
+
+
 
 const HOUR = 3600_000;
 export const cleanupDue = (lastActivity: number, hasConversations: boolean, now: number) => Number.isFinite(lastActivity)
@@ -31,7 +33,7 @@ export const workspaceCleanupEnabled = () => value('workspaceCleanup') !== 'fals
 
 type Row = { projectId: string; projectName: string; workspaceId: string; name: string; status: 'ready' | 'kept' | 'removed'; detail: string };
 type Recovery = { projectId: string; workspaceId: string; name: string; ref: string; base: string; savedAt: string };
-const checkSchema = z.object({ reason: z.string().optional(), fingerprint: z.string().optional(), hasConversations: z.boolean().optional() });
+
 
 /** Read local membership and liveness. Remote holders run the same check on their own copy. */
 export async function workspaceCleanupCheck(project: ProjectRecord, tree: ProjectWorktree, now = Date.now()) {
@@ -70,33 +72,11 @@ export async function workspaceCleanupCheck(project: ProjectRecord, tree: Projec
     if (error instanceof ProjectWorktreeError || error instanceof UnverifiedWorkspaceError) return { reason: error.message };
     throw error;
   }
-  if (active() || !cleanupDue(changes.updatedAt, members.size > 0, now)) return { reason: 'Recent workspace activity' };
+  if (active() || !cleanupDue(localWorkspaceState(project.id,tree.id)?.lastUse ?? Date.parse(tree.createdAt), members.size > 0, now)) return { reason: 'Recent workspace activity' };
   if (changes.entries.length && !changes.base) return { reason: 'Unmerged work has no Git base' };
   return { fingerprint: changes.fingerprint, changes, hasConversations: members.size > 0 };
 }
 
-async function checkPeers(project: ProjectRecord, tree: ProjectWorktree, fingerprint: string, hasConversations: boolean, reserve = false) {
-  const refusal = await worktreeSweepRefusal(project.id, tree, { requirePeerCheck: true });
-  if (refusal) return refusal.replace(/^Worktree kept: /, '');
-  const peers = await listRuntimePeers(project.id);
-  const known = new Set([tree.createdByNodeId, ...peers.map(peer => peer.id)]);
-  if ((await worktreeCopyNodeIds(tree)).some(id => !known.has(id))) return 'A registered workspace holder cannot be contacted';
-  if (!peers.length) return;
-  if (await projectFilesEngine(project.id) !== 'builtin') return 'Cannot verify the shared workspace copies';
-  const checks = await Promise.all(peers.map(async peer => {
-    try {
-      const reply = await runtimeFetch(new URL('/api/cluster/workspace-cleanup/check', peer.url), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(5000),
-        body: JSON.stringify({ projectId: project.id, workspaceId: tree.id, reserve }),
-      });
-      if (!reply.ok) throw new Error('Cleanup check rejected');
-      const check = checkSchema.parse(await reply.json());
-      if (check.reason) return `${peer.name}: ${check.reason}`;
-      if (check.fingerprint !== fingerprint || check.hasConversations !== hasConversations) return `${peer.name}: workspace contents or conversation membership differ`;
-    } catch { return `${peer.name}: cannot verify its copy`; }
-  }));
-  return checks.find(Boolean);
-}
 
 function historyDb() {
   const db = settingsDatabase();
@@ -120,36 +100,33 @@ export function workspaceCleanupHistory(projectIds: Set<string>) {
   return { lastRun: last && { finishedAt: last.finishedAt, rows: (JSON.parse(last.outcome) as Row[]).filter(row => projectIds.has(row.projectId)) }, saved: saved.filter(row => projectIds.has(row.projectId)) };
 }
 
-async function evaluate(project: ProjectRecord, tree: ProjectWorktree, nodeId: string, mode: 'preview' | 'manual' | 'scheduled'): Promise<Row> {
+async function evaluate(project: ProjectRecord, tree: ProjectWorktree, mode: 'preview' | 'manual' | 'scheduled'): Promise<Row> {
   const row = { projectId: project.id, projectName: project.name, workspaceId: tree.id, name: tree.name };
   const keep = (detail: string): Row => ({ ...row, status: 'kept', detail });
   try {
-    if (tree.createdByNodeId !== nodeId) return keep('Checked by the workspace’s creating machine');
+    if (localWorkspaceState(project.id,tree.id)?.fenced) return keep('Local copy released or awaiting recovery');
+    if (await projectFilesEngine(project.id) !== 'builtin') return keep('Workspace sync unavailable');
     const check = await workspaceCleanupCheck(project, tree);
     if (!check.changes) return keep(check.reason);
-    const refusal = await checkPeers(project, tree, check.fingerprint, check.hasConversations);
+    const refusal = await worktreeSweepRefusal(project.id,tree,{requirePeerCheck:true});
     if (refusal) return keep(refusal);
-    const detail = check.changes.entries.length ? 'Save unmerged changes in Git, then remove' : 'Remove local files';
+    const detail = 'Retain a verified revision and release only this machine’s copy';
     if (mode === 'preview') return { ...row, status: 'ready', detail };
-    if (check.changes.entries.length) {
-      const ref = await saveWorkspaceStash(project, tree, check.changes);
-      rememberWorkspaceStash(project, tree, ref, check.changes.base!);
-    }
+
     const release = claimWorktreeCleanup(project.id, tree.id);
     if (!release) return keep('Another cleanup is checking this workspace');
     try {
-      const deadline = Date.now() + 25_000;
-      const remote = await checkPeers(project, tree, check.fingerprint, check.hasConversations, true);
-      if (remote) return keep(remote);
+
       const current = await workspaceCleanupCheck(project, tree);
-      if (current.fingerprint !== check.fingerprint || current.hasConversations !== check.hasConversations || Date.now() >= deadline) return keep('Workspace activity changed or the final check expired');
+      if (current.fingerprint !== check.fingerprint || current.hasConversations !== check.hasConversations) return keep('Workspace activity changed or the final check expired');
       if (mode === 'scheduled' && !workspaceCleanupEnabled()) return keep('Automatic cleanup is off');
-      await deleteProjectWorktree(project.id, tree.id, undefined, { preserveSessionPaths: check.hasConversations });
+      const before = await statfs(tree.path);
+      fenceLocalWorkspace(project.id,tree.id,true);
+      await changeWorkspaceResidency(project.id,tree.id,'release');
+      const after = await statfs(tree.path);
+      return {...row,status:'removed',detail:`Local copy released; ${Math.max(0,(after.bfree-before.bfree)*after.bsize)} bytes of additional free disk space`};
     } finally { release(); }
-    broadcastToProject(project.id, { type: 'worktreesChanged' });
-    broadcastToProject(project.id, { type: 'sessionsChanged' });
-    broadcastToProject(project.id, { type: 'conversationsRemoved' });
-    return { ...row, status: 'removed', detail: check.changes.entries.length ? 'Saved in Git' : 'Removed without a stash' };
+
   } catch (error) {
     // Details from Git can contain local paths. Do not expose them in the admin UI.
     console.warn('Workspace cleanup could not verify or save a workspace', project.id, tree.id, error);
@@ -159,12 +136,11 @@ async function evaluate(project: ProjectRecord, tree: ProjectWorktree, nodeId: s
 
 let pending: Promise<Row[]> | undefined;
 async function scan(projects: ProjectRecord[], mode: 'preview' | 'manual' | 'scheduled') {
-  const { id } = await getClusterNode();
   const rows: Row[] = [];
   for (const project of projects) {
     try {
       await withProjectRuntime(project.id, async () => {
-        for (const workspace of await listProjectWorktrees(project.id)) rows.push(await evaluate(project, workspace, id, mode));
+        for (const workspace of await listProjectWorktrees(project.id)) rows.push(await evaluate(project, workspace, mode));
       });
     } catch (error) {
       console.warn('Workspace cleanup could not scan a project', project.id, error);

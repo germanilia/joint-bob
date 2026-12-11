@@ -54,7 +54,7 @@ const WORKTREE_ARRIVAL_WAIT_MS = 20_000;
 async function worktreeFilesArriving(worktree: ProjectWorktree): Promise<boolean> {
   const deadline = Date.now() + WORKTREE_ARRIVAL_WAIT_MS;
   for (;;) {
-    const pending = await useProjectWorktree(worktree).catch((error) => { console.warn("Worktree files could not be checked", error); return 0; });
+    const pending = await useProjectWorktree(worktree);
     if (!pending) return false;
     if (Date.now() >= deadline) return pending > WORKTREE_ARRIVING_FILES;
     await new Promise((resolve) => setTimeout(resolve, 1000));

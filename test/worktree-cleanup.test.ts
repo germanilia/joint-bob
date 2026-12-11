@@ -181,17 +181,18 @@ test("age-based cleanup runs on every node unless switched off, and previews wit
   assert.deepEqual(await runWorkspaceCleanup("scheduled"), []);
   assert.deepEqual((await cleanupDoneWorktrees(project)).deletedWorktreeIds, []);
   const planned = await previewWorkspaceCleanup([project]);
-  assert.deepEqual(new Set(planned.filter(row => row.status === "ready").map(row => row.workspaceId)), new Set([empty.id, worktree.id]));
+  assert.ok(planned.length >= 2);
+  assert.ok(planned.every(row => row.status === 'kept' && row.detail.includes('sync unavailable')));
   assert.equal(workspaceCleanupHistory(new Set([project.id])).saved.length, 0);
   await access(worktree.path);
   const runs = await Promise.all([runWorkspaceCleanup("manual", [project]), runWorkspaceCleanup("manual", [project])]);
   assert.deepEqual(runs[0], runs[1]);
-  assert.deepEqual(new Set(runs[0].filter(row => row.status === "removed").map(row => row.workspaceId)), new Set([empty.id, worktree.id]));
-  assert.equal(workspaceCleanupHistory(new Set([project.id])).saved.length, 1);
+  assert.deepEqual(runs[0],planned);
+  assert.equal(workspaceCleanupHistory(new Set([project.id])).saved.length, 0);
   const { worktreeSessionPaths } = await import("../src/project-worktrees.js");
   const paths = await worktreeSessionPaths(project.id);
   assert.ok(paths.includes(worktree.path));
-  assert.ok(!paths.includes(empty.path));
+  assert.ok(paths.includes(empty.path));
 });
 
 test("unresolved integration blocks scheduled cleanup", async (context) => {
@@ -232,6 +233,9 @@ test("cleanup protects running work and recent file activity", async (context) =
   finally { releaseEndedRun("pi", sessionId); }
   const recent = new Date(now + 10 * 86_400_000);
   await utimes(path.join(worktree.path, "index.ts"), recent, recent);
+  assert.equal((await checkWorkspace(project, worktree)).reason, undefined, 'sync timestamps are not local use');
+  const { useProjectWorktree } = await import('../src/project-worktrees.js');
+  await useProjectWorktree(worktree);
   assert.equal((await checkWorkspace(project, worktree)).reason !== undefined, true);
 });
 

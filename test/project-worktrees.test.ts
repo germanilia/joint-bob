@@ -8,6 +8,8 @@ import {
   createProjectWorktree,
   deleteProjectWorktree,
   ensureWorktreeLocalFiles,
+  peekProjectWorktree,
+  getProjectWorktree,
   listProjectWorktrees,
   markWorktreeConversation,
   mergeProjectWorktree,
@@ -32,6 +34,17 @@ test("retired paths arriving from a peer retain this node's canonical history pa
   const paths = await worktreeSessionPaths("project", root);
   assert.ok(paths.includes(peerPath));
   assert.ok(paths.includes(path.join(root, "project", id)), "peer deletion must not hide local native transcripts");
+});
+
+test('metadata lookup does not register use; explicit use propagates a registration failure', async t => {
+  const {root,project,worktrees} = await fixture();
+  t.after(() => rm(root,{recursive:true,force:true}));
+  const tree = await createProjectWorktree(project,{name:'metadata only'},worktrees);
+  const nodes = path.join(tree.path,WORKTREE_META_DIR,'nodes');
+  await rm(nodes,{recursive:true,force:true});
+  await writeFile(nodes,'not a directory');
+  assert.equal((await peekProjectWorktree(project.id,tree.id,worktrees))?.id,tree.id);
+  await assert.rejects(getProjectWorktree(project.id,tree.id,worktrees),{code:'ENOTDIR'});
 });
 
 async function exists(file: string): Promise<boolean> {

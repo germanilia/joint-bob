@@ -236,6 +236,7 @@ export class ShareScanner {
   private readonly options: ScannerOptions;
   private chain: Promise<unknown> = Promise.resolve();
   private gitIgnored: GitignoreTree | undefined;
+  private released: Map<string,string> = new Map();
   private fullRequired = false;
   private excludeChecked = false;
   /** Bumped when the root or the rules change: a scan started before stops writing. */
@@ -248,6 +249,7 @@ export class ShareScanner {
   constructor(private readonly deps: ScannerDeps, context: ShareContext) {
     this.ctx = context;
     this.options = { ...SCANNER_DEFAULTS, ...deps.options };
+    if (context.kind === 'worktrees') this.refreshWorkspaceReleases();
   }
 
   get context(): ShareContext { return this.ctx; }
@@ -295,7 +297,19 @@ export class ShareScanner {
   idle(): Promise<void> { return this.chain.then(() => undefined); }
 
   /** Whether the share's rules (the .gitignore option included) leave the path out; the need engine compares with the same answer. */
+  refreshWorkspaceReleases(): void {
+    this.epoch++;
+    this.released = this.deps.db.releasedWorkspaces(this.ctx.key);
+  }
+
   classify(key: string, isDirectory: boolean): boolean {
+    if (this.released.size) {
+      const sep = key.indexOf('/');
+      if (sep > 0 && this.released.has(key.slice(0,sep))) {
+        const suffix = key.slice(sep + 1);
+        if (suffix !== '.joint-bob-worktree' && !suffix.startsWith('.joint-bob-worktree/')) return true;
+      }
+    }
     return this.ctx.matcher.classify(key, isDirectory, this.gitIgnored) !== null;
   }
 

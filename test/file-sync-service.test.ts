@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { createWorkerCore, type CoreDeps, type FileSyncCore, type PeerRequest, type PeerTransport } from "../src/file-sync/core.js";
+
 import { digestOf } from "../src/file-sync/digest.js";
 import { compileRules, effectiveRules } from "../src/file-sync/ignore.js";
 import { FILE_SYNC_MIN_PROTOCOL, FILE_SYNC_PROTOCOL, type ConfigureArgs, type CoreEvent, type FilesEndpoint, type ServeAnswer } from "../src/file-sync/protocol.js";
@@ -150,6 +151,75 @@ function files(root: string, names: Record<string, string>): void {
     writeFileSync(path.join(root, name), content);
   }
 }
+
+test('a restarted released replica withdraws its file without deleting or re-downloading the peer copy', async t => {
+  const s = setup(t), share = 'worktrees:p1', id = '853f817a-a5b7-415d-b77f-7b123bc9784a';
+  const node = (id: string, peer: string) => s.node(id,[peer],{diskFree: () => 100 * 1024 ** 3});
+  let a = node('node-a','node-b');
+  const b = node('node-b','node-a');
+  const payload = `${id}/src/code`, meta = `${id}/.joint-bob-worktree/worktree.json`;
+  const configure = (n: Node) => n.configure({}, {key:share,kind:'worktrees',phase:'builtin'});
+  const scan = (n: Node) => n.core.call('scan',{share,scope:'full',reason:'test'});
+  for (const n of [a,b]) { files(n.root,{[payload]:'original',[meta]:'identity'}); await configure(n); await scan(n); }
+  await s.quiesce();
+  const before = b.core.db.entry(share,payload)!;
+  await a.core.call('workspaceResidency',{share,id,action:'release'});
+  assert.equal(existsSync(path.join(a.root,payload)),false);
+  await a.core.close(); s.nodes.splice(s.nodes.indexOf(a),1);
+  a=node('node-a','node-b'); await configure(a); await scan(a); await scan(b); await s.quiesce();
+  assert.deepEqual(b.core.db.entry(share,payload)?.version,before.version);
+  assert.equal(readFileSync(path.join(b.root,payload),'utf8'),'original');
+  assert.equal(a.core.db.entry(share,payload),undefined);
+  files(b.root,{[payload]:'newer'}); await scan(b); await s.quiesce();
+  assert.equal(existsSync(path.join(a.root,payload)),false);
+  assert.equal(readFileSync(path.join(a.root,meta),'utf8'),'identity');
+  // The staged original is back on disk: reinstate its old version, not a new edit superseding B.
+  await a.core.close(); s.nodes.splice(s.nodes.indexOf(a),1);
+  a=node('node-a','node-b');
+  await configure(a); await scan(a);
+  await a.core.call('workspaceResidency',{share,id,action:'restore'});
+  await s.quiesce();
+  assert.equal(readFileSync(path.join(b.root,payload),'utf8'),'newer');
+  assert.equal(readFileSync(path.join(a.root,payload),'utf8'),'newer');
+});
+
+test('hourly cleanup releases a foreign-created local copy and preserves the other node', async t => {
+  const s = setup(t);
+  const {addProject} = await import('../src/store.js');
+  const {createProjectWorktree,projectWorktreeRoot,getProjectWorktree} = await import('../src/project-worktrees.js');
+  const {runWorkspaceCleanup,previewWorkspaceCleanup} = await import('../src/server/workspace-cleanup.js');
+  const {useFacadeEngineForTests} = await import('../src/file-sync/facade.js');
+  const {controlDatabase,setPhase} = await import('../src/file-sync/control.js');
+  const fs = await import('node:fs/promises');
+  process.env.JOINT_BOB_WORKTREE_ROOT = path.join(s.dir,'worktrees');
+  t.after(()=>{ delete process.env.JOINT_BOB_WORKTREE_ROOT; useFacadeEngineForTests(undefined); });
+  const source = path.join(s.dir,'project'); files(source,{'code':'original'});
+  const project = await addProject('release fixture',source,{writeInstructions:false});
+  const tree = await createProjectWorktree(project,{name:'foreign',});
+  const metadata = path.join(tree.path,'.joint-bob-worktree','worktree.json');
+  const m = JSON.parse(await fs.readFile(metadata,'utf8')); m.createdByNodeId='node-b'; await fs.writeFile(metadata,JSON.stringify(m));
+  const key = `worktrees:${project.id}`, id=tree.id;
+  const a=s.node('node-a',['node-b'],{root:projectWorktreeRoot(project.id),diskFree:()=>100*1024**3});
+  const b=s.node('node-b',['node-a'],{diskFree:()=>100*1024**3});
+  await fs.cp(tree.path,path.join(b.root,id),{recursive:true});
+  for(const n of [a,b]) {await n.configure({},{key,projectId:project.id,kind:'worktrees',phase:'builtin'}); await n.core.call('scan',{share:key,scope:'full',reason:'test'});}
+  await s.quiesce(); setPhase(await controlDatabase(),project.id,'builtin');
+  useFacadeEngineForTests({
+    fileSyncProjectViews:async()=> new Map([[project.id,{worker:'running',enabled:true,shares:await a.core.call('status',{shares:[key]}),peers:{worktrees:['node-b']}}]]),
+    fileSyncPeerFacts:async()=>({local:'node-a',peers:new Map([['node-b',{name:'B',present:true,enabled:true,protocol:2}]])}),
+    fileSyncPulledSinceStart:()=>true,fileSyncPrioritize:()=>{},fileSyncScanPaths:()=>{},
+    fileSyncPendingFiles:async(_p,_k,prefix,availablePeers,peek)=>a.core.call('pending',{share:key,prefix,availablePeers:[...availablePeers],peek}),
+    fileSyncWorkspaceResidency:async(_p,id,action)=>a.core.call('workspaceResidency',{share:key,id,action}),
+    fileSyncRemoving:async()=>{throw Error('shared deletion requested');},fileSyncRescanProject:async()=>[],
+  });
+  const future=Date.now()+5*86400_000; t.mock.method(Date,'now',()=>future);
+  const [preview]=await previewWorkspaceCleanup([project]); assert.equal(preview.status,'ready',preview.detail);
+  const [row]=await runWorkspaceCleanup('scheduled',[project]); assert.equal(row.status,'removed',row.detail);
+  await s.quiesce(); assert.equal(existsSync(path.join(tree.path,'code')),false);
+  assert.equal(readFileSync(path.join(b.root,id,'code'),'utf8'),'original');
+  assert.equal((await getProjectWorktree(project.id,id))?.id,id);
+  assert.equal(readFileSync(path.join(tree.path,'code'),'utf8'),'original');
+});
 
 // ---- authorization ----
 

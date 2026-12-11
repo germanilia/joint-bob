@@ -122,7 +122,7 @@ app.post('/api/cluster/workspace-cleanup/check', twinRuntimeGuard, route(async (
     const tree = (await listProjectWorktrees(project.id)).find(item => item.id === input.workspaceId);
     if (!tree) { response.json({ reason: 'Workspace copy unavailable' }); return; }
     if (tree.createdByNodeId !== response.locals.machineNodeId) { response.json({ reason: 'Workspace owner differs' }); return; }
-    const release = input.reserve ? claimWorktreeCleanup(project.id, tree.id) : undefined;
+    const release = input.reserve ? claimWorktreeCleanup(project.id, tree.id, true) : undefined;
     if (input.reserve && !release) { response.json({ reason: 'Another cleanup is checking this workspace' }); return; }
     try {
       const check = await workspaceCleanupCheck(project, tree);

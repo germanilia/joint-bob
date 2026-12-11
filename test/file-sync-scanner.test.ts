@@ -97,6 +97,25 @@ function setup(t: TestContext, options: { kind?: ShareKind; phase?: Phase; rules
   };
 }
 
+test('releasing payload withdraws index rows instead of publishing deletes, including after restart', async t => {
+  const s = setup(t, {kind:'worktrees', phase:'builtin'});
+  const id = 'e76133cb-7dce-48cc-ae98-4dd5e508bf26';
+  const payload = `${id}/src/code`, meta = `${id}/.joint-bob-worktree/worktree.json`;
+  s.write(payload); s.write(meta); s.write('other/file');
+  await s.scanner.scan('full');
+  assert.equal(s.row(payload)?.deleted,false);
+  const before = s.db.share(s.key)!.maxSeq;
+  s.db.writeTx(() => s.db.recordWorkspaceRelease(s.key,id,'a'.repeat(64)));
+  const restarted = new ShareScanner({db:s.db,nodeId:NODE,clock:s.clock,emit:()=>{},slicer:new Slicer(),recheck:()=>{},newIndexId:()=> 'gen2'},s.context());
+  rmSync(path.join(s.root,id,'src'),{recursive:true});
+  await restarted.scan({paths:[payload]});
+  await restarted.scan('full');
+  assert.equal(s.row(payload),undefined);
+  assert.ok(s.db.share(s.key)!.prunedBelow > before);
+  assert.equal(s.row(meta)?.deleted,false);
+  assert.equal(s.row('other/file')?.deleted,false);
+});
+
 /** Runs `hook` once, at its nth look: the scanner looks once per directory it lists, per entry and per hashed chunk. */
 class HookSlicer extends Slicer {
   private calls = 0;

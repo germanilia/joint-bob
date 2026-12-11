@@ -30,10 +30,10 @@ function render(view) {
     const rows = node.rows ?? node.lastRun?.rows ?? [];
     if (rows.length) {
       // What needs a decision comes first; the workspaces that are simply kept are one folded count.
-      const line = (row) => nodeText('li', `${row.projectName} / ${row.name}: ${row.status === 'kept' ? 'Kept. ' : row.status === 'removed' ? 'Removed. ' : ''}${row.detail}`);
+      const line = (row) => nodeText('li', `${row.projectName} / ${row.name}: ${row.status === 'kept' ? 'Kept. ' : row.status === 'removed' ? 'Released locally. ' : ''}${row.detail}`);
       const kept = rows.filter((row) => row.status === 'kept');
       const other = rows.filter((row) => row.status !== 'kept');
-      section.append(nodeText('p', `${rows.length} checked: ${kept.length} kept${other.length ? `, ${other.length} to review or remove` : ''}.`));
+      section.append(nodeText('p', `${rows.length} checked: ${kept.length} kept${other.length ? `, ${other.length} to review or release` : ''}.`));
       if (other.length) {
         const items = document.createElement('ul');
         items.append(...other.map(line));
@@ -92,6 +92,6 @@ enabled.addEventListener('change', () => {
 });
 preview.addEventListener('click', () => update('Checking workspaces without removing files…', async () => render(await post('preview', {}))));
 run.addEventListener('click', async () => {
-  if (busy || !await confirmAction({ eyebrow: 'Workspace cleanup', title: 'Run workspace cleanup now?', message: 'Eligible worktrees will be removed. Unmerged changes will be saved in Git first. Conversation history stays available.', confirmLabel: 'Run cleanup', destructive: true })) return;
+  if (busy || !await confirmAction({ eyebrow: 'Workspace cleanup', title: 'Run workspace cleanup now?', message: 'Release eligible local files after saving a verified recovery copy. Other machines and conversation history stay unchanged.', confirmLabel: 'Run cleanup', destructive: true })) return;
   await update('Running workspace cleanup…', async () => render(await post('run', { confirm: true })));
 });

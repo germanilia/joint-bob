@@ -7,7 +7,8 @@ import { conversationPrivacy } from "./conversation-privacy.js";
 import { getConversationRecord, syncConversationWorktrees, type ConversationWorktree } from "./conversation-records.js";
 import { managedHomePaths } from "./managed-home.js";
 import { applyMergeTransaction, recordMergeTransaction, rollbackMergeTransaction, type MergeOp } from "./merge-journal.js";
-import { useWorktreeFiles, worktreeFilesChanged, worktreeFolderRemoving, worktreeHasPendingFiles } from "./file-sync/facade.js";
+import { localWorkspaceState, touchLocalWorkspace, fenceLocalWorkspace } from './workspace-local-state.js';
+import { changeWorkspaceResidency, useWorktreeFiles, worktreeFilesChanged, worktreeFolderRemoving, worktreeHasPendingFiles } from "./file-sync/facade.js";
 import { getSettings } from "./settings.js";
 import { promisify } from "node:util";
 import { execFile, spawn } from "./subprocess.js";
@@ -359,19 +360,22 @@ export async function listProjectWorktrees(projectId: string, root = worktreeRoo
   return structuredClone((await scanProjectWorktrees(projectId, root)).worktrees.map((entry) => entry.worktree));
 }
 
-const cleanupClaims = new Map<string, ReturnType<typeof setTimeout>>();
+const cleanupClaims = new Set<string>();
 
 /** A short final-check reservation blocks new Joint Bob work in the same copy. */
-export function claimWorktreeCleanup(projectId: string, worktreeId: string): (() => void) | undefined {
+export function claimWorktreeCleanup(projectId: string, worktreeId: string, peerLease = false): (() => void) | undefined {
   const key = `${projectId}:${worktreeId}`;
   if (cleanupClaims.has(key)) return;
+  cleanupClaims.add(key);
+  let held = true;
   const release = () => {
-    if (cleanupClaims.get(key) !== timer) return;
+    if (!held) return;
+    held = false;
     cleanupClaims.delete(key);
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
   };
-  const timer = setTimeout(release, 30_000).unref();
-  cleanupClaims.set(key, timer);
+  // Remote preflight has no completion callback. Local cleanup holds its fence through finally.
+  const timer = peerLease ? setTimeout(release, 30_000).unref() : undefined;
   return release;
 }
 
@@ -395,15 +399,16 @@ export async function conversationWorktreeMissingHere(projectId: string, engine:
   return await readMetadata(expectedWorktreePath(projectId, worktree.id, root)) ? undefined : worktree;
 }
 
-export async function getProjectWorktree(projectId: string, worktreeId: string, root = worktreeRoot()): Promise<ProjectWorktree | undefined> {
-  assertNoCleanupClaim(projectId, worktreeId);
+export async function peekProjectWorktree(projectId: string, worktreeId: string, root = worktreeRoot()): Promise<ProjectWorktree | undefined> {
   const worktree = expectedWorktreePath(projectId, worktreeId, root);
   const metadata = await readMetadata(worktree);
-  if (!metadata) return undefined;
-  const found = view(projectId, worktree, metadata);
-  assertNoCleanupClaim(projectId, worktreeId);
-  // Asking for one worktree is using it (a terminal, an agent, a new conversation in it).
-  await useProjectWorktree(found).catch((error) => console.warn("Worktree could not be marked as used here", error));
+  return metadata ? view(projectId, worktree, metadata) : undefined;
+}
+
+export async function getProjectWorktree(projectId: string, worktreeId: string, root = worktreeRoot()): Promise<ProjectWorktree | undefined> {
+  const found = await peekProjectWorktree(projectId,worktreeId,root);
+  if (!found) return undefined;
+  await useProjectWorktree(found);
   return found;
 }
 
@@ -414,6 +419,11 @@ export async function getProjectWorktree(projectId: string, worktreeId: string, 
  */
 export async function useProjectWorktree(worktree: ProjectWorktree): Promise<number> {
   assertNoCleanupClaim(worktree.projectId, worktree.id);
+  touchLocalWorkspace(worktree.projectId,worktree.id);
+  if (localWorkspaceState(worktree.projectId,worktree.id)?.fenced) {
+    await changeWorkspaceResidency(worktree.projectId,worktree.id,'restore');
+    fenceLocalWorkspace(worktree.projectId,worktree.id,false);
+  }
   await registerLocalPath(worktree.path, (await getClusterNode()).id);
   return useWorktreeFiles(worktree.projectId, worktree.id);
 }
@@ -847,7 +857,7 @@ export async function readWorktreeBaseline(projectId: string, worktreeId: string
   // The digest recorded at creation pins the manifest an agent could otherwise rewrite.
   if (!baseline || baseline.digest !== metadata.baselineDigest) {
     // On another node than the creator the baseline is the last thing file sync brings, so it is often missing or older than worktree.json.
-    if (await worktreeHasPendingFiles(projectId, worktreeId)) throw new ProjectWorktreeError(409, "Files of this worktree are still arriving from another machine; try again in a moment");
+    if (await worktreeHasPendingFiles(projectId, worktreeId,{use:false})) throw new ProjectWorktreeError(409, "Files of this worktree are still arriving from another machine; try again in a moment");
     throw new ProjectWorktreeError(409, "Worktree baseline changed; its changes cannot be determined");
   }
   return { metadata, baseline };

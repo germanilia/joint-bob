@@ -2273,7 +2273,7 @@
 
         <section class="settings-panel" id="settingsPanel-workspace-cleanup" role="tabpanel" aria-labelledby="settingsTab-workspace-cleanup" tabindex="0" data-testid="settings-panel-workspace-cleanup" data-admin-only hidden>
           <h2>Workspace cleanup</h2>
-          <p class="settings-hint">Every machine checks its projects hourly. Worktrees without conversations qualify after 1 idle hour. Worktrees with conversations qualify after 3 idle days. Unmerged changes are saved in Git before removal; conversation history stays available.</p>
+          <p class="settings-hint">Every machine checks its projects hourly. Worktrees without conversations qualify after 1 idle hour. Worktrees with conversations qualify after 3 idle days. Cleanup keeps a verified local recovery copy before releasing files on this machine. Other machines and conversation history are unchanged.</p>
           <label class="checkbox-row"><input type="checkbox" id="workspaceCleanupEnabled" disabled /> Enable automatic cleanup on my machines</label>
           <div class="relay-actions">
             <button class="ghost" type="button" id="workspaceCleanupPreview" disabled>Preview cleanup</button>
