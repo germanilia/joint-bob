@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
-import { FileSyncDb, HOT_QUERIES, MIGRATIONS, SCHEMA_VERSION } from "../src/file-sync/db.js";
+import { FileSyncDb, HIDDEN_DIFF, HOT_QUERIES, MIGRATIONS, SCHEMA_VERSION } from "../src/file-sync/db.js";
 import type { ConfigureArgs, ShareStatus } from "../src/file-sync/protocol.js";
 import { systemClock, type Clock, type ShareKind } from "../src/file-sync/types.js";
 import { createWorkerCore } from "../src/file-sync/core.js";
@@ -378,8 +378,10 @@ test("the per-directory, per-path and per-need queries seek instead of reading t
     movesFrom: /^SEARCH need USING INDEX need_from \(share=\? AND from_path=\?\)$/,
     unpairedFetch: /^SEARCH need USING INDEX need_sha \(t_sha256=\?\)$/,
     needsUnder: /^SEARCH need USING INDEX sqlite_autoindex_need_1 \(share=\? AND path>\? AND path<\?\)$/,
-    diffCount: /^SEARCH diffs USING PRIMARY KEY \(share=\? AND peer=\?\)$/,
+    diffCount: /^CO-ROUTINE \(subquery-1\) \| SEARCH diffs USING COVERING INDEX diffs_counted \(share=\? AND peer=\? AND since<\?\) \| SCAN \(subquery-1\)$/,
   };
+  // The index's condition is written out in its migration, which must keep matching what hidden rows are called.
+  assert.match(MIGRATIONS[6], new RegExp(`WHERE kind <> '${HIDDEN_DIFF}'`));
   for (const [name, sql] of Object.entries(HOT_QUERIES) as Array<[keyof typeof HOT_QUERIES, string]>) {
     const detail = plan(sql);
     assert.match(detail, expected[name], `${name}: ${detail}`);

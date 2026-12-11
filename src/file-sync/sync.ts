@@ -1070,7 +1070,7 @@ export class SyncLayer {
     const cursor = db.cursor(key, peer);
     if (!cursor?.indexId || !cursor.peerDigest || cursor.indexId !== cursor.peerIndexId || cursor.seq !== cursor.peerMaxSeq) return;
     if (cursor.peerRulesHash !== share.rulesHash) return;
-    if (!db.shadowClean(key, peer) || need.pendingDifferences(key, peer) > 0) return;
+    if (!db.shadowClean(key, peer) || need.hasPendingDifferences(key, peer)) return;
     const summary = db.needSummary(key);
     if (summary.files || summary.blocked) return;
     const local = db.share(key);

@@ -76,6 +76,7 @@ interface UserRow {
   remote_mfa: number;
   account_id: string | null;
   disabled: number;
+  linked_user_id: string | null;
 }
 
 interface SessionRow {
@@ -175,6 +176,8 @@ function ensureReplicatedUserSchema(db: DatabaseSync): void {
   if (!userColumns.some((column) => column.name === "disabled")) db.exec("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0");
   // A visitor's clusters as their home node states them: the shared projects they may see here.
   if (!userColumns.some((column) => column.name === "remote_clusters")) db.exec("ALTER TABLE users ADD COLUMN remote_clusters TEXT");
+  // A twin's visitor whose email is a local user's: signing in as the visitor is signing in as that user.
+  if (!userColumns.some((column) => column.name === "linked_user_id")) db.exec("ALTER TABLE users ADD COLUMN linked_user_id TEXT");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email COLLATE NOCASE) WHERE email IS NOT NULL");
   // Before roles existed a node had one local user, so whoever is local and unroled is its admin.
   db.exec("UPDATE users SET role = 'admin' WHERE home_node_id IS NULL AND role IS NULL AND NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')");
@@ -397,6 +400,7 @@ export function deleteLocalUser(userId: string, actorId?: string): void {
       if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId);
     }
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'admin_transfers'").get()) db.prepare("DELETE FROM admin_transfers WHERE to_user_id = ?").run(userId);
+    db.prepare("UPDATE users SET linked_user_id = NULL WHERE linked_user_id = ?").run(userId);
     db.prepare("DELETE FROM users WHERE id = ?").run(userId);
     appendAuditEvent(db, { eventType: "auth.user.deleted", actorType: actorId ? "user" : "system", actorId, entityType: "user", entityId: userId });
     db.exec("COMMIT");
@@ -576,14 +580,18 @@ export function authenticate(username: string, password: string, options: Authen
   }
 }
 
-function createLoginSession(db: DatabaseSync, row: UserRow): AuthSession {
+function createLoginSession(db: DatabaseSync, visitorRow: UserRow): AuthSession {
+  // A twin's visitor with the email of a local user is that user here: their privileges, not a visitor's.
+  const linked = visitorRow.linked_user_id ? db.prepare("SELECT * FROM users WHERE id = ? AND home_node_id IS NULL").get(visitorRow.linked_user_id) as UserRow | undefined : undefined;
+  if (linked?.disabled === 1) throw new AuthError(403, "This account is disabled");
+  const row = linked ?? visitorRow;
   const id = nanoid(32);
   const csrfToken = randomBytes(32).toString("hex");
   const now = new Date();
   const isRemoteLogin = row.home_node_id !== null;
   db.prepare("INSERT INTO login_sessions (id, user_id, csrf_token, expires_at, created_at, is_remote_login) VALUES (?, ?, ?, ?, ?, ?)")
     .run(id, row.id, csrfToken, new Date(now.getTime() + sessionLifetimeMs).toISOString(), now.toISOString(), isRemoteLogin ? 1 : 0);
-  appendAuditEvent(db, { eventType: "auth.login.succeeded", actorType: "user", actorId: row.id, entityType: "user", entityId: row.id, details: { isRemoteLogin } });
+  appendAuditEvent(db, { eventType: "auth.login.succeeded", actorType: "user", actorId: row.id, entityType: "user", entityId: row.id, details: { isRemoteLogin, ...(linked ? { viaTwinAccount: visitorRow.id } : {}) } });
   return { id, userId: row.id, username: row.username, accountId: accountIdForRow(db, row), email: row.email, role: row.role, csrfToken, mustChangePassword: row.must_change_password === 1, isRemoteLogin, homeNodeId: row.home_node_id };
 }
 
@@ -641,13 +649,24 @@ export function userIdForAccount(accountId: string): string | undefined {
   return rows.find((row) => accountIdForRow(db, row) === accountId)?.id;
 }
 
-/** Sets the signed-in account's own email. Replicated accounts change theirs at home. */
-export function setOwnEmail(session: AuthSession, email: string): string {
+/** Sets the signed-in account's own email. Replicated accounts change theirs at home. A twin's
+    account that holds the address is the same person: it gives the address up and signs in as this user. */
+export function setOwnEmail(session: AuthSession, email: string, isTwinHome: (nodeId: string) => boolean): string {
   if (session.isRemoteLogin) throw new AuthError(403, "Change your email on your home node");
   const db = authDatabase();
   const normalized = checkedEmail(email);
-  if (emailTaken(db, normalized, session.userId)) throw new AuthError(409, "That email is already used on this node");
-  db.prepare("UPDATE users SET email = ?, updated_at = ? WHERE id = ?").run(normalized, new Date().toISOString(), session.userId);
+  const holder = db.prepare("SELECT id, home_node_id FROM users WHERE email = ? COLLATE NOCASE AND id IS NOT ?").get(normalized, session.userId) as { id: string; home_node_id: string | null } | undefined;
+  if (holder && !(holder.home_node_id !== null && isTwinHome(holder.home_node_id))) throw new AuthError(409, "That email is already used on this node");
+  const now = new Date().toISOString();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (holder) db.prepare("UPDATE users SET email = NULL, linked_user_id = ?, updated_at = ? WHERE id = ?").run(session.userId, now, holder.id);
+    db.prepare("UPDATE users SET email = ?, updated_at = ? WHERE id = ?").run(normalized, now, session.userId);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
   appendAuditEvent(db, { eventType: "auth.email.changed", actorType: "user", actorId: session.userId, entityType: "user", entityId: session.userId });
   return normalized;
 }
@@ -1057,6 +1076,8 @@ export interface ReplicatedUserInput {
   mfaSecret?: string | null;
   /** The clusters, shared with this node, that the person joined at home. */
   clusterIds?: string[];
+  /** From a trusted twin: an email that is a local user's makes this account that user, not a second person. */
+  linkToLocalUser?: boolean;
 }
 
 export interface ReplicatedUserRecord {
@@ -1081,7 +1102,10 @@ export function upsertReplicatedUser(input: ReplicatedUserInput): ReplicatedUser
     const existing = db.prepare("SELECT id, home_node_id, password_hash, password_salt, remote_mfa FROM users WHERE username = ? COLLATE NOCASE").get(input.username) as { id: string; home_node_id: string | null; password_hash: Uint8Array; password_salt: Uint8Array; remote_mfa: number } | undefined;
     if (existing && existing.home_node_id === null) throw new Error("Cannot overwrite the home user with a replicated user");
     if (existing && existing.home_node_id !== input.homeNodeId) throw new Error("Username conflict: replicated user from different home node");
-    if (email !== null && emailTaken(db, email, existing?.id)) throw new Error("Email conflict: another account on this node uses that email");
+    const localOwner = email !== null && input.linkToLocalUser ? db.prepare("SELECT id FROM users WHERE email = ? COLLATE NOCASE AND home_node_id IS NULL").get(email) as { id: string } | undefined : undefined;
+    if (email !== null && !localOwner && emailTaken(db, email, existing?.id)) throw new Error("Email conflict: another account on this node uses that email");
+    // The address stays with the local user; this account answers to them.
+    const storedEmail = localOwner ? null : email, linkedUserId = localOwner?.id ?? null;
     // The account id is the other node's statement. It may never be the id of a person of
     // this node, nor one another account here already answers to.
     if (input.accountId) {
@@ -1098,11 +1122,11 @@ export function upsertReplicatedUser(input: ReplicatedUserInput): ReplicatedUser
         db.prepare("DELETE FROM mfa_login_challenges WHERE user_id = ?").run(id);
         revoked = endSessions(db, id);
       }
-      db.prepare("UPDATE users SET password_hash = ?, password_salt = ?, email = ?, remote_mfa = ?, account_id = ?, remote_clusters = ?, updated_at = ? WHERE id = ?")
-        .run(input.passwordHash, input.passwordSalt, email, input.mfaRequired ? 1 : 0, input.accountId ?? null, JSON.stringify(input.clusterIds ?? []), now, id);
+      db.prepare("UPDATE users SET password_hash = ?, password_salt = ?, email = ?, linked_user_id = COALESCE(?, linked_user_id), remote_mfa = ?, account_id = ?, remote_clusters = ?, updated_at = ? WHERE id = ?")
+        .run(input.passwordHash, input.passwordSalt, storedEmail, linkedUserId, input.mfaRequired ? 1 : 0, input.accountId ?? null, JSON.stringify(input.clusterIds ?? []), now, id);
     } else {
-      db.prepare(`INSERT INTO users (id, username, password_hash, password_salt, must_change_password, home_node_id, email, remote_mfa, account_id, remote_clusters, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`).run(id, input.username, input.passwordHash, input.passwordSalt, input.homeNodeId, email, input.mfaRequired ? 1 : 0, input.accountId ?? null, JSON.stringify(input.clusterIds ?? []), now, now);
+      db.prepare(`INSERT INTO users (id, username, password_hash, password_salt, must_change_password, home_node_id, email, linked_user_id, remote_mfa, account_id, remote_clusters, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, input.username, input.passwordHash, input.passwordSalt, input.homeNodeId, storedEmail, linkedUserId, input.mfaRequired ? 1 : 0, input.accountId ?? null, JSON.stringify(input.clusterIds ?? []), now, now);
     }
     // A repeated snapshot never resets this node's replay counter. A removed or replaced
     // key discards its old factor and pending proofs, not the account's ownership.
@@ -1188,6 +1212,46 @@ export function listReplicatedUsers(): ReplicatedUserRecord[] {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }));
+}
+
+export interface VisitorAccountRecord {
+  id: string;
+  username: string;
+  email: string | null;
+  homeNodeId: string;
+  /** The local user this account signs in as, once merged. */
+  linkedUserId: string | null;
+}
+
+/** Accounts that belong to other machines, with who each signs in as here. */
+export function listVisitorAccounts(): VisitorAccountRecord[] {
+  const rows = authDatabase().prepare("SELECT id, username, email, home_node_id, linked_user_id FROM users WHERE home_node_id IS NOT NULL ORDER BY username COLLATE NOCASE")
+    .all() as unknown as Array<{ id: string; username: string; email: string | null; home_node_id: string; linked_user_id: string | null }>;
+  return rows.map((row) => ({ id: row.id, username: row.username, email: row.email, homeNodeId: row.home_node_id, linkedUserId: row.linked_user_id }));
+}
+
+/** An administrator's decision that another machine's account is one of this node's users, or, with
+    null, that it is not. Signing in as the account then opens that user's account, with their privileges. */
+export function mergeVisitorIntoUser(visitorId: string, localUserId: string | null, actorId: string): VisitorAccountRecord {
+  const db = authDatabase();
+  if (localUser(actorId)?.role !== "admin") throw new AuthError(404, "Not found");
+  if (!db.prepare("SELECT 1 FROM users WHERE id = ? AND home_node_id IS NOT NULL").get(visitorId)) throw new AuthError(404, "Account not found");
+  const target = localUserId === null ? undefined : localUser(localUserId);
+  if (localUserId !== null && (!target || target.disabled)) throw new AuthError(404, "User not found");
+  let ended: string[] = [];
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("UPDATE users SET linked_user_id = ?, updated_at = ? WHERE id = ?").run(localUserId, new Date().toISOString(), visitorId);
+    // Open sign-ins of the account keep the old identity until they end, so they end now.
+    ended = endSessions(db, visitorId);
+    appendAuditEvent(db, { eventType: localUserId === null ? "auth.visitor.unmerged" : "auth.visitor.merged", actorType: "user", actorId, entityType: "user", entityId: visitorId, details: { intoUserId: localUserId } });
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+  if (ended.length) authSessionEvents.emit("revoked", ended);
+  return listVisitorAccounts().find((visitor) => visitor.id === visitorId)!;
 }
 
 export interface LocalAccountCredentials {

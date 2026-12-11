@@ -135,13 +135,9 @@ export function applyAccountSnapshot(db: DatabaseSync, local: string, sender: st
         mfaSecret: account.mfaSecret,
         clusterIds: account.clusterIds,
       };
-      try { upsertReplicatedUser(record); }
-      catch (error) {
-        // A twin is the same person's other machine, so both administrators often carry one
-        // email. The address stays with this machine's account; the twin's is kept without it.
-        if (!twin || !(error instanceof Error) || !error.message.startsWith("Email conflict")) throw error;
-        upsertReplicatedUser({ ...record, email: null });
-      }
+      // A twin is the same person's other machine: its account with the email of one of this machine's
+      // users is that user, signing in here with their privileges.
+      upsertReplicatedUser({ ...record, linkToLocalUser: twin });
       applied.push(account.username.toLowerCase());
     } catch (error) {
       rejected.push(account.username);
