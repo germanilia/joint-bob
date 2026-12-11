@@ -158,17 +158,16 @@ async function discover() {
     const mine = currentIdentityKey && pending.find(row => identityKey(sessionIdentity(row)) === currentIdentityKey);
     if (mine) { mount(mine); return; }
     // Another conversation's sign-in stays there; announce it once instead of taking over this screen.
-    const projectSessions = new Map();
     for (const row of pending) {
       const key = requestKey(row);
       if (isAnnounced(key)) continue;
-      if (!projectSessions.has(row.projectId)) {
-        const { sessions } = await api(`/api/projects/${encodeURIComponent(row.projectId)}/sessions`);
-        projectSessions.set(row.projectId, sessions);
-      }
+      // Ask for this one conversation: the plain project list holds only the newest ones, so an older
+      // conversation's sign-in was reported as an error (2.367.28).
+      const { sessions: [conversation] } = await api(`/api/projects/${encodeURIComponent(row.projectId)}/sessions?sessionId=${encodeURIComponent(row.conversationId)}`, { quietStatuses: [404] })
+        .catch(error => { if (error.status === 404) return { sessions: [] }; throw error; });
       if (!state.authenticated || identityKey(identity()) !== currentIdentityKey || document.hidden) return;
-      const conversation = projectSessions.get(row.projectId).find(session => (session.conversationId ?? session.id) === row.conversationId);
-      if (!conversation) throw new Error("The conversation requesting browser sign-in is no longer listed.");
+      // A deleted conversation, or one this person cannot see, has nothing to announce here.
+      if (!conversation) { markAnnounced(key); continue; }
       const title = sessionDisplayTitle(conversation);
       const notice = toast(`Sign-in needed for ${row.profileLabel || "the browser"} in “${title}”.`, 8000);
       const open = document.createElement("button");
