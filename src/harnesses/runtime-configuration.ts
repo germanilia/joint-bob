@@ -8,6 +8,7 @@ export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhi
 export type HarnessUpdateInstructions =
   | { type: "kiro" }
   | { type: "antigravity" }
+  | { type: "codex" }
   | { type: "self"; args: string[] }
   | { type: "npm"; packageName: string; binaryName: string };
 
@@ -20,7 +21,7 @@ export interface HarnessConfiguration {
 }
 
 export function runtimeOverrides(id: string): RuntimeSettings {
-  return { executable: value(`${id}.executable`), configPath: value(`${id}.configPath`), sessionPath: value(`${id}.sessionPath`) };
+  return { executable: id === "codex" ? "" : value(`${id}.executable`), configPath: value(`${id}.configPath`), sessionPath: value(`${id}.sessionPath`) };
 }
 
 /** The node's path overrides point into the service account's home, so a person's own

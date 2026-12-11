@@ -206,7 +206,7 @@ const runtimeLabels = {};
 const defaultsOutputs = {};
 const conversationFields = {};
 
-function runtimeFieldsValue() { return Object.fromEntries(Object.entries(runtimeFields).map(([id, fields]) => [id, Object.fromEntries(Object.entries(fields).map(([field, input]) => [field, input.value.trim()]))])); }
+function runtimeFieldsValue() { return Object.fromEntries(Object.entries(runtimeFields).map(([id, fields]) => [id, { ...blankHarnessPayload(), ...Object.fromEntries(Object.entries(fields).map(([field, input]) => [field, input.value.trim()])) }])); }
 function blankHarnessPayload() { return { executable: "", configPath: "", sessionPath: "" }; }
 function controlPrefix(id) { return id[0].toUpperCase() + id.slice(1); }
 function labeledControl(text, control) { const label = document.createElement("label"); label.append(text, control); return label; }
@@ -275,6 +275,7 @@ function createRuntimeControls(descriptor, settings, defaults, prefix) {
   const legend = document.createElement("legend"); legend.textContent = `${descriptor.label} path overrides`; fieldset.append(legend);
   const definitions = [["executable", "Executable"], ["configPath", "Node-local config and auth path"], ["sessionPath", "Synchronized transcript/session root"]];
   for (const [field, label] of definitions) {
+    if (descriptor.id === "codex" && field === "executable") continue;
     const suffix = field === "configPath" ? "ConfigPath" : field === "sessionPath" ? "SessionPath" : "Executable";
     const testSuffix = field === "configPath" ? "config" : field === "sessionPath" ? "session" : "executable";
     fields[field] = makeInput(`settings${prefix}${suffix}`, `settings-${descriptor.id}-${testSuffix}-input`);

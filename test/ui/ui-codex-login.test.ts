@@ -5,6 +5,7 @@ import test from "node:test";
 import { api, signIn } from "../dev-nodes.js";
 import { nativeUiFixture } from "./native-ui-fixture.js";
 import { waitInPage } from "./wait-in-page.js";
+import { writeManagedCodexFixture } from "../codex-managed-fixture.js";
 
 const fixture = `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -37,12 +38,11 @@ rl.on('line', line => {
 test("admin starts, cancels and completes native Codex sign-in from Settings", { timeout: 120_000 }, async (t) => {
   const { page, environment, node } = await nativeUiFixture(t);
   const session = await signIn(environment, node);
-  const executable = path.join(node.dataDir, "codex-executable-fixture");
   const configPath = path.join(node.dataDir, "codex-native-fixture");
   await mkdir(configPath);
-  await writeFile(executable, fixture, { mode: 0o700 });
+  await writeManagedCodexFixture(node.dataDir, fixture);
   const current = (await api<{ runtimes: Record<string, unknown> }>(node, session, "GET", "/settings")).body;
-  const put = await api(node, session, "PUT", "/settings", { runtimes: { ...current.runtimes, codex: { executable, configPath, sessionPath: path.join(node.dataDir, "codex-sessions") } } });
+  const put = await api(node, session, "PUT", "/settings", { runtimes: { ...current.runtimes, codex: { executable: "", configPath, sessionPath: path.join(node.dataDir, "codex-sessions") } } });
   assert.equal(put.status, 200, JSON.stringify(put.body));
 
   await page.goto(node.url);
@@ -54,6 +54,7 @@ test("admin starts, cancels and completes native Codex sign-in from Settings", {
   await page.getByTestId("settings-open-button").click();
   await page.getByTestId("settings-tab-engines").click();
   await page.getByTestId("harness-tab-codex").click();
+  assert.equal(await page.getByTestId("settings-codex-executable-input").count(), 0);
   const start = page.getByTestId("codex-login-start");
   const cancel = page.getByTestId("codex-login-cancel");
   const code = page.getByTestId("codex-login-code");

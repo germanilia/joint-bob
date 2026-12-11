@@ -3,9 +3,10 @@ import { defineHarness } from "./contract.js";
 import { runtimeHome } from "../account-runtime.js";
 import { configuredSessionPath, localizeTranscript } from "./runtime-configuration.js";
 import { codexProvider } from "./codex/models.js";
+import { managedCodexExecutable } from "../codex-install.js";
 
 export function codexDefaults(home: string) {
-  return { executable: "", configPath: path.join(home, ".joint-bob/codex/native"), sessionPath: path.join(home, ".joint-bob/codex/sessions") };
+  return { executable: managedCodexExecutable(), configPath: path.join(home, ".joint-bob/codex/native"), sessionPath: path.join(home, ".joint-bob/codex/sessions") };
 }
 
 export function codexTranscriptRoot() {
@@ -28,7 +29,7 @@ export default defineHarness({
   defaults: { provider: codexProvider.id, modelId: "default", thinkingLevel: "medium" },
   configuration: {
     defaults: codexDefaults, fixedProvider: codexProvider.id,
-    update: { type: "npm", packageName: "@openai/codex", binaryName: "codex" },
+    update: { type: "codex" },
     thinkingLevels: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
     restartFields: ["executable", "configPath"],
   },

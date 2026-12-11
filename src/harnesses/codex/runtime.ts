@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { runtimeHome } from "../../account-runtime.js";
+import { codexNotInstalled, managedCodexInstalled } from "../../codex-install.js";
 import { agentCapabilityEnvironment, agentCapabilityInstructionFiles } from "../../agent-capabilities.js";
 import { agentInstructionFiles, renderInstructions } from "../../agent-instructions.js";
 import { agentResourcePaths } from "../../agent-resources.js";
@@ -270,8 +271,7 @@ const runtime: HarnessRuntime = {
   async providers() { return (await codexModels()).length ? [codexProvider] : []; },
   async validateSettings(settings) { await modelSettings(settings); },
   async readiness() {
-    const settings = configuredRuntime("codex", codexDefaults(runtimeHome()));
-    return settings.executable ? [] : ["Configure the Codex executable under Settings > Harnesses to enable native Codex."];
+    return managedCodexInstalled() ? [] : [codexNotInstalled];
   },
   async signInProblems() {
     try { return (await codexModels()).length ? [] : ["Native Codex offers no selectable models."]; }

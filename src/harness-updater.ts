@@ -13,6 +13,7 @@ import { piSdkStatus, readPiPackage } from "./pi-sdk.js";
 import { pendingPiSdkVersion, piHarnessInstalled } from "./pi-sdk-switch.js";
 import { installManagedKiro, managedKiroExecutable } from "./kiro-install.js";
 import { installManagedAntigravity, managedAntigravityExecutable } from "./antigravity-install.js";
+import { installManagedCodex, managedCodexInstalled } from "./codex-install.js";
 
 const execute = promisify(execFile);
 const UPDATE_INTERVAL_MS = 24 * 60 * 60_000;
@@ -110,7 +111,7 @@ export function activateManagedHarnesses(adapters = listDiscoveredHarnesses()): 
 }
 
 export function harnessUpdateCommand(id: string, executable: string, instructions: HarnessUpdateInstructions): UpdateCommand {
-  if (instructions.type === "kiro" || instructions.type === "antigravity") throw new Error(`${instructions.type} uses a verified native package, not an update command`);
+  if (instructions.type === "kiro" || instructions.type === "antigravity" || instructions.type === "codex") throw new Error(`${instructions.type} uses a verified native package, not an update command`);
   if (instructions.type === "self") return { executable, args: instructions.args, cwd: os.homedir() };
   const installRoot = managedHarnessRoot(id);
   return {
@@ -131,6 +132,11 @@ export async function runHarnessUpdates(adapters = listDiscoveredHarnesses()): P
     }
     const runtime = configuredRuntime(adapter.id, configuration.defaults(os.homedir()));
     try {
+      if (configuration.update.type === "codex") {
+        if (!managedCodexInstalled()) await installManagedCodex();
+        results.push(status(adapter, "succeeded"));
+        continue;
+      }
       if (configuration.update.type === "antigravity") {
         await installManagedAntigravity();
         activateManagedAntigravity();
@@ -190,7 +196,8 @@ async function installedVersion(adapter: HarnessAdapter): Promise<string | null>
   if (kiroDisabled(adapter)) return null;
   const configuration = adapter.configuration;
   if (!configuration) return null;
-  const { executable } = configuredRuntime(adapter.id, configuration.defaults(os.homedir()));
+  const defaults = configuration.defaults(os.homedir());
+  const { executable } = configuration.update?.type === "codex" ? defaults : configuredRuntime(adapter.id, defaults);
   try {
     // Killed outright when it does not answer: a version probe has nothing to finish, and one that hung
     // (seen with Pi) outlived a polite request to end and stayed behind for days.
@@ -232,6 +239,6 @@ export function startHarnessUpdateScheduler(): void {
   const run = (): void => { if (!active) startHarnessUpdates(); };
   const kiroNeedsInstall = value("kiro.enabled", "true") !== "false" && !existsSync(managedKiroExecutable());
   const antigravityNeedsInstall = !existsSync(managedAntigravityExecutable());
-  setTimeout(run, kiroNeedsInstall || antigravityNeedsInstall ? 0 : 5 * 60_000).unref();
+  setTimeout(run, kiroNeedsInstall || antigravityNeedsInstall || !managedCodexInstalled() ? 0 : 5 * 60_000).unref();
   setInterval(run, UPDATE_INTERVAL_MS).unref();
 }
