@@ -1,11 +1,12 @@
 import { currentRuntime } from "../../account-runtime.js";
+import { installManagedCodex, managedCodexInstalled } from "../../codex-install.js";
 import { startCodex } from "./process.js";
 
 type LoginStatus = { state: "waiting" | "complete" | "failed" | "cancelled"; message: string; url?: string; userCode?: string };
 type Login = {
   owner: string;
   status: LoginStatus;
-  server: ReturnType<typeof startCodex>;
+  server?: ReturnType<typeof startCodex>;
   id?: string;
   earlyCompletion?: { loginId: string | null; success: boolean };
   timer?: NodeJS.Timeout;
@@ -42,17 +43,39 @@ class CodexLogins {
 
   async start(owner: string): Promise<LoginStatus> {
     if (this.busy()) throw new CodexLoginError(409, "A Codex sign-in is already in progress on this node.");
-    const key = currentRuntime().key;
-    const home = currentRuntime().home;
-    let login: Login;
-    const server = startCodex(home, process.env, (method, raw) => {
+    const installed = managedCodexInstalled();
+    const login: Login = { owner, status: { state: "waiting", message: installed ? "Starting OpenAI device sign-in…" : "Installing Codex on this node…" } };
+    this.active.set(currentRuntime().key, login);
+    if (installed) return this.begin(login).catch((error: unknown) => {
+      if (login.status.state === "waiting") login.status = { state: "failed", message: "Could not start the managed Codex app server on this node." };
+      throw error;
+    });
+    void this.installAndBegin(login);
+    return { ...login.status };
+  }
+
+  private async installAndBegin(login: Login) {
+    try { await installManagedCodex(); }
+    catch {
+      if (login.status.state === "waiting") login.status = { state: "failed", message: "Could not install Joint Bob’s managed Codex. Check Settings → Updates and try again." };
+      return;
+    }
+    if (login.status.state !== "waiting") return;
+    login.status = { state: "waiting", message: "Starting OpenAI device sign-in…" };
+    try { await this.begin(login); }
+    catch (error) {
+      login.status = { state: "failed", message: error instanceof CodexLoginError ? error.message : "Could not start the managed Codex app server on this node." };
+    }
+  }
+
+  private async begin(login: Login): Promise<LoginStatus> {
+    const server = startCodex(currentRuntime().home, process.env, (method, raw) => {
       if (method !== "account/login/completed" || login.status.state !== "waiting") return;
       const completion = raw as { loginId: string | null; success: boolean };
       if (!login.id) login.earlyCompletion = completion;
       else if (completion.loginId === login.id) void this.finish(login, completion.success);
     });
-    login = { owner, server, status: { state: "waiting", message: "Starting OpenAI device sign-in…" } };
-    this.active.set(key, login);
+    login.server = server;
     void server.closed.then(() => {
       clearTimeout(login.timer);
       if (login.status.state === "waiting") login.status = { state: "failed", message: "Codex closed before confirming sign-in. Try again." };
@@ -83,7 +106,7 @@ class CodexLogins {
   private async finish(login: Login, success: boolean) {
     try {
       if (success) {
-        const { account } = await login.server.request<{ account: { type: string } | null }>("account/read", { refreshToken: false });
+        const { account } = await login.server!.request<{ account: { type: string } | null }>("account/read", { refreshToken: false });
         success = account?.type === "chatgpt";
       }
     } catch { success = false; }
@@ -98,13 +121,14 @@ class CodexLogins {
     const login = this.active.get(currentRuntime().key);
     if (!login || login.owner !== owner || login.status.state !== "waiting") throw new CodexLoginError(409, "No Codex sign-in is waiting on this node.");
     login.status = { state: "cancelled", message: "OpenAI Codex sign-in cancelled." };
-    try { if (login.id) await login.server.request("account/login/cancel", { loginId: login.id }); }
+    try { if (login.id) await login.server!.request("account/login/cancel", { loginId: login.id }); }
     finally { await this.stop(login); }
     return { ...login.status };
   }
 
   private async stop(login: Login) {
     clearTimeout(login.timer);
+    if (!login.server) return;
     login.stopping ??= login.server.stop().then(
       () => { login.stopping = undefined; },
       () => { login.status = { state: "failed", message: "Could not stop Codex sign-in on this node. Restart Joint Bob before trying again." }; },

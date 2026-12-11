@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode, type DevEnvironment } from "./dev-nodes.js";
+import { writeManagedCodexFixture } from "./codex-managed-fixture.js";
 
 interface HarnessStatus { id: string; ready: boolean; forks: boolean; unavailableReason?: string }
 interface RuntimeSettings { executable: string; configPath: string; sessionPath: string }
@@ -63,11 +64,10 @@ test("seeded harnesses are ready and unconfigured native harnesses are unavailab
   assert.match(statuses.find(({ id }) => id === "antigravity")!.unavailableReason!, /Google Antigravity CLI unavailable/);
 });
 
-test("configured Codex becomes selectable and serves its native model list", { timeout: 60_000 }, async () => {
+test("app-managed Codex becomes selectable without using an external executable", { timeout: 60_000 }, async () => {
   const node = environment.nodes[0];
   const session = await signIn(environment, node);
-  const file = path.join(root, "codex-fixture");
-  await writeFile(file, `#!/bin/sh
+  const managedRoot = await writeManagedCodexFixture(node.dataDir, `#!/bin/sh
 exec '${process.execPath}' -e '
 const rl = require("node:readline").createInterface({input:process.stdin});
 rl.on("line", line => {
@@ -79,10 +79,10 @@ rl.on("line", line => {
   };
   if (msg.id) console.log(JSON.stringify({ id: msg.id, result: results[msg.method] }));
 });'
-`, { mode: 0o755 });
+`);
   const current = (await api<{ runtimes: Record<string, RuntimeSettings> }>(node, session, "GET", "/settings")).body;
   try {
-    const update = await api(node, session, "PUT", "/settings", { runtimes: { ...current.runtimes, codex: { ...current.runtimes.codex, executable: file } } });
+    const update = await api(node, session, "PUT", "/settings", { runtimes: { ...current.runtimes, codex: { ...current.runtimes.codex, executable: path.join(root, "missing-external-codex") } } });
     assert.equal(update.status, 200, JSON.stringify(update.body));
     assert.equal((await harnessStatuses()).find(({ id }) => id === "codex")?.ready, true);
     const options = await api<{ models: Array<{ id: string }> }>(node, session, "GET", "/harnesses/codex/model-options");
@@ -93,16 +93,16 @@ rl.on("line", line => {
     assert.deepEqual(automations.body.models.filter(({ harnessId }) => harnessId === "codex").map(({ id }) => id), ["codex-fixture"]);
   } finally {
     await api(node, session, "PUT", "/settings", { runtimes: current.runtimes });
+    await rm(managedRoot, { recursive: true, force: true });
   }
 });
 
 test("Codex device sign-in runs from Settings and refreshes the model picker", { timeout: 60_000 }, async () => {
   const node = environment.nodes[0];
   const session = await signIn(environment, node);
-  const executable = path.join(root, "codex-login-fixture");
   const codexHome = path.join(root, "codex-login-home");
   await mkdir(codexHome);
-  await writeFile(executable, `#!/bin/sh
+  const managedRoot = await writeManagedCodexFixture(node.dataDir, `#!/bin/sh
 exec '${process.execPath}' -e '
 const fs = require("node:fs"), path = require("node:path");
 const auth = path.join(process.env.CODEX_HOME, "signed-in");
@@ -136,12 +136,12 @@ rl.on("line", line => {
   }[method];
   send({ id, result });
 });'
-`, { mode: 0o755 });
+`);
   const current = (await api<{ runtimes: Record<string, RuntimeSettings> }>(node, session, "GET", "/settings")).body;
   const endpoint = "/harnesses/codex/login";
   type LoginResponse = { login: { state: string; url?: string; userCode?: string; message: string } | null; signedIn?: boolean };
   try {
-    const update = await api(node, session, "PUT", "/settings", { runtimes: { ...current.runtimes, codex: { ...current.runtimes.codex, executable, configPath: codexHome } } });
+    const update = await api(node, session, "PUT", "/settings", { runtimes: { ...current.runtimes, codex: { ...current.runtimes.codex, executable: "", configPath: codexHome } } });
     assert.equal(update.status, 200, JSON.stringify(update.body));
     const start = () => api<LoginResponse>(node, session, "POST", endpoint, {});
     const waiting = await start();
@@ -169,6 +169,7 @@ rl.on("line", line => {
   } finally {
     await api(node, session, "DELETE", endpoint);
     await api(node, session, "PUT", "/settings", { runtimes: current.runtimes });
+    await rm(managedRoot, { recursive: true, force: true });
   }
 });
 

@@ -7,6 +7,8 @@ import test from "node:test";
 import codex from "../src/harnesses/codex.harness.js";
 import { getSettings, updateSettings } from "../src/settings.js";
 import { addProject } from "../src/store.js";
+import { resolveDataDirectory } from "../src/data-directory.js";
+import { writeManagedCodexFixture } from "./codex-managed-fixture.js";
 
 const fixture = `#!/bin/sh
 exec '${process.execPath}' -e '
@@ -56,11 +58,10 @@ test("native Codex opens, streams, takes images, persists, resumes and stops via
   const previous = getSettings();
   const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-codex-runtime-"));
   try {
-    const executable = path.join(root, "fixture");
     const configPath = path.join(root, "native");
     await mkdir(path.join(configPath, "sessions"), { recursive: true });
-    await writeFile(executable, fixture, { mode: 0o755 });
-    updateSettings({ ...previous, runtimes: { ...previous.runtimes, codex: { executable, configPath, sessionPath: path.join(root, "joint-bob-sessions") } } });
+    await writeManagedCodexFixture(resolveDataDirectory(), fixture);
+    updateSettings({ ...previous, runtimes: { ...previous.runtimes, codex: { executable: path.join(root, "ignored-external-codex"), configPath, sessionPath: path.join(root, "joint-bob-sessions") } } });
     const runtime = await codex.runtime!();
     const project = await addProject("Codex runtime fixture", root, { writeInstructions: false });
     const options = { cwd: root, projectId: project.id, sessionId: randomUUID() };
