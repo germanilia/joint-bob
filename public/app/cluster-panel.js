@@ -9,7 +9,7 @@ import { elements } from "./elements.js";
 import { refreshProjectsQuietly } from "./project-selection.js";
 import { clearMachineLinkSteps, installMachineLinks, useOtherLink } from "./machine-link.js";
 import { displayNodeUrl } from "./relay-ui.js";
-import { confirmAction, toast } from "./shell.js";
+import { chooseOption, confirmAction, toast } from "./shell.js";
 
 /**
  * Settings > Cluster: a map with this node in the middle, its twins above it and a page of
@@ -174,6 +174,8 @@ function memberRow(cluster, member, matched, onChange) {
   if (matched) row.dataset.match = "true";
   const { badges, actions } = memberTwinControls(cluster, member, onChange);
   if (cluster.managerNodeId === data.localNodeId && !local) actions.append(managerTransferButton(cluster, member));
+  const giveable = local ? [] : ownedProjectsIn(cluster);
+  if (giveable.length) actions.append(projectOwnerButton(member, giveable, onChange));
   if (manager) badges.prepend(badge("Manager", "manager"));
   if (local) badges.prepend(badge("You", "you"));
   const who = document.createElement("div"); who.className = "cluster-member-who";
@@ -208,6 +210,40 @@ function managerTransferButton(cluster, member) {
       toast.error(error.message);
       button.disabled = false;
     }
+  });
+  return button;
+}
+
+/** This node's own projects shared with `cluster`: the ones it can hand to a member there. */
+function ownedProjectsIn(cluster) {
+  return data.projects.filter((project) => project.locallyOwned && project.clusterIds?.includes(cluster.id))
+    .sort((left, right) => left.name.localeCompare(right.name));
+}
+
+function projectOwnerButton(member, projects, onChange) {
+  const button = text("button", "Make owner of a project", "ghost compact");
+  button.type = "button"; button.dataset.testid = `cluster-project-owner-${member.nodeId}`;
+  const memberName = member.name || member.nodeId;
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const projectId = await chooseOption({ eyebrow: "Project owner", title: `Which project should ${memberName} own?`,
+        message: "Only projects this machine owns and shares in this cluster are listed.", confirmLabel: "Continue",
+        options: projects.map((project) => ({ value: project.id, label: project.name })) });
+      if (!projectId) return;
+      const project = projects.find((item) => item.id === projectId);
+      if (!await confirmAction({ eyebrow: "Project owner", title: `Make ${memberName} the owner of ${project.name}?`,
+        message: `${memberName} decides who ${project.name} is shared with from now on, and the project's settings come from it. This machine keeps its copy and gets the project like any other member. ${memberName} must be online and already have the project.`,
+        confirmLabel: "Make owner", destructive: true })) return;
+      const result = await api(`/api/projects/${encodeURIComponent(projectId)}/owner-transfer`, { method: "POST",
+        body: JSON.stringify({ toNodeId: member.nodeId, transferId: crypto.randomUUID() }) });
+      toast(result.pendingNotices
+        ? `${memberName} now owns ${project.name}. ${result.pendingNotices} other ${result.pendingNotices === 1 ? "machine hears" : "machines hear"} of it when they connect.`
+        : `${memberName} now owns ${project.name}.`);
+      await onChange({ projects: true });
+    } catch (error) {
+      toast.error(error.message);
+    } finally { button.disabled = false; }
   });
   return button;
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.0 — 2026-12-11
+
+- **A project can be handed to another machine:** in Settings → Clusters, each member's row now has "Make owner of a project" for the projects this machine owns and shares in that cluster. The chosen machine becomes the project's owner and decides who it is shared with. It keeps the clusters it belongs to, and the project's settings now come from it. This machine keeps its copy and gets the project like any other member. The new owner must be online and already have the project. If it cannot be reached or refuses, nothing changes. Machines that are offline learn of the new owner when they reconnect.
+
 ## 2.367.39 — 2026-12-11
 
 - **One restart for a run of releases:** each automatic update restarts the app, reloads open windows and starts a catch-up. When several releases came out close together, a machine installed them one by one, because each restart checked again two minutes later and found the next release. On 2026-12-11 the Mac restarted six times between 15:37 and 16:02. Now an automatic update waits until the newest release has been out 15 minutes, then installs it, so a run of releases ends in one restart. "Update all nodes" and installing an update from Settings are not delayed.
