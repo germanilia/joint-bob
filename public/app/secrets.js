@@ -571,7 +571,14 @@ elements.secretAccountAddButton.addEventListener("click", () => {
 });
 elements.secretScopeAddButton.addEventListener("click", () => {
   const ticked = checkedSecretScopeIds();
-  openSecretAccount(null, secretScopeTarget.scopeType === "project" ? secretScopeTarget.scopeId : null, (account) => renderSecretScopeList([...ticked, account.id]));
+  const { scopeType, scopeId } = secretScopeTarget;
+  openSecretAccount(null, scopeType === "project" ? scopeId : null, async (account) => {
+    renderSecretScopeList([...ticked, account.id]);
+    if (scopeType !== "conversation") return;
+    const url = `/api/secrets/scopes/conversation/${encodeURIComponent(scopeId)}`;
+    const { accountIds } = await api(url);
+    await api(url, { method: "PUT", body: JSON.stringify({ accountIds: [...new Set([...accountIds, account.id])] }) });
+  });
 });
 elements.secretVariableAddButton.addEventListener("click", () => secretRow());
 elements.secretAccountCancelButton.addEventListener("click", () => elements.secretAccountDialog.close());
@@ -703,7 +710,12 @@ async function saveSecretAccount() {
   // The saved account's page shows, wherever the list was.
   revealAccountId = saved.account?.id ?? editingSecretAccountId;
   elements.secretAccountDialog.close(); await loadSecretAccounts();
-  if (notify) notify(saved.account);
+  try {
+    if (notify) await notify(saved.account);
+  } catch (error) {
+    toast.error(`Secret saved, but not attached: ${error.message}. Use Save accounts to retry.`);
+    return;
+  }
   toast("Secret account saved. Your twins receive it automatically");
 }
 
