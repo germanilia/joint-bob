@@ -2,7 +2,7 @@
 // (workerData.mode) for each way a real worker can behave badly.
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { parentPort, workerData } from "node:worker_threads";
+import { parentPort, resourceLimits, workerData } from "node:worker_threads";
 import { shareKey } from "../../src/file-sync/types.js";
 
 const mode = (workerData as { mode?: string }).mode ?? "echo";
@@ -31,6 +31,6 @@ port.on("message", (message: { id: number; op: string; args: unknown }) => {
   if (message.op === "flush") { port.postMessage({ id: message.id, ok: false, error: { message: "share not found" } }); return; }
   port.postMessage({
     id: message.id, ok: true,
-    result: { op: message.op, workerData, dataDirFromEnv: process.env.PI_WEB_DATA_DIR ?? null, execArgv: process.execArgv, key: shareKey({ projectId: "p1", kind: "tickets" }) },
+    result: { op: message.op, workerData, resourceLimits, dataDirFromEnv: process.env.PI_WEB_DATA_DIR ?? null, execArgv: process.execArgv, key: shareKey({ projectId: "p1", kind: "tickets" }) },
   });
 });

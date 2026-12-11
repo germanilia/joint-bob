@@ -43,6 +43,18 @@ test("a worker named worker.js runs its TypeScript source with the data director
   assert.equal(answer.dataDirFromEnv, process.env.PI_WEB_DATA_DIR ?? null);
 });
 
+test("a node with a large index can raise only its file sync worker's heap", async (t) => {
+  const name = "JOINT_BOB_FILE_SYNC_HEAP_MB";
+  const before = process.env[name];
+  process.env[name] = "4096";
+  t.after(() => { if (before === undefined) delete process.env[name]; else process.env[name] = before; });
+  const bridge = new WorkerBridge({ nodeId: "node-a", dataDir: await temporaryDirectory(t), launch: stub });
+  t.after(() => bridge.stop());
+  bridge.start();
+  const status = await bridge.call("status", {}) as unknown as { resourceLimits: { maxOldGenerationSizeMb: number } };
+  assert.equal(status.resourceLimits.maxOldGenerationSizeMb, 4096);
+});
+
 test("a worker that keeps crashing is restarted after growing delays and given up after five crashes", async (t) => {
   const warnings: string[] = [];
   t.mock.method(console, "warn", (message: unknown) => { warnings.push(String(message)); });
