@@ -28,7 +28,7 @@ import { sessionWatcher } from "./chat.js";
 import { findHarnessSession, harnessTurnBusy, harnessTurnWorking } from "./harness-sessions.js";
 import { listProjectAutomations } from "./automation-peers.js";
 import { measureOperation } from "./performance-diagnostics.js";
-import { conversationsChanged, sessionListingChanged, sharedProjectListing, sharedProjectListingUse } from "../session-listing-revisions.js";
+import { accountListingRevision, conversationsChanged, sessionListingChanged, sharedProjectListing, sharedProjectListingUse } from "../session-listing-revisions.js";
 
 /**
  * Shared by the per-project conversation list and the cross-project review inbox, so both
@@ -253,7 +253,7 @@ export async function noteUnannouncedRunChanges(): Promise<void> {
 export function sharedProjectSessions(project: ProjectRecord, userId: string, username: string, onlyInFlight = false, rootLimit = 50): Promise<SessionSummary[]> {
   const key = JSON.stringify([project.id, userId, username, getSettings().conversationHistoryDays, project.path, project.macPath ?? "", project.locations ?? [], rootLimit]);
   const reusedBefore = sharedProjectListingUse().reused;
-  const listing = sharedProjectListing(project.id, key, () => listProjectSessionsWithReviewState(project, userId, username, undefined, undefined, rootLimit), "", Date.now(), onlyInFlight, !onlyInFlight);
+  const listing = sharedProjectListing(project.id, key, () => listProjectSessionsWithReviewState(project, userId, username, undefined, undefined, rootLimit), accountListingRevision(userId, username), Date.now(), onlyInFlight, !onlyInFlight);
   // Counted in the performance log, so what sharing saves can be read there: how many requests
   // built a list, and how many took one that was being built or kept.
   const reused = sharedProjectListingUse().reused > reusedBefore;

@@ -13,7 +13,8 @@ import { deletePersonalSettings, personalSettings, replacePersonalSettings, upda
 import { applyUserPinEvent, deleteUserPins, userPinEvents } from "../user-pins.js";
 import { accountSnapshotFor } from "../user-replication.js";
 import { peerAway } from "./peer-availability.js";
-import { broadcastToAllClients } from "./realtime.js";
+import { accountListingChanged } from "../session-listing-revisions.js";
+import { announceToAllClients } from "./realtime.js";
 import { presentReplicationPeers, replicationPeers, signedPeerPost, visitedNodeSeesProject } from "./replication-v2.js";
 import { userPreferencesSchema } from "./schemas.js";
 
@@ -103,7 +104,9 @@ export async function receiveRoamingEdit(sender: string, input: unknown): Promis
   // Whether their projects show on other nodes is decided at home only.
   if (edit.settings) { delete edit.settings.showProjectsOnOtherNodes; updatePersonalSettings(edit.settings as Partial<PersonalSettings>, account); }
   if (edit.preferences) updateUserPreferences(account.userId!, edit.preferences as never);
-  broadcastToAllClients({ type: "profileChanged" }, edit.accountId);
+  // Only this person's lists can change; see accountListingChanged.
+  accountListingChanged(account.userId!, edit.accountId);
+  announceToAllClients({ type: "profileChanged" }, edit.accountId);
   void flushProfiles(true).catch((error) => console.warn("Profile delivery failed", error));
 }
 
@@ -239,7 +242,9 @@ export async function receiveProfile(sender: string, input: unknown): Promise<vo
   }
   db.prepare("INSERT INTO visitor_profiles (account_id, home_node_id, digest, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET home_node_id = excluded.home_node_id, digest = excluded.digest, received_at = excluded.received_at")
     .run(profile.accountId, sender, profileDigest(profile), new Date().toISOString());
-  for (const type of ["profileChanged", "pinsChanged", "recentsChanged"]) broadcastToAllClients({ type }, profile.accountId);
+  // Only this person's lists can change; see accountListingChanged.
+  accountListingChanged(visitor.userId, profile.accountId);
+  for (const type of ["profileChanged", "pinsChanged", "recentsChanged"]) announceToAllClients({ type }, profile.accountId);
 }
 
 /** The visitor's home node asks this node to forget them. */

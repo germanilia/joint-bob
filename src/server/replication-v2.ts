@@ -153,6 +153,14 @@ export function visitorEventRoute(db: DatabaseSync, _local: string, peer: string
   return !project || visitedNodeSeesProject(db, _local, peer, account, project);
 }
 
+/** Whether the event's account is a visitor here whose home is `peer`. Only that: a visitor at home on
+    a third node who is signed in on the peer is still a stranger to the peer's administrator. */
+function accountAtHomeOn(db: DatabaseSync, peer: string, event: ReplicationEvent): boolean {
+  const account = (event.payload as { username?: unknown } | null)?.username;
+  if (typeof account !== "string" || !accountTables(db).has("users")) return false;
+  return Boolean(db.prepare("SELECT 1 FROM users WHERE account_id = ? AND home_node_id = ?").get(account, peer));
+}
+
 /** The accounts whose events visitorEventRoute can send to a peer: visitors here whose home it
     is, and our people signed in on it. Every other event is refused for that peer. */
 export function visitorEventAccounts(db: DatabaseSync, peer: string): string[] {
@@ -243,7 +251,7 @@ function eventMayPass(db: DatabaseSync, local: string, peer: string, event: Repl
   if (scope === "twins-only") return isTrustedTwin(db, local, peer) && twinHoldsAccount(db, event);
   // A twin's own administrator can be on record here as a visitor whose home is that twin (twins that
   // never merged their administrators). Its events are still the twin's own account, not a stranger's.
-  if (scope === "account" || scope === "twins") return isTrustedTwin(db, local, peer) ? twinHoldsAccount(db, event) || visitorEventRoute(db, local, peer, event) : visitorEventRoute(db, local, peer, event);
+  if (scope === "account" || scope === "twins") return isTrustedTwin(db, local, peer) ? twinHoldsAccount(db, event) || accountAtHomeOn(db, peer, event) : visitorEventRoute(db, local, peer, event);
   if (scope === "cluster") {
     const clusterId = (event.payload as { clusterId?: unknown } | null)?.clusterId;
     if (typeof clusterId !== "string") return false;

@@ -94,6 +94,19 @@ export function conversationsChanged(conversations: Iterable<{ engine: string; s
 }
 
 function revision(projectId: string): string { return `${everywhere}:${projects.get(projectId) ?? 0}`; }
+
+/**
+ * One person's lists: their pins, recents and preferences decide which conversations their lists
+ * include, and nobody else's. A visitor's profile from their home node marked every project
+ * everywhere instead, and on 2026-12-11 the homeserver received several a minute: each threw
+ * away every person's list of every project, about 290 rebuilds a minute with its event loop at 95%.
+ * Keys are the user id and the account id the lists are kept under (sharedProjectSessions).
+ */
+const people = new Map<string, number>();
+export function accountListingChanged(...ids: string[]): void {
+  for (const id of ids) people.set(id, (people.get(id) ?? 0) + 1);
+}
+export function accountListingRevision(...ids: string[]): string { return ids.map((id) => people.get(id) ?? 0).join(":"); }
 /** A value that changes whenever a project's conversations are marked changed, for answers kept elsewhere. */
 export function projectListingRevision(projectId: string): string { return revision(projectId); }
 
