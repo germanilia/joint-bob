@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.368.11 — 2026-12-11
+
+- **Sync between machines no longer times out because the Homeserver is overloaded:** each time a machine sent the Homeserver a person's profile (their pins, recent conversations and preferences), the Homeserver threw away every project's conversation list for every person and rebuilt them all. On 2026-12-11 profiles arrived several times a minute. That meant about 290 rebuilds a minute and a server busy 95% of the time, so other machines' requests timed out whether they came directly or through a relay. Now a profile only refreshes that person's own lists.
+- **Twins stay strict about whose events they take:** the 2.368.8 fix for twins that kept separate administrators also let one twin accept events from a third machine's visitor who was signed in on the other twin. Now only the other twin's own administrator's events are accepted.
+
 ## 2.368.10 — 2026-12-11
 
 - **Bob's messages no longer rebuild every conversation list:**
