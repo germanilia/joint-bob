@@ -1,17 +1,30 @@
 import { codexAppServerArgs, codexNotInstalled, managedCodexExecutable, managedCodexInstalled } from "../../codex-install.js";
-import { currentRuntime, runtimeHome, spawnInRuntime } from "../../account-runtime.js";
+import { mkdir } from "node:fs/promises";
+import { promisify } from "node:util";
+import { currentRuntime, runtimeExec, runtimeHome, spawnInRuntime } from "../../account-runtime.js";
+import { execFile } from "../../subprocess.js";
 import { configuredRuntime } from "../runtime-configuration.js";
 import { codexDefaults } from "../codex.harness.js";
 import { stopProcessGroup } from "../process-lifecycle.js";
 import { connectCodex } from "./transport.js";
 
-export function startCodex(cwd: string, environment: NodeJS.ProcessEnv, onEvent: Parameters<typeof connectCodex>[1]) {
+const execute = promisify(execFile);
+
+export async function startCodex(cwd: string, environment: NodeJS.ProcessEnv, onEvent: Parameters<typeof connectCodex>[1]) {
   const settings = configuredRuntime("codex", codexDefaults(runtimeHome()));
   if (!managedCodexInstalled()) throw new Error(codexNotInstalled);
+  const runtime = currentRuntime();
+  // Codex refuses to start if an explicit CODEX_HOME is missing, even for account discovery.
+  if (runtime.name) {
+    const { command, args, env } = runtimeExec("/bin/mkdir", ["-p", "-m", "700", "--", settings.configPath]);
+    await execute(command, args, { env, timeout: 15_000, killSignal: "SIGKILL" });
+  } else {
+    await mkdir(settings.configPath, { recursive: true, mode: 0o700 });
+  }
   // The app server authenticates through its own node-local account, not ambient provider credentials.
   const commandEnv: NodeJS.ProcessEnv = { ...environment, CODEX_HOME: settings.configPath };
   for (const name of ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "CODEX_HOME_OVERRIDE"]) delete commandEnv[name];
-  const child = spawnInRuntime(currentRuntime(), managedCodexExecutable(), codexAppServerArgs, {
+  const child = spawnInRuntime(runtime, managedCodexExecutable(), codexAppServerArgs, {
     cwd, env: commandEnv, detached: true, stdio: ["pipe", "pipe", "pipe"],
   });
   const connection = connectCodex(child, onEvent, async (method) => {

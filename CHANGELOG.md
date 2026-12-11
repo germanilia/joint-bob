@@ -1,8 +1,12 @@
 # Changelog
 
-## 2.368.18 — 2026-12-11
+## 2.368.19 — 2026-12-12
 
 - **Twin transcript checks are cheaper:** when a twin asked which transcripts a shared project has, each transcript took four file checks. It now takes one, plus one per folder. Links leading out of an agent's folder are still refused.
+
+## 2.368.18
+
+- Create Codex’s private home before first launch and keep the shared picker working if Codex cannot start.
 
 ## 2.368.17 — 2026-12-11
 
