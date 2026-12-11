@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -94,11 +95,14 @@ test("native Codex opens, streams, takes images, persists, resumes and stops via
       await resumed.compact(undefined, async () => { compactionFenced = true; });
       assert.equal(compactionFenced, true);
       assert.equal(resumed.messages.length, 4);
-      let requested = false;
-      resumed.subscribe((event) => {
-        if (event.type === "textDelta" && !requested) { requested = true; queueMicrotask(() => { void resumed.cancel(); }); }
-      });
-      await assert.rejects(resumed.prompt({ text: "stop" }), /Codex turn interrupted/);
+      await assert.rejects(resumed.prompt({ text: "stop", onStarted: () => {
+        // The accepted turn's user message and native checkpoint must already survive a restart.
+        assert.equal(resumed.messages.at(-1)?.text, "stop");
+        const disk = readFileSync(sessionPath.slice("codex:".length), "utf8").trimEnd().split("\n").map((line) => JSON.parse(line));
+        assert.equal(disk.at(-2).message.text, "stop");
+        assert.equal(disk.at(-1).type, "thread");
+        void resumed.cancel();
+      } }), /Codex turn interrupted/);
       assert.equal(resumed.isBusy(), false);
       assert.deepEqual(resumed.messages.map(({ text }) => text), ["first", "reply: first", "again", "reply: again", "stop", "reply: stop"]);
     } finally { resumed.dispose(); }

@@ -66,6 +66,7 @@ class CodexSession implements HarnessSession {
   private thread: Thread | undefined;
   private server: Server | undefined;
   private turnId: string | undefined;
+  private interrupting: Promise<unknown> | undefined;
   private cancelled = false;
   private busy = false;
   private compacting = false;
@@ -195,21 +196,23 @@ class CodexSession implements HarnessSession {
         input: [{ type: "text", text, text_elements: [] }, ...(input.images ?? []).map((image) => ({ type: "image", url: `data:${image.mimeType};base64,${image.data}` }))],
       });
       this.turnId = turn.id;
-      input.onStarted?.();
       await this.recordMessage("user", stripHandoffEnvelope(input.text));
+      const native = this.thread?.path ? this.thread : (await server.request<{ thread: Thread }>("thread/read", { threadId })).thread;
+      if (!native.path) throw new Error("Codex did not persist the accepted turn's thread.");
+      await appendCodexEntry(this.transcript, { type: "thread", threadId, nativePath: native.path });
+      this.thread = native;
+      input.onStarted?.();
       if (this.cancelled) await this.interrupt();
       const finished = await Promise.race([completion, server.closed.then(() => { throw new Error("Codex app server exited before the turn finished."); })]);
       if (finished.turn.id !== turn.id) throw new Error("Codex completed an unexpected turn.");
       if (assistant) await this.recordMessage("assistant", assistant);
-      const native = await server.request<{ thread: Thread }>("thread/read", { threadId });
-      this.thread = native.thread;
-      if (native.thread.path) await appendCodexEntry(this.transcript, { type: "thread", threadId, nativePath: native.thread.path });
       if (finished.turn.status !== "completed") throw new Error(finished.turn.error?.message ?? `Codex turn ${finished.turn.status}.`);
     } finally {
       try { await this.server?.stop(); }
       finally {
         this.server = undefined;
         this.turnId = undefined;
+        this.interrupting = undefined;
         this.busy = false;
         this.emit({ type: "status", status: this.status() });
         this.emit({ type: "agent_end" });
@@ -218,7 +221,10 @@ class CodexSession implements HarnessSession {
   }
 
   private async interrupt() {
-    if (this.server && this.thread && this.turnId) await this.server.request("turn/interrupt", { threadId: this.thread.id, turnId: this.turnId });
+    if (this.server && this.thread && this.turnId) {
+      this.interrupting ??= this.server.request("turn/interrupt", { threadId: this.thread.id, turnId: this.turnId });
+      await this.interrupting;
+    }
   }
   async cancel() { this.cancelled = true; await this.interrupt(); }
   async stopForUpdate() { this.cancelled = true; await this.server?.stop(); }
