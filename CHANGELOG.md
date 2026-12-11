@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.368.23 — 2026-12-12
+
+- **Less load in the minutes after an update:**
+  - Kiro, Antigravity and Pi each keep every project's conversations in one shared folder, and each project's list checked every file in it.
+  - After a restart about forty projects are listed at once, so the same files were checked dozens of times. On the Mac that reached 1.5 million file checks a minute for about ten minutes after each update.
+  - Lists now share what they checked for up to 10 seconds. A transcript reported as changed is always read again.
+
 ## 2.368.22 — 2026-12-12
 
 - **Large projects sync their history over a relay again:** a twin allowed 30 seconds for the whole list of a project's conversations. A project with thousands of conversations takes its owner up to 15 seconds to list and then crosses the relay, so it failed with "The operation was aborted due to timeout" on every pass. The list now has two minutes.

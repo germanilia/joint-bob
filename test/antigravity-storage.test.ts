@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { forgetListingFacts } from "../src/listing-facts.js";
 import { getSettings, updateSettings } from "../src/settings.js";
 import { addProject } from "../src/store.js";
 import { appendAntigravityRecord, initializeAntigravitySession, listAntigravitySessions, loadAntigravityMessages, readAntigravityCwd, readAntigravitySession, antigravitySessionFilePath } from "../src/harnesses/antigravity/storage.js";
@@ -74,9 +75,12 @@ test("listing an unchanged Antigravity transcript does not read it again, and a 
     // Same size and modification time, different words: only a re-read would notice.
     await writeFile(file, (await readFile(file, "utf8")).replace("First title", "Other title"));
     await utimes(file, wholeSecond, wholeSecond);
+    // The watcher reports the change (refreshHarnessSessions); listings otherwise share file facts for a few seconds.
+    forgetListingFacts([file]);
     assert.deepEqual(await titles(), ["First title"]);
 
     await appendAntigravityRecord(file, { type: "title", title: "Renamed", timestamp });
+    forgetListingFacts([file]);
     assert.deepEqual(await titles(), ["Renamed"]);
   } finally {
     updateSettings({ runtimes: previous.runtimes });

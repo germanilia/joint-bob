@@ -9,6 +9,7 @@ import type { HarnessOpenOptions, HarnessModelSettings } from "../runtime.js";
 import { sessionCwds } from "../shared-paths.js";
 import { configuredSessionPath } from "../runtime-configuration.js";
 import { runtimeHome } from "../../account-runtime.js";
+import { listingStat } from "../../listing-facts.js";
 
 type JsonObject = Record<string, unknown>;
 const safeId = /^[a-zA-Z0-9_-]+$/;
@@ -163,7 +164,7 @@ type ListedFacts = { mtimeMs: number; size: number; id: string; cwd: string; sum
 const listedFactsCache = new Map<string, ListedFacts>();
 
 async function listedFacts(file: string): Promise<ListedFacts> {
-  const fileStat = await stat(file);
+  const fileStat = await listingStat(file);
   const cached = listedFactsCache.get(file);
   if (cached && cached.mtimeMs === fileStat.mtimeMs && cached.size === fileStat.size) return cached;
   const session = await readAntigravitySession(file);
