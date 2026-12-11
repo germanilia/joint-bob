@@ -1,6 +1,8 @@
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { performance } from "node:perf_hooks";
+import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
+import { callerOf, queryLabel, SLOW_QUERY_MS } from "../slow-queries.js";
 import { EMPTY_DIGEST } from "./digest.js";
 import { parentKey } from "./paths.js";
 import type { EntryType, IndexEntry, ShareKind, Vector } from "./types.js";
@@ -11,7 +13,7 @@ import { bump, raiseClock } from "./vectors.js";
    schema from a newer release is dropped and rebuilt rather than migrated down. The node clock in
    meta is the one value kept across such a rebuild: counters must never go back. */
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 /** Index entry plus what only this node needs: the on-disk spelling and the stat fingerprint. */
 export interface LocalEntry extends IndexEntry {
@@ -179,6 +181,12 @@ export const MIGRATIONS: ReadonlyArray<string> = [
   `
   CREATE INDEX IF NOT EXISTS diffs_counted ON diffs(share, peer, since, kind) WHERE kind <> 'ignored';
   `,
+  // 8: rows blocked for disk space whose retry time came, without reading every blocked row (need.ts nextNeeds); and
+  // the worktrees only one side of a compared pair holds, whose files are no difference (need.ts, unshared).
+  `
+  CREATE INDEX IF NOT EXISTS need_blocked_due ON need(share, next_at) WHERE blocked = 1 AND next_at > 0;
+  CREATE TABLE IF NOT EXISTS unshared_roots(share TEXT NOT NULL, peer TEXT NOT NULL, root TEXT NOT NULL, PRIMARY KEY(share, peer, root)) WITHOUT ROWID;
+  `,
 ];
 
 /**
@@ -187,9 +195,11 @@ export const MIGRATIONS: ReadonlyArray<string> = [
  * check waits while any exists. Counts, pages, settle timers and the clean streak never see it.
  */
 export const HIDDEN_DIFF = "ignored";
+/** A worktree's own metadata folder (worktree-filters.ts WORKTREE_META_DIR), which reaches every node that shares the worktrees. */
+const WORKTREE_META = ".joint-bob-worktree";
 
-const INDEX_TABLES = ["shares", "entries", "remote", "cursors", "acks", "need", "diffs", "shadow_clean", "errors", "nonces", "trash_index", "wanted"];
-const SHARE_TABLES = ["entries", "remote", "cursors", "acks", "need", "diffs", "shadow_clean", "errors", "wanted"];
+const INDEX_TABLES = ["shares", "entries", "remote", "cursors", "acks", "need", "diffs", "shadow_clean", "errors", "nonces", "trash_index", "wanted", "unshared_roots"];
+const SHARE_TABLES = ["entries", "remote", "cursors", "acks", "need", "diffs", "shadow_clean", "errors", "wanted", "unshared_roots"];
 
 type Row = Record<string, unknown>;
 
@@ -292,6 +302,15 @@ export const HOT_QUERIES = {
   diffCount: `SELECT COUNT(*) AS n FROM (SELECT 1 FROM diffs INDEXED BY diffs_counted WHERE share = ? AND peer = ? AND since <= ? AND kind <> '${HIDDEN_DIFF}' LIMIT ?)`,
 } as const;
 
+export interface FileSyncDbOptions {
+  /**
+   * A statement or write transaction that took SLOW_QUERY_MS or more: the statement's label and the function that
+   * issued it (slow-queries.ts). The worker sends it to the performance log, so a table that outgrows its queries
+   * shows up there before anyone feels it.
+   */
+  slow?(kind: "query" | "transaction", durationMs: number, fields: { query?: string; caller: string }): void;
+}
+
 export class FileSyncDb {
   readonly file: string;
   private readonly db: DatabaseSync;
@@ -299,7 +318,7 @@ export class FileSyncDb {
   private clockValue = 0;
   private clockDirty = false;
 
-  constructor(file: string, nodeId: string) {
+  constructor(file: string, nodeId: string, private readonly options: FileSyncDbOptions = {}) {
     this.file = file;
     mkdirSync(path.dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
@@ -344,8 +363,27 @@ export class FileSyncDb {
 
   private statement(sql: string): StatementSync {
     let statement = this.statements.get(sql);
-    if (!statement) { statement = this.db.prepare(sql); this.statements.set(sql, statement); }
+    if (!statement) { statement = this.timed(sql, this.db.prepare(sql)); this.statements.set(sql, statement); }
     return statement;
+  }
+
+  /**
+   * The statement with get, all and run timed when the owner listens for slow ones (iterate is lazy: its steps are
+   * not). A plain object, not a proxy: hot walks make millions of these calls.
+   */
+  private timed(sql: string, statement: StatementSync): StatementSync {
+    const report = this.options.slow;
+    if (!report) return statement;
+    const slow = (started: number) => {
+      const durationMs = performance.now() - started;
+      if (durationMs >= SLOW_QUERY_MS) report("query", durationMs, { query: queryLabel(sql), caller: callerOf() });
+    };
+    return {
+      get: (...params: SQLInputValue[]) => { const started = performance.now(); try { return statement.get(...params); } finally { slow(started); } },
+      all: (...params: SQLInputValue[]) => { const started = performance.now(); try { return statement.all(...params); } finally { slow(started); } },
+      run: (...params: SQLInputValue[]) => { const started = performance.now(); try { return statement.run(...params); } finally { slow(started); } },
+      iterate: (...params: SQLInputValue[]) => statement.iterate(...params),
+    } as unknown as StatementSync;
   }
 
   get inTransaction(): boolean { return this.db.isTransaction; }
@@ -353,6 +391,7 @@ export class FileSyncDb {
   /** The only way to write: synchronous, so it can never span an await (§5.1 write discipline). */
   writeTx<T>(run: () => T): T {
     if (this.db.isTransaction) throw new Error("writeTx cannot be nested");
+    const started = performance.now();
     this.db.exec("BEGIN IMMEDIATE");
     const clockBefore = this.clockValue;
     try {
@@ -361,6 +400,8 @@ export class FileSyncDb {
       if (this.clockDirty) this.setMeta("clock", String(this.clockValue));
       this.db.exec("COMMIT");
       this.clockDirty = false;
+      const durationMs = performance.now() - started;
+      if (durationMs >= SLOW_QUERY_MS) this.options.slow?.("transaction", durationMs, { caller: callerOf() });
       return result;
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -458,7 +499,7 @@ export class FileSyncDb {
    */
   resetGeneration(key: string, indexId: string, identity: { dev: number; ino: number } | null, builtinSince: number | null = null): void {
     this.requireTx();
-    for (const table of ["entries", "diffs", "shadow_clean", "errors", "need", "acks"]) this.statement(`DELETE FROM ${table} WHERE share = ?`).run(key);
+    for (const table of ["entries", "diffs", "shadow_clean", "unshared_roots", "errors", "need", "acks"]) this.statement(`DELETE FROM ${table} WHERE share = ?`).run(key);
     this.updateShare(key, {
       indexId, maxSeq: 0, digest: EMPTY_DIGEST, liveFiles: 0, liveBytes: 0, prunedBelow: 0, fullScanAt: null, scanError: null,
       rootDev: identity?.dev ?? null, rootIno: identity?.ino ?? null, pendingDev: null, pendingIno: null, builtinSince,
@@ -607,7 +648,7 @@ export class FileSyncDb {
    */
   resetPeer(share: string, peer: string): void {
     this.requireTx();
-    for (const table of ["remote", "diffs", "shadow_clean"]) this.statement(`DELETE FROM ${table} WHERE share = ? AND peer = ?`).run(share, peer);
+    for (const table of ["remote", "diffs", "shadow_clean", "unshared_roots"]) this.statement(`DELETE FROM ${table} WHERE share = ? AND peer = ?`).run(share, peer);
     this.statement("UPDATE cursors SET index_id = NULL, seq = 0, listed = 0 WHERE share = ? AND peer = ?").run(share, peer);
   }
 
@@ -637,9 +678,13 @@ export class FileSyncDb {
     return (this.statement(HOT_QUERIES.diffCount).get(share, peer, settledAt, limit) as Row).n as number;
   }
 
-  /** Whether the pair has any diffs row, hidden ones included: anything at all that keeps the two indexes from agreeing. */
+  /**
+   * Whether the pair has any diffs row, hidden ones included, or a worktree only one side holds: anything at all that
+   * keeps the two indexes from agreeing (their digests are compared only without one).
+   */
   hasPendingDiff(share: string, peer: string): boolean {
-    return (this.statement("SELECT EXISTS(SELECT 1 FROM diffs WHERE share = ? AND peer = ?) AS n").get(share, peer) as Row).n === 1;
+    return (this.statement("SELECT EXISTS(SELECT 1 FROM diffs WHERE share = ? AND peer = ?) OR EXISTS(SELECT 1 FROM unshared_roots WHERE share = ? AND peer = ?) AS n")
+      .get(share, peer, share, peer) as Row).n === 1;
   }
 
   diffsPage(share: string, peer: string, settledAt: number, offset: number, limit: number): DiffRow[] {
@@ -674,6 +719,40 @@ export class FileSyncDb {
     this.requireTx();
     this.statement("DELETE FROM diffs WHERE share = ? AND peer = ?").run(share, peer);
     this.statement("DELETE FROM shadow_clean WHERE share = ? AND peer = ?").run(share, peer);
+    this.statement("DELETE FROM unshared_roots WHERE share = ? AND peer = ?").run(share, peer);
+  }
+
+  /** A worktree only one side of the pair holds: its files are left out of the differences (need.ts, unshared). */
+  addUnsharedRoot(share: string, peer: string, root: string): void {
+    this.requireTx();
+    this.statement("INSERT OR IGNORE INTO unshared_roots(share, peer, root) VALUES (?, ?, ?)").run(share, peer, root);
+  }
+
+  deleteUnsharedRoot(share: string, peer: string, root: string): void {
+    this.requireTx();
+    this.statement("DELETE FROM unshared_roots WHERE share = ? AND peer = ? AND root = ?").run(share, peer, root);
+  }
+
+  unsharedRoots(share: string, peer: string): string[] {
+    return (this.statement("SELECT root FROM unshared_roots WHERE share = ? AND peer = ? ORDER BY root").all(share, peer) as Row[]).map((row) => row.root as string);
+  }
+
+  /** Whether the peer's index holds anything under the worktree folder `root` but its metadata (which reaches every node). */
+  remoteHolds(share: string, peer: string, root: string): boolean {
+    return this.statement(`SELECT 1 FROM remote WHERE share = ? AND peer = ? AND path > ? AND path < ? AND instr(path || '/', '/${WORKTREE_META}/') = 0 LIMIT 1`)
+      .get(share, peer, `${root}/`, `${root}0`) !== undefined;
+  }
+
+  /** The first difference of the pair at or after `from`, in path order (walks that skip a worktree at a time). */
+  firstDiffFrom(share: string, peer: string, from: string): string | undefined {
+    return (this.statement("SELECT path FROM diffs WHERE share = ? AND peer = ? AND path >= ? ORDER BY path LIMIT 1").get(share, peer, from) as Row | undefined)?.path as string | undefined;
+  }
+
+  /** Removes the pair's differences of one kind under the worktree folder `root`, its metadata aside; returns how many went. */
+  deleteDiffsUnder(share: string, peer: string, root: string, kind: string): number {
+    this.requireTx();
+    return Number(this.statement(`DELETE FROM diffs WHERE share = ? AND peer = ? AND path > ? AND path < ? AND kind = ? AND instr(path || '/', '/${WORKTREE_META}/') = 0`)
+      .run(share, peer, `${root}/`, `${root}0`, kind).changes);
   }
 
   setError(share: string, relative: string, kind: ErrorRow["kind"], reason: string, at: number): void {
@@ -831,9 +910,14 @@ export class FileSyncDb {
     return (this.statement(`SELECT ${NEED_COLUMNS} FROM need WHERE share = ? AND blocked = 1 ORDER BY path`).all(share) as Row[]).map(toNeed);
   }
 
-  /** Blocked rows whose retry time came (not enough disk space is tried again by time). */
-  blockedDue(now: number): Array<{ share: string; path: string }> {
-    return (this.statement("SELECT share, path FROM need WHERE blocked = 1 AND next_at > 0 AND next_at <= ?").all(now) as Row[]).map((row) => ({ share: row.share as string, path: row.path as string }));
+  /** Blocked rows of the share whose retry time came (not enough disk space is tried again by time). */
+  blockedDue(now: number, share: string): Array<{ share: string; path: string }> {
+    return (this.statement("SELECT share, path FROM need INDEXED BY need_blocked_due WHERE share = ? AND blocked = 1 AND next_at > 0 AND next_at <= ?").all(share, now) as Row[]).map((row) => ({ share: row.share as string, path: row.path as string }));
+  }
+
+  /** Whether the share has a blocked row whose retry time came: one index probe, however many rows wait. */
+  hasBlockedDue(share: string, now: number): boolean {
+    return this.statement("SELECT 1 FROM need INDEXED BY need_blocked_due WHERE share = ? AND blocked = 1 AND next_at > 0 AND next_at <= ? LIMIT 1").get(share, now) !== undefined;
   }
 
   /** Shares with an unblocked create of this content (a fetch or move): deleting a local copy of it first would cost a transfer. */

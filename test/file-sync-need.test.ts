@@ -133,7 +133,7 @@ interface Queue {
   db: FileSyncDb;
   need: NeedEngine;
   clock: ReturnType<typeof fakeClock>;
-  state: { phase: NeedShare["phase"]; peers: string[]; ignored: Set<string>; available: boolean };
+  state: { phase: NeedShare["phase"]; peers: string[]; ignored: Set<string>; available: boolean; room: boolean };
   /** Stores rows as the next page of `peer`'s index. */
   pull(peer: string, entries: Array<Partial<IndexEntry>>): Promise<void>;
   /** A local row, as a scan writes it (need moves in the same transaction). */
@@ -155,7 +155,7 @@ function queue(t: TestContext, options: { kind?: ShareKind; phase?: NeedShare["p
     // A complete local index under the current rules: need rows are kept from the start.
     db.updateShare(key, { fullScanAt: 1, rulesHash: "h" });
   });
-  const state = { phase: options.phase ?? "builtin" as NeedShare["phase"], peers: options.peers ?? ["p1", "p2", "p3"], ignored: new Set<string>(), available: true };
+  const state = { phase: options.phase ?? "builtin" as NeedShare["phase"], peers: options.peers ?? ["p1", "p2", "p3"], ignored: new Set<string>(), available: true, room: true };
   const share = (): NeedShare => ({
     key, phase: state.phase, rulesHash: "h", kind, peers: () => state.peers, available: () => state.available,
     ignored: (relative) => [...state.ignored].some((prefix) => relative === prefix || relative.startsWith(`${prefix}/`)),
@@ -165,7 +165,7 @@ function queue(t: TestContext, options: { kind?: ShareKind; phase?: NeedShare["p
   const makeEngine = (): NeedEngine => {
     const made = new NeedEngine({
       db, nodeId: "node-b", clock, settleMs: 1000, share: (wanted) => wanted === key ? share() : undefined,
-      localChanged: () => {}, comparisonChanged: () => {}, needChanged: (changedKey) => changed.push(changedKey),
+      localChanged: () => {}, comparisonChanged: () => {}, needChanged: (changedKey) => changed.push(changedKey), roomFor: () => state.room,
     });
     engines.push(made);
     return made;
@@ -406,6 +406,19 @@ test("blocked rows are left out of the queue and the pending count, listed as pr
   assert.equal(q.need.nextNeeds({ limit: 10 }).nextRetryAt, q.clock.now() + 60_000);
   q.clock.advance(60_000);
   assert.deepEqual(q.need.nextNeeds({ limit: 10 }).items.map((item) => item.path), ["docs/readme.md", "x.txt"]);
+  // Its time came but the disk is still below its floor: the row stays blocked as it was, and the disk is looked at in a minute.
+  q.need.block(KEY, "x.txt", "Not enough free disk space", { retryAfterMs: 60_000 });
+  const blocked = q.db.needRow(KEY, "x.txt")!;
+  q.state.room = false;
+  q.clock.advance(60_000);
+  const noRoom = q.need.nextNeeds({ limit: 10 });
+  assert.deepEqual(noRoom.items.map((item) => item.path), ["docs/readme.md"]);
+  assert.equal(noRoom.nextRetryAt, q.clock.now() + 60_000);
+  assert.deepEqual(q.db.needRow(KEY, "x.txt"), blocked, "not touched while there is no room");
+  q.clock.advance(60_000);
+  assert.deepEqual(q.need.nextNeeds({ limit: 10 }).items.map((item) => item.path), ["docs/readme.md"], "still no room");
+  q.state.room = true;
+  assert.deepEqual(q.need.nextNeeds({ limit: 10 }).items.map((item) => item.path), ["docs/readme.md", "x.txt"], "room again: offered at the next look");
   // A row blocked for another target stays as it is.
   q.need.block(KEY, "x.txt", "elsewhere", { target: entry({ path: "x.txt", version: { p1: 99 } }) });
   assert.equal(q.db.needRow(KEY, "x.txt")?.blocked, false);

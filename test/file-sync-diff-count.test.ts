@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { FileSyncDb, HIDDEN_DIFF } from "../src/file-sync/db.js";
+import { FileSyncDb, HIDDEN_DIFF, SCHEMA_VERSION } from "../src/file-sync/db.js";
 import { COUNTED_DIFFERENCES, NeedEngine, type NeedShare } from "../src/file-sync/need.js";
 
 const SHARE = "worktrees:p1";
@@ -57,7 +57,7 @@ test("a file-sync database from before the counting index gains it when opened",
   raw.close();
   const db = new FileSyncDb(file, "node-b");
   t.after(() => db.close());
-  assert.equal(db.meta("schema_version"), "7");
+  assert.equal(db.meta("schema_version"), String(SCHEMA_VERSION));
   const check = new DatabaseSync(file, { readOnly: true });
   try {
     assert.ok(check.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'diffs_counted'").get(), "the index exists again");

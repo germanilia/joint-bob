@@ -160,7 +160,9 @@ class Core implements WorkerCore {
   private closed = false;
 
   constructor(private readonly deps: CoreDeps) {
-    this.db = new FileSyncDb(fileSyncDbPath(deps.dataDir), deps.nodeId);
+    this.db = new FileSyncDb(fileSyncDbPath(deps.dataDir), deps.nodeId, {
+      slow: (kind, durationMs, fields) => this.emit({ event: "metric", operation: `fileSync.${kind}`, durationMs, fields }),
+    });
     this.suppression = new SuppressionRegistry(deps.clock);
     this.burst = new BurstMonitor(deps.burstLimit !== undefined ? deps.burstLimit : inotifyBurstLimit(), deps.clock);
     const diskFree = deps.diskFree;
@@ -178,6 +180,7 @@ class Core implements WorkerCore {
       shareKeys: () => [...this.shares.keys()],
       // Need counts are part of the status.
       needChanged: (key) => this.stateChanged(key),
+      roomFor: (key) => this.roomFor(key),
     });
     this.applier = new Applier({
       db: this.db, nodeId: deps.nodeId, clock: deps.clock, need: this.need, trash: this.trash, suppression: this.suppression,
@@ -250,6 +253,13 @@ class Core implements WorkerCore {
       });
     }
     return served;
+  }
+
+  /** Whether the disk under the share's root is above the floor (unknown: as if it were); the transfer still checks each item. */
+  private roomFor(key: string): boolean {
+    const runtime = this.shares.get(key);
+    if (!runtime) return true;
+    try { return (this.deps.transfers?.disk ?? this.trash).ensureSpace(path.resolve(runtime.spec.root), 0).ok; } catch { return true; }
   }
 
   private needShare(key: string): NeedShare | undefined {
