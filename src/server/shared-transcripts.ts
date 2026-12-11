@@ -19,7 +19,7 @@ import type { PeerEndpoint } from "../cluster-peer-endpoints.js";
 import { ClusterV2HttpError } from "../cluster-v2-errors.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
 import { resolveDataDirectory } from "../data-directory.js";
-import { clearHarnessSessionCache, getHarness, harnessForSessionPath, listHarnessSessions } from "../harnesses.js";
+import { clearHarnessSessionCache, getHarness, harnessForSessionPath, listHarnessSessions, refreshHarnessSessions } from "../harnesses.js";
 import { getProject } from "../store.js";
 import type { ProjectRecord } from "../types.js";
 import { getConversationOwnership, type ConversationOwnership } from "../conversation-ownership.js";
@@ -432,7 +432,9 @@ async function receiveTranscriptInRuntime(db:DatabaseSync,peer:PeerEndpoint,proj
   await sharedTranscriptProject(peer.nodeId,projectId);
   db.prepare('INSERT OR REPLACE INTO cluster_v2_transcript_receipts VALUES(?,?,?,?,?,?)').run(peer.nodeId,projectId,entry.engine,entry.sessionId,destination,entry.hash);
   await clearConflict(db,peer.nodeId,projectId,entry.engine,entry.sessionId);
-  clearHarnessSessionCache(projectId);
+  // This one conversation is read again, as for a transcript written here. Throwing the project's catalog away made
+  // the next list read every transcript folder of the project again, eleven times a minute on the Mac (2026-12-11).
+  await refreshHarnessSessions(projectId,[destination]).catch(()=>clearHarnessSessionCache(projectId));
  }finally{guard.done();if(!keep)await rm(partial,{force:true});}
 }
 // Preserve the local branch as a usable conversation, without changing either

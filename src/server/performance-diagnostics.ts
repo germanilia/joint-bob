@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import type { RequestHandler } from "express";
 import { resolveDataDirectory } from "../data-directory.js";
-import { onSlowNodeQuery } from "../slow-queries.js";
+import { callerOf, queryLabel, SLOW_QUERY_MS } from "../slow-queries.js";
+import { watchSlowStatements } from "../sqlite-statements.js";
 
 type Fields = Record<string, string | number | boolean>;
 const requestContext = new AsyncLocalStorage<string>();
@@ -261,8 +262,8 @@ export function createPerformanceDiagnostics(directory: string, options: { slowM
   function start(): void {
     if (timer) return;
     delay.enable();
-    // A node database statement as slow as a slow request is a line of its own, named by statement (slow-queries.ts).
-    onSlowNodeQuery((query, durationMs, caller) => record("nodeDb.query", durationMs, { query, caller }));
+    // A database statement as slow as a slow request is a line of its own, named by statement (slow-queries.ts).
+    watchSlowStatements((sql, durationMs) => record("nodeDb.query", durationMs, { query: queryLabel(sql), caller: callerOf() }), SLOW_QUERY_MS);
     let cpu = process.cpuUsage();
     let last = performance.now();
     let utilization = performance.eventLoopUtilization();
@@ -299,7 +300,7 @@ export function createPerformanceDiagnostics(directory: string, options: { slowM
   }
 
   async function stop(): Promise<void> {
-    onSlowNodeQuery(undefined);
+    watchSlowStatements(undefined, SLOW_QUERY_MS);
     clearInterval(timer); timer = undefined; delay.disable();
     clearInterval(stallTimer);
     await stackWatchdog?.terminate(); stackWatchdog = undefined;

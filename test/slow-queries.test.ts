@@ -7,7 +7,9 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { FileSyncDb } from "../src/file-sync/db.js";
 import { openNodeDatabase } from "../src/node-database.js";
-import { onSlowNodeQuery, queryLabel, SLOW_QUERY_MS, timedStatement } from "../src/slow-queries.js";
+import { callerOf, queryLabel, SLOW_QUERY_MS } from "../src/slow-queries.js";
+import { untilNextWrite } from "../src/sqlite-generation.js";
+import { watchSlowStatements } from "../src/sqlite-statements.js";
 
 // The worker's metric fields take only this (src/file-sync/bridge.ts FIELD_TEXT).
 const FIELD_TEXT = /^[A-Za-z0-9_.:-]{0,32}$/;
@@ -21,37 +23,41 @@ test("a statement's label is its verb, first table and a hash of its text, short
   for (const sql of [counted, "PRAGMA journal_mode = WAL", "  with recursive c(x) as (select 1) select x from c"]) assert.match(queryLabel(sql), FIELD_TEXT);
 });
 
-test("a timed statement reports a slow call with its label and caller, and answers like the statement", () => {
-  const reports: Array<{ label: string; caller: string }> = [];
-  const raw = { get: (id: number) => { const until = performance.now() + 5; while (performance.now() < until); return { id }; }, all: () => [1], run: () => ({ changes: 1 }), sourceSQL: "x" };
-  const timed = timedStatement(raw, "SELECT id FROM things WHERE id = ?", (label, _durationMs, caller) => reports.push({ label, caller }), 1);
-  function readThing() { return timed.get(7); }
-  assert.deepEqual(readThing(), { id: 7 });
-  assert.deepEqual(timed.all(), [1], "fast: nothing reported");
-  assert.equal(timed.sourceSQL, "x", "everything else reaches the statement");
-  assert.equal(reports.length, 1);
-  assert.match(reports[0].label, /^select\.things\./);
-  assert.match(reports[0].caller, /readThing/);
-  assert.match(reports[0].caller, FIELD_TEXT);
+test("a slow statement is reported with its text and the function that ran it", (t) => {
+  const reports: Array<{ sql: string; caller: string }> = [];
+  const db = new DatabaseSync(":memory:");
+  t.after(() => { watchSlowStatements(undefined, SLOW_QUERY_MS); db.close(); });
+  db.exec("CREATE TABLE things(id INTEGER PRIMARY KEY)");
+  db.prepare("INSERT INTO things(id) VALUES (?)").run(7);
+  watchSlowStatements((sql, _durationMs) => reports.push({ sql, caller: callerOf() }), 5);
+  const slow = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5000000) SELECT count(*) AS n FROM c";
+  function countMany() { return db.prepare(slow).get(); }
+  assert.deepEqual({ ...countMany() as object }, { n: 5_000_000 });
+  assert.deepEqual({ ...db.prepare("SELECT id FROM things WHERE id = ?").get(7) as object }, { id: 7 }, "fast: answered, not reported");
+  assert.deepEqual(reports.map((report) => report.sql), [slow]);
+  assert.equal(reports[0].caller, "countMany");
+  assert.match(queryLabel(reports[0].sql), FIELD_TEXT);
 });
 
-test("an opened node database works as before through the timing wrapper", (t) => {
+test("node.db opened as the server opens it keeps answers until a table they read changes", (t) => {
+  // 2.368.4 handed callers a wrapper around the database to time its statements; sqlite-generation.ts did not know
+  // the wrapper as the statements' connection, so every kept answer was worked out again on each call.
   const dir = mkdtempSync(path.join(os.tmpdir(), "jb-slow-node-db-"));
   const db = openNodeDatabase(path.join(dir, "node.db"));
-  t.after(() => { onSlowNodeQuery(undefined); db.close(); rmSync(dir, { recursive: true, force: true }); });
-  assert.ok(db instanceof DatabaseSync);
-  onSlowNodeQuery(() => assert.fail("nothing here is slow"));
-  db.exec("CREATE TABLE things(id INTEGER PRIMARY KEY, name TEXT)");
-  db.exec("BEGIN");
-  assert.equal(db.isTransaction, true);
-  assert.equal(Number(db.prepare("INSERT INTO things(name) VALUES (?)").run("a").changes), 1);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  assert.equal(Object.getPrototypeOf(db), DatabaseSync.prototype);
+  db.exec("CREATE TABLE things(id INTEGER PRIMARY KEY, name TEXT); CREATE TABLE other(x)");
+  db.prepare("INSERT INTO things(name) VALUES (?)").run("a");
+  let computed = 0;
+  const names = () => untilNextWrite(db, "slow-queries.names", () => { computed++; return db.prepare("SELECT name FROM things ORDER BY id").all().map((row) => (row as { name: string }).name); });
+  assert.deepEqual(names(), ["a"]);
+  assert.deepEqual(names(), ["a"]);
+  db.prepare("INSERT INTO other(x) VALUES (1)").run();
+  assert.deepEqual(names(), ["a"]);
+  assert.equal(computed, 1, "kept across reads and a write to another table");
   db.prepare("INSERT INTO things(name) VALUES (?)").run("b");
-  db.exec("COMMIT");
-  assert.deepEqual({ ...db.prepare("SELECT name FROM things WHERE id = ?").get(1) }, { name: "a" });
-  assert.deepEqual([...db.prepare("SELECT name FROM things ORDER BY id").iterate()].map((row) => (row as { name: string }).name), ["a", "b"]);
-  const statement = db.prepare("SELECT id FROM things");
-  statement.setReadBigInts(true);
-  assert.equal(typeof (statement.all()[0] as { id: unknown }).id, "bigint");
+  assert.deepEqual(names(), ["a", "b"]);
+  assert.equal(computed, 2);
 });
 
 test("the file-sync database reports a write transaction that took too long, with the function that ran it", (t) => {
