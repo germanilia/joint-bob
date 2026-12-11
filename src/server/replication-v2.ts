@@ -241,7 +241,9 @@ function eventMayPass(db: DatabaseSync, local: string, peer: string, event: Repl
     return privateConversationMayTravel(db, local, peer, privacy) && (!project || projectSharedBetween(db, local, peer, project));
   }
   if (scope === "twins-only") return isTrustedTwin(db, local, peer) && twinHoldsAccount(db, event);
-  if (scope === "account" || scope === "twins") return isTrustedTwin(db, local, peer) ? twinHoldsAccount(db, event) : visitorEventRoute(db, local, peer, event);
+  // A twin's own administrator can be on record here as a visitor whose home is that twin (twins that
+  // never merged their administrators). Its events are still the twin's own account, not a stranger's.
+  if (scope === "account" || scope === "twins") return isTrustedTwin(db, local, peer) ? twinHoldsAccount(db, event) || visitorEventRoute(db, local, peer, event) : visitorEventRoute(db, local, peer, event);
   if (scope === "cluster") {
     const clusterId = (event.payload as { clusterId?: unknown } | null)?.clusterId;
     if (typeof clusterId !== "string") return false;
