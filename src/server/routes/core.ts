@@ -12,6 +12,9 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { z } from "zod";
 import { authenticate, authenticationStatus, AuthError, type AuthSession, type MfaLoginChallenge, beginMfaSetup, cancelMfaSetup, changePassword, setOwnEmail, clearSessionCookieValue, completeMfaLogin, beginGatewayMfaSetup, confirmGatewayMfaSetup, confirmMfaSetup, createAdministrator, listLoginSessions, manageMfa, mfaStatus, revokeSession, revokeUserSession, sessionCookieNameFor, sessionCookieValue, sessionForId, gatewaySetupHomeNodeId, completeRemoteGatewaySetup } from "../../auth.js";
 import { appVersion } from "../../changelog.js";
+import { getClusterNode } from "../../cluster.js";
+import { isTrustedTwin } from "../../cluster-sharing-policy.js";
+import { clusterV2Database } from "../../cluster-v2-store.js";
 import { PEER_STARTING, PEER_UPDATING } from "../../peer-presence.js";
 import { captureClusterRawBody, clusterBodyParserError, rejectEncodedClusterBody, requestCookie, requireCsrf, requireHttpAuth, securityHeaders, sendError } from "../http-auth.js";
 import { emailSchema, loginSchema, passwordChangeSchema, setupSchema } from "../schemas.js";
@@ -311,10 +314,11 @@ app.post("/api/auth/change-password", (request, response, next) => {
   }
 });
 
-app.put("/api/auth/email", (request, response, next) => {
+app.put("/api/auth/email", async (request, response, next) => {
   try {
     const payload = emailSchema.parse(request.body);
-    response.json({ email: setOwnEmail(response.locals.authSession as AuthSession, payload.email) });
+    const db = await clusterV2Database(), local = await getClusterNode();
+    response.json({ email: setOwnEmail(response.locals.authSession as AuthSession, payload.email, (nodeId) => isTrustedTwin(db, local.id, nodeId)) });
   } catch (error) { authError(error, request, response, next); }
 });
 

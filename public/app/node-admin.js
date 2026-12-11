@@ -283,9 +283,33 @@ async function saveClaudeToken(token) {
 document.querySelector("#usersClaudeTokenSave")?.addEventListener("click", () => void saveClaudeToken(claudeToken.value.trim() || null).catch((error) => { claudeTokenStatus.textContent = error.message; }));
 document.querySelector("#usersClaudeTokenClear")?.addEventListener("click", () => void saveClaudeToken(null).catch((error) => { claudeTokenStatus.textContent = error.message; }));
 
+const visitorsBody = document.querySelector("#visitorsTableBody");
+
+/** Other machines' accounts: merge one into a local person, or take the merge back. */
+function showVisitors(visitors, users) {
+  const mergeRequest = (visitor, mergeInto) => api(`/api/users/visitors/${encodeURIComponent(visitor.id)}`, { method: "PUT", body: JSON.stringify({ mergeInto }) });
+  visitorsBody.replaceChildren(...visitors.map((visitor) => {
+    const row = document.createElement("tr");
+    row.dataset.testid = "visitors-row";
+    const linked = users.find((user) => user.userId === visitor.linkedUserId);
+    const actions = document.createElement("td");
+    if (linked) actions.append(actionButton("Unmerge", "visitors-unmerge", async () => { await mergeRequest(visitor, null); await loadUsers(); }));
+    else {
+      const choice = document.createElement("select");
+      choice.dataset.testid = "visitors-merge-choice";
+      choice.setAttribute("aria-label", `Merge ${visitor.username} into`);
+      choice.append(...users.filter((user) => !user.disabled).map((user) => Object.assign(document.createElement("option"), { value: user.userId, textContent: user.email || user.username })));
+      actions.append(choice, actionButton("Merge", "visitors-merge", async () => { await mergeRequest(visitor, choice.value); await loadUsers(); }));
+    }
+    row.append(cell("Username", visitor.username), cell("Machine", visitor.homeNodeName || visitor.homeNodeId.slice(0, 8)), cell("Signs in as", linked ? linked.email || linked.username : "Itself, as a visitor"), actions);
+    return row;
+  }));
+}
+
 export async function loadUsers() {
   if (!isNodeAdmin()) return;
-  const { users, multiUser, adminTransfer } = await api("/api/users");
+  const [{ users, multiUser, adminTransfer }, { visitors }] = await Promise.all([api("/api/users"), api("/api/users/visitors")]);
+  showVisitors(visitors, users);
   showMultiUserMode(multiUser);
   showClaudeToken(multiUser.claudeToken);
   usersAdd.dataset.blocked = String(!multiUser.canAddPeople);

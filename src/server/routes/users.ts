@@ -1,7 +1,8 @@
 import { save, settingsDatabase, value } from "../../settings-store.js";
 import { z } from "zod";
-import { acceptAdminTransfer, AuthError, cancelAdminTransfer, createLocalUser, deleteLocalUser, listLocalUsers, localUser, offerAdminTransfer, pendingAdminTransfer, setLocalUserDisabled, type AuthSession } from "../../auth.js";
+import { acceptAdminTransfer, AuthError, cancelAdminTransfer, createLocalUser, deleteLocalUser, listLocalUsers, listVisitorAccounts, localUser, mergeVisitorIntoUser, offerAdminTransfer, pendingAdminTransfer, setLocalUserDisabled, type AuthSession } from "../../auth.js";
 import { runAsAccount } from "../../account-context.js";
+import { ensurePeerEndpointSchema } from "../../cluster-peer-endpoints.js";
 import { clusterV2Database } from "../../cluster-v2-store.js";
 import { multiUserStatus } from "../../multi-user.js";
 import { seedPersonalSettings } from "../../settings.js";
@@ -16,6 +17,7 @@ import { apiRateLimiter, app } from "../state.js";
 const userId = z.string().min(1).max(64);
 const createSchema = z.object({ username: z.string().trim().min(1).max(28), email: z.string().trim().min(1).max(254) }).strict();
 const updateSchema = z.object({ disabled: z.boolean() }).strict();
+const mergeSchema = z.object({ mergeInto: z.string().min(1).max(64).nullable() }).strict();
 const deleteSchema = z.object({ confirm: z.string().min(1).max(80) }).strict();
 
 function authFailure(error: unknown, response: Parameters<typeof sendError>[0], next: (error: unknown) => void): void {
@@ -33,6 +35,24 @@ function canAddPeople(): boolean {
 app.get("/api/users", (_request, response) => {
   const pending = pendingAdminTransfer();
   response.json({ users: listLocalUsers(), multiUser: { ...multiUserStatus(), enabled: multiUserTurnedOn(), helperPresent: helperInstalled(), canAddPeople: canAddPeople(), claudeToken: Boolean(value("multiUser.claudeToken", "")) }, adminTransfer: pending ?? null });
+});
+
+// Admin-only: accounts of other machines, and who each signs in as here.
+app.get("/api/users/visitors", async (_request, response, next) => {
+  try {
+    const db = await clusterV2Database();
+    ensurePeerEndpointSchema(db);
+    const names = new Map((db.prepare("SELECT node_id, name FROM cluster_v2_peer_endpoints").all() as unknown as Array<{ node_id: string; name: string }>).map((row) => [row.node_id, row.name]));
+    response.json({ visitors: listVisitorAccounts().map((visitor) => ({ ...visitor, homeNodeName: names.get(visitor.homeNodeId) ?? null })) });
+  } catch (error) { next(error); }
+});
+
+// Admin-only: merging works for any machine, not only twins, because the administrator decides.
+app.put("/api/users/visitors/:visitorId", apiRateLimiter, (request, response, next) => {
+  try {
+    const { mergeInto } = mergeSchema.parse(request.body);
+    response.json({ visitor: mergeVisitorIntoUser(userId.parse(request.params.visitorId), mergeInto, (response.locals.authSession as AuthSession).userId) });
+  } catch (error) { authFailure(error, response, next); }
 });
 
 // Admin-only: the node's Claude subscription for people's accounts. Saved, never shown again.
