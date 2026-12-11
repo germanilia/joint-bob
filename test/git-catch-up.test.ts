@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { catchUpGitHead } from "../src/git-catch-up.js";
+import { catchUpGitHead, refreshCheckoutFiles } from "../src/git-catch-up.js";
 
 const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
 
@@ -76,14 +76,40 @@ test("uncommitted edits synced from another node stay visible as edits after cat
   assert.equal(git(server, "status", "--porcelain"), "?? notes.txt");
 });
 
-test("HEAD stays put when the pushed files have not arrived on this node", async (t) => {
+test("files nobody edited are brought up to the pushed commit when they have not arrived on this node", async (t) => {
+  const { laptop, server } = cluster(t);
+  const pushed = pushChange(laptop);
+
+  assert.equal(await catchUpGitHead(server, {}), "moved");
+  assert.equal(git(server, "rev-parse", "HEAD"), pushed);
+  assert.equal(git(server, "status", "--porcelain"), "");
+  assert.equal(readFileSync(path.join(server, "app.txt"), "utf8"), "v2\n");
+  assert.equal(readFileSync(path.join(server, "new.txt"), "utf8"), "new\n");
+  assert.equal(existsSync(path.join(server, "old.txt")), false);
+});
+
+test("a real edit to a file the push changed leaves every file and HEAD untouched", async (t) => {
   const { laptop, server } = cluster(t);
   const before = git(server, "rev-parse", "HEAD");
   pushChange(laptop);
+  writeFileSync(path.join(server, "app.txt"), "v1 plus my edit\n");
 
   assert.equal(await catchUpGitHead(server, {}), "files-not-synced");
   assert.equal(git(server, "rev-parse", "HEAD"), before);
-  assert.equal(git(server, "status", "--porcelain"), "");
+  assert.equal(git(server, "status", "--porcelain"), "M app.txt", "no half-refreshed files show up as modified");
+  assert.equal(readFileSync(path.join(server, "app.txt"), "utf8"), "v1 plus my edit\n");
+  assert.equal(existsSync(path.join(server, "new.txt")), false);
+  assert.equal(existsSync(path.join(server, "old.txt")), true);
+});
+
+test("refreshCheckoutFiles names only the files with real edits and writes nothing", async (t) => {
+  const { laptop, server } = cluster(t);
+  const pushed = pushChange(laptop);
+  git(server, "fetch", "-q");
+  writeFileSync(path.join(server, "app.txt"), "my edit\n");
+
+  assert.deepEqual(await refreshCheckoutFiles(server, {}, git(server, "rev-parse", "HEAD"), pushed), { written: 0, skipped: ["app.txt"] });
+  assert.equal(existsSync(path.join(server, "new.txt")), false);
 });
 
 /** Laptop commits and pushes one more change on top of whatever it has. */
@@ -127,17 +153,29 @@ test("a local edit on top of the pushed version does not hold HEAD back", async 
   assert.equal(git(server, "status", "--porcelain"), "M notes.txt");
 });
 
-test("HEAD stays put when a file is still at a version upstream passed through", async (t) => {
+test("HEAD stays put when a file is at a version upstream passed through and another has a real edit", async (t) => {
   const { laptop, server } = cluster(t);
   const before = git(server, "rev-parse", "HEAD");
   pushChange(laptop);
   syncFiles(laptop, server);
-  // The server's app.txt goes back to HEAD's version: the second commit has not fully arrived.
   writeFileSync(path.join(server, "app.txt"), "v1\n");
+  writeFileSync(path.join(server, "old.txt"), "my edit\n");
   pushThird(laptop);
 
   assert.equal(await catchUpGitHead(server, {}), "files-not-synced");
   assert.equal(git(server, "rev-parse", "HEAD"), before);
+});
+
+test("a file still at HEAD's version is refreshed even after the commit after it was pushed", async (t) => {
+  const { laptop, server } = cluster(t);
+  pushChange(laptop);
+  syncFiles(laptop, server);
+  writeFileSync(path.join(server, "app.txt"), "v1\n");
+  const third = pushThird(laptop);
+
+  assert.equal(await catchUpGitHead(server, {}), "moved");
+  assert.equal(git(server, "rev-parse", "HEAD"), third);
+  assert.equal(git(server, "status", "--porcelain"), "");
 });
 
 test("HEAD stays put when this node has commits that are not on the remote and files differ", async (t) => {
@@ -181,6 +219,7 @@ test("staged changes are never unstaged", async (t) => {
   assert.equal(await catchUpGitHead(server, {}), "staged-changes");
   assert.equal(git(server, "rev-parse", "HEAD"), before);
   assert.equal(git(server, "diff", "--cached", "--name-only"), "app.txt");
+  assert.deepEqual(await refreshCheckoutFiles(server, {}, before, git(server, "rev-parse", "origin/main")), { written: 0, skipped: [] }, "nothing is written while changes are staged");
 });
 
 test("a node already at the remote commit reports current", async (t) => {

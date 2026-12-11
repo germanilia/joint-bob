@@ -64,6 +64,40 @@ test("reconcile-main reports overlapping unsynced paths without changing HEAD or
   assert.deepEqual(await readFile(path.join(root, ".git/index")), index);
 });
 
+test("reconcile-main brings stale, unedited files up to date instead of blocking on them", async t => {
+  const { root, base } = await fixture(t);
+  await writeFile(path.join(root, "app.txt"), "upstream\n");
+  await writeFile(path.join(root, "added.txt"), "added upstream\n");
+  await filesystem.rm(path.join(root, "delete.txt"));
+  git(root, "add", "-A"); git(root, "commit", "-qm", "upstream");
+  const upstream = git(root, "rev-parse", "HEAD");
+  upstreamFixture(root);
+  // A pull request merged on GitHub and no node pulled: HEAD and every file are still the old version.
+  git(root, "reset", "--hard", base);
+  const result = await worktreeGit.reconcileWorktreeMain(root, {}, upstream);
+  assert.equal(result.status, "reconciled");
+  assert.equal(git(root, "rev-parse", "HEAD"), upstream);
+  assert.equal(git(root, "status", "--porcelain"), "");
+  assert.equal(await readFile(path.join(root, "app.txt"), "utf8"), "upstream\n");
+  assert.equal(await readFile(path.join(root, "added.txt"), "utf8"), "added upstream\n");
+});
+
+test("reconcile-main names only the files with real edits and refreshes nothing else", async t => {
+  const { root, base } = await fixture(t);
+  await writeFile(path.join(root, "app.txt"), "upstream\n");
+  await writeFile(path.join(root, "other.txt"), "upstream other\n");
+  git(root, "add", "-A"); git(root, "commit", "-qm", "upstream");
+  const upstream = git(root, "rev-parse", "HEAD");
+  upstreamFixture(root);
+  git(root, "reset", "--hard", base);
+  await writeFile(path.join(root, "app.txt"), "local work\n");
+  const result = await worktreeGit.reconcileWorktreeMain(root, {}, upstream);
+  assert.equal(result.status, "blocked");
+  assert.deepEqual(result.conflicts, ["app.txt"]);
+  assert.equal(await readFile(path.join(root, "other.txt"), "utf8"), "original\n", "no half-refreshed files");
+  assert.equal(git(root, "status", "--porcelain"), "M app.txt");
+});
+
 test("merge preparation automatically reconciles a synced main behind the task base", async t => {
   const { root, base, changes } = await fixture(t);
   await writeFile(path.join(root, "other.txt"), "upstream\n");
