@@ -79,26 +79,32 @@ async function diskBlobs(root: string, env: NodeJS.ProcessEnv, files: string[]):
   return filtered.trim().split("\n").map((hash, index) => new Set([hash, rawHashes[index]]));
 }
 
-/** True when every file that differs between the two commits is already on disk as `to` has it. */
-async function filesMatchCommit(root: string, env: NodeJS.ProcessEnv, from: string, to: string): Promise<boolean> {
+/** The files that differ between the two commits and are not on disk as `to` has them. Compares content, because `git diff`
+    against a commit calls a file missing from the index changed even when it is on disk exactly as the commit has it. */
+export async function filesDifferingFromCommit(root: string, env: NodeJS.ProcessEnv, from: string, to: string): Promise<string[]> {
   const fields = (await git(root, env, ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", from, to])).split("\0");
   const expected = new Map<string, string>();
+  const differing: string[] = [];
   for (let index = 0; index + 1 < fields.length; index += 2) {
     const [, mode, , blob, status] = fields[index].split(" ");
     const file = fields[index + 1];
     const present = await exists(path.join(root, file));
     if (status === "D") {
-      if (present) return false;
+      if (present) differing.push(file);
       continue;
     }
     // A submodule pointer has no file content file sync could have delivered.
-    if (!present || mode === "160000") return false;
-    expected.set(file, blob);
+    if (!present || mode === "160000") differing.push(file);
+    else expected.set(file, blob);
   }
-  if (expected.size === 0) return true;
   const files = [...expected.keys()];
   const hashes = await diskBlobs(root, env, files);
-  return files.every((file, index) => hashes[index].has(expected.get(file)!));
+  files.forEach((file, index) => { if (!hashes[index].has(expected.get(file)!)) differing.push(file); });
+  return differing;
+}
+
+async function filesMatchCommit(root: string, env: NodeJS.ProcessEnv, from: string, to: string): Promise<boolean> {
+  return (await filesDifferingFromCommit(root, env, from, to)).length === 0;
 }
 
 interface RawChange { file: string; oldMode: string; mode: string; blob: string; oldBlob: string; status: string }
@@ -127,6 +133,43 @@ async function isFile(file: string): Promise<boolean> {
     if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
     throw error;
   }
+}
+
+/**
+ * Brings the files that differ between `from` and `to` up to `to`, as `git pull` would, but only where that loses
+ * nothing. Pull requests merge on GitHub and no node pulls, so a checkout drifts behind upstream and its unrefreshed
+ * files show up as edits (and block merges) although nobody edited them. A file still byte-identical to `from` has
+ * no edits, so it takes `to`'s version; a file `to` adds and this node lacks is created; one `to` deletes is removed.
+ * A file with any other content is a real edit: it is returned, and then nothing at all is written, because a checkout
+ * left half refreshed would show every refreshed file as modified. Nothing is written while changes are staged either.
+ */
+export async function refreshCheckoutFiles(root: string, env: NodeJS.ProcessEnv, from: string, to: string): Promise<{ written: number; skipped: string[] }> {
+  if ((await run(root, env, ["diff", "--cached", "--quiet"])).code !== 0) return { written: 0, skipped: [] };
+  const changes = rawChanges(await git(root, env, ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", from, to]));
+  const present: string[] = [];
+  for (const change of changes) if (await isFile(path.join(root, change.file))) present.push(change.file);
+  const blobs = new Map(present.map((file, index) => [file, index] as const));
+  const hashes = await diskBlobs(root, env, present);
+  const restore: string[] = [];
+  const remove: string[] = [];
+  const skipped: string[] = [];
+  for (const change of changes) {
+    const index = blobs.get(change.file);
+    const disk = index === undefined ? null : hashes[index];
+    if (change.mode === "160000" || change.oldMode === "160000") skipped.push(change.file);
+    else if (change.status === "D") {
+      if (!disk) continue;
+      if (disk.has(change.oldBlob)) remove.push(change.file); else skipped.push(change.file);
+    } else if (!disk) {
+      if (change.status === "A") restore.push(change.file); else skipped.push(change.file);
+    } else if (disk.has(change.blob)) continue;
+    else if (change.status !== "A" && disk.has(change.oldBlob)) restore.push(change.file);
+    else skipped.push(change.file);
+  }
+  if (skipped.length) return { written: 0, skipped };
+  if (restore.length) await git(root, env, ["restore", `--source=${to}`, "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"], restore.join("\0"));
+  for (const file of remove) await fs.rm(path.join(root, file));
+  return { written: restore.length + remove.length, skipped };
 }
 
 /** Lines changed between the commit's version of a tracked file and the one on disk. */
@@ -190,6 +233,8 @@ async function catchUp(root: string, env: NodeJS.ProcessEnv): Promise<GitCatchUp
   const headIsAncestor = (await run(root, env, ["merge-base", "--is-ancestor", head, upstream])).code === 0;
   if ((await run(root, env, ["diff", "--cached", "--quiet"])).code !== 0) return "staged-changes";
   // Files must match upstream before we touch HEAD — either for fast-forward or reconciliation.
+  // A checkout behind upstream first takes the files nobody edited; only real edits can hold HEAD back.
+  if (headIsAncestor) await refreshCheckoutFiles(root, env, head, upstream);
   if (!(await filesMatchCommit(root, env, head, upstream))) {
     if (!headIsAncestor) return "local-commits";
     const partway = await newestCommitOnDisk(root, env, head, upstream);

@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { runtimeExec } from "./account-runtime.js";
 import { execFile, spawn } from "./subprocess.js";
+import { filesDifferingFromCommit, refreshCheckoutFiles } from "./git-catch-up.js";
 import { assertOpContained } from "./merge-journal.js";
 
 /* A worktree's history lives in its project's repository, never in the worktree: the worktree
@@ -671,15 +672,17 @@ export async function reconcileWorktreeMain(projectPath: string, env: NodeJS.Pro
     history = { replayed: replay.replayed, alreadyUpstream: replay.alreadyUpstream };
   }
   const paths = rawChanges(await output(git, ["diff-tree", "-r", "-z", "--no-renames", "--no-abbrev", head, target])).map(file => file.file).sort();
-  const conflicts: string[] = [];
+  // Files nobody edited are only out of date (no node pulls); a conflict is a file with real edits.
+  for (const file of paths) await assertOpContained(projectPath, file);
+  const refreshed = await refreshCheckoutFiles(projectPath, env, head, target);
+  // Nothing is written when a file has real edits, so those are the only ones worth naming; otherwise name what still differs.
+  const conflicts = new Set(refreshed.skipped.length ? refreshed.skipped : await filesDifferingFromCommit(projectPath, env, head, target));
   for (const file of paths) {
-    await assertOpContained(projectPath, file);
-    const disk = await git(["diff", "--quiet", target, "--", file]);
     const staged = await git(["diff", "--cached", "--quiet", head, "--", file]);
-    if (disk.code > 1 || staged.code > 1) throw new Error(`Cannot inspect reconciliation path: ${file}`);
-    if (disk.code !== 0 || staged.code !== 0) conflicts.push(file);
+    if (staged.code > 1) throw new Error(`Cannot inspect reconciliation path: ${file}`);
+    if (staged.code !== 0) conflicts.add(file);
   }
-  if (conflicts.length) return { ...blocked("Files upstream changed differ from upstream in the project checkout (not synced yet, or edited or staged there)", conflicts), ...history };
+  if (conflicts.size) return { ...blocked("Files upstream changed differ from upstream in the project checkout (edited or staged there)", [...conflicts].sort()), ...history };
   const candidate: LocalWorktreeCandidate = { status: "prepared", reconciliation: true, ...(diverged ? { upstream } : {}), targetCommit: head, commit: target,
     tree: await output(git, ["rev-parse", `${target}^{tree}`]), digest: hash, paths };
   await installLocalWorktreeCommit(projectPath, env, candidate, operationId);
