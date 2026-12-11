@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.40 — 2026-12-11
+
+- **File sync stops re-reading millions of rows to count differences:** each time a shared folder changed, file sync recounted every file that differs from each other machine. For worktrees that's 0.5–2.4 million files per machine (most are worktree files this Mac hasn't downloaded). On 2026-12-11 this kept the Mac reading 130–160 MB/s from disk and slowed everything else. Counts now come from a dedicated index and stop at 10,000. Settings then says "More than 10,000", and the differences list still shows the exact number. On the real database, a count took 17 s from disk; it now takes 0.14 s. The first start after this update builds the index once, which pauses file sync for about two minutes.
+
 ## 2.367.39 — 2026-12-11
 
 - **One restart for a run of releases:** each automatic update restarts the app, reloads open windows and starts a catch-up. When several releases came out close together, a machine installed them one by one, because each restart checked again two minutes later and found the next release. On 2026-12-11 the Mac restarted six times between 15:37 and 16:02. Now an automatic update waits until the newest release has been out 15 minutes, then installs it, so a run of releases ends in one restart. "Update all nodes" and installing an update from Settings are not delayed.

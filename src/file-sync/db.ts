@@ -11,7 +11,7 @@ import { bump, raiseClock } from "./vectors.js";
    schema from a newer release is dropped and rebuilt rather than migrated down. The node clock in
    meta is the one value kept across such a rebuild: counters must never go back. */
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 /** Index entry plus what only this node needs: the on-disk spelling and the stat fingerprint. */
 export interface LocalEntry extends IndexEntry {
@@ -173,6 +173,12 @@ export const MIGRATIONS: ReadonlyArray<string> = [
       AND e.modified_by = (SELECT value FROM meta WHERE key = 'node_id')
       AND e.path NOT LIKE '%/.joint-bob-worktree/%';
   `,
+  // 7: counting a pair's differences reads its settled, counted rows from this index alone, and only up to the
+  // count a status shows (need.ts, COUNTED_DIFFERENCES). 2026-12-11: worktree pairs held 0.5–2.4 million rows,
+  // each status refresh counted all of them from the table, and the user's Mac read 130–160 MB/s for it.
+  `
+  CREATE INDEX IF NOT EXISTS diffs_counted ON diffs(share, peer, since, kind) WHERE kind <> 'ignored';
+  `,
 ];
 
 /**
@@ -281,8 +287,9 @@ export const HOT_QUERIES = {
   unpairedFetch: "SELECT path FROM need INDEXED BY need_sha WHERE t_sha256 = ? AND share = ? AND action = 'fetch' AND from_path IS NULL AND blocked = 0 AND t_deleted = 0 AND path <> ?",
   /** A prefix and everything below it: one key range (the prefix's string siblings in it are dropped by the caller). */
   needsUnder: `SELECT ${NEED_COLUMNS} FROM need WHERE share = ? AND path >= ? AND path < ?`,
-  /** `+since` keeps diffs_since out: it holds every peer's rows and looks each one up again, 15 times slower with 550,000 differences. */
-  diffCount: `SELECT COUNT(*) AS n FROM diffs WHERE share = ? AND peer = ? AND +since <= ? AND kind <> '${HIDDEN_DIFF}'`,
+  /** The pair's settled, counted differences, up to a limit (-1: all), from diffs_counted alone. diffs_since holds every
+      peer's rows and looked each one up again, 15 times slower with 550,000 differences. */
+  diffCount: `SELECT COUNT(*) AS n FROM (SELECT 1 FROM diffs INDEXED BY diffs_counted WHERE share = ? AND peer = ? AND since <= ? AND kind <> '${HIDDEN_DIFF}' LIMIT ?)`,
 } as const;
 
 export class FileSyncDb {
@@ -625,13 +632,14 @@ export class FileSyncDb {
   }
 
   /** Differences that started at or before `settledAt` (all of them by default); hidden rows (HIDDEN_DIFF) are no difference. */
-  diffCount(share: string, peer: string, settledAt = Number.MAX_SAFE_INTEGER): number {
-    return (this.statement(HOT_QUERIES.diffCount).get(share, peer, settledAt) as Row).n as number;
+  /** Differences of the pair settled by `settledAt`, hidden ones left out, counted up to `limit` (-1: all of them). */
+  diffCount(share: string, peer: string, settledAt = Number.MAX_SAFE_INTEGER, limit = -1): number {
+    return (this.statement(HOT_QUERIES.diffCount).get(share, peer, settledAt, limit) as Row).n as number;
   }
 
-  /** Every diffs row of the pair, hidden ones included: anything at all that keeps the two indexes from agreeing. */
-  pendingCount(share: string, peer: string): number {
-    return (this.statement("SELECT COUNT(*) AS n FROM diffs WHERE share = ? AND peer = ?").get(share, peer) as Row).n as number;
+  /** Whether the pair has any diffs row, hidden ones included: anything at all that keeps the two indexes from agreeing. */
+  hasPendingDiff(share: string, peer: string): boolean {
+    return (this.statement("SELECT EXISTS(SELECT 1 FROM diffs WHERE share = ? AND peer = ?) AS n").get(share, peer) as Row).n === 1;
   }
 
   diffsPage(share: string, peer: string, settledAt: number, offset: number, limit: number): DiffRow[] {

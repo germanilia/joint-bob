@@ -20,6 +20,12 @@ import { WireError, type IndexPage } from "./wire.js";
 
 /** Rows read per recompute query; how many of them one slice evaluates is up to its time budget. */
 const RECOMPUTE_CHUNK = 500;
+/**
+ * A status counts a pair's differences up to this many; one count above it reads "more than" (stored as this plus
+ * one). Each status refresh counts again, and refreshes come with every change to the pair's differences: counting
+ * worktree pairs of 0.5–2.4 million rows in full kept the user's Mac reading 130–160 MB/s (2026-12-11).
+ */
+export const COUNTED_DIFFERENCES = 10_000;
 
 /*
  * A share's need rows are computed in full once its index is complete, and kept up to date in the same transactions
@@ -580,8 +586,8 @@ export class NeedEngine {
     const settledAt = now - this.deps.settleMs;
     for (const peer of db.comparedPeers(key)) {
       const row = db.shadowClean(key, peer)!;
-      const settled = db.diffCount(key, peer, settledAt);
-      const cleanSince = settled > 0 ? null : row.cleanSince ?? (db.diffCount(key, peer) === 0 && !this.recomputing.has(`${key}\n${peer}`) ? now : null);
+      const settled = db.diffCount(key, peer, settledAt, COUNTED_DIFFERENCES + 1);
+      const cleanSince = settled > 0 ? null : row.cleanSince ?? (db.diffCount(key, peer, Number.MAX_SAFE_INTEGER, 1) === 0 && !this.recomputing.has(`${key}\n${peer}`) ? now : null);
       if (settled === row.differences && cleanSince === row.cleanSince) continue;
       db.writeTx(() => db.putShadowClean(key, peer, cleanSince, settled, now));
       this.deps.comparisonChanged(key, peer, settled, cleanSince);
@@ -626,7 +632,7 @@ export class NeedEngine {
   }
 
   /** Every difference for one peer, settled or not, hidden rows included (the live consistency check wants none at all). */
-  pendingDifferences(key: string, peer: string): number { return this.deps.db.pendingCount(key, peer); }
+  hasPendingDifferences(key: string, peer: string): boolean { return this.deps.db.hasPendingDiff(key, peer); }
 
   // ---- need queue (builtin phase, §5.4) ----
 
