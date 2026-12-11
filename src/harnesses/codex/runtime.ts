@@ -22,7 +22,7 @@ import { codexDefaults } from "../codex.harness.js";
 import { startCodex } from "./process.js";
 import { appendCodexEntry, createCodexTranscript, readCodexTranscript } from "./storage.js";
 
-type Server = ReturnType<typeof startCodex>;
+type Server = Awaited<ReturnType<typeof startCodex>>;
 type Turn = { id: string; status: string; error?: { message: string } | null };
 type Thread = { id: string; path: string | null };
 type Completion = { threadId: string; turn: Turn };
@@ -33,11 +33,17 @@ export async function codexModels(strict = false) {
     if (strict) throw new Error(unavailable);
     return [];
   }
-  const server = startCodex(runtimeHome(), process.env, () => {});
+  let server: Server | undefined;
   try {
+    server = await startCodex(runtimeHome(), process.env, () => {});
     await server.initialize();
     return await discoverCodexModels(server, strict);
-  } finally { await server.stop(); }
+  } catch (error) {
+    if (strict) throw error;
+    // Codex's readiness and explicit selection still report its problem; one engine must not break the shared picker.
+    console.warn("Codex catalog unavailable", error instanceof Error ? error.name : "unknown error");
+    return [];
+  } finally { await server?.stop(); }
 }
 
 async function modelSettings(settings: HarnessModelSettings) {
@@ -156,7 +162,7 @@ class CodexSession implements HarnessSession {
       const scope = { engine: "codex", sessionId: this.id };
       let complete!: (completion: Completion) => void;
       const completion = new Promise<Completion>((resolve) => { complete = resolve; });
-      const server = this.server = startCodex(this.options.cwd, {
+      const server = this.server = await startCodex(this.options.cwd, {
         ...process.env, ...agentEnvironment(this.options.projectId, scope),
         ...agentCapabilityEnvironment(this.options.projectId, "codex", this.options.conversationId ?? this.id, scope),
       }, (method, raw) => {
@@ -236,7 +242,7 @@ class CodexSession implements HarnessSession {
     let server: Server | undefined;
     try {
       await this.preflight();
-      server = this.server = startCodex(this.options.cwd, process.env, (method, raw) => {
+      server = this.server = await startCodex(this.options.cwd, process.env, (method, raw) => {
         const params = raw as Completion;
         if (params.threadId !== this.thread?.id) return;
         if (method === "turn/completed") complete(params.turn);

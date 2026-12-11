@@ -6,7 +6,7 @@ type LoginStatus = { state: "waiting" | "complete" | "failed" | "cancelled"; mes
 type Login = {
   owner: string;
   status: LoginStatus;
-  server?: ReturnType<typeof startCodex>;
+  server?: Awaited<ReturnType<typeof startCodex>>;
   id?: string;
   earlyCompletion?: { loginId: string | null; success: boolean };
   timer?: NodeJS.Timeout;
@@ -69,13 +69,17 @@ class CodexLogins {
   }
 
   private async begin(login: Login): Promise<LoginStatus> {
-    const server = startCodex(currentRuntime().home, process.env, (method, raw) => {
+    const server = await startCodex(currentRuntime().home, process.env, (method, raw) => {
       if (method !== "account/login/completed" || login.status.state !== "waiting") return;
       const completion = raw as { loginId: string | null; success: boolean };
       if (!login.id) login.earlyCompletion = completion;
       else if (completion.loginId === login.id) void this.finish(login, completion.success);
     });
     login.server = server;
+    if (login.status.state !== "waiting") {
+      await this.stop(login);
+      return { ...login.status };
+    }
     void server.closed.then(() => {
       clearTimeout(login.timer);
       if (login.status.state === "waiting") login.status = { state: "failed", message: "Codex closed before confirming sign-in. Try again." };
