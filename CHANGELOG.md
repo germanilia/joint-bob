@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.37 — 2026-12-11
+
+- **A setting changed while the conversation reconnects is a hint, not an error report:** changing the model, thinking level or automatic replies while the page was briefly disconnected, for example right after a Mac wakes, showed "Not connected" as an error and sent an error report. It now shows the same short warning as other actions in that moment, "Conversation is not connected yet. Try again in a moment.", and nothing is reported.
+
 ## 2.367.36 — 2026-12-11
 
 - **Machines talk to each other directly when they can:** another machine was reached through the relay whenever the relay saw it online, even when its own address worked. On 2026-12-10 the homeserver, the home Mac and Contigos answered directly over Tailscale in 0.06–0.65 s, while hundreds of requests relayed to them timed out. Contigos team screens and file sync went over that relay. Now a machine's own address is used once a quick check shows it answers, and the relay carries a request until then. If the address stops answering, for example when a VPN blocks Tailscale, requests go back to the relay for a while. Machines that can only be reached through the relay are unchanged.

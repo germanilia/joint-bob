@@ -164,7 +164,7 @@ function save(event) {
   event.preventDefault();
   if (!elements.autoRespondEnabled.checked) {
     if (sendSocket({ type: "autoRespond", autoRespond: { enabled: false } })) elements.autoRespondDialog.close();
-    else toast.error("Not connected");
+    else toast("Conversation is not connected yet. Try again in a moment.", 8_000, "warning");
     return;
   }
   if (elements.autoRespondSystemControl.checked) {
@@ -174,7 +174,7 @@ function save(event) {
       maxMinutes: elements.autoRespondMaxMinutes.value ? Number(elements.autoRespondMaxMinutes.value) : null,
     };
     if (sendSocket({ type: "autoRespond", autoRespond: { enabled: true, systemControl } })) elements.autoRespondDialog.close();
-    else toast.error("Not connected");
+    else toast("Conversation is not connected yet. Try again in a moment.", 8_000, "warning");
     return;
   }
   const harness = pickedHarness();
@@ -197,7 +197,7 @@ function save(event) {
   };
   if (!config.instructions) { toast.error("Write the instructions for the responder"); return; }
   if (sendSocket({ type: "autoRespond", autoRespond: { enabled: true, config } })) elements.autoRespondDialog.close();
-  else toast.error("Not connected");
+  else toast("Conversation is not connected yet. Try again in a moment.", 8_000, "warning");
 }
 
 for (const button of [elements.autoRespondButton, elements.autoRespondPill]) {
