@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.30 — 2026-12-11
+
+- **Secrets created from a conversation menu are attached immediately:** saving a new secret there no longer requires a second Save accounts click before the agent can use it. Existing selections in the picker stay untouched.
+
 ## 2.367.29 — 2026-12-11
 
 - **A sign-in request from an older conversation is announced, not reported as an error:** when a browser in another conversation waits for sign-in, the page names that conversation in a notice. It looked the name up in the project's list, which holds only the newest conversations, so a sign-in from an older one showed "Could not check for browser sign-in requests" and filed an error report. The page now looks up that one conversation, and a conversation that was deleted or is not visible to you is skipped quietly.
