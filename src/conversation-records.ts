@@ -339,7 +339,10 @@ export async function listConversationRecords(projectId: string): Promise<Conver
 
 /** Every segment of one logical conversation, oldest segment first. */
 export async function listConversationSegments(projectId: string, conversationId: string): Promise<ConversationRecord[]> {
-  const records = await listConversationRecords(projectId);
+  // Read through the conversation and session indexes, not the whole project: on 2026-12-11 every chat open,
+  // wait check and recovery read all 3,600 Contigos records for one conversation, a large share of a busy homeserver.
+  const records = ((await database()).prepare(`SELECT * FROM conversation_records WHERE project_id = ? AND (conversation_id = ? OR session_id = ?)
+    ORDER BY updated_at DESC`).all(projectId, conversationId, conversationId) as Record<string, unknown>[]).map(row);
   return records
     .filter((record) => (record.conversationId ?? record.sessionId) === conversationId)
     .sort((left, right) => (left.segmentIndex ?? 0) - (right.segmentIndex ?? 0) || left.createdAt.localeCompare(right.createdAt));
