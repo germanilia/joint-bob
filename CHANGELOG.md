@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.22 — 2026-12-12
+
+- **Large projects sync their history over a relay again:** a twin allowed 30 seconds for the whole list of a project's conversations. A project with thousands of conversations takes its owner up to 15 seconds to list and then crosses the relay, so it failed with "The operation was aborted due to timeout" on every pass. The list now has two minutes.
+
 ## 2.368.21 — 2026-12-12
 
 - File sync now updates pending-transfer counts as files change instead of recounting the entire queue for every status report. This keeps status checks responsive during large syncs.
