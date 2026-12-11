@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.13
+
+- Install and verify Joint Bob’s own OpenAI Codex engine before sign-in. An external executable or path is no longer needed.
+
 ## 2.368.12 — 2026-12-11
 
 - **A new conversation summary no longer rebuilds every conversation list:** when the summary shown on a control center card was rewritten, every project's conversation list was rebuilt. The board reads summaries itself, so pages are now just told to refresh.
