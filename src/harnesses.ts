@@ -31,6 +31,15 @@ interface CatalogEntry {
   sessions: Promise<SessionSummary[]>;
 }
 
+/** Kept summaries of one agent's transcripts outside a project's scopes; see HarnessSessionCatalog.outside. */
+interface OutsideEntry {
+  projectId: string;
+  readAt: number;
+  /** The transcript each conversation id was summarized from, resolved. An id missing here is summarized again. */
+  summarized: Map<string, string>;
+  sessions: Promise<SessionSummary[]>;
+}
+
 function projectCacheKey(project: HarnessProject, harnessId: HarnessId): string {
   const paths = [project.path, project.macPath, ...(project.locations ?? []).map((location) => location.path), ...(project.additionalPaths ?? [])]
     .filter((value): value is string => Boolean(value))
@@ -50,6 +59,12 @@ function projectCacheKey(project: HarnessProject, harnessId: HarnessId): string 
 const SCOPES_PER_PROJECT = 6;
 /** How long the answer of a walk over a transcript root serves the opens that follow it. */
 export const RECOVERY_WALK_KEPT_MS = 5_000;
+/**
+ * How long kept summaries of transcripts outside a project's scopes are trusted without a report that one changed.
+ * A writer that reports nothing (refreshHarnessSessions) is seen at most this late.
+ */
+export const OUTSIDE_SUMMARIES_KEPT_MS = 5 * 60_000;
+const OUTSIDE_ENTRIES = 64;
 
 export class HarnessSessionCatalog<TAdapters extends readonly HarnessAdapter[]> {
   private entries = new Map<string, CatalogEntry>();
@@ -138,6 +153,12 @@ export class HarnessSessionCatalog<TAdapters extends readonly HarnessAdapter[]> 
     // A transcript the watcher reports may be the one an open is looking for.
     if (changedFiles.length) this.walks.clear();
     for (const known of this.offered.values()) for (const file of changedFiles) known.delete(file);
+    const changed = new Set(changedFiles.map((file) => path.resolve(file)));
+    for (const [key, entry] of this.outsideEntries) {
+      if (entry.projectId !== projectId) continue;
+      if (!changed.size) { this.outsideEntries.delete(key); continue; }
+      for (const [id, file] of entry.summarized) if (changed.has(file)) entry.summarized.delete(id);
+    }
     let entries = [...this.entries.entries()].filter(([, entry]) => entry.project.id === projectId);
     if (!changedFiles.length) {
       // A refresh that names no files rescans each scope it touches. Only the scope listed last
@@ -163,8 +184,9 @@ export class HarnessSessionCatalog<TAdapters extends readonly HarnessAdapter[]> 
 
   clear(projectId?: string): void {
     this.walks.clear();
-    if (!projectId) { this.entries.clear(); this.offered.clear(); return; }
+    if (!projectId) { this.entries.clear(); this.offered.clear(); this.outsideEntries.clear(); return; }
     this.offered.delete(projectId);
+    for (const [key, entry] of this.outsideEntries) if (entry.projectId === projectId) this.outsideEntries.delete(key);
     for (const [key, entry] of this.entries) if (entry.project.id === projectId) this.entries.delete(key);
   }
 
@@ -184,6 +206,45 @@ export class HarnessSessionCatalog<TAdapters extends readonly HarnessAdapter[]> 
     if (!known) this.offered.set(projectId, known = new Set());
     for (const file of fresh) known.add(file);
   }
+
+  /**
+   * Summaries of one agent's transcripts that a project's records name outside every scope it lists: a twin's
+   * transcript keeps the folder it was written in, and Pi's flat folder holds every project's. Every listing summarized
+   * all of them again. On 2026-12-11 the Mac's listings made about 180,000 file calls in 40 seconds, most of them
+   * checking these, about a thousand per listing of a busy project. They are kept like the scopes' own: a transcript is
+   * summarized again once it is reported changed (refresh), when a record names it for the first time or names
+   * another file, once the project's catalog is cleared, or after OUTSIDE_SUMMARIES_KEPT_MS.
+   * Answers only for the ids given, whatever the agent's refresh returns.
+   */
+  async outside(adapter: HarnessAdapter, project: HarnessProject, transcripts: Array<{ id: string; file: string }>): Promise<SessionSummary[]> {
+    // Each transcript is summarized with its own id included, so the ids a scope includes do not change its summary.
+    const key = projectCacheKey({ ...project, includedSessionPaths: [], includedSessionIds: [], recordSessionIds: [] }, adapter.id);
+    const wanted = new Map(transcripts.map(({ id, file }) => [id, path.resolve(file)]));
+    const files = new Map(transcripts.map(({ id, file }) => [id, file]));
+    let entry = this.outsideEntries.get(key);
+    if (entry && Date.now() - entry.readAt >= OUTSIDE_SUMMARIES_KEPT_MS) entry = undefined;
+    if (!entry) entry = { projectId: project.id, readAt: Date.now(), summarized: new Map(), sessions: Promise.resolve([]) };
+    // Map order is use order, so the entry used longest ago is the one evicted.
+    this.outsideEntries.delete(key);
+    this.outsideEntries.set(key, entry);
+    for (const old of this.outsideEntries.keys()) if (this.outsideEntries.size > OUTSIDE_ENTRIES) this.outsideEntries.delete(old); else break;
+    const summarized = entry.summarized;
+    const fresh = [...wanted].filter(([id, file]) => summarized.get(id) !== file).map(([id]) => id);
+    if (fresh.length || [...summarized.keys()].some((id) => !wanted.has(id))) {
+      const current = entry;
+      const freshIds = new Set(fresh);
+      current.summarized = new Map(wanted);
+      // Chained on the kept answer, so a refresh that failed fails the ones after it too instead of leaving its ids out.
+      current.sessions = current.sessions.then((kept) => {
+        const retained = kept.filter((session) => wanted.has(session.id) && !freshIds.has(session.id));
+        return fresh.length ? adapter.sessions.refresh(project, retained, fresh.map((id) => files.get(id)!)) : retained;
+      });
+      current.sessions.catch(() => { if (this.outsideEntries.get(key) === current) this.outsideEntries.delete(key); });
+    }
+    return (await entry.sessions).filter((session) => wanted.has(session.id));
+  }
+
+  private outsideEntries = new Map<string, OutsideEntry>();
 
   private async listAdapter(adapter: HarnessAdapter, project: HarnessProject): Promise<SessionSummary[]> {
     const key = projectCacheKey(project, adapter.id);
@@ -638,12 +699,18 @@ export async function listHarnessSessions(project: HarnessProject, pinnedSession
     // Summarize only the recorded transcripts into this listing. Listing the widened
     // scope through the catalog replaced this scope's cached scan, so every listing
     // rescanned every transcript twice.
-    const discoveredFilesByAdapter = new Map<HarnessAdapter, string[]>();
+    const discoveredByAdapter = new Map<HarnessAdapter, Array<{ id: string; file: string }>>();
     for (const record of discoveredRecords) {
       const adapter = adapters.find((candidate) => candidate.id === record.engine)!;
-      discoveredFilesByAdapter.set(adapter, [...(discoveredFilesByAdapter.get(adapter) ?? []), filesByEngine.get(record.engine)!.get(record.sessionId)!]);
+      discoveredByAdapter.set(adapter, [...(discoveredByAdapter.get(adapter) ?? []), { id: record.sessionId, file: filesByEngine.get(record.engine)!.get(record.sessionId)! }]);
     }
-    for (const [adapter, files] of discoveredFilesByAdapter) sessions = await refreshAgentSessions(adapter, transcriptProject, sessions, files);
+    // These ids are none of the listed conversations' (eligibleMissingRecords), so their summaries join the list.
+    // Summarizing them again for every listing was most of the Mac's file calls on 2026-12-11; see the catalog's outside.
+    const listed = new Set(sessions.map((session) => `${session.harnessId}:${session.id}`));
+    for (const [adapter, transcripts] of discoveredByAdapter) {
+      const found = await sessionCatalog.outside(adapter, transcriptProject, transcripts);
+      sessions = [...sessions, ...found.filter((session) => !listed.has(`${session.harnessId}:${session.id}`))];
+    }
   }
   for (const session of sessions) applyConversationRecord(session, recordsBySession.get(`${session.harnessId}:${session.id}`));
   // A harness can intentionally omit an unstarted transcript. Its record must
