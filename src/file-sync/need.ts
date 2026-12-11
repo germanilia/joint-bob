@@ -26,6 +26,8 @@ const RECOMPUTE_CHUNK = 500;
  * worktree pairs of 0.5–2.4 million rows in full kept the user's Mac reading 130–160 MB/s (2026-12-11).
  */
 export const COUNTED_DIFFERENCES = 10_000;
+/** How soon a disk below its floor is looked at again while rows wait for its space. */
+export const DISK_ROOM_RETRY_MS = 60_000;
 
 /*
  * A share's need rows are computed in full once its index is complete, and kept up to date in the same transactions
@@ -181,6 +183,12 @@ export interface NeedDeps {
   shareKeys?(): readonly string[];
   /** The share's need rows changed (status goes out; the transfer loop takes another look). */
   needChanged?(key: string): void;
+  /**
+   * Whether the share's disk is above the floor now (no answer: as if it were). Rows blocked for disk space go back to
+   * the queue only then: 2026-12-11 the Mac sat below its floor with 30,600 such rows, and each minute every one of them
+   * was offered, looked up, refused and blocked again.
+   */
+  roomFor?(key: string): boolean;
 }
 
 export interface StoreResult {
@@ -246,6 +254,10 @@ export class NeedEngine {
   private readonly needTouched = new Set<string>();
   private notifyQueued = false;
   private readonly needListeners = new Set<(key: string) => void>();
+  /** Per share, peer and worktree folder: whether the peer's index holds anything there but metadata (unshared). */
+  private readonly holdsCache = new Map<string, boolean>();
+  /** Worktrees shares whose differences stored before unshared worktrees were left out were looked at in this process. */
+  private readonly unsharedChecked = new Set<string>();
   /** Shares nextNeeds left out because their folder was missing: the scan that finds it back hands their rows out again. */
   private readonly waitingForRoot = new Set<string>();
   /** Per worktrees share, the worktree folders this node downloads (the `wanted` table, read once). */
@@ -282,11 +294,14 @@ export class NeedEngine {
     const entries = page.entries;
     const cursorAfter = page.more ? entries[entries.length - 1].seq : page.maxSeq;
     const generation = db.share(key)?.indexId;
+    // Worktrees the peer holds from this page on: decided before its rows land, re-decided here after (unshared).
+    const gained = this.rootsGained(key, peer, entries);
     let merged = 0;
     let relisted = false;
     for (let start = 0; ;) {
       if (this.closed || generation === undefined || !this.deps.share(key) || db.share(key)?.indexId !== generation) {
         if (merged) this.deps.localChanged(key);
+        if (gained.length) this.forgetHolds(key, peer);
         return { restart: true, stored: start, merged, cursor: since };
       }
       const deadline = performance.now() + this.sliceMs();
@@ -325,6 +340,7 @@ export class NeedEngine {
       await this.yieldNow();
     }
     if (merged) this.deps.localChanged(key);
+    for (const root of gained) await this.peerGained(key, peer, root);
     // A whole listing again (first pull, or after a reset): stored targets that only the forgotten rows explained are decided anew.
     if (relisted && this.isNeedActive(key)) this.recomputeNeed(key);
     return { restart: false, stored: entries.length, merged, cursor: cursorAfter };
@@ -333,6 +349,7 @@ export class NeedEngine {
   /** Drops what this node holds of one peer's index (rows, cursor, differences); the next pull starts at 0. */
   resetPeer(key: string, peer: string): void {
     this.deps.db.writeTx(() => this.deps.db.resetPeer(key, peer));
+    this.forgetHolds(key, peer);
     this.queueRefresh(key);
   }
 
@@ -400,10 +417,114 @@ export class NeedEngine {
     return localLive ? "only-here" : "only-there";
   }
 
+  /**
+   * A worktree file that differs only because one side does not hold its worktree is no difference. Only there: this
+   * node does not download that worktree (deferred). Only here: the peer holds nothing of it but its metadata, so it
+   * does not use it. 2026-12-11 such files were most of the Mac's differences: 1.8 of the 2.4 million with Contigos,
+   * 0.99 of the 1.15 million with the homeserver. Every status refresh and table grew with them. The pair is recorded
+   * in unshared_roots instead (one row per worktree folder), which keeps the digest check off while the indexes cannot agree.
+   */
+  private unshared(share: NeedShare, peer: string, path: string, remote: IndexEntry | undefined, kind: Kind | typeof HIDDEN_DIFF): boolean {
+    if (share.kind !== "worktrees") return false;
+    const root = worktreeRootOf(path);
+    if (root === undefined || hasSegment(path, (segment) => segment === ".joint-bob-worktree")) return false;
+    if (kind === "only-there") return !this.wantedOf(share.key).has(root);
+    return kind === "only-here" && remote === undefined && !this.holds(share.key, peer, root);
+  }
+
+  /** Whether the peer's index holds anything under the worktree folder `root` but its metadata (cached; pages keep it current). */
+  private holds(key: string, peer: string, root: string): boolean {
+    const id = `${key}\n${peer}\n${root}`;
+    let held = this.holdsCache.get(id);
+    if (held === undefined) { held = this.deps.db.remoteHolds(key, peer, root); this.holdsCache.set(id, held); }
+    return held;
+  }
+
+  private forgetHolds(key: string, peer: string): void {
+    const prefix = `${key}\n${peer}\n`;
+    for (const id of [...this.holdsCache.keys()]) if (id.startsWith(prefix)) this.holdsCache.delete(id);
+  }
+
+  /** Worktree folders a page brings the peer's first rows of (metadata aside), on a compared pair of a worktrees share. */
+  private rootsGained(key: string, peer: string, entries: readonly IndexEntry[]): string[] {
+    const share = this.deps.share(key);
+    if (share?.kind !== "worktrees" || this.deps.db.shadowClean(key, peer) === undefined) return [];
+    const roots = new Set<string>();
+    for (const entry of entries) {
+      const root = worktreeRootOf(entry.path);
+      if (root !== undefined && !hasSegment(entry.path, (segment) => segment === ".joint-bob-worktree")) roots.add(root);
+    }
+    return [...roots].filter((root) => !this.holds(key, peer, root));
+  }
+
+  /**
+   * The peer holds the worktree folder `root` now. When this node holds it too, this node's files there are differences
+   * again: each is decided anew, in time slices.
+   */
+  private async peerGained(key: string, peer: string, root: string): Promise<void> {
+    const { db } = this.deps;
+    this.holdsCache.set(`${key}\n${peer}\n${root}`, true);
+    if (!this.wantedOf(key).has(root)) return;
+    db.writeTx(() => db.deleteUnsharedRoot(key, peer, root));
+    const end = `${root}0`;
+    for (let after = `${root}/`; ;) {
+      const share = this.deps.share(key);
+      if (this.closed || !share || db.shadowClean(key, peer) === undefined) return;
+      const rows = db.entriesAfter(key, after, RECOMPUTE_CHUNK).filter((row) => row.path < end);
+      if (!rows.length) return;
+      const now = this.now();
+      db.writeTx(() => { for (const row of rows) this.evaluate(share, peer, row.path, row, db.remote(key, peer, row.path), now); });
+      if (rows.length < RECOMPUTE_CHUNK) return;
+      after = rows[rows.length - 1].path;
+      await this.yieldNow();
+    }
+  }
+
+  /**
+   * Once per worktrees share after the update that left unshared worktrees out of the differences: the rows stored before
+   * go, one worktree folder at a time (its only-there rows when this node does not download it, its only-here rows when
+   * the peer holds nothing of it), and each such pair gets its unshared_roots row.
+   */
+  private async dropUnsharedDiffs(key: string): Promise<void> {
+    const { db } = this.deps;
+    const marker = `unshared_diffs:${key}`;
+    if (db.meta(marker) === "1") return;
+    let removed = 0;
+    for (const peer of db.comparedPeers(key)) {
+      for (let from = ""; ;) {
+        const share = this.deps.share(key);
+        if (this.closed || !share || share.kind !== "worktrees") return;
+        if (this.recomputing.has(`${key}\n${peer}`) || db.shadowClean(key, peer) === undefined) break;
+        const path = db.firstDiffFrom(key, peer, from);
+        if (path === undefined) break;
+        const root = worktreeRootOf(path);
+        if (root === undefined) { from = `${path}\0`; continue; }
+        const notHere = !this.wantedOf(key).has(root);
+        const notThere = !this.holds(key, peer, root);
+        if (notHere || notThere) {
+          db.writeTx(() => {
+            if (notHere) removed += db.deleteDiffsUnder(key, peer, root, "only-there");
+            if (notThere) removed += db.deleteDiffsUnder(key, peer, root, "only-here");
+            db.addUnsharedRoot(key, peer, root);
+          });
+          await this.yieldNow();
+        }
+        from = `${root}0`;
+      }
+    }
+    if (this.closed) return;
+    db.writeTx(() => db.setMeta(marker, "1"));
+    if (removed) this.queueRefresh(key);
+  }
+
   /** Inside a writeTx: brings one path's difference row for one peer up to date; `since` keeps when it started. */
   private evaluate(share: NeedShare, peer: string, path: string, local: IndexEntry | undefined, remote: IndexEntry | undefined, now: number): void {
     const { db } = this.deps;
-    const kind = this.differenceKind(share, path, local, remote);
+    let kind = this.differenceKind(share, path, local, remote);
+    if (kind !== null && kind !== HIDDEN_DIFF && this.unshared(share, peer, path, remote, kind)) {
+      db.addUnsharedRoot(share.key, peer, worktreeRootOf(path)!);
+      kind = null;
+    }
     const existing = db.diff(share.key, peer, path);
     if (kind === null) {
       if (existing) { db.deleteDiff(share.key, peer, path); this.queueRefresh(share.key); }
@@ -473,6 +594,13 @@ export class NeedEngine {
     const peers = new Set(only !== undefined ? [only] : [...members, ...db.comparedPeers(key)]);
     // After a scan: a restart lost the settle timer, and the kept counts wait for this look.
     if (only === undefined) this.queueRefresh(key);
+    if (share.kind === "worktrees" && !this.unsharedChecked.has(key)) {
+      this.unsharedChecked.add(key);
+      const run: Promise<void> = this.dropUnsharedDiffs(key).catch((error: unknown) => {
+        if (!this.closed) this.deps.warn?.(`fileSync:${key}:diffs`, `File sync could not clear differences of unshared worktrees in ${key}: ${(error as Error).message}`);
+      }).finally(() => this.running.delete(run));
+      this.running.add(run);
+    }
     for (const peer of peers) {
       const id = `${key}\n${peer}`;
       const tracked = db.shadowClean(key, peer) !== undefined;
@@ -833,7 +961,11 @@ export class NeedEngine {
     const roots = this.wantedOf(key);
     if (roots.has(root)) return false;
     const { db } = this.deps;
-    db.writeTx(() => db.addWanted(key, root, this.now()));
+    db.writeTx(() => {
+      db.addWanted(key, root, this.now());
+      // Peers that hold it share it with this node now: what was left out is decided again below.
+      for (const peer of db.comparedPeers(key)) if (this.holds(key, peer, root)) db.deleteUnsharedRoot(key, peer, root);
+    });
     roots.add(root);
     const end = `${root}0`;
     const seen = new Set<string>();
@@ -1209,11 +1341,15 @@ export class NeedEngine {
     const { db } = this.deps;
     const now = this.now();
     const limit = Math.max(0, Math.floor(options.limit));
-    // Waiting for disk space: offered again once its time came (the transfer checks the space before it starts).
-    const due = db.blockedDue(now);
-    if (due.length) {
+    // Waiting for disk space: offered again once its time came and the disk has room (the transfer checks each item's
+    // space before it starts). Still no room: the rows stay as they are, and the disk is looked at again in a minute.
+    let roomRetryAt: number | undefined;
+    for (const key of this.deps.shareKeys?.() ?? [...this.ready.keys()]) {
+      if (!db.hasBlockedDue(key, now)) continue;
+      if (this.deps.roomFor?.(key) === false) { roomRetryAt = now + DISK_ROOM_RETRY_MS; continue; }
+      const due = db.blockedDue(now, key);
       db.writeTx(() => { for (const row of due) db.updateNeed(row.share, row.path, { blocked: false, blockedAt: null, nextAt: 0, lastError: null }); });
-      for (const row of due) this.touchNeed(row.share);
+      this.touchNeed(key);
     }
     const only = options.shares ? new Set(options.shares) : undefined;
     const active = new Map<string, NeedShare>();
@@ -1228,7 +1364,8 @@ export class NeedEngine {
     for (const item of options.inFlight ?? []) inFlight.add(typeof item === "string" ? item : `${item.share}\n${item.path}`);
     const available = options.availablePeers ? new Set(options.availablePeers) : undefined;
     const items: NeedItem[] = [];
-    const nextRetryAt = db.nextNeedRetry(now);
+    const retryAt = db.nextNeedRetry(now);
+    const nextRetryAt = retryAt === undefined ? roomRetryAt : roomRetryAt === undefined ? retryAt : Math.min(retryAt, roomRetryAt);
     const result = () => nextRetryAt === undefined ? { items } : { items, nextRetryAt };
     if (!limit || !active.size) return result();
     const skip = (row: NeedRow & { share: string }) => !active.has(row.share) || row.nextAt > now || inFlight.has(`${row.share}\n${row.path}`);

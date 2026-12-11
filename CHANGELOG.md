@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.368.4 — 2026-12-11
+
+- **Downloads waiting for disk space no longer churn every minute:** when the disk is below file sync's floor (1% of the disk), every download waiting for space used to be released, offered, refused and blocked again each minute. On 2026-12-11 that was all 30,600 queued downloads on the Mac, about 60,000 row writes a minute. They now stay as they are until the disk has room, which is checked once a minute.
+- **Worktrees only one machine holds no longer count as differences:**
+  - A worktree file that differs only because one machine doesn't download that worktree is no longer listed as a difference. It's counted again once both machines hold the worktree.
+  - These were most of the Mac's differences: 1.8 of the 2.4 million against Contigos, and 0.99 of the 1.15 million against the homeserver.
+  - After this update, the rows stored before go once, one worktree at a time. Settings → File sync then shows only differences in worktrees both machines use.
+- **Slow database work shows up in the performance log:** any database statement or file-sync transaction that takes 500 ms or more is now a `slow_operation` line (`nodeDb.query`, `fileSync.query`, `fileSync.transaction`), naming the statement and the function that issued it. On 2026-12-11 a count fixed a month earlier came back when its table grew fourfold, and nothing showed it until the app felt slow.
+- **Scale guards for the hot paths:** a new test runs the status refresh and the transfer loop's look at its queue at two table sizes, ten times apart, and fails if the cost grows with the table. The code from before 2.367.40 fails it (264 ms became 2,642 ms; 1.5 s became 26 s), and so does main before this release.
+
 ## 2.368.3 — 2026-12-11
 
 - **Handing a project to another machine no longer fails when the project is also shared into a cluster that machine is not in:** the new owner refused it with "Unknown cluster: …". It now keeps the shares into the clusters it belongs to and leaves the others out, as intended.
