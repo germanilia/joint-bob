@@ -185,6 +185,8 @@ window.addEventListener("joint-bob-server-answered", () => {
 
 /** Every other error carries its report: the failed calls, their answers and what the page was showing, to send to whoever helps. */
 toast.error = (message, { kind = "toast", detail = message } = {}) => {
+  // Requests still in flight at sign-out come back 401: the sign-in screen already says it.
+  if (!state.authenticated && message.endsWith(": Unauthorized")) return undefined;
   if (message.includes(NO_RESPONSE)) return connectionLost(message.includes(UNCERTAIN_WRITE));
   const node = toast(message, 8000, "error");
   if (node.querySelector(".toast-report")) return node;

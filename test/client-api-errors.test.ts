@@ -330,6 +330,7 @@ test("authentication handling and successful responses remain unchanged", async 
   const unauthorized = client(async () => Response.json({ error: "Sign in required" }, { status: 401 }));
   await assert.rejects(unauthorized.api("/api/projects"), /Sign in required/);
   assert.equal(unauthorized.signedOut(), true);
+  assert.deepEqual([unauthorized.alerts, unauthorized.logs], [[], []], "the sign-in screen is the only message for a signed-out request");
   const signIn = client(async () => Response.json({ error: "Invalid credentials" }, { status: 401 }));
   await assert.rejects(signIn.api("/api/auth/login", { method: "POST" }));
   assert.equal(signIn.signedOut(), false);
