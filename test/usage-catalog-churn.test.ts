@@ -22,6 +22,14 @@ test("a conversation's missing-usage count is read through an index, not a scan 
   assert.ok(plan.some((row) => /usage_inventory_conversation/.test(row.detail)), JSON.stringify(plan));
 });
 
+// 2026-12-12: a list shows each sub-agent run's usage by its session id alone. The catalogue's key starts with the engine,
+// so each count read every row of the project (4,475 in the biggest), for every sub-agent run on every list rebuild.
+test("a sub-agent run's missing-usage count is read through an index, not a scan of the project", () => {
+  const plan = db.prepare("EXPLAIN QUERY PLAN SELECT COUNT(*) count FROM usage_inventory i WHERE i.project_id IN (?) AND i.usage_status IN ('missing','unavailable') AND i.session_id=?")
+    .all("p", "s") as Array<{ detail: string }>;
+  assert.ok(plan.some((row) => /usage_inventory_session \(project_id=\? AND session_id=\?\)/.test(row.detail)), JSON.stringify(plan));
+});
+
 test("a catalogue change drops only the totals of the conversations it touches", (t) => {
   const project = "churn-project";
   t.after(() => { db.exec(`DELETE FROM usage_inventory WHERE project_id='${project}'`); clearUsageTotalsCache(); });

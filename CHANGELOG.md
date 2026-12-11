@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.20 — 2026-12-12
+
+- **Sub-agent usage in conversation lists is read through an index:** each sub-agent run's usage check read every usage row of its project (up to about 4,500). It ran for every sub-agent run each time a list was rebuilt.
+
 ## 2.368.19 — 2026-12-12
 
 - **Twin transcript checks are cheaper:** when a twin asked which transcripts a shared project has, each transcript took four file checks. It now takes one, plus one per folder. Links leading out of an agent's folder are still refused.
