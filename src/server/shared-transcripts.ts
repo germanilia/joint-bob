@@ -653,6 +653,9 @@ async function sendTranscriptNotice(projectId:string|undefined):Promise<void>{
   await signedPeerPost(peer,'/api/cluster/v2/transcripts/changed',projectId?{projectIds:[projectId]}:{all:true}).catch(()=>undefined);
  }));
 }
+/** A large project's inventory (thousands of conversations) takes the owner up to 15 s to build and
+    then crosses a relay; 30 s for the whole answer failed Contigos and Joint Bob on every pass. */
+const INVENTORY_PULL_TIMEOUT_MS=2*60*1000;
 const pulledAt=new Map<string,number>();
 export function resetSharedTranscriptPulls():void{pulledAt.clear();}
 async function runSharedTranscripts():Promise<void>{
@@ -667,7 +670,7 @@ async function runSharedTranscripts():Promise<void>{
   pulledAt.set(key,Date.now());changed.delete(key);
   const target='/api/cluster/v2/transcripts?'+new URLSearchParams({projectId});
   // A peer known to be down is skipped until its next probe instead of waited on.
-  const payload=inventorySchema.parse(await(await whilePeerOptional(()=>peerGet(peer,target))).json());
+  const payload=inventorySchema.parse(await(await whilePeerOptional(()=>peerGet(peer,target,{},AbortSignal.timeout(INVENTORY_PULL_TIMEOUT_MS)))).json());
   // A conversation its owner no longer offers (deleted there, or no longer shared) has nothing left to settle.
   const offered=new Set(payload.entries.map(entry=>`${entry.engine}\n${entry.sessionId}`));
   for(const row of db.prepare('SELECT engine,session_id sessionId FROM cluster_v2_transcript_conflicts WHERE peer_id=? AND project_id=?').all(peer.nodeId,projectId) as unknown as Array<{engine:string;sessionId:string}>)
