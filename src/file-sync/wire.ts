@@ -12,6 +12,11 @@ import { FILE, SYMLINK, type IndexEntry, type Vector } from "./types.js";
 export const FILES_API = "/api/cluster/v2/files";
 export const INDEX_CONTENT_TYPE = "application/x-joint-bob-index+gzip";
 export const INDEX_PAGE_LIMIT = 5000;
+/**
+ * Forget records one page carries at most. A window with more (a rule that newly ignores a large folder) is served
+ * the old way instead: prunedBelow above the caller's cursor, so it lists the index again.
+ */
+export const FORGET_LIMIT = 5000;
 /** Uncompressed ceiling for one index page (5,000 entries are ~2 MB); guards gunzip. */
 export const INDEX_PAGE_MAX_BYTES = 64 * 1024 * 1024;
 export const FETCH_ITEM_LIMIT = 256;
@@ -113,8 +118,16 @@ const indexPageHeader = z.object({
   rulesHash: hex64.optional(),
   entries: z.array(z.unknown()).max(INDEX_PAGE_LIMIT),
   more: z.boolean(),
+  /**
+   * Paths that left the index without a tombstone in this page's window, with the seq they left at (additive: only a
+   * caller that asks with forget=1 gets them, and then prunedBelow counts pruned records only).
+   */
+  forgotten: z.array(z.object({ path: relativePathSchema, seq: safeInt })).max(FORGET_LIMIT).optional(),
 });
-export interface IndexPage { indexId: string; maxSeq: number; digest: string; prunedBelow: number; builtinSince: number | null; rulesHash?: string; entries: IndexEntry[]; more: boolean }
+export interface IndexPage {
+  indexId: string; maxSeq: number; digest: string; prunedBelow: number; builtinSince: number | null; rulesHash?: string; entries: IndexEntry[]; more: boolean;
+  forgotten?: Array<{ path: string; seq: number }>;
+}
 
 export function parseIndexPage(value: unknown): IndexPage {
   const parsed = indexPageHeader.safeParse(value);

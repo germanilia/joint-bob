@@ -9,7 +9,7 @@ import { joinInside } from "./paths.js";
 import { FILE_SYNC_MIN_PROTOCOL, FILE_SYNC_PROTOCOL, LEGACY_SHARES_FIELDS, type ConfigureArgs, type FilesEndpoint, type ServeAnswer, type ShareSpec } from "./protocol.js";
 import { FILE, shareKey, type Clock, type ShareKind, type ShareState } from "./types.js";
 import {
-  changedBodySchema, fetchBodySchema, fileBodySchema, indexIdSchema, indexQuerySchema, INDEX_CONTENT_TYPE, NOT_SHARED_ERROR, statusBodySchema, toWire,
+  changedBodySchema, fetchBodySchema, fileBodySchema, FORGET_LIMIT, indexIdSchema, indexQuerySchema, INDEX_CONTENT_TYPE, NOT_SHARED_ERROR, statusBodySchema, toWire,
   type SharesAnswer, type StatusAnswer,
 } from "./wire.js";
 
@@ -177,18 +177,27 @@ export function createFilesService(deps: ServiceDeps): FilesService {
     const known = query.indexId !== undefined ? indexIdSchema.safeParse(query.indexId) : undefined;
     const served = authorized(peer, parsed.projectId, parsed.kind);
     const key = served.spec.key;
+    // Not in indexQuerySchema either: the caller drops the rows of paths that left without a tombstone by their forget
+    // records, so such a path needs no new listing of the whole index (2.368.5).
+    const forget = query.forget === "1";
     // One snapshot: rows and the maxSeq they are paired with, so `more ? last.seq : maxSeq` can never skip a row committed in between.
-    const { rows, share } = db.readTx(() => {
+    const { rows, share, forgotten } = db.readTx(() => {
       const rows = db.entriesSince(key, parsed.since, parsed.limit + 1);
       deps.hooks?.indexSnapshot?.();
-      return { rows, share: db.share(key) };
+      const share = db.share(key);
+      // The page's window is (since, its cursor]; a listing from 0 holds no row to forget.
+      const until = rows.length > parsed.limit ? rows[parsed.limit - 1].seq : share?.maxSeq ?? 0;
+      const forgotten = forget && share && parsed.since > 0 ? db.forgottenBetween(key, parsed.since, until, FORGET_LIMIT + 1) : [];
+      return { rows, share, forgotten };
     });
     if (!share) throw notShared();
     const more = rows.length > parsed.limit;
     const entries = more ? rows.slice(0, parsed.limit) : rows;
+    // More forget records than a page carries: this page is served the old way, and the caller lists the index again.
+    const forgets = forget && forgotten.length <= FORGET_LIMIT;
     const head = JSON.stringify({
-      indexId: share.indexId, maxSeq: share.maxSeq, digest: share.digest, prunedBelow: share.prunedBelow, builtinSince: share.builtinSince,
-      rulesHash: served.rulesHash, more,
+      indexId: share.indexId, maxSeq: share.maxSeq, digest: share.digest, prunedBelow: forgets ? share.recordsPrunedBelow : share.prunedBelow,
+      builtinSince: share.builtinSince, rulesHash: served.rulesHash, more, ...(forgets && forgotten.length ? { forgotten } : {}),
     });
     // The rows are one snapshot already; encoding them goes in slices and compression on zlib's pool, so a
     // 5,000-entry page does not hold up the worker's other requests and scans (§5.1).

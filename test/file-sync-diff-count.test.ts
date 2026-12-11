@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { FileSyncDb, HIDDEN_DIFF, SCHEMA_VERSION } from "../src/file-sync/db.js";
+import { FileSyncDb, HIDDEN_DIFF, MIGRATIONS, SCHEMA_VERSION } from "../src/file-sync/db.js";
 import { COUNTED_DIFFERENCES, NeedEngine, type NeedShare } from "../src/file-sync/need.js";
 
 const SHARE = "worktrees:p1";
@@ -51,9 +51,11 @@ test("a file-sync database from before the counting index gains it when opened",
   const dir = mkdtempSync(path.join(os.tmpdir(), "jb-fs-diff-index-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, "file-sync.db");
-  new FileSyncDb(file, "node-b").close();
+  // A database as schema 6 left it: the migrations before the counting index, and nothing after.
   const raw = new DatabaseSync(file);
-  raw.exec("DROP INDEX diffs_counted; UPDATE meta SET value = '6' WHERE key = 'schema_version'");
+  raw.exec("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)");
+  for (const script of MIGRATIONS.slice(0, 6)) raw.exec(script);
+  raw.exec("INSERT INTO meta VALUES ('schema_version', '6'), ('node_id', 'node-b')");
   raw.close();
   const db = new FileSyncDb(file, "node-b");
   t.after(() => db.close());

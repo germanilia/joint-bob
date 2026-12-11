@@ -92,6 +92,14 @@ test("index pages round-trip through gzip", async () => {
   assert.deepEqual(await decodeIndexPage(body), original);
 });
 
+test("forget records ride on a page: normalized paths, refused when malformed, absent from older pages", async () => {
+  const original = page([entry({ path: "b", seq: 9 })], { forgotten: [{ path: "gone/a.txt", seq: 8 }] });
+  assert.deepEqual(await decodeIndexPage(await encodeIndexPage(original)), original);
+  assert.equal(parseIndexPage(page([])).forgotten, undefined, "a page from a node without forget records");
+  assert.throws(() => parseIndexPage({ ...page([]), forgotten: [{ path: "../outside", seq: 3 }] }), WireError);
+  assert.throws(() => parseIndexPage({ ...page([]), forgotten: [{ path: "a", seq: -1 }] }), WireError);
+});
+
 test("decodeIndexPage refuses bodies that inflate past the limit", async () => {
   const body = await encodeIndexPage(page([entry()]));
   await assert.rejects(decodeIndexPage(body, 64), /too large/);

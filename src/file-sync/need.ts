@@ -26,6 +26,8 @@ const RECOMPUTE_CHUNK = 500;
  * worktree pairs of 0.5–2.4 million rows in full kept the user's Mac reading 130–160 MB/s (2026-12-11).
  */
 export const COUNTED_DIFFERENCES = 10_000;
+/** Differences one transaction of the unshared-worktrees cleanup removes. */
+const UNSHARED_BATCH = 2_000;
 /** How soon a disk below its floor is looked at again while rows wait for its space. */
 export const DISK_ROOM_RETRY_MS = 60_000;
 
@@ -210,6 +212,10 @@ function checkPage(since: number, page: IndexPage): void {
     previous = entry.seq;
   }
   if (page.more && !page.entries.length) throw new WireError("Index page says there is more but holds nothing");
+  const until = page.more ? previous : page.maxSeq;
+  for (const record of page.forgotten ?? []) {
+    if (record.seq <= since || record.seq > until) throw new WireError("Index page forget records are outside its window");
+  }
 }
 
 function picked(entry: IndexEntry | undefined): DifferenceItem["local"] {
@@ -294,6 +300,9 @@ export class NeedEngine {
     const entries = page.entries;
     const cursorAfter = page.more ? entries[entries.length - 1].seq : page.maxSeq;
     const generation = db.share(key)?.indexId;
+    // Paths that left the peer's index without a tombstone since our cursor: their rows go, one each. Before forget
+    // records the peer raised prunedBelow and every node listed its whole index again: 1.3 million rows on 2026-12-11.
+    if (since > 0 && page.forgotten?.length) this.forget(key, peer, page.forgotten);
     // Worktrees the peer holds from this page on: decided before its rows land, re-decided here after (unshared).
     const gained = this.rootsGained(key, peer, entries);
     let merged = 0;
@@ -344,6 +353,23 @@ export class NeedEngine {
     // A whole listing again (first pull, or after a reset): stored targets that only the forgotten rows explained are decided anew.
     if (relisted && this.isNeedActive(key)) this.recomputeNeed(key);
     return { restart: false, stored: entries.length, merged, cursor: cursorAfter };
+  }
+
+  /** Rows of the peer's index whose path left it without a tombstone go, and the paths are decided again without them. */
+  private forget(key: string, peer: string, records: ReadonlyArray<{ path: string; seq: number }>): void {
+    const { db } = this.deps;
+    let merged = 0;
+    db.writeTx(() => {
+      const reconciler = this.reconciler(key, this.now());
+      for (const { path, seq } of records) {
+        const row = db.remote(key, peer, path);
+        if (!row || row.seq >= seq) continue;
+        db.deleteRemote(key, peer, path);
+        reconciler.reconcile(path);
+      }
+      merged = reconciler.finish();
+    });
+    if (merged) this.deps.localChanged(key);
   }
 
   /** Drops what this node holds of one peer's index (rows, cursor, differences); the next pull starts at 0. */
@@ -499,15 +525,24 @@ export class NeedEngine {
         if (path === undefined) break;
         const root = worktreeRootOf(path);
         if (root === undefined) { from = `${path}\0`; continue; }
-        const notHere = !this.wantedOf(key).has(root);
-        const notThere = !this.holds(key, peer, root);
-        if (notHere || notThere) {
+        // In batches, each decided anew: one worktree held 1.2 s of deletes in a single transaction (2.368.4).
+        for (;;) {
+          if (this.closed || this.recomputing.has(`${key}\n${peer}`) || db.shadowClean(key, peer) === undefined) break;
+          const notHere = !this.wantedOf(key).has(root);
+          const notThere = !this.holds(key, peer, root);
+          if (!notHere && !notThere) break;
+          let full = false;
           db.writeTx(() => {
-            if (notHere) removed += db.deleteDiffsUnder(key, peer, root, "only-there");
-            if (notThere) removed += db.deleteDiffsUnder(key, peer, root, "only-here");
+            for (const kind of [notHere ? "only-there" : undefined, notThere ? "only-here" : undefined]) {
+              if (!kind) continue;
+              const gone = db.deleteDiffsUnder(key, peer, root, kind, UNSHARED_BATCH);
+              removed += gone;
+              full ||= gone === UNSHARED_BATCH;
+            }
             db.addUnsharedRoot(key, peer, root);
           });
           await this.yieldNow();
+          if (!full) break;
         }
         from = `${root}0`;
       }
@@ -1511,6 +1546,7 @@ export class NeedEngine {
             const now = this.now();
             let maxSeq = db.share(key)!.maxSeq;
             let dropped = false;
+            const forgotten: string[] = [];
             const needs = this.needActive(share);
             while (done < paths.length) {
               if (done > 0 && done % CLOCK_EVERY === 0 && performance.now() >= deadline) break;
@@ -1544,10 +1580,11 @@ export class NeedEngine {
                 ({ target, decision } = decideGlobal(local, [...rows.values()]));
               } else if (current?.deleted && target?.deleted && (target === current || weakVersion(rows, target.version))
                 && [...rows.values()].some((remote) => !remote.deleted && !share.ignored(path, remote.type === DIRECTORY) && !sameContent({ ...current, deleted: false }, remote))) {
-                // A local tombstone of other content would delete a peer's file: it leaves the index. Peers learn of it like
-                // of a prune (prunedBelow above their cursors makes them list again and forget it); the file comes here.
+                // A local tombstone of other content would delete a peer's file: it leaves the index. Peers learn of it by its
+                // forget record, or like of a prune (prunedBelow above their cursors makes them list again); the file comes here.
                 db.deleteEntry(key, path);
                 dropped = true;
+                forgotten.push(path);
                 wrote++;
                 local = undefined;
                 ({ target, decision } = decideGlobal(undefined, [...rows.values()]));
@@ -1556,6 +1593,7 @@ export class NeedEngine {
               if (needs) this.updateNeed(share, path, local, rows, true);
             }
             if (dropped) maxSeq += 1;
+            for (const path of forgotten) db.putForgotten(key, path, maxSeq, now);
             if (wrote) db.updateShare(key, { maxSeq, ...(dropped ? { prunedBelow: maxSeq } : {}) });
           });
           merged += wrote;

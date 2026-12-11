@@ -978,6 +978,7 @@ export class ShareScanner {
     const written: string[] = [];
     const moved: Array<{ path: string; before: LocalEntry | undefined; after: LocalEntry | undefined }> = [];
     let dropped = 0;
+    const droppedPaths: string[] = [];
     db.writeTx(() => {
       const share = db.share(key)!;
       let maxSeq = share.maxSeq;
@@ -991,7 +992,7 @@ export class ShareScanner {
         const row = db.entry(key, change.path);
         if ((row?.seq ?? null) !== change.expect) { run.conflicts.add(row?.fsName ?? change.path); continue; }
         if (change.kind === "drop") {
-          if (row) { digest.change(row, undefined); count(row, -1); db.deleteEntry(key, change.path); moved.push({ path: change.path, before: row, after: undefined }); dropped += 1; }
+          if (row) { digest.change(row, undefined); count(row, -1); db.deleteEntry(key, change.path); moved.push({ path: change.path, before: row, after: undefined }); dropped += 1; droppedPaths.push(change.path); }
           continue;
         }
         if (change.kind === "touch") {
@@ -1019,6 +1020,8 @@ export class ShareScanner {
       // a seq without a row, and prunedBelow above every cursor, which makes them list the index again from 0
       // and lose the rows it no longer has (§5.4) instead of keeping a live row nobody will ever send again.
       const prunedBelow = dropped ? ++maxSeq : share.prunedBelow;
+      // Peers that take forget records drop just these rows, at that seq; the others list the index again (prunedBelow).
+      for (const path of droppedPaths) db.putForgotten(key, path, maxSeq, now);
       db.updateShare(key, { maxSeq, digest: digest.toString(), liveFiles, liveBytes, prunedBelow });
     });
     run.errorOps.clear();
@@ -1109,22 +1112,35 @@ export class ShareScanner {
     if (peers.some((peer) => !acks.has(peer))) return 0;
     const acknowledged = peers.reduce((min, peer) => Math.min(min, acks.get(peer)!), Number.MAX_SAFE_INTEGER);
     const retention = this.ctx.kind === "worktrees" ? this.options.worktreeTombstoneRetentionMs : this.options.tombstoneRetentionMs;
-    const rows = db.prunableTombstones(this.ctx.key, acknowledged, this.now() - retention, PRUNE_PAGE);
-    if (!rows.length) return 0;
+    const before = this.now() - retention;
+    // Forget records go by the same rule; a peer below one that went lists the index again, as below a pruned tombstone.
+    let records = share.recordsPrunedBelow;
+    const forgotten = db.prunableForgotten(this.ctx.key, acknowledged, before, PRUNE_PAGE);
+    for (let start = 0; start < forgotten.length; start += PRUNE_BATCH) {
+      const batch = forgotten.slice(start, start + PRUNE_BATCH);
+      records = batch.reduce((max, row) => Math.max(max, row.seq), records);
+      db.writeTx(() => {
+        for (const row of batch) db.deleteForgotten(this.ctx.key, row.path);
+        db.updateShare(this.ctx.key, { recordsPrunedBelow: records });
+      });
+    }
+    const rows = db.prunableTombstones(this.ctx.key, acknowledged, before, PRUNE_PAGE);
+    if (!rows.length) return forgotten.length;
     const holders = [...new Set([...peers, ...db.cursors(this.ctx.key).map((cursor) => cursor.peer)])];
     let highest = share.prunedBelow;
     for (let start = 0; start < rows.length; start += PRUNE_BATCH) {
       const batch = rows.slice(start, start + PRUNE_BATCH);
       highest = batch.reduce((max, row) => Math.max(max, row.seq), highest);
+      records = batch.reduce((max, row) => Math.max(max, row.seq), records);
       db.writeTx(() => {
         for (const row of batch) {
           db.deleteEntry(this.ctx.key, row.path);
           for (const peer of holders) db.deleteRemoteTombstone(this.ctx.key, peer, row.path);
         }
-        db.updateShare(this.ctx.key, { prunedBelow: highest });
+        db.updateShare(this.ctx.key, { prunedBelow: highest, recordsPrunedBelow: records });
       });
     }
-    return rows.length;
+    return Math.max(rows.length, forgotten.length);
   }
 
   // ---- .gitignore option, replaced-root count, builtin housekeeping ----

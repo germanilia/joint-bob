@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.368.5 — 2026-12-11
+
+- **A newly ignored file no longer makes other machines re-download a whole file list:**
+  - When a file a machine had already shared became ignored (for example after a new ignore rule), the machine signalled its peers that records were missing. Every peer then downloaded that folder's entire file list again and recalculated everything.
+  - On 2026-12-11 one such reset meant re-pulling 1.3 million entries from the homeserver, at about 110 a second.
+  - Machines now send a small "forget this file" record instead, and each peer removes just that one entry.
+  - Machines on older versions keep the old behavior until they update.
+  - A change that ignores more than 5,000 files at once still triggers a full re-download.
+- **The one-time cleanup from 2.368.4 works in small steps:** it removed the stored differences of a worktree in one go, which held file sync for up to 1.2 s at a time (the new slow-query log showed it). It now works 2,000 rows at a time.
+
 ## 2.368.4 — 2026-12-11
 
 - **Downloads waiting for disk space no longer churn every minute:** when the disk is below file sync's floor (1% of the disk), every download waiting for space used to be released, offered, refused and blocked again each minute. On 2026-12-11 that was all 30,600 queued downloads on the Mac, about 60,000 row writes a minute. They now stay as they are until the disk has room, which is checked once a minute.

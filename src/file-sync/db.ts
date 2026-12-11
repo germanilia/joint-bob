@@ -13,7 +13,7 @@ import { bump, raiseClock } from "./vectors.js";
    schema from a newer release is dropped and rebuilt rather than migrated down. The node clock in
    meta is the one value kept across such a rebuild: counters must never go back. */
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 /** Index entry plus what only this node needs: the on-disk spelling and the stat fingerprint. */
 export interface LocalEntry extends IndexEntry {
@@ -43,8 +43,16 @@ export interface ShareRow {
   liveFiles: number;
   liveBytes: number;
   builtinSince: number | null;
-  /** The highest seq of a pruned tombstone: a peer whose cursor is below it may have missed a delete. */
+  /**
+   * The highest seq of a pruned tombstone, or of a row that left without one: a peer whose cursor is below it may have
+   * missed a delete, so it lists the index again. Served to peers that do not take forget records.
+   */
   prunedBelow: number;
+  /**
+   * The highest seq of a pruned tombstone or forget record, the only records a peer that takes forget records can
+   * miss. A row that leaves without a tombstone raises prunedBelow, not this: such peers get its forget record.
+   */
+  recordsPrunedBelow: number;
   rulesHash: string | null;
   /** A replaced-looking root waiting for confirmation (§5.2.1). */
   pendingDev: number | null;
@@ -187,6 +195,16 @@ export const MIGRATIONS: ReadonlyArray<string> = [
   CREATE INDEX IF NOT EXISTS need_blocked_due ON need(share, next_at) WHERE blocked = 1 AND next_at > 0;
   CREATE TABLE IF NOT EXISTS unshared_roots(share TEXT NOT NULL, peer TEXT NOT NULL, root TEXT NOT NULL, PRIMARY KEY(share, peer, root)) WITHOUT ROWID;
   `,
+  // 9: forget records. A row that leaves the index without a tombstone (a rule now ignores its path) used to raise
+  // prunedBelow above every cursor, so every peer listed the whole index again: 1.3 million rows for one worktrees
+  // share on 2026-12-11, at about 110 rows a second. Its path is kept here with the seq it left at, and peers that
+  // take forget records drop just that row. records_pruned_below starts where prunedBelow is, so nothing lists again.
+  `
+  CREATE TABLE IF NOT EXISTS forgotten(share TEXT NOT NULL, path TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(share, path)) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS forgotten_seq ON forgotten(share, seq);
+  ALTER TABLE shares ADD COLUMN records_pruned_below INTEGER NOT NULL DEFAULT 0;
+  UPDATE shares SET records_pruned_below = pruned_below;
+  `,
 ];
 
 /**
@@ -198,8 +216,8 @@ export const HIDDEN_DIFF = "ignored";
 /** A worktree's own metadata folder (worktree-filters.ts WORKTREE_META_DIR), which reaches every node that shares the worktrees. */
 const WORKTREE_META = ".joint-bob-worktree";
 
-const INDEX_TABLES = ["shares", "entries", "remote", "cursors", "acks", "need", "diffs", "shadow_clean", "errors", "nonces", "trash_index", "wanted", "unshared_roots"];
-const SHARE_TABLES = ["entries", "remote", "cursors", "acks", "need", "diffs", "shadow_clean", "errors", "wanted", "unshared_roots"];
+const INDEX_TABLES = ["shares", "entries", "remote", "cursors", "acks", "need", "diffs", "shadow_clean", "errors", "nonces", "trash_index", "wanted", "unshared_roots", "forgotten"];
+const SHARE_TABLES = ["entries", "remote", "cursors", "acks", "need", "diffs", "shadow_clean", "errors", "wanted", "unshared_roots", "forgotten"];
 
 type Row = Record<string, unknown>;
 
@@ -217,7 +235,7 @@ function toEntry(row: Row): LocalEntry {
 const SHARE_FIELDS: Record<keyof ShareRow, string> = {
   share: "share", projectId: "project_id", kind: "kind", root: "root", indexId: "index_id", maxSeq: "max_seq", rootDev: "root_dev",
   rootIno: "root_ino", fullScanAt: "full_scan_at", watchState: "watch_state", scanError: "scan_error", digest: "digest",
-  liveFiles: "live_files", liveBytes: "live_bytes", builtinSince: "builtin_since", prunedBelow: "pruned_below", rulesHash: "rules_hash",
+  liveFiles: "live_files", liveBytes: "live_bytes", builtinSince: "builtin_since", prunedBelow: "pruned_below", recordsPrunedBelow: "records_pruned_below", rulesHash: "rules_hash",
   pendingDev: "pending_dev", pendingIno: "pending_ino",
 };
 
@@ -499,9 +517,9 @@ export class FileSyncDb {
    */
   resetGeneration(key: string, indexId: string, identity: { dev: number; ino: number } | null, builtinSince: number | null = null): void {
     this.requireTx();
-    for (const table of ["entries", "diffs", "shadow_clean", "unshared_roots", "errors", "need", "acks"]) this.statement(`DELETE FROM ${table} WHERE share = ?`).run(key);
+    for (const table of ["entries", "diffs", "shadow_clean", "unshared_roots", "forgotten", "errors", "need", "acks"]) this.statement(`DELETE FROM ${table} WHERE share = ?`).run(key);
     this.updateShare(key, {
-      indexId, maxSeq: 0, digest: EMPTY_DIGEST, liveFiles: 0, liveBytes: 0, prunedBelow: 0, fullScanAt: null, scanError: null,
+      indexId, maxSeq: 0, digest: EMPTY_DIGEST, liveFiles: 0, liveBytes: 0, prunedBelow: 0, recordsPrunedBelow: 0, fullScanAt: null, scanError: null,
       rootDev: identity?.dev ?? null, rootIno: identity?.ino ?? null, pendingDev: null, pendingIno: null, builtinSince,
     });
   }
@@ -620,6 +638,39 @@ export class FileSyncDb {
       share, peer, entry.path, entry.type, entry.size, entry.mtimeMs, entry.mode, entry.sha256, entry.target, entry.deleted ? 1 : 0,
       JSON.stringify(entry.version), entry.modifiedBy, entry.seq,
     );
+  }
+
+  /** One row of a peer's index goes (its forget record arrived: the path left that index without a tombstone). */
+  deleteRemote(share: string, peer: string, relative: string): void {
+    this.requireTx();
+    this.statement("DELETE FROM remote WHERE share = ? AND peer = ? AND path = ?").run(share, peer, relative);
+  }
+
+  /** The path left this index without a tombstone at `seq`: peers that held its row forget it (§5.4, forget records). */
+  putForgotten(share: string, relative: string, seq: number, at: number): void {
+    this.requireTx();
+    this.statement("INSERT INTO forgotten(share, path, seq, at) VALUES (?, ?, ?, ?) ON CONFLICT(share, path) DO UPDATE SET seq = excluded.seq, at = excluded.at")
+      .run(share, relative, seq, at);
+  }
+
+  /**
+   * Forget records with since < seq <= until, in seq order: the ones a page for that window carries. A path that has a
+   * row again was indexed after it left (a drop deletes the row), so its row says all there is.
+   */
+  forgottenBetween(share: string, since: number, until: number, limit: number): Array<{ path: string; seq: number }> {
+    return this.statement(`SELECT f.path AS path, f.seq AS seq FROM forgotten f INDEXED BY forgotten_seq WHERE f.share = ? AND f.seq > ? AND f.seq <= ?
+      AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.share = f.share AND e.path = f.path) ORDER BY f.seq LIMIT ?`).all(share, since, until, limit) as Array<{ path: string; seq: number }>;
+  }
+
+  /** Forget records every peer acknowledged and older than the retention, like tombstones (scanner pruneTombstones). */
+  prunableForgotten(share: string, maxSeq: number, before: number, limit: number): Array<{ path: string; seq: number }> {
+    return this.statement("SELECT path, seq FROM forgotten INDEXED BY forgotten_seq WHERE share = ? AND seq <= ? AND at <= ? ORDER BY seq LIMIT ?")
+      .all(share, maxSeq, before, limit) as Array<{ path: string; seq: number }>;
+  }
+
+  deleteForgotten(share: string, relative: string): void {
+    this.requireTx();
+    this.statement("DELETE FROM forgotten WHERE share = ? AND path = ?").run(share, relative);
   }
 
   /** A peer's rows in path order after `after`, for chunked walks. */
@@ -748,11 +799,11 @@ export class FileSyncDb {
     return (this.statement("SELECT path FROM diffs WHERE share = ? AND peer = ? AND path >= ? ORDER BY path LIMIT 1").get(share, peer, from) as Row | undefined)?.path as string | undefined;
   }
 
-  /** Removes the pair's differences of one kind under the worktree folder `root`, its metadata aside; returns how many went. */
-  deleteDiffsUnder(share: string, peer: string, root: string, kind: string): number {
+  /** Removes up to `limit` of the pair's differences of one kind under the worktree folder `root`, its metadata aside; returns how many went. */
+  deleteDiffsUnder(share: string, peer: string, root: string, kind: string, limit: number): number {
     this.requireTx();
-    return Number(this.statement(`DELETE FROM diffs WHERE share = ? AND peer = ? AND path > ? AND path < ? AND kind = ? AND instr(path || '/', '/${WORKTREE_META}/') = 0`)
-      .run(share, peer, `${root}/`, `${root}0`, kind).changes);
+    return Number(this.statement(`DELETE FROM diffs WHERE share = ? AND peer = ? AND path IN (SELECT path FROM diffs WHERE share = ? AND peer = ? AND path > ? AND path < ?
+      AND kind = ? AND instr(path || '/', '/${WORKTREE_META}/') = 0 LIMIT ?)`).run(share, peer, share, peer, `${root}/`, `${root}0`, kind, limit).changes);
   }
 
   setError(share: string, relative: string, kind: ErrorRow["kind"], reason: string, at: number): void {
