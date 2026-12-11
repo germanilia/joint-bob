@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.368.8 — 2026-12-11
+
+- **Twins stop refusing each other's sync with "Peer returned 403":**
+  - **Bob settings:** each time a machine started, it sent Bob's settings again for every account that had ever used Bob, including accounts that only came from other machines. One example is the administrator of a machine that used to be a twin. The person's other machines refused those as someone else's, so Settings → Cluster showed "Peer returned 403" for them after every update. Now a machine re-sends only its own people's settings.
+  - **Twins with different administrators:** a twin that kept its own administrator now accepts the other twin's events for that twin's administrator. Before, it refused them as a visitor's.
+
 ## 2.368.7 — 2026-12-11
 
 - **Answers this machine keeps until their data changes are kept again:**
