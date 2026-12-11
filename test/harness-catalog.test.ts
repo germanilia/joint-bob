@@ -73,8 +73,11 @@ test("a recorded transcript written elsewhere is offered to the kept scopes once
   const refreshes = t.mock.method(pi.sessions, "refresh");
   // The kept scopes are offered the transcript without the record's widened scope; the listing's own summary has it.
   const offers = () => refreshes.mock.calls.filter((call) => !(call.arguments[0] as { recordSessionIds?: string[] }).recordSessionIds?.length).length;
+  const summaries = () => refreshes.mock.calls.length - offers();
   for (let listing = 0; listing < 3; listing++) assert.equal((await listHarnessSessions(project)).find((session) => session.id === sessionId)?.path, piPath);
   assert.equal(offers(), 1, "a transcript still outside every scope is not offered again on every listing");
+  // 2026-12-11: about a thousand such transcripts were summarized again by every listing of a busy project.
+  assert.equal(summaries(), 1, "nor summarized again: the listings that follow keep its summary");
 
   // It grows here (the conversation moved to this machine) and the watcher reports it: the listing shows the new activity.
   const later = new Date().toISOString();
@@ -83,6 +86,7 @@ test("a recorded transcript written elsewhere is offered to the kept scopes once
   refreshes.mock.resetCalls();
   for (let listing = 0; listing < 2; listing++) assert.equal((await listHarnessSessions(project)).find((session) => session.id === sessionId)?.updatedAt, later);
   assert.equal(offers(), 1, "after a reported change the next listing offers it again, once");
+  assert.equal(summaries(), 1, "and summarizes it again, once");
 });
 
 test("one agent's recorded transcript does not remove the other agents' conversations from the listing", async (t) => {

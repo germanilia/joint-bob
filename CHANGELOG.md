@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.368.17 — 2026-12-11
+
+- **Conversation lists stop re-reading transcripts kept in other folders:**
+  - Some conversations' transcripts sit outside the project's own folders: one received from a twin keeps the folder it was written in, and Pi keeps every project's transcripts in one folder.
+  - Every rebuild of a list read all of these again, about a thousand in a busy project. On the Mac that was most of 180,000 file checks in 40 seconds.
+  - Lists now keep them and read one again only when it is reported changed or first appears. They are also re-read when the project's list is cleared, and after 5 minutes at most.
+
 ## 2.368.16 — 2026-12-11
 
 - Conversation lists now reuse Kiro transcript details from the same scan instead of checking each matching file twice.
