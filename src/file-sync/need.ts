@@ -93,10 +93,14 @@ export function isWorktreeMetadata(path: string): boolean {
   return hasSegment(path, (segment) => segment === ".joint-bob-worktree" || isBaseline(segment));
 }
 
-/** The worktree folder a path of a worktrees share lies in; undefined for the folder itself and anything at the share's top. */
+/**
+ * The worktree folder a path of a worktrees share lies in; undefined for the folder itself, anything at the share's top,
+ * and dot folders: `.retired/` holds the retirement markers every node needs to remove its copies (2026-12-12 the Mac
+ * had none of the homeserver's 541 because it deferred them like an unused worktree).
+ */
 export function worktreeRootOf(path: string): string | undefined {
   const split = path.indexOf("/");
-  return split > 0 ? path.slice(0, split) : undefined;
+  return split > 0 && !path.startsWith(".") ? path.slice(0, split) : undefined;
 }
 
 /** The disposable bulk of a worktree share: everything but its metadata and baselines. Never trashed (D7). */

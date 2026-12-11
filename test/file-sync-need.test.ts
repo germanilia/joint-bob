@@ -342,13 +342,14 @@ test("a worktree this node never used downloads only its metadata, deletes and n
     { path: "wt/.joint-bob-baseline/a.ts", size: 10, sha256: SHA_Z, version: { p1: 1 } },
     { path: "wt/held.ts", size: 6, sha256: SHA_Y, version: { "node-b": 1, p1: 1 } },
     { path: "wt2/src/b.ts", size: 7, sha256: SHA_Z, version: { p1: 1 } },
+    { path: ".retired/wt3.json", size: 3, sha256: SHA_X, version: { p1: 1 } },
   ]);
   const queued = () => q.need.nextNeeds({ limit: 10 }).items.map((item) => item.path).sort();
-  assert.deepEqual(queued(), ["wt/.joint-bob-worktree/worktree.json", "wt/held.ts"], "the listing and a file this node holds; no bulk, no baseline");
+  assert.deepEqual(queued(), [".retired/wt3.json", "wt/.joint-bob-worktree/worktree.json", "wt/held.ts"], "retirement markers, the listing and a file this node holds; no bulk, no baseline");
   assert.equal(q.need.derive(key, "wt/src/a.ts")?.wanted, false, "apply refuses it too");
-  assert.equal(q.db.needSummary(key).files, 2, "what waits for a use is not counted as on its way");
+  assert.equal(q.db.needSummary(key).files, 3, "what waits for a use is not counted as on its way");
   assert.equal(q.need.want(key, "wt/"), true);
-  assert.deepEqual(queued(), ["wt/.joint-bob-baseline/a.ts", "wt/.joint-bob-worktree/worktree.json", "wt/held.ts", "wt/src/a.ts"], "used here now: everything of it, the other worktree still not");
+  assert.deepEqual(queued(), [".retired/wt3.json", "wt/.joint-bob-baseline/a.ts", "wt/.joint-bob-worktree/worktree.json", "wt/held.ts", "wt/src/a.ts"], "used here now: everything of it, the other worktree still not");
   assert.equal(q.need.want(key, "wt"), false, "already wanted");
   assert.deepEqual(q.db.wantedRoots(key), ["wt"], "kept in the index database");
   // What arrives for it later is downloaded as well.
