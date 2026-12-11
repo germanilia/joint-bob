@@ -134,6 +134,39 @@ test("one conversation and its file are found in the kept project list until the
   assert.deepEqual(await sharedTranscriptInventory(f.peer, f.project.id, { engine: "pi", sessionId: f.sessionId }), [], "and the named conversation is gone with it");
 });
 
+// 2026-12-11: an inventory resolves each folder's real path once instead of the root and every transcript; a link
+// out of the agent's folder, of the transcript or of a folder on its way, is refused as before.
+test("an inventory refuses a transcript reached through a link out of its agent's folder, and offers a regular one", async (t) => {
+  const f = await fixture(t);
+  const root = path.dirname(f.destination);
+  await mkdir(root, { recursive: true });
+  await writeFile(f.destination, f.content);
+  const outside = await fs.promises.mkdtemp(path.join(os.tmpdir(), "joint-bob-outside-transcripts-"));
+  t.after(() => fs.promises.rm(outside, { recursive: true, force: true }));
+  const transcript = (id: string) => JSON.stringify({ type: "session", version: 3, id, cwd: f.project.path, timestamp: new Date().toISOString() }) + "\n"
+    + JSON.stringify({ type: "message", id: `${id}-first`, parentId: null, timestamp: new Date().toISOString(), message: { role: "user", content: [{ type: "text", text: "Outside" }] } }) + "\n";
+  // The project's own Pi folder is a link to a folder outside Pi's root.
+  const throughFolder = randomUUID();
+  await ensureConversationRecord(f.project.id, "pi", throughFolder, f.peer);
+  await writeFile(path.join(outside, `${throughFolder}.jsonl`), transcript(throughFolder));
+  const projectFolder = path.join(root, `--${path.resolve(f.project.path).replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`);
+  await fs.promises.symlink(outside, projectFolder);
+  t.after(() => fs.promises.rm(projectFolder, { force: true }));
+  // A transcript that is itself a link to a file outside.
+  const linked = randomUUID();
+  await ensureConversationRecord(f.project.id, "pi", linked, f.peer);
+  await mkdir(path.join(outside, "files"));
+  await writeFile(path.join(outside, "files", `${linked}.jsonl`), transcript(linked));
+  await fs.promises.symlink(path.join(outside, "files", `${linked}.jsonl`), path.join(root, `${linked}.jsonl`));
+  t.after(() => fs.promises.rm(path.join(root, `${linked}.jsonl`), { force: true }));
+
+  const refused = (error: Error & { statusCode?: number }) => error.statusCode === 409 && /not a regular local file/.test(error.message);
+  await assert.rejects(sharedTranscriptInventory(f.peer, f.project.id, { engine: "pi", sessionId: throughFolder }), refused, "a folder link out of the root is refused");
+  await assert.rejects(sharedTranscriptInventory(f.peer, f.project.id, { engine: "pi", sessionId: linked }), refused, "a linked transcript is refused");
+  const offered = await sharedTranscriptInventory(f.peer, f.project.id, { engine: "pi", sessionId: f.sessionId });
+  assert.equal(offered[0]?.hash, hash(f.content), "a regular transcript in the root is offered");
+});
+
 // A Pi transcript deleted while the project list was kept made the whole inventory fail
 // with ENOENT (error report from 2.360.3).
 test("a transcript deleted while the project list is kept is left out, and its file is not found", async (t) => {

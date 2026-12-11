@@ -3,7 +3,7 @@ import { confinedToRuntime, currentRuntime } from "../account-runtime.js";
 import { withProjectRuntime } from "../project-runtime.js";
 import { projectAdditionalPaths } from "./session-scope.js";
 import { createHash, randomUUID } from "node:crypto";
-import { constants, createReadStream, readFileSync, lstatSync } from "node:fs";
+import { constants, createReadStream, readFileSync, lstatSync, type Stats } from "node:fs";
 import { forkLocalConversation } from "./conversation-fork.js";
 import { findHarnessSession, harnessSessionBusy } from "./harness-sessions.js";
 import { copyFile, lstat, mkdir, open, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -66,9 +66,10 @@ class TranscriptChangedError extends Error{constructor(){super('Transcript chang
 /** A transcript rewritten or replaced between the stat and the read comes up shorter than the
     stat said. That is a passing race, not a failure of the whole inventory: stat it again and
     hash what is there now. */
-async function transcriptSnapshot(file:string):Promise<{size:number;hash:string}>{
+async function transcriptSnapshot(file:string,checked?:{mtimeMs:number;size:number}):Promise<{size:number;hash:string}>{
  for(let attempt=1;;attempt++){
-  const info=await stat(file);
+  // The first attempt can use what the containment check just read of a regular file.
+  const info=attempt===1&&checked?checked:await stat(file);
   try{return {size:info.size,hash:await fileHash(file,info)};}
   catch(error){if(!(error instanceof TranscriptChangedError)||attempt===3)throw error;}
  }
@@ -153,13 +154,25 @@ export async function sharedPrivateAttachment(peer:string,projectId:string,engin
  return file;
 }
 async function localTranscriptFile(session:{engine:string;path:string}):Promise<string>{
+ return (await checkedTranscript(session,realpath)).file;
+}
+/** Each folder's real path, resolved once for every transcript of one inventory. */
+function folderRealPaths():(folder:string)=>Promise<string>{
+ const known=new Map<string,Promise<string>>();
+ return folder=>{let real=known.get(folder);if(!real)known.set(folder,real=realpath(folder));return real;};
+}
+/** A transcript's file, checked to be a regular file inside its agent's root: not a link, and not reached through one
+    that leads out of the root. A regular file's real path is its folder's real path and its name, so an inventory
+    resolves each folder once instead of the root and every transcript (over 10,000 calls in 40 s on the Mac on
+    2026-12-11, with three twins asking). */
+async function checkedTranscript(session:{engine:string;path:string},realFolder:(folder:string)=>Promise<string>):Promise<{file:string;info:Stats}>{
  const adapter=getHarness(session.engine),file=adapter.paths.transcriptFile?.(session.path);
  if(!file||!within(adapter.sync.transcriptRoot(),file)||!confinedToRuntime(currentRuntime(),file))throw new ClusterV2HttpError(409,"Conversation transcript is not available");
  // The project list is kept for up to two minutes, so a transcript deleted since is still on it.
  const info=await lstat(file).catch(error=>{if((error as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw error;});
  if(!info)throw new ClusterV2HttpError(404,"Conversation transcript is no longer on this node");
- if(!info.isFile()||!within(await realpath(adapter.sync.transcriptRoot()),await realpath(file)))throw new ClusterV2HttpError(409,"Conversation transcript is not a regular local file");
- return file;
+ if(!info.isFile()||!within(await realFolder(adapter.sync.transcriptRoot()),path.join(await realFolder(path.dirname(file)),path.basename(file))))throw new ClusterV2HttpError(409,"Conversation transcript is not a regular local file");
+ return {file,info};
 }
 /** A peer catching up on one conversation names it, so only that transcript is hashed and sent. */
 export async function sharedTranscriptInventory(peer:string,projectId:string,only?:{engine:string;sessionId:string},allowPrivate=false):Promise<Entry[]>{
@@ -181,21 +194,21 @@ const INVENTORY_MAX_AGE_MS=120_000;
 const inventories=new Map<string,{revision:string;at:number;entries:Promise<Entry[]>}>();
 export function forgetSharedTranscriptInventories():void{inventories.clear();sourceLists.clear();}
 /** A transcript deleted since the project was listed, even while it is hashed, is no longer offered. */
-async function presentTranscript(session:SourceTranscript):Promise<{file:string;size:number;hash:string}|undefined>{
- try{const file=await localTranscriptFile(session);return {file,...await transcriptSnapshot(file)};}
+async function presentTranscript(session:SourceTranscript,realFolder:(folder:string)=>Promise<string>):Promise<{file:string;size:number;hash:string}|undefined>{
+ try{const {file,info}=await checkedTranscript(session,realFolder);return {file,...await transcriptSnapshot(file,info)};}
  catch(error){
   if((error instanceof ClusterV2HttpError&&error.statusCode===404)||(error as NodeJS.ErrnoException).code==='ENOENT')return undefined;
   throw error;
  }
 }
 async function sharedTranscriptInventoryNow(peer:string,projectId:string,only:{engine:string;sessionId:string}|undefined,allowPrivate:boolean):Promise<Entry[]>{
- const entries:Entry[]=[];
+ const entries:Entry[]=[],realFolder=folderRealPaths();
  const permission=await transcriptPrivacy(peer,allowPrivate);
  const sessions=only?[await sourceTranscript(peer,projectId,only.engine,only.sessionId)].filter((row):row is SourceTranscript=>Boolean(row)):await sourceTranscripts(peer,projectId);
  for(const session of sessions){
   const privacy=permission(session.id);
   if(privacy===false||session.path.startsWith('draft:'))continue;
-  const present=await presentTranscript(session);
+  const present=await presentTranscript(session,realFolder);
   if(!present)continue;
   const adapter=getHarness(session.engine),{file,size,hash}=present;
   const attachmentSessionId=privacy&&/^[0-9a-f-]{36}$/i.test(session.conversationId)?session.conversationId:undefined;
