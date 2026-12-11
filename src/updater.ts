@@ -573,16 +573,34 @@ let schedulerTicking = false;
  * ended after forty minutes and the machine would have waited until the morning). So such a
  * refusal starts no job and leaves no backoff, and the scheduler looks again in a few minutes.
  */
-export function scheduledUpdateStep(input: { last: Pick<UpdateJob, "state" | "error" | "updatedAt"> | null; now: number; newer: boolean; turnsRecovering: number; teamWorkRunning: number; teamWaitedMs: number }): "backoff" | "nothing" | "wait" | "install" {
+export function scheduledUpdateStep(input: { last: Pick<UpdateJob, "state" | "error" | "updatedAt"> | null; now: number; newer: boolean; turnsRecovering: number; teamWorkRunning: number; teamWaitedMs: number; releasePublishedAt?: string | null }): "backoff" | "nothing" | "settle" | "wait" | "install" {
   const { last } = input;
   const refusedBusy = last?.state === "failed" && /still finishing \d+ conversation turn/.test(last.error ?? "");
   if (last?.state === "failed" && !refusedBusy && input.now - Date.parse(last.updatedAt) < AUTO_FAILURE_BACKOFF_MS) return "backoff";
   if (!input.newer) return "nothing";
+  if (releaseSettlesIn(input.releasePublishedAt, input.now) > 0) return "settle";
   if (input.turnsRecovering > 0) return "wait";
   return input.teamWorkRunning > 0 && input.teamWaitedMs < TEAM_WORK_MAX_WAIT_MS ? "wait" : "install";
 }
 
+/**
+ * An automatic update installs a release only once it has been out this long. Releases often come
+ * in runs as changes are merged one after another, and each install restarts the app, reloads open
+ * windows and starts a catch-up: on 2026-12-11 the user's Mac restarted six times between 15:37
+ * and 16:02, each restart's first check two minutes later finding the next release. Waiting lets a
+ * run end in one restart. The user chose 15 minutes. "Update all nodes" and deploys are not delayed.
+ */
+const RELEASE_SETTLE_MS = 15 * 60_000;
+
+/** How long until a release published at `publishedAt` has settled; 0 once it has, or when its time is unknown. */
+export function releaseSettlesIn(publishedAt: string | null | undefined, now: number): number {
+  const published = publishedAt ? Date.parse(publishedAt) : Number.NaN;
+  // A clock far behind the release feed never waits longer than one settle period.
+  return Number.isFinite(published) ? Math.min(RELEASE_SETTLE_MS, Math.max(0, published + RELEASE_SETTLE_MS - now)) : 0;
+}
+
 let busyRecheck: NodeJS.Timeout | undefined;
+let settledRecheck: NodeJS.Timeout | undefined;
 let teamWaitStartedAt: number | null = null;
 
 async function scheduledTick(): Promise<void> {
@@ -599,8 +617,14 @@ async function scheduledTick(): Promise<void> {
   const teamWorkRunning = newer && !turnsRecovering ? await runningTeamWorkCount() : 0;
   const now = Date.now();
   if (teamWorkRunning) teamWaitStartedAt ??= now; else teamWaitStartedAt = null;
-  const step = scheduledUpdateStep({ last, now, newer, turnsRecovering, teamWorkRunning, teamWaitedMs: teamWaitStartedAt === null ? 0 : now - teamWaitStartedAt });
+  const step = scheduledUpdateStep({ last, now, newer, turnsRecovering, teamWorkRunning, teamWaitedMs: teamWaitStartedAt === null ? 0 : now - teamWaitStartedAt, releasePublishedAt: release?.publishedAt });
   if (step === "install") { teamWaitStartedAt = null; installLocalRelease(release!); }
+  else if (step === "settle") {
+    // Looks again when this release has settled; a newer one seen then waits its own turn.
+    if (settledRecheck) clearTimeout(settledRecheck);
+    settledRecheck = setTimeout(() => { settledRecheck = undefined; scheduledCheck?.(); }, releaseSettlesIn(release!.publishedAt, now) + 5_000);
+    settledRecheck.unref?.();
+  }
   else if (step === "wait" && !busyRecheck) {
     busyRecheck = setTimeout(() => { busyRecheck = undefined; scheduledCheck?.(); }, BUSY_RECHECK_MS);
     busyRecheck.unref?.();
