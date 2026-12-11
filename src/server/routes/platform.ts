@@ -10,6 +10,7 @@ import { actingAccount } from "../../account-context.js";
 import { accountInCluster } from "../../cluster-accounts.js";
 import { isNodeAdmin, requireAdmin } from "../admin.js";
 import { antigravityLogins } from "../../harnesses/antigravity/login.js";
+import { CodexLoginError, codexLogins } from "../../harnesses/codex/login.js";
 import { sendError } from "../http-auth.js";
 import { flushPushSubscriptionOutbox } from "../push-flush.js";
 import { ntfyServiceSchema, pushSubscribeSchema, pushUnsubscribeSchema, sharedNtfyServiceSchema } from "../schemas.js";
@@ -384,6 +385,22 @@ app.delete(antigravityLoginPath, requireAdmin, async (_request, response) => {
     await antigravityLogins.cancel((response.locals.authSession as AuthSession).accountId);
     response.json({ login: antigravityLogins.status((response.locals.authSession as AuthSession).accountId) });
   } catch { sendError(response, 400, "Could not cancel Antigravity sign-in on this node."); }
+});
+
+const codexLoginPath = "/api/harnesses/codex/login";
+app.get(codexLoginPath, requireAdmin, (_request, response) => {
+  response.set("Cache-Control", "no-store").json({ login: codexLogins.status((response.locals.authSession as AuthSession).accountId) });
+});
+app.post(codexLoginPath, requireAdmin, async (request, response) => {
+  if (!z.object({}).strict().safeParse(request.body).success) { sendError(response, 400, "Invalid Codex sign-in request."); return; }
+  response.set("Cache-Control", "no-store");
+  try { response.json({ login: await codexLogins.start((response.locals.authSession as AuthSession).accountId) }); }
+  catch (error) { sendError(response, error instanceof CodexLoginError ? error.status : 502, error instanceof CodexLoginError ? error.message : "Could not start Codex. Check the installation in Settings → Updates."); }
+});
+app.delete(codexLoginPath, requireAdmin, async (_request, response) => {
+  response.set("Cache-Control", "no-store");
+  try { response.json({ login: await codexLogins.cancel((response.locals.authSession as AuthSession).accountId) }); }
+  catch (error) { sendError(response, error instanceof CodexLoginError ? error.status : 502, error instanceof CodexLoginError ? error.message : "Could not cancel Codex sign-in on this node."); }
 });
 
 // The providers and models a harness can use on this node, for the Settings pickers.

@@ -1,0 +1,281 @@
+import { stat } from "node:fs/promises";
+import path from "node:path";
+import { runtimeHome } from "../../account-runtime.js";
+import { agentCapabilityEnvironment, agentCapabilityInstructionFiles } from "../../agent-capabilities.js";
+import { agentInstructionFiles, renderInstructions } from "../../agent-instructions.js";
+import { agentResourcePaths } from "../../agent-resources.js";
+import { assertClusterResourceSupport, assertClusterResourcesPresent, clusterPolicySkillPaths } from "../../cluster-agent-resources.js";
+import { checkGuardian, guardianStartProblem } from "../../guardian/check.js";
+import { GuardianRefusal } from "../../guardian/reviews.js";
+import { guardianGroups } from "../../guardian/settings.js";
+import { withProjectFolderResources } from "../../project-folder-resources.js";
+import { buildHandoffContext, stripHandoffEnvelope } from "../../handoff-context.js";
+import { agentEnvironment, persistConversationSecretAccounts } from "../../secrets.js";
+import { getScopedResourcePaths, getSettings } from "../../settings.js";
+import type { ChatMessage, SessionStatus } from "../../types.js";
+import type { HarnessEvent, HarnessModelSettings, HarnessOpenOptions, HarnessPrompt, HarnessRuntime, HarnessSession } from "../runtime.js";
+import { configuredRuntime } from "../runtime-configuration.js";
+import { codexLogins } from "./login.js";
+import { codexProvider, discoverCodexModels } from "./models.js";
+import { codexDefaults } from "../codex.harness.js";
+import { startCodex } from "./process.js";
+import { appendCodexEntry, createCodexTranscript, readCodexTranscript } from "./storage.js";
+
+type Server = ReturnType<typeof startCodex>;
+type Turn = { id: string; status: string; error?: { message: string } | null };
+type Thread = { id: string; path: string | null };
+type Completion = { threadId: string; turn: Turn };
+
+export async function codexModels() {
+  if (codexLogins.busy()) throw new Error("Finish the native Codex sign-in on this node first.");
+  const server = startCodex(runtimeHome(), process.env, () => {});
+  try {
+    await server.initialize();
+    return await discoverCodexModels(server);
+  } finally { await server.stop(); }
+}
+
+async function modelSettings(settings: HarnessModelSettings) {
+  if (settings.provider !== codexProvider.id) throw new Error("Provider must be openai-codex for native Codex.");
+  const models = await codexModels();
+  const model = settings.modelId === "default" ? models[0] : models.find(({ id }) => id === settings.modelId);
+  if (!model) throw new Error(`Native Codex does not offer model ${settings.modelId}.`);
+  if (settings.reasoning !== "off" && !model.thinkingLevels.includes(settings.reasoning)) throw new Error(`Unsupported reasoning level for ${model.id}: ${settings.reasoning}.`);
+  if (settings.enabledTools?.length) throw new Error("Native Codex tool selection is not available in the preview.");
+  return model;
+}
+
+class CodexSession implements HarnessSession {
+  readonly id: string;
+  readonly messages: ChatMessage[] = [];
+  private transcript: string | undefined;
+  private title: string | undefined;
+  private config: HarnessModelSettings;
+  private model: Awaited<ReturnType<typeof modelSettings>> | undefined;
+  private thread: Thread | undefined;
+  private server: Server | undefined;
+  private turnId: string | undefined;
+  private cancelled = false;
+  private busy = false;
+  private compacting = false;
+  private readonly listeners = new Set<(event: HarnessEvent) => void>();
+
+  constructor(private readonly options: HarnessOpenOptions) {
+    this.id = options.sessionId;
+    const defaults = getSettings().conversationDefaults.codex;
+    this.config = { provider: defaults.provider, modelId: defaults.modelId, reasoning: defaults.thinkingLevel };
+  }
+
+  async load() {
+    if (!this.options.sessionPath) return;
+    this.transcript = this.options.sessionPath.slice("codex:".length);
+    const stored = await readCodexTranscript(this.transcript);
+    this.messages.push(...stored.messages);
+    this.title = stored.title;
+    this.config = stored.settings;
+    if (stored.thread) this.thread = { id: stored.thread.threadId, path: stored.thread.nativePath };
+  }
+
+  get file() { return this.transcript && `codex:${this.transcript}`; }
+  isBusy() { return this.busy; }
+  queuedPrompts() { return []; }
+  settings() { return { ...this.config }; }
+  status(): SessionStatus {
+    return { sessionId: this.id, sessionFile: this.file, sessionName: this.title,
+      model: this.model ?? { provider: this.config.provider, id: this.config.modelId, label: this.config.modelId },
+      thinkingLevel: this.config.reasoning, availableThinkingLevels: this.model?.thinkingLevels ?? [this.config.reasoning],
+      isStreaming: this.busy && !this.compacting, isCompacting: this.compacting, isRetrying: false, isBashRunning: false, messageCount: this.messages.length,
+      pendingMessageCount: 0, activeTools: [], promptTemplates: [] };
+  }
+
+  subscribe(listener: (event: HarnessEvent) => void) {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+  private emit(event: HarnessEvent) { for (const listener of this.listeners) listener(event); }
+
+  async preflight() {
+    const { projectId, conversationId = this.id } = this.options;
+    assertClusterResourceSupport(projectId);
+    if (clusterPolicySkillPaths(projectId, "codex").length) throw new Error("Native Codex cannot load required cluster skills in the preview.");
+    for (const kind of ["plugins", "mcp"] as const) assertClusterResourcesPresent(projectId, "codex", kind, []);
+    const problem = await guardianStartProblem("codex", projectId, conversationId);
+    if (problem) throw new GuardianRefusal(problem);
+    if ((await guardianGroups(projectId)).some((group) => group.rules.some((rule) => rule.enabled && rule.check !== "outgoing"))) {
+      throw new GuardianRefusal("Native Codex cannot enforce Guardian tool rules in the preview. Use Pi or another supported engine for this conversation.");
+    }
+    this.model = await modelSettings(this.config);
+  }
+
+  private async openThread(server: Server, model: string) {
+    const { cwd, projectId, conversationId = this.id } = this.options;
+    const { global, project } = withProjectFolderResources(getScopedResourcePaths(projectId, conversationId, "codex"), cwd);
+    const instructions = [renderInstructions(agentInstructionFiles(agentResourcePaths(), "codex", { cwd, rules: [...global.rules, ...project.rules] })),
+      ...agentCapabilityInstructionFiles(projectId, conversationId).map(({ content }) => content)].filter(Boolean).join("\n\n");
+    const safeThreadSettings = { cwd, developerInstructions: instructions, approvalPolicy: "never", sandbox: "read-only",
+      config: { project_doc_max_bytes: 0, web_search: "disabled" } };
+    const previous = this.thread;
+    if (previous?.path) {
+      const settings = configuredRuntime("codex", codexDefaults(runtimeHome()));
+      const relative = path.relative(path.join(settings.configPath, "sessions"), previous.path);
+      const confined = relative && !path.isAbsolute(relative) && !relative.startsWith("..");
+      const exists = confined && await stat(previous.path).then((file) => file.isFile(), (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      });
+      if (exists) {
+        this.thread = (await server.request<{ thread: Thread }>("thread/resume", { threadId: previous.id, ...safeThreadSettings })).thread;
+        return false;
+      }
+    }
+    this.thread = (await server.request<{ thread: Thread }>("thread/start", { model, ...safeThreadSettings })).thread;
+    return this.messages.length > 0;
+  }
+
+  private async recordMessage(role: "user" | "assistant", text: string) {
+    const message: ChatMessage = { id: `${this.id}:${this.messages.length}`, role, text, timestamp: new Date().toISOString() };
+    if (role === "assistant") message.attribution = { harnessId: "codex", provider: this.config.provider, modelId: this.model!.id, reasoning: this.config.reasoning };
+    await appendCodexEntry(this.transcript!, { type: "message", message });
+    this.messages.push(message);
+  }
+
+  async prompt(input: HarnessPrompt) {
+    if (this.busy) throw new Error("Native Codex session is busy.");
+    this.busy = true;
+    this.cancelled = false;
+    this.emit({ type: "agent_start" });
+    let assistant = "";
+    try {
+      await this.preflight();
+      const model = this.model!.resolvedModelId ?? this.model!.id;
+      const scope = { engine: "codex", sessionId: this.id };
+      let complete!: (completion: Completion) => void;
+      const completion = new Promise<Completion>((resolve) => { complete = resolve; });
+      const server = this.server = startCodex(this.options.cwd, {
+        ...process.env, ...agentEnvironment(this.options.projectId, scope),
+        ...agentCapabilityEnvironment(this.options.projectId, "codex", this.options.conversationId ?? this.id, scope),
+      }, (method, raw) => {
+        const params = raw as { threadId?: string; delta?: string; turn?: Turn };
+        if (params.threadId !== this.thread?.id) return;
+        if (method === "item/agentMessage/delta" && typeof params.delta === "string") {
+          assistant += params.delta;
+          this.emit({ type: "textDelta", text: params.delta });
+        }
+        if (method === "item/reasoning/summaryTextDelta" && typeof params.delta === "string") this.emit({ type: "thinkingDelta", text: params.delta });
+        if (method === "turn/completed" && params.turn) complete(params as Completion);
+      });
+      await server.initialize();
+      const handoff = await this.openThread(server, model);
+      const threadId = this.thread!.id;
+      const outgoing = handoff ? buildHandoffContext(this.messages) + input.text : input.text;
+      const verdict = await checkGuardian({ projectId: this.options.projectId, conversationId: this.options.conversationId ?? this.id,
+        harness: "codex", cwd: this.options.cwd, canReplaceTool: false }, { kind: "outgoing", source: "the user's message", text: outgoing });
+      if (verdict.action === "block") throw new GuardianRefusal(verdict.reason);
+      if (!this.transcript) {
+        this.transcript = await createCodexTranscript(this.options, this.config);
+        this.emit({ type: "sessionFile", sessionId: this.id, sessionFile: this.file });
+      }
+      const text = verdict.action === "replace" ? verdict.text ?? outgoing : outgoing;
+      await input.beforeStart?.();
+      if (this.cancelled) throw new Error("Codex turn interrupted.");
+      if (server.child.pid) input.onProcess?.(server.child.pid, true);
+      const { turn } = await server.request<{ turn: Turn }>("turn/start", { threadId, model,
+        effort: this.config.reasoning === "off" ? undefined : this.config.reasoning,
+        input: [{ type: "text", text, text_elements: [] }, ...(input.images ?? []).map((image) => ({ type: "image", url: `data:${image.mimeType};base64,${image.data}` }))],
+      });
+      this.turnId = turn.id;
+      input.onStarted?.();
+      await this.recordMessage("user", stripHandoffEnvelope(input.text));
+      if (this.cancelled) await this.interrupt();
+      const finished = await Promise.race([completion, server.closed.then(() => { throw new Error("Codex app server exited before the turn finished."); })]);
+      if (finished.turn.id !== turn.id) throw new Error("Codex completed an unexpected turn.");
+      if (assistant) await this.recordMessage("assistant", assistant);
+      const native = await server.request<{ thread: Thread }>("thread/read", { threadId });
+      this.thread = native.thread;
+      if (native.thread.path) await appendCodexEntry(this.transcript, { type: "thread", threadId, nativePath: native.thread.path });
+      if (finished.turn.status !== "completed") throw new Error(finished.turn.error?.message ?? `Codex turn ${finished.turn.status}.`);
+    } finally {
+      try { await this.server?.stop(); }
+      finally {
+        this.server = undefined;
+        this.turnId = undefined;
+        this.busy = false;
+        this.emit({ type: "status", status: this.status() });
+        this.emit({ type: "agent_end" });
+      }
+    }
+  }
+
+  private async interrupt() {
+    if (this.server && this.thread && this.turnId) await this.server.request("turn/interrupt", { threadId: this.thread.id, turnId: this.turnId });
+  }
+  async cancel() { this.cancelled = true; await this.interrupt(); }
+  async stopForUpdate() { this.cancelled = true; await this.server?.stop(); }
+  async configure(settings: HarnessModelSettings) {
+    if (this.busy) throw new Error("Native Codex session is busy.");
+    this.model = await modelSettings(settings);
+    if (this.transcript) await appendCodexEntry(this.transcript, { type: "settings", settings });
+    this.config = { ...settings };
+  }
+  tools() { return []; }
+  async setTools(names: string[]) { if (names.length) throw new Error("Native Codex tool selection is not available in the preview."); }
+  async setSafeguards() { throw new Error("Native Codex cannot change sandbox safeguards in the preview."); }
+  async compact(instructions?: string, beforeStart?: () => Promise<void>) {
+    if (instructions?.trim()) throw new Error("Native Codex compaction does not accept custom instructions.");
+    if (this.busy) throw new Error("Native Codex session is busy.");
+    if (!this.thread?.path) throw new Error("No native Codex thread to compact.");
+    this.busy = this.compacting = true;
+    this.emit({ type: "status", status: this.status() });
+    let complete!: (turn: Turn) => void;
+    const completion = new Promise<Turn>((resolve) => { complete = resolve; });
+    let server: Server | undefined;
+    try {
+      await this.preflight();
+      server = this.server = startCodex(this.options.cwd, process.env, (method, raw) => {
+        const params = raw as Completion;
+        if (params.threadId !== this.thread?.id) return;
+        if (method === "turn/completed") complete(params.turn);
+      });
+      await server.initialize();
+      if (await this.openThread(server, this.model!.resolvedModelId ?? this.model!.id)) throw new Error("Resume this Codex conversation on this node before compacting it.");
+      await beforeStart?.();
+      await server.request("thread/compact/start", { threadId: this.thread!.id });
+      const turn = await Promise.race([completion, server.closed.then(() => { throw new Error("Codex app server exited during compaction."); })]);
+      if (turn.status !== "completed") throw new Error(turn.error?.message ?? `Codex compaction ${turn.status}.`);
+    } finally {
+      try { await server?.stop(); }
+      finally {
+        this.server = undefined;
+        this.busy = this.compacting = false;
+        this.emit({ type: "status", status: this.status() });
+      }
+    }
+  }
+  async rename(title: string) {
+    if (!title.trim()) throw new Error("Codex title cannot be empty.");
+    if (this.transcript) await appendCodexEntry(this.transcript, { type: "title", title });
+    this.title = title;
+  }
+  async reload() { this.messages.length = 0; await this.load(); }
+  dispose() { if (this.busy) throw new Error("Cannot dispose a busy Codex session."); this.listeners.clear(); }
+}
+
+const runtime: HarnessRuntime = {
+  async open(options) {
+    if (!options.sessionPath) await persistConversationSecretAccounts("codex", options.sessionId, options.accountIds ?? []);
+    const session = new CodexSession(options);
+    await session.load();
+    return session;
+  },
+  async providers() { return (await codexModels()).length ? [codexProvider] : []; },
+  async validateSettings(settings) { await modelSettings(settings); },
+  async readiness() {
+    const settings = configuredRuntime("codex", codexDefaults(runtimeHome()));
+    return settings.executable ? [] : ["Configure the Codex executable under Settings > Harnesses to enable native Codex."];
+  },
+  async signInProblems() {
+    try { return (await codexModels()).length ? [] : ["Native Codex offers no selectable models."]; }
+    catch (error) { return [error instanceof Error ? error.message : String(error)]; }
+  },
+};
+export default runtime;
