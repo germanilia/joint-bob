@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { openNodeDatabase } from "./node-database.js";
+import { sessionListingChanged } from "./session-listing-revisions.js";
 import { z } from "zod";
 import { resolveDataDirectory } from "./data-directory.js";
 import { messageAuthorSchema, type MessageAuthor } from "./message-author-schema.js";
@@ -136,6 +137,8 @@ function write(db: DatabaseSync, state: AutoRespondState): void {
       config=excluded.config, responses=excluded.responses, answered_key=excluded.answered_key, enabled_by=excluded.enabled_by,
       revision=excluded.revision, updated_at=excluded.updated_at`)
     .run(projectId, conversationId, status, stopKind, stopReason, JSON.stringify(config), responses, answeredKey, enabledBy ? JSON.stringify(enabledBy) : null, revision, updatedAt);
+  // Its project's conversations show the responder's state (autoRespondListing).
+  sessionListingChanged(projectId);
 }
 
 async function change(projectId: string, conversationId: string, update: (current: AutoRespondState | undefined) => Omit<AutoRespondState, "revision" | "updatedAt"> | undefined): Promise<AutoRespondState | undefined> {
@@ -254,7 +257,8 @@ export async function listActiveAutoResponders(): Promise<AutoRespondState[]> {
 /** A person wrote: ordinary auto respond starts over; system control keeps its total iteration budget. */
 export async function resetAutoRespondCount(projectId: string, conversationId: string): Promise<void> {
   const db = await database();
-  db.prepare("UPDATE conversation_auto_responders SET responses = 0 WHERE project_id = ? AND conversation_id = ? AND responses <> 0 AND json_extract(config, '$.systemControl') IS NULL").run(projectId, conversationId);
+  const reset = db.prepare("UPDATE conversation_auto_responders SET responses = 0 WHERE project_id = ? AND conversation_id = ? AND responses <> 0 AND json_extract(config, '$.systemControl') IS NULL").run(projectId, conversationId);
+  if (Number(reset.changes)) sessionListingChanged(projectId);
 }
 
 /** Identifies one assistant message by position and content. */

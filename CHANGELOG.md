@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.368.10 — 2026-12-11
+
+- **Bob's messages no longer rebuild every conversation list:**
+  - Each time Bob posted or settled a message, every project's conversation list was rebuilt. On the Mac that happened once or twice a minute, about 40 lists each time. Bob's messages are not part of these lists.
+  - Bob's buttons can still change what a list shows (marking a conversation done, a review, auto respond), so pressing one refreshes the lists once.
+  - Turning auto respond on, off or stopping it updates its own project's list.
+
 ## 2.368.9
 
 - Add a read-only OpenAI Codex preview with node-local ChatGPT sign-in from Settings and native model discovery in the chat and automation pickers. Pi remains unchanged.

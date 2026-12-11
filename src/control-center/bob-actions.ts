@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AuthSession } from "../auth.js";
+import { sessionListingChanged } from "../session-listing-revisions.js";
 import { appendBobMessage, bobMessageOrigin, clearBobActions, getBobMessage, resolveBobMessage, setBobActions, type BobAction, type BobMessage } from "./bob-store.js";
 
 export interface BobActionContext {
@@ -57,6 +58,10 @@ export async function runBobAction(db: DatabaseSync, session: AuthSession, messa
     // The button comes back when the action did not happen.
     setBobActions(db, session.accountId, messageId, message.actions);
     throw error;
+  } finally {
+    // A button can change what conversation lists show (done, a review, auto respond) without marking it. A person presses
+    // them, rarely, so every list is marked once here; Bob's own messages no longer mark them (control-center-watch.ts).
+    sessionListingChanged();
   }
   if (message.importance !== "report" && !getBobMessage(db, session.accountId, messageId)?.actions.length) {
     resolveBobMessage(db, session.accountId, messageId, `You chose “${action.label}”.`);

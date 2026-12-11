@@ -168,9 +168,12 @@ let started = false;
 export function startControlCenterWatch(): void {
   if (started) return;
   started = true;
-  // Open pages learn at once that Bob has something new, instead of asking on a timer.
-  onBobMessage((accountId) => broadcastToAllClients({ type: "controlCenterChanged" }, accountId));
-  onBobTimelineChanged((accountId) => broadcastToAllClients({ type: "controlCenterChanged" }, accountId));
+  // Open pages learn at once that Bob has something new, instead of asking on a timer. Bob's timeline is no part of a
+  // conversation list (the board reads it on each load), so this marks no list: marking every project's here rebuilt about
+  // 40 lists each time Bob settled a message, once or twice a minute on the Mac (2026-12-11). What Bob's buttons change is
+  // marked where they run (bob-actions.ts), and what lists show of auto respond where it is written.
+  onBobMessage((accountId) => announceToAllClients({ type: "controlCenterChanged" }, accountId));
+  onBobTimelineChanged((accountId) => announceToAllClients({ type: "controlCenterChanged" }, accountId));
   // The board asks Guardian for its open reviews on every read, and the chat server marks the conversation's own project
   // changed for a review (harness-chat.ts), so a Guardian step tells pages without marking every project's list changed.
   onGuardianEvent((event) => {
