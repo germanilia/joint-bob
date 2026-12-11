@@ -85,6 +85,23 @@ test("a recorded transcript written elsewhere is offered to the kept scopes once
   assert.equal(offers(), 1, "after a reported change the next listing offers it again, once");
 });
 
+test("one agent's recorded transcript does not remove the other agents' conversations from the listing", async (t) => {
+  const project = { id: randomUUID(), name: "Mixed agents", path: path.join(os.homedir(), randomUUID()) };
+  const claudeId = randomUUID(), antigravityId = randomUUID();
+  const claudePath = claudeSessionFilePath(project.path, claudeId);
+  t.after(async () => { clearHarnessSessionCache(project.id); await rm(path.dirname(claudePath), { recursive: true, force: true }); });
+  await mkdir(path.dirname(claudePath), { recursive: true });
+  await writeFile(claudePath, JSON.stringify({ type: "user", cwd: project.path, message: { role: "user", content: "a started conversation" } }) + "\n");
+  // Antigravity's refresh returns its own listing whatever it is handed. A record of its whose transcript the
+  // listing leaves out (an unstarted one) sends the whole list through that refresh.
+  const antigravity = listHarnesses().find((adapter) => adapter.id === "antigravity")!;
+  const { antigravitySessionFilePath } = await import("../src/harnesses/antigravity/storage.js");
+  t.mock.method(antigravity.sessions, "files", async () => [antigravitySessionFilePath(antigravityId)]);
+  await ensureConversationRecord(project.id, "antigravity", antigravityId, "fixture-node");
+  const listed = await listHarnessSessions(project);
+  assert.ok(listed.some((session) => session.id === claudeId), "the Claude conversation stays in the list");
+});
+
 test("records without a transcript here do not walk the transcript folders on every listing", async (t) => {
   const project = { id: randomUUID(), name: "Records elsewhere", path: path.join(os.homedir(), randomUUID()) };
   const sessionId = randomUUID();

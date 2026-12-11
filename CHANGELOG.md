@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.367.34 — 2026-12-11
+
+- **Conversations no longer vanish from a project's list:** since 2.367.28 a project that held one Google Antigravity conversation with nothing in it yet could list only its Antigravity conversations and unstarted ones. Every Claude, Pi and Kiro conversation was still on disk but missing from the list, including one just started. They are listed again.
+- **The hourly clean-up no longer deletes a conversation that has messages as "empty":** with the list broken as above, a conversation that began on one agent and continued on another looked empty, and the clean-up deleted it an hour later, messages included. The clean-up now checks every part of a conversation on record before it treats it as empty or as too old, whatever the list shows.
+
 ## 2.367.32 — 2026-12-11
 
 - **Deleting a Kiro profile no longer fails while Kiro finishes signing out:** Kiro's logout can still be writing into the profile's sign-in folder when the folder is removed, which made the delete show "ENOTEMPTY: directory not empty" even though the profile was already gone. The removal now retries briefly.

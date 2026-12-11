@@ -254,13 +254,21 @@ async function listedCandidates(project: ProjectRecord, plan: Plan, pinned: Set<
       hasQueuedPrompts: (candidate) => listQueuedPrompts(`${project.id}:${candidate.conversationId ?? candidate.id}`).length > 0,
     });
     if (!reason) continue;
-    const segments: ConversationSegment[] = session.segments?.length
-      ? session.segments.map((segment) => ({ engine: segment.engine, sessionId: segment.sessionId }))
-      : [{ engine: session.harnessId, sessionId: session.id }];
+    const conversationId = session.conversationId ?? session.id;
+    // Every segment the conversation has on record counts, not only the ones this listing shows: a listing that
+    // misses a started segment must not make the conversation empty. The delete removes every recorded segment.
+    const segments: ConversationSegment[] = [...new Map([
+      ...(session.segments?.length ? session.segments.map((segment) => ({ engine: segment.engine, sessionId: segment.sessionId })) : [{ engine: session.harnessId, sessionId: session.id }]),
+      ...[...records.values()].filter((record) => (record.conversationId ?? record.sessionId) === conversationId && !record.sessionId.includes("/"))
+        .map((record) => ({ engine: record.engine, sessionId: record.sessionId })),
+    ].map((segment) => [`${segment.engine}:${segment.sessionId}`, segment] as const)).values()];
     if ([session.conversationId ?? session.id, ...segments.map((segment) => segment.sessionId)].some((name) => assistants.has(name))) continue;
     // A record is empty only when no transcript of the conversation exists anywhere under the harness
     // folders. One that lies in a folder the project does not list is shown as a draft, and is not empty.
     if (reason === "empty" && segments.some((segment) => hasTranscript(files, segment))) continue;
+    // The listing's age is that of the segments it shows. A recorded segment it does not show may be newer.
+    if (reason === "expired" && segments.length > (session.segments?.length || 1)
+      && await lastWritten(files, segments) > (automation ? Math.min(plan.cutoff, plan.now - AUTOMATION_TRANSCRIPT_MIN_DAYS * DAY_MS) : plan.cutoff)) continue;
     plan.candidates.push({
       category: reason, project, engine: session.harnessId, sessionId: session.id, conversationId: session.conversationId ?? session.id, segments, listed: true, automation,
       pinKeys: [...pinKeysOf(session.segments?.[0]?.engine ?? session.harnessId, session.conversationId ?? session.id, segments, files), session.path, ...(session.segments ?? []).map((segment) => segment.path)],
