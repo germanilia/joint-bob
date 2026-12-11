@@ -31,6 +31,7 @@ CREATE INDEX IF NOT EXISTS usage_difficulty_interval ON usage_difficulty(project
 CREATE INDEX IF NOT EXISTS usage_difficulty_session ON usage_difficulty(session_id,engine);
 CREATE TABLE IF NOT EXISTS usage_inventory(project_id TEXT NOT NULL,conversation_id TEXT NOT NULL,session_id TEXT NOT NULL,engine TEXT NOT NULL,title TEXT NOT NULL,classification TEXT,usage_status TEXT NOT NULL,PRIMARY KEY(project_id,engine,session_id));
 CREATE INDEX IF NOT EXISTS usage_inventory_conversation ON usage_inventory(project_id,conversation_id);
+CREATE INDEX IF NOT EXISTS usage_inventory_session ON usage_inventory(project_id,session_id);
 CREATE TABLE IF NOT EXISTS subscription_plans(id TEXT PRIMARY KEY,owner TEXT NOT NULL,payload TEXT NOT NULL); CREATE INDEX IF NOT EXISTS subscription_owner ON subscription_plans(owner);
 CREATE TABLE IF NOT EXISTS usage_ingest_files(file_key TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,status TEXT NOT NULL);`);
 }
