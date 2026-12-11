@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.15 — 2026-12-11
+
+- **Opening a conversation no longer reads every conversation in its project:** to find one conversation's history, Joint Bob read every conversation record in the project. Contigos has 3,600 of them on the Homeserver. That happened on every chat open, every check of a waiting conversation and every recovery after an update. On 2026-12-11 it was the largest single cost on a Homeserver busy 97% of the time, whose slow replies made sync between machines time out. Now it reads only that conversation's rows.
+
 ## 2.368.14
 
 - Keep the shared model picker working when Codex is not installed or signed in.
