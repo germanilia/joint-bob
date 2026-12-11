@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.27 — 2026-12-11
+
+- **A sign-in card that loses the browser to another window no longer files an error report:** the same person can have the sign-in card open in two places at once, for example on two machines, or in a Joint Bob page opened inside the very browser that is waiting for sign-in. Each card takes control of the browser before reading the sign-in step, so one can take it away just before the other reads. The losing card already says "Could not read sign-in. Refresh the step or open the browser", but it also showed an error and sent an error report for "Only the controlling human can use the sign-in card". It now only shows its own message.
+
 ## 2.367.26 — 2026-12-10
 
 - **File sync no longer works out everything again after each restart:** on every start, file sync decided from scratch what each folder needs from every other machine, path by path. On the Mac that was 2.7 million paths against four machines, and it kept a core busy for about six minutes after every update. The answer was already stored, and it is kept up to date as files and other machines' lists change. Now a start reuses it when a full working-out had finished and nothing has invalidated it since. It is worked out again when the shared machines change, when the folder's rules change, when the decision code changes in an update, or when the previous working-out never finished.

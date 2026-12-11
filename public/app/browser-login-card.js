@@ -1,4 +1,5 @@
 // This card is UI only: never serialize it into transcript messages or save its inputs.
+const quietRefusals = new Set(["takeControl", "readLoginStep", "completeLogin"]);
 export function createBrowserLoginCard(host, { api, session: initial, isCurrent, onSession, onMfa, onTakeover, onDismiss }) {
   let session = initial, step = null, disposed = false, busy = false, completed = false, completionTimer;
   host.classList.add("browser-login-card");
@@ -38,8 +39,10 @@ export function createBrowserLoginCard(host, { api, session: initial, isCurrent,
   async function command(value) {
     if (!current()) throw new Error("Sign-in card closed");
     const url = `/api/browser/sessions/${encodeURIComponent(session.id)}/command?${new URLSearchParams({ nodeId: session.nodeId })}`;
-    // An unverified sign-in (409) is an expected answer that the card states itself: no toast, no error report.
-    const response = await api(url, { method: "POST", body: JSON.stringify(value), ...(value.action === "completeLogin" ? { quietStatuses: [409] } : {}) });
+    // These refusals (409) are expected answers that the card states itself: no toast, no error report.
+    // An unverified sign-in, or another window or machine of the person taking the browser
+    // between this card's takeControl and readLoginStep.
+    const response = await api(url, { method: "POST", body: JSON.stringify(value), ...(quietRefusals.has(value.action) ? { quietStatuses: [409] } : {}) });
     if (!current()) return null;
     const previousRequestId = session.loginRequest?.id;
     session = response.session;
