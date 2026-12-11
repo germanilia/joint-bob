@@ -597,14 +597,14 @@ export function renderReasoningOptions() {
 
 export function changeReasoningLevel(event) {
   const level = event.currentTarget.value;
-  if (!sendSocket({ type: "setThinking", level })) toast.error("Not connected");
+  if (!sendSocket({ type: "setThinking", level })) toast("Conversation is not connected yet. Try again in a moment.", 8_000, "warning");
 }
 
 function appendModel(model) {
   elements.modelDialogList.append(modelOptionButton({
     key: `${model.provider}/${model.id}`, label: model.label,
     active: state.activeModelKey === `${model.provider}/${model.id}`,
-    onSelect: () => { if (!sendSocket({ type: "setModel", provider: model.provider, modelId: model.id })) toast.error("Not connected"); },
+    onSelect: () => { if (!sendSocket({ type: "setModel", provider: model.provider, modelId: model.id })) toast("Conversation is not connected yet. Try again in a moment.", 8_000, "warning"); },
   }));
 }
 
@@ -626,7 +626,7 @@ function renderModelDialog() {
     const autoActive = state.routing.mode === "auto";
     const autoRow = modelOptionButton({
       key: "bob-auto", label: state.routing.scope === "all" ? "Bob Auto · Full Auto" : `Bob Auto · ${descriptor.label}`, active: autoActive,
-      onSelect: () => { if (!sendSocket({ type: "setModel", modelId: "bob-auto" })) toast.error("Not connected"); },
+      onSelect: () => { if (!sendSocket({ type: "setModel", modelId: "bob-auto" })) toast("Conversation is not connected yet. Try again in a moment.", 8_000, "warning"); },
     });
     autoRow.dataset.testid = "model-option-bob-auto";
     autoRow.title = state.routing.scope === "all" ? "Bob can pick a different agent and model when it is clearly better" : `Bob picks a model and reasoning level within ${descriptor.label}`;

@@ -71,7 +71,7 @@ function chooseModel(key) {
   const sent = key === BOB_AUTO.value
     ? sendSocket({ type: "setModel", modelId: "bob-auto" })
     : sendSocket({ type: "setModel", ...modelIdentity(key) });
-  if (!sent) toast.error("Not connected");
+  if (!sent) toast("Conversation is not connected yet. Try again in a moment.", 8_000, "warning");
 }
 modelPicker.onChange(chooseModel);
 
