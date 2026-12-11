@@ -1181,6 +1181,12 @@
             <thead><tr><th>Email</th><th>Username</th><th>Role</th><th>Status</th><th>Added</th><th><span class="sr-only">Actions</span></th></tr></thead>
             <tbody id="usersTableBody"></tbody>
           </table>
+          <h4 class="settings-subheading">Accounts from other machines</h4>
+          <p class="settings-hint">An account from another machine signs in here as itself, with a visitor's access. Merge it into one of this machine's people and signing in as it opens that person's account here, with their privileges. A twin's account merges by itself when the email matches. Anyone you merge can become that person, so merge only people you trust.</p>
+          <table class="users-table" data-testid="visitors-table">
+            <thead><tr><th>Username</th><th>Machine</th><th>Signs in as</th><th><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody id="visitorsTableBody"></tbody>
+          </table>
           <fieldset class="phase-settings" id="usersSubscriptionFieldset" data-testid="users-subscription">
             <legend>Model subscriptions</legend>
             <p class="settings-hint">Subscriptions belong to the node: everyone's agents use the logins you made here. Claude reaches people's accounts through a long-lived token. Run <code>claude setup-token</code> and paste what it prints. People's agents can read it, so share it only with people you'd share the subscription with.</p>

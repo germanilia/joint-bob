@@ -59,6 +59,9 @@ export async function adoptTwinAdministrators(): Promise<void> {
   const settle = (id: string): void => { db.prepare("INSERT OR IGNORE INTO twin_administrator_adopted VALUES (?, ?)").run(id, new Date().toISOString()); };
   const twins = open.map((row) => row.peer);
   for (const row of open) {
+    // Only the first twin gives a machine its administrator. A later twin would rename it again, away from
+    // the first twin's and from everything its sign-ins and data are keyed to.
+    if (db.prepare("SELECT 1 FROM twin_administrator_adopted").get()) { settle(row.id); continue; }
     // The inviting machine keeps its administrator; the one that accepted asks.
     if (!invitedTwin(db, row.id, local.id)) { settle(row.id); continue; }
     if (!isTrustedTwin(db, local.id, row.peer) || Date.now() - (adoptAskedAt.get(row.id) ?? 0) < ADOPT_RETRY_MS) continue;
