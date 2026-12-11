@@ -500,9 +500,11 @@ async function onTwinChange({ projects = false } = {}) {
 
 async function saveClusterNode() {
   const body = { name: elements.clusterNodeNameInput.value.trim(), url: elements.clusterNodeUrlInput.value.trim() };
-  await api("/api/cluster/node", { method: "PUT", body: JSON.stringify(body) });
+  const { unreached = [] } = await api("/api/cluster/node", { method: "PUT", body: JSON.stringify(body) });
   machineLoaded = false;
-  await loadClusterPanel(); toast("Node saved");
+  await loadClusterPanel();
+  // Saved either way; a cluster whose manager is off gets the address when this machine next starts or reconnects.
+  toast(unreached.length ? `Node saved. Not reached yet: ${unreached.map((target) => target.name).join(", ")}` : "Node saved");
 }
 
 async function createCluster() {

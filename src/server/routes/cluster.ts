@@ -39,8 +39,9 @@ app.put("/api/cluster/node", async (request, response, next) => {
     const payload = clusterNodeSchema.parse(request.body);
     const node = await updateClusterNode(payload.name, payload.url);
     setRelayNodeName(node.name);
-    await publishNodeDescriptor();
-    response.json({ node });
+    // Saved here either way; a cluster or twin that was not reachable is named so the page can say so.
+    const { unreached } = await publishNodeDescriptor();
+    response.json({ node, unreached });
   } catch (error) {
     next(error);
   }
