@@ -208,7 +208,8 @@ export function deleteProviderProfile(owner: string, id: string): void {
     removeProfileFromPools(owner, id);
     writeProfile(db, { ...profile, deleted: true }, stamp(db, origin(db)));
   });
-  if (profile.provider === "kiro") rmSync(path.join(resolveDataDirectory(), "kiro-profile-auth", profile.id), { recursive: true, force: true });
+  // Kiro's logout can leave a child writing into the folder for a moment; retries cover ENOTEMPTY from that race.
+  if (profile.provider === "kiro") rmSync(path.join(resolveDataDirectory(), "kiro-profile-auth", profile.id), { recursive: true, force: true, maxRetries: 3 });
   if (profile.provider === "antigravity") rmSync(path.join(resolveDataDirectory(), "provider-profile-auth", profile.id), { recursive: true, force: true });
 }
 export function listProviderProfileSelections(owner: string): ProfileSelection[] {

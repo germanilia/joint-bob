@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.367.32 — 2026-12-11
+
+- **Deleting a Kiro profile no longer fails while Kiro finishes signing out:** Kiro's logout can still be writing into the profile's sign-in folder when the folder is removed, which made the delete show "ENOTEMPTY: directory not empty" even though the profile was already gone. The removal now retries briefly.
+
 ## 2.367.31 — 2026-12-11
 
 - **An empty profile name is a hint, not an error report:** choosing Add profile in Settings › Connections without a name showed "Enter a profile name first." as an error and sent an error report. It is now a short warning next to the focused name field, and nothing is reported.
