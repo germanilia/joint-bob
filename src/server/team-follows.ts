@@ -1,13 +1,19 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { AuthSession } from "../auth.js";
+import { canonicalLocalHome } from "../accounts.js";
 import { getClusterNode } from "../cluster.js";
+import { clusterV2Database } from "../cluster-v2-store.js";
+import { isTrustedTwin } from "../cluster-sharing-policy.js";
 import { appendBobMessage, bobDatabase } from "../control-center/bob-store.js";
 import type { BobTeamHint } from "../control-center/decisions.js";
 import { formatTeamRequest, teamReasonText } from "../assistant-teams/control-text.js";
 import type { TeamRequestView } from "../assistant-teams/assignments.js";
 import { onTeamChange } from "../assistant-teams/invalidation.js";
 import { bobSessionFor } from "./control-center-session.js";
+import { signedMachinePost } from "./machine-post.js";
+import { isPeerUnreachable, PeerUnreachableError } from "./peer-availability.js";
+import { peerSnapshot, storedPeerSnapshot } from "./peer-snapshots.js";
 import { broadcastToAllClients } from "./realtime.js";
 import { hubOverview, hubRequestsOn, type TeamRef } from "./team-hub.js";
 
@@ -167,7 +173,38 @@ export async function bobTeamHints(session: AuthSession): Promise<BobTeamHint[]>
   return (await knownTeams(session)).map((team) => ({ name: team.name, roles: team.roles }));
 }
 
+const teamLabelsSchema = z.array(z.object({ projectId: z.string(), id: z.string(), name: z.string(), host: z.string() }).strict());
+type TeamLabel = z.infer<typeof teamLabelsSchema>[number];
+
+export async function inboxTeamLabels(session: AuthSession, waitMs?: number): Promise<TeamLabel[]> {
+  return (await knownTeams(session, waitMs)).map(({ projectId, id, name, host }) => ({ projectId, id, name, host }));
+}
+
+/** Team hosts accept the person's canonical home as the sender. A twin gets only Inbox labels from that home, not team control. */
+async function homeTeamLabels(session: AuthSession, waitMs?: number): Promise<TeamLabel[]> {
+  if (session.isRemoteLogin) return [];
+  const db = await clusterV2Database(), local = (await getClusterNode()).id, home = canonicalLocalHome(db);
+  if (home === local || !isTrustedTwin(db, local, home)) return [];
+  const scope = `inbox-team-labels:${session.accountId}`;
+  try {
+    const { value } = await peerSnapshot(scope, home, async () => {
+      const previous = await storedPeerSnapshot<TeamLabel[]>(scope, home);
+      const response = await signedMachinePost(home, "/api/cluster/v2/twins/inbox-team-labels", { accountId: session.accountId }, 10_000);
+      if (response.status === 503) throw new PeerUnreachableError(home);
+      if (!response.ok) throw new Error(`Account home refused Inbox team labels (${response.status})`);
+      const labels = teamLabelsSchema.parse(await response.json());
+      if (JSON.stringify(previous ?? []) !== JSON.stringify(labels)) setTimeout(() => changed(session.accountId), 0).unref();
+      return labels;
+    }, { waitMs });
+    return value;
+  } catch (error) {
+    if (!isPeerUnreachable(error)) console.warn("Could not read Inbox team labels from the account home", error);
+    return [];
+  }
+}
+
 /** Which team a conversation's project belongs to, for the Inbox's folders: a property of the card, never a name to match. */
-export async function teamOfProjects(session: AuthSession, waitMs?: number): Promise<Map<string, { id: string; name: string; host: string }>> {
-  return new Map((await knownTeams(session, waitMs)).map((team) => [team.projectId, { id: team.id, name: team.name, host: team.host }]));
+export async function teamOfProjects(session: AuthSession, waitMs?: number): Promise<Map<string, Omit<TeamLabel, "projectId">>> {
+  const [home, local] = await Promise.all([homeTeamLabels(session, waitMs), inboxTeamLabels(session, waitMs)]);
+  return new Map([...home, ...local].map(({ projectId, ...team }) => [projectId, team]));
 }

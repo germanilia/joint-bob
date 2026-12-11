@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.367.28 — 2026-12-11
+
+- **Synced conversations in old project folders show their real titles:** the projects and Inbox now find transcripts through the sync receipts, even if the files arrived under folders the receiving Mac no longer lists for that project. They no longer show up as new drafts.
+- **Twin Inbox keeps team conversations in their own sections:** a twin reads team labels for shared projects from the account’s home machine, without taking over team access or controls.
+
 ## 2.367.27 — 2026-12-11
 
 - **A sign-in card that loses the browser to another window no longer files an error report:** the same person can have the sign-in card open in two places at once, for example on two machines, or in a Joint Bob page opened inside the very browser that is waiting for sign-in. Each card takes control of the browser before reading the sign-in step, so one can take it away just before the other reads. The losing card already says "Could not read sign-in. Refresh the step or open the browser", but it also showed an error and sent an error report for "Only the controlling human can use the sign-in card". It now only shows its own message.

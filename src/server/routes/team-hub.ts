@@ -3,9 +3,16 @@ import { teamAppFileSchema, TEAM_APP_FILES } from '../../assistant-teams/app-fil
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import type { AuthSession } from '../../auth.js';
+import { canonicalLocalHome } from '../../accounts.js';
+import { getClusterNode } from '../../cluster.js';
+import { isTrustedTwin } from '../../cluster-sharing-policy.js';
+import { clusterV2Database } from '../../cluster-v2-store.js';
 import { TeamError } from '../../assistant-teams/store.js';
 import { hubAccessRequests, hubAssign, hubAutomations, hubRoute, hubCancel, hubDecideAutomation, hubDecideProposal, hubDelete, hubOverview, hubProposals, hubRequests, hubChat, hubSay, hubRetry } from '../team-hub.js';
 import { app } from '../state.js';
+import { bobSessionFor } from '../control-center-session.js';
+import { mayShareProject } from '../sharing-files.js';
+import { inboxTeamLabels } from '../team-follows.js';
 
 // The app's view of the teams of the person's clusters, wherever they run: see ../team-hub.ts.
 
@@ -23,6 +30,25 @@ function route(handler: (request: Request, session: AuthSession) => Promise<unkn
     });
   };
 }
+
+// Only a trusted twin can read the home account's labels, and only for projects shared with that twin.
+const labelsRequest = z.object({ accountId: z.string().min(1).max(300) }).strict();
+app.post('/api/cluster/v2/twins/inbox-team-labels', async (request, response, next) => {
+  try {
+    if (!response.locals.machineAuth) { response.status(401).json({ error: 'Machine authentication required' }); return; }
+    const db = await clusterV2Database(), local = (await getClusterNode()).id, peer = response.locals.machineNodeId as string;
+    if (!isTrustedTwin(db, local, peer) || canonicalLocalHome(db) !== local) {
+      response.status(403).json({ error: 'Inbox team labels are only available from the account home to its twins' });
+      return;
+    }
+    const input = labelsRequest.safeParse(request.body);
+    if (!input.success) { response.status(400).json({ error: 'Invalid Inbox team labels request' }); return; }
+    const session = bobSessionFor(input.data.accountId, 'twin-inbox');
+    if (!session) { response.status(403).json({ error: 'Unknown local account' }); return; }
+    const labels = await inboxTeamLabels(session);
+    response.json(labels.filter(label => mayShareProject(db, local, peer, label.projectId)));
+  } catch (error) { next(error); }
+});
 
 app.get('/api/team-hub', route(async (request, session) => {
   const { teams, unreachable } = await hubOverview(session, request.query.fresh === '1');
