@@ -318,8 +318,13 @@ for (const hasPickerIndex of [false, true]) {
         assert.equal(db.meta("clock"), "5000000");
       } finally { db.close(); }
       const after = new DatabaseSync(file, { readOnly: true });
-      try { assert.deepEqual(tables.map((table) => after.prepare(`SELECT * FROM ${table}`).all()), before); }
-      finally { after.close(); }
+      // Every value stored before is still there; columns a later migration added (with their defaults) are not compared.
+      const kept = (rows: Array<Record<string, unknown>>, like: Array<Record<string, unknown>>) =>
+        rows.map((row, index) => Object.fromEntries(Object.keys(like[index] ?? row).map((column) => [column, row[column]])));
+      try {
+        assert.deepEqual(tables.map((table, index) => kept(after.prepare(`SELECT * FROM ${table}`).all() as Array<Record<string, unknown>>, before[index] as Array<Record<string, unknown>>)),
+          before.map((rows) => (rows as Array<Record<string, unknown>>).map((row) => ({ ...row }))));
+      } finally { after.close(); }
     }
   });
 }

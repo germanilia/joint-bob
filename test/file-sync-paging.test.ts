@@ -8,7 +8,7 @@ import { createWorkerCore, type CoreDeps, type FileSyncCore, type PeerTransport 
 import { fileSyncDbPath } from "../src/file-sync/db.js";
 import type { ConfigureArgs, FilesEndpoint, ServeAnswer } from "../src/file-sync/protocol.js";
 import type { Clock } from "../src/file-sync/types.js";
-import { decodeIndexPage, FILES_API, WireError, type IndexPage } from "../src/file-sync/wire.js";
+import { decodeIndexPage, FILES_API, FORGET_LIMIT, WireError, type IndexPage } from "../src/file-sync/wire.js";
 
 const SHARE = "project:p1";
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -157,6 +157,63 @@ test("a top-seq row dropped by a rule change ends the listing at maxSeq without 
   assert.equal(status.peers[0].cursor, 7);
   assert.equal(status.peers[0].caughtUp, true);
   assert.deepEqual(s.pages.filter((entry) => entry.from === "node-b").map((entry) => entry.since), [0, 2]);
+});
+
+test("a path a rule now ignores reaches a peer as one forget record: no new listing of the index", async (t) => {
+  // 2026-12-11: one such path made every peer list a 1.3-million-row worktrees index again, at about 110 rows a second.
+  const s = setup(t);
+  const a = s.node("node-a", ["node-b"], { scanner: { tombstoneRetentionMs: 0 } });
+  const b = s.node("node-b", ["node-a"]);
+  write(a.root, ["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"]);
+  await a.configure();
+  await a.scan();
+  await b.configure();
+  await b.scan();
+  await s.quiesce();
+  assert.equal(b.core.db.remote(SHARE, "node-a", "3.txt")?.deleted, false);
+  const earlier = s.pages.length;
+  await a.configure(["node-b"], { rules: { userRules: ["3.txt"] } });
+  await a.scan();
+  const share = a.core.db.share(SHARE)!;
+  assert.equal(share.prunedBelow, share.maxSeq, "peers without forget records still list the index again");
+  assert.equal(share.recordsPrunedBelow, 0, "nothing was pruned");
+  // Served to a caller that takes forget records: the record in its window, and only pruned records count.
+  const served = await page(await a.core.service.serve("node-b", "index", { projectId: "p1", kind: "project", since: "5", limit: "10", forget: "1" }, undefined));
+  assert.deepEqual(served.forgotten, [{ path: "3.txt", seq: share.maxSeq }]);
+  assert.equal(served.prunedBelow, 0);
+  const legacy = await index(a, "node-b", 5, 10);
+  assert.deepEqual([legacy.forgotten, legacy.prunedBelow], [undefined, share.maxSeq], "a caller that does not ask gets the old page");
+  // The peer pulls on from its cursor and drops just that row.
+  await s.quiesce();
+  const sinces = s.pages.slice(earlier).filter((entry) => entry.from === "node-b").map((entry) => entry.since);
+  assert.ok(sinces.length > 0 && !sinces.includes(0), `pulled on from its cursor, never from 0 (${sinces.join(", ")})`);
+  assert.equal(b.core.db.remote(SHARE, "node-a", "3.txt"), undefined, "the row of the ignored path is gone");
+  assert.deepEqual(b.core.db.remoteAfter(SHARE, "node-a", "", 100).map((row) => row.path), ["1.txt", "2.txt", "4.txt", "5.txt"]);
+  assert.equal(b.core.db.cursor(SHARE, "node-a")?.seq, share.maxSeq);
+  // Acknowledged and past its retention: the record goes like a tombstone, and only now does a cursor below it list again.
+  write(a.root, ["6.txt"]);
+  await a.scan();
+  await s.quiesce();
+  await a.scan();
+  assert.equal(a.core.db.forgottenBetween(SHARE, 0, Number.MAX_SAFE_INTEGER, 10).length, 0, "pruned");
+  assert.equal(a.core.db.share(SHARE)!.recordsPrunedBelow, share.maxSeq);
+});
+
+test("more forget records than a page carries: that page is served the old way, so the caller lists the index again", async (t) => {
+  const s = setup(t);
+  const a = s.node("node-a", ["node-b"]);
+  write(a.root, ["1.txt"]);
+  await a.configure();
+  await a.scan();
+  const db = a.core.db;
+  db.writeTx(() => {
+    const seq = db.share(SHARE)!.maxSeq + 1;
+    for (let i = 0; i <= FORGET_LIMIT; i++) db.putForgotten(SHARE, `gone/${i}.txt`, seq, 1);
+    db.updateShare(SHARE, { maxSeq: seq, prunedBelow: seq });
+  });
+  const served = await page(await a.core.service.serve("node-b", "index", { projectId: "p1", kind: "project", since: "1", limit: "10", forget: "1" }, undefined));
+  assert.equal(served.forgotten, undefined);
+  assert.equal(served.prunedBelow, db.share(SHARE)!.maxSeq);
 });
 
 test("a cursor below prunedBelow resets the peer's rows and pulls from 0, so a pruned delete is not missed", async (t) => {

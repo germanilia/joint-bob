@@ -103,11 +103,13 @@ test("differences an older version stored for unshared worktrees go once, and th
   db.writeTx(() => {
     db.putDiff(KEY, PEER, "theirs/b.ts", 1, "only-there");
     db.putDiff(KEY, PEER, "mine/a.ts", 1, "only-here");
+    // More than one cleanup transaction takes.
+    for (let i = 0; i < 4_500; i++) db.putDiff(KEY, PEER, `theirs/bulk/${String(i).padStart(5, "0")}.ts`, 1, "only-there");
     db.deleteUnsharedRoot(KEY, PEER, "theirs");
     db.deleteUnsharedRoot(KEY, PEER, "mine");
     db.setMeta(`unshared_diffs:${KEY}`, "0");
   });
-  assert.equal(diffs().length, 3);
+  assert.equal(db.diffCount(KEY, PEER), 4_503);
   const second = start();
   second.syncComparison(KEY);
   await second.idle();

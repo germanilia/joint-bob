@@ -995,6 +995,8 @@ export class SyncLayer {
       const since = cursor?.indexId ? cursor.seq : 0;
       const query: Record<string, string | number> = { projectId: share.spec.projectId, kind: share.spec.kind, since, limit: this.deps.pageLimit ?? INDEX_PAGE_LIMIT };
       if (cursor?.indexId) query.indexId = cursor.indexId;
+      // This node drops a forgotten path's row by its record (need.ts storeRemote) instead of listing the index again.
+      query.forget = "1";
       let fetched: Fetched;
       try {
         fetched = await this.fetch(peer, { method: "GET", target: filesTarget("index", query), purpose: "index" }, MAX_INDEX_BYTES, pull.urgent);
