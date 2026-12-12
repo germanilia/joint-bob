@@ -6,7 +6,7 @@ import { ensurePeerEndpointSchema } from "../src/cluster-peer-endpoints.js";
 import { ensureClusterSharingPolicySchema, setTrustedTwin } from "../src/cluster-sharing-policy.js";
 import { ensureTwinSchema } from "../src/cluster-twins.js";
 import type { ReplicationEvent } from "../src/replication.js";
-import { renameAccountInOutbox } from "../src/server/account-sync.js";
+import { renameAccountInOutbox, tookTwinAdministrator } from "../src/server/account-sync.js";
 import { acceptableReplicationEvents } from "../src/server/replication-v2.js";
 import { settingsDatabase } from "../src/settings-store.js";
 import { applyAccountSnapshot } from "../src/user-replication.js";
@@ -79,4 +79,23 @@ test("events waiting to go out are renamed in their key and their payload togeth
   const rows = db.prepare("SELECT event_id id, entity_key, payload FROM replication_outbox WHERE event_id IN ('r1','r2') ORDER BY event_id").all() as Array<{ id: string; entity_key: string; payload: string }>;
   assert.deepEqual([rows[0].entity_key, JSON.parse(rows[0].payload)], [`${to}:project:claude:session`, { username: to, accountId: to }]);
   assert.equal(rows[1].entity_key, key, "another machine's events are left alone");
+});
+
+test("inviting a twin, or a revoked twin, does not count as taking a twin's administrator", async () => {
+  const db = await settingsDatabase();
+  ensureTwinSchema(db);
+  db.exec("CREATE TABLE IF NOT EXISTS twin_administrator_adopted (relationship_id TEXT PRIMARY KEY, adopted_at TEXT NOT NULL)");
+  const local = randomUUID();
+  const relate = (status: string, acceptedByLocal: boolean): string => {
+    const id = randomUUID(), other = randomUUID();
+    db.prepare("INSERT INTO cluster_v2_twin_relationships (relationship_id, local_node_id, peer_node_id, body, acceptor_signature, status) VALUES (?,?,?,?,?,?)")
+      .run(id, local, other, JSON.stringify({ acceptor: { nodeId: acceptedByLocal ? local : other } }), "s", status);
+    db.prepare("INSERT INTO twin_administrator_adopted VALUES (?, '')").run(id);
+    return id;
+  };
+  relate("active", false);
+  relate("revoked", true);
+  assert.equal(tookTwinAdministrator(db, local), false, "the twin accepted this machine's invitation; a revoked relationship took nothing");
+  relate("active", true);
+  assert.equal(tookTwinAdministrator(db, local), true, "this machine accepted a live invitation and settled it");
 });

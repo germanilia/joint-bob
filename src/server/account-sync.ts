@@ -42,6 +42,16 @@ export function renameAccountInOutbox(db: DatabaseSync, originNodeId: string, fr
 const ADOPT_RETRY_MS = 10 * 60_000;
 const adoptAskedAt = new Map<string, number>();
 
+/** Whether this machine already settled a live relationship in which it was the one that asked. Settling as
+    the inviter, or on a revoked relationship, took nothing: counting it kept the Homeserver, which invited one
+    twin and was invited by another within a minute, on its own administrator. */
+export function tookTwinAdministrator(db: DatabaseSync, localNodeId: string): boolean {
+  const settled = db.prepare(`SELECT a.relationship_id id FROM twin_administrator_adopted a
+    JOIN cluster_v2_twin_relationships r ON r.relationship_id = a.relationship_id
+    WHERE r.local_node_id = ? AND r.status = 'active'`).all(localNodeId) as unknown as Array<{ id: string }>;
+  return settled.some((row) => invitedTwin(db, row.id, localNodeId));
+}
+
 /**
  * A machine that accepted a twin invitation takes the inviting machine's administrator: its
  * name and password. Twins are one person's machines and everything that person owns is
@@ -61,7 +71,7 @@ export async function adoptTwinAdministrators(): Promise<void> {
   for (const row of open) {
     // Only the first twin gives a machine its administrator. A later twin would rename it again, away from
     // the first twin's and from everything its sign-ins and data are keyed to.
-    if (db.prepare("SELECT 1 FROM twin_administrator_adopted").get()) { settle(row.id); continue; }
+    if (tookTwinAdministrator(db, local.id)) { settle(row.id); continue; }
     // The inviting machine keeps its administrator; the one that accepted asks.
     if (!invitedTwin(db, row.id, local.id)) { settle(row.id); continue; }
     if (!isTrustedTwin(db, local.id, row.peer) || Date.now() - (adoptAskedAt.get(row.id) ?? 0) < ADOPT_RETRY_MS) continue;
