@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.370.0 — 2026-12-12
+
+- One conversation can no longer take a machine from Joint Bob. Agents and everything they start (shell commands, MCP servers, test runs, file copies) run at a lower CPU and disk priority than the app: macOS's utility class, or the lowest disk priority on Linux. Agents' commands already had the lowest CPU priority, but on macOS that does not cover the disk: one agent's copy of the data folder pushed the Mac's load to about 100. A type check of this project took about the same time in the lower class (11.6–12.8 s against 10.5–13.3 s).
+- Conversation CPU and memory limits are on by default, at half the machine's cores and half its memory. Machines that never set them get these once; a limit someone set stays, and unticking one in Settings > Shell commands removes it.
+- Pages opened through a relay no longer stall: a page's WebSockets and event streams have their own allowance per address (64) instead of taking the 32 request slots, so a few open pages behind one address no longer leave other requests waiting up to 30 seconds. A health check through the Contigos relay had taken 22 seconds.
+- Open pages ask their server for much less. The board, the Inbox and the system messages are read when what runs changes, not on every read of the running list. Change notices refresh the running list, the conversation list and the board at most every 1.5–2 seconds; the first after a quiet spell is still answered at once. The browser sign-in check runs every 5 seconds instead of every 2 while a browser is open.
+- A file picked and a screenshot pasted at the same moment in a message box both stay attached; one of them could disappear.
+
 ## 2.369.10 — 2026-12-12
 
 - Fewer freezes on a Mac when worktrees come and go: Joint Bob no longer watches each worktree's transcript folder on its own, because the Claude and Pi transcript root it already watches covers them. On macOS, closing one of those watches held the server for about 5.5 seconds while the system rebuilt its file events. On 2026-12-12 the Mac froze this way several times an hour, each time a conversation list was opened after a worktree had gone.

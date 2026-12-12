@@ -21,7 +21,7 @@ import { streamBody } from "../src/response-stream.js";
 import { peerFetch, peerUsesRelay, peerWebSocket, setRelayTransport } from "../src/relay/transport.js";
 import { PollClient } from "../src/relay/poll.js";
 import { beforePeerRequest, inBackground, markPeerUnreachable, PeerUnreachableError } from "../src/peer-presence.js";
-import { WebSocketServer } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { ensurePeerEndpointSchema } from "../src/cluster-peer-endpoints.js";
 import { clusterPublicKeyFingerprint } from "../src/cluster-identity.js";
 import { setTrustedTwin } from "../src/cluster-sharing-policy.js";
@@ -101,6 +101,12 @@ async function machine(name: string, known: () => string[], overrides: Partial<C
       response.on("close", () => { endlessClosed.push(name); });
       const write = (): void => { while (!response.destroyed && response.write(chunk)) { /* fill until backpressure */ } if (!response.destroyed) response.once("drain", write); };
       write();
+      return;
+    }
+    if (request.url === "/events") {
+      // An event stream: open until the page goes away, as the social and team views keep theirs.
+      response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
+      response.write("data: open\n\n");
       return;
     }
     if (request.url?.startsWith("/held")) {
@@ -1054,6 +1060,53 @@ test("a waiting phone request that hangs up gives up its place, and one that wai
   letHeldThrough();
   assert.deepEqual((await Promise.all([...running, neighbour].map((request) => request.status))).filter((status) => status !== 200), []);
   await eventually(() => assert.equal(gatewayQueue.gatewayByIp.size, 0, "every slot is given back"));
+});
+
+test("a page's WebSockets and event streams take none of its address's request slots, and have their own limit", async () => {
+  const name = listMemberships(a.db)[0].name!;
+  const address = "203.0.113.74";
+  const host = `${name}.localhost:${relayPort}`;
+  const sockets = new WebSocketServer({ server: a.server, path: "/live" });
+  const live = relay as unknown as { gatewayLiveByIp: Map<string, number>; gatewayLiveCap: number };
+  const open = (): Promise<WebSocket> => new Promise((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${relayPort}/live`, { headers: { Host: host, "X-Forwarded-For": address } });
+    socket.once("open", () => resolve(socket));
+    socket.once("error", reject);
+  });
+  const stream = (): Promise<{ close: () => void }> => new Promise((resolve, reject) => {
+    const request = http.request({ host: "127.0.0.1", port: relayPort, path: "/events", agent: false, headers: { Host: host, "X-Forwarded-For": address } }, (response) => {
+      response.once("data", () => resolve({ close: () => request.destroy() }));
+    });
+    request.on("error", reject);
+    request.end();
+  });
+  const opened: WebSocket[] = [];
+  const streams: Array<{ close: () => void }> = [];
+  try {
+    for (let index = 0; index < 40; index += 1) opened.push(await open());
+    for (let index = 0; index < 4; index += 1) streams.push(await stream());
+    assert.equal(live.gatewayLiveByIp.get(address), 44, "each open page connection is counted as live");
+    assert.equal(gatewayQueue.gatewayByIp.has(address), false, "and holds no request slot");
+
+    // With all of them open, the address still loads a page's worth of modules at once.
+    Object.assign(held, { now: 0, peak: 0, open: false });
+    const requests = Array.from({ length: 32 }, () => heldRequest(address));
+    await eventually(() => assert.equal(held.waiting.length, 32));
+    assert.equal(gatewayQueue.gatewayWaiting.has(address), false, "nothing waits behind the live connections");
+    letHeldThrough();
+    assert.deepEqual((await Promise.all(requests.map((request) => request.status))).filter((status) => status !== 200), []);
+
+    // Past its own limit a WebSocket is refused at once rather than queued behind requests.
+    const cap = live.gatewayLiveCap;
+    live.gatewayLiveCap = 44;
+    try { await assert.rejects(open(), /429/); } finally { live.gatewayLiveCap = cap; }
+  } finally {
+    for (const socket of opened) socket.terminate();
+    for (const each of streams) each.close();
+    sockets.close();
+  }
+  await eventually(() => assert.equal(live.gatewayLiveByIp.has(address), false, "every live place is given back"));
+  await eventually(() => assert.equal(gatewayQueue.gatewayByIp.has(address), false));
 });
 
 /** A second relay in the same process, for routing between relays. */

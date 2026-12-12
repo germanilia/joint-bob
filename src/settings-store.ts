@@ -6,6 +6,7 @@ import { openNodeDatabase } from "./node-database.js";
 import { ensureAuditSchema } from "./audit.js";
 import { resolveDataDirectory } from "./data-directory.js";
 import { defaultManagedHome } from "./managed-home.js";
+import { defaultConversationLimits } from "./conversation-limit-defaults.js";
 
 const dataDir = resolveDataDirectory();
 const databasePath = path.join(dataDir, "node.db");
@@ -44,6 +45,18 @@ export function settingsDatabase(): DatabaseSync {
     if (!database.prepare("SELECT 1 FROM node_settings WHERE key = ?").get(migration)) {
       save(database, "newConversationWorktree", "true");
       save(database, migration, "true");
+    }
+    // Conversation limits were off unless set; every Settings save wrote "unlimited" without anyone choosing it. Once, they
+    // become this machine's defaults; a limit someone set stays, and switching one off later stays off.
+    const limits = "migration.conversationLimitsDefault";
+    if (!database.prepare("SELECT 1 FROM node_settings WHERE key = ?").get(limits)) {
+      const defaults = defaultConversationLimits();
+      const stored = database.prepare("SELECT value FROM node_settings WHERE key = ?");
+      for (const [name, value] of [["conversationCpuLimitCores", defaults.cpuCores], ["conversationMemoryLimitGb", defaults.memoryGb]] as const) {
+        const current = (stored.get(name) as { value: string } | undefined)?.value;
+        if (current === undefined || current === "unlimited") save(database, name, String(value));
+      }
+      save(database, limits, "true");
     }
     database.exec("COMMIT");
   } catch (error) {

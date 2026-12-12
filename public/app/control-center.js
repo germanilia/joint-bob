@@ -14,6 +14,7 @@ import { announceDoneChange } from "./optimistic-sessions.js";
 import { registerCardAction } from "./control-cards.js";
 import { openQuickNote } from "./quick-notes.js";
 import { PROJECT_COLORS } from "./session-rows.js";
+import { paced } from "./paced.js";
 
 let board = { cards: [], projects: [] };
 let refreshing = null;
@@ -318,12 +319,14 @@ function refreshWaiting() {
     elements.openControlCenterButton.setAttribute("aria-label", waiting ? `Open the control center, ${waiting} waiting for you` : "Open the control center");
   }).catch((error) => console.warn("Could not read what waits for you", error));
 }
-// The running list and the server already announce every change; the board and the badge follow the same signals.
-function onChanged() {
+// The running list and the server already announce every change; the board and the badge follow the same signals,
+// at most every two seconds (paced.js): a busy cluster sends several a second.
+const onChanged = paced(() => {
   if (isControlCenterOpen()) refreshControlCenter().catch((error) => console.warn("Could not refresh the control center", error));
   refreshWaiting();
-}
-window.addEventListener("running-refreshed", onChanged);
+}, 2_000);
+// Only a change to what runs: every read of the running list (5 s, and every notice) read the board again on every page.
+window.addEventListener("running-changed", onChanged);
 // What a running turn is doing changes all the time, so while the board is in view and something runs it is read again.
 const LIVE_REFRESH_MS = 10_000;
 setInterval(() => {

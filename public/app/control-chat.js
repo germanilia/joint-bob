@@ -549,7 +549,7 @@ function renderChatAttachments() {
 async function addChatAttachments(files) {
   if (!files.length) return;
   try {
-    attachments = await attachmentsFromFiles(files, attachments);
+    attachments = await attachmentsFromFiles(files, () => attachments);
     renderChatAttachments();
   } catch (error) {
     showAttachmentError(error);

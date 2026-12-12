@@ -27,6 +27,7 @@ import { maybeNotifyTurnComplete, playCompletionSound, setConnecting, setStatus,
 import { state } from "./state.js";
 import { logTranscriptChanges } from "./transcript-diagnostics.js";
 import { finishOpenTiming, markOpenStep } from "./open-timing.js";
+import { paced } from "./paced.js";
 
 const GOAL_COMPLETE_MARKER = "BOB_GOAL_COMPLETE";
 
@@ -867,7 +868,7 @@ const INVALIDATION_HANDLERS = {
     // list alone when it is not among them. A notice that names none may concern any project.
     const named = Array.isArray(payload.projectIds) ? payload.projectIds : null;
     if (!named || named.includes(state.activeProjectId)) {
-      refreshSessionsQuietly();
+      refreshSessionsOnNotice();
       // A worktree that arrived by sync has no notice of its own; the list refresh picks it up.
       refreshWorktreesSoon();
     }
@@ -911,6 +912,9 @@ let listedRevision = null;
 
 /** `poll` is the two-second check while something runs: when nothing changed, the server
     says so instead of building the list again, and the list on screen stays as it is. */
+/** A running conversation sends a notice about its project every second; the open list follows at most every 1.5 s (paced.js). */
+const refreshSessionsOnNotice = paced(() => { void refreshSessionsQuietly(); }, 1_500);
+
 export async function refreshSessionsQuietly(options) {
   const poll = options?.poll === true;
   const projectId = state.activeProjectId;

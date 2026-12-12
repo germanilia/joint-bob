@@ -1602,7 +1602,7 @@
               <input id="settingsConversationMemoryLimitGb" type="number" min="0.1" max="4096" step="0.1" required data-testid="settings-conversation-memory-limit-gb" />
               GB
             </label>
-            <p class="settings-hint">Both are off by default and apply on this node to everything one conversation's shell commands and background tasks start, added together. The agent itself is not limited. Above the CPU limit the commands are paused for part of each second, so they run slower and do not fail. Above the memory limit for three seconds, the conversation's largest command is stopped and its output says why. Memory that processes share is counted once for each, so the total reads high. Changes reach running work within two seconds.</p>
+            <p class="settings-hint">Both start at half of this machine's cores and half its memory, and apply on this node to everything one conversation's shell commands and background tasks start, added together. Untick one to remove it. Agents and their commands also run at a lower CPU and disk priority than Joint Bob itself, so they use a busy machine without taking it from the app. Above the CPU limit the commands are paused for part of each second, so they run slower and do not fail. Above the memory limit for three seconds, the conversation's largest command is stopped and its output says why. Memory that processes share is counted once for each, so the total reads high. Changes reach running work within two seconds.</p>
           </fieldset>
         </section>
 

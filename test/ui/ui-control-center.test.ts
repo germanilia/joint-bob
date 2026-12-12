@@ -237,7 +237,7 @@ test("Bob's page: his chat, the board's counts and colours, and what he can do f
   assert.equal(await check.getByTestId("control-chat-now").textContent(), "Done · ready for review");
   const moveCard = (column: string) => page.evaluate((to) => {
     (window as unknown as { __board: { cards: Array<{ conversationId: string; column: string }> } }).__board.cards.find((card) => card.conversationId === "c3")!.column = to;
-    window.dispatchEvent(new CustomEvent("running-refreshed"));
+    window.dispatchEvent(new CustomEvent("running-changed"));
   }, column);
   await moveCard("running");
   await page.waitForFunction(() => document.querySelector('[data-id="check"] [data-testid="control-chat-now"]')?.textContent === "Running now");

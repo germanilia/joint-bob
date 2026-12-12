@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
+import { defaultConversationLimits } from "../../src/conversation-limit-defaults.js";
 
 test("Settings turns the per-conversation CPU and memory limits on, saves and reloads them", { timeout: 120_000 }, async t => {
   const { page, environment, node } = await nativeUiFixture(t);
@@ -17,10 +18,11 @@ test("Settings turns the per-conversation CPU and memory limits on, saves and re
   const cores = page.getByTestId("settings-conversation-cpu-limit-cores");
   const memoryEnabled = page.getByTestId("settings-conversation-memory-limit-enabled");
   const gigabytes = page.getByTestId("settings-conversation-memory-limit-gb");
-  assert.equal(await cpuEnabled.isChecked(), false, "no CPU limit until someone sets one");
-  assert.equal(await memoryEnabled.isChecked(), false, "no memory limit until someone sets one");
-  assert.equal(await cores.isDisabled(), true);
-  assert.equal(await gigabytes.isDisabled(), true);
+  const defaults = defaultConversationLimits();
+  assert.equal(await cpuEnabled.isChecked(), true, "a conversation is limited from the start, to half the machine");
+  assert.equal(await memoryEnabled.isChecked(), true);
+  assert.equal(await cores.inputValue(), String(defaults.cpuCores));
+  assert.equal(await gigabytes.inputValue(), String(defaults.memoryGb));
   await cpuEnabled.check();
   await memoryEnabled.check();
   for (const invalid of ["0", "1025"]) {

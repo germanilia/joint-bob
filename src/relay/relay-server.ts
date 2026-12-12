@@ -38,6 +38,12 @@ const MAX_GATEWAY_REQUESTS_PER_IP = 32;
 /** Requests from one address past that share wait for a slot: this many, each this long. */
 const MAX_GATEWAY_WAITING_PER_IP = 512;
 const GATEWAY_WAIT_MS = 30_000;
+/**
+ * WebSockets and event streams stay open as long as a page does, so they are counted apart from requests: they held request
+ * slots for their whole life, and a few open pages behind one address (an office, a home) left none for loading modules or
+ * reading lists, which then waited up to GATEWAY_WAIT_MS each (22 s for /api/health through relay.dev.contigos.ai, 2026-12-12).
+ */
+const MAX_GATEWAY_LIVE_PER_IP = 64;
 /** A machine that stops reading while this much waits for it is cut off. */
 const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 /** Connections from one address that have not authenticated yet. */
@@ -707,6 +713,11 @@ export class RelayServer {
   private readonly gatewayByIp = new Map<string, number>();
   private readonly gatewayWaiting = new Map<string, Array<() => void>>();
   private gatewayWaitMs = GATEWAY_WAIT_MS;
+  /** Open WebSockets and event streams per address (MAX_GATEWAY_LIVE_PER_IP), which take no request slot. */
+  private readonly gatewayLiveByIp = new Map<string, number>();
+  private gatewayLiveCap = MAX_GATEWAY_LIVE_PER_IP;
+  /** What each gateway stream gives back when it closes: a request slot, or its place among the live connections. */
+  private readonly gatewaySlots = new WeakMap<RelayStream, "request" | "live">();
 
   /** Counts a phone's concurrent requests; the count drops when its gateway stream closes. */
   private admitGatewayRequest(clientIp: string): boolean {
@@ -740,6 +751,27 @@ export class RelayServer {
     this.gatewayWaiting.set(clientIp, waiting);
   }
 
+  private admitGatewayLive(clientIp: string): boolean {
+    const count = this.gatewayLiveByIp.get(clientIp) ?? 0;
+    if (count >= this.gatewayLiveCap) return false;
+    this.gatewayLiveByIp.set(clientIp, count + 1);
+    return true;
+  }
+
+  private releaseGatewayLive(clientIp: string): void {
+    const count = (this.gatewayLiveByIp.get(clientIp) ?? 1) - 1;
+    if (count <= 0) this.gatewayLiveByIp.delete(clientIp);
+    else this.gatewayLiveByIp.set(clientIp, count);
+  }
+
+  /** An answer that turned out to be an event stream gives its request slot to the next request and counts as live. */
+  private becomeLive(stream: RelayStream, clientIp: string): void {
+    if (this.gatewaySlots.get(stream) !== "request") return;
+    this.gatewaySlots.set(stream, "live");
+    this.gatewayLiveByIp.set(clientIp, (this.gatewayLiveByIp.get(clientIp) ?? 0) + 1);
+    this.releaseGatewayRequest(clientIp);
+  }
+
   private releaseGatewayRequest(clientIp: string): void {
     // The slot passes straight to the request that has waited longest.
     const next = this.gatewayWaiting.get(clientIp)?.[0];
@@ -749,11 +781,15 @@ export class RelayServer {
     else this.gatewayByIp.set(clientIp, count);
   }
 
-  private openGatewayStream(target: Session, clientIp: string, purpose?: "webhook"): RelayStream {
+  private openGatewayStream(target: Session, clientIp: string, purpose?: "webhook", slot: "request" | "live" = "request"): RelayStream {
     const { session, hub } = this.gateway();
     const id = this.openChannel(session, target, "gateway");
     const stream = new RelayStream("gateway", undefined);
-    stream.once("close", () => this.releaseGatewayRequest(clientIp));
+    this.gatewaySlots.set(stream, slot);
+    stream.once("close", () => {
+      if (this.gatewaySlots.get(stream) === "live") this.releaseGatewayLive(clientIp);
+      else this.releaseGatewayRequest(clientIp);
+    });
     target.deliver(encodeControl({ t: "incoming", channel: id, from: this.nodeId, fromKey: this.publicKey, kind: "gateway", clientIp, ...(purpose ? { purpose } : {}) }));
     hub.adopt(stream, id);
     return stream;
@@ -842,6 +878,7 @@ export class RelayServer {
         else response.destroy();
         return;
       }
+      if (/^\s*text\/event-stream/i.test(String(answer.headers["content-type"] ?? ""))) this.becomeLive(stream, clientIp);
       answer.on("error", () => response.destroy());
       answer.pipe(response);
     });
@@ -869,26 +906,25 @@ export class RelayServer {
     if (!label) return false;
     if (!this.gatewayTarget(label)) { refuseUpgrade(socket, 404, "Not found"); return true; }
     const clientIp = clientAddress(request);
-    this.whenGatewayAdmitted(clientIp, socket, (admitted) => {
-      if (!admitted) { refuseUpgrade(socket, 429, "Too Many Requests"); return; }
-      const target = this.gatewayTarget(label);
-      if (!target || this.channelProblem(target, "gateway")) {
-        this.releaseGatewayRequest(clientIp);
-        if (target) refuseUpgrade(socket, 503, "Service Unavailable");
-        else refuseUpgrade(socket, 404, "Not found");
-        return;
-      }
-      const stream = this.openGatewayStream(target, clientIp);
-      const headers = forwardedHeaders(request.rawHeaders, clientIp, this.origin, true);
-      const lines = [`${request.method} ${request.url} HTTP/1.1`];
-      for (let index = 0; index < headers.length; index += 2) lines.push(`${headers[index]}: ${headers[index + 1]}`);
-      stream.write(`${lines.join("\r\n")}\r\n\r\n`);
-      if (head.length) stream.write(head);
-      socket.on("error", () => stream.destroy());
-      stream.on("error", () => socket.destroy());
-      socket.pipe(stream);
-      stream.pipe(socket);
-    });
+    // A WebSocket stays open as long as its page: it is counted apart from requests (MAX_GATEWAY_LIVE_PER_IP) and never waits.
+    if (!this.admitGatewayLive(clientIp)) { refuseUpgrade(socket, 429, "Too Many Requests"); return true; }
+    const target = this.gatewayTarget(label);
+    if (!target || this.channelProblem(target, "gateway")) {
+      this.releaseGatewayLive(clientIp);
+      if (target) refuseUpgrade(socket, 503, "Service Unavailable");
+      else refuseUpgrade(socket, 404, "Not found");
+      return true;
+    }
+    const stream = this.openGatewayStream(target, clientIp, undefined, "live");
+    const headers = forwardedHeaders(request.rawHeaders, clientIp, this.origin, true);
+    const lines = [`${request.method} ${request.url} HTTP/1.1`];
+    for (let index = 0; index < headers.length; index += 2) lines.push(`${headers[index]}: ${headers[index + 1]}`);
+    stream.write(`${lines.join("\r\n")}\r\n\r\n`);
+    if (head.length) stream.write(head);
+    socket.on("error", () => stream.destroy());
+    stream.on("error", () => socket.destroy());
+    socket.pipe(stream);
+    stream.pipe(socket);
     return true;
   }
 }

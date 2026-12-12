@@ -8,12 +8,15 @@ import { renderProjects } from "./project-list.js";
 import { openListedSession } from "./reviews.js";
 import { formatDate, toast } from "./shell.js";
 import { state } from "./state.js";
+import { runningSignature } from "./running-signature.js";
+import { paced } from "./paced.js";
 
 let runningProjects = [];
 let refreshInterval;
-let runningRefreshTimer;
 let runningRefreshPromise;
 let runningRefreshPending = false;
+/** The running list as last announced to the page (running-signature.js); undefined until the first read. */
+let announcedRunning;
 /** Rows 1-10 carry a digit shortcut; the refresh re-render renumbers the list. */
 let runningShortcuts = [];
 
@@ -100,18 +103,24 @@ async function refreshRunningSnapshots() {
     renderRunningBadges();
     renderProjects();
     window.dispatchEvent(new CustomEvent("running-refreshed"));
+    // Readers that ask the server again follow only a real change (running-signature.js).
+    const signature = runningSignature(body.projects);
+    if (signature !== announcedRunning) {
+      announcedRunning = signature;
+      window.dispatchEvent(new CustomEvent("running-changed"));
+    }
     if (elements.runningConversationsDialog.open) renderRunningConversationsDialog();
   }
 }
 
-/** Coalesce duplicate socket invalidations without delaying visible running feedback. */
-export function scheduleRunningRefresh() {
-  if (runningRefreshTimer) return;
-  runningRefreshTimer = setTimeout(() => {
-    runningRefreshTimer = null;
-    refreshRunningConversations().catch((error) => console.warn("Could not refresh running conversations", error));
-  }, 100);
-}
+/**
+ * Notices start this: every notice about another project did, so a page read every project's lists once or twice a second
+ * while conversations ran (2026-12-12). The first notice after a quiet spell is answered within 100 ms, as before; the rest
+ * at most every two seconds (paced.js).
+ */
+export const scheduleRunningRefresh = paced(() => {
+  refreshRunningConversations().catch((error) => console.warn("Could not refresh running conversations", error));
+}, 2_000, 100);
 
 function startRunningRefresh() {
   clearInterval(refreshInterval);

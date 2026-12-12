@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { defaultConversationLimits } from "../src/conversation-limit-defaults.js";
 
 async function startNode(dataDir: string) {
   process.env.PI_WEB_DATA_DIR = dataDir;
@@ -115,8 +116,8 @@ test("settings API persists runtime choices without returning secrets", async ()
       gitPullFileLimit: 750,
       gitPullTimeoutSeconds: 360,
       subprocessMaxLifetimeMinutes: 360,
-      conversationCpuLimitCores: null,
-      conversationMemoryLimitGb: null,
+      conversationCpuLimitCores: defaultConversationLimits().cpuCores,
+      conversationMemoryLimitGb: defaultConversationLimits().memoryGb,
       conversationDefaults,
       conversationHistoryDays: 45,
       conversationRetentionDays: 60,
@@ -164,8 +165,8 @@ test("settings API persists runtime choices without returning secrets", async ()
       gitPullFileLimit: 750,
       gitPullTimeoutSeconds: 360,
       subprocessMaxLifetimeMinutes: 360,
-      conversationCpuLimitCores: null,
-      conversationMemoryLimitGb: null,
+      conversationCpuLimitCores: defaultConversationLimits().cpuCores,
+      conversationMemoryLimitGb: defaultConversationLimits().memoryGb,
       conversationDefaults,
       conversationHistoryDays: 45,
       conversationRetentionDays: 60,

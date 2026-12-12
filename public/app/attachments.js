@@ -59,7 +59,11 @@ function renderAttachments() {
   });
 }
 
-/** Reads picked files as attachment records, enforcing the shared size and count limits. */
+/**
+ * Reads picked files as attachment records, enforcing the shared size and count limits. `current` is a function that gives
+ * what is attached now, read once the files are: a list captured before the read lost whichever of two adds at once (a
+ * picked file and a pasted screenshot) finished first, as each replaced the list with its own (2026-12-12).
+ */
 export async function attachmentsFromFiles(fileList, current) {
   const files = [...fileList];
   const nextAttachments = [];
@@ -70,7 +74,7 @@ export async function attachmentsFromFiles(fileList, current) {
     const image = file.type.startsWith("image/");
     nextAttachments.push({ id: crypto.randomUUID(), kind: image ? "image" : "file", name: file.name, mimeType: file.type || (image ? "image/png" : "application/octet-stream"), data });
   }
-  const attachments = [...current, ...nextAttachments];
+  const attachments = [...current(), ...nextAttachments];
   if (attachments.filter((attachment) => attachment.kind === "image").length > 4) throw new AttachmentLimitError("Attach no more than 4 images.");
   if (attachments.filter((attachment) => attachment.kind === "file").length > 6) throw new AttachmentLimitError("Attach no more than 6 files.");
   return attachments;
@@ -78,7 +82,7 @@ export async function attachmentsFromFiles(fileList, current) {
 
 export async function addAttachments(fileList) {
   if (!fileList.length) return;
-  state.attachments = await attachmentsFromFiles(fileList, state.attachments);
+  state.attachments = await attachmentsFromFiles(fileList, () => state.attachments);
   renderAttachments();
   resetAttachmentInput();
 }

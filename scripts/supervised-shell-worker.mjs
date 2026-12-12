@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { requestTaskControl } from "./supervisor-client.mjs";
+import { belowTheApp } from "./conversation-priority.mjs";
 
 const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 const terminal = new Set(["completed", "failed", "stopped", "stopping", "unknown"]);
@@ -71,7 +72,9 @@ async function main() {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name, value]) => name !== "JOINT_BOB_SUPERVISED_SHELL_ID" && name !== "JOINT_BOB_SHELL_EXITS" && typeof value === "string"));
   let child;
   try {
-    child = spawn("/bin/bash", process.argv.slice(2), {
+    // The agent's command and all it starts stay below the app on the CPU and the disk (conversation-priority.mjs).
+    const shell = belowTheApp("/bin/bash", process.argv.slice(2));
+    child = spawn(shell.command, shell.args, {
       cwd: process.cwd(), env, stdio: ["ignore", "inherit", "inherit"], detached: false, shell: false,
     });
   } catch {
