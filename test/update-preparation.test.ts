@@ -97,7 +97,10 @@ test("update preparation reports unhealthy while it fences writes", async () => 
   assert.equal(health.status, 503, "an updating node is not writable or healthy");
   assert.equal((await health.json()).status, "updating");
   assert.equal(health.headers.get("retry-after"), "5");
-  assert.equal((await signedSelfInstall()).status, 503, "machine writes are fenced too");
+  const write = await signedSelfInstall();
+  assert.equal(write.status, 503, "machine writes are fenced too");
+  assert.equal(write.headers.get("retry-after"), "5", "the page treats a fenced background write as no answer yet");
+  assert.deepEqual(await write.json(), { error: "Server update in progress" });
 });
 
 test("signed local preparation client succeeds idempotently while fenced", async () => {

@@ -251,7 +251,8 @@ app.use("/api/cluster/v2/runtime", twinRuntimeGuard);
 app.use(dispatchSignedRuntime);
 app.use("/api", (request, response, next) => {
   if (flags.updatePreparing && !["GET", "HEAD", "OPTIONS"].includes(request.method) && request.path !== "/cluster/v2/update/prepare") {
-    response.status(503).json({ error: PEER_UPDATING });
+    // Retry-After lets the page treat a background write as no answer yet, like a starting node.
+    response.set("Retry-After", "5").status(503).json({ error: PEER_UPDATING });
     return;
   }
   next();
