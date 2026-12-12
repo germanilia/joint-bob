@@ -754,7 +754,9 @@ function appendCopyButton(bubble, attribution = null) {
         button.replaceChildren(copyGlyph("copy"));
       }, 1500);
     } catch (error) {
-      toast.error(error.message || "Could not copy message");
+      // Safari refuses clipboard writes it does not tie to a gesture: the browser's choice, not a fault.
+      if (error.name === "NotAllowedError") toast("The browser blocked the clipboard. Select the text and copy it.", 8000, "warning");
+      else toast.error(error.message || "Could not copy message");
     }
   });
   actions.append(button);
@@ -1489,7 +1491,11 @@ function copySelectionFromTranscript() {
       // One toast at a time: a keyboard selection fires this on every keystroke.
       if (!document.querySelector(".toast")) toast("Copied selection", 1200);
     },
-    (error) => toast.error(error.message || "Could not copy selection"),
+    (error) => {
+      // The copy is a convenience the person did not ask for; a browser refusal leaves the selection to copy by hand.
+      lastCopiedSelection = "";
+      if (error.name !== "NotAllowedError") toast.error(error.message || "Could not copy selection");
+    },
   );
 }
 document.addEventListener("mouseup", copySelectionFromTranscript);

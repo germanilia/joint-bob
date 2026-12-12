@@ -58,7 +58,11 @@ export function makeTwoStepButton({ label, armedLabel, testid, onConfirm, classN
 export async function copyText(value, message) {
   if (!navigator.clipboard) { toast.error("Copying is not available here. Select the text and copy it."); return; }
   try { await navigator.clipboard.writeText(value); toast(message); }
-  catch (error) { toast.error(error?.message || "Could not copy"); }
+  catch (error) {
+    // Safari refuses clipboard writes it does not tie to a gesture: the browser's choice, not a fault.
+    if (error.name === "NotAllowedError") toast("The browser blocked the clipboard. Select the text and copy it.", 8000, "warning");
+    else toast.error(error.message || "Could not copy");
+  }
 }
 
 /** Inline result line: errors and confirmations stay next to the control that caused them. */
