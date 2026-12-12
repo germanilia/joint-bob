@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.41 — 2026-12-12
+
+- Conversation lists read each conversation's agent runs once instead of twice. A conversation can have over a thousand runs, and the second read took about 0.5 s of every 30 s on the Mac.
+
 ## 2.368.40 — 2026-12-12
 
 - **The app stays responsive while a worktree is merged and lists are open:**
