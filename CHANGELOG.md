@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.368.29 — 2026-12-12
+
+- **No freeze five minutes after an update:** the agent updater runs five minutes after each restart. When it replaced an agent install, it deleted the old one while the app waited: 1.7 seconds on the Mac. The old install is now deleted in the background.
+- **Shorter pauses while Claude conversation lists build:** reading Claude's conversation folders checked every entry one at a time while the app waited, about 0.3 seconds for this repository's folders. The folders are now read without those checks.
+
 ## 2.368.28 — 2026-12-12
 
 - **Fewer pauses while lists build and worktrees are checked:**
