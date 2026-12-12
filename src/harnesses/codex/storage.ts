@@ -10,7 +10,7 @@ import { codexTranscriptName, codexTranscriptRoot, ownsCodexTranscript } from ".
 
 type Header = { type: "joint-bob-codex"; id: string; cwd: string; createdAt: string; settings: HarnessModelSettings };
 type Entry = { type: "message"; message: ChatMessage } | { type: "settings"; settings: HarnessModelSettings }
-  | { type: "title"; title: string } | { type: "thread"; threadId: string; nativePath: string };
+  | { type: "title"; title: string } | { type: "thread"; threadId: string; nativePath: string; managedTools?: true };
 
 async function checkedFile(file: string) {
   if (!ownsCodexTranscript(file)) throw new Error("Codex transcript is outside its configured root.");

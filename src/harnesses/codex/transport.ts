@@ -64,8 +64,8 @@ export function connectCodex(
       catch (error) { fail(error instanceof Error ? error : new Error(String(error))); }
     });
   }
-  return { request, closed, async initialize() {
-    await request("initialize", { clientInfo: { name: "joint-bob", version: "1" } });
+  return { request, closed, async initialize(experimental = false) {
+    await request("initialize", { clientInfo: { name: "joint-bob", version: "1" }, ...(experimental ? { capabilities: { experimentalApi: true } } : {}) });
     send({ method: "initialized" });
   } };
 }
