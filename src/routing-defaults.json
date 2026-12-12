@@ -1,6 +1,6 @@
 {
-  "reviewedAt": "2026-12-03",
-  "notes": "Added GLM-5.4 as a later Pi fallback now that Z.ai publishes its API price, the same as GLM-5.3's; it carries GLM-5.3's scores and is no level's first pick. No other candidate, order or thinking level changed.",
+  "reviewedAt": "2026-12-12",
+  "notes": "Added GPT-6.3 Astra (released 2026-12-11, same price as 6.2 Astra) as a later Pi candidate with 6.2 Astra's scores; without an entry the app drops 6.2 Astra as superseded and leaves the Astra tier unscored. No first pick, order or thinking level changed: no judged turns were underpowered in the last 7 reports.",
   "sources": [
     {
       "id": "s1",
@@ -115,6 +115,18 @@
       "title": "GLM-5.4 benchmarks: what KingBench 4 found and why the official table is missing",
       "url": "https://oneaiapikey.com/resources/blog/glm-5-4-benchmarks",
       "date": "2026-11"
+    },
+    {
+      "id": "s22",
+      "title": "Introducing GPT-6.3 Astra (OpenAI)",
+      "url": "https://openai.com/index/introducing-gpt-6-3-astra",
+      "date": "2026-12-11"
+    },
+    {
+      "id": "s23",
+      "title": "OpenAI GPT-6.3 Astra is 1 point behind Claude Fable 5.2 at ~4x lower Cost per Task (Artificial Analysis)",
+      "url": "https://artificialanalysis.ai/articles/gpt-6-3-astra-new-number-two-intelligence",
+      "date": "2026-12-11"
     }
   ],
   "categories": [
@@ -294,6 +306,42 @@
           }
         },
         "evidence": "GPT-6.2 Astra (released 2026-11-17) lists about 20% below GPT-6 Astra [s18]; scores carried over from GPT-6 Astra. Its system card reports a regression in disclosing known blockers. Costly for simple work."
+      },
+      {
+        "provider": "openai-codex",
+        "modelId": "gpt-6.3-astra",
+        "billing": "subscription",
+        "priceUsdPerMTok": {
+          "input": 8,
+          "output": 40
+        },
+        "levels": {
+          "1": {
+            "score": 88,
+            "thinkingLevel": "low"
+          },
+          "2": {
+            "score": 88,
+            "thinkingLevel": "medium"
+          },
+          "4": {
+            "score": 85,
+            "thinkingLevel": "low"
+          },
+          "6": {
+            "score": 90,
+            "thinkingLevel": "high"
+          },
+          "8": {
+            "score": 89,
+            "thinkingLevel": "high"
+          },
+          "10": {
+            "score": 92,
+            "thinkingLevel": "high"
+          }
+        },
+        "evidence": "GPT-6.3 Astra (released 2026-12-11) keeps GPT-6.2 Astra's API price [s22]; Artificial Analysis ranks it second on its Intelligence Index, 2 points above 6.2 Astra [s23]; scores carried over from 6.2 Astra until judged turns exist. Costly for simple work."
       },
       {
         "provider": "zai",

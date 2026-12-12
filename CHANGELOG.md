@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.27 — 2026-12-12
+
+- **Model routing:** GPT-6.3 Astra (released 2026-12-11, same price as 6.2 Astra) is now a later Pi candidate with 6.2 Astra's scores, so the Astra tier stays scored once the app lists it. No first pick or thinking level changed.
+
 ## 2.368.26 — 2026-12-12
 
 - **No slow spell every hour from the worktree cleanup:**
