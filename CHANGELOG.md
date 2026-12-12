@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.50 — 2026-12-12
+
+- A machine preparing an update now asks the page to try a write again shortly, as a starting machine does. The page's background push subscription after a reconnect no longer shows an error and sends an error report while the machine it reached is about to restart.
+
 ## 2.368.49 — 2026-12-12
 
 - Bob messages sync again between your machines. A machine that already held a message under another of your account ids failed to store it a second time. With 2.368.48's error text, the Contigos machine named the cause: "UNIQUE constraint failed: control_center_bob_messages.id". That failure had refused every batch the Mac sent it since 2026-11-06: 5,398 events of Bob messages, review checks, conversation reviews, recents and a snooze. A message is now found by its id and updated in place.
