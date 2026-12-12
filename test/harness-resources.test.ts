@@ -70,7 +70,7 @@ test("Kiro project prompt templates override native templates and accept explici
 test("session watch directories come from every configured adapter", () => {
   const directories = sessionWatchDirs({ path: "/workspace/project", macPath: null, locations: [] });
   assert.ok(directories.includes(path.join(os.homedir(), ".kiro", "sessions")));
-  assert.ok(directories.includes(path.join(os.homedir(), ".kiro", "sessions", "joint-bob")));
+  assert.ok(!directories.includes(path.join(os.homedir(), ".kiro", "sessions", "joint-bob")), "a folder inside a watched root is not watched again");
   assert.ok(directories.some((directory) => directory.startsWith(path.join(os.homedir(), ".pi", "agent", "sessions"))));
   assert.ok(directories.some((directory) => directory.startsWith(path.join(os.homedir(), ".claude", "projects"))));
 });

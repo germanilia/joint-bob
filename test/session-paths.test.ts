@@ -74,7 +74,8 @@ test("the session watcher honours a relocated Claude projects root", () => {
 
   const dirs = watcher.sessionWatchDirs({ path: "/srv/projects/internal-assistant" });
 
-  assert.ok(dirs.includes(path.join(projectsRoot, "-srv-projects-internal-assistant")), dirs.join(", "));
+  // The root watch covers the project's own folder inside it.
+  assert.ok(dirs.includes(projectsRoot), dirs.join(", "));
   assert.deepEqual(dirs.filter((dir: string) => dir.startsWith(path.join(os.homedir(), ".claude"))), []);
 });
 

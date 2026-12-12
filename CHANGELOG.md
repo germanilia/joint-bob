@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.369.10 — 2026-12-12
+
+- Fewer freezes on a Mac when worktrees come and go: Joint Bob no longer watches each worktree's transcript folder on its own, because the Claude and Pi transcript root it already watches covers them. On macOS, closing one of those watches held the server for about 5.5 seconds while the system rebuilt its file events. On 2026-12-12 the Mac froze this way several times an hour, each time a conversation list was opened after a worktree had gone.
+
 ## 2.369.9 — 2026-12-12
 
 - Fewer restarts: a push to main now deploys only after main has been quiet for 15 minutes, the same rule the self-updater already keeps for releases. A push or merge during the wait is deployed instead, once. Before, every push restarted the machines at once: on 2026-12-12 the Mac restarted four times in 100 minutes. After each restart Joint Bob spent 10–15 minutes catching up, and opening a conversation then took up to 50 seconds.

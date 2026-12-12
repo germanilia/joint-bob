@@ -29,7 +29,22 @@ interface WatchedProject { paths: SessionProjectPaths; desired?: { key: string; 
 interface SharedWatch { watcher: TreeWatch; projects: Set<string>; openedAt: number; }
 
 export function sessionWatchDirs(project: SessionProjectPaths): string[] {
-  return [...new Set(listDiscoveredHarnesses().flatMap((adapter) => adapter.sync.watchDirs?.(project) ?? [adapter.sync.transcriptRoot()]))];
+  return outermost([...new Set(listDiscoveredHarnesses().flatMap((adapter) => adapter.sync.watchDirs?.(project) ?? [adapter.sync.transcriptRoot()]))]);
+}
+/*
+ * Every watch covers its whole tree, so a folder inside another wanted folder adds nothing: Claude and Pi ask
+ * for their transcript root and one folder per working directory inside it. Each of those inner watches was
+ * closed when its worktree went away, and on macOS closing a recursive watch blocks the main thread until the
+ * system rebuilds its event stream: 5.5 s freezes on the Mac on 2026-12-12, one per removed worktree.
+ */
+function outermost(dirs: string[]): string[] {
+  const wanted = new Set(dirs);
+  return dirs.filter((dir) => {
+    for (let child = dir, parent = path.dirname(dir); parent !== child; child = parent, parent = path.dirname(parent)) {
+      if (wanted.has(parent)) return false;
+    }
+    return true;
+  });
 }
 /** Certainly not there. Anything unclear (no permission, a file in the way) is left for the watch itself to report. */
 function absent(dir: string): boolean {
