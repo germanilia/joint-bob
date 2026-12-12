@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.369.9 — 2026-12-12
+
+- Fewer restarts: a push to main now deploys only after main has been quiet for 15 minutes, the same rule the self-updater already keeps for releases. A push or merge during the wait is deployed instead, once. Before, every push restarted the machines at once: on 2026-12-12 the Mac restarted four times in 100 minutes. After each restart Joint Bob spent 10–15 minutes catching up, and opening a conversation then took up to 50 seconds.
+- Shorter catch-up after a restart: the file-sync cleanup of old delete markers reads only the markers, through a new index. Before, it read every file record of each synced folder. One folder of 1.1 million records took 21 seconds with nothing to remove, and this was a third of the file-sync worker's time after a restart. The first start builds the index once, which takes about a minute on the Mac.
+
 ## 2.369.8 — 2026-12-12
 
 - The remote browser sizes images to the viewer and skips stale frames instead of queuing them on slow connections. In a WebKit test at 8 Mbit/s and 50 ms round trip, click feedback dropped from about 3.4 seconds to 0.27 seconds.
