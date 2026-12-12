@@ -159,3 +159,25 @@ test("a failed Pi turn keeps the provider's HTTP status, so a pool hands an exha
   assert.equal(classifyPoolAttemptFailure(await failWith("400: model does not support images"), false), undefined);
   assert.equal(classifyPoolAttemptFailure(await failWith("Pi turn error at 12:30: something broke"), false), undefined);
 });
+
+// fix: "Team chief turn failed Error: Assistant response could not be confirmed" (homeserver, 2026-12-12): Guardian's input
+// check withheld the message, Pi returned without running a turn, and the turn was counted as completed.
+test("a message Guardian withheld fails the Pi turn as a Guardian refusal instead of completing it", async () => {
+  const { guardianRefused } = await import("../src/guardian/reviews.js");
+  const fake = fakePiSession(false);
+  const handle = fake.handle as PiSessionHandle;
+  // Pi's input handler answers "handled": prompt returns with no agent_start and no messages.
+  (handle.session as unknown as { prompt: () => Promise<void> }).prompt = async () => { handle.withheldMessage = "Guardian could not check this, so it was withheld. Jev unavailable"; };
+  const session = new PiSession({ cwd: "/tmp", projectId: "project", sessionId: "fake-pi-session" }, fake.handle as never);
+  let startedCalls = 0;
+  try {
+    const error = await session.prompt({ text: "hello", onStarted: () => { startedCalls += 1; } }).then(() => assert.fail("the withheld turn resolved"), (error: unknown) => error as Error);
+    assert.ok(guardianRefused(error));
+    assert.match(error.message, /Jev unavailable/);
+    assert.equal(startedCalls, 0);
+    // A later message that does run is not failed by the earlier refusal.
+    (handle.session as unknown as { prompt: (text: string) => Promise<void> }).prompt = fakePiSession(false).handle.session.prompt.bind(handle.session);
+    await session.prompt({ text: "again", onStarted: () => { startedCalls += 1; } });
+    assert.equal(startedCalls, 1);
+  } finally { session.dispose(); }
+});

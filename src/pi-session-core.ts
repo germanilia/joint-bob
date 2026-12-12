@@ -31,6 +31,8 @@ export interface PiSessionHandle {
   withModelProfile?: <T>(provider: string, work: () => Promise<T>) => Promise<T>;
   /** Whether turns run on a subscription pool, which switches models only inside a member's attempt. */
   modelFromPool?: () => Promise<boolean>;
+  /** Why Guardian withheld the last message sent; Pi then returns from the prompt without running a turn. */
+  withheldMessage?: string;
 }
 
 export interface PiCredentials {

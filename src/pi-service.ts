@@ -912,6 +912,20 @@ export async function createPiSession(options: PiSessionOptions): Promise<PiSess
     const providerId = selected.provider === "claude" ? "anthropic" : "openai-codex";
     return [...entries.filter((entry) => entry.providerId !== providerId), { providerId, type: "oauth" }];
   };
+  // Guardian's input check makes Pi drop a withheld message silently; the runtime turns the refusal recorded here into an error.
+  // It runs only during a prompt, after `handle` below is set.
+  const checkGuardian = hooks.guardian!;
+  hooks.guardian = async (id, request) => {
+    const message = request.kind === "outgoing" && request.source === "the user's message";
+    try {
+      const verdict = await checkGuardian(id, request);
+      if (message && verdict.action === "block") handle.withheldMessage = verdict.reason;
+      return verdict;
+    } catch (error) {
+      if (message) handle.withheldMessage = `Guardian could not check this, so it was withheld. ${(error as Error).message}`;
+      throw error;
+    }
+  };
   selected = await profiles.bootstrapPiProfile(options.projectId, conversationId);
   const defaults = piSessionDefaults();
   if (!selected && modelRuntime.getRegisteredProviderIds().some((id) => modelRuntime.getRegisteredNativeProvider(id)?.refreshModels)) {

@@ -4,6 +4,7 @@ import { recordConversationWork } from "../../conversation-work.js";
 import { getSettings } from "../../settings.js";
 import { teamAssistantForConversation } from '../../assistant-resources.js';
 import { UpdateRefusalError } from "../../updater.js";
+import { GuardianRefusal } from "../../guardian/reviews.js";
 import { listRunningPiSessions } from "../../pi-runtime.js";
 import * as service from "../../pi-service.js";
 import { rewindPiTranscript } from "../../pi-session-core.js";
@@ -161,7 +162,10 @@ export class PiSession implements HarnessSession {
         }
       });
       try {
+        this.handle.withheldMessage = undefined;
         await this.handle.session.prompt(input.text, { images: input.images });
+        // fix: "Team chief turn failed Error: Assistant response could not be confirmed" when Guardian withheld the message (homeserver, 2026-12-12).
+        if (!started && this.handle.withheldMessage) throw new GuardianRefusal(this.handle.withheldMessage);
         const messages = this.handle.session.messages;
         if (messages.at(-1) !== previousLastMessage) {
           const failure = assistantFailure(messages);

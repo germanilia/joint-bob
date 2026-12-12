@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.369.4 — 2026-12-12
+
+- A Pi turn whose message Guardian withholds now fails with Guardian's reason. Pi drops a withheld message without running a turn, and Joint Bob counted that as a finished turn. On 2026-12-12 Guardian could not check a team Chief's message on the homeserver because its model was unavailable, the turn "finished" with nothing in the conversation, and the team sent an error report saying "Team chief turn failed Error: Assistant response could not be confirmed." The turn now stops as a Guardian refusal, the same way it does for Claude, Codex and Kiro.
+
 ## 2.369.3 — 2026-12-12
 
 - Browsers that conversations hold open close after two idle hours again, even when the machine restarts often. Before, a restart reopened each held browser and counted that as use, which gave it two more hours. On a day with releases more often than that, four headless Chromes stayed open on the Mac: about 40 processes and 4.8 GB of memory, for conversations idle 6 to 22 hours. A session now keeps when a person or an agent last used it, and a restart counts idle time from then.
