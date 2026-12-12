@@ -1,5 +1,6 @@
 import { execFile } from "./subprocess.js";
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, renameSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
@@ -168,9 +169,11 @@ export async function runHarnessUpdates(adapters = listDiscoveredHarnesses()): P
           if (hadPrevious) renameSync(root, backup);
           try { renameSync(staging, root); }
           catch (error) { if (hadPrevious) renameSync(backup, root); throw error; }
-          if (hadPrevious) rmSync(backup, { recursive: true, force: true });
+          // The previous install is a whole node_modules tree. Deleting it with rmSync held the server's thread
+          // 1.7 s on the Mac (2026-12-12), and the updater runs five minutes after every restart.
+          if (hadPrevious) await rm(backup, { recursive: true, force: true });
         } finally {
-          rmSync(staging, { recursive: true, force: true });
+          await rm(staging, { recursive: true, force: true });
         }
         activateManagedHarness(adapter.id, configuration.update.binaryName);
         if (adapter.id === "pi") piHarnessInstalled((await readPiPackage(path.join(root, "node_modules"))).version);

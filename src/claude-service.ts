@@ -460,8 +460,12 @@ async function summarizeClaudeTranscript(project: SessionProjectPaths, filePath:
 export async function claudeSessionFiles(project: SessionProjectPaths): Promise<string[]> {
   const groups = await Promise.all(claudeProjectDirs(project, claudeProjectsRoot()).map(async (dir) => {
     try {
-      const entries = await readdir(dir, { recursive: true }) as string[];
+      // With names only, Node 22 checks each entry with a synchronous stat on the server's thread to find the folders to
+      // descend into: about 5,000 entries for this repository's folders, a 300 ms pause per listing (2026-12-12).
+      // Entry types come with the directory read itself.
+      const entries = await readdir(dir, { recursive: true, withFileTypes: true });
       return entries
+        .map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)))
         .filter((file) => file.endsWith(".jsonl") && !isSyncConflictPath(file))
         .filter((file) => {
           const parts = file.split(path.sep);

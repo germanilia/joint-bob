@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -98,7 +100,15 @@ exit 0
     assert.equal(failure.state, "failed");
     assert.equal(await readFile(executable, "utf8"), "previous");
     delete process.env.MOCK_NPM_FAIL;
-    const [success] = await runHarnessUpdates([adapter(id, "example", { type: "npm", packageName: "example-package", binaryName: "example" })]);
+    // The replaced install is deleted without holding the server's thread (1.7 s for Pi's node_modules, 2026-12-12).
+    const rmSync = fs.rmSync;
+    let synchronousDeletes = 0;
+    fs.rmSync = ((...args: Parameters<typeof rmSync>) => { synchronousDeletes += 1; return rmSync(...args); }) as typeof rmSync;
+    syncBuiltinESMExports();
+    let success;
+    try { [success] = await runHarnessUpdates([adapter(id, "example", { type: "npm", packageName: "example-package", binaryName: "example" })]); }
+    finally { fs.rmSync = rmSync; syncBuiltinESMExports(); }
+    assert.equal(synchronousDeletes, 0);
     assert.equal(success.state, "succeeded", success.error ?? undefined);
     assert.equal(await readFile(executable, "utf8"), "replacement");
     assert.equal((await readdir(path.dirname(command.cwd))).filter((name) => name.startsWith(`${id}-staging-`)).length, 0);
