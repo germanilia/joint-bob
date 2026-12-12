@@ -1,7 +1,7 @@
 import { getClusterNode, updateClusterNode } from "../../cluster.js";
 import { getConversationOwnership } from "../../conversation-ownership.js";
 import { applyRuntimeLeaseSnapshot, conversationOfKey, conversationRuntimeDatabase, holdEndedRun, liveRuntimeLeases, releaseEndedRun, type RuntimeLeaseInput } from "../../conversation-runtime.js";
-import { receiveReplicationBatch, type ReplicationBatch } from "../../replication.js";
+import { receiveReplicationEvents, type ReplicationBatch } from "../../replication.js";
 import { removeTranscriptsDeletedBy } from "../deleted-transcripts.js";
 import { catchUpSharedTranscript } from "../shared-transcripts.js";
 import { resumeDeliveriesTo } from "../peer-return.js";
@@ -101,11 +101,13 @@ app.post(["/api/cluster/v2/events", "/api/cluster/v2/system-ai/events", "/api/cl
       }
       ready.push(event);
     }
-    const received = await receiveReplicationBatch({ ...batch, events: ready });
+    // Each event is taken on its own: one that cannot be applied is answered with its reason and sent again later,
+    // and does not hold back the rest of the batch.
+    const { received, unapplied } = await receiveReplicationEvents({ ...batch, events: ready });
     const applied = batch.events.filter((event) => received.includes(event.id));
     await removeTranscriptsDeletedBy(applied);
     broadcastReplicationInvalidations(applied);
-    response.json({ received });
+    response.json({ received, unapplied });
   } catch (error) {
     next(error);
   }

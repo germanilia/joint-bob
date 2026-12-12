@@ -51,7 +51,8 @@ const replicationEventSchema = z.object({
   createdAt: z.string().datetime(),
 });
 export const replicationBatchSchema = z.object({ events: z.array(replicationEventSchema).max(100) });
-export const replicationReceiptSchema = z.object({ received: z.array(z.string().uuid()).max(100) });
+/** `unapplied`: the events the peer could not apply, and why (peers before 2.368.46 send none). */
+export const replicationReceiptSchema = z.object({ received: z.array(z.string().uuid()).max(100), unapplied: z.array(z.object({ id: z.string(), reason: z.string().max(300) })).max(100).optional() });
 export const registeredHarnessIdSchema = z.string().refine(isHarnessId, "Harness ID is invalid")
   .refine((value) => listHarnesses().some((harness) => harness.id === value), "Harness is not registered on this node");
 const runtimeLeaseSchema = z.object({

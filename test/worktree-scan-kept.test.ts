@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -121,4 +123,42 @@ test("what a caller does to its list never reaches the next caller, and a broken
   assert.equal((await listProjectWorktrees(PROJECT, root))[0].id, first.id, "the list does not read retired records");
   assert.deepEqual(await listProjectWorktrees("no-such-project", root), []);
   assert.deepEqual(await worktreeSessionPaths("no-such-project", root), []);
+});
+
+test("retired records are looked at through their folder: one stat however many there are", async (context) => {
+  const root = await fixture(context);
+  for (let index = 0; index < 3; index++) await worktree(root, `Worktree ${index}`, new Date(1_767_225_600_000 + index * 1000).toISOString());
+  await mkdir(path.join(root, PROJECT, ".retired"), { recursive: true });
+  for (let index = 0; index < 300; index++) {
+    const id = randomUUID();
+    await writeFile(path.join(root, PROJECT, ".retired", `${id}.json`), JSON.stringify([`/gone/${id}`]));
+  }
+  await settle(root);
+  assert.equal((await worktreeSessionPaths(PROJECT, root)).length, 3 + 600);
+
+  // 2026-12-12: 2,397 records beside 75 worktrees, a stat each on every listing, 0.8 s of every 30 s on the Mac.
+  const statSync = fs.statSync;
+  let stats = 0;
+  fs.statSync = ((...args: Parameters<typeof fs.statSync>) => { stats++; return statSync(...args); }) as typeof fs.statSync;
+  syncBuiltinESMExports();
+  try { await listProjectWorktrees(PROJECT, root); }
+  finally { fs.statSync = statSync; syncBuiltinESMExports(); }
+  assert.ok(stats <= 3 * 3 + 1, `${stats} stats for 3 worktrees and 300 retired records`);
+});
+
+test("a retired record rewritten in place is read again within a minute", async (context) => {
+  context.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const root = await fixture(context);
+  await worktree(root, "First", "2026-01-01T00:00:00.000Z");
+  const id = randomUUID(), record = path.join(root, PROJECT, ".retired", `${id}.json`);
+  await mkdir(path.dirname(record), { recursive: true });
+  await writeFile(record, JSON.stringify([`/gone/${id}`]));
+  await settle(root);
+  assert.ok((await worktreeSessionPaths(PROJECT, root)).includes(`/gone/${id}`));
+  // Same file, same folder entry: nothing a stat of the folder sees.
+  await writeFile(record, JSON.stringify([`/moved/${id}`]));
+  await settle(root);
+  context.mock.timers.tick(61_000);
+  const paths = await worktreeSessionPaths(PROJECT, root);
+  assert.ok(paths.includes(`/moved/${id}`) && !paths.includes(`/gone/${id}`));
 });

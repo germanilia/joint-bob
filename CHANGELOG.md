@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.368.48 — 2026-12-12
+
+- Listing a project's worktrees checks its retired worktree records with one look at their folder, not one per record. The Contigos project on the Mac had 2,397 retired records beside 75 worktrees. They were checked on every listing and every opened conversation, which took 0.8 s of every 30 s.
+- One event a machine cannot apply no longer blocks the rest of its batch. Each event a peer sends is now taken on its own. One that fails is answered with its reason, and the sender keeps that reason with the event's retries. Peers also send their error text with a refused request. Since 2026-11-06, 5,398 of the Mac's events had not reached the Contigos machine: Bob messages, review checks, conversation reviews, recents and a snooze. They were refused as a batch and retried every few minutes with no reason given.
+
 ## 2.368.47 — 2026-12-12
 
 - The remote browser forwards manual mouse drags instead of selecting the viewer. Done explains when the website still needs sign-in or verification and keeps the browser paused.

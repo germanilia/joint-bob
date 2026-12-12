@@ -370,7 +370,15 @@ export async function flushReplicationOutbox(): Promise<void> {
           // The peer took part of the batch. What it left backs off like any failure, so it
           // does not head every later batch and hold back the events the peer does take.
           const taken = new Set(receipt.received);
-          await recordPeerFailure(peer.nodeId, batch.filter((event) => !taken.has(event.id)).map((event) => event.id), "Peer did not take the event");
+          // Each event the peer could not apply keeps the peer's reason, so the next look at its retries says why.
+          const reasons = new Map((receipt.unapplied ?? []).map((entry) => [entry.id, entry.reason]));
+          const left = new Map<string, string[]>();
+          for (const event of batch) {
+            if (taken.has(event.id)) continue;
+            const reason = reasons.has(event.id) ? `Peer did not apply the event: ${reasons.get(event.id)}` : "Peer did not take the event";
+            left.set(reason, [...(left.get(reason) ?? []), event.id]);
+          }
+          for (const [reason, ids] of left) await recordPeerFailure(peer.nodeId, ids, reason);
           settled(logKey);
         } catch (error) {
           const message = error instanceof Error ? error.message : "Peer replication failed";
