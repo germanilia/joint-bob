@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.33 — 2026-12-12
+
+- **A machine that invited one twin and was invited by another now takes its inviter's administrator:** any settled relationship, even one settled as the inviter or revoked, stopped the machine from adopting. The Homeserver kept its own administrator while its twins shared another, so each treated the other's data as a stranger's. Only a live relationship the machine itself accepted counts now.
+
 ## 2.368.32
 
 - Give the Codex preview Joint Bob’s supervised shell, project file tools, scoped skills and managed MCP. Check managed tool calls and results with Guardian.
