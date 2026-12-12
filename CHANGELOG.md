@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.369.2 — 2026-12-12
+
+- Deleting a conversation that is open in a page no longer sends an error report. The delete closes the page's connection, but the machine keeps it until the page answers the close. A queued-message check that ran in that moment tried to open the conversation again and failed with "Prompt queue failed … ENOENT: no such file or directory" for the transcript the delete had just removed. It now stops when the conversation is gone.
+
 ## 2.369.1 — 2026-12-12
 
 - A machine whose update job failed while another install of the same release went through now takes the next release as usual. On 2026-12-12 a deploy installed 2.368.39 on the homeserver while its own updater was installing it too. The updater's job lost the install lock and was recorded as failed, and a failed job kept automatic updates away for six hours. The homeserver stayed on 2.368.39, whose Settings page could not load for admins, while the fix and nine more releases came out. A failed job now holds updates back only while the machine runs an older version than the one that failed.

@@ -59,6 +59,8 @@ import { getProjectLock } from "../project-locks.js";
 import { catchUpGitHead } from "../git-catch-up.js";
 import { getSettings, personalSettings } from "../settings.js";
 import { nameConversationAfterTurn } from "./conversation-naming.js";
+import { retentionDatabase } from "./conversation-delete.js";
+import { conversationForgotten } from "../conversation-forget.js";
 import { promptQueuePaused, setPromptQueuePaused, assertQueuedPromptEditor, QueuedPromptEditorError, takesOverQueuedPrompt, beginQueuedPrompt, bumpRoutingPromptCount, cancelQueuedPrompt, claimQueuedPrompt, editQueuedPrompt, enqueuePrompt, initializeRoutingScope, listQueuedPrompts, mergeQueuedPrompts, prioritizeQueuedPrompt, queuedSettingsSchema, readQueueSettings, readRoutingState, recordQueueSettings, recordRoutingEval, resetQueuedPromptAttempt, setRoutingMode, swapQueuedPrompts, type QueuedPrompt, type QueuedSettings, type RoutingScope } from "../prompt-queue.js";
 import { queuedAttachments } from "../queued-attachments.js";
 import { describeImage } from "../attachment-digest.js";
@@ -297,6 +299,17 @@ async function ensureCurrentSession(connection: HarnessChatConnection): Promise<
   if (connection.socket.readyState === WebSocket.OPEN) attachHarnessClient(shared, connection.socket);
   else sendHarnessStatus(shared);
 }
+/**
+ * A delete disposes the open session and closes the pages' sockets, but a socket leaves
+ * harnessChatConnections only when its close handshake ends. A drain woken in between must stop,
+ * not reopen the transcript the delete just removed.
+ * fix: "Prompt queue failed in codex:… ENOENT … lstat …/codex/sessions/<id>.jsonl" 6 s after the delete (Mac, 2026-12-12).
+ */
+function deletedUnderConnection(connection: HarnessChatConnection): boolean {
+  if (findHarnessSession(connection.project.id, connection.engine, connection.shared.session.id) === connection.shared) return false;
+  return conversationForgotten(retentionDatabase(), connection.shared.session.id);
+}
+
 function publish(connection: HarnessChatConnection, event: Record<string, unknown>): void {
   for (const candidate of harnessChatConnections) if (queueKey(candidate) === queueKey(connection)) send(candidate.socket, event);
 }
@@ -1638,6 +1651,7 @@ async function drainLoop(connection: HarnessChatConnection): Promise<void> {
   let lastPrompt: QueuedPrompt | undefined;
   for (;;) {
     const responder = await getAutoRespond(connection.project.id, connection.conversationId);
+    if (deletedUnderConnection(connection)) return;
     await ensureCurrentSession(connection);
     if (pausedDrains.has(queueKey(connection)) || promptQueuePaused(queueKey(connection))) return;
     if (harnessTurnBusy(connection.shared)) { wakeWhenHarnessIdle(connection); return; }
