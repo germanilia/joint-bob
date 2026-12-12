@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.368.28 — 2026-12-12
+
+- **Fewer pauses while lists build and worktrees are checked:**
+  - Every conversation list, and every worktree the hourly cleanup checks, read all of the project's conversation records again. On the Mac that was about 1.6 million records an hour, and clearing them away paused the app for over a second at a time.
+  - A project's records are now read once and shared until one of them changes.
+  - The cleanup also reads each project's list of worktree conversations once per run instead of once per worktree. It still reads everything afresh before it releases a workspace.
+
 ## 2.368.27 — 2026-12-12
 
 - **Model routing:** GPT-6.3 Astra (released 2026-12-11, same price as 6.2 Astra) is now a later Pi candidate with 6.2 Astra's scores, so the Astra tier stays scored once the app lists it. No first pick or thinking level changed.

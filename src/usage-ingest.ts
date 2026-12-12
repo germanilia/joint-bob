@@ -83,7 +83,7 @@ async function importSession(project: ProjectRecord, session: SessionSummary, co
   finally { if (inFlight.get(key) === pending) inFlight.delete(key); }
 }
 
-export async function ingestUsageSessions(project: ProjectRecord, sessions: SessionSummary[], records: ConversationRecord[], concurrency = 4): Promise<void> {
+export async function ingestUsageSessions(project: ProjectRecord, sessions: SessionSummary[], records: readonly Readonly<ConversationRecord>[], concurrency = 4): Promise<void> {
   const lineage = new Map(records.map((record) => [`${record.engine}:${record.sessionId}`, record.conversationId ?? record.sessionId]));
   const origin = (await getClusterNode()).id;
   const ordered = [...sessions].sort((a, b) => (a.createdAt ?? project.createdAt).localeCompare(b.createdAt ?? project.createdAt));
@@ -108,7 +108,7 @@ export async function ingestUsageSessions(project: ProjectRecord, sessions: Sess
  * request is a listing too. One import runs at a time, a file at a time, with the latest
  * listing of each project.
  */
-type IngestJob = { project: ProjectRecord; sessions: SessionSummary[]; records: ConversationRecord[] };
+type IngestJob = { project: ProjectRecord; sessions: SessionSummary[]; records: readonly Readonly<ConversationRecord>[] };
 const scheduled = new Map<string, IngestJob>();
 let draining: Promise<void> | undefined;
 
@@ -132,7 +132,7 @@ function sameJob(previous: IngestJob, next: IngestJob): boolean {
     });
 }
 
-export function scheduleUsageIngest(project: ProjectRecord, sessions: SessionSummary[], records: ConversationRecord[]): void {
+export function scheduleUsageIngest(project: ProjectRecord, sessions: SessionSummary[], records: readonly Readonly<ConversationRecord>[]): void {
   const job = { project, sessions, records };
   const last = lastJobs.get(project.id);
   // A queued or recent import of the same listing covers this one; a forced refresh never waits.
