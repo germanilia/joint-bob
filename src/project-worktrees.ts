@@ -220,12 +220,12 @@ async function registerLocalPath(worktree: string, nodeId: string): Promise<void
    are read side by side, and what was read is kept for as long as the folders stand still.
 
    "Stand still" is checked on every call, not assumed: the entries of the project's folder, each
-   worktree.json, each `nodes` and `conversations` folder and each retired record are looked at
-   again (one stat each, side by side), and anything that differs reads everything again. A file
-   replaced, added or removed moves one of those. Two things a stat can miss are covered apart:
-   a change made in the same moment as the reading (so what was read less than two seconds after
-   the newest change is read once more), and a node's path file rewritten in place, which no
-   folder notices (so nothing is kept longer than a minute).
+   worktree.json, each `nodes` and `conversations` folder, and the retired records' folder with the
+   names in it are looked at again (one stat each, side by side), and anything that differs reads
+   everything again. A file replaced, added or removed moves one of those. Two things a stat can
+   miss are covered apart: a change made in the same moment as the reading (so what was read less
+   than two seconds after the newest change is read once more), and a node's path file or a retired
+   record rewritten in place, which no folder notices (so nothing is kept longer than a minute).
 
    A caller that arrives while the folders are being looked at does not take that answer, which may
    have looked before the caller's own change: it waits for the next look, shared by all who wait. */
@@ -273,7 +273,11 @@ async function worktreeFolders(directory: string): Promise<WorktreeFolders | und
   };
   const files = [
     ...ids.flatMap((id) => [metadataFile(path.join(directory, id)), path.join(directory, id, WORKTREE_META_DIR, "nodes"), path.join(directory, id, WORKTREE_META_DIR, "conversations")]),
-    ...(Array.isArray(archives) ? archives.map((file) => path.join(retired, file)) : []),
+    // Retired records are written once, renamed into place (writeAtomic), and file sync adds and removes them: each
+    // moves their folder, and their names are in the stamp. One stat of the folder stands for all of them. On
+    // 2026-12-12 the Mac's busiest project kept 2,397 records beside 75 worktrees, and a stat for each record on every
+    // listing and every opened conversation was 0.8 s of every 30 s on the main thread.
+    ...(Array.isArray(archives) ? [retired] : []),
   ];
   // Looked at without leaving the thread: 500 files take about a millisecond this way and ten times
   // that as 500 separate requests, and this runs on every listing and every opened conversation. On

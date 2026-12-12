@@ -317,7 +317,11 @@ export async function signedPeerPost(peer: PeerEndpoint, target: string, payload
   const response = await fetchPeer(db, peer.nodeId, new URL(target, peer.url), { method: "POST", redirect: "error",
     signal: AbortSignal.timeout(timeoutMs), body,
     headers: { "Content-Type": "application/json", Authorization: signClusterRequest(db, local.id, peer.nodeId, "POST", target, body) } });
-  if (!response.ok) throw new ClusterV2HttpError(response.status,`Peer returned ${response.status}`);
+  if (!response.ok) {
+    // The peer's reason, kept with the failure: a bare status left five weeks of refused events unexplained (2026-12-12).
+    const reason = await response.json().then((answer: { error?: unknown } | null) => typeof answer?.error === "string" ? answer.error.slice(0, 300) : undefined, () => undefined);
+    throw new ClusterV2HttpError(response.status, `Peer returned ${response.status}${reason ? `: ${reason}` : ""}`);
+  }
   return response.json();
 }
 

@@ -420,7 +420,31 @@ const REPLICATION_APPLIERS: Record<string, ReplicationApplier> = {
 /** Every event type this node can apply. Each one needs a scope in replication-v2.ts. */
 export function replicatedEntityTypes(): string[] { return Object.keys(REPLICATION_APPLIERS); }
 
+const unappliedNoted = new Set<string>();
+/** Says once per sender, kind and reason that an event was left unapplied: it comes back on every retry. */
+function noteUnappliedEvent(event: ReplicationEvent, reason: string): void {
+  const key = `${event.originNodeId}\n${event.entityType}\n${reason}`;
+  if (unappliedNoted.has(key)) return;
+  if (unappliedNoted.size >= 1_000) unappliedNoted.clear();
+  unappliedNoted.add(key);
+  console.warn(`Replication event ${event.id} (${event.entityType}, ${event.operation}) from ${event.originNodeId} was not applied: ${reason}`);
+}
+/** An event a receipt leaves out because applying it failed, and why. */
+export interface UnappliedEvent { id: string; reason: string }
+/** Takes `batch` as one: any event that cannot be applied throws, and nothing of the batch is kept. */
 export async function receiveReplicationBatch(batch: ReplicationBatch): Promise<string[]> {
+  return (await receiveReplication(batch, false)).received;
+}
+/*
+ * Takes each event of `batch` on its own, for a peer's batch of events: one that fails is left out of the receipt,
+ * with its reason, and its sender sends it again later. The rest is taken. A peer's batch used to roll back whole for
+ * one event, and its sender gave every event in it the same retry time, so they came due together and were refused
+ * together again: on 2026-12-12, 5,398 of the Mac's events had not reached Contigos since 2026-11-06, unexplained.
+ */
+export async function receiveReplicationEvents(batch: ReplicationBatch): Promise<{ received: string[]; unapplied: UnappliedEvent[] }> {
+  return receiveReplication(batch, true);
+}
+async function receiveReplication(batch: ReplicationBatch, apart: boolean): Promise<{ received: string[]; unapplied: UnappliedEvent[] }> {
   const db = await replicationDatabase();
   const localNode = (db.prepare("SELECT id FROM cluster_node WHERE singleton = 1").get() as { id: string }).id;
   db.exec("BEGIN IMMEDIATE");
@@ -428,30 +452,45 @@ export async function receiveReplicationBatch(batch: ReplicationBatch): Promise<
     const insert = db.prepare("INSERT OR IGNORE INTO replication_inbox (event_id, origin_node_id, received_at) VALUES (?, ?, ?)");
     const remove = db.prepare("DELETE FROM replication_inbox WHERE event_id = ?");
     const received: string[] = [];
-    for (const original of batch.events) {
+    /** The event's id when it is taken, undefined when it is left for its sender to send again. */
+    const take = (original: ReplicationEvent): string | undefined => {
       // Older peers name people by username; this node keys them by account.
       const event = translateLegacyAccountEvent(db, original, isTwinOrigin(db, original.originNodeId));
-      if (!insert.run(event.id, event.originNodeId, new Date().toISOString()).changes) {
-        received.push(event.id);
-        continue;
-      }
+      if (!insert.run(event.id, event.originNodeId, new Date().toISOString()).changes) return event.id;
       const applier = REPLICATION_APPLIERS[event.entityType];
       if (!applier) throw new Error("Unsupported replication event");
       // An event sent before a conversation was deleted can arrive after its tombstone. It is taken
       // and dropped: applying it would write rows for the deleted conversation again.
-      if (eventOfForgottenConversation(db, event)) {
-        received.push(event.id);
-        continue;
-      }
+      if (eventOfForgottenConversation(db, event)) return event.id;
       const applied = applier(db, event) !== false;
       if (!applied) {
         remove.run(event.id);
-        continue;
+        return undefined;
       }
       if (event.originNodeId === localNode) enqueueReplicationEvent(db, { originNodeId: event.originNodeId, entityType: event.entityType, entityKey: event.entityKey, operation: event.operation, payload: event.payload });
-      received.push(event.id);
+      return event.id;
+    };
+    const unapplied: UnappliedEvent[] = [];
+    for (const original of batch.events) {
+      if (!apart) {
+        const taken = take(original);
+        if (taken !== undefined) received.push(taken);
+        continue;
+      }
+      db.exec("SAVEPOINT replication_event");
+      try {
+        const taken = take(original);
+        db.exec("RELEASE SAVEPOINT replication_event");
+        if (taken !== undefined) received.push(taken);
+      } catch (error) {
+        db.exec("ROLLBACK TO SAVEPOINT replication_event");
+        db.exec("RELEASE SAVEPOINT replication_event");
+        const reason = (error instanceof Error ? error.message : String(error)).slice(0, 300);
+        unapplied.push({ id: original.id, reason });
+        noteUnappliedEvent(original, reason);
+      }
     }
     db.exec("COMMIT");
-    return received;
+    return { received, unapplied };
   } catch (error) { db.exec("ROLLBACK"); throw error; }
 }
