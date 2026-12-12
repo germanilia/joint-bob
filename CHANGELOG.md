@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.39 — 2026-12-12
+
+- Moved the native OpenAI Codex sign-in from Harnesses into Connections. Pi's ChatGPT profiles stay where they were, under Pi, labelled ChatGPT via Pi.
+
 ## 2.368.38 — 2026-12-12
 
 - **File sync gets through a large backlog of deletions:**

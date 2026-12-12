@@ -12,7 +12,7 @@ const execute = promisify(execFile);
 const bin = path.join("node_modules", ".bin", "codex");
 function installRoot() { return path.join(resolveDataDirectory(), "harnesses", "codex"); }
 export function managedCodexExecutable() { return path.join(installRoot(), bin); }
-export const codexNotInstalled = "Joint Bob’s managed Codex is not installed on this node. Open Settings → Harnesses → OpenAI Codex to install it and sign in.";
+export const codexNotInstalled = "Joint Bob’s managed Codex is not installed on this node. Open Settings → Connections → OpenAI Codex to install it and sign in.";
 
 export function managedCodexInstalled() {
   const root = installRoot();

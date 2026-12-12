@@ -6,7 +6,7 @@ export function codexLoginControls(ready, onComplete) {
   const root = document.createElement("fieldset"); root.className = "phase-settings";
   const legend = document.createElement("legend"); legend.textContent = "ChatGPT sign-in on this execution node";
   const hint = document.createElement("p"); hint.className = "hint";
-  hint.textContent = "OpenAI Codex is in preview and uses a separate sign-in from Pi. Workspace tools run through Joint Bob. Joint Bob installs and updates Codex on this node. No executable path is needed. OpenAI may require device authorization in your ChatGPT security settings.";
+  hint.textContent = "Sign in here for the native OpenAI Codex engine. Your Pi connections stay separate. Joint Bob installs and updates Codex on this node. This preview uses one local sign-in and does not use connection pools or assignments. OpenAI may require device authorization in your ChatGPT security settings.";
   const status = document.createElement("output"); status.setAttribute("aria-live", "polite"); status.dataset.testid = "codex-login-status";
   const start = button("Sign in with ChatGPT", "codex-login-start");
   const cancel = button("Cancel sign-in", "codex-login-cancel");

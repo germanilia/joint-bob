@@ -17,6 +17,7 @@ test("an action shows at once that it is running, and a confirmed Delete takes i
   await page.getByTestId("settings-open-button").click();
   await page.getByTestId("settings-tab-connections").click();
   await page.getByTestId("provider-profile-add").waitFor();
+  await page.getByTestId("provider-profile-provider-pi").click();
   await page.getByTestId("provider-profile-provider-openai-codex").click();
   for (const label of ["Kept account", "Refused account"]) {
     await page.getByTestId("provider-profile-label").fill(label);

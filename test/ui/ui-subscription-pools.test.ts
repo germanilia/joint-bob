@@ -25,6 +25,7 @@ test("subscription pools are built in their own tab, editable, testable, and clu
   await page.getByTestId("provider-profile-add").waitFor();
 
   const addProfile = async (provider: "claude" | "openai-codex", label: string) => {
+    if (provider === "openai-codex") await page.getByTestId("provider-profile-provider-pi").click();
     await page.getByTestId(`provider-profile-provider-${provider}`).click();
     await page.getByTestId("provider-profile-label").fill(label);
     await page.getByTestId("provider-profile-add").click();
@@ -174,7 +175,9 @@ test("subscription pools are built in their own tab, editable, testable, and clu
   const clusterRule = await (await page.request.get(`${node.url}/api/clusters/${cluster.id}/subscription-pool`)).json();
   assert.equal(clusterRule.assignment.poolId, poolId, "a cluster pool assignment is shared, not merely a personal exception");
   t.diagnostic(`manager assign: PUT pool-selection ${clusterSaved.status()} saved cluster ${cluster.id} with pool ${poolId}`);
-  assert.match(await page.getByTestId("provider-assignment-provider-openai-codex").innerText(), /2$/, "both the default and cluster pool cover ChatGPT");
+  await page.getByTestId("provider-assignment-provider-pi").click();
+  assert.match(await page.getByTestId("provider-assignment-provider-openai-codex").innerText(), /2$/, "both the default and cluster pool cover ChatGPT via Pi");
+  await page.getByTestId("provider-assignment-provider-claude").click();
   await page.getByTestId("provider-profiles-tab-pools").click();
   assert.match(await editedPool.innerText(), /Pool test cluster/);
   await page.getByTestId("provider-profiles-tab-assignments").click();

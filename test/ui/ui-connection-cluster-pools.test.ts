@@ -21,12 +21,14 @@ test("Connections show inherited cluster pools and count their provider coverage
   await page.getByTestId("settings-open-button").click();
   await page.getByTestId("settings-tab-connections").click();
   await page.getByTestId("provider-profiles-tab-assignments").click();
+  await page.getByTestId("provider-assignment-provider-pi").click();
   const tab = page.getByTestId("provider-assignment-provider-openai-codex");
   assert.equal(await tab.locator(".profile-tab-count").innerText(), "1", "a shared pool counts as an assignment for its providers");
   const row = page.getByTestId("pool-assignment-row").filter({ hasText: "Contigos fixture" });
   await row.waitFor();
   assert.match(await row.innerText(), /Contigos pool fixture/);
   assert.equal(await row.locator(".invalid").count(), 0, "an inherited pool does not need a local profile to be usable");
+  await tab.click();
   assert.match(await page.getByTestId("provider-assignment-cluster-note").innerText(), /every.*member/i);
   await page.getByTestId("provider-profiles-tab-pools").click();
   const pool = page.getByTestId("subscription-pool-card").filter({ hasText: "Contigos pool fixture" });

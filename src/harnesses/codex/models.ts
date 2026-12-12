@@ -17,7 +17,7 @@ interface CodexModelPage {
 export async function discoverCodexModels(connection: Connection, strict = true): Promise<HarnessModel[]> {
   const account = await connection.request<{ account: object | null; requiresOpenaiAuth: boolean }>("account/read", { refreshToken: false });
   if (!account.account && account.requiresOpenaiAuth) {
-    if (strict) throw new Error("Sign in to native Codex on this execution node first.");
+    if (strict) throw new Error("Sign in to native Codex on this execution node in Settings → Connections → OpenAI Codex.");
     return [];
   }
   const models: HarnessModel[] = [];

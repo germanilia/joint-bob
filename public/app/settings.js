@@ -2,7 +2,6 @@ import { rowActions } from "./list-pager.js";
 import { api, savePreferencesInBackground } from "./api.js";
 import { loadProviderProfiles } from "./provider-profiles.js";
 import { antigravityLoginControls } from "./antigravity-login.js";
-import { codexLoginControls } from "./codex-login.js";
 import { loadHarnesses } from "./chat-controls.js";
 import { brandIcon, menuIcon } from "./icons.js";
 import { applyAdminVisibility, isNodeAdmin, loadNodeBlocks, loadTerminalPolicy, loadUsers, saveChangedTerminalPolicy } from "./node-admin.js";
@@ -321,9 +320,8 @@ function createHarnessPanel(descriptor, settings, defaults) {
     syncEnabled();
     panel.append(label, hint);
   }
-  if (descriptor.id === "antigravity" || descriptor.id === "codex") {
-    const controls = descriptor.id === "codex" ? codexLoginControls : antigravityLoginControls;
-    const signIn = controls(descriptor.ready, async () => { await Promise.all([conversation.refresh(), loadHarnesses()]); });
+  if (descriptor.id === "antigravity") {
+    const signIn = antigravityLoginControls(descriptor.ready, async () => { await Promise.all([conversation.refresh(), loadHarnesses()]); });
     harnessSignIns.set(descriptor.id, signIn);
     panel.append(signIn);
   }
@@ -520,7 +518,7 @@ const MAIN_FIELDS = [
   "#settingsProjectHome", "#settingsWorktreesPath", "#settingsTempPath", "#settingsGitPullFileLimit", "#settingsGitPullTimeoutSeconds",
   "#harnessPanels input[data-save-when-left]", "#harnessPanels [data-testid='settings-kiro-enabled']",
   "#harnessPanels .searchable-select-trigger[data-testid*='-default-']", "#harnessPanels select[data-testid*='-default-']",
-  "#settingsRemoteTerminalTwins", "#settingsRemoteTerminalOtherNodes", "#settingsRunnerConversations", "#settingsRunnerAutomations",
+  "#settingsRemoteTerminalTwins", "#settingsRemoteTerminalOtherNodes", "#settingsRunnerConversations", "#settingsRunnerAutomations", "#settingsMaxConcurrentAutomations",
   "#settingsResourceSkillsPaths", "#settingsResourcePromptsPaths", "#settingsResourceRulesPaths", "#settingsResourcePluginsPaths",
 ].join(", ");
 /** Saved when the field is left, not while typing: a half-typed number or path must never apply. */
@@ -610,6 +608,7 @@ async function loadSettings() {
   elements.settingsRemoteTerminalOtherNodes.checked = settings.remoteTerminal.otherNodes;
   elements.settingsRunnerConversations.checked = settings.runnerAccess.conversations;
   elements.settingsRunnerAutomations.checked = settings.runnerAccess.automations;
+  elements.settingsMaxConcurrentAutomations.value = settings.maxConcurrentAutomations ?? 15;
   elements.settingsGitPullFileLimit.value = settings.gitPullFileLimit ?? 1000;
   elements.settingsGitPullTimeoutSeconds.value = settings.gitPullTimeoutSeconds ?? 360;
   elements.settingsProjectHome.value = settings.projects.homePath;
@@ -796,6 +795,7 @@ async function saveSettings() {
       gitPullTimeoutSeconds: Number(elements.settingsGitPullTimeoutSeconds.value),
       remoteTerminal: { twins: elements.settingsRemoteTerminalTwins.checked, otherNodes: elements.settingsRemoteTerminalOtherNodes.checked },
       runnerAccess: { conversations: elements.settingsRunnerConversations.checked, automations: elements.settingsRunnerAutomations.checked },
+      maxConcurrentAutomations: Number(elements.settingsMaxConcurrentAutomations.value),
       conversationCommands: { ...personalSettingsValue().conversationCommands, presets },
     }),
   }).catch((error) => { showBackupSaveError(error); throw error; });

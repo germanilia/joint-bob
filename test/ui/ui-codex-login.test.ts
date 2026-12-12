@@ -35,7 +35,7 @@ rl.on('line', line => {
 });
 `;
 
-test("admin starts, cancels and completes native Codex sign-in from Settings", { timeout: 120_000 }, async (t) => {
+test("Connections signs in native Codex without changing Pi's ChatGPT profiles", { timeout: 120_000 }, async (t) => {
   const { page, environment, node } = await nativeUiFixture(t);
   const session = await signIn(environment, node);
   const configPath = path.join(node.dataDir, "codex-native-fixture");
@@ -52,9 +52,20 @@ test("admin starts, cancels and completes native Codex sign-in from Settings", {
   await page.locator("#loginDialog[open]").waitFor({ state: "hidden" });
   await waitInPage(page, async () => (await import('/app/state.js')).state.preferencesLoaded);
   await page.getByTestId("settings-open-button").click();
-  await page.getByTestId("settings-tab-engines").click();
-  await page.getByTestId("harness-tab-codex").click();
-  assert.equal(await page.getByTestId("settings-codex-executable-input").count(), 0);
+  await page.getByTestId("settings-tab-connections").click();
+  await page.getByTestId("provider-profile-provider-pi").click();
+  await page.getByTestId("provider-profile-provider-openai-codex").click();
+  const profile = "Existing ChatGPT profile for Pi";
+  await page.getByTestId("provider-profile-label").fill(profile);
+  await page.getByTestId("provider-profile-add").click();
+  await page.getByTestId("provider-profile-row").filter({ hasText: profile }).waitFor();
+  assert.equal(await page.getByTestId("codex-login-start").count(), 0);
+
+  const native = page.getByTestId("provider-profile-provider-codex");
+  await native.filter({ hasText: "OpenAI Codex" }).waitFor({ timeout: 2_000 });
+  await native.click();
+  assert.equal(await page.getByTestId("provider-profile-add").count(), 0);
+  assert.equal(await page.getByTestId("provider-profile-row").count(), 0);
   const start = page.getByTestId("codex-login-start");
   const cancel = page.getByTestId("codex-login-cancel");
   const code = page.getByTestId("codex-login-code");
@@ -71,4 +82,11 @@ test("admin starts, cancels and completes native Codex sign-in from Settings", {
   await page.getByTestId("codex-login-status").filter({ hasText: "is signed in" }).waitFor();
   assert.equal(await code.textContent(), "");
   await waitInPage(page, async () => (await import('/app/state.js')).state.harnesses.find(h => h.id === 'codex')?.ready === true);
+  await page.getByTestId("provider-profile-provider-pi").click();
+  await page.getByTestId("provider-profile-provider-openai-codex").click();
+  await page.getByTestId("provider-profile-row").filter({ hasText: profile }).waitFor();
+  await page.getByTestId("settings-tab-engines").click();
+  await page.getByTestId("harness-tab-codex").click();
+  assert.equal(await page.getByTestId("codex-login-start").count(), 0);
+  assert.equal(await page.getByTestId("settings-codex-executable-input").count(), 0);
 });

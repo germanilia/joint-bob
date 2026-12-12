@@ -112,6 +112,7 @@ if(args[0]==='acp'&&args[1]==='--login'){
   assert.equal(posted, 0, "an empty name is not sent");
   assert.equal(await page.getByTestId("provider-profile-label").evaluate((input) => input === document.activeElement), true);
 
+  await page.getByTestId("provider-profile-provider-pi").click();
   await page.getByTestId("provider-profile-provider-openai-codex").click();
   for (let i = 1; i <= 5; i += 1) {
     await page.getByTestId("provider-profile-label").fill(`Account ${i}`);
@@ -129,7 +130,7 @@ if(args[0]==='acp'&&args[1]==='--login'){
   assert.equal(await first.getByTestId("provider-profile-signout").isVisible(), false);
   // A provider's dropdown question keeps the chosen answer while the waiting sign-in is polled.
   const firstId = (await (await page.request.get(`${node.url}/api/provider-profiles`)).json()).profiles.find((item: { label: string }) => item.label === "Account 1").id;
-  const question = { state: "waiting", message: "Starting sign-in on this node", prompt: { type: "select", message: "Select login method:", options: [{ id: "browser", label: "Browser login (default)" }, { id: "code", label: "Copy code login (headless)" }] } };
+  const question = { state: "waiting", message: "Starting sign-in on this node", prompt: { type: "select", message: "Select OpenAI Codex login method:", options: [{ id: "browser", label: "Browser login (default)" }, { id: "code", label: "Copy code login (headless)" }] } };
   let loginAnswer: unknown;
   await page.route(`**/api/provider-profiles/${firstId}/login`, async (route) => {
     if (route.request().method() === "PUT") { loginAnswer = route.request().postDataJSON(); await route.fulfill({ json: {} }); return; }
@@ -137,6 +138,7 @@ if(args[0]==='acp'&&args[1]==='--login'){
   });
   const loginPoll = () => page.waitForResponse((response) => response.url().endsWith(`/${firstId}/login`) && response.request().method() === "GET");
   await first.getByTestId("provider-profile-signin").click();
+  await first.getByText("Select a ChatGPT sign-in method for Pi:", { exact: false }).waitFor();
   await first.getByTestId("provider-profile-login-answer").click();
   await loginPoll();
   await page.getByTestId("select-search-option").filter({ hasText: "Copy code login" }).click();
@@ -156,8 +158,9 @@ if(args[0]==='acp'&&args[1]==='--login'){
 
   await page.getByTestId("provider-profiles-tab-assignments").click();
   assert.equal(await page.getByTestId("provider-profile-row").count(), 0, "profile cards stay on the Profiles tab");
+  await page.getByTestId("provider-assignment-provider-pi").click();
   await page.getByTestId("provider-assignment-provider-openai-codex").click();
-  assert.match(await page.getByTestId("provider-assignment-default").innerText(), /Every ChatGPT conversation uses/);
+  assert.match(await page.getByTestId("provider-assignment-default").innerText(), /Every ChatGPT via Pi conversation uses/);
   const savedChoice = () => page.waitForResponse((response) => response.url().endsWith("/api/provider-profiles/selection") && response.request().method() === "PUT");
   await choose(page, "provider-assignment-default-select", "Account 1", "Account 1");
   await page.locator("#confirmDialog[open]").waitFor();
@@ -193,6 +196,7 @@ if(args[0]==='acp'&&args[1]==='--login'){
   assert.equal((await page.getByTestId("provider-assignment-default-select").innerText()).trim(), "Account 1");
   await page.getByTestId("provider-assignment-provider-claude").click();
   assert.match(await page.getByTestId("provider-exception-list").innerText(), /No exceptions/, "each provider has its own choices");
+  await page.getByTestId("provider-assignment-provider-pi").click();
   await page.getByTestId("provider-assignment-provider-openai-codex").click();
 
   const project = rows.filter({ hasText: "Account 3" });
@@ -201,6 +205,7 @@ if(args[0]==='acp'&&args[1]==='--login'){
   await project.waitFor({ state: "detached" });
 
   await page.getByTestId("provider-profiles-tab-profiles").click();
+  await page.getByTestId("provider-profile-provider-pi").click();
   await page.getByTestId("provider-profile-provider-openai-codex").click();
   const sharing = page.getByTestId("provider-profile-row").filter({ hasText: "Account 2" });
   await sharing.getByTestId("provider-profile-sharing").click();

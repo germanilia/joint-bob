@@ -1,4 +1,7 @@
 import { api } from "./api.js";
+import { codexLoginControls } from "./codex-login.js";
+import { isNodeAdmin } from "./node-admin.js";
+import { state } from "./state.js";
 import { createPiProfileProviderEditor } from "./pi-profile-providers.js";
 import { createSearchableSelect } from "./searchable-select.js";
 import { brandIcon, menuIcon } from "./icons.js";
@@ -6,7 +9,7 @@ import { confirmAction, toast } from "./shell.js";
 
 const PROVIDERS = [
   { id: "claude", name: "Claude", via: "Claude subscription", brand: "claude", note: "Claude subscriptions. Check status to verify the sign-in on this node." },
-  { id: "openai-codex", name: "ChatGPT", via: "ChatGPT subscription via Pi", brand: "openai", note: "ChatGPT subscriptions, used through Pi." },
+  { id: "openai-codex", name: "ChatGPT via Pi", via: "ChatGPT subscription via Pi", brand: "openai", note: "These ChatGPT profiles run through Pi. They do not sign in the OpenAI Codex engine." },
   { id: "pi", name: "Pi", via: "Multiple providers · API keys and OAuth", brand: "pi", note: "API keys and OAuth sign-ins for any provider Pi supports. Connect them under Manage providers." },
   { id: "kiro", name: "Kiro", via: "API key or AWS IAM Identity Center", brand: "kiro", note: "Kiro accounts that sign in with an API key or AWS IAM Identity Center. Their sign-ins stay on this node. Profiles can join connection pools and be shared for automation." },
   { id: "antigravity", name: "Google Antigravity", via: "Google Antigravity CLI", brand: "antigravity", note: "Google accounts with a separate native CLI sign-in for each profile on this node. Profiles stay private and can join connection pools." },
@@ -82,19 +85,37 @@ function sectionHeader(title, hint) {
   if (hint) head.append(el("p", { className: "settings-hint", text: hint }));
   return head;
 }
-/** The same provider tabs, with the same icons, wherever profiles are listed or chosen. */
-function providerTabs(selected, onSelect, testPrefix, count) {
+const nativeCodex = { id: "codex", name: "OpenAI Codex", brand: "openai" };
+const isPiProvider = (id) => id === "pi" || id === "openai-codex";
+
+function providerTabs(selected, onSelect, testPrefix, count, showCodex = false) {
+  const piSelected = isPiProvider(selected);
+  const engines = PROVIDERS.filter(({ id }) => id !== "openai-codex");
+  if (showCodex) engines.splice(2, 0, nativeCodex);
   const tabs = el("div", { className: "settings-subtabs profile-provider-tabs", testid: `${testPrefix}-tabs` });
-  tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Provider");
-  for (const item of PROVIDERS) {
-    const tab = el("button", { className: "settings-subtab", testid: `${testPrefix}-${item.id}` }); tab.type = "button";
-    tab.setAttribute("role", "tab"); tab.setAttribute("aria-selected", String(item.id === selected));
-    tab.append(providerMark(item.id), item.name);
-    if (count) tab.append(el("span", { className: "profile-tab-count", text: String(count(item.id)) }));
-    tab.addEventListener("click", () => onSelect(item.id));
-    tabs.append(tab);
+  tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Engine");
+  for (const item of engines) {
+    const active = item.id === "pi" ? piSelected : item.id === selected;
+    const total = item.id === "pi" ? count("pi") + count("openai-codex") : item.id === "codex" ? undefined : count(item.id);
+    tabs.append(providerTab(item, active, testPrefix, total, () => onSelect(active ? selected : item.id)));
   }
-  return tabs;
+  if (!piSelected) return [tabs];
+  const piTabs = el("div", { className: "settings-subtabs profile-provider-tabs" });
+  piTabs.setAttribute("role", "tablist"); piTabs.setAttribute("aria-label", "Pi connections");
+  for (const item of [{ ...providerOf("pi"), name: "Pi profiles" }, providerOf("openai-codex")]) {
+    const prefix = item.id === "pi" ? `${testPrefix}-kind` : testPrefix;
+    piTabs.append(providerTab(item, item.id === selected, prefix, count(item.id), () => onSelect(item.id)));
+  }
+  return [tabs, piTabs];
+}
+
+function providerTab(item, active, testPrefix, count, selectProvider) {
+  const tab = el("button", { className: "settings-subtab", testid: `${testPrefix}-${item.id}` }); tab.type = "button";
+  tab.setAttribute("role", "tab"); tab.setAttribute("aria-selected", String(active));
+  tab.append(brandIcon(item.brand, `profile-brand ${item.id}`), item.name);
+  if (count !== undefined) tab.append(el("span", { className: "profile-tab-count", text: String(count) }));
+  tab.addEventListener("click", selectProvider);
+  return tab;
 }
 
 /** Opening Settings → Connections starts from the saved profiles, pools, and choices. */
@@ -113,6 +134,7 @@ export async function loadProviderProfiles() {
   profileStatuses.clear();
   claudeReadinessNotices.clear();
   if (!profileProvider) profileProvider = assignmentProvider = (PROVIDERS.find(({ id }) => profiles.some((profile) => profile.provider === id)) ?? PROVIDERS[0]).id;
+  if (profileProvider === "codex" && !isNodeAdmin()) profileProvider = "pi";
   render();
   prefetchStatuses();
   void loadModelCatalog();
@@ -212,11 +234,18 @@ function profilesSection() {
   const section = el("section", { testid: "provider-profile-section", className: "profile-section" });
   const own = profiles.filter((profile) => profile.provider === profileProvider);
   const tabs = providerTabs(profileProvider, (id) => { profileProvider = id; rerender("profiles"); }, "provider-profile-provider",
-    (id) => profiles.filter((profile) => profile.provider === id).length);
+    (id) => ownProfiles(id).length, isNodeAdmin());
+  section.append(...tabs);
+  if (profileProvider === "codex") {
+    const controls = codexLoginControls(state.harnesses.find(({ id }) => id === "codex")?.ready, refreshHarnessAvailability);
+    section.append(controls);
+    void refreshHarnessAvailability().then(() => controls.setReady(state.harnesses.find(({ id }) => id === "codex")?.ready), (error) => toast.error(error.message));
+    return section;
+  }
   const list = el("div", { testid: "provider-profile-list", className: "profile-grid" });
   list.append(...own.map(profileCard));
   if (!own.length) list.append(el("p", { className: "profile-empty", text: `No ${providerOf(profileProvider).name} profiles yet. Add one above, then sign in.` }));
-  section.append(tabs, el("p", { className: "settings-hint", text: providerOf(profileProvider).note }), addProfileForm(profileProvider), list);
+  section.append(el("p", { className: "settings-hint", text: providerOf(profileProvider).note }), addProfileForm(profileProvider), list);
   return section;
 }
 function addProfileForm(provider) {
@@ -523,8 +552,7 @@ function profileCard(profile) {
     const inPool = pools.some((pool) => pool.members.some((member) => member.profileId === profile.id));
     const poolNote = inPool ? " The profile will be removed from its pools. Pools with no profiles left will need a replacement before they can run." : "";
     if (!await confirmAction({ title: `Delete ${profile.label}?`, message: `Clear any assignments that select this profile directly first. ${deleting}${poolNote}`, destructive: true, confirmLabel: "Delete" })) return;
-    if (!await deleteProfile(profile.id)) return;
-    await loadProviderProfiles();
+    await api(`/api/provider-profiles/${profile.id}`, { method: "DELETE" }); await loadProviderProfiles();
     if (kiro) await refreshHarnessAvailability();
   }, { icon: "trash", className: "ghost danger profile-action" });
   const actions = el("div", { className: "profile-actions" });
@@ -540,20 +568,6 @@ function profileCard(profile) {
   if (known) { showStatus(status, statusOf(known)); signIn.hidden = known.signedIn; signOut.hidden = !known.signedIn; }
   void checkStatus({ quietly: Boolean(known) }).catch((error) => showStatus(status, { kind: "error", label: "Status unavailable", detail: error.message }));
   return card;
-}
-/**
- * A 409 is the node refusing on purpose (a sign-in still running, an assignment or turn using the profile):
- * a warning, not an error report. Returns whether the profile was deleted.
- */
-async function deleteProfile(id) {
-  try {
-    await api(`/api/provider-profiles/${id}`, { method: "DELETE", quietStatuses: [409] });
-    return true;
-  } catch (error) {
-    if (error.status !== 409) throw error;
-    toast(error.cause.message === "A login is in progress" ? "Cancel the sign-in in progress, then delete the profile." : error.cause.message, 4000, "warning");
-    return false;
-  }
 }
 /** One box per sign-in: the provider's question, or its link and code, with Continue and Cancel in one row. */
 function showLogin(profile, container, state, settled) {
@@ -579,7 +593,8 @@ function showLogin(profile, container, state, settled) {
     };
     const proceed = actionButton("Continue", "provider-profile-login-continue", submit, { icon: "check", className: "primary profile-action" });
     answer.addEventListener("keydown", (event) => { if (event.key === "Enter" && answer.tagName === "INPUT") { event.preventDefault(); proceed.click(); } });
-    container.append(labeled(state.prompt.message, answer)); actions.append(proceed);
+    const question = profile.provider === "openai-codex" && state.prompt.type === "select" ? "Select a ChatGPT sign-in method for Pi:" : state.prompt.message;
+    container.append(labeled(question, answer)); actions.append(proceed);
   }
   if (state.state !== "waiting") { void settled().catch((error) => toast.error(error.message)); return; }
   actions.append(actionButton("Cancel sign-in", "provider-profile-login-cancel", async () => {
@@ -617,7 +632,7 @@ function assignmentsSection() {
       ...selections.filter((item) => item.provider === id).map((item) => JSON.stringify([item.scope, item.scopeId])),
       ...relayRules.filter((rule) => rule.providers.includes(id)).map((rule) => JSON.stringify(["cluster", rule.clusterId])),
     ]).size);
-  section.append(poolAssignmentsBlock(), tabs, ...relayRuleNote(assignmentProvider), defaultChoice(assignmentProvider), exceptionsBlock(assignmentProvider));
+  section.append(poolAssignmentsBlock(), ...tabs, ...relayRuleNote(assignmentProvider), defaultChoice(assignmentProvider), exceptionsBlock(assignmentProvider));
   return section;
 }
 /** A relay rule wins in its group's projects over every choice here; set on the relay, never on this page. */
