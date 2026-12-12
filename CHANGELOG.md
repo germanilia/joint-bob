@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.369.0 — 2026-12-12
+
+- **Limits on automation runs:** each machine now runs at most 15 automation runs at once, and each automation runs 4 at once with up to 15 waiting in line. Both are set in Settings → Node and in an automation's Run tab. Runs over a limit wait their turn, including scheduled ones that used to be skipped while the last run was going, and they survive a restart.
+- A webhook call that finds its automation's line full now gets a "too many requests" answer and the refusal is recorded in its history.
+
 ## 2.368.51 — 2026-12-12
 
 - A page waiting for a machine that is restarting for an update now shows the connection notice when its own time limit runs out, not an error. The Home page's Clusters section gives its requests 15 s. A machine restarting for an update answered "starting, try again" for longer than that, and the page sent an error report saying "Could not complete GET /api/cluster/node: The request timed out."
