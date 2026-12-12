@@ -50,6 +50,8 @@ process.stdout.write('{"models":[{"model_id":"default","model_name":"Kiro defaul
   process.env.PATH = `${testBin}${path.delimiter}${process.env.PATH}`;
 }
 process.env.JOINT_BOB_BIND_HOST = "127.0.0.1";
+// Tests never open a native window unless they explicitly select a test display.
+process.env.JOINT_BOB_BROWSER_DISPLAY = process.env.JOINT_BOB_TEST_BROWSER_DISPLAY ?? "headless";
 // Nodes write a conversation's summary after each answer. In tests a stand-in writes it, so a
 // summary never opens an agent session (and an extra engine run) the test did not ask for;
 // tests about summaries pass their own writer.

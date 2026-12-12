@@ -111,6 +111,69 @@ test("idle sessions release Chrome while keeping their profile available for an 
   } finally { await runtime.close(); }
 });
 
+test("startup removes 48-hour-old browser sessions and downloads without reopening them or deleting their profiles", async t => {
+  const launches = mockChrome(t);
+  const start = identity();
+  let runtime = new BrowserRuntime({ capability });
+  try {
+    const expired = await runtime.create({ ...start, profileName: "Expired session" });
+    const archived = await runtime.create({ ...start, profileName: "Old archive" });
+    const recent = await runtime.create({ ...start, profileName: "Recent archive" });
+    await runtime.execute(archived.id, { action: "close" }, agent);
+    await runtime.execute(recent.id, { action: "close" }, agent);
+    await runtime.close();
+
+    const old = new Date(Date.now() - 49 * 60 * 60 * 1000).toISOString();
+    const recentUse = new Date(Date.now() - 47 * 60 * 60 * 1000).toISOString();
+    const downloads = path.join(resolveDataDirectory(), "browser", archived.id, "downloads");
+    const downloadId = randomUUID();
+    await mkdir(downloads, { recursive: true });
+    await writeFile(path.join(downloads, downloadId), "old download");
+    const db = openNodeDatabase(path.join(resolveDataDirectory(), "node.db"));
+    try {
+      db.prepare("UPDATE browser_sessions SET activeAt = ? WHERE id = ?").run(old, expired.id);
+      db.prepare("UPDATE browser_sessions SET activeAt = NULL, updatedAt = ? WHERE id = ?").run(old, archived.id);
+      db.prepare("UPDATE browser_sessions SET activeAt = ?, updatedAt = ? WHERE id = ?").run(recentUse, old, recent.id);
+      db.prepare("INSERT INTO browser_downloads (id, sessionId, name, ready) VALUES (?, ?, ?, 1)").run(downloadId, archived.id, "proof.txt");
+    } finally { db.close(); }
+
+    runtime = new BrowserRuntime({ capability });
+    await runtime.ready();
+    assert.deepEqual((await runtime.list(start)).map(row => row.id), [recent.id]);
+    assert.equal(launches.length, 3, "Expired restore intent must not launch Chrome");
+    const store = new BrowserStore();
+    try { assert.deepEqual(store.downloads(archived.id), []); } finally { store.close(); }
+    await assert.rejects(access(downloads), { code: "ENOENT" });
+    await access(launches[0].directory);
+    await access(launches[1].directory);
+    const reopened = await runtime.create({ ...start, profileId: expired.profileId });
+    assert.notEqual(reopened.id, expired.id);
+    assert.equal(launches[3].directory, launches[0].directory);
+  } finally { await runtime.close(); }
+});
+
+test("the local idle sweep removes unused browsers but preserves one a person is watching", async t => {
+  const launches = mockChrome(t);
+  const start = identity();
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const runtime = new BrowserRuntime({ capability, idleTimeoutMs: 20 });
+  try {
+    const session = await runtime.create({ ...start, profileName: "Aging session" });
+    const watched = await runtime.create({ ...start, profileName: "Watched session" });
+    const viewer = Object.assign(new EventEmitter(), { readyState: 1, bufferedAmount: 0, send() {}, close() {} });
+    await runtime.attachViewer(watched.id, viewer as unknown as WebSocket, { kind: "human", id: "viewer" });
+    now += 49 * 60 * 60 * 1000;
+    for (let attempt = 0; attempt < 50 && (await runtime.list(start)).some(row => row.id === session.id); attempt++) await delay(10);
+    assert.deepEqual((await runtime.list(start)).map(row => row.id), [watched.id]);
+    assert.equal(launches[0].context.pages().length, 0, "Chrome was closed before removing the session");
+    await access(launches[0].directory);
+    viewer.emit("close");
+    await delay(50);
+    assert.equal((await runtime.get(watched.id)).state, "running", "Watching until disconnect counts as recent use");
+  } finally { await runtime.close(); }
+});
+
 test("startup skips restore for a session that became stale while the node was down", async t => {
   const launches = mockChrome(t);
   const start = identity();

@@ -5,7 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import { syncBuiltinESMExports } from "node:module";
 import { chromium } from "playwright-core";
-import { browserCapability, browserLaunchArguments, BrowserRuntime, jpegMatchesViewport, shouldSendFrame, validateBrowserUploads } from "../src/browser-runtime.js";
+import { browserCapability, browserDisplay, browserLaunchArguments, BrowserRuntime, jpegMatchesViewport, shouldSendFrame, validateBrowserUploads } from "../src/browser-runtime.js";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { browserCommandSchema, browserStartSchema } from "../src/browser-types.js";
@@ -56,6 +56,19 @@ for (const platform of ["darwin", "linux", "win32", "freebsd"]) {
   });
 }
 
+test("capability prefers Bob's pinned Chromium when system Chrome is also present", async t => {
+  const executable = chromium.executablePath();
+  const executableStat = await fs.stat(process.execPath);
+  t.mock.method(fs, "stat", async (candidate: string) => {
+    assert.ok([executable, "/usr/bin/google-chrome"].includes(candidate));
+    return executableStat;
+  });
+  t.mock.method(fs, "access", async () => {});
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  assert.equal((await browserCapability({ platform: "linux", executable: "" })).executable, executable);
+});
+
 test("capability preserves Linux installed paths and cached Chromium fallback", async t => {
   const cache = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "ms-playwright");
   for (const executable of ["/usr/bin/chromium", path.join(cache, "chromium-999999", "chrome-linux64/chrome")]) {
@@ -85,6 +98,20 @@ test("start reports unavailable local capability without launching Chrome", asyn
     await assert.rejects(runtime.create({ projectId: "p", engine: "pi", conversationId: randomUUID(), appNodeId: randomUUID() }), /Chrome missing on this node/);
     assert.equal(launch.mock.callCount(), 0);
   } finally { await runtime.close(); }
+});
+
+test("Bob uses a local graphical display when available without exposing isolated OS accounts", () => {
+  assert.deepEqual(browserDisplay(false, "linux", { DISPLAY: ":0" }), { headless: false, args: ["--ozone-platform=x11"] });
+  assert.deepEqual(browserDisplay(false, "linux", { WAYLAND_DISPLAY: "wayland-0", XDG_RUNTIME_DIR: "/run/user/1000" }), { headless: false, args: ["--ozone-platform=wayland"] });
+  assert.deepEqual(browserDisplay(false, "linux", { DISPLAY: "localhost:10.0" }), { headless: true, args: [] });
+  assert.deepEqual(browserDisplay(false, "linux", {}), { headless: true, args: [] });
+  assert.deepEqual(browserDisplay(true, "linux", { DISPLAY: ":0" }), { headless: true, args: [] });
+  assert.deepEqual(browserDisplay(false, "linux", { JOINT_BOB_BROWSER_DISPLAY: "headless", DISPLAY: ":0" }), { headless: true, args: [] });
+  assert.deepEqual(browserDisplay(false, "darwin", {}, () => true), { headless: false, args: [] });
+  assert.deepEqual(browserDisplay(false, "darwin", {}, () => false), { headless: true, args: [] });
+  assert.deepEqual(browserDisplay(false, "linux", { JOINT_BOB_BROWSER_DISPLAY: "virtual" }), { headless: false, args: ["--ozone-platform=x11"], virtual: true });
+  assert.throws(() => browserDisplay(true, "linux", { JOINT_BOB_BROWSER_DISPLAY: "virtual" }), /single-user Linux/);
+  assert.throws(() => browserDisplay(false, "linux", { JOINT_BOB_BROWSER_DISPLAY: "not-a-mode" }), /JOINT_BOB_BROWSER_DISPLAY/);
 });
 
 test("Linux browser ignores virtual interface churn without changing other platforms", () => {
