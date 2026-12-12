@@ -108,6 +108,16 @@ export interface ProblemRow extends ErrorRow { blocked: boolean }
 export interface DiffRow { path: string; since: number; kind: string }
 export interface ShadowCleanRow { peer: string; cleanSince: number | null; differences: number; checkedAt: number }
 
+/**
+ * Indexes that only make a query faster, made on every open after the migrations. A migration raises schema_version,
+ * and a release that finds a newer version rebuilds the whole index (migrate), as an update rolled back would. An older
+ * release ignores these.
+ * - need_retry: when the next need row waiting for a retry is due (need.ts nextNeeds, twice a transfer pass), from the
+ *   rows that wait alone. 2026-12-12 the Mac's need table held 355,000 rows, nearly all with next_at 0, and every pass
+ *   read all of them.
+ */
+export const SPEED_INDEXES = "CREATE INDEX IF NOT EXISTS need_retry ON need(next_at) WHERE next_at > 0;";
+
 export const MIGRATIONS: ReadonlyArray<string> = [
   // 1: the full §4 schema, plus fs_mtime_ms (touch detection), rules_hash and the pending root identity.
   `
@@ -322,6 +332,10 @@ export const HOT_QUERIES = {
   /** The pair's settled, counted differences, up to a limit (-1: all), from diffs_counted alone. diffs_since holds every
       peer's rows and looked each one up again, 15 times slower with 550,000 differences. */
   diffCount: `SELECT COUNT(*) AS n FROM (SELECT 1 FROM diffs INDEXED BY diffs_counted WHERE share = ? AND peer = ? AND since <= ? AND kind <> '${HIDDEN_DIFF}' LIMIT ?)`,
+  /** One share's due deletes of a priority, a folder's rows before the folder (reverse key order), without the targets. */
+  needDeleteKeys: "SELECT share, path FROM need WHERE share = ? AND +blocked = 0 AND +priority = ? AND action = 'delete' AND next_at <= ? ORDER BY path DESC",
+  /** The next retry time: the first entry of need_retry after now. `next_at > 0` lets the partial index serve it. */
+  nextNeedRetry: "SELECT MIN(next_at) AS at FROM need WHERE next_at > ? AND next_at > 0",
 } as const;
 
 export interface FileSyncDbOptions {
@@ -393,6 +407,7 @@ export class FileSyncDb {
       });
       version += 1;
     }
+    this.db.exec(SPEED_INDEXES);
     if (owner !== nodeId) this.writeTx(() => this.setMeta("node_id", nodeId));
   }
 
@@ -1020,10 +1035,16 @@ export class FileSyncDb {
    * key order (a folder's path is a prefix of every path below it), which the primary key yields without sorting.
    * Read lazily and without the targets: decoding a 300,000-row backlog at once took 470 MB and ended the worker.
    */
-  needDeleteKeys(priority: number, now: number): IterableIterator<{ share: string; path: string }> {
+  needDeleteKeys(priority: number, now: number, shares: readonly string[]): IterableIterator<{ share: string; path: string }> {
+    // One share at a time, in reverse share order: the order every share's rows had in one statement. Shares not handed
+    // out right now (mid-pull) are not read. 2026-12-12 a worktrees share being pulled held 348,000 deletes; each
+    // transfer pass read every one of them and kept none, so the worker stayed busy and its pull never finished.
     // The unary + keeps need_order out: it would sort every delete of the priority before the first one is read.
-    return this.statement("SELECT share, path FROM need WHERE +blocked = 0 AND +priority = ? AND action = 'delete' AND next_at <= ? ORDER BY share DESC, path DESC")
-      .iterate(priority, now) as unknown as IterableIterator<{ share: string; path: string }>;
+    const statement = this.statement(HOT_QUERIES.needDeleteKeys);
+    const ordered = [...new Set(shares)].sort().reverse();
+    return (function* () {
+      for (const share of ordered) yield* statement.iterate(share, priority, now) as unknown as IterableIterator<{ share: string; path: string }>;
+    })();
   }
 
   blockedNeeds(share: string): NeedRow[] {
@@ -1074,7 +1095,7 @@ export class FileSyncDb {
 
   /** The earliest retry time after `now`: rows in backoff and blocked rows waiting for disk space. */
   nextNeedRetry(now: number): number | undefined {
-    const row = this.statement("SELECT MIN(next_at) AS at FROM need WHERE next_at > ?").get(now) as Row;
+    const row = this.statement(HOT_QUERIES.nextNeedRetry).get(now) as Row;
     return row.at === null ? undefined : row.at as number;
   }
 

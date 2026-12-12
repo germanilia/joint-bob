@@ -384,6 +384,8 @@ test("the per-directory, per-path and per-need queries seek instead of reading t
     unpairedFetch: /^SEARCH need USING INDEX need_sha \(t_sha256=\?\)$/,
     needsUnder: /^SEARCH need USING INDEX sqlite_autoindex_need_1 \(share=\? AND path>\? AND path<\?\)$/,
     diffCount: /^CO-ROUTINE \(subquery-1\) \| SEARCH diffs USING COVERING INDEX diffs_counted \(share=\? AND peer=\? AND since<\?\) \| SCAN \(subquery-1\)$/,
+    needDeleteKeys: /^SEARCH need USING INDEX sqlite_autoindex_need_1 \(share=\?\)$/,
+    nextNeedRetry: /^SEARCH need USING COVERING INDEX need_retry \(next_at>\?\)$/,
   };
   // The index's condition is written out in its migration, which must keep matching what hidden rows are called.
   assert.match(MIGRATIONS[6], new RegExp(`WHERE kind <> '${HIDDEN_DIFF}'`));
