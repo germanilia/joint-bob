@@ -26,6 +26,17 @@ test("a refusal because turns are still being finished is a wait, not a failure"
   assert.equal(scheduledUpdateStep({ last: { state: "succeeded", error: null, updatedAt: at(60_000, now) }, now, newer: true, turnsRecovering: 0, teamWorkRunning: 0, teamWaitedMs: 0 }), "install");
 });
 
+test("a failed update to the version this machine runs anyway keeps no backoff", () => {
+  // 2026-12-12: a push deploy installed 2.368.39 while the updater's own install of it lost the lock.
+  const now = Date.parse("2026-12-12T13:09:00.000Z");
+  const lostLock = { state: "failed" as const, error: "Installation failed with status 11", updatedAt: at(HOUR, now), targetVersion: "2.368.39" };
+  const step = (currentVersion: string, last = lostLock) => scheduledUpdateStep({ last, now, newer: true, turnsRecovering: 0, teamWorkRunning: 0, teamWaitedMs: 0, currentVersion });
+  assert.equal(step("2.368.39"), "install", "the machine runs the failed job's version, so the next release installs");
+  assert.equal(step("2.368.40"), "install", "or a later one");
+  assert.equal(step("2.368.38"), "backoff", "a failed update that left the machine behind still keeps the updater away");
+  assert.equal(scheduledUpdateStep({ last: lostLock, now, newer: true, turnsRecovering: 0, teamWorkRunning: 0, teamWaitedMs: 0 }), "backoff", "without the running version, a failure is a failure");
+});
+
 test("automatic updates wait while team work runs on this machine, but not for more than three hours", async () => {
   // 2026-12-04: an automatic update restarted the app while a team's coordinator wrote an evening briefing; team turns are never resumed.
   const now = Date.parse("2026-12-04T18:16:00.000Z");

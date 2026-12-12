@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.369.1 — 2026-12-12
+
+- A machine whose update job failed while another install of the same release went through now takes the next release as usual. On 2026-12-12 a deploy installed 2.368.39 on the homeserver while its own updater was installing it too. The updater's job lost the install lock and was recorded as failed, and a failed job kept automatic updates away for six hours. The homeserver stayed on 2.368.39, whose Settings page could not load for admins, while the fix and nine more releases came out. A failed job now holds updates back only while the machine runs an older version than the one that failed.
+
 ## 2.369.0 — 2026-12-12
 
 - **Limits on automation runs:** each machine now runs at most 15 automation runs at once, and each automation runs 4 at once with up to 15 waiting in line. Both are set in Settings → Node and in an automation's Run tab. Runs over a limit wait their turn, including scheduled ones that used to be skipped while the last run was going, and they survive a restart.

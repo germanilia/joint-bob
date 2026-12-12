@@ -572,11 +572,18 @@ let schedulerTicking = false;
  * while one long turn ran therefore reached the machine half a day late (2026-11-10: the turn
  * ended after forty minutes and the machine would have waited until the morning). So such a
  * refusal starts no job and leaves no backoff, and the scheduler looks again in a few minutes.
+ *
+ * A failed job whose version this machine runs anyway is no failure either. On 2026-12-12 a push
+ * deploy installed 2.368.39 on the homeserver while its own updater was installing the same
+ * release; the updater lost the install lock ("Another installation is running", status 11), and
+ * its failed job kept the machine on 2.368.39 for six hours while the fix for 2.368.39's broken
+ * Settings page and nine more releases came out.
  */
-export function scheduledUpdateStep(input: { last: Pick<UpdateJob, "state" | "error" | "updatedAt"> | null; now: number; newer: boolean; turnsRecovering: number; teamWorkRunning: number; teamWaitedMs: number; releasePublishedAt?: string | null }): "backoff" | "nothing" | "settle" | "wait" | "install" {
+export function scheduledUpdateStep(input: { last: Pick<UpdateJob, "state" | "error" | "updatedAt"> & { targetVersion?: string } | null; now: number; newer: boolean; turnsRecovering: number; teamWorkRunning: number; teamWaitedMs: number; releasePublishedAt?: string | null; currentVersion?: string }): "backoff" | "nothing" | "settle" | "wait" | "install" {
   const { last } = input;
   const refusedBusy = last?.state === "failed" && /still finishing \d+ conversation turn/.test(last.error ?? "");
-  if (last?.state === "failed" && !refusedBusy && input.now - Date.parse(last.updatedAt) < AUTO_FAILURE_BACKOFF_MS) return "backoff";
+  const reachedAnyway = Boolean(last?.targetVersion && input.currentVersion && compareVersions(last.targetVersion, input.currentVersion) <= 0);
+  if (last?.state === "failed" && !refusedBusy && !reachedAnyway && input.now - Date.parse(last.updatedAt) < AUTO_FAILURE_BACKOFF_MS) return "backoff";
   if (!input.newer) return "nothing";
   if (releaseSettlesIn(input.releasePublishedAt, input.now) > 0) return "settle";
   if (input.turnsRecovering > 0) return "wait";
@@ -608,7 +615,7 @@ async function scheduledTick(): Promise<void> {
   if (fleetInProgress()) return;
   if (!getAutoUpdate() || !selfUpdateSupported() || activeUpdateJob()) return;
   const last = lastJob();
-  if (scheduledUpdateStep({ last, now: Date.now(), newer: true, turnsRecovering: 0, teamWorkRunning: 0, teamWaitedMs: 0 }) === "backoff") return;
+  if (scheduledUpdateStep({ last, now: Date.now(), newer: true, turnsRecovering: 0, teamWorkRunning: 0, teamWaitedMs: 0, currentVersion: appVersion() }) === "backoff") return;
   const { release, error } = await checkForLatestRelease(true);
   const newer = !error && Boolean(release) && compareVersions(release!.version, appVersion()) > 0;
   const { listPendingUpdateRecoveries } = await import("./update-recovery.js");
@@ -617,7 +624,7 @@ async function scheduledTick(): Promise<void> {
   const teamWorkRunning = newer && !turnsRecovering ? await runningTeamWorkCount() : 0;
   const now = Date.now();
   if (teamWorkRunning) teamWaitStartedAt ??= now; else teamWaitStartedAt = null;
-  const step = scheduledUpdateStep({ last, now, newer, turnsRecovering, teamWorkRunning, teamWaitedMs: teamWaitStartedAt === null ? 0 : now - teamWaitStartedAt, releasePublishedAt: release?.publishedAt });
+  const step = scheduledUpdateStep({ last, now, newer, turnsRecovering, teamWorkRunning, teamWaitedMs: teamWaitStartedAt === null ? 0 : now - teamWaitStartedAt, releasePublishedAt: release?.publishedAt, currentVersion: appVersion() });
   if (step === "install") { teamWaitStartedAt = null; installLocalRelease(release!); }
   else if (step === "settle") {
     // Looks again when this release has settled; a newer one seen then waits its own turn.
