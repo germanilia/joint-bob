@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { conversationRuntimeDatabase } from "../src/conversation-runtime.js";
-import { agentWorkActive, conversationWorkActive, listConversationWork, recordConversationWork } from "../src/conversation-work.js";
-import type { AgentRunSummary, HarnessId } from "../src/types.js";
+import { agentWorkActive, applyConversationWork, conversationWorkActive, listConversationWork, recordConversationWork } from "../src/conversation-work.js";
+import type { AgentRunSummary, HarnessId, SessionSummary } from "../src/types.js";
 import { counting, touching } from "./perf-statement-counter.js";
 
 /* conversationWorkActive is asked once per listed conversation in every listing. It used to read
@@ -63,4 +63,19 @@ test("a record that cannot be read is an error from both", () => {
   conversationRuntimeDatabase().prepare("INSERT INTO conversation_work VALUES (?, ?, ?, ?)").run(engine, "perf-broken", "broken", "{not json");
   assert.throws(() => fullRead("perf-broken"), SyntaxError);
   assert.throws(() => conversationWorkActive(engine, "perf-broken"), SyntaxError);
+});
+
+// The sessions listing reads each listed conversation's runs to describe them, then applied them again with
+// applyConversationWork, which read and parsed the same rows a second time (2026-12-12: 0.5 s of every 30 s on the Mac).
+test("runs the listing already read are applied without reading them again", () => {
+  for (let run = 0; run < 50; run++) recordConversationWork({ engine, sessionId: "perf-apply", summary: finished(`done-${run}`) });
+  recordConversationWork({ engine, sessionId: "perf-apply", summary: { runId: "going", status: "running", tasks: [] } as AgentRunSummary });
+  const session = { id: "perf-apply", path: "perf-apply", title: "Apply", harnessId: engine, agentId: engine, agentLabel: "Claude" } as SessionSummary;
+  const read = listConversationWork(engine, "perf-apply");
+  const applied = counting(() => applyConversationWork([session], () => read));
+  assert.equal(applied.parses, 0);
+  assert.equal(touching(applied, "conversation_work"), 0);
+  assert.equal(applied.result[0].agentRuns?.length, 51);
+  assert.equal(applied.result[0].backgroundRunning, true);
+  assert.deepEqual(applied.result, applyConversationWork([session]), "the same answer as reading them itself");
 });

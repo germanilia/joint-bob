@@ -178,10 +178,11 @@ async function refreshObservedWork(): Promise<boolean> {
 }
 
 /** Run before review classification, including read-only children and mixed-harness families. */
-export function applyConversationWork<T extends SessionSummary>(sessions: T[]): T[] {
+/** `read`: the conversation's runs, when the caller already read them for the same sessions (one read per listing). */
+export function applyConversationWork<T extends SessionSummary>(sessions: T[], read: (engine: HarnessId, sessionId: string) => ConversationWork[] = listConversationWork): T[] {
   const result = sessions.map((session) => {
     const runs = new Map((session.agentRuns ?? []).map((run) => [run.runId, run]));
-    for (const work of listConversationWork(session.harnessId, session.id)) runs.set(work.summary.runId, work.summary);
+    for (const work of read(session.harnessId, session.id)) runs.set(work.summary.runId, work.summary);
     const backgroundRunning = Boolean(session.backgroundRunning || [...runs.values()].some(agentWorkActive));
     return { ...session, ...(runs.size ? { agentRuns: [...runs.values()] } : {}),
       ...(backgroundRunning ? { backgroundRunning: true } : {}),

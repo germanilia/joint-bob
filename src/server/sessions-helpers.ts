@@ -22,7 +22,7 @@ import { flushReplicationOutbox } from "./maintenance.js";
 import { flushPushSubscriptionOutbox } from "./push-flush.js";
 import { listUserRecentSessions } from "../recent-sessions.js";
 import { getSettings } from "../settings.js";
-import type { ProjectRecord, SessionSummary } from "../types.js";
+import type { HarnessId, ProjectRecord, SessionSummary } from "../types.js";
 import { listUserPins } from "../user-pins.js";
 import { sessionWatcher } from "./chat.js";
 import { findHarnessSession, harnessTurnBusy, harnessTurnWorking } from "./harness-sessions.js";
@@ -135,6 +135,15 @@ export async function listProjectSessionsWithReviewState(project: ProjectRecord,
     // Several queries per conversation on every listing: only the conversations that can have queued prompts are asked.
     const mayHaveQueue = queuedPromptCandidates(project.id);
     const waiting = activeWaitConversationIds();
+    // Each conversation's runs, read and parsed once for the listing: applyConversationWork reads the same rows. A
+    // conversation can hold 1,400 runs; reading them twice per listed conversation was 0.5 s of every 30 s on the Mac.
+    const workRead = new Map<string, ReturnType<typeof listConversationWork>>();
+    const readWork = (engine: HarnessId, sessionId: string) => {
+      const key = `${engine}\n${sessionId}`;
+      let work = workRead.get(key);
+      if (!work) workRead.set(key, work = listConversationWork(engine, sessionId));
+      return work;
+    };
     const listedSessions = applyConversationWork(sessions.map((session) => {
       const shared = findHarnessSession(project.id, session.harnessId, session.id);
       const queued = !mayHaveQueue(session.conversationId ?? session.id) ? [] : listQueuedPrompts(`${project.id}:${session.conversationId ?? session.id}`).filter((prompt) => !prompt.systemEventId);
@@ -142,7 +151,7 @@ export async function listProjectSessionsWithReviewState(project: ProjectRecord,
       const promptStartError = failure && queued.some((prompt) => prompt.createdAt <= failure.failedAt) ? failure.error : undefined;
       const agentId = session.harnessId;
       const agentModel = shared?.session.status().model?.label;
-      const work = listConversationWork(session.harnessId, session.id);
+      const work = readWork(session.harnessId, session.id);
       const lease = conversationLeaseState(session.harnessId, session.id);
       // A turn that has answered but whose process waits on its own background tasks is background, not working.
       const answeredBusy = Boolean(shared && harnessTurnBusy(shared) && !harnessTurnWorking(shared));
@@ -165,7 +174,7 @@ export async function listProjectSessionsWithReviewState(project: ProjectRecord,
         engine: session.harnessId,
         sessionId: session.id,
       };
-    }));
+    }), readWork);
     // Internal snapshots do not belong to a viewer and must not create review records.
     // A draft is judged by its activity, not by bookkeeping on its record: a review made where
     // the transcript lives must cover it here too.
