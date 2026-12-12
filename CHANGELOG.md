@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.370.2 — 2026-12-12
+
+- Conversation browsers start with a visible window on machines that have a desktop (a Mac, or Linux with an X11 or Wayland display). The browser is still Joint Bob's own Chromium with its own profiles, shown in the conversation viewer; the window is only where it draws. Set `JOINT_BOB_BROWSER_DISPLAY=headless` in `~/.joint-bob/env` to keep it hidden. A machine without a desktop, or with several people's accounts on it, stays headless.
+- Ubuntu Server can run those browsers with a visible window too, without a desktop: install `xvfb` and `xauth`, set `JOINT_BOB_BROWSER_DISPLAY=virtual` in `~/.joint-bob/env`, and restart. Each browser then gets its own private virtual display, removed when the browser closes.
+- A browser session that has not been used for 48 hours is removed, together with its stored downloads. Saved profiles and logins are kept; start the profile again to reopen it. Each machine cleans its own sessions.
+- Joint Bob now prefers its own bundled Chromium over Chrome installed on the machine. It never used the machine's browser profiles, and still does not.
+
 ## 2.370.1 — 2026-12-12
 
 - A machine no longer reports a crash while it shuts down. A phone or webhook page that the machine had just refused could still be waiting to close, and stopping the relay link then ended it with an error nothing was listening for. Such pages now close quietly, as connections between machines already did.

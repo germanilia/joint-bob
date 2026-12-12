@@ -56,8 +56,9 @@ JOINT_BOB_BROWSER_EXECUTABLE="/Applications/Google Chrome.app/Contents/MacOS/Goo
 
 Both the browser under test and the browser that *drives* the UI resolve through
 `browserCapability()` in `src/browser-runtime.ts` — the same detection the product
-uses: `JOINT_BOB_BROWSER_EXECUTABLE`, then the standard system locations, then
-Playwright's browser cache. UI tests reach it through `test/ui/launch-chrome.ts`:
+uses: `JOINT_BOB_BROWSER_EXECUTABLE`, then the pinned Playwright Chromium, then
+standard system locations and other cached Chromium versions. UI tests reach it
+through `test/ui/launch-chrome.ts`:
 
 - `launchChrome(options)` launches the driving browser.
 - `chromeExecutable()` returns the absolute path, for tests that hand one to a dev node.
@@ -252,6 +253,17 @@ an animated loopback fixture, with and without an 8 Mbit/s, 50 ms RTT WebSocket
 throttle. It compares the current viewer with legacy frame delivery. Set
 `JOINT_BOB_TEST_WEBKIT_EXECUTABLE` to an installed Playwright WebKit `pw_run.sh`
 to run the viewer in Safari's engine instead of Chrome.
+
+On Ubuntu, the same viewer and cluster tests can exercise the graphical browser
+on Bob's private virtual display. Use a disposable environment with the pinned
+Playwright Chromium, `xvfb` and `xauth`, and no desktop session:
+
+```bash
+JOINT_BOB_TEST_BROWSER_DISPLAY=virtual npm run test:file -- --test-concurrency=1 test/ui/ui-browser-virtual-display.test.ts test/ui/ui-browser-stream.test.ts test/ui/browser-cluster.test.ts
+```
+
+`JOINT_BOB_TEST_BROWSER_DISPLAY=auto` exercises desktop detection instead. The
+ordinary test suite defaults to headless and does not open desktop windows.
 
 Existing agent sessions may retain the older executor-only instruction. After
 updating Joint Bob, open a fresh agent session to load the exception; a source edit

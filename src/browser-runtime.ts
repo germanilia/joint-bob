@@ -1,10 +1,11 @@
 import { sameAssistantTopics } from "./assistant-resources.js";
+import { spawnSync } from "node:child_process";
 import { constants } from "node:fs";
 import { access, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { chromium, type BrowserContext, type Page, type CDPSession, type Dialog, type FileChooser, type Locator } from "playwright-core";
+import { chromium, type BrowserContext, type Page, type CDPSession, type Dialog, type FileChooser, type Locator, type LaunchOptions } from "playwright-core";
 import { WebSocket } from "ws";
 import { multiUserEnabled, runtimeCommand, runtimeEnvironment, serviceRuntime, type RuntimeAccount } from "./account-runtime.js";
 import { resolveDataDirectory } from "./data-directory.js";
@@ -17,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { browserCommandSchema, browserDragSchema, browserStartSchema, type BrowserAccess, type BrowserActor, type BrowserCapability, type BrowserSessionRecord, type BrowserCommand, type BrowserLoginRequest, type BrowserProfile, type BrowserProfileGrant, type BrowserSessionView, type BrowserStart } from "./browser-types.js";
 import { BrowserCommandQueue } from "./browser-command-queue.js";
 import { viewerDrag, type ViewerPoint } from "./browser-viewer-drag.js";
+import { startBrowserVirtualDisplay } from "./browser-virtual-display.js";
 import { detectBrowserLogin, detectBrowserLoginStep } from "./browser-login-detection.js";
 import { agentSignInCodesAllowed } from "./agent-sign-in-codes.js";
 import { readBrowserLoginForm } from "./browser-login-form.js";
@@ -50,7 +52,7 @@ export async function browserCapability(options: DetectionOptions = {}): Promise
 }
 
 async function installedCandidates(platform: string): Promise<string[]> {
-  const candidates = ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/opt/google/chrome/chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium", chromium.executablePath()];
+  const candidates = ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/opt/google/chrome/chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"];
   if (platform === "darwin") {
     for (const directory of ["/Applications", path.join(os.homedir(), "Applications")]) {
       candidates.unshift(path.join(directory, "Google Chrome.app/Contents/MacOS/Google Chrome"), path.join(directory, "Chromium.app/Contents/MacOS/Chromium"));
@@ -61,7 +63,7 @@ async function installedCandidates(platform: string): Promise<string[]> {
     if (!/^chromium(?:_headless_shell)?-\d+$/.test(name)) continue;
     for (const binary of ["chrome-linux/chrome", "chrome-linux64/chrome", "chrome-linux/headless_shell", "chrome-headless-shell-linux64/headless_shell"]) candidates.push(path.join(cache, name, binary));
   }
-  return candidates;
+  return [chromium.executablePath(), ...candidates];
 }
 
 // A live page emits a JPEG per repaint, and a phone on a slow link cannot
@@ -115,6 +117,7 @@ interface LiveSession {
   runtime: RuntimeAccount;
   restoring: boolean;
   context: BrowserContext;
+  releaseDisplay?: () => Promise<void>;
   pages: Map<string, Page>;
   activePageId: string | null;
   human: string | null;
@@ -154,6 +157,25 @@ export function browserLaunchArguments(platform = process.platform): string[] {
   // each change as a broken request even when the active route did not change.
   return ["--window-size=1512,945", ...(platform === "linux" ? ["--disable-network-change-notifier"] : [])];
 }
+export function browserDisplay(accountIsolated: boolean, platform: string = process.platform, env = process.env, macDesktop = hasMacDesktop): { headless: boolean; args: string[]; virtual?: true } {
+  const mode = env.JOINT_BOB_BROWSER_DISPLAY ?? "auto";
+  if (mode === "virtual") {
+    if (platform !== "linux" || accountIsolated) throw new Error("Virtual browser display requires a single-user Linux node.");
+    return { headless: false, args: ["--ozone-platform=x11"], virtual: true };
+  }
+  if (mode !== "auto" && mode !== "headless") throw new Error("JOINT_BOB_BROWSER_DISPLAY must be auto, headless, or virtual.");
+  if (mode === "headless" || accountIsolated) return { headless: true, args: [] };
+  if (platform === "linux") {
+    if (env.DISPLAY && /^:\d+(\.\d+)?$/.test(env.DISPLAY)) return { headless: false, args: ["--ozone-platform=x11"] };
+    if (env.WAYLAND_DISPLAY && env.XDG_RUNTIME_DIR) return { headless: false, args: ["--ozone-platform=wayland"] };
+  }
+  return { headless: platform !== "darwin" || !macDesktop(), args: [] };
+}
+
+function hasMacDesktop(): boolean {
+  return spawnSync("/bin/launchctl", ["managername"], { encoding: "utf8", timeout: 1000 }).stdout?.trim() === "Aqua";
+}
+
 const readOnly = new Set(["snapshot", "screenshot", "wait", "loginForm"]);
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const defaultIdleTimeoutMs = 2 * 60 * 60 * 1000;
@@ -378,6 +400,7 @@ export class BrowserRuntime {
     if (profileLeases.has(lease)) throw new Error("Browser profile already in use");
     profileLeases.add(lease);
     let context: BrowserContext | undefined;
+    let virtual: Awaited<ReturnType<typeof startBrowserVirtualDisplay>> | undefined;
     let session: LiveSession | undefined;
     let id = restoreId;
     try {
@@ -389,10 +412,15 @@ export class BrowserRuntime {
       // its logins live in that person's home and the port wall between people holds for it.
       const runtime = await profileRuntime(profile.projectId);
       const directory = await prepareProfile(profile.id, runtime);
-      const asAccount = runtime.name ? { ...accountLaunch(runtime, capability.executable), downloadsPath: await accountBrowserDirectory(runtime, "transfers") } : { executablePath: capability.executable };
+      const display = browserDisplay(runtime.name !== null);
+      const launch: LaunchOptions & { downloadsPath?: string } = runtime.name ? { ...accountLaunch(runtime, capability.executable), downloadsPath: await accountBrowserDirectory(runtime, "transfers") } : { executablePath: capability.executable };
+      if (display.virtual) {
+        virtual = await startBrowserVirtualDisplay();
+        launch.env = virtual.env;
+      }
       if (this.closed || (restoreId && this.cancelledRecoveries.has(restoreId))) throw new Error("Browser start cancelled");
       // server.ts owns TERM/INT shutdown. A second Playwright close force-kills Chrome before cookies flush.
-      context = await chromium.launchPersistentContext(directory, { ...asAccount, headless: true, handleSIGTERM: false, handleSIGINT: false, args: browserLaunchArguments(), viewport: defaultViewport, acceptDownloads: true });
+      context = await chromium.launchPersistentContext(directory, { ...launch, headless: display.headless, handleSIGTERM: false, handleSIGINT: false, args: [...browserLaunchArguments(), ...display.args], viewport: defaultViewport, acceptDownloads: true });
       if (this.closed || (restoreId && this.cancelledRecoveries.has(restoreId))) throw new Error("Browser start cancelled");
       if (!profile.persistent) {
         // Legacy snapshot import reads the profile's own home project: the session
@@ -409,6 +437,7 @@ export class BrowserRuntime {
       session = { id: row.id, projectId: row.projectId, conversationId: row.conversationId, profileId: profile.id, runtime, restoring: true, context, pages: new Map(), activePageId: null, human: recovery ? recovery.human : null, chooser: null, dialog: null, downloads: [], transfers: new Set(), viewers: new Set(), errors: [], queue: new BrowserCommandQueue(), streamGeneration: 0, lastActivityAt: this.restoredUse.get(row.id) ?? Date.now(), activitySavedAt: 0, activeOperations: 0, loginVerificationEpoch: 0, credentialOrigins, skipLoginPause: start.skipLoginPause === true, viewportOverrides: new Set(), stopped: false, stopSignal: new AbortController() };
       this.sessions.set(row.id, session);
       const live = session;
+      if (virtual) live.releaseDisplay = virtual.release;
       context.on("page", page => this.addPage(live, page));
       context.on("close", () => { if (!live.stopped) void this.stop(live, "interrupted", "Browser context stopped unexpectedly. Explicitly restart the session.", true); });
       await Promise.race([
@@ -426,6 +455,7 @@ export class BrowserRuntime {
       if (session) await this.stop(session, "interrupted", message(error), Boolean(restoreId));
       else {
         await context?.close().catch(() => {});
+        await virtual?.release();
         if (id) this.store.finish(id, this.cancelledRecoveries.has(id) ? "closed" : "interrupted", message(error), Boolean(restoreId) && !this.cancelledRecoveries.has(id));
       }
       profileLeases.delete(lease);
@@ -1288,6 +1318,7 @@ export class BrowserRuntime {
       this.restartStream(session);
       await session.context.close().catch(() => {});
       try {
+        await session.releaseDisplay?.();
         profileLeases.delete(profileDirectory(session.profileId));
         this.store.finish(session.id, state, error, restoreOnRestart);
         await Promise.all(session.transfers);
