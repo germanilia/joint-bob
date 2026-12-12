@@ -523,7 +523,8 @@ function profileCard(profile) {
     const inPool = pools.some((pool) => pool.members.some((member) => member.profileId === profile.id));
     const poolNote = inPool ? " The profile will be removed from its pools. Pools with no profiles left will need a replacement before they can run." : "";
     if (!await confirmAction({ title: `Delete ${profile.label}?`, message: `Clear any assignments that select this profile directly first. ${deleting}${poolNote}`, destructive: true, confirmLabel: "Delete" })) return;
-    await api(`/api/provider-profiles/${profile.id}`, { method: "DELETE" }); await loadProviderProfiles();
+    if (!await deleteProfile(profile.id)) return;
+    await loadProviderProfiles();
     if (kiro) await refreshHarnessAvailability();
   }, { icon: "trash", className: "ghost danger profile-action" });
   const actions = el("div", { className: "profile-actions" });
@@ -539,6 +540,20 @@ function profileCard(profile) {
   if (known) { showStatus(status, statusOf(known)); signIn.hidden = known.signedIn; signOut.hidden = !known.signedIn; }
   void checkStatus({ quietly: Boolean(known) }).catch((error) => showStatus(status, { kind: "error", label: "Status unavailable", detail: error.message }));
   return card;
+}
+/**
+ * A 409 is the node refusing on purpose (a sign-in still running, an assignment or turn using the profile):
+ * a warning, not an error report. Returns whether the profile was deleted.
+ */
+async function deleteProfile(id) {
+  try {
+    await api(`/api/provider-profiles/${id}`, { method: "DELETE", quietStatuses: [409] });
+    return true;
+  } catch (error) {
+    if (error.status !== 409) throw error;
+    toast(error.cause.message === "A login is in progress" ? "Cancel the sign-in in progress, then delete the profile." : error.cause.message, 4000, "warning");
+    return false;
+  }
 }
 /** One box per sign-in: the provider's question, or its link and code, with Continue and Cancel in one row. */
 function showLogin(profile, container, state, settled) {

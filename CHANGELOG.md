@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.36 — 2026-12-12
+
+- **Deleting a profile while its sign-in is still running is a warning, not an error report:** the node refuses that delete on purpose. Delete now shows a warning to cancel the sign-in first, and other refusals (a busy profile, an assignment that still selects it) show their reason the same way. Other delete failures are still reported.
+
 ## 2.368.35 — 2026-12-12
 
 - **A copy Safari refuses is no longer reported as an error:** Safari blocks clipboard writes it does not tie to a click or key press, with "The request is not allowed by the user agent…". Copy buttons on messages, relays, teams and automations now shows a warning to select the text and copy it, and copy-on-select stays quiet. Other copy failures are still reported.
