@@ -5,7 +5,7 @@ import { codexNotInstalled, managedCodexInstalled } from "../../codex-install.js
 import { agentCapabilityEnvironment, agentCapabilityInstructionFiles } from "../../agent-capabilities.js";
 import { agentInstructionFiles, renderInstructions } from "../../agent-instructions.js";
 import { agentResourcePaths } from "../../agent-resources.js";
-import { assertClusterResourceSupport, assertClusterResourcesPresent, clusterPolicySkillPaths } from "../../cluster-agent-resources.js";
+import { assertClusterResourceSupport, assertClusterResourcesPresent } from "../../cluster-agent-resources.js";
 import { checkGuardian, guardianStartProblem } from "../../guardian/check.js";
 import { GuardianRefusal } from "../../guardian/reviews.js";
 import { guardianGroups } from "../../guardian/settings.js";
@@ -21,6 +21,8 @@ import { codexProvider, discoverCodexModels } from "./models.js";
 import { codexDefaults } from "../codex.harness.js";
 import { startCodex } from "./process.js";
 import { appendCodexEntry, createCodexTranscript, readCodexTranscript } from "./storage.js";
+import { codexSkillInstructions } from "./skills.js";
+import { codexMcpServers } from "./mcp.js";
 
 type Server = Awaited<ReturnType<typeof startCodex>>;
 type Turn = { id: string; status: string; error?: { message: string } | null };
@@ -109,8 +111,7 @@ class CodexSession implements HarnessSession {
   async preflight() {
     const { projectId, conversationId = this.id } = this.options;
     assertClusterResourceSupport(projectId);
-    if (clusterPolicySkillPaths(projectId, "codex").length) throw new Error("Native Codex cannot load required cluster skills in the preview.");
-    for (const kind of ["plugins", "mcp"] as const) assertClusterResourcesPresent(projectId, "codex", kind, []);
+    assertClusterResourcesPresent(projectId, "codex", "plugins", []);
     const problem = await guardianStartProblem("codex", projectId, conversationId);
     if (problem) throw new GuardianRefusal(problem);
     if ((await guardianGroups(projectId)).some((group) => group.rules.some((rule) => rule.enabled && rule.check !== "outgoing"))) {
@@ -122,10 +123,18 @@ class CodexSession implements HarnessSession {
   private async openThread(server: Server, model: string) {
     const { cwd, projectId, conversationId = this.id } = this.options;
     const { global, project } = withProjectFolderResources(getScopedResourcePaths(projectId, conversationId, "codex"), cwd);
-    const instructions = [renderInstructions(agentInstructionFiles(agentResourcePaths(), "codex", { cwd, rules: [...global.rules, ...project.rules] })),
-      ...agentCapabilityInstructionFiles(projectId, conversationId).map(({ content }) => content)].filter(Boolean).join("\n\n");
+    const resources = agentResourcePaths();
+    const [skills, native, effective] = await Promise.all([
+      codexSkillInstructions([resources.sharedSkills, ...global.skills, ...project.skills], { projectId, conversationId }),
+      server.request<{ data: Array<{ skills: Array<{ path: string }> }> }>("skills/list", { cwds: [cwd], forceReload: true }),
+      server.request<{ config: { mcp_servers?: Record<string, unknown> | null } }>("config/read", { cwd }),
+    ]);
+    const mcp = await codexMcpServers(this.options, effective.config.mcp_servers ?? {});
+    const instructions = [renderInstructions(agentInstructionFiles(resources, "codex", { cwd, rules: [...global.rules, ...project.rules] })),
+      skills, ...agentCapabilityInstructionFiles(projectId, conversationId).map(({ content }) => content)].filter(Boolean).join("\n\n");
+    const disabledSkills = [...new Set(native.data.flatMap(({ skills }) => skills.map(({ path: file }) => file)))].map((file) => ({ path: file, enabled: false }));
     const safeThreadSettings = { cwd, developerInstructions: instructions, approvalPolicy: "never", sandbox: "read-only",
-      config: { project_doc_max_bytes: 0, web_search: "disabled" } };
+      config: { project_doc_max_bytes: 0, web_search: "disabled", "skills.config": disabledSkills, mcp_servers: mcp } };
     const previous = this.thread;
     if (previous?.path) {
       const settings = configuredRuntime("codex", codexDefaults(runtimeHome()));
@@ -151,6 +160,12 @@ class CodexSession implements HarnessSession {
     this.messages.push(message);
   }
 
+  private environment(): NodeJS.ProcessEnv {
+    const scope = { engine: "codex", sessionId: this.id };
+    return { ...process.env, ...agentEnvironment(this.options.projectId, scope),
+      ...agentCapabilityEnvironment(this.options.projectId, "codex", this.options.conversationId ?? this.id, scope) };
+  }
+
   async prompt(input: HarnessPrompt) {
     if (this.busy) throw new Error("Native Codex session is busy.");
     this.busy = true;
@@ -160,13 +175,9 @@ class CodexSession implements HarnessSession {
     try {
       await this.preflight();
       const model = this.model!.resolvedModelId ?? this.model!.id;
-      const scope = { engine: "codex", sessionId: this.id };
       let complete!: (completion: Completion) => void;
       const completion = new Promise<Completion>((resolve) => { complete = resolve; });
-      const server = this.server = await startCodex(this.options.cwd, {
-        ...process.env, ...agentEnvironment(this.options.projectId, scope),
-        ...agentCapabilityEnvironment(this.options.projectId, "codex", this.options.conversationId ?? this.id, scope),
-      }, (method, raw) => {
+      const server = this.server = await startCodex(this.options.cwd, this.environment(), (method, raw) => {
         const params = raw as { threadId?: string; delta?: string; turn?: Turn };
         if (params.threadId !== this.thread?.id) return;
         if (method === "item/agentMessage/delta" && typeof params.delta === "string") {
@@ -248,7 +259,7 @@ class CodexSession implements HarnessSession {
     let server: Server | undefined;
     try {
       await this.preflight();
-      server = this.server = await startCodex(this.options.cwd, process.env, (method, raw) => {
+      server = this.server = await startCodex(this.options.cwd, this.environment(), (method, raw) => {
         const params = raw as Completion;
         if (params.threadId !== this.thread?.id) return;
         if (method === "turn/completed") complete(params.turn);

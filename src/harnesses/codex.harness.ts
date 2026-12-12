@@ -35,6 +35,7 @@ export default defineHarness({
   },
   runtime: async () => (await import("./codex/runtime.js")).default,
   models: async () => (await import("./codex/runtime.js")).codexModels(),
+  resources: async () => (await import("./codex/skills.js")).codexResources,
   fork: async () => (await import("./codex/fork.js")).snapshotCodexFork,
   paths: {
     newSession: "codex:new",
