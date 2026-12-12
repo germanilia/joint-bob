@@ -25,7 +25,7 @@ const KNOWN_REFRESH_MS = 10_000;
 const MAX_ANNOUNCED_FILES = 20_000;
 export type SessionChangeListener = (projectId: string, changedFiles: string[]) => void;
 export interface SessionWatcherOptions { knownRefreshMs?: number; announcesItsEnd?: (file: string) => boolean }
-interface WatchedProject { paths: SessionProjectPaths; directories: Set<string>; pendingFiles: Map<string, ReturnType<typeof listDiscoveredHarnesses>[number]>; needsFullRefresh: boolean; debounceTimer: NodeJS.Timeout | null; runtime: RuntimeAccount; lastFlushAt: number; }
+interface WatchedProject { paths: SessionProjectPaths; desired?: { key: string; runtime: RuntimeAccount; at: number; dirs: string[] }; directories: Set<string>; pendingFiles: Map<string, ReturnType<typeof listDiscoveredHarnesses>[number]>; needsFullRefresh: boolean; debounceTimer: NodeJS.Timeout | null; runtime: RuntimeAccount; lastFlushAt: number; }
 interface SharedWatch { watcher: TreeWatch; projects: Set<string>; openedAt: number; }
 
 export function sessionWatchDirs(project: SessionProjectPaths): string[] {
@@ -35,6 +35,8 @@ export function sessionWatchDirs(project: SessionProjectPaths): string[] {
 function absent(dir: string): boolean {
   try { return statSync(dir, { throwIfNoEntry: false }) === undefined; } catch { return false; }
 }
+/** Candidates remembered as absent, across every parent folder, before the memory starts over. */
+const MAX_ABSENT_REMEMBERED = 50_000;
 function missing(error: unknown): boolean { const code = (error as NodeJS.ErrnoException).code; return code === "ENOENT" || code === "ENOTDIR"; }
 
 export class SessionWatcher {
@@ -45,6 +47,14 @@ export class SessionWatcher {
   // rescan and kept the node saturated, so each failure waits longer than the last.
   private failures = new Map<string, { count: number; retryAt: number }>();
   private ownerReads = new Map<string, Promise<string | null>>();
+  /*
+   * Folders a project could have transcripts in that were absent, by parent folder, with the parent's change time
+   * then. Creating a folder changes its parent's change time, so while that stays the same they are still absent,
+   * and one look at the parent answers for all of them. 2026-12-12 every listing of a project with many worktrees
+   * looked at about 1,400 such folders one by one: 0.4 s of every 30 s on the Mac's main thread.
+   */
+  private absentBelow = new Map<string, { changedMs: number; children: Set<string> }>();
+  private absentRemembered = 0;
   // A transcript's header never changes once written, and every project watching the shared
   // root asks for it on every write.
   private owners = new Map<string, string>();
@@ -81,6 +91,8 @@ export class SessionWatcher {
     clearInterval(this.rescanTimer);
     for (const projectId of this.projects.keys()) this.removeProject(projectId);
     this.ownerReads.clear();
+    this.absentBelow.clear();
+    this.absentRemembered = 0;
     this.owners.clear();
     this.announced.clear();
   }
@@ -91,9 +103,49 @@ export class SessionWatcher {
     this.projects.get(projectId)!.directories.delete(dir);
   }
 
-  private watchDirs(projectId: string): void {
+  /**
+   * The folders to watch for a project. Working them out joins and normalizes a path per working directory, worktree
+   * and agent: 0.7 s of every 30 s on the Mac on 2026-12-12, run again by every listing. They are kept while the
+   * project's paths and runtime stay the same, for one rescan interval; the rescan works them out again (a harness
+   * installed or a transcript folder reconfigured since).
+   */
+  private desiredDirs(project: WatchedProject, again: boolean): string[] {
+    const key = JSON.stringify(project.paths);
+    const kept = project.desired;
+    if (!again && kept && kept.key === key && kept.runtime === project.runtime && Date.now() - kept.at < RESCAN_MS) return kept.dirs;
+    const dirs = runInRuntime(project.runtime, () => sessionWatchDirs(project.paths));
+    project.desired = { key, runtime: project.runtime, at: Date.now(), dirs };
+    return dirs;
+  }
+
+  /** absent(), answered from the parent folder's change time while it stays the same. `parents`: this pass's looks at them. */
+  private absentNow(dir: string, parents: Map<string, number | null | undefined>): boolean {
+    const parent = path.dirname(dir);
+    if (!parents.has(parent)) {
+      let changed: number | null | undefined;
+      try { changed = statSync(parent, { throwIfNoEntry: false })?.ctimeMs ?? null; } catch { changed = undefined; }
+      parents.set(parent, changed);
+    }
+    const changed = parents.get(parent);
+    if (changed === null) return true;
+    if (changed === undefined || parent === dir) return absent(dir);
+    let known = this.absentBelow.get(parent);
+    if (known?.changedMs === changed && known.children.has(dir)) return true;
+    if (!absent(dir)) return false;
+    if (this.absentRemembered >= MAX_ABSENT_REMEMBERED) { this.absentBelow.clear(); this.absentRemembered = 0; known = undefined; }
+    if (known?.changedMs !== changed) {
+      this.absentRemembered -= known?.children.size ?? 0;
+      known = { changedMs: changed, children: new Set() };
+      this.absentBelow.set(parent, known);
+    }
+    if (!known.children.has(dir)) { known.children.add(dir); this.absentRemembered += 1; }
+    return true;
+  }
+
+  private watchDirs(projectId: string, again = false): void {
     const project = this.projects.get(projectId); if (!project) return;
-    const desired = new Set(runInRuntime(project.runtime, () => sessionWatchDirs(project.paths)));
+    const desired = new Set(this.desiredDirs(project, again));
+    const parents = new Map<string, number | null | undefined>();
     for (const dir of project.directories) if (!desired.has(dir)) this.unsubscribe(projectId, dir);
     for (const dir of desired) {
       if (project.directories.has(dir)) continue;
@@ -101,7 +153,7 @@ export class SessionWatcher {
       // Most folders a project could have transcripts in do not exist (one per worktree per agent, well
       // over a thousand for a project with many worktrees), and this runs on every listing. Asking
       // whether one is there costs an eighth of trying to watch it and failing (3 ms against 25 ms for 1,400).
-      if (!this.directories.has(dir) && absent(dir)) continue;
+      if (!this.directories.has(dir) && this.absentNow(dir, parents)) continue;
       try {
         const shared = this.directories.get(dir) ?? this.openDirectory(dir);
         shared.projects.add(projectId);
@@ -134,7 +186,7 @@ export class SessionWatcher {
     this.directories.set(dir, shared);
     return shared;
   }
-  private rescan(): void { for (const projectId of this.projects.keys()) this.watchDirs(projectId); }
+  private rescan(): void { for (const projectId of this.projects.keys()) this.watchDirs(projectId, true); }
 
   private async ownerCwd(adapter: ReturnType<typeof listDiscoveredHarnesses>[number], filePath: string): Promise<string | null> {
     if (!adapter.sync.transcriptCwd) return null;
