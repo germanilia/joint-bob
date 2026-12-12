@@ -13,7 +13,7 @@ import test, { type TestContext } from "node:test";
 import { getOrCreateClusterIdentity, pinClusterPublicKey } from "../src/cluster-identity.js";
 import { FRAME_DATA, decodeFrame, encodeControl, pairingCode, virtualRelayUrl } from "../src/relay/protocol.js";
 import { RelayServer } from "../src/relay/relay-server.js";
-import { RelayRuntime, localAddressSignature, relayReconnectDelay } from "../src/relay/runtime.js";
+import { LOCAL_RELAY_ID, RelayRuntime, localAddressSignature, relayReconnectDelay } from "../src/relay/runtime.js";
 import { createRelayToken, ensureRelaySchema, lastPeerRoutes, listMemberships, listRelayTransportEvents, recordRelayTransportEvent, relayMachine, saveServingSettings, SILENT_FALLBACK_DETAIL, websocketsWentSilent } from "../src/relay/store.js";
 import { ChannelHub } from "../src/relay/hub.js";
 import { RelayStream, relayPeerOf } from "../src/relay/stream.js";
@@ -488,6 +488,15 @@ test("phone sign-in off makes the machine's name answer 404", async () => {
     assert.equal(status, 404);
   });
   b.runtime.setPhoneSignIn(membershipId, true);
+});
+
+test("a gateway channel ended by an upgrade refusal survives its relay going away", async () => {
+  const stream = a.runtime.acceptIncoming({ channel: 1, from: a.nodeId, fromKey: "", kind: "gateway", purpose: "webhook" }, LOCAL_RELAY_ID);
+  assert.ok(stream instanceof RelayStream);
+  // Node removes its own error listener when it hands an upgrade to the app, which may refuse it with end().
+  const closed = new Promise((resolve) => stream.once("close", resolve));
+  stream.destroy(new Error("Shutting down"));
+  await closed;
 });
 
 test("revoking a machine disconnects it and keeps its name reserved", async () => {

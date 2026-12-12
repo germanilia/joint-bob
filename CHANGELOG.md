@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.370.1 — 2026-12-12
+
+- A machine no longer reports a crash while it shuts down. A phone or webhook page that the machine had just refused could still be waiting to close, and stopping the relay link then ended it with an error nothing was listening for. Such pages now close quietly, as connections between machines already did.
+
 ## 2.370.0 — 2026-12-12
 
 - One conversation can no longer take a machine from Joint Bob. Agents and everything they start (shell commands, MCP servers, test runs, file copies) run at a lower CPU and disk priority than the app: macOS's utility class, or the lowest disk priority on Linux. Agents' commands already had the lowest CPU priority, but on macOS that does not cover the disk: one agent's copy of the data folder pushed the Mac's load to about 100. A type check of this project took about the same time in the lower class (11.6–12.8 s against 10.5–13.3 s).
