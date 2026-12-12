@@ -17,6 +17,24 @@ import { save, settingsDatabase } from '../src/settings-store.js';
 import { getClusterNode } from '../src/cluster.js';
 import { setClusterAgentPolicy } from '../src/cluster-agent-policy.js';
 import { agentPolicyBodySchema } from '../src/relay/resource-policy.js';
+import { watchStatements } from '../src/sqlite-statements.js';
+
+test('team recovery does not scan earlier assignments for each completed request', async () => {
+ const f=await fixture();
+ await assignmentDatabase();
+ const insertAssignment=f.db.prepare('INSERT INTO assistant_team_assignments VALUES(?,?,?,?)');
+ const insertWork=f.db.prepare('INSERT INTO assistant_team_work VALUES(?,?,?)');
+ const rootId=randomUUID();
+ for(let i=0;i<30;i++){
+  const id=randomUUID();
+  insertAssignment.run(id,f.team.id,id,JSON.stringify({id,teamId:f.team.id,rootId,role:'qa',subjectId:'same-topic',parentId:rootId,state:'completed',requestId:id,requestedBy:f.member.accountId,sourceMessageId:rootId,destination:{kind:'bob',parentAssignmentId:rootId}}));
+  insertWork.run(id,'done',JSON.stringify({assignmentId:id,phase:'done',message:'fixture request',result:'fixture result',conversationId:null,consumed:true,reason:null}));
+ }
+ let workReads=0;
+ const previous=watchStatements((_db,sql)=>{if(sql?.startsWith('SELECT phase,record FROM assistant_team_work WHERE assignment_id='))workReads++;});
+ try{await recoverTeamWork(f.team.id);}finally{watchStatements(previous);}
+ assert.ok(workReads<=30*4,`recovering 30 completed requests read ${workReads} work rows`);
+});
 
 test('durable acceptance, one acknowledgment, scoped final receipts and unknown delivery holds',async()=>{
  const f=await fixture(); const original=globalThis.fetch; const sends:any[]=[]; let fail=false;

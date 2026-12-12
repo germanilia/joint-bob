@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.369.6 — 2026-12-12
+
+- Assistant Teams recovery checks for earlier provider retries only when a queued request could actually run. Previously it reread each team's assignment history for every completed request, adding load to the server that handles sign-in, the Inbox, and chat.
+
 ## 2.369.5 — 2026-12-12
 
 - The remote browser shows manual drags while you move the mouse, so you can line up sliders without guessing where they will land. Closing the viewer releases a held mouse button.

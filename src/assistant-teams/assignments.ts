@@ -659,15 +659,20 @@ async function recoverTeamWorkOnce(teamId:string):Promise<void> {
    }
   }
   a=(await getTeamAssignment(a.id))!;
-  // A conversation keeps its order: nothing in it runs ahead of an earlier message waiting to be retried.
-  const all=assignments(db,teamId),position=all.findIndex(x=>x.id===a.id);
-  const behindRetry=all.some((o,index)=>index<position&&o.subjectId===a.subjectId&&o.role===a.role&&work(db,o.id)?.reason==='provider_busy');
-  if(a.state==='queued'&&a.subjectId&&work(db,a.id)?.phase==='queued'&&!behindRetry) {
+  if(a.state==='queued'&&a.subjectId&&work(db,a.id)?.phase==='queued'&&!waitingBehindProviderRetry(db,a)) {
    // Do not wait here: Bob may be running while his child is queued. Completion wakes the durable ledger.
    // What waits for this one starts once it ends, however it ends.
    void dispatch(a).catch(()=>true).then(ran=>{if(ran)wakeTeamWork(teamId);});
   }else await publishTeamResult(a.id);
  }
+}
+// Preserve insertion order within a conversation and role without loading earlier prompts and results into JS.
+function waitingBehindProviderRetry(db:DatabaseSync,a:TeamAssignment):boolean {
+ return Boolean(db.prepare(`SELECT 1 FROM assistant_team_assignments earlier
+  JOIN assistant_team_work w ON w.assignment_id=earlier.id
+  WHERE earlier.team_id=? AND earlier.rowid<(SELECT rowid FROM assistant_team_assignments WHERE id=?)
+    AND json_extract(earlier.record,'$.subjectId')=? AND json_extract(earlier.record,'$.role')=?
+    AND json_extract(w.record,'$.reason')='provider_busy' LIMIT 1`).get(a.teamId,a.id,a.subjectId,a.role));
 }
 async function teamTurnRecovering(team: Awaited<ReturnType<typeof getTeam>>, requestId: string): Promise<boolean> {
  const target=await requestRecoveryTarget(team.projectId,requestId);
