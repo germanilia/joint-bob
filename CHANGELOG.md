@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.369.7 — 2026-12-12
+
+- A team turn stopped because its machine installed an update is now logged as a warning instead of sending an error report. On 2026-12-12 a team Chief's Claude turn on the Contigos node was stopped for an update and reported "Team chief turn failed Error: Joint Bob stopped Claude to install an update"; the person is still told the turn stopped.
+
 ## 2.369.6 — 2026-12-12
 
 - Assistant Teams recovery checks for earlier provider retries only when a queued request could actually run. Previously it reread each team's assignment history for every completed request, adding load to the server that handles sign-in, the Inbox, and chat.
