@@ -4,9 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { conversationLimits } from "../scripts/conversation-limits.mjs";
+import { defaultConversationLimits } from "../src/conversation-limit-defaults.js";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode } from "./dev-nodes.js";
 
-test("conversation limits default to none, validate API values, persist across restart", async () => {
+test("conversation limits default to half the machine, validate API values, persist across restart", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "jb-conversation-limits-"));
   let server: Awaited<ReturnType<typeof startDevNode>> | undefined;
   try {
@@ -15,9 +16,10 @@ test("conversation limits default to none, validate API values, persist across r
     server = await startDevNode(environment, node);
     let auth = await signIn(environment, node);
     const initial = await api<Record<string, unknown>>(node, auth, "GET", "/settings");
-    assert.equal(initial.body.conversationCpuLimitCores, null);
-    assert.equal(initial.body.conversationMemoryLimitGb, null);
-    assert.deepEqual(conversationLimits(node.dataDir), { cpuCores: null, memoryGb: null });
+    const defaults = defaultConversationLimits();
+    assert.equal(initial.body.conversationCpuLimitCores, defaults.cpuCores);
+    assert.equal(initial.body.conversationMemoryLimitGb, defaults.memoryGb);
+    assert.deepEqual(conversationLimits(node.dataDir), defaults, "the supervisor reads the defaults as stored limits");
     for (const invalid of [0, -1, 0.05, 1025, "2", true]) {
       const rejected = await api(node, auth, "PUT", "/settings", { ...initial.body, conversationCpuLimitCores: invalid });
       assert.equal(rejected.status, 400, `cores ${JSON.stringify(invalid)}`);

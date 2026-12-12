@@ -293,5 +293,5 @@ async function followRunningBatch() {
 }
 // Bob's chat can start a batch: the page looks again (at most every ten seconds) when the running list or the board changes.
 const follow = () => { void followRunningBatch().catch((error) => console.warn("Could not look for a running move", error)); };
-window.addEventListener("running-refreshed", follow);
+window.addEventListener("running-changed", follow);
 window.addEventListener("control-center-changed", follow);

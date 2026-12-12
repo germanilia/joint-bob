@@ -335,7 +335,7 @@ input.addEventListener("paste", async (event) => {
   if (!images.length) return;
   if (!event.clipboardData.getData("text/plain")) event.preventDefault();
   try {
-    attachments = await attachmentsFromFiles(images, attachments);
+    attachments = await attachmentsFromFiles(images, () => attachments);
     renderAttachments();
   } catch (error) { showAttachmentError(error); }
 });

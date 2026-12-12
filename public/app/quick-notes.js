@@ -467,7 +467,7 @@ async function addDialogImages(files) {
   updateFormControls();
   try {
     if (files.some(file => !file.type.startsWith("image/"))) throw new Error("Notes accept image attachments only.");
-    const images = await attachmentsFromFiles(files, dialogImages);
+    const images = await attachmentsFromFiles(files, () => dialogImages);
     if (generation !== dialogGeneration) return;
     dialogImages = images;
     renderDialogImages();

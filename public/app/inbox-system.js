@@ -80,4 +80,4 @@ export function refreshSystemStrip(force = false) {
 setInterval(() => { if (!document.hidden) void refreshSystemStrip(true); }, EVERY_MS);
 // A setting changed elsewhere (a key saved, a harness signed in) can clear a message: the board's signals read them again.
 window.addEventListener("control-center-changed", () => { void refreshSystemStrip(true); });
-window.addEventListener("running-refreshed", () => { void refreshSystemStrip(); });
+window.addEventListener("running-changed", () => { void refreshSystemStrip(); });

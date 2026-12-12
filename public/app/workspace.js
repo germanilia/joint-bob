@@ -1239,7 +1239,8 @@ export function scheduleGroupsRefresh(delay = 800) {
   refreshTimer = setTimeout(() => { void readBoard(); }, delay);
 }
 
-for (const name of ["running-refreshed", "control-center-changed", "conversation-started", "pending-reviews-refreshed"]) {
+// A change to what runs, not every read of the running list (running-signature.js).
+for (const name of ["running-changed", "control-center-changed", "conversation-started", "pending-reviews-refreshed"]) {
   window.addEventListener(name, () => scheduleGroupsRefresh());
 }
 // Marked done or not done anywhere (the chat's menu, a row's menu, Home, the Needs you sheet; optimistic-sessions.js): the

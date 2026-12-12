@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { value } from "./settings-store.js";
+import { belowTheApp } from "../scripts/conversation-priority.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -119,6 +120,9 @@ export function usingServiceRuntime(): boolean {
   return currentRuntime().name === null;
 }
 
+/** On Linux, agents' own CPU priority; the commands they run through the supervisor are at 19 already. */
+const AGENT_NICE = 10;
+
 /** The command and arguments that run `command` as `runtime` in `cwd`. */
 export function runtimeCommand(runtime: RuntimeAccount, cwd: string, command: string, args: string[]): { command: string; args: string[] } {
   if (!runtime.name) return { command, args };
@@ -128,14 +132,20 @@ export function runtimeCommand(runtime: RuntimeAccount, cwd: string, command: st
 
 /**
  * spawn() for a runtime. The child is the sudo process, which keeps the service's real uid,
- * so killing it from here works and sudo passes the signal on to the command.
+ * so killing it from here works and sudo passes the signal on to the command. Agents and
+ * everything they start (MCP servers, their own commands) run below the app on the CPU and
+ * the disk (conversation-priority.mjs); the wrapper becomes the command, so the pid is the same.
  */
 export function spawnInRuntime(runtime: RuntimeAccount, command: string, args: string[], options: SpawnOptions & { cwd: string; stdio: ["pipe", "pipe", "pipe"] }): ChildProcessWithoutNullStreams;
 export function spawnInRuntime(runtime: RuntimeAccount, command: string, args: string[], options: SpawnOptions & { cwd: string }): ChildProcess;
 export function spawnInRuntime(runtime: RuntimeAccount, command: string, args: string[], options: SpawnOptions & { cwd: string }): ChildProcess {
-  if (!runtime.name) return spawn(command, args, options);
+  if (!runtime.name) {
+    const lowered = belowTheApp(command, args, { nice: AGENT_NICE });
+    return spawn(lowered.command, lowered.args, options);
+  }
   const wrapped = runtimeCommand(runtime, options.cwd, command, args);
-  return spawn(wrapped.command, wrapped.args, { ...options, cwd: runtime.home, env: runtimeEnvironment(runtime, options.env ?? process.env) });
+  const lowered = belowTheApp(wrapped.command, wrapped.args, { nice: AGENT_NICE });
+  return spawn(lowered.command, lowered.args, { ...options, cwd: runtime.home, env: runtimeEnvironment(runtime, options.env ?? process.env) });
 }
 
 /**

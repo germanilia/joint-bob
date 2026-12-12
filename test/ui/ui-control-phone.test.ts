@@ -345,7 +345,7 @@ test("on a phone the control center is Bob's chat, with chips, an agents sheet a
     (document.querySelector("#controlChatFilterProject option") as unknown as { kept: boolean }).kept = true;
   });
   for (let refresh = 0; refresh < 3; refresh += 1) {
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent("running-refreshed")));
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("running-changed")));
     await page.waitForFunction((count) => (window as unknown as { __boards: number }).__boards > count, refresh);
   }
   assert.equal(await page.evaluate(() => (document.querySelector('[data-testid="control-phone-chip-running"]') as unknown as { kept?: boolean }).kept), true, "the chip was not drawn again");
@@ -354,7 +354,7 @@ test("on a phone the control center is Bob's chat, with chips, an agents sheet a
   const chip = (await page.getByTestId("control-phone-chip-running").boundingBox())!;
   await page.mouse.move(chip.x + chip.width / 2, chip.y + chip.height / 2);
   await page.mouse.down();
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent("running-refreshed")));
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("running-changed")));
   await page.waitForTimeout(200);
   await page.mouse.up();
   await page.getByTestId("control-phone-sheet").waitFor({ state: "visible" });

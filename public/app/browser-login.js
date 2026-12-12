@@ -35,8 +35,11 @@ let popup = null, discovering = false, discoverAgain = false, discoveryOutage = 
 // Every open page asked for the browser list every two seconds, and each answer asks every
 // browser machine in turn. While no browser is running anywhere there is no sign-in to find,
 // so the page then asks four times a minute. A browser that starts announces itself
-// (browserSessionsChanged), and the two-second pace returns as soon as one is running.
+// (browserSessionsChanged), and the busy pace returns as soon as one is running. Sign-in requests are not announced, so a
+// running browser is still asked after; every two seconds made it 60 lookups a minute across the cluster for two open pages,
+// for browsers that sat idle (2026-12-12). A sign-in now shows within five seconds.
 const QUIET_POLL_MS = 15000;
+const BUSY_POLL_MS = 5000;
 let quietUntil = 0;
 
 function identity() {
@@ -150,7 +153,7 @@ async function discover() {
   try {
     const result = await api("/api/browser/sessions");
     discoveryOutage = false;
-    quietUntil = (result.sessions || []).some(row => row.state === "running") ? 0 : Date.now() + QUIET_POLL_MS;
+    quietUntil = Date.now() + ((result.sessions || []).some(row => row.state === "running") ? BUSY_POLL_MS : QUIET_POLL_MS);
     if (!state.authenticated) return;
     if (identityKey(identity()) !== currentIdentityKey || popup || document.hidden) return;
     const pending = (result.sessions || []).filter(row => row.projectId && row.engine && row.conversationId && row.appNodeId

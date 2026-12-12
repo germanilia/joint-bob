@@ -1142,7 +1142,7 @@ function queuedEditor(bubble, queueId, footer, edit) {
     const pasted = [...event.clipboardData.files].filter((file) => file.type.startsWith("image/"));
     if (!pasted.length) return;
     if (!event.clipboardData.getData("text/plain")) event.preventDefault();
-    try { added = await attachmentsFromFiles(pasted, added); showAdded(); }
+    try { added = await attachmentsFromFiles(pasted, () => added); showAdded(); }
     catch (error) { showAttachmentError(error); }
   });
   editor.append(queuedEditorHeader(discard), note, input, chips, settings.container, hints, save, discard);
