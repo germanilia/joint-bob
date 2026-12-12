@@ -303,6 +303,8 @@ export class NeedEngine {
     const missedPrune = since > 0 && since < page.prunedBelow && page.prunedBelow > (cursor?.peerPrunedBelow ?? 0) && prunedDuringListing;
     const shrank = since > page.maxSeq;
     if (otherGeneration || missedPrune || shrank || (since > 0 && !cursor?.indexId)) {
+      const reason = otherGeneration ? "its index has another generation" : missedPrune ? `it pruned records below ${page.prunedBelow} (our position ${since}, last known ${cursor?.peerPrunedBelow ?? 0})` : shrank ? `its index shrank to ${page.maxSeq} (our position ${since})` : "we had no index id for our position";
+      this.deps.warn?.(`fileSync:${key}:reset:${peer}`, `File sync lists the index of ${peer} for ${key} again because ${reason}`);
       this.resetPeer(key, peer);
       if (since > 0) return { restart: true, stored: 0, merged: 0, cursor: 0 };
     }
