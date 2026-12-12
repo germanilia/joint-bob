@@ -884,6 +884,8 @@ export class RelayRuntime extends EventEmitter {
       stream.remoteAddress = typeof incoming.clientIp === "string" ? incoming.clientIp.slice(0, 64) : undefined;
       stream.webhookOnly = webhook;
       stream.once("relay-ready", () => this.httpServer.emit("connection", stream));
+      // An upgrade refusal leaves the stream with no listener of Node's; a relay that goes away then must not crash the node.
+      stream.on("error", () => undefined);
       return stream;
     }
     if (!UUID.test(incoming.from) || incoming.from === this.nodeId) return "Invalid peer";
