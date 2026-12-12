@@ -205,16 +205,22 @@ function insertMessage(db: DatabaseSync, accountId: string, message: BobMessage,
  * Nothing is sent on again from here.
  */
 export function storeReplicatedBobMessage(db: DatabaseSync, accountId: string, message: BobMessage, updatedAt: string, originNodeId: string): "added" | "changed" | "stale" {
-  const held = db.prepare("SELECT updated_at FROM control_center_bob_messages WHERE account_id = ? AND id = ?").get(accountId, message.id) as { updated_at: string | null } | undefined;
+  /*
+   * Found by its id, the table's key, whichever account holds it: a message can reach a machine under another of the
+   * person's account ids, through a machine that passed it on. Looked up under this account only, it was missing,
+   * and inserting it again failed on the id: on 2026-12-12 that refused every batch the Mac sent the Contigos machine
+   * since 2026-11-06, with 5,398 events in them. A copy already here is the same message, kept under its account.
+   */
+  const held = db.prepare("SELECT account_id, updated_at FROM control_center_bob_messages WHERE id = ?").get(message.id) as { account_id: string; updated_at: string | null } | undefined;
   if (!held) {
     insertMessage(db, accountId, message, updatedAt, originNodeId);
     for (const listener of appendListeners) listener(accountId, message);
     return "added";
   }
   if (held.updated_at !== null && updatedAt <= held.updated_at) return "stale";
-  db.prepare("UPDATE control_center_bob_messages SET text = ?, actions = ?, resolved_at = ?, resolution = ?, updated_at = ? WHERE account_id = ? AND id = ?")
-    .run(message.text, JSON.stringify(message.actions), message.resolvedAt, message.resolution, updatedAt, accountId, message.id);
-  for (const listener of changeTimelineListeners) listener(accountId);
+  db.prepare("UPDATE control_center_bob_messages SET text = ?, actions = ?, resolved_at = ?, resolution = ?, updated_at = ? WHERE id = ?")
+    .run(message.text, JSON.stringify(message.actions), message.resolvedAt, message.resolution, updatedAt, message.id);
+  for (const listener of changeTimelineListeners) listener(held.account_id);
   return "changed";
 }
 

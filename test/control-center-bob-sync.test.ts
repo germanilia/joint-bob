@@ -149,3 +149,24 @@ test("only this machine's own Bob users are sent again at start; one that came f
   for (const accountId of [own, visitor, unknown]) db.prepare("INSERT INTO control_center_bob_accounts (account_id, actor, seen_at) VALUES (?, '{}', '')").run(accountId);
   assert.deepEqual(localBobAccounts(db), [own]);
 });
+
+test("a message the machine already holds under another of the person's account ids is updated, not inserted again", () => {
+  const mac = machine();
+  const server = machine();
+  const OTHER = "00000000-0000-4000-8000-000000000002";
+  const stop = onBobMessageWritten((accountId, message, updatedAt) => publishBobMessage(mac, "mac", accountId, message, updatedAt));
+  try {
+    const ask = appendBobMessage(mac, ACCOUNT, { role: "bob", text: "Merge the branch?", importance: "needs-you", actions: [{ id: "automations.create", label: "Merge", style: "primary" }] });
+    // The server got it earlier through another machine, under that machine's account id for the person.
+    const [first] = sent(mac);
+    applyBobMessageEvent(server, { ...first, entityKey: `${OTHER}:${ask.id}`, payload: { ...(first.payload as object), accountId: OTHER } });
+    // 2026-12-12: the same message under the Mac's id failed on the table's key, and with it every event in its batch.
+    applyBobMessageEvent(server, first);
+    assert.equal(server.prepare("SELECT COUNT(*) AS n FROM control_center_bob_messages WHERE id = ?").get(ask.id)!.n, 1);
+
+    mac.prepare("UPDATE control_center_bob_messages SET updated_at = ? WHERE id = ?").run(new Date(Date.now() + 60_000).toISOString(), ask.id);
+    clearBobActions(mac, ACCOUNT, ask.id);
+    for (const event of sent(mac)) applyBobMessageEvent(server, event);
+    assert.deepEqual(getBobMessage(server, OTHER, ask.id)?.actions, [], "a newer copy still replaces it, under the account that holds it");
+  } finally { stop(); }
+});
