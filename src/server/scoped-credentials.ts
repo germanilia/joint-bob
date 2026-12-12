@@ -11,6 +11,7 @@ import {ensureSelectedSharingSchema} from '../selected-sharing.js';
 import {mayShareProject,sharedProjectIds} from './sharing-files.js';
 import {presentReplicationPeers,replicationPeers,signedPeerPost} from './replication-v2.js';
 import { withoutDiskFlush } from '../sqlite-statements.js';
+import { untilNextWrite } from '../sqlite-generation.js';
 
 const scopeSchema=z.object({type:z.enum(['workspace','project','conversation']),id:z.string().min(1).max(300),projectIds:z.array(z.string().min(1).max(300)).min(1).max(10000),clusterIds:z.array(z.string().uuid()).max(100).optional()}).strict();
 const grantSchema=z.object({clusterId:z.string().uuid(),nodeId:z.string().min(1).max(300).nullable()}).strict();
@@ -200,16 +201,31 @@ function sentSignature(db:DatabaseSync,local:string,peer:string):string{
  const hash=createHash('sha256');
  const add=(value:unknown)=>hash.update(JSON.stringify(value)).update('\n');
  add(sharedProjectIds(db,local,peer));add(isTrustedTwin(db,local,peer));
- add(db.prepare('SELECT id,label,provider,website_origin,variables_encrypted,updated_at,replicate,project_id,origin_node_id FROM secret_accounts ORDER BY id').all());
- const assignments=db.prepare('SELECT scope_type,scope_id,account_id FROM secret_assignments ORDER BY scope_type,scope_id,account_id').all() as unknown as Array<{scope_type:string;scope_id:string;account_id:string}>;
- add(assignments);
- for(const scope of new Set(assignments.filter(row=>row.scope_type==='conversation').map(row=>row.scope_id)))add(conversationProjects(db,scope));
- add(db.prepare('SELECT id,workspace_id FROM projects ORDER BY id').all());
- add(db.prepare('SELECT account_id,cluster_id,node_id FROM cluster_v2_secret_grants ORDER BY account_id,cluster_id,node_id').all());
- add(db.prepare('SELECT account_id FROM cluster_v2_scoped_secret_copies ORDER BY account_id').all());
+ add(signatureRows(db));
  add(db.prepare('SELECT cluster_id,node_id FROM sharing_memberships WHERE node_id IN (?,?) ORDER BY cluster_id,node_id').all(local,peer));
- add(db.prepare("SELECT resource_id,cluster_id FROM sharing_resource_shares WHERE kind='project' ORDER BY resource_id,cluster_id").all());
- add(db.prepare("SELECT resource_id,cluster_id FROM cluster_v2_share_selections WHERE kind='workspace' ORDER BY resource_id,cluster_id").all());
- add(db.prepare('SELECT workspace_id,owner_node_id FROM cluster_v2_shared_workspaces ORDER BY workspace_id').all());
  return hash.digest('hex');
+}
+/*
+ * The rows every peer's signature reads, as one digest, kept until one of their tables changes. Each was read again
+ * per peer on every administration pass (about every 2.5 s), each conversation's projects with a query of its own:
+ * 2,170 conversation assignments on the Mac on 2026-12-12, 0.4 s of every 30 s on its main thread.
+ */
+function signatureRows(db:DatabaseSync):string{
+ return untilNextWrite(db,'scoped-credentials.signature-rows',()=>{
+  const hash=createHash('sha256');
+  const add=(value:unknown)=>hash.update(JSON.stringify(value)).update('\n');
+  add(db.prepare('SELECT id,label,provider,website_origin,variables_encrypted,updated_at,replicate,project_id,origin_node_id FROM secret_accounts ORDER BY id').all());
+  add(db.prepare('SELECT scope_type,scope_id,account_id FROM secret_assignments ORDER BY scope_type,scope_id,account_id').all());
+  // Each conversation scope ("<engine>:<session id>") with the projects its records name, in one statement.
+  add(db.prepare(`SELECT DISTINCT a.scope_id,r.project_id FROM secret_assignments a JOIN conversation_records r
+    ON r.engine=substr(a.scope_id,1,instr(a.scope_id,':')-1) AND r.session_id=substr(a.scope_id,instr(a.scope_id,':')+1)
+    WHERE a.scope_type='conversation' AND instr(a.scope_id,':')>0 ORDER BY a.scope_id,r.project_id`).all());
+  add(db.prepare('SELECT id,workspace_id FROM projects ORDER BY id').all());
+  add(db.prepare('SELECT account_id,cluster_id,node_id FROM cluster_v2_secret_grants ORDER BY account_id,cluster_id,node_id').all());
+  add(db.prepare('SELECT account_id FROM cluster_v2_scoped_secret_copies ORDER BY account_id').all());
+  add(db.prepare("SELECT resource_id,cluster_id FROM sharing_resource_shares WHERE kind='project' ORDER BY resource_id,cluster_id").all());
+  add(db.prepare("SELECT resource_id,cluster_id FROM cluster_v2_share_selections WHERE kind='workspace' ORDER BY resource_id,cluster_id").all());
+  add(db.prepare('SELECT workspace_id,owner_node_id FROM cluster_v2_shared_workspaces ORDER BY workspace_id').all());
+  return hash.digest('hex');
+ });
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.43 — 2026-12-12
+
+- Sharing credentials with other machines checks for changes faster. Every 2–3 seconds, each machine's check read every credential assignment again, one conversation at a time. On the Mac that was 2,170 conversations. The rows are now read in one query, and the result is kept until they change.
+
 ## 2.368.42 — 2026-12-12
 
 - **Conversation lists rebuild faster in projects with waiting messages:**
