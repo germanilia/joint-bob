@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.34 — 2026-12-12
+
+- **File sync says why it lists a peer's whole index again:** a large listing that restarts leaves a warning with the reason (new index generation, records pruned above our position, shrunk index). No behaviour change.
+
 ## 2.368.33 — 2026-12-12
 
 - **A machine that invited one twin and was invited by another now takes its inviter's administrator:** any settled relationship, even one settled as the inviter or revoked, stopped the machine from adopting. The Homeserver kept its own administrator while its twins shared another, so each treated the other's data as a stranger's. Only a live relationship the machine itself accepted counts now.
