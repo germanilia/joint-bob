@@ -423,3 +423,55 @@ test("shared flat Pi session watcher notifies only the transcript project", asyn
     await rm(home, { recursive: true, force: true });
   }
 });
+
+// 2026-12-12: every listing of a project with many worktrees worked out about 1,400 transcript folders and looked at
+// each absent one on the main thread, 1.2 s of every 30 s on the Mac. A repeat listing looks at their parent folders
+// only, and a folder created since is still watched by the next listing.
+test("a repeat listing of a project with many absent transcript folders looks at their parents, and still finds a new one", async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "session-watcher-absent-"));
+  const previousHome = process.env.HOME;
+  const projectsRoot = path.join(home, ".claude/projects");
+  const opened: string[] = [];
+  const originalWatch = fs.watch;
+  const watchMock = t.mock.method(fs, "watch", (...args: Parameters<typeof fs.watch>) => {
+    if (opensTree(args)) opened.push(String(args[0]));
+    return originalWatch(...args);
+  });
+  let stats = 0;
+  const originalStat = fs.statSync;
+  const statMock = t.mock.method(fs, "statSync", ((...args: Parameters<typeof fs.statSync>) => { stats += 1; return originalStat(...args); }) as typeof fs.statSync);
+  syncBuiltinESMExports();
+  const watcher = new SessionWatcher(() => undefined);
+  try {
+    process.env.HOME = home;
+    await mkdir(projectsRoot, { recursive: true });
+    const worktrees = Array.from({ length: 400 }, (_, i) => path.join(home, "worktrees", `wt-${i}`));
+    const subject = { ...project("many", path.join(home, "project")), locations: worktrees.map((cwd) => ({ path: cwd })) } as unknown as ProjectRecord;
+    watcher.ensureProject(subject);
+    const first = stats;
+    assert.ok(first > 400, `the first listing looks at each folder (${first})`);
+
+    stats = 0;
+    watcher.ensureProject(subject);
+    assert.ok(stats < 10, `a repeat listing looked at ${stats} folders`);
+
+    const created = claudeProjectDir(worktrees[123], projectsRoot);
+    await mkdir(created, { recursive: true });
+    watcher.ensureProject(subject);
+    assert.ok(opened.includes(created), "the folder created since is watched by the next listing");
+
+    // A path the project gains is watched at once, not after the folder list is next worked out.
+    const added = path.join(home, "worktrees", "added");
+    await mkdir(claudeProjectDir(added, projectsRoot), { recursive: true });
+    watcher.ensureProject({ ...subject, locations: [...worktrees, added].map((cwd) => ({ path: cwd })) } as unknown as ProjectRecord);
+    assert.ok(opened.includes(claudeProjectDir(added, projectsRoot)), "a new location's folder is watched by the next listing");
+  } finally {
+    watcher.close();
+    watchMock.mock.restore();
+    statMock.mock.restore();
+    syncBuiltinESMExports();
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  }
+});

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.368.40 — 2026-12-12
+
+- **The app stays responsive while a worktree is merged and lists are open:**
+  - Merging a worktree with a large file copied the file again for every 64 KB read from git. On the Mac that took about 2.6 s of every 30 s, plus a large share of memory cleanup. Each part is now copied once.
+  - Each conversation list worked out about 1,400 folders where transcripts could be, and checked every missing one. A list now reuses those folders and checks their parent folders. A folder created since is still noticed by the next list.
+  - Each conversation list also rebuilt the same project description up to 21 times. It is now built about twice per list.
+
 ## 2.368.39 — 2026-12-12
 
 - Moved the native OpenAI Codex sign-in from Harnesses into Connections. Pi's ChatGPT profiles stay where they were, under Pi, labelled ChatGPT via Pi.

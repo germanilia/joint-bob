@@ -41,14 +41,28 @@ interface OutsideEntry {
   sessions: Promise<SessionSummary[]>;
 }
 
-function projectCacheKey(project: HarnessProject, harnessId: HarnessId): string {
+/*
+ * One listing asks for a project's key about three times per agent. Resolving and sorting a busy project's hundreds of
+ * paths and thousands of record ids each time took 1.6 s of every 30 s on the Mac's main thread (2026-12-12). The part
+ * that does not depend on the agent is kept per project description, and worked out again when one of its fields is
+ * replaced. `scoped: false` leaves out the ids and files a scope includes (the catalog's outside summaries).
+ */
+const keptKeyParts = new WeakMap<object, { from: unknown[]; scoped?: string; unscoped?: string }>();
+function projectKeyPart(project: HarnessProject, scoped: boolean): string {
   const paths = [project.path, project.macPath, ...(project.locations ?? []).map((location) => location.path), ...(project.additionalPaths ?? [])]
     .filter((value): value is string => Boolean(value))
     .map((value) => path.resolve(value));
-  const includedPaths = [...new Set(project.includedSessionPaths ?? [])].sort();
-  const includedIds = [...new Set(project.includedSessionIds ?? [])].sort();
-  const recordIds = [...new Set(project.recordSessionIds ?? [])].sort();
-  return `${project.id}:${harnessId}:${project.historyDays ?? 0}:${project.includeUnstarted ? 1 : 0}:${JSON.stringify([...new Set(paths)].sort())}:${JSON.stringify(includedPaths)}:${JSON.stringify(includedIds)}:${JSON.stringify(recordIds)}`;
+  const included = scoped
+    ? [project.includedSessionPaths, project.includedSessionIds, project.recordSessionIds].map((values) => JSON.stringify([...new Set(values ?? [])].sort()))
+    : ["[]", "[]", "[]"];
+  return `${project.historyDays ?? 0}:${project.includeUnstarted ? 1 : 0}:${JSON.stringify([...new Set(paths)].sort())}:${included.join(":")}`;
+}
+function projectCacheKey(project: HarnessProject, harnessId: HarnessId, scoped = true): string {
+  const from = [project.historyDays, project.includeUnstarted, project.path, project.macPath, project.locations, project.additionalPaths, project.includedSessionPaths, project.includedSessionIds, project.recordSessionIds];
+  let kept = keptKeyParts.get(project);
+  if (!kept || kept.from.some((value, index) => value !== from[index])) keptKeyParts.set(project, kept = { from });
+  const part = scoped ? kept.scoped ??= projectKeyPart(project, true) : kept.unscoped ??= projectKeyPart(project, false);
+  return `${project.id}:${harnessId}:${part}`;
 }
 
 /**
@@ -219,7 +233,7 @@ export class HarnessSessionCatalog<TAdapters extends readonly HarnessAdapter[]> 
    */
   async outside(adapter: HarnessAdapter, project: HarnessProject, transcripts: Array<{ id: string; file: string }>): Promise<SessionSummary[]> {
     // Each transcript is summarized with its own id included, so the ids a scope includes do not change its summary.
-    const key = projectCacheKey({ ...project, includedSessionPaths: [], includedSessionIds: [], recordSessionIds: [] }, adapter.id);
+    const key = projectCacheKey(project, adapter.id, false);
     const wanted = new Map(transcripts.map(({ id, file }) => [id, path.resolve(file)]));
     const files = new Map(transcripts.map(({ id, file }) => [id, file]));
     let entry = this.outsideEntries.get(key);

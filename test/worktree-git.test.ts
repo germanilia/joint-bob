@@ -7,7 +7,7 @@ import test from "node:test";
 import { createProjectWorktree, WORKTREE_META_DIR, worktreeChanges } from "../src/project-worktrees.ts";
 import { openWorktreePullRequest } from "../src/server/github-pull-request.ts";
 import type { ProjectRecord } from "../src/types.ts";
-import { rebaseWorktreeChanges } from "../src/worktree-git.ts";
+import { exportWorktreeCommit, rebaseWorktreeChanges } from "../src/worktree-git.ts";
 
 const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
 
@@ -343,4 +343,31 @@ test("follow-up pull requests reconstruct merged PR state from git when no local
   assert.deepEqual(rebased2.writes.map((f) => [f.path, f.content.toString()]), [
     ["app.txt", "MAIN1\nline2\nline3\nline4\nPR2\n"],
   ]);
+});
+
+// 2026-12-12: each 64 KB chunk of `git cat-file --batch` output was joined onto everything read so far, so a large
+// blob was copied again with every chunk, and the main thread spent 2.6 s of every 30 s in those copies.
+test("a commit with a large file is exported with each byte copied about once", async (t) => {
+  const { project } = await repositories(t);
+  const large = Buffer.alloc(24 * 1024 * 1024);
+  for (let i = 0; i < large.length; i += 4096) large.writeUInt32LE(i, i);
+  await writeFile(path.join(project.path, "large.bin.txt"), large);
+  for (let i = 0; i < 20; i++) await writeFile(path.join(project.path, `small-${i}.txt`), `file ${i}\n`.repeat(i * 50 + 1));
+  git(project.path, "add", "-A");
+  git(project.path, "commit", "-q", "-m", "large");
+  const commit = git(project.path, "rev-parse", "HEAD");
+  const target = path.join(project.path, "..", "export");
+  const concat = Buffer.concat;
+  let copied = 0;
+  Buffer.concat = ((list: readonly Uint8Array[], total?: number) => {
+    const joined = concat(list, total);
+    copied += joined.length;
+    return joined;
+  }) as typeof Buffer.concat;
+  let manifest;
+  try { manifest = await exportWorktreeCommit(project.path, {}, commit, target); } finally { Buffer.concat = concat; }
+  assert.ok(copied < large.length * 2, `copied ${copied} bytes for a ${large.length}-byte file`);
+  assert.ok((await readFile(path.join(target, "large.bin.txt"))).equals(large), "the large file arrives whole");
+  assert.equal(await readFile(path.join(target, "small-7.txt"), "utf8"), "file 7\n".repeat(351));
+  assert.equal(manifest.length, 24);
 });

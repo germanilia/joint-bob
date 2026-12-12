@@ -107,22 +107,34 @@ async function readBlobs(cwd: string, env: NodeJS.ProcessEnv, blobs: string[], e
   const exited = new Promise<number | null>((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
   exited.catch(() => undefined);
   child.stdin!.end(blobs.map((blob) => `${blob}\n`).join(""));
-  let buffer: Buffer = Buffer.alloc(0);
+  // Chunks are kept apart until the blob they belong to is whole, then joined once. Joining the whole buffer
+  // again with each 64 KB chunk copied a large blob over and over: 2026-12-12 a worktree's integration spent
+  // 2.6 s of every 30 s on the main thread in those copies, and garbage collection another 3.5 s.
+  let parts: Buffer[] = [];
+  let have = 0;
+  let wanted = 0;
   let next = 0;
   try {
     for await (const chunk of child.stdout!) {
-      buffer = buffer.length ? Buffer.concat([buffer, chunk as Buffer]) : chunk as Buffer;
+      parts.push(chunk as Buffer);
+      have += (chunk as Buffer).length;
+      if (have < wanted) continue;
+      let buffer = parts.length === 1 ? parts[0] : Buffer.concat(parts, have);
+      parts = [];
+      have = 0;
+      wanted = 0;
       for (;;) {
         const newline = buffer.indexOf(10);
         if (newline < 0) break;
         const [, type, size] = buffer.subarray(0, newline).toString().split(" ");
         if (type !== "blob") throw new Error(`git cat-file could not read ${blobs[next]}`);
         const end = newline + 1 + Number(size);
-        if (buffer.length < end + 1) break;
+        if (buffer.length < end + 1) { wanted = end + 1; break; }
         await each(next, buffer.subarray(newline + 1, end));
         next += 1;
         buffer = buffer.subarray(end + 1);
       }
+      if (buffer.length) { parts = [buffer]; have = buffer.length; }
     }
   } catch (error) {
     child.kill();
