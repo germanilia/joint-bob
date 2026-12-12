@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.368.42 — 2026-12-12
+
+- **Conversation lists rebuild faster in projects with waiting messages:**
+  - Each rebuild read every waiting message in full just to see who wrote it. On the Mac's busiest project that was 4.9 MB, about once a second. It now reads only the author, and keeps the answer until a waiting message changes.
+  - Counting each conversation's waiting messages no longer reads the messages themselves.
+- When a twin passes on the same projects again, only the ones that changed have their conversation lists read again from disk. Before, every request did that for all 18 projects.
+
 ## 2.368.41 — 2026-12-12
 
 - Conversation lists read each conversation's agent runs once instead of twice. A conversation can have over a thousand runs, and the second read took about 0.5 s of every 30 s on the Mac.

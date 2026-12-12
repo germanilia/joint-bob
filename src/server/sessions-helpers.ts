@@ -1,6 +1,6 @@
 import { activeWaitConversationIds } from "../conversation-waits.js";
 import { allPendingGuardianReviews } from "../guardian/reviews.js";
-import { listQueuedPrompts, queuedPromptCandidates } from "../prompt-queue.js";
+import { queuedPromptCandidates, queuedPromptTimes } from "../prompt-queue.js";
 import { listTurnFailures } from "../turn-failures.js";
 import { worktreeConversations, type ProjectWorktree } from "../project-worktrees.js";
 import { recordedConversationWorktrees } from "../conversation-records.js";
@@ -146,7 +146,7 @@ export async function listProjectSessionsWithReviewState(project: ProjectRecord,
     };
     const listedSessions = applyConversationWork(sessions.map((session) => {
       const shared = findHarnessSession(project.id, session.harnessId, session.id);
-      const queued = !mayHaveQueue(session.conversationId ?? session.id) ? [] : listQueuedPrompts(`${project.id}:${session.conversationId ?? session.id}`).filter((prompt) => !prompt.systemEventId);
+      const queued = !mayHaveQueue(session.conversationId ?? session.id) ? [] : queuedPromptTimes(`${project.id}:${session.conversationId ?? session.id}`).filter((prompt) => !prompt.systemEvent);
       const failure = queued.length ? listTurnFailures(session.harnessId, session.id).at(-1) : undefined;
       const promptStartError = failure && queued.some((prompt) => prompt.createdAt <= failure.failedAt) ? failure.error : undefined;
       const agentId = session.harnessId;
