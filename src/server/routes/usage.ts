@@ -7,7 +7,7 @@ import { accountInCluster } from "../../cluster-accounts.js";
 import { clusterV2Database } from "../../cluster-v2-store.js";
 import { getProject } from "../../store.js";
 import { deleteSubscriptionPlan, listSubscriptionPlans, saveSubscriptionPlan, subscriptionPlanInputSchema } from "../../subscription-usage.js";
-import { usageBreakdown, usageCalendarBreakdown, usageConversationPage, usageConversationSummaries, usageConversations, usageInventoryCoverage, usageLedgerRevision, usageObservedSince, usageSkillBreakdown, usageTurnTiming, usageTotals } from "../../usage-ledger.js";
+import { clearUsageTotalsCache, usageBreakdown, usageCalendarBreakdown, usageConversationPage, usageConversationSummaries, usageConversations, usageInventoryCoverage, usageLedgerRevision, usageObservedSince, usageSkillBreakdown, usageTurnTiming, usageTotals } from "../../usage-ledger.js";
 import { resourceInventory } from "../../resource-inventory.js";
 import { suggestNewSkills, suggestRemovals } from "../../usage-skill-suggestions.js";
 import { readSkillContents } from "../../skill-contents.js";
@@ -386,7 +386,9 @@ app.get("/api/usage/timing", async (request, response, next) => {
     next(error);
   }
 });
-app.post("/api/usage/refresh", (_request, response) => { requestUsageRefresh(true); response.status(202).json({ ...usageRefreshStatus(), accepted: true }); });
+// Saved totals follow every write this process makes. A refresh someone asks for reads them from the table again,
+// so a row written some other way shows up too.
+app.post("/api/usage/refresh", (_request, response) => { clearUsageTotalsCache(); requestUsageRefresh(true); response.status(202).json({ ...usageRefreshStatus(), accepted: true }); });
 app.get("/api/subscription-usage/detected", async (_request, response, next) => { try { response.json({ detections: await collectSubscriptionDetections() }); } catch (error) { next(error); } });
 app.get("/api/subscription-usage", (_request, response) => response.json({ plans: listSubscriptionPlans((response.locals.authSession as AuthSession).accountId), automaticQuotaReporting: "unavailable" }));
 app.put("/api/subscription-usage", (request, response, next) => {
