@@ -259,3 +259,68 @@ test("the periodic sweep keeps a worktree with an undone or running conversation
   await access(worktree.path);
   assert.deepEqual(await sweepWorktrees(), [worktree.id]);
 });
+
+/** Counts readdir calls inside Pi's transcript folder, which every listing of a project reads. */
+async function countPiFolderReads(context: test.TestContext) {
+  const { syncBuiltinESMExports } = await import("node:module");
+  const nodeFs = (await import("node:fs")).default;
+  const folder = path.join(os.homedir(), ".pi", "agent", "sessions");
+  const original = nodeFs.promises.readdir;
+  const count = { reads: 0 };
+  nodeFs.promises.readdir = (async (...args: Parameters<typeof original>) => {
+    if (path.resolve(String(args[0])).startsWith(folder)) count.reads += 1;
+    return original(...args);
+  }) as typeof original;
+  syncBuiltinESMExports();
+  context.after(() => { nodeFs.promises.readdir = original; syncBuiltinESMExports(); });
+  return count;
+}
+
+// 2026-12-12: the hourly run listed and compared all 826 of the Mac's worktrees, 542 of them kept for recent activity.
+test("a worktree used recently is kept without listing its folder or comparing its files", async (context) => {
+  const { project, worktree } = await fixture(context, false);
+  const now = Date.now();
+  context.mock.method(Date, "now", () => now + 11 * 86_400_000);
+  const { useProjectWorktree } = await import("../src/project-worktrees.js");
+  await useProjectWorktree(worktree);
+  // Comparing the files would now fail, and listing the folder would read Pi's transcripts.
+  await rm(path.join(worktree.path, TICKET_BASELINE_DIR), { recursive: true });
+  const count = await countPiFolderReads(context);
+  assert.equal((await checkWorkspace(project, worktree)).reason, "Recent workspace activity");
+  assert.equal(count.reads, 0);
+});
+
+// 2026-12-12: each cleanup check listed its worktree as a whole listing. It searched for every other conversation of the
+// project and took a catalog scope, so after six worktrees the project's own lists were evicted and rebuilt.
+test("a worktree's cleanup listing answers only for its members and leaves the project's lists in place", async (context) => {
+  const { project, worktree, sessionId } = await fixture(context, false);
+  const { listHarnessSessions } = await import("../src/harnesses.js");
+  const folder = path.join(os.homedir(), ".pi", "agent", "sessions");
+  await mkdir(folder, { recursive: true });
+  const at = new Date().toISOString();
+  const transcript = async (id: string, cwd: string) => {
+    const file = path.join(folder, `${id}.jsonl`);
+    await writeFile(file, [
+      { type: "session", version: 3, id, timestamp: at, cwd },
+      { type: "message", id: `${id}-1`, parentId: null, timestamp: at, message: { role: "user", content: [{ type: "text", text: "Hello" }], timestamp: Date.parse(at) } },
+    ].map(record => JSON.stringify(record)).join("\n") + "\n");
+    context.after(() => rm(file, { force: true }));
+  };
+  const other = randomUUID();
+  await transcript(sessionId, worktree.path);
+  await transcript(other, project.path);
+  await ensureConversationRecord(project.id, "pi", other, "fixture-node");
+  const members = new Set([`pi:${sessionId}`]);
+  const narrowed = (cwd: string) => listHarnessSessions({ ...project, path: cwd, historyDays: 0, includeUnstarted: true }, [], [...members], 50, { usage: false, members });
+
+  assert.ok((await listHarnessSessions(project)).some(session => session.id === other));
+  assert.deepEqual((await narrowed(worktree.path)).map(session => session.id), [sessionId], "another conversation of the project is not looked for");
+  for (let index = 0; index < 7; index += 1) {
+    const cwd = path.join(path.dirname(worktree.path), `other-${index}`);
+    await mkdir(cwd, { recursive: true });
+    await narrowed(cwd);
+  }
+  const count = await countPiFolderReads(context);
+  assert.ok((await listHarnessSessions(project)).some(session => session.id === other));
+  assert.equal(count.reads, 0, "the project's list is still kept");
+});
