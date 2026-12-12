@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.49 — 2026-12-12
+
+- Bob messages sync again between your machines. A machine that already held a message under another of your account ids failed to store it a second time. With 2.368.48's error text, the Contigos machine named the cause: "UNIQUE constraint failed: control_center_bob_messages.id". That failure had refused every batch the Mac sent it since 2026-11-06: 5,398 events of Bob messages, review checks, conversation reviews, recents and a snooze. A message is now found by its id and updated in place.
+
 ## 2.368.48 — 2026-12-12
 
 - Listing a project's worktrees checks its retired worktree records with one look at their folder, not one per record. The Contigos project on the Mac had 2,397 retired records beside 75 worktrees. They were checked on every listing and every opened conversation, which took 0.8 s of every 30 s.
