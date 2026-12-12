@@ -16,6 +16,15 @@ export function teamTurnNeedsSignIn(error: unknown): boolean {
   return error instanceof Error && SIGN_IN_NEEDED.test(error.message);
 }
 
+// The host stopping a turn to install an update (StoppedForUpdateError) also arrives as a plain Error over the socket.
+// fix: "Team chief turn failed Error: Joint Bob stopped Claude to install an update" (joint-bob-contigos 2.369.2, 2026-12-12).
+const STOPPED_FOR_UPDATE = /^Joint Bob stopped .+ to install an update$/;
+
+/** Whether a team turn stopped because its host installed an update: a warning, not a fault. */
+export function teamTurnStoppedForUpdate(error: unknown): boolean {
+  return error instanceof Error && STOPPED_FOR_UPDATE.test(error.message);
+}
+
 export interface TeamTurnFailure { error: string; retryable: boolean }
 
 /**

@@ -10,7 +10,7 @@ import { authorizeEnrolledTeamTelegram, authorizeTeamTelegram } from './telegram
 import { acknowledgmentConfirmed, answerTeamButton, bindTeamOutputSubject, deliverTeamOutbox, deliveryDatabase, enqueueTeamOutput, listTeamOutbox, noticeSubject } from './delivery.js';
 import { decideTeamMessage, listTeamDecisions } from './decisions.js';
 import { runTeamTurn, teamAssignmentDestination, teamAgentReadiness, teamConversation } from './runtime.js';
-import { TURN_RETRY_DELAYS_MS, teamTurnFailure, teamTurnNeedsSignIn } from './turn-failure.js';
+import { TURN_RETRY_DELAYS_MS, teamTurnFailure, teamTurnNeedsSignIn, teamTurnStoppedForUpdate } from './turn-failure.js';
 import { OPEN_CONVERSATION_DAYS, routeAppMessage, type OpenConversation } from './app-routing.js';
 import { getPersonalAssistantById, getPersonalAssistantTurn, personalAssistantDatabase } from '../personal-assistants.js';
 import { getClusterNode } from '../cluster.js';
@@ -451,8 +451,8 @@ async function dispatch(a:TeamAssignment):Promise<boolean> {
   catch(error){
    // Cancelling while the turn waits in its conversation's queue makes the queue refuse it: an expected stop, not a fault.
    if((await getTeamAssignment(a.id))?.state==='cancelled')console.warn(`Team ${a.role} turn stopped: its request was cancelled`);
-   // A used-up plan or a harness signed out on the host is reported to the person by holdFailedTurn; it is not a fault.
-   else if(usageLimitReached(error)||teamTurnNeedsSignIn(error))console.warn(`Team ${a.role} turn stopped: ${(error as Error).message}`);
+   // A used-up plan, a harness signed out on the host or an update stop is reported to the person by holdFailedTurn; it is not a fault.
+   else if(usageLimitReached(error)||teamTurnNeedsSignIn(error)||teamTurnStoppedForUpdate(error))console.warn(`Team ${a.role} turn stopped: ${(error as Error).message}`);
    else console.error(`Team ${a.role} turn failed`,error);
    await holdFailedTurn(a,startedAt,error instanceof Error?error.message:String(error));
   }
