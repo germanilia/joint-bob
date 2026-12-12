@@ -134,6 +134,45 @@ test("startup skips restore for a session that became stale while the node was d
   } finally { await runtime.close(); }
 });
 
+test("a restart reopens a browser but does not count as using it: idle time runs from the last use", async t => {
+  // 2026-12-12: each restart counted as use, so with releases more often than the idle limit, four Chromes
+  // nobody had used for 6–22 hours stayed open on the Mac.
+  const launches = mockChrome(t);
+  const start = identity();
+  const idleTimeoutMs = 1_000;
+  let runtime = new BrowserRuntime({ capability, idleTimeoutMs });
+  try {
+    const first = await runtime.create({ ...start, profileName: "Restarted often" });
+    const usedAt = Date.now();
+    await delay(600);
+    await runtime.close();
+
+    // Restarted within the limit: reopened, and closed at the first idle check after its last use plus the limit.
+    runtime = new BrowserRuntime({ capability, idleTimeoutMs });
+    await runtime.ready();
+    assert.equal(launches.length, 2, "reopened, since its last use was within the limit");
+    for (let attempt = 0; attempt < 160 && (await runtime.get(first.id)).state === "running"; attempt++) await delay(10);
+    const idle = await runtime.get(first.id);
+    assert.equal(idle.state, "interrupted", `closed ${Date.now() - usedAt} ms after its last use, before a full limit after the restart`);
+    assert.equal(idle.restoreOnRestart, false);
+    assert.match(idle.error ?? "", /idle/i);
+
+    // Used after a restart, it stays open for a full limit after that use, across another restart.
+    const second = await runtime.create({ ...start, profileId: first.profileId });
+    await runtime.close();
+    runtime = new BrowserRuntime({ capability, idleTimeoutMs });
+    await runtime.ready();
+    await runtime.execute(second.id, { action: "newTab", url: "https://example.com/" }, agent);
+    await delay(500);
+    assert.equal((await runtime.get(second.id)).state, "running", "used half a limit ago");
+    await runtime.close();
+    runtime = new BrowserRuntime({ capability, idleTimeoutMs });
+    await runtime.ready();
+    assert.equal((await runtime.get(second.id)).state, "running", "a restart within the limit reopens it");
+    await runtime.execute(second.id, { action: "close" }, agent);
+  } finally { await runtime.close(); }
+});
+
 test("restart retains IDs, origins, tab selection and human pause but discards pending requests", async t => {
   const launches = mockChrome(t);
   const start = identity();

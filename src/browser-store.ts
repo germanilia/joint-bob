@@ -52,7 +52,7 @@ function validateRecovery(value: unknown): RecoveryState {
   if (!result.success) throw new Error("Invalid browser recovery state");
   return result.data;
 }
-type SessionRow = Omit<BrowserSessionRecord, "restoreOnRestart" | "profileId" | "url" | "error" | "workspaceId" | "accessNodeId"> & { profileId: string | null; url: string | null; error: string | null; restoreOnRestart: number; recovery: string; loginRequest: string | null; workspaceId: string | null; accessNodeId: string | null };
+type SessionRow = Omit<BrowserSessionRecord, "restoreOnRestart" | "profileId" | "url" | "error" | "workspaceId" | "accessNodeId"> & { profileId: string | null; url: string | null; error: string | null; restoreOnRestart: number; recovery: string; loginRequest: string | null; workspaceId: string | null; accessNodeId: string | null; activeAt?: string | null };
 export const profileBusyMessage = "Browser profile is already active in another conversation. Close it there first, or close it from Settings → Browser → Profiles.";
 type ProfileRow = Omit<BrowserProfile, "persistent" | "sites" | "grants"> & { persistent: number; sites: string };
 const profileColumns = "id, projectId, label, createdAt, updatedAt, persistent, sites";
@@ -103,6 +103,7 @@ export class BrowserStore {
       this.addColumn("browser_profiles", "sites", "TEXT NOT NULL DEFAULT '[]'");
       this.addColumn("browser_sessions", "workspaceId", "TEXT");
       this.addColumn("browser_sessions", "accessNodeId", "TEXT");
+      this.addColumn("browser_sessions", "activeAt", "TEXT");
       this.db.exec(`DROP INDEX IF EXISTS browser_profile_grant_identity;
         CREATE UNIQUE INDEX IF NOT EXISTS browser_profile_grant_targets ON browser_profile_grants(profileId, scope, ${grantTargets.map(column => `ifnull(${column}, '')`).join(", ")})`);
       this.addColumn("browser_sessions", "restoreOnRestart", "INTEGER NOT NULL DEFAULT 0");
@@ -255,6 +256,22 @@ export class BrowserStore {
 
   checkpoint(id: string, recovery: RecoveryState): void {
     this.db.prepare("UPDATE browser_sessions SET recovery = ?, updatedAt = ? WHERE id = ?").run(JSON.stringify(validateRecovery(recovery)), new Date().toISOString(), id);
+  }
+
+  /**
+   * When a person or an agent last used the session's browser. A restart reopens the browser without using it.
+   * Before activeAt was kept, updatedAt stood in for it. But reopening, and saving the open tabs, both moved updatedAt:
+   * every restart gave a browser two more idle hours. With releases more often than that, four Chromes nobody had
+   * used for 6–22 hours stayed open on the Mac (2026-12-12).
+   */
+  lastUsed(id: string): number {
+    const row = this.db.prepare("SELECT activeAt, updatedAt FROM browser_sessions WHERE id = ?").get(id) as { activeAt: string | null; updatedAt: string } | undefined;
+    if (!row) throw new Error("Browser session not found");
+    return Date.parse(row.activeAt ?? row.updatedAt);
+  }
+
+  markUsed(id: string, at: number): void {
+    this.db.prepare("UPDATE browser_sessions SET activeAt = ? WHERE id = ?").run(new Date(at).toISOString(), id);
   }
 
   resume(id: string): void {
@@ -546,7 +563,7 @@ export class BrowserStore {
   close(): void { this.db.close(); }
 
   private record(row: SessionRow): BrowserSessionRecord {
-    const { recovery, loginRequest, workspaceId, accessNodeId, ...record } = row;
+    const { recovery, loginRequest, workspaceId, accessNodeId, activeAt: _activeAt, ...record } = row;
     return { ...record, restoreOnRestart: Boolean(row.restoreOnRestart), url: row.url ?? undefined, profileId: row.profileId ?? undefined, error: row.error ?? undefined,
       ...(workspaceId ? { workspaceId } : {}), accessNodeId: accessNodeId ?? row.appNodeId };
   }

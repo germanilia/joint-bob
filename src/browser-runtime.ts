@@ -128,6 +128,8 @@ interface LiveSession {
   cdp?: CDPSession;
   streamGeneration: number;
   lastActivityAt: number;
+  /** The use last written to the store; written at most once a minute. */
+  activitySavedAt: number;
   activeOperations: number;
   loginVerificationEpoch: number;
   credentialOrigins: string[];
@@ -194,6 +196,8 @@ export class BrowserRuntime {
   private initialization?: Promise<void>;
   private readonly recoveries = new Map<string, Promise<void>>();
   private readonly cancelledRecoveries = new Set<string>();
+  /** Sessions a restart is reopening, with when each was last used before it. */
+  private readonly restoredUse = new Map<string, number>();
   private creates: Promise<unknown> = Promise.resolve();
   private closed = false;
   private closing?: Promise<void>;
@@ -214,10 +218,12 @@ export class BrowserRuntime {
   private async restore(): Promise<void> {
     const recoverable = this.store.list().filter(row => row.restoreOnRestart && row.profileId && !profileLeases.has(profileDirectory(row.profileId)));
     const cutoff = Date.now() - this.idleTimeoutMs;
-    for (const row of recoverable.filter(row => Date.parse(row.updatedAt) <= cutoff)) {
+    // Idle time counts from the last use, not from the last restart.
+    const lastUsed = new Map(recoverable.map(row => [row.id, this.store.lastUsed(row.id)]));
+    for (const row of recoverable.filter(row => lastUsed.get(row.id)! <= cutoff)) {
       this.store.finish(row.id, "interrupted", "Browser session became idle while the node was offline; reopen its saved profile explicitly.", false);
     }
-    const pending = recoverable.filter(row => Date.parse(row.updatedAt) > cutoff);
+    const pending = recoverable.filter(row => lastUsed.get(row.id)! > cutoff);
     this.store.interruptRunning([...profileLeases].map(directory => path.basename(directory)));
     for (const row of pending) {
       const job = (async () => {
@@ -228,6 +234,7 @@ export class BrowserRuntime {
           // that would re-hold the profile's one-active-conversation lease and block
           // a conversation that is still allowed to use it.
           if (!this.store.profileUsable(profile.id, this.store.sessionAccess(row))) throw new Error("Browser profile grant was revoked for this conversation");
+          this.restoredUse.set(row.id, lastUsed.get(row.id)!);
           await this.launchSession(row, row.id, this.store.recovery(row.id));
         } catch (error) {
           // A revoked grant is permanent until re-granted: clear the restore intent so
@@ -236,7 +243,7 @@ export class BrowserRuntime {
           const revoked = /grant was revoked/.test(message(error));
           if (!this.cancelledRecoveries.has(row.id)) this.store.finish(row.id, "interrupted", `Browser restore failed: ${message(error)}`, !revoked);
         }
-      })().finally(() => this.recoveries.delete(row.id));
+      })().finally(() => { this.recoveries.delete(row.id); this.restoredUse.delete(row.id); });
       this.recoveries.set(row.id, job);
     }
     await Promise.all(this.recoveries.values());
@@ -387,7 +394,7 @@ export class BrowserRuntime {
       context.setDefaultNavigationTimeout(20000);
       const row = this.store.get(id);
       this.store.resume(id);
-      session = { id: row.id, projectId: row.projectId, conversationId: row.conversationId, profileId: profile.id, runtime, restoring: true, context, pages: new Map(), activePageId: null, human: recovery ? recovery.human : null, chooser: null, dialog: null, downloads: [], transfers: new Set(), viewers: new Set(), errors: [], queue: new BrowserCommandQueue(), streamGeneration: 0, lastActivityAt: Date.now(), activeOperations: 0, loginVerificationEpoch: 0, credentialOrigins, skipLoginPause: start.skipLoginPause === true, viewportOverrides: new Set(), stopped: false, stopSignal: new AbortController() };
+      session = { id: row.id, projectId: row.projectId, conversationId: row.conversationId, profileId: profile.id, runtime, restoring: true, context, pages: new Map(), activePageId: null, human: recovery ? recovery.human : null, chooser: null, dialog: null, downloads: [], transfers: new Set(), viewers: new Set(), errors: [], queue: new BrowserCommandQueue(), streamGeneration: 0, lastActivityAt: this.restoredUse.get(row.id) ?? Date.now(), activitySavedAt: 0, activeOperations: 0, loginVerificationEpoch: 0, credentialOrigins, skipLoginPause: start.skipLoginPause === true, viewportOverrides: new Set(), stopped: false, stopSignal: new AbortController() };
       this.sessions.set(row.id, session);
       const live = session;
       context.on("page", page => this.addPage(live, page));
@@ -398,7 +405,9 @@ export class BrowserRuntime {
       ]);
       if (session.stopped) { await session.stopping; return this.view(row.id); }
       session.restoring = false;
-      session.lastActivityAt = Date.now();
+      // Reopened by a restart: still idle since its last use, unless someone used it while it reopened.
+      if (this.restoredUse.has(row.id)) this.saveUse(session);
+      else this.used(session);
       this.checkpoint(session);
       return this.view(row.id);
     } catch (error) {
@@ -1022,7 +1031,7 @@ export class BrowserRuntime {
   async attachViewer(id: string, ws: WebSocket, actor: BrowserActor, remote = false): Promise<void> {
     void this.ready();
     const session = this.live(id);
-    session.lastActivityAt = Date.now();
+    this.used(session);
     session.viewers.add(ws);
     this.viewerActors.set(ws, actor);
     this.viewerRemote.set(ws, remote);
@@ -1122,10 +1131,22 @@ export class BrowserRuntime {
   }
 
   private async withActivity<T>(session: LiveSession, operation: () => Promise<T>): Promise<T> {
-    session.lastActivityAt = Date.now();
+    this.used(session);
     session.activeOperations++;
     try { return await operation(); }
-    finally { session.activeOperations--; session.lastActivityAt = Date.now(); }
+    finally { session.activeOperations--; this.used(session); }
+  }
+
+  /** A person or an agent used the browser. The store learns of it at most once a minute, so a restart knows how long it has been idle. */
+  private used(session: LiveSession): void {
+    session.lastActivityAt = Date.now();
+    if (session.lastActivityAt - session.activitySavedAt >= 60_000) this.saveUse(session);
+  }
+
+  private saveUse(session: LiveSession): void {
+    session.activitySavedAt = session.lastActivityAt;
+    try { this.store.markUsed(session.id, session.lastActivityAt); }
+    catch (error) { console.warn("Could not record when a browser was last used", { sessionId: session.id, error: message(error) }); }
   }
 
   private expireIdleSessions(): void {
@@ -1175,6 +1196,7 @@ export class BrowserRuntime {
     this.closed = true;
     clearInterval(this.idleTimer);
     return this.closing = (async () => {
+      for (const session of this.sessions.values()) if (!session.stopped) this.saveUse(session);
       const stopping = Promise.allSettled([...this.sessions.values()].map(session => this.stop(session, "interrupted", "Browser runtime stopped; profile will restore on restart.", true)));
       await this.initialization;
       await this.creates;

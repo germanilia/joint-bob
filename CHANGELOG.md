@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.369.3 — 2026-12-12
+
+- Browsers that conversations hold open close after two idle hours again, even when the machine restarts often. Before, a restart reopened each held browser and counted that as use, which gave it two more hours. On a day with releases more often than that, four headless Chromes stayed open on the Mac: about 40 processes and 4.8 GB of memory, for conversations idle 6 to 22 hours. A session now keeps when a person or an agent last used it, and a restart counts idle time from then.
+
 ## 2.369.2 — 2026-12-12
 
 - Deleting a conversation that is open in a page no longer sends an error report. The delete closes the page's connection, but the machine keeps it until the page answers the close. A queued-message check that ran in that moment tried to open the conversation again and failed with "Prompt queue failed … ENOENT: no such file or directory" for the transcript the delete had just removed. It now stops when the conversation is gone.
