@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.370.3 — 2026-12-13
+
+- **New worktrees are created faster:** the files of the commit a worktree starts from were read out of git again for every worktree. The first worktree made from a commit now keeps one copy of it, and every later one clones that copy in a single step. On a large project this saved about one to one and a half seconds per worktree. The kept copy is removed a day after it was made.
+
 ## 2.370.2 — 2026-12-12
 
 - Conversation browsers start with a visible window on machines that have a desktop (a Mac, or Linux with an X11 or Wayland display). The browser is still Joint Bob's own Chromium with its own profiles, shown in the conversation viewer; the window is only where it draws. Set `JOINT_BOB_BROWSER_DISPLAY=headless` in `~/.joint-bob/env` to keep it hidden. A machine without a desktop, or with several people's accounts on it, stays headless.
