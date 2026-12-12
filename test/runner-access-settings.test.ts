@@ -53,3 +53,25 @@ test("the old opt-in switch no longer keeps other machines out", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("the node's most automation runs at once starts unlimited, persists, and rejects what is not a whole number from 0 to 1000", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-max-automations-"));
+  let server: Awaited<ReturnType<typeof startDevNode>> | undefined;
+  try {
+    const environment = await seedDevEnvironment(root, 1);
+    const node = environment.nodes[0];
+    server = await startDevNode(environment, node);
+    const auth = await signIn(environment, node);
+    const initial = await api<Record<string, unknown>>(node, auth, "GET", "/settings");
+    assert.equal(initial.body.maxConcurrentAutomations, 15, "a node runs 15 automation runs at once unless it says otherwise");
+    const changed = await api<Record<string, unknown>>(node, auth, "PUT", "/settings", { ...initial.body, maxConcurrentAutomations: 3 });
+    assert.equal(changed.status, 200);
+    assert.equal((await api<Record<string, unknown>>(node, auth, "GET", "/settings")).body.maxConcurrentAutomations, 3);
+    const { maxConcurrentAutomations: _stored, ...without } = changed.body;
+    assert.equal((await api<Record<string, unknown>>(node, auth, "PUT", "/settings", { ...without, conversationHistoryDays: 31 })).body.maxConcurrentAutomations, 3, "a save that omits it keeps the stored value");
+    for (const bad of [-1, 1.5, 1001, "2"]) assert.equal((await api(node, auth, "PUT", "/settings", { ...initial.body, maxConcurrentAutomations: bad })).status, 400);
+  } finally {
+    if (server) await stopDevNode(server);
+    await rm(root, { recursive: true, force: true });
+  }
+});

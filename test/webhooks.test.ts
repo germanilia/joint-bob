@@ -24,6 +24,19 @@ test("existing and new webhooks default to worktrees and retain an explicit opt-
   } finally { db.close(); }
 });
 
+test("a webhook's own run limits default to the node's defaults, are saved with it and is kept on update", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const { webhook } = createWebhook(db, input());
+    assert.deepEqual([webhook.maxConcurrent, webhook.maxQueued], [0, 0], "0 stands for the default");
+    const saved = updateWebhook(db, webhook.id, input({ maxConcurrent: 3, maxQueued: 7 }));
+    assert.deepEqual([saved.maxConcurrent, saved.maxQueued], [3, 7]);
+    assert.equal(listWebhooks(db)[0].maxConcurrent, 3);
+    assert.equal(webhookInputSchema.safeParse({ ...input(), maxConcurrent: -1 }).success, false);
+    assert.equal(webhookInputSchema.safeParse({ ...input(), maxConcurrent: 1.5 }).success, false);
+  } finally { db.close(); }
+});
+
 test("a webhook's secret is long, random, and stored only as a hash", () => {
   const db = new DatabaseSync(":memory:");
   const a = createWebhook(db, input()), b = createWebhook(db, input({ name: "Other" }));

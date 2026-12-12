@@ -75,6 +75,18 @@ export function createRunTab(ctx) {
     groupField.hidden = !groups.length;
   }
   reportTeam.addEventListener("change", () => { showGroups(null); howField.hidden = !reportTeam.value; });
+  // A run over the limit waits in line; a run that finds the line full is refused. The box shows the default, and saving the default stores 0, so a later change of the default reaches this automation.
+  const RUNS_AT_ONCE = 4;
+  const RUNS_WAITING = 15;
+  const maxConcurrent = input("number", { min: 1, max: 1000, step: 1, value: String(RUNS_AT_ONCE) });
+  const maxQueued = input("number", { min: 1, max: 1000, step: 1, value: String(RUNS_WAITING) });
+  const limits = card("Limits", "",
+    field("Most runs at once", maxConcurrent, "automation-max-concurrent", "A run that starts while this many are going waits in line. Settings → Node sets a limit for all automations on this machine."),
+    field("Most runs waiting", maxQueued, "automation-max-queued", "When this many are already waiting, a new run is refused and recorded in History."));
+  const limitOf = (box, fallback) => {
+    const chosen = Number(box.value) || fallback;
+    return chosen === fallback ? 0 : chosen;
+  };
   const after = card("After the run", "", cleanup.row, pauseOnFailure.row, markForReview.row, hideFromHistory.row, bypass.row);
   const reporting = card("Report each run", "A team's Chief gets each finished run's answer and posts a note about it to Telegram.", reportField, groupField, howField);
   reporting.dataset.testid = "automation-reporting";
@@ -115,7 +127,7 @@ export function createRunTab(ctx) {
     arTools.row);
   const autoReply = card("Auto reply", "", autoSwitch.row, arBody);
 
-  element.append(where, after, reporting, autoReply);
+  element.append(where, limits, after, reporting, autoReply);
 
   // ---- harness, model and reasoning ----
 
@@ -349,6 +361,8 @@ export function createRunTab(ctx) {
       preserve.input.checked = item?.preserveFiles ?? false;
       cleanup.input.checked = item?.cleanupAfterRun ?? false;
       pauseOnFailure.input.checked = item?.pauseOnFailure ?? false;
+      maxConcurrent.value = String(item?.maxConcurrent || RUNS_AT_ONCE);
+      maxQueued.value = String(item?.maxQueued || RUNS_WAITING);
       markForReview.input.checked = item?.markForReview ?? false;
       hideFromHistory.input.checked = item?.hideFromHistory ?? false;
       bypass.input.checked = item?.bypassGuardian ?? false;
@@ -369,7 +383,7 @@ export function createRunTab(ctx) {
           target: { kind: "project", projectId },
           model: null, reasoning: null, providerProfileId: null, providerPoolId: null, routingScope: null,
           runInWorktree: worktree.input.checked, cleanupAfterRun: cleanup.input.checked, preserveFiles: false, bypassGuardian: false,
-          markForReview: false, hideFromHistory: false, pauseOnFailure: pauseOnFailure.input.checked,
+          markForReview: false, hideFromHistory: false, pauseOnFailure: pauseOnFailure.input.checked, maxConcurrent: limitOf(maxConcurrent, RUNS_AT_ONCE), maxQueued: limitOf(maxQueued, RUNS_WAITING),
           autoRespond: null,
         };
       }
@@ -401,7 +415,7 @@ export function createRunTab(ctx) {
       return {
         target, model: chosenModel, reasoning: chosenReasoning, routingScope, ...assignment,
         runInWorktree: worktree.input.checked, cleanupAfterRun: cleanup.input.checked, preserveFiles: preserve.input.checked, bypassGuardian: bypass.input.checked,
-        markForReview: markForReview.input.checked, hideFromHistory: hideFromHistory.input.checked, pauseOnFailure: pauseOnFailure.input.checked,
+        markForReview: markForReview.input.checked, hideFromHistory: hideFromHistory.input.checked, pauseOnFailure: pauseOnFailure.input.checked, maxConcurrent: limitOf(maxConcurrent, RUNS_AT_ONCE), maxQueued: limitOf(maxQueued, RUNS_WAITING),
         autoRespond: readAutoReply(),
       };
     },

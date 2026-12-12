@@ -203,6 +203,9 @@ test("the automation editor creates, edits and switches schedules and webhooks w
   assert.ok(await page.getByTestId("automation-reasoning").locator("option").count() >= 1);
   assert.equal(await page.getByTestId("automation-pool-picker").count() + await page.locator('[data-testid^="automation-pool"]').count() > 0, true, "the subscription pool picker is present");
   await page.getByTestId("automation-autoreply-switch").uncheck();
+  assert.equal(await page.getByTestId("automation-max-concurrent").isVisible(), true, "the Limits card sets how many runs go at once");
+  assert.equal(await page.getByTestId("automation-max-concurrent").inputValue(), "4", "an automation runs four at once until it sets its own limit");
+  assert.equal(await page.getByTestId("automation-max-queued").inputValue(), "15", "and keeps fifteen waiting");
 
   // (e) Context tab, for a saved automation.
   await tab(page, "context");

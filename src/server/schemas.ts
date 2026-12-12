@@ -392,6 +392,7 @@ export const settingsSchema = z.object({
   backgroundAgent: backgroundAgentSchema.optional(),
   remoteTerminal: z.object({ twins: z.boolean(), otherNodes: z.boolean() }).strict().optional(),
   runnerAccess: z.object({ conversations: z.boolean(), automations: z.boolean() }).strict().optional(),
+  maxConcurrentAutomations: z.number().int().min(0).max(1000).optional(),
   conversationCommands: conversationCommandsSchema.optional(),
 }).extend(runtimeSchemaShape) as unknown as z.ZodType<SettingsInput>;
 export const auditQuerySchema = z.object({

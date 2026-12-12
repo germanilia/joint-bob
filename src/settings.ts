@@ -1,4 +1,5 @@
 import { accessSync, constants as fsConstants, mkdirSync, readdirSync, statSync } from "node:fs";
+import { DEFAULT_NODE_RUNS_AT_ONCE } from "./automation-concurrency.js";
 import { runtimeHome, usingServiceRuntime } from "./account-runtime.js";
 import os from "node:os";
 import path from "node:path";
@@ -202,6 +203,11 @@ export function runnerAccessSettings(): RunnerAccessSettings {
   };
 }
 
+/** Most automation runs going at once on this node; 0 means no limit. Runs beyond it wait in line. */
+export function maxConcurrentAutomations(): number {
+  return Number(value("automations.maxConcurrent", String(DEFAULT_NODE_RUNS_AT_ONCE)));
+}
+
 export type TerminalAccessMode = "off" | "admin" | "everyone" | "selected";
 export interface TerminalAccessSettings { mode: TerminalAccessMode; accounts: string[]; maxPerUser: number; idleMinutes: number; noticePending: boolean }
 export const DEFAULT_TERMINAL_LIMITS = { maxPerUser: 2, idleMinutes: 30 } as const;
@@ -327,6 +333,7 @@ export interface SettingsInput {
   /** Which other nodes may open a terminal on this node through a signed peer socket. */
   remoteTerminal?: RemoteTerminalSettings;
   runnerAccess?: RunnerAccessSettings;
+  maxConcurrentAutomations?: number;
   conversationCommands?: ConversationCommandsSettings;
   conversationDefaults?: Record<string, ConversationDefault>;
 }
@@ -362,6 +369,7 @@ export interface SettingsResponse {
   backgroundAgent: BackgroundAgentSettings;
   remoteTerminal: RemoteTerminalSettings;
   runnerAccess: RunnerAccessSettings;
+  maxConcurrentAutomations: number;
   conversationCommands: ConversationCommandsSettings;
   conversationDefaults: ReturnType<typeof conversationDefaultsSchema.parse>;
   restartRequired: Record<string, boolean>;
@@ -660,6 +668,7 @@ interface StoredSettings {
   backgroundAgent: BackgroundAgentSettings;
   remoteTerminal: RemoteTerminalSettings;
   runnerAccess: RunnerAccessSettings;
+  maxConcurrentAutomations: number;
   conversationCommands: ConversationCommandsSettings;
 }
 
@@ -733,6 +742,7 @@ function readStoredSettings(): { settings: StoredSettings; unsaved: boolean } {
     backgroundAgent: backgroundAgentSetting(),
     remoteTerminal: remoteTerminalSettings(),
     runnerAccess: runnerAccessSettings(),
+    maxConcurrentAutomations: maxConcurrentAutomations(),
   };
   const { commands, unsaved } = conversationCommands();
   return { settings: { ...settings, conversationCommands: commands }, unsaved };
@@ -821,6 +831,7 @@ export function nodeSettings(): SettingsResponse {
     backgroundAgent: stored.backgroundAgent,
     remoteTerminal: stored.remoteTerminal,
     runnerAccess: stored.runnerAccess,
+    maxConcurrentAutomations: stored.maxConcurrentAutomations,
     conversationCommands: stored.conversationCommands,
     restartRequired: Object.fromEntries(adapters.map((adapter) => [adapter.id, false])),
   } as SettingsResponse;
@@ -1000,6 +1011,7 @@ export function updateSettings(input: SettingsInput, actorId?: string): Settings
       save(db, "runnerAccess.conversations", String(input.runnerAccess.conversations));
       save(db, "runnerAccess.automations", String(input.runnerAccess.automations));
     }
+    if (input.maxConcurrentAutomations !== undefined) save(db, "automations.maxConcurrent", String(input.maxConcurrentAutomations));
     save(db, "conversationCommands", JSON.stringify(conversationCommands));
     save(db, "conversationDefaults", JSON.stringify(conversationDefaults));
     for (const type of RESOURCE_TYPES) save(db, `resources.${type}`, JSON.stringify(resources[type]));

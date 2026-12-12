@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { runsAtOnce } from "./automation-concurrency.js";
 import { autoRespondConfigSchema } from "./conversation-auto-respond.js";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
@@ -38,6 +39,10 @@ export const cronInputSchema = z.object({
   engine: z.string().nullable().default(null),
   model: cronModelSchema.nullable().optional(), reasoning: reasoningSchema.optional(),
   autoRespond: autoRespondConfigSchema.nullable().optional(),
+  /** Most runs going at once; a run that comes due while this many are going waits in line. 0 is the default of 4. */
+  maxConcurrent: z.number().int().min(0).max(1000).default(0),
+  /** Most runs waiting in line; a run that comes due to a full line is not started. 0 is the default of 15. */
+  maxQueued: z.number().int().min(0).max(1000).default(0),
   runInWorktree: z.boolean().default(true),
   cleanupAfterRun: z.boolean().default(false),
   bypassGuardian: z.boolean().default(false),
@@ -86,19 +91,19 @@ function taskColumns(data: CronInput): Record<string, string | number | null> {
     secret_account_ids: JSON.stringify(data.secretAccountIds), title_template: data.titleTemplate, creator_account_id: data.creatorAccountId ?? null, provider_profile_id: data.providerProfileId ?? null,
     provider_pool_id: data.providerPoolId ?? null, routing_scope: data.routingScope ?? null, tags: JSON.stringify(data.tags), hide_from_history: data.hideFromHistory ? 1 : 0, reply: null, run_in_worktree: data.runInWorktree ? 1 : 0,
     bypass_guardian: data.bypassGuardian ? 1 : 0, trigger_kind: "schedule", execution_mode: data.executionMode, schedule: JSON.stringify(data.schedule), auto_respond: data.autoRespond ? JSON.stringify(data.autoRespond) : null,
-    pause_on_failure: data.pauseOnFailure ? 1 : 0, owner_node_id: data.ownerNodeId, cleanup_after_run: data.cleanupAfterRun ? 1 : 0,
+    max_concurrent: data.maxConcurrent, max_queued: data.maxQueued, pause_on_failure: data.pauseOnFailure ? 1 : 0, owner_node_id: data.ownerNodeId, cleanup_after_run: data.cleanupAfterRun ? 1 : 0,
   };
 }
 
 /** A scheduled automation's settings as the task they run as, so the checks a task has always had can be applied before it is saved. */
 export function cronInputOf(input: { creatorAccountId?: string | null; providerProfileId?: string | null; providerPoolId?: string | null; routingScope?: RoutingScope | null; secretAccountIds: string[]; titleTemplate: string; tags: CronInput["tags"];
   name: string; executionMode?: "agent" | "command"; context: string; model: { provider: string; modelId: string } | null; reasoning: string | null; autoRespond: CronInput["autoRespond"]; runInWorktree: boolean; cleanupAfterRun: boolean; bypassGuardian: boolean; enabled: boolean;
-  pauseOnFailure: boolean; markForReview: boolean; hideFromHistory: boolean; schedule: Schedule | null; target: { kind: string; projectId: string; sessionId?: string; assistantId?: string } }, ownerNodeId: string, engine: string | null): unknown {
+  pauseOnFailure: boolean; maxConcurrent?: number; maxQueued?: number; markForReview: boolean; hideFromHistory: boolean; schedule: Schedule | null; target: { kind: string; projectId: string; sessionId?: string; assistantId?: string } }, ownerNodeId: string, engine: string | null): unknown {
   return {
     creatorAccountId: input.creatorAccountId ?? null, assistantId: input.target.kind === "assistant" ? input.target.assistantId : null, providerProfileId: input.providerProfileId ?? null, providerPoolId: input.providerPoolId ?? null, routingScope: input.routingScope,
     secretAccountIds: input.secretAccountIds, titleTemplate: input.titleTemplate, tags: input.tags, projectId: input.target.projectId, name: input.name, executionMode: input.executionMode ?? "agent", prompt: input.context, ownerNodeId, engine,
     model: input.model, ...(input.reasoning ? { reasoning: input.reasoning } : {}), autoRespond: input.autoRespond, runInWorktree: input.runInWorktree, cleanupAfterRun: input.cleanupAfterRun, bypassGuardian: input.bypassGuardian,
-    sessionId: input.target.kind === "conversation" ? input.target.sessionId : null, enabled: input.enabled, pauseOnFailure: input.pauseOnFailure, markForReview: input.markForReview,
+    sessionId: input.target.kind === "conversation" ? input.target.sessionId : null, enabled: input.enabled, pauseOnFailure: input.pauseOnFailure, maxConcurrent: input.maxConcurrent ?? 0, maxQueued: input.maxQueued ?? 0, markForReview: input.markForReview,
     hideFromHistory: input.hideFromHistory, schedule: input.schedule,
   };
 }
@@ -111,7 +116,7 @@ function taskInput(row: Row): CronInput {
     projectId: String(row.project_id), name: String(row.name), executionMode: row.execution_mode === "command" ? "command" : "agent", prompt: String(row.context), ownerNodeId: String(row.owner_node_id), engine: row.engine ? String(row.engine) : null,
     model: row.model ? JSON.parse(String(row.model)) : null, ...(row.reasoning ? { reasoning: String(row.reasoning) } : {}), autoRespond: row.auto_respond ? JSON.parse(String(row.auto_respond)) : null,
     runInWorktree: row.run_in_worktree === 1, cleanupAfterRun: row.cleanup_after_run === 1, bypassGuardian: row.bypass_guardian === 1, sessionId: row.session_id ? String(row.session_id) : null, enabled: row.enabled === 1,
-    pauseOnFailure: row.pause_on_failure === 1, markForReview: row.mark_for_review === 1, hideFromHistory: row.hide_from_history === 1, schedule: JSON.parse(String(row.schedule)),
+    maxConcurrent: Number(row.max_concurrent ?? 0), maxQueued: Number(row.max_queued ?? 0), pauseOnFailure: row.pause_on_failure === 1, markForReview: row.mark_for_review === 1, hideFromHistory: row.hide_from_history === 1, schedule: JSON.parse(String(row.schedule)),
   });
 }
 
@@ -120,7 +125,7 @@ export class CronStore {
   constructor(private readonly db: DatabaseSync) {
     ensureWebhookSchema(db);
     db.exec(`CREATE TABLE IF NOT EXISTS cron_runs (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, due_at INTEGER NOT NULL, status TEXT NOT NULL, error TEXT, session_id TEXT, finished_at INTEGER, tags TEXT NOT NULL DEFAULT '[]', UNIQUE(task_id, due_at));
-      CREATE UNIQUE INDEX IF NOT EXISTS cron_active_run ON cron_runs(task_id) WHERE status IN ('waiting', 'running');`);
+      DROP INDEX IF EXISTS cron_active_run;`);
     const columns = db.prepare("PRAGMA table_info(cron_runs)").all() as Array<{ name: string }>;
     if (!columns.some(column => column.name === "tags")) db.exec("ALTER TABLE cron_runs ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'");
   }
@@ -171,7 +176,7 @@ export class CronStore {
   runNow(id: string, now = Date.now()): CronTask {
     const task = this.get(id);
     if (!task) throw new Error("Scheduled task not found");
-    if (this.active(id)) throw new Error("The scheduled task is already running");
+    if (this.activeRuns(id).length >= runsAtOnce(task.maxConcurrent)) throw new Error("The scheduled task is already running");
     this.db.prepare("UPDATE webhooks SET enabled = 1, next_run = ? WHERE id = ? AND trigger_kind = 'schedule'").run(now, id);
     return this.get(id)!;
   }
@@ -183,6 +188,11 @@ export class CronStore {
   purge(id: string): void {
     this.db.prepare("DELETE FROM cron_runs WHERE task_id = ? AND status NOT IN ('waiting', 'running')").run(id);
   }
+  /** The runs of a task that are waiting for a slot or going, oldest first. */
+  activeRuns(id: string): CronRun[] {
+    return (this.db.prepare("SELECT id, task_id AS taskId, due_at AS dueAt, status, error, session_id AS sessionId, finished_at AS finishedAt, tags FROM cron_runs WHERE task_id = ? AND status IN ('waiting', 'running') ORDER BY due_at").all(id) as Array<Omit<CronRun, "tags"> & { tags: string }>)
+      .map(row => cronRunSchema.parse({ ...row, tags: JSON.parse(row.tags) }));
+  }
   active(id: string): boolean {
     return Boolean(this.db.prepare("SELECT 1 FROM cron_runs WHERE task_id = ? AND status IN ('waiting', 'running')").get(id));
   }
@@ -192,8 +202,8 @@ export class CronStore {
       const task = this.get(id);
       if (!task || task.ownerNodeId !== nodeId || !task.enabled || task.nextRun > now) return null;
       this.db.prepare("UPDATE webhooks SET next_run = ? WHERE id = ?").run(nextCronRun(task.schedule, now), id);
-      // A late minute is missed, not replayed after reconnect/restart.
-      if (now - task.nextRun >= 60000 || this.active(id)) return null;
+      // A late minute is missed, not replayed after reconnect/restart. A run that comes due while earlier ones are going is not missed: it waits in line.
+      if (now - task.nextRun >= 60000) return null;
       const run: CronRun = { id: randomUUID(), taskId: id, dueAt: task.nextRun, status: "waiting", error: null, sessionId: task.sessionId, finishedAt: null, tags };
       this.db.prepare("INSERT INTO cron_runs (id, task_id, due_at, status, session_id, tags) VALUES (?, ?, ?, ?, ?, ?)").run(run.id, id, run.dueAt, run.status, run.sessionId, JSON.stringify(tags));
       createAutomationExecution(this.db, { id: run.id, sourceKind: "scheduled", sourceId: task.id, sourceName: task.name, workspaceId, projectId: task.projectId, ownerNodeId: nodeId, engine: task.engine, requestId: run.id, sessionId: run.sessionId, tags, status: "queued", error: null, acceptedAt: new Date(now).toISOString(), startedAt: null, finishedAt: null });
@@ -211,20 +221,23 @@ export class CronStore {
   finish(id: string, status: "succeeded" | "failed", error: string | null): void {
     this.db.prepare("UPDATE cron_runs SET status = ?, error = ?, finished_at = ? WHERE id = ?").run(status, error, Date.now(), id);
   }
-  recover(now = Date.now(), continuingTaskIds: ReadonlySet<string> = new Set()): void {
+  recover(now = Date.now(), continuingRunIds: ReadonlySet<string> = new Set()): void {
     // Never replay an uncertain dispatch. Settle interrupted runs, then let
     // enabled schedules without pause-on-failure continue at their next due time.
-    for (const task of this.list()) if (this.active(task.id) && !continuingTaskIds.has(task.id)) {
+    for (const task of this.list()) {
+      const interrupted = this.activeRuns(task.id).filter(run => !continuingRunIds.has(run.id));
+      if (!interrupted.length) continue;
       if (task.enabled && task.pauseOnFailure) {
         const { id, nextRun, lastRun, ...input } = task;
         this.update(id, { ...input, enabled: false }, now);
       }
-      const interruptedRuns = this.db.prepare("SELECT id FROM cron_runs WHERE task_id=? AND status IN ('waiting','running')").all(task.id) as Array<{ id: string }>;
-      for (const { id } of interruptedRuns) transitionAutomationExecution(this.db, id, "interrupted", "Node restarted during scheduled run; outcome uncertain.");
-      this.db.prepare("UPDATE cron_runs SET status = 'failed', error = ?, finished_at = ? WHERE task_id = ? AND status IN ('waiting', 'running')")
-        .run(task.enabled && task.pauseOnFailure
-          ? 'Node restarted during scheduled run; outcome uncertain. Task paused.'
-          : 'Node restarted during scheduled run; outcome uncertain. Task will resume at the next scheduled time.', now, task.id);
+      const error = task.enabled && task.pauseOnFailure
+        ? 'Node restarted during scheduled run; outcome uncertain. Task paused.'
+        : 'Node restarted during scheduled run; outcome uncertain. Task will resume at the next scheduled time.';
+      for (const { id } of interrupted) {
+        transitionAutomationExecution(this.db, id, "interrupted", "Node restarted during scheduled run; outcome uncertain.");
+        this.db.prepare("UPDATE cron_runs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?").run(error, now, id);
+      }
     }
     for (const task of this.list()) if (task.nextRun <= now) this.db.prepare("UPDATE webhooks SET next_run = ? WHERE id = ?").run(nextCronRun(task.schedule, now), task.id);
   }

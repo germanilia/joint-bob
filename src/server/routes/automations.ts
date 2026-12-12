@@ -3,6 +3,7 @@
 // Both live in one table, so one set of commands lists, creates, changes, moves and deletes either. A person
 // reaches them at `/api/automations`; another machine reaches the same commands, signed, at
 // `/api/cluster/v2/automations`.
+import { automationGate } from "../automation-gate.js";
 import { lstat, readFile } from "node:fs/promises";
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
@@ -35,7 +36,7 @@ import { Feature, requireFeature, sendError } from "../http-auth.js";
 import { hasFeature } from "../../features.js";
 import { listProjectSessionsWithReviewState } from "../sessions-helpers.js";
 import { app, flags } from "../state.js";
-import { acceptWebhookCall, defaultAutomationEngine, scheduleEngine, webhookDeliveryPending } from "../webhooks.js";
+import { acceptWebhookCall, defaultAutomationEngine, scheduleEngine, webhookDeliveryPending, webhookLineFull } from "../webhooks.js";
 import { cronConversationReady } from "../cron.js";
 import { broadcastToProject } from "../realtime.js";
 import { exportWebhookTransfer, installWebhookTransfer, removeTransferredWebhook, webhookTransferSchema } from "../../webhook-transfer.js";
@@ -427,6 +428,7 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
     ensureWebhookAgentSchema(db);
     const saved = command.action === "create" ? createAutomation(db, command.input, options) : updateAutomation(db, command.id, command.input, options);
     if (command.action === "update") await updateWebhookHistory(saved.webhook);
+    if (command.action === "update") automationGate.pump();
     if (command.action === "update" && command.edit) recordWaitingEdit(db, command.edit);
     await savedAutomation(db, saved.webhook);
     return { automation: automationItem(db, saved.webhook), secret: saved.secret, bases: saved.secret ? await urlBases() : [] };
@@ -441,6 +443,7 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
   if (command.action === "run") {
     const hook = getWebhook(db, command.id)!;
     if (hook.trigger === "schedule") cronStore().runNow(hook.id);
+    else if (webhookLineFull(hook)) throw new WebhookError(429, webhookLineFull(hook)!);
     else acceptWebhookCall(hook, { method: "POST", headers: {}, query: "", body: "", manual: true, resourceSnapshot: snapshotWebhookResources(db, hook.id, (await getClusterNode()).id) });
     return { automation: automationItem(db, getWebhook(db, hook.id)!) };
   }

@@ -30,6 +30,8 @@ import { persistTaskAttachments } from "./chat.js";
 import { markSilentWebhookRequest } from "./scheduled-review.js";
 import { bindWebhookConversation } from "../webhook-agent.js";
 import { attachAutomationSecrets, automationResourceContext } from "./automation-context.js";
+import { automationGate, automationQueue } from "./automation-gate.js";
+import { AutomationQueueFull, runsAtOnce, runsWaiting } from "../automation-concurrency.js";
 import { createWebhookWorkspace, setWebhookConversationWorkspace } from "../webhook-workspaces.js";
 import { queueConversationPrompt, type PromptAttachment, type PromptQueueSettings } from "./conversation-prompt.js";
 import { broadcastToProject } from "./realtime.js";
@@ -280,6 +282,16 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
 }
 
 const pendingWebhookDeliveries = new Map<string, number>();
+/**
+ * The reason a call is refused at the door when its automation's line is full, or null when it can be accepted.
+ * A call accepted a moment ago may not have reached the gate yet, so the calls accepted and not finished are counted too.
+ */
+export function webhookLineFull(webhook: Webhook): string | null {
+  const room = runsAtOnce(webhook.maxConcurrent) + runsWaiting(webhook.maxQueued);
+  const full = automationGate.lineIsFull(webhook.id) || (pendingWebhookDeliveries.get(webhook.id) ?? 0) >= room;
+  return full ? new AutomationQueueFull(runsWaiting(webhook.maxQueued)).message : null;
+}
+
 export const webhookDeliveryPending = (id: string): boolean => pendingWebhookDeliveries.has(id);
 
 /** Accepts a call for delivery; the outcome lands in the webhook's call history. */
@@ -288,6 +300,42 @@ export function acceptWebhookCall(webhook: Webhook, call: WebhookCall): void {
   call = { ...call, requestId };
   // Announced with its request, so the control center can follow the run it starts.
   announceWebhookCall(webhook, call);
+  startWebhookRun(webhook, call, false);
+}
+
+/** What a waiting call needs to start again. A Telegram call keeps what it says and where it answers; its callbacks are built again on resume. */
+const storableCall = (call: WebhookCall): string => JSON.stringify({
+  ...call,
+  attachments: call.attachments?.map(file => ({ ...file, data: file.data.toString("base64") })),
+  telegram: call.telegram && { message: call.telegram.message, routing: call.telegram.routing, chat: call.telegram.chat },
+});
+
+async function callOf(webhook: Webhook, payload: string): Promise<WebhookCall | null> {
+  const stored = JSON.parse(payload) as Omit<WebhookCall, "attachments" | "telegram"> & { attachments?: Array<Omit<WebhookAttachment, "data"> & { data: string }>; telegram?: Omit<NonNullable<WebhookCall["telegram"]>, "answer" | "failed"> };
+  const attachments = stored.attachments?.map(file => ({ ...file, data: Buffer.from(file.data, "base64") }));
+  if (!stored.telegram) return { ...stored, attachments, telegram: undefined };
+  const replies = await (await import("./telegram.js")).rebuildTelegramReplies(webhook, stored.telegram.chat);
+  return replies && { ...stored, attachments, telegram: { ...stored.telegram, ...replies } };
+}
+
+/** Starts the calls that were still waiting for a slot when the node stopped. */
+export async function resumeQueuedWebhookRuns(): Promise<void> {
+  const db = await clusterV2Database();
+  for (const { requestId, automationId, payload } of automationQueue().list().filter(entry => entry.kind === "webhook")) {
+    const webhook = getWebhook(db, automationId);
+    const call = webhook && payload ? await callOf(webhook, payload) : null;
+    if (!webhook || !call) {
+      transitionAutomationExecution(db, requestId, "cancelled", "The automation or its Telegram connection was removed while this run waited for its turn.");
+      automationQueue().remove(requestId);
+      continue;
+    }
+    startWebhookRun(webhook, call, true);
+  }
+}
+
+/** `resumed` marks a call picked up again after a restart: its run is already recorded. */
+function startWebhookRun(webhook: Webhook, call: WebhookCall, resumed: boolean): void {
+  const requestId = call.requestId!;
   pendingWebhookDeliveries.set(webhook.id, (pendingWebhookDeliveries.get(webhook.id) ?? 0) + 1);
   void (async () => {
     const db = await clusterV2Database();
@@ -296,15 +344,24 @@ export function acceptWebhookCall(webhook: Webhook, call: WebhookCall): void {
     const workspace = project ? automationWorkspaceIdentity(db, local.id, project.type ?? "personal") : null;
     const tags = workspace ? snapshotAutomationTags(db, workspace.workspaceId, webhook.tags, workspace.ownerNodeId) : [];
     const targetEngine = webhook.executionMode === "command" ? "command" : webhook.target.kind === "assistant" ? null : webhook.target.engine ?? null;
-    createAutomationExecution(db, { id: requestId, sourceKind: "webhook", sourceId: webhook.id, sourceName: webhook.name, workspaceId: workspace ? automationWorkspaceKey(workspace) : null, projectId: webhook.target.projectId, ownerNodeId: local.id, engine: targetEngine, requestId, sessionId: webhook.target.kind === "conversation" ? webhook.target.sessionId : null, tags, status: "queued", error: null, acceptedAt: new Date().toISOString(), startedAt: null, finishedAt: null });
+    if (!resumed) createAutomationExecution(db, { id: requestId, sourceKind: "webhook", sourceId: webhook.id, sourceName: webhook.name, workspaceId: workspace ? automationWorkspaceKey(workspace) : null, projectId: webhook.target.projectId, ownerNodeId: local.id, engine: targetEngine, requestId, sessionId: webhook.target.kind === "conversation" ? webhook.target.sessionId : null, tags, status: "queued", error: null, acceptedAt: new Date().toISOString(), startedAt: null, finishedAt: null });
     try {
       webhookForDelivery(db, webhook.id, call);
-      const sessionId = await deliver(webhook, call);
+      // Over a limit, the call waits in line and is written down so a restart does not lose it.
+      const sessionId = await automationGate.run({ requestId, automationId: webhook.id }, () => deliver(webhook, call), {
+        onWait: () => automationQueue().add(requestId, "webhook", webhook.id, storableCall(call)),
+        onStart: () => automationQueue().remove(requestId),
+      });
       transitionAutomationExecution(db, requestId, "succeeded", null, sessionId);
       const files = call.attachments?.length ? ` with ${call.attachments.length} file${call.attachments.length === 1 ? "" : "s"}` : "";
       if (!call.started) recordWebhookDelivery(db, webhook.id, "delivered", webhook.target.kind === "project" ? `Started conversation ${sessionId}${files}` : `Added to the conversation${files}`, null, sessionId);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
+      if (error instanceof AutomationQueueFull) {
+        transitionAutomationExecution(db, requestId, "cancelled", detail);
+        recordWebhookDelivery(db, webhook.id, "refused", detail);
+        return;
+      }
       if (error instanceof WebhookPaused) {
         transitionAutomationExecution(db, requestId, "cancelled", detail);
         recordWebhookDelivery(db, webhook.id, "refused", detail);

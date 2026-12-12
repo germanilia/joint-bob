@@ -31,6 +31,8 @@ import { startTeamAutomationRequest } from "../assistant-teams/assignments.js";
 import { automationCleanupInstruction, automationWorktreeInstruction, withAutomationWorktree } from "./automation-worktree.js";
 import { attachAutomationSecrets, automationResourceContext, bindAutomationConversation } from "./automation-context.js";
 import { AutomationCommandInterrupted, runAutomationCommandProcess } from "./automation-command.js";
+import { automationGate, automationQueue } from "./automation-gate.js";
+import { AutomationQueueFull } from "../automation-concurrency.js";
 
 export async function cronConversationReady(projectId: string, sessionId: string, engine: string): Promise<boolean> {
   const project = await getProject(projectId);
@@ -218,8 +220,32 @@ export async function dispatchCronTasks(now = Date.now()): Promise<void> {
     const workspace = automationWorkspaceIdentity(tagDatabase, local.id, project?.type ?? "personal");
     const tags = snapshotAutomationTags(tagDatabase, workspace.workspaceId, task.tags, workspace.ownerNodeId);
     const run = cronStore().claim(task.id, local.id, now, tags, automationWorkspaceKey(workspace));
-    if (run) void executeCronRun(task, run).catch(error => console.error("Scheduled run persistence failed", error));
+    if (run) void runWhenSlotFree(task, run).catch(error => console.error("Scheduled run persistence failed", error));
   }
+}
+
+/** Over a limit, a claimed run waits in line and is written down so a restart does not lose it. */
+function runWhenSlotFree(task: CronTask, run: CronRun): Promise<void> {
+  // A run that waited starts with the task as it is now, not as it was when the run came due.
+  return automationGate.run({ requestId: run.id, automationId: task.id }, async () => {
+    const current = cronStore().get(task.id);
+    // Turned off or deleted while it waited, for example by pause-on-failure after an earlier run: it does not start.
+    if (!current?.enabled) {
+      const message = "The automation was turned off while this run waited for its turn.";
+      transitionAutomationExecution(await clusterV2Database(), run.id, "cancelled", message);
+      cronStore().finish(run.id, "failed", message);
+      return;
+    }
+    await executeCronRun(current, run);
+  }, {
+    onWait: () => automationQueue().add(run.id, "scheduled", task.id, null),
+    onStart: () => automationQueue().remove(run.id),
+  }).catch(async error => {
+    if (!(error instanceof AutomationQueueFull)) throw error;
+    // The line was full: the run is recorded and the automation stays on.
+    transitionAutomationExecution(await clusterV2Database(), run.id, "cancelled", error.message);
+    cronStore().finish(run.id, "failed", error.message);
+  });
 }
 /** Schedules a team approved used to be saved without a harness. Each gets the one it would be saved with now. */
 export async function repairScheduleEngines(): Promise<void> {
@@ -233,44 +259,51 @@ export async function startCronScheduler(): Promise<void> {
   await repairScheduleEngines();
   const continuing = new Set<string>();
   for (const task of cronStore().list()) {
-    if (!cronStore().active(task.id) || !task.lastRun) continue;
-    const runId = task.lastRun.id;
-    const target = task.executionMode === "command" ? undefined : await automationRecoveryTarget(task.projectId, runId);
-    const recovery = task.executionMode === "command" ? recoverCommandRun(task.projectId, runId) : target ? recoverAgentRun(task.projectId, runId, target) : null;
-    if (recovery) {
-      continuing.add(task.id);
-      void recovery.then(async ({ status, error }) => {
-        if (status !== "succeeded" && task.pauseOnFailure) {
-          const current = cronStore().get(task.id);
-          if (current?.enabled) {
-            const { id, nextRun, lastRun, ...input } = current;
-            cronStore().update(id, { ...input, enabled: false });
+    for (const run of cronStore().activeRuns(task.id)) {
+      const runId = run.id;
+      // Still waiting for a slot when the node stopped: it never started, so it starts again instead of being settled.
+      if (automationQueue().has(runId)) {
+        continuing.add(runId);
+        void runWhenSlotFree(task, run).catch(error => console.error("Scheduled run persistence failed", error));
+        continue;
+      }
+      const target = task.executionMode === "command" ? undefined : await automationRecoveryTarget(task.projectId, runId);
+      const recovery = task.executionMode === "command" ? recoverCommandRun(task.projectId, runId) : target ? recoverAgentRun(task.projectId, runId, target) : null;
+      if (recovery) {
+        continuing.add(runId);
+        void automationGate.adopt({ requestId: runId, automationId: task.id }, recovery).then(async ({ status, error }) => {
+          if (status !== "succeeded" && task.pauseOnFailure) {
+            const current = cronStore().get(task.id);
+            if (current?.enabled) {
+              const { id, nextRun, lastRun, ...input } = current;
+              cronStore().update(id, { ...input, enabled: false });
+            }
           }
-        }
-        transitionAutomationExecution(await clusterV2Database(), runId, status, error, target?.sessionId, target?.engine);
-        const historyError = status === "interrupted"
-          ? `Node restarted during scheduled run; outcome uncertain. ${error ? `${error} ` : ""}${task.pauseOnFailure ? "Task paused." : "Task will resume at the next scheduled time."}`
-          : error;
-        cronStore().finish(runId, status === "succeeded" ? "succeeded" : "failed", historyError);
-      }).catch(error => console.error("Scheduled run recovery failed", error));
-      continue;
+          transitionAutomationExecution(await clusterV2Database(), runId, status, error, target?.sessionId, target?.engine);
+          const historyError = status === "interrupted"
+            ? `Node restarted during scheduled run; outcome uncertain. ${error ? `${error} ` : ""}${task.pauseOnFailure ? "Task paused." : "Task will resume at the next scheduled time."}`
+            : error;
+          cronStore().finish(runId, status === "succeeded" ? "succeeded" : "failed", historyError);
+        }).catch(error => console.error("Scheduled run recovery failed", error));
+        continue;
+      }
+      if (!run.sessionId || !task.engine) continue;
+      const record = await getConversationRecord(task.projectId, task.engine, run.sessionId);
+      const conversationId = record?.conversationId ?? run.sessionId;
+      const responder = await getAutoRespond(task.projectId, conversationId);
+      if (responder?.sourceRequestId === runId) {
+        continuing.add(runId);
+        void automationGate.adopt({ requestId: runId, automationId: task.id }, followRecoveredRun(responder)).then(async (error) => {
+          const status = error ? "failed" : "succeeded";
+          cronStore().finish(runId, status, error?.message ?? null);
+          transitionAutomationExecution(await clusterV2Database(), runId, status, error?.message ?? null, run.sessionId!);
+        }).catch(error => console.error("Scheduled auto reply recovery failed", error));
+        continue;
+      }
+      const key = `${task.projectId}:${conversationId}`;
+      for (const prompt of listQueuedPrompts(key)) if (prompt.requestId === runId) cancelQueuedPrompt(key, prompt.id);
+  
     }
-    if (!task.lastRun.sessionId || !task.engine) continue;
-    const record = await getConversationRecord(task.projectId, task.engine, task.lastRun.sessionId);
-    const conversationId = record?.conversationId ?? task.lastRun.sessionId;
-    const responder = await getAutoRespond(task.projectId, conversationId);
-    if (responder?.sourceRequestId === task.lastRun.id) {
-      continuing.add(task.id);
-      const runId = task.lastRun.id;
-      void followRecoveredRun(responder).then(async (error) => {
-        const status = error ? "failed" : "succeeded";
-        cronStore().finish(runId, status, error?.message ?? null);
-        transitionAutomationExecution(await clusterV2Database(), runId, status, error?.message ?? null, task.lastRun!.sessionId!);
-      }).catch(error => console.error("Scheduled auto reply recovery failed", error));
-      continue;
-    }
-    const key = `${task.projectId}:${conversationId}`;
-    for (const prompt of listQueuedPrompts(key)) if (prompt.requestId === task.lastRun.id) cancelQueuedPrompt(key, prompt.id);
   }
   cronStore().recover(Date.now(), continuing);
   setInterval(() => { void dispatchCronTasks().catch(error => console.error("Scheduled dispatch failed", error)); }, 1000).unref();

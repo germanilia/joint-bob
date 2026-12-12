@@ -63,6 +63,10 @@ export const webhookInputSchema = z.object({
   autoRespond: z.lazy(() => autoRespondConfigSchema).nullable().default(null),
   /** Turn the automation off after a run fails. */
   pauseOnFailure: z.boolean().default(false),
+  /** Most runs of this automation going at once on its machine; more calls wait in line. 0 means the default of 4. */
+  maxConcurrent: z.number().int().min(0).max(1000).default(0),
+  /** Most runs of this automation waiting in line; a call that finds the line full is refused. 0 means the default of 15. */
+  maxQueued: z.number().int().min(0).max(1000).default(0),
   /** Files in a call (multipart parts, or a JSON `attachments` list) reach the conversation as attachments. */
   attachments: z.boolean().default(false),
   /** Conversations this webhook starts or adds to count toward the review badge only when set. */
@@ -140,6 +144,8 @@ export interface Webhook {
   nextRun: number | null;
   autoRespond: WebhookInput["autoRespond"];
   pauseOnFailure: boolean;
+  maxConcurrent: number;
+  maxQueued: number;
   /** The machine a scheduled automation runs on. Webhooks are not told apart by it: the machine that stores one owns it. */
   ownerNodeId: string | null;
   createdAt: string;
@@ -207,6 +213,8 @@ export function ensureWebhookSchema(db: DatabaseSync): void {
   if (!columns.some(column => column.name === "next_run")) db.exec("ALTER TABLE webhooks ADD COLUMN next_run INTEGER");
   if (!columns.some(column => column.name === "auto_respond")) db.exec("ALTER TABLE webhooks ADD COLUMN auto_respond TEXT");
   if (!columns.some(column => column.name === "pause_on_failure")) db.exec("ALTER TABLE webhooks ADD COLUMN pause_on_failure INTEGER NOT NULL DEFAULT 0");
+  if (!columns.some(column => column.name === "max_concurrent")) db.exec("ALTER TABLE webhooks ADD COLUMN max_concurrent INTEGER NOT NULL DEFAULT 0");
+  if (!columns.some(column => column.name === "max_queued")) db.exec("ALTER TABLE webhooks ADD COLUMN max_queued INTEGER NOT NULL DEFAULT 0");
   if (!columns.some(column => column.name === "owner_node_id")) db.exec("ALTER TABLE webhooks ADD COLUMN owner_node_id TEXT");
   if (!columns.some(column => column.name === "transferred")) db.exec("ALTER TABLE webhooks ADD COLUMN transferred INTEGER NOT NULL DEFAULT 0");
   const deliveryColumns = db.prepare("PRAGMA table_info(webhook_deliveries)").all() as Array<{ name: string }>;
@@ -293,6 +301,8 @@ function webhookRow(row: Record<string, unknown>): Webhook {
     nextRun: row.next_run === null || row.next_run === undefined ? null : Number(row.next_run),
     autoRespond: row.auto_respond ? JSON.parse(String(row.auto_respond)) as WebhookInput["autoRespond"] : null,
     pauseOnFailure: row.pause_on_failure === 1,
+    maxConcurrent: Number(row.max_concurrent ?? 0),
+    maxQueued: Number(row.max_queued ?? 0),
     cleanupAfterRun: row.cleanup_after_run === 1,
     ownerNodeId: row.owner_node_id ? String(row.owner_node_id) : null,
     createdAt: String(row.created_at), updatedAt: String(row.updated_at),
@@ -343,7 +353,7 @@ function inputColumns(input: WebhookInput): Record<string, string | number | nul
     title_template: input.titleTemplate, creator_account_id: input.creatorAccountId ?? null, provider_profile_id: input.providerProfileId ?? null, provider_pool_id: input.providerPoolId ?? null, routing_scope: input.routingScope ?? null,
     tags: JSON.stringify(input.tags), hide_from_history: input.hideFromHistory ? 1 : 0, reply: input.reply, run_in_worktree: input.runInWorktree ? 1 : 0, bypass_guardian: input.bypassGuardian ? 1 : 0,
     trigger_kind: input.trigger, execution_mode: input.executionMode, schedule: input.schedule ? JSON.stringify(input.schedule) : null, auto_respond: input.autoRespond ? JSON.stringify(input.autoRespond) : null,
-    pause_on_failure: input.pauseOnFailure ? 1 : 0, cleanup_after_run: input.cleanupAfterRun ? 1 : 0,
+    max_concurrent: input.maxConcurrent, max_queued: input.maxQueued, pause_on_failure: input.pauseOnFailure ? 1 : 0, cleanup_after_run: input.cleanupAfterRun ? 1 : 0,
   };
 }
 
@@ -500,6 +510,8 @@ export function webhookSender(senders: WebhookSenders | null, data: unknown): { 
 const SHOWN_HEADER = /^(content-type|user-agent|x-[a-z0-9-]*(event|type|action|delivery)[a-z0-9-]*)$/;
 
 export interface WebhookAttachment { name: string; mimeType: string; data: Buffer }
+/** What a Telegram call needs to answer its chat; kept with a waiting call so the callbacks can be built again after a restart. */
+export interface TelegramReplyChat { chatId: string; senderId: string; isGroup: boolean; replyTo: number | null; wantsVoice: boolean; replyFolder: string }
 export interface WebhookCall {
   method: string; headers: Record<string, string>; query: string; body: string; attachments?: WebhookAttachment[]; requestId?: string; started?: boolean;
   /** Started by hand from the automation's editor, not by a sender: there is no payload. */
@@ -510,7 +522,7 @@ export interface WebhookCall {
   /** The parsed JSON body or form fields, when the body had any. */
   data?: unknown;
   /** A message from a connected Telegram bot, already authorized. */
-  telegram?: { message: string; routing: { scope: string | null; message: string }; answer: (text: string) => Promise<void>; failed: () => Promise<void> };
+  telegram?: { message: string; routing: { scope: string | null; message: string }; chat: TelegramReplyChat; answer: (text: string) => Promise<void>; failed: () => Promise<void> };
 }
 
 const MIME_BY_EXTENSION: Record<string, string> = {

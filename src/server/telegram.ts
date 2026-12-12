@@ -11,7 +11,7 @@ import { addAssistantNotice, decide, DecisionRefused } from "../social/requests.
 import { ensureTelegramSchema, isTelegramAudio, isTelegramSpeech, issueTelegramPairing, listTelegramAccess, readTelegramUpdate, recentTelegramMessages, rememberTelegramMessage, removeTelegramConnection, saveTelegramConnection, setTelegramReadsAll, setTelegramVoiceReplies, takeTelegramFiles, telegramAttachmentType, telegramBotInUse, telegramConnection, telegramConnectionForWebhook, telegramHeaderValid, telegramTurnMessage, telegramUpdateIsNew, type TelegramConnection, type TelegramFile, type TelegramTurn } from "../assistant-telegram.js";
 import { sendTelegramFile, sendTelegramReply, sendTelegramVoice, telegramBot, telegramDeleteWebhook, telegramDownload, telegramLeaveChat, telegramSetWebhook, telegramSpoken, TELEGRAM_DOWNLOAD_MAX_BYTES, TELEGRAM_TOKEN_VARIABLE, TELEGRAM_UPLOAD_MAX_BYTES } from "../webhook-telegram.js";
 import { WebhookResourceError } from "../webhook-resources.js";
-import { createWebhook, deleteWebhook, getWebhook, recordWebhookDelivery, webhookDeliveries, webhookInputSchema, type Webhook, type WebhookAttachment } from "../webhooks.js";
+import { createWebhook, deleteWebhook, getWebhook, recordWebhookDelivery, webhookDeliveries, webhookInputSchema, type TelegramReplyChat, type Webhook, type WebhookAttachment } from "../webhooks.js";
 import { GitReviewError } from "../git-review.js";
 import { transcribeAudio, transcriptionEngine } from "./speech-to-text.js";
 import { localVoiceStatus, replyEngine, speakReply, startLocalVoiceInstall, updateLocalVoice } from "./story-voice.js";
@@ -208,27 +208,45 @@ async function runTurn(db: DatabaseSync, webhook: Webhook, known: TelegramConnec
   const fileNames = attachments.map(file => file.name);
   const wantsVoice = known.voiceReplies && heard.files.some(isTelegramSpeech);
   const notes = [...(spoken ? [TRANSCRIBED] : []), ...(unheard ? [NOT_TRANSCRIBED] : []), ...(wantsVoice && replyEngine(assistant.projectId, null) ? [READ_ALOUD] : []), ...problems];
+  const chat: TelegramReplyChat = { chatId: turn.chatId, senderId: turn.senderId, isGroup: turn.isGroup, replyTo: replyTo ?? null, wantsVoice, replyFolder };
   acceptWebhookCall(webhook, {
     method: "POST", headers: {}, query: "", body: turn.text, attachments, sender: { value: turn.senderId, label: turn.senderName },
     telegram: {
       message: telegramTurnMessage(turn, recent, { replyFolder, notes, fileNames }),
       // Only the owner's own private chat continues what they started in the app.
       routing: { scope: turn.isOwner && !turn.isGroup ? null : `telegram:${webhook.id}:${turn.chatId}`, message: (turn.text.trim() || `(sent ${fileNames.join(", ")})`).slice(0, MAX_DECISION_WORDS) },
-      answer: async text => {
-        try {
-          const voice = wantsVoice ? await speakAnswer(db, webhook, known, assistant.projectId, turn.chatId, text, replyTo) : { spoke: false, textToo: true };
-          if (voice.textToo && !await tellChat(db, webhook, known, turn.chatId, text, voice.spoke ? undefined : replyTo)) return;
-          const sent = await sendReplyFiles(db, webhook, known, turn.chatId, replyFolder);
-          recordWebhookDelivery(db, webhook.id, "delivered", `Replied in Telegram${voice.spoke ? " by voice" : ""}${sent.length ? ` with ${sent.length} file${sent.length === 1 ? "" : "s"}` : ""}`, turn.senderId);
-          if (turn.isGroup) rememberTelegramMessage(db, webhook.id, turn.chatId, -Date.now(), assistant.name, [text, ...sent.map(name => `[Sent ${name}]`)].filter(Boolean).join("\n"));
-        } finally { await rm(replyFolder, { recursive: true, force: true }); }
-      },
-      failed: async () => {
-        await rm(replyFolder, { recursive: true, force: true });
-        await tellChat(db, webhook, known, turn.chatId, "This message couldn't be handled. Please send it again.", replyTo);
-      },
+      chat,
+      ...telegramReplies(db, webhook, known, assistant, chat),
     },
   });
+}
+
+/** The two callbacks that answer a Telegram chat, whether the call was just received or came back from a restart. */
+function telegramReplies(db: DatabaseSync, webhook: Webhook, known: TelegramConnection, assistant: PersonalAssistant, chat: TelegramReplyChat): { answer: (text: string) => Promise<void>; failed: () => Promise<void> } {
+  const replyTo = chat.replyTo ?? undefined;
+  return {
+    answer: async text => {
+      try {
+        const voice = chat.wantsVoice ? await speakAnswer(db, webhook, known, assistant.projectId, chat.chatId, text, replyTo) : { spoke: false, textToo: true };
+        if (voice.textToo && !await tellChat(db, webhook, known, chat.chatId, text, voice.spoke ? undefined : replyTo)) return;
+        const sent = await sendReplyFiles(db, webhook, known, chat.chatId, chat.replyFolder);
+        recordWebhookDelivery(db, webhook.id, "delivered", `Replied in Telegram${voice.spoke ? " by voice" : ""}${sent.length ? ` with ${sent.length} file${sent.length === 1 ? "" : "s"}` : ""}`, chat.senderId);
+        if (chat.isGroup) rememberTelegramMessage(db, webhook.id, chat.chatId, -Date.now(), assistant.name, [text, ...sent.map(name => `[Sent ${name}]`)].filter(Boolean).join("\n"));
+      } finally { await rm(chat.replyFolder, { recursive: true, force: true }); }
+    },
+    failed: async () => {
+      await rm(chat.replyFolder, { recursive: true, force: true });
+      await tellChat(db, webhook, known, chat.chatId, "This message couldn't be handled. Please send it again.", replyTo);
+    },
+  };
+}
+
+/** Builds a waiting Telegram call's callbacks again after a restart. Null when its bot connection or assistant is gone. */
+export async function rebuildTelegramReplies(webhook: Webhook, chat: TelegramReplyChat): Promise<ReturnType<typeof telegramReplies> | null> {
+  const db = await clusterV2Database();
+  const known = telegramConnectionForWebhook(db, webhook.id);
+  const assistant = known && await getPersonalAssistantById(known.assistantId);
+  return known && assistant ? telegramReplies(db, webhook, known, assistant, chat) : null;
 }
 
 const albums = new Map<string, { turn: TelegramTurn; timer: NodeJS.Timeout }>();

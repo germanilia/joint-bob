@@ -9,6 +9,7 @@ import { getProjectWorktree, listProjectWorktrees } from "../project-worktrees.j
 import { AutomationCommandInterrupted, followAutomationCommand } from "./automation-command.js";
 import { requestRecoveryTarget, waitForTurnRecovery } from "../update-recovery.js";
 import { wakePersistedRequestQueue } from "./conversation-prompt.js";
+import { automationGate, automationQueue } from "./automation-gate.js";
 
 export async function automationRecoveryTarget(projectId: string, requestId: string) {
   return await requestRecoveryTarget(projectId, requestId) ?? await wakePersistedRequestQueue(projectId, requestId);
@@ -79,15 +80,17 @@ export async function recoverWebhookRuns(): Promise<void> {
   const db = await clusterV2Database();
   const { id: owner } = await getClusterNode();
   ensureAutomationExecutionSchema(db);
-  const stranded = db.prepare(`SELECT request_id, project_id, engine FROM automation_executions WHERE source_kind='webhook'
-    AND owner_node_id=? AND status IN ('queued','running') AND accepted_at<?`).all(owner, startedAt) as Array<{ request_id: string; project_id: string; engine: string | null }>;
+  const stranded = (db.prepare(`SELECT request_id, source_id, project_id, engine FROM automation_executions WHERE source_kind='webhook'
+    AND owner_node_id=? AND status IN ('queued','running') AND accepted_at<?`).all(owner, startedAt) as Array<{ request_id: string; source_id: string; project_id: string; engine: string | null }>)
+    // A call still waiting for a slot never started, so it is started again (resumeQueuedWebhookRuns), not settled.
+    .filter(({ request_id }) => !automationQueue().has(request_id));
   const attached = new Set<string>();
-  for (const { request_id, project_id, engine } of stranded) {
+  for (const { request_id, source_id, project_id, engine } of stranded) {
     const target = engine === "command" ? undefined : await automationRecoveryTarget(project_id, request_id);
     const recovery = engine === "command" ? recoverCommandRun(project_id, request_id) : target ? recoverAgentRun(project_id, request_id, target) : null;
     if (!recovery) continue;
     attached.add(request_id);
-    void recovery.then(({ status, error }) => transitionAutomationExecution(db, request_id, status, error, target?.sessionId, target?.engine))
+    void automationGate.adopt({ requestId: request_id, automationId: source_id }, recovery).then(({ status, error }) => transitionAutomationExecution(db, request_id, status, error, target?.sessionId, target?.engine))
       .catch(error => console.error("Webhook run recovery failed", error));
   }
   for (const state of await listActiveAutoResponders()) {

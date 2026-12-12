@@ -266,6 +266,7 @@ export const elements = {
   settingsRemoteTerminalOtherNodes: document.querySelector("#settingsRemoteTerminalOtherNodes"),
   settingsRunnerConversations: document.querySelector("#settingsRunnerConversations"),
   settingsRunnerAutomations: document.querySelector("#settingsRunnerAutomations"),
+  settingsMaxConcurrentAutomations: document.querySelector("#settingsMaxConcurrentAutomations"),
   settingsStartConversationEnabled: document.querySelector("#settingsStartConversationEnabled"),
   settingsStartConversationPrompt: document.querySelector("#settingsStartConversationPrompt"),
   settingsEndConversationEnabled: document.querySelector("#settingsEndConversationEnabled"),

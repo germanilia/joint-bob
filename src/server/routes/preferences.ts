@@ -1,4 +1,5 @@
 import { forwardRoamingEdit, HomeOfflineError, roamingPreferences } from "../roaming.js";
+import { automationGate } from "../automation-gate.js";
 import { projectAdditionalPaths } from "../session-scope.js";
 import { assertProjectFolderAllowed, ProjectFolderError, projectHomeFor } from "../../project-runtime.js";
 import { actingAccount } from "../../account-context.js";
@@ -315,6 +316,8 @@ app.put("/api/settings", async (request, response, next) => {
     await ensureManagedHome(homePath, (await listWorkspaces()).map((workspace) => workspace.id));
     if (payload.conversationBackup) await (await import("../conversation-backup.js")).assertBackupPlaceAllowed(payload.conversationBackup);
     const settings = updateSettings(payload, session.userId);
+    // A higher limit lets waiting automation runs start now.
+    if (payload.maxConcurrentAutomations !== undefined) automationGate.pump();
     const { publishSystemAiSettings } = await import("../../system-ai-replication.js");
     await publishSystemAiSettings(["backgroundAgent", "syncCheck", "dashboards"].filter(key => key in payload));
     // Paths, Kiro on or off, or defaults can change which agents are ready for background work.

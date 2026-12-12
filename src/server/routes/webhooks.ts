@@ -40,7 +40,7 @@ import {
 import { Feature, isClusterOriginUrl, requireFeature, sendError } from "../http-auth.js";
 import { listProjectSessionsWithReviewState } from "../sessions-helpers.js";
 import { app, flags, requestInterceptors, upgradeHandlers } from "../state.js";
-import { acceptWebhookCall, webhookDeliveryPending } from "../webhooks.js";
+import { acceptWebhookCall, webhookDeliveryPending, webhookLineFull } from "../webhooks.js";
 import { exportWebhookTransfer, installWebhookTransfer, removeTransferredWebhook, webhookTransferSchema } from "../../webhook-transfer.js";
 import { ensureAutomationExecutionSchema } from "../../automation-executions.js";
 import { updateWebhookHistory } from "../webhook-history.js";
@@ -111,6 +111,13 @@ async function handleHook(request: IncomingMessage, response: ServerResponse, se
   if (!sender.allowed) {
     recordWebhookDelivery(await clusterV2Database(), webhook.id, "refused", sender.value ? `Refused sender ${sender.value}: not on the list` : "Refused: the call names no sender", sender.value);
     response.writeHead(202, { "Content-Type": "application/json", "Cache-Control": "no-store", Connection: "close" }).end('{"accepted":false}');
+    return;
+  }
+  // Told at the door, so the sender can try again later: the call is not kept.
+  const full = webhookLineFull(webhook);
+  if (full) {
+    recordWebhookDelivery(await clusterV2Database(), webhook.id, "refused", full, sender.value);
+    reply(response, 429, full);
     return;
   }
   const query = (request.url ?? "").split("?", 2)[1] ?? "";

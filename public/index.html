@@ -1140,6 +1140,8 @@
               Let other people's machines create, change and run automations here
             </label>
             <p class="settings-hint">Both are on by default. Turn one off to keep this machine for yourself. Your twins can always run here.</p>
+            <label data-admin-only>Most automation runs at once<input type="number" id="settingsMaxConcurrentAutomations" min="0" max="1000" step="1" value="15" required data-testid="settings-max-concurrent-automations" /></label>
+            <p class="settings-hint">Counts every automation running on this node, scheduled or webhook. The default is 15. Runs over the limit wait in line and start as others finish; 0 means no limit. Each automation also has its own limit (4 at once by default) and its own line (15 waiting by default), set in its Run tab.</p>
           </fieldset>
           <fieldset class="phase-settings" data-testid="settings-node-blocks">
             <legend>Blocked nodes</legend>

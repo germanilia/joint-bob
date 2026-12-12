@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { runsAtOnce } from "../src/automation-concurrency.js";
 import { test } from "node:test";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
@@ -127,7 +128,7 @@ test("cron validates schedule and required user input", async () => {
   }
 });
 
-test("SQLite claims are owner-only, unique, non-overlapping and survive reopen; offline runs skip", async () => {
+test("SQLite claims are owner-only, unique, queue instead of overlapping and survive reopen; offline runs skip", async () => {
   const { CronStore } = await import("../src/cron.js");
   const db = new DatabaseSync(":memory:");
   try {
@@ -138,11 +139,15 @@ test("SQLite claims are owner-only, unique, non-overlapping and survive reopen; 
     assert.equal(store.claim(task.id, randomUUID(), task.nextRun), null);
     const run = store.claim(task.id, data.ownerNodeId, task.nextRun);
     assert.ok(run, "owner should claim due task");
-    assert.equal(store.claim(task.id, data.ownerNodeId, task.nextRun), null);
+    // Coming due again while the first run is going is not skipped: the run waits in line.
+    const second = store.claim(task.id, data.ownerNodeId, store.get(task.id)!.nextRun);
+    assert.ok(second, "a due run is claimed even while an earlier one is going");
+    assert.equal(store.activeRuns(task.id).length, 2);
+    assert.equal(runsAtOnce(0), 4, "a schedule runs four at a time unless it says otherwise");
     const reopened = new CronStore(db);
-    assert.equal(reopened.list("project")[0].lastRun?.id, run.id);
-    assert.equal(reopened.claim(task.id, data.ownerNodeId, task.nextRun + 86400000), null);
+    assert.equal(reopened.list("project")[0].lastRun?.id, second.id, "the newest run is the one shown");
     reopened.finish(run.id, "succeeded", null);
+    reopened.finish(second.id, "succeeded", null);
     assert.equal(reopened.list("project")[0].lastRun?.status, "succeeded");
     const missed = store.create(data, now);
     assert.equal(store.claim(missed.id, data.ownerNodeId, missed.nextRun + 3600000), null);

@@ -45,7 +45,7 @@ const listAutomations = async (node: Node, auth: Auth, nodeId?: string): Promise
 const deleteAutomation = async (node: Node, auth: Auth, id: string, nodeId?: string) =>
   (await fetch(`${node.url}/api/automations/${id}${owner(nodeId)}`, { method: "DELETE", headers: { Cookie: auth.cookie, "x-csrf-token": auth.csrfToken } })).status;
 
-for (const pauseOnFailure of [false, true]) test(`scheduler restart ${pauseOnFailure ? "pauses" : "reschedules"} uncertain dispatch, skips offline occurrences, and never overlaps an active run`, { timeout: 60000 }, async () => {
+for (const pauseOnFailure of [false, true]) test(`scheduler restart ${pauseOnFailure ? "pauses" : "reschedules"} uncertain dispatch, and skips offline occurrences`, { timeout: 60000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "cron-restart-"));
   const children: ChildProcess[] = [];
   try {
@@ -64,9 +64,6 @@ for (const pauseOnFailure of [false, true]) test(`scheduler restart ${pauseOnFai
     const readTask = async (id: string) => (await listAutomations(node, auth)).find(task => task.id === id)!;
     makeDue(node.dataDir, created.body.automation.id);
     await until(async () => (await readTask(created.body.automation.id)).lastRun?.status === "running");
-    makeDue(node.dataDir, created.body.automation.id);
-    await until(async () => (await readTask(created.body.automation.id)).nextRun > Date.now());
-    assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), [`claude:${node.nodeId}`], "an active task must not start a duplicate turn");
     const offline = await createAutomation(node, auth, input);
     assert.equal(offline.status, 201);
     await stopDevNode(children.pop()!);
@@ -89,6 +86,78 @@ for (const pauseOnFailure of [false, true]) test(`scheduler restart ${pauseOnFai
     assert.equal(resumed.status, 200, JSON.stringify(resumed.body));
     assert.equal(resumed.body.automation.enabled, true, "running a recovered paused task must resume its schedule");
     assert.ok(resumed.body.automation.nextRun <= Date.now(), "running a recovered task should make it immediately due");
+  } finally { await Promise.all(children.map(stopDevNode)); await rm(root, { recursive: true, force: true }); }
+});
+
+test("a schedule that comes due while its run is going waits in line, then runs when the first ends; its own limit lets more run at once", { timeout: 600_000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "cron-queue-"));
+  let child: ChildProcess | undefined;
+  try {
+    const environment = await seedDevEnvironment(root, 1), node = environment.nodes[0];
+    const log = path.join(root, "engine.log");
+    child = await startDevNode(environment, node, { JOINT_BOB_TEST_ENGINE_LOG: log, JOINT_BOB_TEST_ENGINE_HOLD_DIR: root });
+    const auth = await signIn(environment, node);
+    const projectId = node.projects[0].id;
+    const input = { trigger: "schedule", target: projectTarget(projectId), context: "Queued report", enabled: true, runInWorktree: false, schedule: { frequency: "daily", hour: 9, minute: 15, weekday: 1, timezone: "UTC" } };
+    const created = await createAutomation(node, auth, { ...input, name: "Queued report", maxConcurrent: 1 });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const id = created.body.automation.id;
+    const logged = async () => { try { return (await readFile(log, "utf8")).trim().split("\n").length; } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0; throw error; } };
+    const runs = () => {
+      const db = openNodeDb(node.dataDir);
+      try { return (db.prepare("SELECT status FROM cron_runs WHERE task_id = ? ORDER BY due_at").all(id) as Array<{ status: string }>).map(row => row.status); } finally { db.close(); }
+    };
+    makeDue(node.dataDir, id);
+    await until(async () => runs().join() === "running");
+    makeDue(node.dataDir, id);
+    await until(async () => runs().length === 2);
+    assert.deepEqual(runs(), ["running", "waiting"], "the second run waits instead of being skipped");
+    assert.equal(await logged(), 1, "no second turn starts while the first is going");
+    await writeFile(path.join(root, "claude.release"), "");
+    await until(async () => runs().join() === "succeeded,succeeded");
+    assert.equal(await logged(), 2, "the waiting run starts once the first ends");
+  } finally { if (child) await stopDevNode(child); await rm(root, { recursive: true, force: true }); }
+});
+
+test("a schedule with a limit of two runs two at once, and a run still waiting when the node restarts starts again", { timeout: 600_000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "cron-queue-limit-"));
+  const children: ChildProcess[] = [];
+  try {
+    const environment = await seedDevEnvironment(root, 1), node = environment.nodes[0];
+    const log = path.join(root, "engine.log");
+    const env = { JOINT_BOB_TEST_ENGINE_LOG: log, JOINT_BOB_TEST_ENGINE_HOLD_DIR: root };
+    children.push(await startDevNode(environment, node, env));
+    const auth = await signIn(environment, node);
+    const projectId = node.projects[0].id;
+    const input = { trigger: "schedule", target: projectTarget(projectId), context: "Queued report", enabled: true, runInWorktree: false, schedule: { frequency: "daily", hour: 9, minute: 15, weekday: 1, timezone: "UTC" } };
+    const logged = async () => { try { return (await readFile(log, "utf8")).trim().split("\n").length; } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0; throw error; } };
+    const runs = (id: string) => {
+      const db = openNodeDb(node.dataDir);
+      try { return (db.prepare("SELECT status FROM cron_runs WHERE task_id = ? ORDER BY due_at").all(id) as Array<{ status: string }>).map(row => row.status); } finally { db.close(); }
+    };
+    const two = (await createAutomation(node, auth, { ...input, name: "Two at once", maxConcurrent: 2 })).body.automation;
+    assert.equal(two.maxConcurrent, 2);
+    makeDue(node.dataDir, two.id);
+    await until(async () => runs(two.id).join() === "running");
+    makeDue(node.dataDir, two.id);
+    await until(async () => runs(two.id).join() === "running,running");
+    assert.equal(await logged(), 2, "both runs go at once under a limit of two");
+
+    // A one-at-a-time schedule has a second run waiting when the node restarts: that run never started, so it starts again.
+    const one = (await createAutomation(node, auth, { ...input, name: "One at a time", maxConcurrent: 1 })).body.automation;
+    makeDue(node.dataDir, one.id);
+    await until(async () => runs(one.id).join() === "running");
+    makeDue(node.dataDir, one.id);
+    await until(async () => runs(one.id).join() === "running,waiting");
+    await stopDevNode(children.pop()!);
+    children.push(await startDevNode(environment, node, env));
+    await signIn(environment, node);
+    await until(async () => runs(one.id)[0] === "failed" && runs(one.id)[1] === "running");
+    const db = openNodeDb(node.dataDir);
+    try {
+      const first = db.prepare("SELECT error FROM cron_runs WHERE task_id = ? ORDER BY due_at").get(one.id) as { error: string };
+      assert.match(first.error, /outcome uncertain/, "the run that was going is settled, not replayed");
+    } finally { db.close(); }
   } finally { await Promise.all(children.map(stopDevNode)); await rm(root, { recursive: true, force: true }); }
 });
 
