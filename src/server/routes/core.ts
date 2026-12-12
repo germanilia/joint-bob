@@ -6,6 +6,7 @@ import { projectFolderConfined, runtimeForProject } from "../../project-runtime.
 import { actingAccount, asNode } from "../../account-context.js";
 import { getProject, projectVisible } from "../../store.js";
 import { createHash } from "node:crypto";
+import { gzipStatic } from "../gzip-static.js";
 import { dispatchSignedRuntime, twinRuntimeGuard } from "../runtime-peers.js";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -72,6 +73,7 @@ app.get("/sw.js", apiRateLimiter, async (_request, response, next) => {
   }
 });
 app.use("/vendor/codemirror", express.static(codemirrorDir, { index: false }));
+app.use(gzipStatic(publicDir));
 app.use(express.static(publicDir));
 // Until startup reconciliation completes, peers are asked to retry. Their requests (a whole
 // project's catalog, relayed backlogs) kept a restarting node too busy to ever become ready,
