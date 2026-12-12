@@ -83,6 +83,8 @@ test("usage API filters by the node the usage was recorded on", async () => {
   db.prepare("INSERT INTO model_usage_events(id,project_id,conversation_id,session_id,engine,occurred_at,payload,origin_node_id) VALUES(?,?,?,?,?,?,?,?)").run(payload.id, payload.projectId, payload.id, payload.id, "pi", payload.occurredAt, JSON.stringify(payload), peerId);
   try {
     const cost = async (query: string) => (await api<any>(node, session, "GET", `/usage?refresh=false&${query}`)).body.summary.apiCostUsd;
+    // The row was written behind the server's back. Its totals follow only its own writes, until a refresh someone asks for.
+    assert.equal((await api(node, session, "POST", "/usage/refresh")).status, 202);
     assert.equal(await cost("clusters=local"), 45, "this node excludes the peer's usage");
     assert.equal(await cost(`clusters=${clusterId}`), 7, "a cluster is its other members");
     assert.equal(await cost(`clusters=local,${clusterId}`), 52);
@@ -92,6 +94,7 @@ test("usage API filters by the node the usage was recorded on", async () => {
   } finally {
     db.exec(`DELETE FROM model_usage_events WHERE id='peer-usage'; DELETE FROM sharing_memberships WHERE cluster_id='${clusterId}'; DELETE FROM sharing_clusters WHERE id='${clusterId}';`);
     db.close();
+    assert.equal((await api(node, session, "POST", "/usage/refresh")).status, 202);
   }
 });
 test("local analysis preflight, scoped drafts, and explicit review approval", async () => {

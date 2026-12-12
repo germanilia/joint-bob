@@ -50,21 +50,84 @@ export function saveUsageIngestFingerprint(key: string, fingerprint: string, sta
  * event payloads. Totals stay cached until a write touches their scope.
  */
 type UsageScope = { projectId: string; conversationId?: string; sessionId?: string; engine?: string };
-const totalsCache = new Map<string, { projectIds: string[]; filters: UsageFilters; totals: UsageTotals }>();
+/**
+ * `row`: the event aggregate as SQL returned it. `unavailable`: the inventory count, undefined once an inventory
+ * write may have changed it. `totals`: both together, undefined while either is out of date.
+ */
+interface TotalsEntry { projectIds: string[]; filters: UsageFilters; row: Record<string, number | null>; unavailable: number | undefined; totals: UsageTotals | undefined; computedAt: number }
+const totalsCache = new Map<string, TotalsEntry>();
+/*
+ * An entry kept up to date by the changes of single events is read again in full after this long: SQLite sums floats
+ * more carefully than additions one at a time, so the cost may drift by a rounding error meanwhile.
+ */
+const TOTALS_REREAD_MS = 10 * 60_000;
 let revision = 0;
 /** Changes whenever saved usage changes, so a viewer can tell an unchanged ledger without re-reading it. */
 export function usageLedgerRevision(): number { return revision; }
-function invalidateTotals(scopes: UsageScope[]): void {
+function mayConcern(entry: TotalsEntry, scope: UsageScope): boolean {
+  const { projectIds, filters } = entry;
+  return projectIds.includes(scope.projectId)
+    && (!scope.conversationId || !filters.conversationId || scope.conversationId === filters.conversationId)
+    && (!scope.sessionId || !filters.sessionId || scope.sessionId === filters.sessionId)
+    && (!scope.engine || !filters.engine || scope.engine === filters.engine);
+}
+/*
+ * An inventory row changes only the count of sessions whose usage is unavailable, a count over the inventory. Each
+ * import of a busy project reports changed rows, and each threw away its whole event aggregate, which reads every
+ * event payload: on 2026-12-12 the project list recomputed the Mac's three 200,000-event projects again and again,
+ * 1.6 s of every 30 s on its main thread. The aggregate stays; the count is read again when next asked for.
+ */
+function inventoryChanged(scopes: UsageScope[]): void {
   if (!scopes.length) return;
   revision++;
-  for (const [key, { projectIds, filters }] of totalsCache) {
-    if (scopes.some((scope) => projectIds.includes(scope.projectId)
-      && (!scope.conversationId || !filters.conversationId || scope.conversationId === filters.conversationId)
-      && (!scope.sessionId || !filters.sessionId || scope.sessionId === filters.sessionId)
-      && (!scope.engine || !filters.engine || scope.engine === filters.engine))) totalsCache.delete(key);
+  for (const entry of totalsCache.values()) if (scopes.some((scope) => mayConcern(entry, scope))) { entry.unavailable = undefined; entry.totals = undefined; }
+}
+/** Filters whose events are told by the columns a saved event carries, so its change can be added to the totals. */
+const DELTA_FILTERS = new Set(["projectIds", "projectId", "conversationId", "sessionId", "engine"]);
+function followsEvents(filters: UsageFilters): boolean {
+  return Object.entries(filters).every(([name, value]) => value === undefined || DELTA_FILTERS.has(name));
+}
+function counts(entry: TotalsEntry, event: { projectId: string; conversationId: string; sessionId: string; engine: string }): boolean {
+  const { projectIds, filters } = entry;
+  return projectIds.includes(event.projectId) && (!filters.conversationId || filters.conversationId === event.conversationId)
+    && (!filters.sessionId || filters.sessionId === event.sessionId) && (!filters.engine || filters.engine === event.engine);
+}
+const SUMMED = ["input", "output", "cacheRead", "cacheWrite5m", "cacheWrite1h", "cacheWriteUnknown", "reasoning"] as const;
+/** What one stored payload adds to the aggregate, read as json_extract reads it; undefined when a value is not a plain number. */
+function contribution(payload: Record<string, unknown>): Record<string, number> | undefined {
+  const number = (value: unknown): number | null | undefined => value === undefined || value === null ? null : typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  const cost = number(payload.apiCostUsd), toolCalls = number(payload.toolCalls), toolErrors = number(payload.toolErrors);
+  if (cost === undefined || toolCalls === undefined || toolErrors === undefined) return undefined;
+  const result: Record<string, number> = { requests: 1, priced: cost === null ? 0 : 1, missing: payload.usageStatus === "missing" ? 1 : 0, cost: cost ?? 0, toolCalls: toolCalls ?? 0, toolErrors: toolErrors ?? 0 };
+  for (const name of SUMMED) { const value = number(payload[name]); if (value === undefined) return undefined; result[name] = value ?? 0; }
+  return result;
+}
+/**
+ * Saved events, with what each replaced (`before`, its stored payload). Totals that count events by their columns
+ * alone take the difference; any other totals they may concern are read again, as before.
+ */
+function eventsChanged(changes: Array<{ before: Record<string, unknown> | undefined; after: UsageEvent }>): void {
+  if (!changes.length) return;
+  revision++;
+  const now = Date.now();
+  const deltas = changes.map(({ before, after }) => {
+    const stored = JSON.parse(JSON.stringify(after)) as Record<string, unknown>;
+    const added = contribution(stored), removed = before ? contribution(before) : undefined;
+    const same = !before || (before.projectId === after.projectId && before.conversationId === after.conversationId && before.sessionId === after.sessionId && before.engine === after.engine);
+    return { after, added, removed, usable: Boolean(added) && (!before || Boolean(removed)) && same };
+  });
+  for (const [key, entry] of totalsCache) {
+    const concerned = deltas.filter(({ after }) => mayConcern(entry, after));
+    if (!concerned.length) continue;
+    if (!followsEvents(entry.filters) || now - entry.computedAt >= TOTALS_REREAD_MS || concerned.some((delta) => !delta.usable)) { totalsCache.delete(key); continue; }
+    for (const { after, added, removed } of concerned) {
+      if (!counts(entry, after)) continue;
+      for (const [name, value] of Object.entries(added!)) entry.row[name] = Number(entry.row[name] ?? 0) + value - (removed?.[name] ?? 0);
+    }
+    entry.totals = undefined;
   }
 }
-/** For writers outside this module, such as tests that edit the tables directly. */
+/** For writers outside this module, such as tests that edit the tables directly, and for a refresh someone asks for. */
 export function clearUsageTotalsCache(): void { totalsCache.clear(); revision++; }
 export function usageDatabase(): DatabaseSync {
   if (database) return database;
@@ -83,11 +146,13 @@ function compareQuality(next: UsageEvent, current: UsageEvent): number {
   return 0;
 }
 
-function putEvent(db: DatabaseSync, raw: UsageEvent, origin: string): UsageEvent | null {
+/** The saved event, with the stored payload it replaced (`before`), or null when nothing changed. */
+function putEvent(db: DatabaseSync, raw: UsageEvent, origin: string): { event: UsageEvent; before: Record<string, unknown> | undefined } | null {
   let event = usageEventSchema.parse(raw);
   const row = db.prepare("SELECT payload FROM model_usage_events WHERE id=?").get(event.id) as { payload: string } | undefined;
+  const before = row ? JSON.parse(row.payload) as Record<string, unknown> : undefined;
   if (row) {
-    const current = usageEventSchema.parse(JSON.parse(row.payload));
+    const current = usageEventSchema.parse(before);
     if (current.sessionId !== event.sessionId) return null;
     const better = compareQuality(event, current) > 0;
     const betterTools = event.toolCalls > current.toolCalls || event.toolErrors > current.toolErrors;
@@ -114,21 +179,25 @@ function putEvent(db: DatabaseSync, raw: UsageEvent, origin: string): UsageEvent
   db.prepare(`INSERT INTO model_usage_events(id,project_id,conversation_id,session_id,engine,occurred_at,payload,origin_node_id)
     VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,conversation_id=excluded.conversation_id,session_id=excluded.session_id,engine=excluded.engine,occurred_at=excluded.occurred_at,payload=excluded.payload,origin_node_id=excluded.origin_node_id`)
     .run(event.id, event.projectId, event.conversationId, event.sessionId, event.engine, event.occurredAt, JSON.stringify(event), origin);
-  return event;
+  return { event, before };
 }
 
 export function saveUsageEvents(raw: UsageEvent[], originNodeId: string): void {
   const db = usageDatabase();
-  const changed: UsageEvent[] = [];
+  const changed: Array<{ before: Record<string, unknown> | undefined; after: UsageEvent }> = [];
   db.exec("BEGIN IMMEDIATE");
   try {
     for (const value of raw) {
-      const event = putEvent(db, usageEventSchema.parse(value), originNodeId);
-      if (event) { changed.push(event); enqueueReplicationEvent(db, { originNodeId, entityType: "model.usage", entityKey: event.id, operation: "upsert", payload: { projectId: event.projectId, event, originNodeId } }); }
+      const saved = putEvent(db, usageEventSchema.parse(value), originNodeId);
+      if (saved) {
+        const { event } = saved;
+        changed.push({ before: saved.before, after: event });
+        enqueueReplicationEvent(db, { originNodeId, entityType: "model.usage", entityKey: event.id, operation: "upsert", payload: { projectId: event.projectId, event, originNodeId } });
+      }
     }
     db.exec("COMMIT");
   } catch (error) { db.exec("ROLLBACK"); throw error; }
-  invalidateTotals(changed);
+  eventsChanged(changed);
 }
 export function saveUsageEvent(raw: UsageEvent, originNodeId: string): void { saveUsageEvents([raw], originNodeId); }
 
@@ -261,14 +330,17 @@ export function usageTotals(filters: UsageFilters): UsageTotals {
   const projectIds = rawProjectIds(db, filters);
   const key = JSON.stringify([projectIds, filters]);
   const cached = cacheable ? totalsCache.get(key) : undefined;
-  if (cached) return cached.totals;
+  if (cached) {
+    cached.unavailable ??= unavailableInventory(db, filters);
+    return cached.totals ??= totalsRow({ ...cached.row, unavailableSessions: cached.unavailable });
+  }
   const condition = where(db, filters);
-  const row = db.prepare(`SELECT ${aggregate} FROM ${source(db, filters)} WHERE 1=1${condition.sql}`).get(...condition.args) as Record<string, number | null>;
-  row.unavailableSessions = unavailableInventory(db, filters);
-  const totals = totalsRow(row);
+  const row = { ...db.prepare(`SELECT ${aggregate} FROM ${source(db, filters)} WHERE 1=1${condition.sql}`).get(...condition.args) as Record<string, number | null> };
+  const unavailable = unavailableInventory(db, filters);
+  const totals = totalsRow({ ...row, unavailableSessions: unavailable });
   if (cacheable) {
     if (totalsCache.size >= 20_000) totalsCache.clear();
-    totalsCache.set(key, { projectIds, filters, totals });
+    totalsCache.set(key, { projectIds, filters, row, unavailable, totals, computedAt: Date.now() });
   }
   return totals;
 }
@@ -592,7 +664,7 @@ export function upsertUsageInventory(value: { projectId: string; conversationId:
   // on each new row recomputed every conversation in it, about 100 a second on 2026-11-23 while a
   // shared project's 860 conversations were catalogued.
   const scope = { projectId: value.projectId, sessionId: value.sessionId, engine: value.engine };
-  invalidateTotals([{ ...scope, conversationId: value.conversationId },
+  inventoryChanged([{ ...scope, conversationId: value.conversationId },
     ...(previous && previous.conversationId !== value.conversationId ? [{ ...scope, conversationId: previous.conversationId }] : [])]);
 }
 /** The costliest conversations in a scope with when they ran and what they cost, for grouping by title. */
@@ -631,7 +703,7 @@ export function applyUsageEvent(db: DatabaseSync, event: ReplicationEvent): void
   if (!payload || payload.projectId !== payload.event?.projectId || payload.originNodeId !== event.originNodeId || event.entityKey !== payload.event?.id) throw new Error("Malformed usage replication event");
   const parsed = usageEventSchema.parse(payload.event);
   const stored = putEvent(db, { ...parsed, projectId: resolveProjectAlias(db,parsed.projectId) }, event.originNodeId);
-  if (stored) invalidateTotals([stored]);
+  if (stored) eventsChanged([{ before: stored.before, after: stored.event }]);
 }
 export function applyUsageDifficultyEvent(db: DatabaseSync, event: ReplicationEvent): void {
   if (event.entityType !== "usage.difficulty" || event.operation !== "upsert") throw new Error("Unsupported usage difficulty event");

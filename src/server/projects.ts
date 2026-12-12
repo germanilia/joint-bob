@@ -42,8 +42,9 @@ export async function projectsWithSharedNames(includeSyncStatusOrOptions?: boole
   }
 
   const hidden = await hiddenFromOtherNodes();
-  // A project's totals are computed again after each of its model calls, tens of milliseconds
-  // for a large one. All of them in a row held the server for over a second on a slow machine,
+  // A project's totals take each new model call's difference, but are read in full the first time,
+  // every ten minutes while calls arrive, and after a change they cannot follow: tens of milliseconds
+  // for a large project. All of them in a row held the server for over a second on a slow machine,
   // so other work gets a turn after each project that took time.
   const usage = new Map<string, ReturnType<typeof projectUsage>>();
   if (includeUsage) for (const project of visibleProjects) {
