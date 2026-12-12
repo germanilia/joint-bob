@@ -10,6 +10,7 @@ import { getSettings, updateSettings } from "../src/settings.js";
 import { addProject } from "../src/store.js";
 import { resolveDataDirectory } from "../src/data-directory.js";
 import { writeManagedCodexFixture } from "./codex-managed-fixture.js";
+import { startSupervisor } from "../scripts/joint-bob-supervisor.mjs";
 
 const fixture = `#!/bin/sh
 exec '${process.execPath}' -e '
@@ -21,6 +22,15 @@ const thread = {id:"native", path:native};
 const event = (method, data) => send({method,params:{threadId:thread.id,...data}});
 rl.on("line", line => {
   const msg = JSON.parse(line);
+  if (msg.id === "managed-shell") {
+    if (msg.result?.success !== true || !msg.result?.contentItems?.[0]?.text.includes("managed-shell-marker")) {
+      event("turn/completed",{turn:{id:"native-turn",status:"failed",error:{message:JSON.stringify(msg)}}});
+      return;
+    }
+    event("item/agentMessage/delta",{turnId:"native-turn",delta:"guarded shell completed"});
+    event("turn/completed",{turn:{id:"native-turn",status:"completed"}});
+    return;
+  }
   if (!msg.id) return;
   const p = msg.params;
   let result;
@@ -34,6 +44,7 @@ rl.on("line", line => {
     if (p.config["skills.config"]?.[0]?.enabled !== false || !p.developerInstructions.includes("managed-skill-marker")) process.exit(15);
     if (p.developerInstructions.includes("/native/AGENTS/unmanaged/")) process.exit(16);
     if (p.config.mcp_servers?.unmanaged?.enabled !== false) process.exit(17);
+    if (p.environments?.length !== 0 || p.dynamicTools?.[0]?.name !== "joint_bob_bash") process.exit(19);
     result = {thread};
   } else if (msg.method === "thread/read" || msg.method === "thread/resume") {
     if (!fs.existsSync(native)) process.exit(11);
@@ -45,6 +56,10 @@ rl.on("line", line => {
     fs.appendFileSync(native,text+"\\n");
     const turn = {id:"native-turn",status:"inProgress"};
     send({id:msg.id,result:{turn}});
+    if (text === "tool-fixture") {
+      send({id:"managed-shell",method:"item/tool/call",params:{threadId:thread.id,turnId:turn.id,tool:"joint_bob_bash",namespace:null,arguments:{command:"printf managed-shell-marker"}}});
+      return;
+    }
     event("item/agentMessage/delta",{turnId:turn.id,delta:"reply: " + text});
     if (text !== "stop") event("turn/completed",{turn:{id:turn.id,status:"completed"}});
     return;
@@ -63,6 +78,7 @@ rl.on("line", line => {
 test("native Codex opens, streams, takes images, persists, resumes and stops via the shared runtime", { timeout: 20_000 }, async () => {
   const previous = getSettings();
   const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-codex-runtime-"));
+  const supervisor = await startSupervisor({ dataDirectory: resolveDataDirectory(), app: { executable: process.execPath, args: ["-e", "setInterval(()=>{},1000)"], cwd: root, env: { HOME: root, PATH: process.env.PATH ?? "" } } });
   try {
     const configPath = path.join(root, "native");
     const skill = path.join(root, "approved-skill");
@@ -113,8 +129,11 @@ test("native Codex opens, streams, takes images, persists, resumes and stops via
       } }), /Codex turn interrupted/);
       assert.equal(resumed.isBusy(), false);
       assert.deepEqual(resumed.messages.map(({ text }) => text), ["first", "reply: first", "again", "reply: again", "stop", "reply: stop"]);
+      await resumed.prompt({ text: "tool-fixture" });
+      assert.equal(resumed.messages.at(-1)?.text, "guarded shell completed");
     } finally { resumed.dispose(); }
   } finally {
+    await supervisor.close();
     updateSettings(previous);
     await rm(root, { recursive: true, force: true });
   }

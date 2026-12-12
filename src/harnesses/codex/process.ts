@@ -10,7 +10,7 @@ import { connectCodex } from "./transport.js";
 
 const execute = promisify(execFile);
 
-export async function startCodex(cwd: string, environment: NodeJS.ProcessEnv, onEvent: Parameters<typeof connectCodex>[1]) {
+export async function startCodex(cwd: string, environment: NodeJS.ProcessEnv, onEvent: Parameters<typeof connectCodex>[1], onTool?: (params: unknown) => Promise<unknown>) {
   const settings = configuredRuntime("codex", codexDefaults(runtimeHome()));
   if (!managedCodexInstalled()) throw new Error(codexNotInstalled);
   const runtime = currentRuntime();
@@ -24,10 +24,12 @@ export async function startCodex(cwd: string, environment: NodeJS.ProcessEnv, on
   // The app server authenticates through its own node-local account, not ambient provider credentials.
   const commandEnv: NodeJS.ProcessEnv = { ...environment, CODEX_HOME: settings.configPath };
   for (const name of ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "CODEX_HOME_OVERRIDE"]) delete commandEnv[name];
-  const child = spawnInRuntime(runtime, managedCodexExecutable(), codexAppServerArgs, {
+  const args = onTool ? [...codexAppServerArgs, "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "view_image", "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "goals", "--disable", "browser_use", "--disable", "in_app_browser", "--disable", "computer_use", "--disable", "image_generation"] : codexAppServerArgs;
+  const child = spawnInRuntime(runtime, managedCodexExecutable(), args, {
     cwd, env: commandEnv, detached: true, stdio: ["pipe", "pipe", "pipe"],
   });
-  const connection = connectCodex(child, onEvent, async (method) => {
+  const connection = connectCodex(child, onEvent, async (method, params) => {
+    if (method === "item/tool/call" && onTool) return onTool(params);
     if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") return { decision: "decline" };
     throw new Error(`Unsupported Codex app-server request: ${method}`);
   });

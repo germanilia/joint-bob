@@ -8,7 +8,6 @@ import { agentResourcePaths } from "../../agent-resources.js";
 import { assertClusterResourceSupport, assertClusterResourcesPresent } from "../../cluster-agent-resources.js";
 import { checkGuardian, guardianStartProblem } from "../../guardian/check.js";
 import { GuardianRefusal } from "../../guardian/reviews.js";
-import { guardianGroups } from "../../guardian/settings.js";
 import { withProjectFolderResources } from "../../project-folder-resources.js";
 import { buildHandoffContext, stripHandoffEnvelope } from "../../handoff-context.js";
 import { agentEnvironment, persistConversationSecretAccounts } from "../../secrets.js";
@@ -23,10 +22,13 @@ import { startCodex } from "./process.js";
 import { appendCodexEntry, createCodexTranscript, readCodexTranscript } from "./storage.js";
 import { codexSkillInstructions } from "./skills.js";
 import { codexMcpServers } from "./mcp.js";
+import { callCodexShell, codexShellTool } from "./shell.js";
+import { callCodexFile, codexFileTools } from "./files.js";
 
+const codexTools = [codexShellTool, ...codexFileTools];
 type Server = Awaited<ReturnType<typeof startCodex>>;
 type Turn = { id: string; status: string; error?: { message: string } | null };
-type Thread = { id: string; path: string | null };
+type Thread = { id: string; path: string | null; managedTools?: true };
 type Completion = { threadId: string; turn: Turn };
 
 export async function codexModels(strict = false) {
@@ -54,7 +56,7 @@ async function modelSettings(settings: HarnessModelSettings) {
   const model = settings.modelId === "default" ? models[0] : models.find(({ id }) => id === settings.modelId);
   if (!model) throw new Error(`Native Codex does not offer model ${settings.modelId}.`);
   if (settings.reasoning !== "off" && !model.thinkingLevels.includes(settings.reasoning)) throw new Error(`Unsupported reasoning level for ${model.id}: ${settings.reasoning}.`);
-  if (settings.enabledTools?.length) throw new Error("Native Codex tool selection is not available in the preview.");
+  if (settings.enabledTools?.some((name) => !codexTools.some((tool) => tool.name === name))) throw new Error("Unknown managed Codex tool.");
   return model;
 }
 
@@ -69,6 +71,7 @@ class CodexSession implements HarnessSession {
   private server: Server | undefined;
   private turnId: string | undefined;
   private interrupting: Promise<unknown> | undefined;
+  private toolAbort: AbortController | undefined;
   private cancelled = false;
   private busy = false;
   private compacting = false;
@@ -87,7 +90,7 @@ class CodexSession implements HarnessSession {
     this.messages.push(...stored.messages);
     this.title = stored.title;
     this.config = stored.settings;
-    if (stored.thread) this.thread = { id: stored.thread.threadId, path: stored.thread.nativePath };
+    if (stored.thread) this.thread = { id: stored.thread.threadId, path: stored.thread.nativePath, managedTools: stored.thread.managedTools };
   }
 
   get file() { return this.transcript && `codex:${this.transcript}`; }
@@ -99,7 +102,7 @@ class CodexSession implements HarnessSession {
       model: this.model ?? { provider: this.config.provider, id: this.config.modelId, label: this.config.modelId },
       thinkingLevel: this.config.reasoning, availableThinkingLevels: this.model?.thinkingLevels ?? [this.config.reasoning],
       isStreaming: this.busy && !this.compacting, isCompacting: this.compacting, isRetrying: false, isBashRunning: false, messageCount: this.messages.length,
-      pendingMessageCount: 0, activeTools: [], promptTemplates: [] };
+      pendingMessageCount: 0, activeTools: this.tools().filter((tool) => tool.active).map((tool) => tool.name), promptTemplates: [] };
   }
 
   subscribe(listener: (event: HarnessEvent) => void) {
@@ -114,9 +117,6 @@ class CodexSession implements HarnessSession {
     assertClusterResourcesPresent(projectId, "codex", "plugins", []);
     const problem = await guardianStartProblem("codex", projectId, conversationId);
     if (problem) throw new GuardianRefusal(problem);
-    if ((await guardianGroups(projectId)).some((group) => group.rules.some((rule) => rule.enabled && rule.check !== "outgoing"))) {
-      throw new GuardianRefusal("Native Codex cannot enforce Guardian tool rules in the preview. Use Pi or another supported engine for this conversation.");
-    }
     this.model = await modelSettings(this.config);
   }
 
@@ -136,7 +136,7 @@ class CodexSession implements HarnessSession {
     const safeThreadSettings = { cwd, developerInstructions: instructions, approvalPolicy: "never", sandbox: "read-only",
       config: { project_doc_max_bytes: 0, web_search: "disabled", "skills.config": disabledSkills, mcp_servers: mcp } };
     const previous = this.thread;
-    if (previous?.path) {
+    if (previous?.path && previous.managedTools) {
       const settings = configuredRuntime("codex", codexDefaults(runtimeHome()));
       const relative = path.relative(path.join(settings.configPath, "sessions"), previous.path);
       const confined = relative && !path.isAbsolute(relative) && !relative.startsWith("..");
@@ -145,11 +145,11 @@ class CodexSession implements HarnessSession {
         throw error;
       });
       if (exists) {
-        this.thread = (await server.request<{ thread: Thread }>("thread/resume", { threadId: previous.id, ...safeThreadSettings })).thread;
+        this.thread = { ...(await server.request<{ thread: Thread }>("thread/resume", { threadId: previous.id, ...safeThreadSettings })).thread, managedTools: true };
         return false;
       }
     }
-    this.thread = (await server.request<{ thread: Thread }>("thread/start", { model, ...safeThreadSettings })).thread;
+    this.thread = { ...(await server.request<{ thread: Thread }>("thread/start", { model, ...safeThreadSettings, environments: [], dynamicTools: codexTools })).thread, managedTools: true };
     return this.messages.length > 0;
   }
 
@@ -166,18 +166,47 @@ class CodexSession implements HarnessSession {
       ...agentCapabilityEnvironment(this.options.projectId, "codex", this.options.conversationId ?? this.id, scope) };
   }
 
+  private async callTool(raw: unknown, environment: NodeJS.ProcessEnv, signal: AbortSignal) {
+    const request = raw as { threadId?: string; turnId?: string; callId?: string; tool?: string; namespace?: string | null; arguments?: unknown };
+    const fileTool = codexFileTools.find((item) => item.name === request?.tool);
+    const shell = request?.tool === codexShellTool.name;
+    if (!this.turnId || request?.threadId !== this.thread?.id || request?.turnId !== this.turnId || (!shell && !fileTool)
+        || (this.config.enabledTools && !this.config.enabledTools.includes(request.tool!))
+        || (request.namespace !== undefined && request.namespace !== null && request.namespace !== "functions")) {
+      return { success: false, contentItems: [{ type: "inputText", text: "This tool is not authorized for this Codex turn." }] };
+    }
+    const { cwd, projectId, conversationId = this.id } = this.options;
+    const check: Parameters<typeof callCodexShell>[3] = (input) => checkGuardian({ projectId, conversationId, harness: "codex", cwd, canReplaceTool: true, signal }, input);
+    const toolName = fileTool?.name ?? codexShellTool.name;
+    const toolCallId = request.callId;
+    const started = Date.now();
+    this.emit({ type: "toolStart", toolName, toolCallId, args: request.arguments });
+    const result = await (fileTool ? callCodexFile(fileTool.name, request.arguments, cwd, check, signal) : callCodexShell(request.arguments, cwd, environment, check, signal));
+    const text = result.contentItems.map((item) => item.text).join("\n");
+    const message: ChatMessage = { id: `${this.id}:${this.messages.length}`, role: "toolResult", text, timestamp: new Date().toISOString(), toolName, durationMs: Date.now() - started, isError: !result.success };
+    await appendCodexEntry(this.transcript!, { type: "message", message });
+    this.messages.push(message);
+    this.emit({ type: "toolEnd", toolName, toolCallId, text, isError: !result.success });
+    return result;
+  }
+
   async prompt(input: HarnessPrompt) {
     if (this.busy) throw new Error("Native Codex session is busy.");
     this.busy = true;
     this.cancelled = false;
     this.emit({ type: "agent_start" });
     let assistant = "";
+    let allowTools!: () => void;
+    const toolsReady = new Promise<void>((resolve) => { allowTools = resolve; });
+    let toolQueue = Promise.resolve();
     try {
       await this.preflight();
       const model = this.model!.resolvedModelId ?? this.model!.id;
       let complete!: (completion: Completion) => void;
       const completion = new Promise<Completion>((resolve) => { complete = resolve; });
-      const server = this.server = await startCodex(this.options.cwd, this.environment(), (method, raw) => {
+      const environment = this.environment();
+      const abort = this.toolAbort = new AbortController();
+      const server = this.server = await startCodex(this.options.cwd, environment, (method, raw) => {
         const params = raw as { threadId?: string; delta?: string; turn?: Turn };
         if (params.threadId !== this.thread?.id) return;
         if (method === "item/agentMessage/delta" && typeof params.delta === "string") {
@@ -186,8 +215,16 @@ class CodexSession implements HarnessSession {
         }
         if (method === "item/reasoning/summaryTextDelta" && typeof params.delta === "string") this.emit({ type: "thinkingDelta", text: params.delta });
         if (method === "turn/completed" && params.turn) complete(params as Completion);
+      }, (params) => {
+        const result = toolQueue.then(async () => {
+          await toolsReady;
+          if (abort.signal.aborted) return { success: false, contentItems: [{ type: "inputText", text: "This turn has stopped." }] };
+          return this.callTool(params, environment, abort.signal);
+        });
+        toolQueue = result.then(() => undefined, () => undefined);
+        return result;
       });
-      await server.initialize();
+      await server.initialize(true);
       const handoff = await this.openThread(server, model);
       const threadId = this.thread!.id;
       const outgoing = handoff ? buildHandoffContext(this.messages) + input.text : input.text;
@@ -202,7 +239,7 @@ class CodexSession implements HarnessSession {
       await input.beforeStart?.();
       if (this.cancelled) throw new Error("Codex turn interrupted.");
       if (server.child.pid) input.onProcess?.(server.child.pid, true);
-      const { turn } = await server.request<{ turn: Turn }>("turn/start", { threadId, model,
+      const { turn } = await server.request<{ turn: Turn }>("turn/start", { threadId, model, environments: [],
         effort: this.config.reasoning === "off" ? undefined : this.config.reasoning,
         input: [{ type: "text", text, text_elements: [] }, ...(input.images ?? []).map((image) => ({ type: "image", url: `data:${image.mimeType};base64,${image.data}` }))],
       });
@@ -210,15 +247,19 @@ class CodexSession implements HarnessSession {
       await this.recordMessage("user", stripHandoffEnvelope(input.text));
       const native = this.thread?.path ? this.thread : (await server.request<{ thread: Thread }>("thread/read", { threadId })).thread;
       if (!native.path) throw new Error("Codex did not persist the accepted turn's thread.");
-      await appendCodexEntry(this.transcript, { type: "thread", threadId, nativePath: native.path });
-      this.thread = native;
+      await appendCodexEntry(this.transcript, { type: "thread", threadId, nativePath: native.path, managedTools: true });
+      this.thread = { ...native, managedTools: true };
       input.onStarted?.();
+      allowTools();
       if (this.cancelled) await this.interrupt();
       const finished = await Promise.race([completion, server.closed.then(() => { throw new Error("Codex app server exited before the turn finished."); })]);
       if (finished.turn.id !== turn.id) throw new Error("Codex completed an unexpected turn.");
       if (assistant) await this.recordMessage("assistant", assistant);
       if (finished.turn.status !== "completed") throw new Error(finished.turn.error?.message ?? `Codex turn ${finished.turn.status}.`);
     } finally {
+      this.toolAbort?.abort();
+      allowTools();
+      this.toolAbort = undefined;
       try { await this.server?.stop(); }
       finally {
         this.server = undefined;
@@ -237,16 +278,16 @@ class CodexSession implements HarnessSession {
       await this.interrupting;
     }
   }
-  async cancel() { this.cancelled = true; await this.interrupt(); }
-  async stopForUpdate() { this.cancelled = true; await this.server?.stop(); }
+  async cancel() { this.cancelled = true; this.toolAbort?.abort(); await this.interrupt(); }
+  async stopForUpdate() { this.cancelled = true; this.toolAbort?.abort(); await this.server?.stop(); }
   async configure(settings: HarnessModelSettings) {
     if (this.busy) throw new Error("Native Codex session is busy.");
     this.model = await modelSettings(settings);
     if (this.transcript) await appendCodexEntry(this.transcript, { type: "settings", settings });
     this.config = { ...settings };
   }
-  tools() { return []; }
-  async setTools(names: string[]) { if (names.length) throw new Error("Native Codex tool selection is not available in the preview."); }
+  tools() { return codexTools.map(({ name, description }) => ({ name, description, active: !this.config.enabledTools || this.config.enabledTools.includes(name) })); }
+  async setTools(names: string[]) { await this.configure({ ...this.config, enabledTools: names }); }
   async setSafeguards() { throw new Error("Native Codex cannot change sandbox safeguards in the preview."); }
   async compact(instructions?: string, beforeStart?: () => Promise<void>) {
     if (instructions?.trim()) throw new Error("Native Codex compaction does not accept custom instructions.");
@@ -263,8 +304,8 @@ class CodexSession implements HarnessSession {
         const params = raw as Completion;
         if (params.threadId !== this.thread?.id) return;
         if (method === "turn/completed") complete(params.turn);
-      });
-      await server.initialize();
+      }, async () => { throw new Error("Codex compaction cannot run tools."); });
+      await server.initialize(true);
       if (await this.openThread(server, this.model!.resolvedModelId ?? this.model!.id)) throw new Error("Resume this Codex conversation on this node before compacting it.");
       await beforeStart?.();
       await server.request("thread/compact/start", { threadId: this.thread!.id });
