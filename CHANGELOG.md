@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.24 — 2026-12-12
+
+- **Machines drop worktrees other machines removed:** removing a worktree leaves a small retirement note that tells every other machine to delete its copy. Machines that never opened that worktree skipped downloading these notes, like the rest of an unused worktree, so their copies stayed. The Mac had none of the homeserver's 541 notes and still listed hundreds of finished automation worktrees. The notes now reach every machine, and the leftover copies go at the next cleanup.
+
 ## 2.368.23 — 2026-12-12
 
 - **Less load in the minutes after an update:**
