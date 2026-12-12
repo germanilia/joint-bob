@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.368.32
+
+- Give the Codex preview Joint Bob’s supervised shell, project file tools, scoped skills and managed MCP. Check managed tool calls and results with Guardian.
+- Finish file-sync listings across a bulk-forget page and keep teams with Bob off in their Inbox folders.
+
 ## 2.368.31 — 2026-12-12
 
 - **Workspace cleanup works on machines whose worktrees are on another disk:** releasing a workspace moves its files into a recovery folder, which failed with "cross-device link not permitted" where the worktrees folder is on a different disk than the data folder (the homeserver). The recovery folder now sits next to the worktrees there.
