@@ -3,6 +3,7 @@ import { resolveDataDirectory } from "./data-directory.js";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { openNodeDatabase } from "./node-database.js";
+import { untilNextWrite } from "./sqlite-generation.js";
 import type { ConversationEngine } from "./conversation-ownership.js";
 import { enqueueReplicationEvent, ensureReplicationSchema, type ReplicationEvent } from "./replication.js";
 import { dropConversationGrantsInDatabase } from "./browser-store.js";
@@ -333,8 +334,16 @@ export async function conversationBelongsElsewhere(projectId: string, engine: Co
   return rows.length > 0 && !rows.some((entry) => entry.project_id === projectId);
 }
 
-export async function listConversationRecords(projectId: string): Promise<ConversationRecord[]> {
-  return ((await database()).prepare("SELECT * FROM conversation_records WHERE project_id = ? ORDER BY updated_at DESC").all(projectId) as Record<string, unknown>[]).map(row);
+/**
+ * Every record of a project, newest first, kept until conversation_records changes. Each list build, and each
+ * worktree's cleanup check, read and built all of them: about 1.6 million records an hour on the Mac (2026-12-12;
+ * 3,631 records times 317 worktrees in one project alone), and the garbage collector paused the server for over a
+ * second to clear them away. Callers share the answer, so they must not change it.
+ */
+export async function listConversationRecords(projectId: string): Promise<readonly Readonly<ConversationRecord>[]> {
+  const db = await database();
+  return untilNextWrite(db, `conversation-records.list:${projectId}`, () =>
+    (db.prepare("SELECT * FROM conversation_records WHERE project_id = ? ORDER BY updated_at DESC").all(projectId) as Record<string, unknown>[]).map(row));
 }
 
 /** Every segment of one logical conversation, oldest segment first. */

@@ -35,13 +35,16 @@ type Row = { projectId: string; projectName: string; workspaceId: string; name: 
 type Recovery = { projectId: string; workspaceId: string; name: string; ref: string; base: string; savedAt: string };
 
 
-/** Read local membership and liveness. Remote holders run the same check on their own copy. */
-export async function workspaceCleanupCheck(project: ProjectRecord, tree: ProjectWorktree, now = Date.now()) {
+/** Read local membership and liveness. Remote holders run the same check on their own copy.
+    `index`: the project's worktree conversation index, read once for a run's first pass over its worktrees. Reading it
+    checks every worktree folder of the project, about 950 stats per check for the Mac's 317-worktree project (2026-12-12).
+    The check made before a workspace is released reads it afresh. */
+export async function workspaceCleanupCheck(project: ProjectRecord, tree: ProjectWorktree, now = Date.now(), index?: Map<string, ProjectWorktree>) {
   await assertProjectEditable(project);
   const open = () => terminalOpenIn(tree.path) || worktreeIntegrationPending(project.id, tree.id) || [...harnessSessions.values()].some(({ cwd }) => cwd === tree.path || cwd.startsWith(`${tree.path}${path.sep}`));
   if (open()) return { reason: 'Work in progress' };
-  const [index, records] = await Promise.all([worktreeConversationIndex(project.id), listConversationRecords(project.id)]);
-  const members = new Set([...index].filter(([, item]) => item.id === tree.id).map(([key]) => key));
+  const [conversations, records] = await Promise.all([index ?? worktreeConversationIndex(project.id), listConversationRecords(project.id)]);
+  const members = new Set([...conversations].filter(([, item]) => item.id === tree.id).map(([key]) => key));
   for (const row of records) if (row.worktree?.id === tree.id) members.add(`${row.engine}:${row.sessionId}`);
   const logical = new Set(records.filter(row => members.has(`${row.engine}:${row.sessionId}`)).map(row => row.conversationId ?? row.sessionId));
   let related: typeof records = [], segments = new Set<string>(), ids = new Set<string>();
@@ -113,13 +116,13 @@ export function workspaceCleanupHistory(projectIds: Set<string>) {
   return { lastRun: last && { finishedAt: last.finishedAt, rows: (JSON.parse(last.outcome) as Row[]).filter(row => projectIds.has(row.projectId)) }, saved: saved.filter(row => projectIds.has(row.projectId)) };
 }
 
-async function evaluate(project: ProjectRecord, tree: ProjectWorktree, mode: 'preview' | 'manual' | 'scheduled'): Promise<Row> {
+async function evaluate(project: ProjectRecord, tree: ProjectWorktree, mode: 'preview' | 'manual' | 'scheduled', index: () => Promise<Map<string, ProjectWorktree>>): Promise<Row> {
   const row = { projectId: project.id, projectName: project.name, workspaceId: tree.id, name: tree.name };
   const keep = (detail: string): Row => ({ ...row, status: 'kept', detail });
   try {
     if (localWorkspaceState(project.id,tree.id)?.fenced) return keep('Local copy released or awaiting recovery');
     if (await projectFilesEngine(project.id) !== 'builtin') return keep('Workspace sync unavailable');
-    const check = await workspaceCleanupCheck(project, tree);
+    const check = await workspaceCleanupCheck(project, tree, Date.now(), await index());
     if (!check.changes) return keep(check.reason);
     const refusal = await worktreeSweepRefusal(project.id,tree,{requirePeerCheck:true});
     if (refusal) return keep(refusal);
@@ -153,7 +156,9 @@ async function scan(projects: ProjectRecord[], mode: 'preview' | 'manual' | 'sch
   for (const project of projects) {
     try {
       await withProjectRuntime(project.id, async () => {
-        for (const workspace of await listProjectWorktrees(project.id)) rows.push(await evaluate(project, workspace, mode));
+        let index: Promise<Map<string, ProjectWorktree>> | undefined;
+        const firstPass = () => index ??= worktreeConversationIndex(project.id).catch((error: unknown) => { index = undefined; throw error; });
+        for (const workspace of await listProjectWorktrees(project.id)) rows.push(await evaluate(project, workspace, mode, firstPass));
       });
     } catch (error) {
       console.warn('Workspace cleanup could not scan a project', project.id, error);
