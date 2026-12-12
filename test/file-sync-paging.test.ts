@@ -216,6 +216,33 @@ test("more forget records than a page carries: that page is served the old way, 
   assert.equal(served.prunedBelow, db.share(SHARE)!.maxSeq);
 });
 
+test("a listing that crosses a page served the old way finishes: what was forgotten before it began cannot be stale", async (t) => {
+  // 2026-12-12: a mass forget (more records than a page carries, all at one seq) sat inside the window of one page of a 5-million-row
+  // listing. That page names the tombstone watermark, above the records watermark of the listing's first page, so the listing reset
+  // itself there and started over, for ever.
+  const s = setup(t);
+  const a = s.node("node-a", ["node-b"]);
+  const b = s.node("node-b", ["node-a"]);
+  write(a.root, ["1.txt", "2.txt"]);
+  await a.configure();
+  await a.scan();
+  const db = a.core.db;
+  db.writeTx(() => {
+    const seq = db.share(SHARE)!.maxSeq + 1;
+    for (let i = 0; i <= FORGET_LIMIT; i++) db.putForgotten(SHARE, `gone/${i}.txt`, seq, 1);
+    db.updateShare(SHARE, { maxSeq: seq, prunedBelow: seq });
+  });
+  write(a.root, ["4.txt", "5.txt", "6.txt", "7.txt"]);
+  await a.scan();
+  await b.configure();
+  await b.scan();
+  await s.quiesce();
+  const listed = b.core.db.remoteAfter(SHARE, "node-a", "", 100).map((row) => row.path);
+  assert.deepEqual(listed, ["1.txt", "2.txt", "4.txt", "5.txt", "6.txt", "7.txt"]);
+  assert.equal(b.core.db.cursor(SHARE, "node-a")?.listed, true);
+  assert.equal(s.pages.filter((entry) => entry.from === "node-b" && entry.since === 0).length, 1, "listed from the start once");
+});
+
 test("a cursor below prunedBelow resets the peer's rows and pulls from 0, so a pruned delete is not missed", async (t) => {
   const s = setup(t);
   const a = s.node("node-a", ["node-b", "node-c"], { scanner: { tombstoneRetentionMs: 0 } });

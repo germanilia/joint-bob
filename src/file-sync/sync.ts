@@ -412,7 +412,9 @@ interface PeerState {
 
 interface Notice { projectId: string; kind: string; indexId: string; maxSeq: number; rulesHash: string }
 
-interface PullState { peer: string; key: string; running?: Promise<void>; dirty: boolean; urgent: boolean; reset: boolean; attempts: number; retry?: Timer }
+interface PullState { peer: string; key: string; running?: Promise<void>; dirty: boolean; urgent: boolean; reset: boolean; attempts: number; retry?: Timer;
+  /** While a listing from 0 runs: the maxSeq its first page named. Kept in memory only; a restart resumes without it (and resets as before). */
+  listingBase?: number }
 
 class Fetched { constructor(readonly status: number, readonly headers: Record<string, string>, readonly bytes: Buffer, readonly route?: "direct" | "relay") {} }
 
@@ -988,6 +990,7 @@ export class SyncLayer {
       if (this.closed || !state.present || state.capability === "incapable" || !share || !share.spec.peers.includes(peer) || this.isExcluded(key, peer)) return;
       if (pull.reset) {
         pull.reset = false;
+        pull.listingBase = undefined;
         need.resetPeer(key, peer);
         need.syncComparison(key, peer);
       }
@@ -1012,8 +1015,10 @@ export class SyncLayer {
       try {
         page = await decodeIndexPage(fetched.bytes);
         if (this.closed) return;
-        const stored = await need.storeRemote(key, peer, since, page);
+        const stored = await need.storeRemote(key, peer, since, page, pull.listingBase);
         if (stored.restart) continue;
+        if (since === 0) pull.listingBase = page.maxSeq;
+        if (!page.more) pull.listingBase = undefined;
       } catch (error) {
         if (this.closed) return;
         this.pullFailed(pull, (error as Error).message);
