@@ -157,6 +157,7 @@ export function browserLaunchArguments(platform = process.platform): string[] {
 const readOnly = new Set(["snapshot", "screenshot", "wait", "loginForm"]);
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const defaultIdleTimeoutMs = 2 * 60 * 60 * 1000;
+const unusedSessionRetentionMs = 48 * 60 * 60 * 1000;
 
 /** The account a profile's browser runs as: its home project's own, like that project's
     agents. A profile kept for a project this machine doesn't hold is the admin's. */
@@ -214,7 +215,10 @@ export class BrowserRuntime {
   constructor(private readonly options: { capability?: () => Promise<BrowserCapability>; idleTimeoutMs?: number; chooseLoginStep?: LoginStepChooser } = {}) {
     this.idleTimeoutMs = options.idleTimeoutMs ?? defaultIdleTimeoutMs;
     if (!Number.isFinite(this.idleTimeoutMs) || this.idleTimeoutMs <= 0) throw new Error("Browser idle timeout must be positive");
-    this.idleTimer = setInterval(() => this.expireIdleSessions(), Math.min(this.idleTimeoutMs, 60_000));
+    this.idleTimer = setInterval(() => {
+      this.expireIdleSessions();
+      void this.pruneUnusedSessions();
+    }, Math.min(this.idleTimeoutMs, 60_000));
     this.idleTimer.unref();
   }
 
@@ -223,6 +227,7 @@ export class BrowserRuntime {
   }
 
   private async restore(): Promise<void> {
+    const pruning = this.pruneUnusedSessions();
     const recoverable = this.store.list().filter(row => row.restoreOnRestart && row.profileId && !profileLeases.has(profileDirectory(row.profileId)));
     const cutoff = Date.now() - this.idleTimeoutMs;
     // Idle time counts from the last use, not from the last restart.
@@ -253,7 +258,7 @@ export class BrowserRuntime {
       })().finally(() => { this.recoveries.delete(row.id); this.restoredUse.delete(row.id); });
       this.recoveries.set(row.id, job);
     }
-    await Promise.all(this.recoveries.values());
+    await Promise.all([pruning, ...this.recoveries.values()]);
   }
 
   /** Conversations with a team task under way: their browsers are not up for grabs. */
@@ -562,16 +567,18 @@ export class BrowserRuntime {
   // restore are gone before the history disappears.
   async forget(id: string): Promise<void> {
     void this.ready();
-    const job = this.creates.then(async () => {
-      if (this.sessions.has(id) || this.recoveries.has(id)) throw new Error("Close the browser before removing its session");
-      const root = path.resolve(this.root);
-      const sessionDir = path.resolve(root, id);
-      if (!sessionDir.startsWith(`${root}${path.sep}`)) throw new Error("Invalid browser session ID");
-      this.store.forget(id);
-      await rm(sessionDir, { recursive: true, force: true });
-    });
+    const job = this.creates.then(() => this.removeSessionHistory(id));
     this.creates = job.catch(() => {});
     return job;
+  }
+
+  private async removeSessionHistory(id: string): Promise<void> {
+    if (this.sessions.has(id) || this.recoveries.has(id)) throw new Error("Close the browser before removing its session");
+    const root = path.resolve(this.root);
+    const sessionDir = path.resolve(root, id);
+    if (!sessionDir.startsWith(`${root}${path.sep}`)) throw new Error("Invalid browser session ID");
+    this.store.forget(id);
+    await rm(sessionDir, { recursive: true, force: true });
   }
 
   async download(id: string, downloadId: string): Promise<{ path: string; name: string }> {
@@ -1114,7 +1121,9 @@ export class BrowserRuntime {
     const disconnect = () => {
       drag?.cancel();
       const previous = this.captureWidth(session);
-      if (session.viewers.delete(ws) && (!session.viewers.size || this.captureWidth(session) !== previous)) this.restartStream(session);
+      if (!session.viewers.delete(ws)) return;
+      if (!session.stopped) this.used(session);
+      if (!session.viewers.size || this.captureWidth(session) !== previous) this.restartStream(session);
     };
     ws.on("close", disconnect);
     ws.on("error", disconnect);
@@ -1246,6 +1255,24 @@ export class BrowserRuntime {
       if (session.stopped || session.restoring || session.viewers.size || session.activeOperations || session.lastActivityAt > cutoff) continue;
       void this.stop(session, "interrupted", "Browser session was idle; reopen its saved profile explicitly.", false)
         .catch(error => console.error("Failed to close idle browser session", { sessionId: session.id, error: message(error) }));
+    }
+  }
+
+  private async pruneUnusedSessions(): Promise<void> {
+    try {
+      const rows = this.store.unusedBefore(Date.now() - unusedSessionRetentionMs);
+      await Promise.all(rows.map(async row => {
+        // The two-hour idle sweep closes live contexts, including ones that just
+        // crossed the retention cutoff. Never erase a context still in use or launching.
+        if (this.sessions.has(row.id) || this.recoveries.has(row.id)) return;
+        if (row.state === "running" || row.restoreOnRestart) {
+          if (row.profileId && profileLeases.has(profileDirectory(row.profileId))) return;
+          this.store.finish(row.id, "closed");
+        }
+        await this.removeSessionHistory(row.id);
+      }));
+    } catch (error) {
+      console.error("Failed to remove unused browser sessions", message(error));
     }
   }
 

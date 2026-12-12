@@ -104,6 +104,7 @@ export class BrowserStore {
       this.addColumn("browser_sessions", "workspaceId", "TEXT");
       this.addColumn("browser_sessions", "accessNodeId", "TEXT");
       this.addColumn("browser_sessions", "activeAt", "TEXT");
+      this.db.exec("CREATE INDEX IF NOT EXISTS browser_sessions_last_use ON browser_sessions (COALESCE(activeAt, updatedAt))");
       this.db.exec(`DROP INDEX IF EXISTS browser_profile_grant_identity;
         CREATE UNIQUE INDEX IF NOT EXISTS browser_profile_grant_targets ON browser_profile_grants(profileId, scope, ${grantTargets.map(column => `ifnull(${column}, '')`).join(", ")})`);
       this.addColumn("browser_sessions", "restoreOnRestart", "INTEGER NOT NULL DEFAULT 0");
@@ -198,7 +199,7 @@ export class BrowserStore {
   }
 
   interruptRunning(protectedProfiles: string[] = []): void {
-    this.db.prepare(`UPDATE browser_sessions SET state = 'interrupted', updatedAt = ?, error = ? WHERE state = 'running'${protectedProfiles.length ? ` AND (profileId IS NULL OR profileId NOT IN (${protectedProfiles.map(() => "?").join(",")}))` : ""}`)
+    this.db.prepare(`UPDATE browser_sessions SET state = 'interrupted', activeAt = COALESCE(activeAt, updatedAt), updatedAt = ?, error = ? WHERE state = 'running'${protectedProfiles.length ? ` AND (profileId IS NULL OR profileId NOT IN (${protectedProfiles.map(() => "?").join(",")}))` : ""}`)
       .run(new Date().toISOString(), "Browser node stopped. Explicitly restart the session; saved profiles can restore login, not in-flight execution.", ...protectedProfiles);
     this.db.prepare("UPDATE browser_downloads SET error = 'Download interrupted by node restart' WHERE ready = 0 AND error IS NULL").run();
 
@@ -293,12 +294,18 @@ export class BrowserStore {
     return rows.map(row => this.record(row));
   }
 
+  unusedBefore(cutoff: number): BrowserSessionRecord[] {
+    const rows = this.db.prepare("SELECT * FROM browser_sessions WHERE COALESCE(activeAt, updatedAt) < ?")
+      .all(new Date(cutoff).toISOString()) as unknown as SessionRow[];
+    return rows.map(row => this.record(row));
+  }
+
   setRestoreIntent(id: string, restoreOnRestart: boolean): void {
     this.db.prepare("UPDATE browser_sessions SET restoreOnRestart = ? WHERE id = ?").run(restoreOnRestart ? 1 : 0, id);
   }
 
   finish(id: string, state: "closed" | "interrupted", error?: string, restoreOnRestart = false): void {
-    this.db.prepare("UPDATE browser_sessions SET state = ?, error = ?, restoreOnRestart = ?, updatedAt = ? WHERE id = ?").run(state, error ?? null, restoreOnRestart ? 1 : 0, new Date().toISOString(), id);
+    this.db.prepare("UPDATE browser_sessions SET state = ?, error = ?, restoreOnRestart = ?, activeAt = COALESCE(activeAt, updatedAt), updatedAt = ? WHERE id = ?").run(state, error ?? null, restoreOnRestart ? 1 : 0, new Date().toISOString(), id);
   }
 
   // Removes a stopped session record and its download history. A running or
