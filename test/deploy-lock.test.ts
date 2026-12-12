@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -20,7 +20,7 @@ function watcher(t: { after(run: () => void): void }) {
   git("init", "-q");
   git("commit", "-q", "--allow-empty", "-m", "release");
   const commit = git("rev-parse", "HEAD");
-  const run = () => spawnSync("bash", [path.join(repo, "scripts", "wait-for-main-and-deploy.sh"), commit, repo], { encoding: "utf8", env: { ...process.env, HOME: home, JOINT_BOB_DEPLOY_LOCK_WAIT_SECONDS: "2" } });
+  const run = () => spawnSync("bash", [path.join(repo, "scripts", "wait-for-main-and-deploy.sh"), commit, repo], { encoding: "utf8", env: { ...process.env, HOME: home, JOINT_BOB_DEPLOY_LOCK_WAIT_SECONDS: "2", JOINT_BOB_DEPLOY_SETTLE_SECONDS: "0" } });
   const installs = () => existsSync(path.join(home, "installed.log")) ? readFileSync(path.join(home, "installed.log"), "utf8").trim().split("\n") : [];
   return { lock, run, installs, hold: (holder?: string) => { mkdirSync(lock); if (holder) writeFileSync(path.join(lock, "holder"), `${holder}\n`); } };
 }
@@ -88,9 +88,62 @@ test("a busy deployment that a push from another machine replaced deploys the ne
     `if [ "$1" = "${first}" ]; then git ${gitArgs.map((arg) => `'${arg}'`).join(" ")} commit -q --allow-empty -m "newer release"; exit 75; fi`,
   ].join("\n") + "\n");
   chmodSync(path.join(repo, "scripts", "deploy-installed-nodes.sh"), 0o755);
-  const result = spawnSync("bash", [path.join(repo, "scripts", "wait-for-main-and-deploy.sh"), first, repo], { encoding: "utf8", env: { ...process.env, HOME: home, JOINT_BOB_DEPLOY_LOCK_WAIT_SECONDS: "2", JOINT_BOB_DEPLOY_RETRY_SECONDS: "1" } });
+  const result = spawnSync("bash", [path.join(repo, "scripts", "wait-for-main-and-deploy.sh"), first, repo], { encoding: "utf8", env: { ...process.env, HOME: home, JOINT_BOB_DEPLOY_LOCK_WAIT_SECONDS: "2", JOINT_BOB_DEPLOY_RETRY_SECONDS: "1", JOINT_BOB_DEPLOY_SETTLE_SECONDS: "0" } });
   assert.equal(result.status, 0, result.stderr);
   const newer = git("rev-parse", "HEAD");
   assert.match(result.stdout, /has no deployment here; deploying it instead/);
   assert.deepEqual(readFileSync(path.join(home, "installed.log"), "utf8").trim().split("\n"), [first, newer], "the newer release is deployed");
+});
+
+// 2026-12-12: every push deployed at once, so the Mac restarted four times in 100 minutes and spent
+// 10-15 minutes catching up after each. A deployment waits until main has been quiet.
+test("a push deploys only once main has been quiet, and a push meanwhile is deployed instead of it", { skip: process.platform === "win32" }, async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "jb-deploy-settle-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, "home"), repo = path.join(root, "repo");
+  mkdirSync(path.join(home, ".joint-bob"), { recursive: true });
+  mkdirSync(path.join(repo, "scripts"), { recursive: true });
+  copyFileSync("scripts/wait-for-main-and-deploy.sh", path.join(repo, "scripts", "wait-for-main-and-deploy.sh"));
+  writeFileSync(path.join(repo, "scripts", "deploy-installed-nodes.sh"), `#!/usr/bin/env bash\necho "$1 $(date +%s)" >> "$HOME/installed.log"\n`);
+  chmodSync(path.join(repo, "scripts", "deploy-installed-nodes.sh"), 0o755);
+  const git = (...args: string[]) => { const result = spawnSync("git", ["-c", "init.defaultBranch=main", "-c", "user.email=test@example.invalid", "-c", "user.name=Test", "-C", repo, ...args], { encoding: "utf8" }); assert.equal(result.status, 0, result.stderr); return result.stdout.trim(); };
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "first push");
+  const first = git("rev-parse", "HEAD");
+  const env = { ...process.env, HOME: home, JOINT_BOB_DEPLOY_LOCK_WAIT_SECONDS: "2", JOINT_BOB_DEPLOY_SETTLE_SECONDS: "3", JOINT_BOB_DEPLOY_SETTLE_POLL_SECONDS: "1" };
+  const watch = (commit: string) => new Promise<{ status: number | null; stdout: string; startedAt: number }>((resolve) => {
+    const startedAt = Date.now() / 1000;
+    const child = spawn("bash", [path.join(repo, "scripts", "wait-for-main-and-deploy.sh"), commit, repo], { env });
+    let stdout = "";
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stderr.on("data", (chunk) => { stdout += chunk; });
+    child.on("close", (status) => resolve({ status, stdout, startedAt }));
+  });
+  const installs = () => existsSync(path.join(home, "installed.log")) ? readFileSync(path.join(home, "installed.log"), "utf8").trim().split("\n").map((line) => line.split(" ")) : [];
+
+  // A merge on GitHub lands during the wait: no watcher of its own, so this one deploys it, after main is quiet again.
+  const running = watch(first);
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  git("commit", "-q", "--allow-empty", "-m", "merged meanwhile");
+  const merged = git("rev-parse", "HEAD");
+  const adopted = await running;
+  assert.equal(adopted.status, 0, adopted.stdout);
+  assert.match(adopted.stdout, /deploying it instead/);
+  assert.deepEqual(installs().map(([commit]) => commit), [merged], "one deployment, of the newest push");
+  assert.ok(Number(installs()[0][1]) - adopted.startedAt >= 4, "not before main had been quiet for the settle time after the merge");
+
+  // A newer push with a watcher of its own: this one stops and deploys nothing.
+  git("commit", "-q", "--allow-empty", "-m", "second push");
+  const second = git("rev-parse", "HEAD");
+  const waiting = watch(second);
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  git("commit", "-q", "--allow-empty", "-m", "third push");
+  const third = git("rev-parse", "HEAD");
+  // "; true" keeps bash from replacing itself with sleep, which would drop the name pgrep looks for.
+  const other = spawn("bash", ["-c", "sleep 6; true", `wait-for-main-and-deploy.sh ${third}`]);
+  t.after(() => { other.kill(); });
+  const replaced = await waiting;
+  assert.equal(replaced.status, 0, replaced.stdout);
+  assert.match(replaced.stdout, /A newer push replaced/);
+  assert.deepEqual(installs().map(([commit]) => commit), [merged], "the second push deployed nothing");
 });

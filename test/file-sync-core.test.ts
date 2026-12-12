@@ -378,6 +378,7 @@ test("the per-directory, per-path and per-need queries seek instead of reading t
     children: /^SEARCH entries USING INDEX entries_parent \(share=\? AND parent=\?\)$/,
     descendants: /^SEARCH entries USING PRIMARY KEY \(share=\? AND path>\? AND path<\?\)$/,
     entriesSince: /^SEARCH entries USING INDEX entries_seq \(share=\? AND seq>\?\)$/,
+    prunableTombstones: /^SEARCH entries USING COVERING INDEX entries_tombstones \(share=\? AND seq<\?\)$/,
     liveBelow: /^SEARCH entries USING PRIMARY KEY \(share=\? AND path>\? AND path<\?\)$/,
     childPaths: /^SEARCH entries USING INDEX entries_parent \(share=\? AND parent=\?\)$/,
     movesFrom: /^SEARCH need USING INDEX need_from \(share=\? AND from_path=\?\)$/,

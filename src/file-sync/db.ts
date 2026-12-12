@@ -115,8 +115,14 @@ export interface ShadowCleanRow { peer: string; cleanSince: number | null; diffe
  * - need_retry: when the next need row waiting for a retry is due (need.ts nextNeeds, twice a transfer pass), from the
  *   rows that wait alone. 2026-12-12 the Mac's need table held 355,000 rows, nearly all with next_at 0, and every pass
  *   read all of them.
+ * - entries_tombstones: a share's tombstones in sequence order, with when each was deleted (scanner pruneTombstones,
+ *   on every full scan). Through entries_seq the prune read every row of the share, live ones included, to find the few
+ *   it could drop: on 2026-12-12 that was 21 s for one share of 1.1 million rows that had none to drop. It took a third of
+ *   the worker's time in the restart catch-up, which a restart repeats for every share. Through this index it takes under
+ *   a millisecond. The first open builds it once: about a minute on the Mac's 3 million rows.
  */
-export const SPEED_INDEXES = "CREATE INDEX IF NOT EXISTS need_retry ON need(next_at) WHERE next_at > 0;";
+export const SPEED_INDEXES = `CREATE INDEX IF NOT EXISTS need_retry ON need(next_at) WHERE next_at > 0;
+  CREATE INDEX IF NOT EXISTS entries_tombstones ON entries(share, seq, deleted_at) WHERE deleted = 1;`;
 
 export const MIGRATIONS: ReadonlyArray<string> = [
   // 1: the full §4 schema, plus fs_mtime_ms (touch detection), rules_hash and the pending root identity.
@@ -321,6 +327,8 @@ export const HOT_QUERIES = {
   children: `SELECT ${ENTRY_COLUMNS} FROM entries INDEXED BY entries_parent WHERE share = ? AND parent = ?`,
   descendants: `SELECT ${ENTRY_COLUMNS} FROM entries WHERE share = ? AND path >= ? AND path < ?`,
   entriesSince: `SELECT ${ENTRY_COLUMNS} FROM entries INDEXED BY entries_seq WHERE share = ? AND seq > ? ORDER BY seq LIMIT ?`,
+  /** Run by every full scan of every share: from the tombstones alone, never the live rows. */
+  prunableTombstones: "SELECT path, seq FROM entries INDEXED BY entries_tombstones WHERE share = ? AND deleted = 1 AND seq <= ? AND deleted_at IS NOT NULL AND deleted_at <= ? ORDER BY seq LIMIT ?",
   liveBelow: "SELECT 1 FROM entries WHERE share = ? AND path >= ? AND path < ? AND deleted = 0 LIMIT 1",
   /** Live names of one folder without decoding rows (apply's darwin case check, once per folder and batch). */
   childPaths: "SELECT path FROM entries INDEXED BY entries_parent WHERE share = ? AND parent = ? AND deleted = 0",
@@ -625,8 +633,7 @@ export class FileSyncDb {
   /** Tombstones that may be pruned: acknowledged by every eligible peer and old enough (§5.2.8). */
   /** The oldest of them by seq, `limit` at most: a worktrees share can hold most of a million (806,507 on 2026-11-10, 305 MB as one array). */
   prunableTombstones(share: string, maxSeq: number, deletedBefore: number, limit: number): Array<{ path: string; seq: number }> {
-    return this.statement("SELECT path, seq FROM entries INDEXED BY entries_seq WHERE share = ? AND deleted = 1 AND seq <= ? AND deleted_at IS NOT NULL AND deleted_at <= ? ORDER BY seq LIMIT ?")
-      .all(share, maxSeq, deletedBefore, limit) as Array<{ path: string; seq: number }>;
+    return this.statement(HOT_QUERIES.prunableTombstones).all(share, maxSeq, deletedBefore, limit) as Array<{ path: string; seq: number }>;
   }
 
   acks(share: string): Array<{ peer: string; indexId: string; seq: number }> {
