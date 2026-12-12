@@ -500,7 +500,7 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     return body.result;
   }
   function sendInput(command) {
-    const fromFrame = ["click", "viewerDrag", "key", "text", "scroll"].includes(command.action);
+    const fromFrame = ["click", "key", "text", "scroll"].includes(command.action);
     if (fromFrame ? !canType() : !canInput()) return;
     // Never queue disconnected input or grow an unbounded send buffer. The user
     // must retry, rather than have a delayed click land on a different page.
@@ -793,30 +793,40 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     if (event.pointerType === "touch" || !canType() || !frameSize) return;
     event.preventDefault();
     screen.setPointerCapture(event.pointerId);
-    drag = { id: event.pointerId, socket, frame: frameSize, x: event.clientX, y: event.clientY, points: [framePoint(event)] };
+    drag = { id: event.pointerId, socket, frame: frameSize, x: event.clientX, y: event.clientY, start: framePoint(event), started: false };
   });
-  function recordDragPoint(event) {
+  function sendDrag(phase, fields = {}) {
+    if (drag.socket.readyState === WebSocket.OPEN) drag.socket.send(JSON.stringify({ type: "browserDrag", phase, ...fields }));
+  }
+  function cancelDrag() {
+    if (drag?.started) sendDrag("cancel");
+    drag = null;
+  }
+  function moveDrag(event) {
     if (drag?.id !== event.pointerId) return;
     if (!canType() || !frameSize || drag.socket !== socket || drag.frame.pageId !== frameSize.pageId || drag.frame.width !== frameSize.width || drag.frame.height !== frameSize.height) {
-      drag = null;
       suppressDragClick = true;
+      cancelDrag();
       return;
     }
-    if (!suppressDragClick && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
-    suppressDragClick = true;
-    // Send one bounded gesture on release, so a disconnect can't leave the remote button held.
-    if (drag.points.length === 64) drag.points = drag.points.filter((_, i) => i % 2 === 0);
-    drag.points.push(framePoint(event));
+    if (!drag.started) {
+      if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
+      suppressDragClick = true;
+      if (socket.bufferedAmount > 64 * 1024) { error("Viewer connection is busy. Try that action again."); cancelDrag(); return; }
+      sendDrag("start", { expectedPageId: drag.frame.pageId, point: drag.start });
+      drag.started = true;
+    }
+    // Drop stale moves under backpressure, but always deliver the final position and release.
+    if (socket.bufferedAmount <= 64 * 1024) sendDrag("move", { point: framePoint(event) });
   }
-  screen.addEventListener("pointermove", recordDragPoint);
+  screen.addEventListener("pointermove", moveDrag);
   screen.addEventListener("pointerup", (event) => {
-    recordDragPoint(event);
+    moveDrag(event);
     if (drag?.id !== event.pointerId) return;
-    const { frame, points } = drag;
+    if (drag.started) sendDrag("end", { point: framePoint(event) });
     drag = null;
-    if (points.length > 1) sendInput({ action: "viewerDrag", expectedPageId: frame.pageId, points });
   });
-  screen.addEventListener("lostpointercapture", (event) => { if (drag?.id === event.pointerId) drag = null; });
+  screen.addEventListener("lostpointercapture", (event) => { if (drag?.id === event.pointerId) cancelDrag(); });
   screen.addEventListener("click", (event) => {
     if (suppressDragClick) { suppressDragClick = false; event.preventDefault(); return; }
     click(event, "left");

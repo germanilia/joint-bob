@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.369.5 — 2026-12-12
+
+- The remote browser shows manual drags while you move the mouse, so you can line up sliders without guessing where they will land. Closing the viewer releases a held mouse button.
+
 ## 2.369.4 — 2026-12-12
 
 - A Pi turn whose message Guardian withholds now fails with Guardian's reason. Pi drops a withheld message without running a turn, and Joint Bob counted that as a finished turn. On 2026-12-12 Guardian could not check a team Chief's message on the homeserver because its model was unavailable, the turn "finished" with nothing in the conversation, and the team sent an error report saying "Team chief turn failed Error: Assistant response could not be confirmed." The turn now stops as a Guardian refusal, the same way it does for Claude, Codex and Kiro.

@@ -22,10 +22,11 @@ test("conversation browser runs independently of its agent node and stays pinned
   const executablePath=await chromeExecutable();
   const root=await mkdtemp(path.join(os.tmpdir(),"joint-bob-browser-cluster-"));
   const servers:ChildProcess[]=[];let viewerBrowser:Browser|undefined;
-  let uploaded=Buffer.alloc(0),workedAfterClose=false,dragFinished=false;
+  let uploaded=Buffer.alloc(0),workedAfterClose=false,dragMoved=false,dragFinished=false;
   const fixture=http.createServer(async (request,response)=>{
     if(request.url==='/upload') { const chunks:Buffer[]=[];for await(const chunk of request)chunks.push(chunk);uploaded=Buffer.concat(chunks);response.end('uploaded');return; }
     if(request.url==='/worked') {workedAfterClose=true;response.end('recorded');return;}
+    if(request.url==='/drag-moved') {dragMoved=true;response.end();return;}
     if(request.url==='/drag-finished') {dragFinished=true;response.end();return;}
     if(request.url==='/download') {response.setHeader('Content-Disposition','attachment; filename="browser-result.txt"');response.end('downloaded on browser node');return;}
     if(request.url==='/login') {response.end('<title>Popup login</title><button onclick="document.cookie=\'login=remembered; path=/; Max-Age=86400\';opener.postMessage(\'done\',location.origin);window.close()">Sign in</button>');return;}
@@ -42,12 +43,21 @@ test("conversation browser runs independently of its agent node and stays pinned
               event.currentTarget.remove(); document.querySelector('#signed-in').hidden = false;
             }
           });
-          let moved = false;
-          document.querySelector('#slider').addEventListener('mousedown', () => {
-            const move = event => { if (event.buttons === 1 && event.clientX > 180) moved = true; };
+          const slider = document.querySelector('#slider');
+          slider.addEventListener('mousedown', () => {
+            let moved = false;
+            const move = event => {
+              if (!moved && event.buttons === 1 && event.clientX > 180) {
+                moved = true;
+                slider.style.cssText += ';left:250px;background:#0f0';
+                fetch('/drag-moved');
+              }
+            };
             document.addEventListener('mousemove', move);
             document.addEventListener('mouseup', event => {
               document.removeEventListener('mousemove', move);
+              slider.style.left = '80px';
+              slider.style.background = '';
               if (moved && event.clientX > 240) fetch('/drag-finished');
             }, { once: true });
           });
@@ -131,18 +141,40 @@ test("conversation browser runs independently of its agent node and stays pinned
     await viewer.getByTestId('browser-login-done').click();await viewer.getByTestId('browser-error').filter({hasText:/could not be verified/i}).waitFor();
     const premature=await api<{session:BrowserSessionView}>(a,auth,'GET',`/browser/sessions/${session.id}?nodeId=${b.nodeId}`);
     assert.equal(premature.body.session.loginRequest?.id,loginRequestId);assert.equal(premature.body.session.owner,'human');assert.equal(await viewer.getByTestId('browser-resume-agent').isVisible(),false);
-    const screen = viewer.getByTestId('browser-screen');
-    await screen.scrollIntoViewIfNeeded();
-    const image = await screen.evaluate((element: HTMLImageElement) => {
-      const rect = element.getBoundingClientRect();
-      return { x: rect.x, y: rect.y, scaleX: rect.width / element.naturalWidth, scaleY: rect.height / element.naturalHeight };
-    });
-    await viewer.mouse.move(image.x + 100 * image.scaleX, image.y + 100 * image.scaleY);
-    await viewer.mouse.down();
-    await viewer.mouse.move(image.x + 270 * image.scaleX, image.y + 100 * image.scaleY, { steps: 8 });
+    async function holdViewerDrag() {
+      const screen = viewer.getByTestId('browser-screen');
+      await screen.scrollIntoViewIfNeeded();
+      const image = await screen.evaluate((element: HTMLImageElement) => {
+        const rect = element.getBoundingClientRect();
+        return { x: rect.x, y: rect.y, scaleX: rect.width / element.naturalWidth, scaleY: rect.height / element.naturalHeight };
+      });
+      await viewer.mouse.move(image.x + 100 * image.scaleX, image.y + 100 * image.scaleY);
+      await viewer.mouse.down();
+      await viewer.mouse.move(image.x + 270 * image.scaleX, image.y + 100 * image.scaleY, { steps: 8 });
+      await waitForAssertion(() => assert.ok(dragMoved, 'The remote page must move the drag before the user releases the mouse'), 3000);
+      await waitForAssertion(async () => {
+        const movedFrame = await screen.evaluate((element: HTMLImageElement) => {
+          const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+          const drawing = canvas.getContext('2d')!;
+          drawing.drawImage(element, 258, 90, 1, 1, 0, 0, 1, 1);
+          const [r, g, b] = drawing.getImageData(0, 0, 1, 1).data;
+          return g > 180 && r < 80 && b < 80;
+        });
+        assert.ok(movedFrame, 'The viewer must show the moved control while the mouse is still held');
+      }, 5000);
+      assert.equal(dragFinished, false);
+    }
+    await holdViewerDrag();
     await viewer.mouse.up();
-    await waitForAssertion(() => assert.ok(dragFinished, 'The remote page must receive a held-button move and release from the human viewer'), 3000);
+    await waitForAssertion(() => assert.ok(dragFinished, 'The remote page must receive the release from the human viewer'), 3000);
     assert.match(await viewer.getByTestId('browser-error').innerText(), /finish signing in/i);
+
+    dragMoved = dragFinished = false;
+    await holdViewerDrag();
+    await viewer.close();
+    await waitForAssertion(() => assert.ok(dragFinished, 'Closing the viewer must release its held mouse button'), 3000);
+    viewer = await context.newPage(); await viewer.goto(viewerURL);
+    await viewer.locator('[data-testid="browser-login-done"]:enabled').waitFor();
     const loginStep=await api<{result:{stepId:string;origin:string;fields:Array<{type:string}>}}>(a,auth,'POST',`/browser/sessions/${session.id}/command?nodeId=${b.nodeId}`,{action:'readLoginStep',requestId:loginRequestId,expectedPageId:handoffPageId});
     assert.equal(loginStep.status,200,JSON.stringify(loginStep.body));assert.deepEqual(loginStep.body.result.fields.map(field=>field.type),['password']);
     const submit=await api(a,auth,'POST',`/browser/sessions/${session.id}/command?nodeId=${b.nodeId}`,{action:'submitLoginStep',requestId:loginRequestId,expectedPageId:handoffPageId,expectedOrigin:loginStep.body.result.origin,stepId:loginStep.body.result.stepId,values:['synthetic-only']});assert.equal(submit.status,200,JSON.stringify(submit.body));

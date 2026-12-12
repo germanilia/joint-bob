@@ -94,6 +94,13 @@ export interface BrowserCapability { supported: boolean; available: boolean; exe
 const text = z.string().max(100_000);
 const selector = z.string().min(1).max(4096);
 const coordinate = z.number().finite().min(0).max(20000);
+const viewerPoint = z.object({ x: coordinate, y: coordinate });
+export const browserDragSchema = z.discriminatedUnion("phase", [
+  z.object({ phase: z.literal("start"), expectedPageId: z.string().uuid(), point: viewerPoint }),
+  z.object({ phase: z.literal("move"), point: viewerPoint }),
+  z.object({ phase: z.literal("end"), point: viewerPoint }),
+  z.object({ phase: z.literal("cancel") }),
+]);
 export const browserCommandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("navigate"), url: browserWebUrlSchema }),
   z.object({ action: z.literal("back") }),
@@ -107,7 +114,7 @@ export const browserCommandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("requestLogin"), expectedOrigin: browserLoginRequestSchema.shape.expectedOrigin, readySelector: browserLoginRequestSchema.shape.readySelector, loginSelector: browserLoginRequestSchema.shape.loginSelector.default(null), label: browserLoginRequestSchema.shape.label.default("Sign in") }),
   z.object({ action: z.literal("completeLogin"), requestId: z.string().uuid(), expectedPageId: z.string().uuid() }),
   z.object({ action: z.literal("click"), x: coordinate, y: coordinate, button: z.enum(["left", "right", "middle"]).optional(), clickCount: z.number().int().min(1).max(3).optional() }),
-  z.object({ action: z.literal("viewerDrag"), expectedPageId: z.string().uuid(), points: z.array(z.object({ x: coordinate, y: coordinate })).min(2).max(64) }),
+  z.object({ action: z.literal("viewerDrag"), expectedPageId: z.string().uuid(), points: z.array(viewerPoint).min(2).max(64) }),
   z.object({ action: z.literal("key"), key: z.string().min(1).max(100) }),
   z.object({ action: z.literal("text"), text }),
   z.object({ action: z.literal("scroll"), x: z.number().finite().min(-20000).max(20000), y: z.number().finite().min(-20000).max(20000), pointerX: z.number().finite().min(0).max(20000).optional(), pointerY: z.number().finite().min(0).max(20000).optional() }),

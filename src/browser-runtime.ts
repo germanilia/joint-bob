@@ -14,8 +14,9 @@ import { accountBrowserDirectory, prepareProfile, profileDirectory, profileLocat
 import { adminAccountId } from "./ownership.js";
 import { runtimeForAccount, runtimeForProject } from "./project-runtime.js";
 import { fileURLToPath } from "node:url";
-import { browserCommandSchema, browserStartSchema, type BrowserAccess, type BrowserActor, type BrowserCapability, type BrowserSessionRecord, type BrowserCommand, type BrowserLoginRequest, type BrowserProfile, type BrowserProfileGrant, type BrowserSessionView, type BrowserStart } from "./browser-types.js";
+import { browserCommandSchema, browserDragSchema, browserStartSchema, type BrowserAccess, type BrowserActor, type BrowserCapability, type BrowserSessionRecord, type BrowserCommand, type BrowserLoginRequest, type BrowserProfile, type BrowserProfileGrant, type BrowserSessionView, type BrowserStart } from "./browser-types.js";
 import { BrowserCommandQueue } from "./browser-command-queue.js";
+import { viewerDrag, type ViewerPoint } from "./browser-viewer-drag.js";
 import { detectBrowserLogin, detectBrowserLoginStep } from "./browser-login-detection.js";
 import { agentSignInCodesAllowed } from "./agent-sign-in-codes.js";
 import { readBrowserLoginForm } from "./browser-login-form.js";
@@ -132,6 +133,7 @@ interface LiveSession {
   activitySavedAt: number;
   activeOperations: number;
   loginVerificationEpoch: number;
+  cancelViewerDrag?: () => void;
   credentialOrigins: string[];
   skipLoginPause: boolean;
   viewportOverrides: Set<Page>;
@@ -612,6 +614,7 @@ export class BrowserRuntime {
       if (["takeControl", "resumeAgent", "requestLogin", "completeLogin", "dialog", "close"].includes(command.action)) {
         this.authorize(session, command, actor);
         if (command.action === "takeControl" && actor.kind === "human") { session.human = actor.id; session.loginVerificationEpoch++; }
+        if (command.action === "takeControl" || command.action === "resumeAgent" || command.action === "close") session.cancelViewerDrag?.();
         return this.withActivity(session, () => this.run(session, command, actor)).finally(() => this.broadcastState(session));
       }
       if (session.restoring) throw new Error("Browser profile is still restoring; retry when ready");
@@ -863,6 +866,7 @@ export class BrowserRuntime {
     }
     if (!valid()) return fail();
     this.store.setLoginRequest(session.id, null);
+    session.cancelViewerDrag?.();
     session.loginVerificationEpoch++;
     session.human = null;
     await this.restoreViewports(session);
@@ -930,6 +934,7 @@ export class BrowserRuntime {
 
   private addPage(session: LiveSession, page: Page): void {
     const id = randomUUID();
+    session.cancelViewerDrag?.();
     session.pages.set(id, page); session.activePageId = id; session.loginVerificationEpoch++;
     this.detectGmailLogin(session, page);
     const report = (error: string) => {
@@ -944,7 +949,7 @@ export class BrowserRuntime {
     page.on("response", response => { if (response.status() >= 400) report(`HTTP ${response.status()}: ${response.url()}`); });
     page.on("filechooser", chooser => { session.chooser = { id: randomUUID(), pageId: id, page, chooser }; this.broadcastState(session); });
     page.on("dialog", dialog => { session.dialog = { id: randomUUID(), pageId: id, page, dialog }; session.dialogSignal?.(); this.broadcastState(session); });
-    page.on("framenavigated", frame => { if (frame === page.mainFrame()) { session.loginVerificationEpoch++; if (session.chooser?.page === page) session.chooser = null; this.detectGmailLogin(session, page); this.broadcastState(session); } });
+    page.on("framenavigated", frame => { if (frame === page.mainFrame()) { if (session.activePageId === id) session.cancelViewerDrag?.(); session.loginVerificationEpoch++; if (session.chooser?.page === page) session.chooser = null; this.detectGmailLogin(session, page); this.broadcastState(session); } });
     page.on("domcontentloaded", () => { this.scheduleLoginDetection(session); this.broadcastState(session); });
     page.on("download", download => {
       const item = { id: randomUUID(), name: path.basename(download.suggestedFilename()).replace(/[\x00-\x1f]/g, "_") || "download", ready: false, error: undefined as string | undefined };
@@ -1028,6 +1033,32 @@ export class BrowserRuntime {
     if (gmail) this.askForLogin(session, { id: randomUUID(), expectedOrigin: "https://mail.google.com", readySelector: "[role=\"navigation\"]", loginSelector: "input[type=\"password\"], input[type=\"email\"]", label: "Sign in to Gmail" });
   }
 
+  private async streamViewerDrag(session: LiveSession, ws: WebSocket, actor: BrowserActor, pageId: string, start: ViewerPoint, drag: ReturnType<typeof viewerDrag>): Promise<void> {
+    const epoch = session.loginVerificationEpoch;
+    const controlsPage = () => actor.kind === "human" && session.human === actor.id && session.viewers.has(ws)
+      && !session.stopped && !session.restoring && session.activePageId === pageId && session.loginVerificationEpoch === epoch;
+    if (!controlsPage()) throw new Error("Only the controlling human can drag on the displayed browser tab");
+    await session.queue.run("interactive", async () => {
+      if (drag.cancelled || !controlsPage()) return;
+      const page = this.page(session);
+      session.cancelViewerDrag = drag.cancel;
+      try {
+        await this.withActivity(session, async () => {
+          await page.mouse.move(start.x, start.y);
+          if (drag.cancelled || !controlsPage()) return;
+          await page.mouse.down();
+          try {
+            while (controlsPage()) {
+              const point = await drag.next();
+              if (!point || !controlsPage()) break;
+              await page.mouse.move(point.x, point.y);
+            }
+          } finally { if (!page.isClosed()) await page.mouse.up(); }
+        });
+      } finally { session.cancelViewerDrag = undefined; }
+    });
+  }
+
   async attachViewer(id: string, ws: WebSocket, actor: BrowserActor, remote = false): Promise<void> {
     void this.ready();
     const session = this.live(id);
@@ -1035,11 +1066,23 @@ export class BrowserRuntime {
     session.viewers.add(ws);
     this.viewerActors.set(ws, actor);
     this.viewerRemote.set(ws, remote);
+    let drag: ReturnType<typeof viewerDrag> | undefined;
     ws.on("message", raw => {
       void (async () => {
         const text = raw.toString();
         if (Buffer.byteLength(text) > 30_000_000) throw new Error("Browser command too large");
         const envelope = JSON.parse(text);
+        if (envelope.type === "browserDrag") {
+          const packet = browserDragSchema.parse(envelope);
+          if (packet.phase === "start") {
+            if (drag && !drag.ended) throw new Error("Finish the current browser drag first");
+            const current = drag = viewerDrag();
+            try { await this.streamViewerDrag(session, ws, actor, packet.expectedPageId, packet.point, current); }
+            finally { current.cancel(); if (drag === current) drag = undefined; }
+          } else if (packet.phase === "cancel") drag?.cancel();
+          else drag?.put(packet.point, packet.phase === "end");
+          return;
+        }
         if (envelope.type !== "browserCommand") throw new Error("Expected browserCommand");
         // Relayed viewers carry their transport's remote flag into execute, whose
         // admission and queue recheck enforce the cross-node toggle; the
@@ -1047,8 +1090,12 @@ export class BrowserRuntime {
         await this.execute(id, browserCommandSchema.parse(envelope.command), actor, this.viewerRemote.get(ws) === true);
       })().catch(error => this.send(ws, { type: "browserError", error: message(error) }));
     });
-    ws.on("close", () => { session.viewers.delete(ws); if (!session.viewers.size) this.restartStream(session); });
-    ws.on("error", () => { session.viewers.delete(ws); if (!session.viewers.size) this.restartStream(session); });
+    const disconnect = () => {
+      drag?.cancel();
+      if (session.viewers.delete(ws) && !session.viewers.size) this.restartStream(session);
+    };
+    ws.on("close", disconnect);
+    ws.on("error", disconnect);
     this.send(ws, { type: "browserState", session: await this.get(id) });
     this.restartStream(session);
   }
