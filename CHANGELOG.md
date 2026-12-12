@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.368.38 — 2026-12-12
+
+- **File sync gets through a large backlog of deletions:**
+  - When many worktrees are removed at once, a machine can queue hundreds of thousands of file deletions. On the Mac that was 354,000.
+  - Each pass of the transfer loop read every one of those deletions, even while they could not be applied yet, and read the whole queue to find the next retry time.
+  - That kept file sync at full load for hours. It never finished catching up, and other requests to it timed out after a minute.
+  - Each pass now reads only the deletions it can hand out, and finds the next retry time from an index.
+
 ## 2.368.37 — 2026-12-12
 
 - **The app loads much faster over a relay:** the first screen is about 2.3 MB of HTML, CSS and JavaScript and none of it was compressed, so over a slow link it took 25 to 80 seconds. These files are now sent gzipped to browsers that accept it (the index page goes from 371 KB to 74 KB).

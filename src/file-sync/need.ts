@@ -1432,7 +1432,7 @@ export class NeedEngine {
       }
       // Creates and updates of this priority are all behind us: its deletes go now, a folder's rows before the folder.
       if (items.length >= limit || options.actions === "fetch" || !db.hasNeedDeletes(priority)) continue;
-      for (const key of db.needDeleteKeys(priority, now)) {
+      for (const key of db.needDeleteKeys(priority, now, activeShares)) {
         if (items.length >= limit) break;
         if (!active.has(key.share) || inFlight.has(`${key.share}\n${key.path}`)) continue;
         const candidate = db.needRow(key.share, key.path);

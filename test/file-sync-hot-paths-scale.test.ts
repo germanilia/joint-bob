@@ -93,3 +93,47 @@ test("downloads blocked for disk space cost the same, 2,000 or 20,000 of them, w
   };
   assertFlat("5 minutes of the transfer loop", await cost(2_000), await cost(20_000), 100);
 });
+
+// 2026-12-12: Contigos removed about 335 worktrees and the Mac queued 348,000 deletes in a worktrees share that stayed
+// mid-pull while the deletes arrived. Every transfer pass read each of those deletes and kept none (the share was not
+// handed out), and read the whole need table for the next retry time, twice per pass. The worker stayed at 100 %, its
+// pull never ended, and the main thread's requests to it timed out after 60 s.
+test("deletes of a share that is not handed out cost the same, 20,000 or 200,000 of them", { timeout: 180_000 }, async (t) => {
+  const OPEN = "worktrees:open";
+  const cost = async (rows: number) => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "jb-fs-hot-"));
+    const db = new FileSyncDb(path.join(dir, "file-sync.db"), "node-b");
+    db.writeTx(() => {
+      for (const key of [KEY, OPEN]) {
+        db.insertShare({ share: key, projectId: key, kind: "worktrees", root: path.join(dir, key), indexId: "gen1" });
+        db.updateShare(key, { fullScanAt: 1, rulesHash: "h" });
+      }
+    });
+    const now = 10_000_000;
+    const share = (key: string): NeedShare => ({ key, phase: "builtin", rulesHash: "h", kind: "worktrees", peers: () => ["p1"], available: () => true, ignored: () => false });
+    const need = new NeedEngine({
+      db, nodeId: "node-b", clock: { now: () => now, setTimeout: () => ({ cancel() {} }) }, settleMs: 1000,
+      share: (key) => key === KEY || key === OPEN ? share(key) : undefined, localChanged: () => {}, comparisonChanged: () => {}, roomFor: () => true, shareKeys: () => [KEY, OPEN],
+    });
+    t.after(() => { need.close(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+    need.syncNeed(KEY);
+    need.syncNeed(OPEN);
+    await need.idle();
+    db.writeTx(() => {
+      for (let i = 0; i < rows; i++) {
+        const target: IndexEntry = { path: `wt-${i % 300}/f-${i}`, type: FILE, size: 0, mtimeMs: 1, mode: 0o644, sha256: null, target: null, deleted: true, version: { p1: 2 }, modifiedBy: "p1", seq: 0 };
+        db.putNeed(KEY, { path: target.path, action: "delete", fromPath: null, conflict: false, priority: 1 + (i % 2) * 4, attempts: 0, nextAt: 0, lastError: null, blocked: false, blockedAt: null, target });
+      }
+    });
+    // The transfer loop's two looks per pass, with only the other share handed out.
+    const ms = timed(() => {
+      for (let i = 0; i < 50; i++) {
+        need.nextNeeds({ limit: 32, actions: "fetch", shares: [OPEN] });
+        assert.equal(need.nextNeeds({ limit: 32, actions: "local", shares: [OPEN] }).items.length, 0);
+      }
+    });
+    assert.equal(need.nextNeeds({ limit: 32, actions: "local", shares: [KEY, OPEN] }).items.length, 32, "handed out again: its deletes are offered");
+    return ms;
+  };
+  assertFlat("50 transfer passes", await cost(20_000), await cost(200_000), 100);
+});
