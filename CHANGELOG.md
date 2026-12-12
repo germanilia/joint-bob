@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.31 — 2026-12-12
+
+- **Workspace cleanup works on machines whose worktrees are on another disk:** releasing a workspace moves its files into a recovery folder, which failed with "cross-device link not permitted" where the worktrees folder is on a different disk than the data folder (the homeserver). The recovery folder now sits next to the worktrees there.
+
 ## 2.368.30 — 2026-12-12
 
 - **Retired worktrees are removed even when their files are still listed:** a retirement note now removes its folder on every machine unless a conversation is open in it. Before, a machine whose file list was still catching up kept folders that other machines had already removed.
