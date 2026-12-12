@@ -1,4 +1,4 @@
-import { existsSync, lstatSync } from "node:fs";
+import { existsSync, lstatSync, statSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { Applier, type ApplyShare } from "./apply.js";
@@ -390,11 +390,22 @@ class Core implements WorkerCore {
 
   private transition = false;
 
+  /**
+   * A release moves a workspace's top-level entries into the store by rename, which only works on one filesystem.
+   * Where the worktree folder lies on another disk than the data folder (the homeserver keeps worktrees on /data),
+   * the store sits beside the worktrees folder, outside every share: every hourly release failed with EXDEV there.
+   */
+  private workspaceStore(key: string, projectId: string): string {
+    const root = this.db.share(key)!.root;
+    if (statSync(this.deps.dataDir).dev === statSync(root).dev) return path.join(this.deps.dataDir, 'workspace-recovery', projectId);
+    return path.join(path.dirname(root), '.workspace-recovery', projectId);
+  }
+
   private async workspaceResidency(key: string,id: string,action: 'peek'|'release'|'restore') {
     if (this.transition) throw new Error('Workspace residency transition in progress');
     const runtime = this.runtime(key), config = this.config!;
     if (runtime.spec.kind !== 'worktrees' || runtime.spec.phase !== 'builtin') throw new Error('Workspace sync unavailable');
-    const store = path.join(this.deps.dataDir,'workspace-recovery',runtime.spec.projectId);
+    const store = this.workspaceStore(key, runtime.spec.projectId);
     const released = this.db.releasedWorkspaces(key).has(id);
     if (!released && existsSync(path.join(store,`retained-${id}`))) throw new Error('Workspace recovery index unavailable; retained revision kept');
     if (action === 'peek' || (action === 'release') === released) return {released};
