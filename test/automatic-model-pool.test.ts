@@ -94,3 +94,12 @@ test("new Codex tiers advertised by authorized credentials can enter Auto", () =
   const newSol = choice("pi", "openai-codex", "gpt-6.3-sol", "subscription");
   assert.deepEqual(rank([existing, newSol]), [newSol.id]);
 });
+
+test("a conversation already on a stronger adequate model still moves to the cheapest adequate one", () => {
+  const opus = choice("claude", "claude", "opus", "subscription", "claude-opus-5-5");
+  const sonnet = choice("claude", "claude", "sonnet", "subscription", "claude-sonnet-5-5");
+  const onOpus = { harness: "claude", provider: "claude", modelId: "opus" };
+  const defaults = routing.readRoutingDefaults();
+  assert.equal(routing.rankAutomaticModels(defaults, "2", [opus, sonnet], onOpus)[0].id, "sonnet");
+  assert.equal(routing.rankAutomaticModels(defaults, "2", [opus, sonnet], null)[0].id, "sonnet");
+});

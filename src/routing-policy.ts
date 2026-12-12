@@ -326,8 +326,9 @@ export function rankAutomaticModels<T extends LiveRoutingModel>(defaults: Routin
   });
   ranked.sort((left, right) => Number(right.adequate) - Number(left.adequate)
     || (left.adequate ? Number(left.metered) - Number(right.metered) || Number(right.sameHarness) - Number(left.sameHarness) || left.price - right.price : right.score - left.score)
-    || Number(left.proxy) - Number(right.proxy) || Number(right.sameModel) - Number(left.sameModel) || Number(right.sameHarness) - Number(left.sameHarness)
-    || Number(left.metered) - Number(right.metered) || (left.adequate ? left.score - right.score : 0) || left.price - right.price);
+    || Number(left.proxy) - Number(right.proxy) || (left.adequate ? left.score - right.score : 0)
+    || Number(right.sameModel) - Number(left.sameModel) || Number(right.sameHarness) - Number(left.sameHarness)
+    || Number(left.metered) - Number(right.metered) || left.price - right.price);
   return ranked.map(({ model, thinkingLevel }) => ({ ...model, thinkingLevel }));
 }
 
