@@ -127,7 +127,6 @@ async function removeDeadWorktreeFolders(project: ProjectRecord): Promise<void> 
   let entries;
   try { entries = await readdir(root, { withFileTypes: true }); }
   catch { return; }
-  const listed = new Set((await listProjectWorktrees(project.id)).map((worktree) => worktree.id));
   const now = Date.now();
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
@@ -137,10 +136,11 @@ async function removeDeadWorktreeFolders(project: ProjectRecord): Promise<void> 
       if (info && now - info.mtimeMs > STAGING_GRACE_MS && !await changedSince(folder, now - STAGING_GRACE_MS)) await rm(folder, { recursive: true, force: true });
       continue;
     }
-    if (!WORKTREE_ID.test(entry.name) || listed.has(entry.name)) continue;
+    if (!WORKTREE_ID.test(entry.name)) continue;
     // A retirement marker is the explicit, synced record that a merge or deletion removed this worktree on some node:
     // what is left here (copied .env files, links, this node's path file) goes without waiting out the grace period,
-    // and file changes inside it are the delete arriving, not work.
+    // and file changes inside it are the delete arriving, not work. It goes even while its metadata is still listed:
+    // the marker can arrive long before the file deletes do (2026-12-12 the Mac held 38 listed folders with markers).
     if (await lstat(path.join(root, ".retired", `${entry.name}.json`)).then(() => true, () => false)) {
       if (sessionOpenIn(folder)) continue;
       const removed = await worktreeFolderRemoving(project.id, folder);

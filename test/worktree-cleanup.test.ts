@@ -84,6 +84,16 @@ test("a peer removes what a retired worktree left behind without waiting out the
   await assert.rejects(access(worktree.path), { code: "ENOENT" });
 });
 
+test("a retirement note that arrives before the deletes removes the folder although its metadata is still listed", async (context) => {
+  const { project, worktree } = await fixture(context);
+  const retired = path.join(projectWorktreeRoot(project.id), ".retired");
+  await mkdir(retired, { recursive: true });
+  await writeFile(path.join(retired, `${worktree.id}.json`), "[]\n");
+  await cleanupDoneWorktrees(project);
+  await sweepWorktrees();
+  await assert.rejects(access(worktree.path), { code: "ENOENT" });
+});
+
 test("cleanup waits for running work, then retries after it ends", async (context) => {
   const { project, worktree, sessionId } = await fixture(context);
   await setSessionDone(sessionId, true);
