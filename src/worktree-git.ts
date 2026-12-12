@@ -145,17 +145,49 @@ async function readBlobs(cwd: string, env: NodeJS.ProcessEnv, blobs: string[], e
 }
 
 /** Writes the commit's regular files that `allowed` keeps into `target`, skipping binaries, as a checkout would write them. */
-async function exportCommit(cwd: string, env: NodeJS.ProcessEnv, git: Git, commit: string, target: string, allowed: (relative: string, size: number) => boolean): Promise<number> {
+async function writeCommitFiles(cwd: string, env: NodeJS.ProcessEnv, git: Git, commit: string, target: string, allowed: (relative: string, size: number) => boolean): Promise<void> {
   const files = (await commitFiles(git, commit)).filter((file) => (file.mode === "100644" || file.mode === "100755") && allowed(file.path, file.size));
-  let written = 0;
   await readBlobs(cwd, env, files.map((file) => file.blob), async (index, content) => {
     if (content.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return;
     const file = path.join(target, ...files[index].path.split("/"));
     await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(file, content, { mode: files[index].mode === "100755" ? 0o755 : 0o644 });
-    written += 1;
   });
-  return written;
+}
+
+/** Whole-folder clone: one copy-on-write operation on APFS, btrfs and XFS, an ordinary copy elsewhere. */
+async function cloneTree(from: string, to: string): Promise<void> {
+  const clone = process.platform === "darwin" ? ["-cR"] : process.platform === "linux" ? ["-a", "--reflink=auto"] : undefined;
+  if (clone) {
+    try { await execute("cp", [...clone, from, to]); return; }
+    catch { await fs.rm(to, { recursive: true, force: true }); }
+  }
+  await fs.cp(from, to, { recursive: true });
+}
+
+/**
+ * Exports the commit into `target`. The export is kept in `.creating-export-<commit>` beside the staging folders (file
+ * sync ignores `.creating-*`, and the sweep removes it a day after it was made) and cloned into each worktree
+ * made from that commit: reading every file out of git again took 1 to 1.5 s of every creation.
+ */
+async function exportCommit(cwd: string, env: NodeJS.ProcessEnv, git: Git, commit: string, target: string, allowed: (relative: string, size: number) => boolean): Promise<void> {
+  const kept = path.join(path.dirname(target), `.creating-export-${commit}`);
+  if (!await fs.stat(kept).then(() => true, () => false)) {
+    const building = `${kept}-${randomUUID()}`;
+    try {
+      await writeCommitFiles(cwd, env, git, commit, path.join(building, "tree"), allowed);
+      await fs.mkdir(path.join(building, "tree"), { recursive: true });
+      await fs.rename(building, kept).catch(async (error: NodeJS.ErrnoException) => {
+        // Another creation kept it first.
+        if (error.code !== "ENOTEMPTY" && error.code !== "EEXIST") throw error;
+        await fs.rm(building, { recursive: true, force: true });
+      });
+    } catch (error) {
+      await fs.rm(building, { recursive: true, force: true });
+      throw error;
+    }
+  }
+  await cloneTree(path.join(kept, "tree"), target);
 }
 
 export async function exportWorktreeCommit(projectPath: string, env: NodeJS.ProcessEnv, commit: string, target: string): Promise<Array<{ path: string; hash: string; executable: boolean }>> {
