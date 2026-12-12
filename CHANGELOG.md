@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.51 — 2026-12-12
+
+- A page waiting for a machine that is restarting for an update now shows the connection notice when its own time limit runs out, not an error. The Home page's Clusters section gives its requests 15 s. A machine restarting for an update answered "starting, try again" for longer than that, and the page sent an error report saying "Could not complete GET /api/cluster/node: The request timed out."
+
 ## 2.368.50 — 2026-12-12
 
 - A machine preparing an update now asks the page to try a write again shortly, as a starting machine does. The page's background push subscription after a reconnect no longer shows an error and sends an error report while the machine it reached is about to restart.
