@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.368.25 — 2026-12-12
+
+- **No slow spell every hour from the worktree cleanup:**
+  - The cleanup checks every worktree once an hour, and five minutes after each restart. On the Mac that is 826 worktrees, and a run took about 25 minutes with the app near full load.
+  - For each worktree it searched all of the project's conversations, not just the worktree's own. It also replaced the project's usage import and pushed the project's lists out of memory, so they were rebuilt afterwards.
+  - It now looks only for the worktree's own conversations and leaves the project's lists and usage import alone.
+  - A worktree whose conversations or local use are recent is kept straight away, without listing or comparing its files. That was 542 of the 826.
+
 ## 2.368.24 — 2026-12-12
 
 - **Machines drop worktrees other machines removed:** removing a worktree leaves a small retirement note that tells every other machine to delete its copy. Machines that never opened that worktree skipped downloading these notes, like the rest of an unused worktree, so their copies stayed. The Mac had none of the homeserver's 541 notes and still listed hundreds of finished automation worktrees. The notes now reach every machine, and the leftover copies go at the next cleanup.

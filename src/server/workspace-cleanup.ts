@@ -44,23 +44,36 @@ export async function workspaceCleanupCheck(project: ProjectRecord, tree: Projec
   const members = new Set([...index].filter(([, item]) => item.id === tree.id).map(([key]) => key));
   for (const row of records) if (row.worktree?.id === tree.id) members.add(`${row.engine}:${row.sessionId}`);
   const logical = new Set(records.filter(row => members.has(`${row.engine}:${row.sessionId}`)).map(row => row.conversationId ?? row.sessionId));
-  // Scope the filesystem search to this workspace; unrelated project records are filtered below.
-  const sessions = await listHarnessSessions({ ...project, path: tree.path, historyDays: 0, includeUnstarted: true }, [], [...members]);
-  const recorded = new Set(records.map(row => `${row.engine}:${row.sessionId}`));
-  for (const session of sessions) {
-    const key = `${session.harnessId}:${session.id}`;
-    if (session.worktree?.id === tree.id || !recorded.has(key)) members.add(key);
-    if (members.has(key) && session.conversationId) logical.add(session.conversationId);
-  }
-  const related = records.filter(row => members.has(`${row.engine}:${row.sessionId}`) || logical.has(row.conversationId ?? row.sessionId));
-  const segments = new Set([...members, ...related.map(row => `${row.engine}:${row.sessionId}`)]);
-  const ids = new Set([...logical, ...[...segments].map(key => key.split(':')[1])]);
+  let related: typeof records = [], segments = new Set<string>(), ids = new Set<string>();
+  const relate = () => {
+    related = records.filter(row => members.has(`${row.engine}:${row.sessionId}`) || logical.has(row.conversationId ?? row.sessionId));
+    segments = new Set([...members, ...related.map(row => `${row.engine}:${row.sessionId}`)]);
+    ids = new Set([...logical, ...[...segments].map(key => key.split(':')[1])]);
+  };
   const active = () => open() || [...readActiveBackgroundTaskIdentities(resolveDataDirectory())].some(task => ids.has(backgroundTaskConversationId(task))) || [...segments].some(key => {
     const [engine, id] = key.split(':');
     if (!isHarnessId(engine)) return true;
     const live = findHarnessSession(project.id, engine, id);
     return Boolean(live && harnessSessionBusy(live)) || conversationLeaseRunning(engine, id) || conversationWorkActive(engine, id);
   });
+  // Listing the folder and comparing its files only add members and activity, so what the records and this machine
+  // already show to be recent or running keeps the workspace without either. The hourly run did both for all of the
+  // Mac's 826 worktrees, 542 of them kept for recent activity (2026-12-12).
+  relate();
+  if (active()) return { reason: 'A conversation or task is running' };
+  const known = [tree.createdAt, ...related.map(row => row.updatedAt)].map(at => at ? Date.parse(at) : NaN);
+  if (known.every(Number.isFinite) && !cleanupDue(Math.max(...known), members.size > 0, now)) return { reason: 'Recent conversation or workspace activity' };
+  const lastUse = localWorkspaceState(project.id, tree.id)?.lastUse;
+  if (typeof lastUse === 'number' && !cleanupDue(lastUse, members.size > 0, now)) return { reason: 'Recent workspace activity' };
+  // Scope the filesystem search to this workspace; unrelated project records are filtered below.
+  const sessions = await listHarnessSessions({ ...project, path: tree.path, historyDays: 0, includeUnstarted: true }, [], [...members], 50, { usage: false, members: new Set(members) });
+  const recorded = new Set(records.map(row => `${row.engine}:${row.sessionId}`));
+  for (const session of sessions) {
+    const key = `${session.harnessId}:${session.id}`;
+    if (session.worktree?.id === tree.id || !recorded.has(key)) members.add(key);
+    if (members.has(key) && session.conversationId) logical.add(session.conversationId);
+  }
+  relate();
   if (active()) return { reason: 'A conversation or task is running' };
   const activity = [tree.createdAt, ...related.map(row => row.updatedAt), ...sessions.filter(row => segments.has(`${row.harnessId}:${row.id}`)).map(row => row.updatedAt)].map(at => at ? Date.parse(at) : NaN);
   if (activity.some(at => !Number.isFinite(at))) return { reason: 'Conversation activity could not be verified' };

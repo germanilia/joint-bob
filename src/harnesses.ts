@@ -661,10 +661,18 @@ function withRecordedSessions(project: HarnessProject, ids: string[]): HarnessPr
  * one up or hands every one to another machine passes Infinity, or a conversation past the 50 most recent is missed.
  * `usage: false` leaves out each conversation's usage, a query per conversation that only lists show.
  */
-export async function listHarnessSessions(project: HarnessProject, pinnedSessionPaths: string[] = [], pinnedSessionIds: string[] = [], rootLimit = 50, options: { usage?: boolean } = {}): Promise<SessionSummary[]> {
+/**
+ * `members`: a one-off listing narrowed to part of a project, such as one worktree's folder. It answers for these
+ * conversations (`engine:sessionId`) and the transcripts in its own folders, and is not kept, imports no usage, and
+ * looks for no other recorded conversation. Worktree cleanup listed each worktree as a whole listing, 826 an hour on
+ * the Mac (2026-12-12): each one searched every agent's folders for all of the project's other conversations, replaced
+ * the project's usage import, and took one of the project's catalog scopes, so its real lists were evicted and rebuilt.
+ */
+export async function listHarnessSessions(project: HarnessProject, pinnedSessionPaths: string[] = [], pinnedSessionIds: string[] = [], rootLimit = 50, options: { usage?: boolean; members?: ReadonlySet<string> } = {}): Promise<SessionSummary[]> {
+  const narrowed = options.members;
   const [labels, initialSessions, records, deleted] = await Promise.all([
     conversationLabels(project.id),
-    sessionCatalog.list(project),
+    narrowed ? Promise.all(adapters.map((adapter) => adapter.sessions.list(project))).then((groups) => groups.flat()) : sessionCatalog.list(project),
     listConversationRecords(project.id),
     deletedConversationKeys(project.id),
   ]);
@@ -687,9 +695,10 @@ export async function listHarnessSessions(project: HarnessProject, pinnedSession
   const pinnedIds = new Set(pinnedSessionIds);
   const recordsBySession = new Map(records.map((record) => [`${record.engine}:${record.sessionId}`, record]));
   const historyCutoff = project.historyDays ? Date.now() - project.historyDays * 24 * 60 * 60 * 1000 : 0;
+  const answered = narrowed ? records.filter((record) => narrowed.has(`${record.engine}:${record.sessionId}`)) : records;
   const eligibleMissingRecords = (current: SessionSummary[]) => {
     const transcriptKeys = new Set(current.map((session) => `${session.harnessId}:${session.id}`));
-    return records.filter((record) => !isInternalSession(record.sessionId) && !transcriptKeys.has(`${record.engine}:${record.sessionId}`)
+    return answered.filter((record) => !isInternalSession(record.sessionId) && !transcriptKeys.has(`${record.engine}:${record.sessionId}`)
       && (!historyCutoff || Date.parse(record.updatedAt) >= historyCutoff || pinnedIds.has(`${record.engine}:${record.sessionId}`)));
   };
   const initialMissingRecords = eligibleMissingRecords(sessions);
@@ -698,7 +707,7 @@ export async function listHarnessSessions(project: HarnessProject, pinnedSession
   const discoveredRecords = initialMissingRecords.filter((record) => filesByEngine.get(record.engine)!.has(record.sessionId));
   const discovered = discoveredRecords.map((record) => filesByEngine.get(record.engine)!.get(record.sessionId)!);
   if (discovered.length) {
-    await sessionCatalog.offer(project.id, discovered);
+    if (!narrowed) await sessionCatalog.offer(project.id, discovered);
     const transcriptProject = withRecordedSessions(project, discoveredRecords.map((record) => `${record.engine}:${record.sessionId}`));
     // Summarize only the recorded transcripts into this listing. Listing the widened
     // scope through the catalog replaced this scope's cached scan, so every listing
@@ -712,7 +721,9 @@ export async function listHarnessSessions(project: HarnessProject, pinnedSession
     // Summarizing them again for every listing was most of the Mac's file calls on 2026-12-11; see the catalog's outside.
     const listed = new Set(sessions.map((session) => `${session.harnessId}:${session.id}`));
     for (const [adapter, transcripts] of discoveredByAdapter) {
-      const found = await sessionCatalog.outside(adapter, transcriptProject, transcripts);
+      const found = narrowed
+        ? (await adapter.sessions.refresh(transcriptProject, [], transcripts.map(({ file }) => file))).filter((session) => transcripts.some(({ id }) => id === session.id))
+        : await sessionCatalog.outside(adapter, transcriptProject, transcripts);
       sessions = [...sessions, ...found.filter((session) => !listed.has(`${session.harnessId}:${session.id}`))];
     }
   }
@@ -744,7 +755,7 @@ export async function listHarnessSessions(project: HarnessProject, pinnedSession
     const logicalId = record?.conversationId ?? session.id;
     return classifications[logicalId] ? { ...session, classification: classifications[logicalId] } : session;
   });
-  scheduleUsageIngest(project, flat, records);
+  if (!narrowed) scheduleUsageIngest(project, flat, records);
   const byConversation = new Map<string, Array<{ session: SessionSummary; segmentIndex: number }>>();
   for (const session of flat) {
     const record = recordsBySession.get(`${session.harnessId}:${session.id}`);
