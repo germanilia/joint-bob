@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.37 — 2026-12-12
+
+- **The app loads much faster over a relay:** the first screen is about 2.3 MB of HTML, CSS and JavaScript and none of it was compressed, so over a slow link it took 25 to 80 seconds. These files are now sent gzipped to browsers that accept it (the index page goes from 371 KB to 74 KB).
+
 ## 2.368.36 — 2026-12-12
 
 - **Deleting a profile while its sign-in is still running is a warning, not an error report:** the node refuses that delete on purpose. Delete now shows a warning to cancel the sign-in first, and other refusals (a busy profile, an assignment that still selects it) show their reason the same way. Other delete failures are still reported.
