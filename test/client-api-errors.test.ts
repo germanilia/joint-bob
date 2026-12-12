@@ -298,6 +298,22 @@ test("a dropped background write logs locally without raising a notice, while HT
   assert.equal(serverError.alerts.length, 1);
 });
 
+test("a caller timeout that ends while a restarting app is retried is a connection notice, not an error report", async () => {
+  const controller = new AbortController();
+  const request = client(async (_path: string, init: RequestInit) => {
+    if (init.signal!.aborted) throw init.signal!.reason;
+    return Response.json({ error: "This node is starting" }, { status: 503, headers: { "Retry-After": "5" } });
+  }, () => controller.abort(new DOMException("The operation timed out", "TimeoutError")));
+  await assert.rejects(request.api("/api/cluster/node", { signal: controller.signal }), (failure: any) => {
+    assert.match(failure.message, /GET \/api\/cluster\/node: No response was received/);
+    assert.equal(failure.name, "TimeoutError");
+    assert.equal(failure.cancelled, false);
+    return true;
+  });
+  assert.equal(request.alerts.length, 1);
+  assert.doesNotMatch(request.alerts[0].message, /timed out/, "the toast must take the connection notice path, not an error report");
+});
+
 test("cancelling while a retry is waiting stays quiet", async () => {
   const controller = new AbortController();
   const request = client(async (_path: string, init: RequestInit) => {

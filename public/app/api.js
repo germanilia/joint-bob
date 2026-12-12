@@ -29,8 +29,9 @@ function requestFailure(error, path, options, status) {
   const timedOut = cause.name === "TimeoutError" || (cause.name === "AbortError" && options.signal?.reason?.name === "TimeoutError") || status === 408 || status === 504;
   const interrupted = cause.name === "AbortError" || cause.message === "This operation was aborted";
   // The node answered, but the caller's time limit ran out while the answer downloaded: the
-  // connection was too slow (a phone opening the app), not the node.
-  const slowDownload = timedOut && status >= 200 && status < 300;
+  // connection was too slow (a phone opening the app), not the node. Or it ran out while a read that
+  // got no answer waited to be asked again (a node restarting for an update): also not the node.
+  const slowDownload = timedOut && ((status >= 200 && status < 300) || Boolean(cause.answerLost));
   // No answer arrived, or the connection dropped or crawled while it downloaded (see readBody).
   const noAnswer = status === 0 || Boolean(cause.answerLost) || slowDownload;
   let reason = cause.message;
@@ -97,6 +98,8 @@ async function fetchWithRetry(path, init) {
       await response.body?.cancel();
       throw new TypeError(`The app did not answer yet (HTTP ${response.status})`);
     } catch (error) {
+      // The caller's time limit ran out after the app had not answered: that is no answer, not a slow app.
+      if (attempt > 0 && init.signal?.aborted) throw Object.assign(error, { answerLost: true });
       if (!read || error.name !== "TypeError" || init.signal?.aborted || attempt === RETRY_DELAYS_MS.length) throw error;
       // A cancellation during the wait ends it; the next fetch then rejects with the caller's reason.
       await new Promise((resolve) => {
