@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.30 — 2026-12-12
+
+- **Retired worktrees are removed even when their files are still listed:** a retirement note now removes its folder on every machine unless a conversation is open in it. Before, a machine whose file list was still catching up kept folders that other machines had already removed.
+
 ## 2.368.29 — 2026-12-12
 
 - **No freeze five minutes after an update:** the agent updater runs five minutes after each restart. When it replaced an agent install, it deleted the old one while the app waited: 1.7 seconds on the Mac. The old install is now deleted in the background.
