@@ -305,7 +305,7 @@ export async function resourceInventory(options: { projectPath?: string; project
     inventorySkills(options.projectPath, options.projectId, paths.sharedSkills, options.conversationId, options.ignoreAssistantPreferences),
     listMcpServers(options.projectPath, options.resourceRoot, configuredPlugins, options),
   ]);
-  const harnesses = listDiscoveredHarnesses().map((adapter) => ({ id: adapter.id, label: adapter.label, mcp: adapter.id === "pi" || MCP_HARNESSES.includes(adapter.id) }));
+  const harnesses = listDiscoveredHarnesses().map((adapter) => ({ id: adapter.id, label: adapter.label, mcp: adapter.id === "pi" || adapter.id === "codex" || MCP_HARNESSES.includes(adapter.id) }));
   const plugins: InventoryPlugin[] = [];
   try {
     const seenManaged = new Set<string>();

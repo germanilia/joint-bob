@@ -16,6 +16,8 @@ import { managedMcpStore, nativeMcpServerConfigs, type McpAgentIdentity } from "
 import { parseMcpServers } from "../../mcp/store.js";
 import { personalAssistantSettings } from "../../personal-assistants.js";
 import { getProject } from "../../store.js";
+import { checkGuardian } from "../../guardian/check.js";
+import { guardedCodexTool } from "../../guardian/codex-tool.js";
 import { app } from "../state.js";
 import { sendError, requireFeature, Feature } from "../http-auth.js";
 
@@ -169,13 +171,20 @@ app.post("/api/mcp/agent", async (request, response) => {
       if (!await authorizeMcpServer(identity, body.server)) { sendError(response, 403, "MCP server is unavailable or disabled for this conversation"); return; }
       const abort = new AbortController();
       response.once("close", () => { if (!response.writableEnded) abort.abort(); });
-      if (body.server === JOINT_BOB_TOOL_SERVER) {
-        response.json(body.action === "tools" ? { tools: await listJointBobTools(identity) } : await callJointBobTool(identity, z.string().min(1).parse(body.tool), body.arguments ?? {}, abort.signal));
+      const jointBob = body.server === JOINT_BOB_TOOL_SERVER;
+      if (body.action === "tools") {
+        response.json({ tools: jointBob ? await listJointBobTools(identity) : await accountClient(identity.account.accountId).tools(body.server) });
         return;
       }
-      const client = accountClient(identity.account.accountId);
-      response.json(body.action === "tools" ? { tools: await client.tools(body.server) }
-        : await client.call(body.server, z.string().min(1).parse(body.tool), body.arguments ?? {}, abort.signal));
+      const tool = z.string().min(1).parse(body.tool);
+      const execute = (args: Record<string, unknown>) => jointBob ? callJointBobTool(identity, tool, args, abort.signal)
+        : accountClient(identity.account.accountId).call(body.server, tool, args, abort.signal);
+      const args = body.arguments ?? {};
+      if (identity.engine !== "codex") { response.json(await execute(args)); return; }
+      const project = await getProject(identity.projectId);
+      if (!project) { sendError(response, 403, "MCP project is unavailable"); return; }
+      const guardian = { projectId: identity.projectId, conversationId: identity.conversationId, harness: "codex", cwd: project.path, canReplaceTool: true, signal: abort.signal };
+      response.json(await guardedCodexTool(`mcp__${body.server}__${tool}`, "other", args, execute, (request) => checkGuardian(guardian, request)));
     } catch (error) {
       if (error instanceof z.ZodError) { invalid(error, response); return; }
       // Upstream errors can include request headers and command arguments; do not expose them.

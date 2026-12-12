@@ -27,8 +27,13 @@ rl.on("line", line => {
   if (msg.method === "initialize") result = {};
   else if (msg.method === "account/read") result = {account:{type:"chatgpt"},requiresOpenaiAuth:true};
   else if (msg.method === "model/list") result = {data:[{id:"fixture",model:"fixture",displayName:"Fixture",hidden:false,supportedReasoningEfforts:[{reasoningEffort:"medium"}]}],nextCursor:null};
+  else if (msg.method === "config/read") result = {config:{mcp_servers:{unmanaged:{command:"/usr/bin/false"}}}};
+  else if (msg.method === "skills/list") result = {data:[{skills:[{path:"/native/AGENTS/unmanaged/SKILL.md"}]}]};
   else if (msg.method === "thread/start") {
     if (p.sandbox !== "read-only" || p.approvalPolicy !== "never") process.exit(10);
+    if (p.config["skills.config"]?.[0]?.enabled !== false || !p.developerInstructions.includes("managed-skill-marker")) process.exit(15);
+    if (p.developerInstructions.includes("/native/AGENTS/unmanaged/")) process.exit(16);
+    if (p.config.mcp_servers?.unmanaged?.enabled !== false) process.exit(17);
     result = {thread};
   } else if (msg.method === "thread/read" || msg.method === "thread/resume") {
     if (!fs.existsSync(native)) process.exit(11);
@@ -60,9 +65,12 @@ test("native Codex opens, streams, takes images, persists, resumes and stops via
   const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-codex-runtime-"));
   try {
     const configPath = path.join(root, "native");
+    const skill = path.join(root, "approved-skill");
+    await mkdir(skill);
+    await writeFile(path.join(skill, "SKILL.md"), "---\nname: managed-fixture\ndescription: managed-skill-marker\n---\n");
     await mkdir(path.join(configPath, "sessions"), { recursive: true });
     await writeManagedCodexFixture(resolveDataDirectory(), fixture);
-    updateSettings({ ...previous, runtimes: { ...previous.runtimes, codex: { executable: path.join(root, "ignored-external-codex"), configPath, sessionPath: path.join(root, "joint-bob-sessions") } } });
+    updateSettings({ ...previous, resources: { ...previous.resources, skills: [skill] }, runtimes: { ...previous.runtimes, codex: { executable: path.join(root, "ignored-external-codex"), configPath, sessionPath: path.join(root, "joint-bob-sessions") } } });
     const runtime = await codex.runtime!();
     const project = await addProject("Codex runtime fixture", root, { writeInstructions: false });
     const options = { cwd: root, projectId: project.id, sessionId: randomUUID() };
