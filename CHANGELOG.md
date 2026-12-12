@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.25 — 2026-12-12
+
+- **Bob Auto moves a conversation to the cheapest model that is good enough:** a conversation already running on a stronger model kept it for simple questions, because staying on the current model was ranked ahead of the lowest adequate score. In one day, 13 level-1 Claude turns (status checks, short explanations) ran on Opus although Sonnet or Haiku met the level, and one Pi conversation stayed on GPT-6.2 Astra at four levels where GPT-6.2 Sol met every minimum. The lowest adequate score now decides first; staying on the current model only breaks an exact tie.
+
 ## 2.368.24 — 2026-12-12
 
 - **Machines drop worktrees other machines removed:** removing a worktree leaves a small retirement note that tells every other machine to delete its copy. Machines that never opened that worktree skipped downloading these notes, like the rest of an unused worktree, so their copies stayed. The Mac had none of the homeserver's 541 notes and still listed hundreds of finished automation worktrees. The notes now reach every machine, and the leftover copies go at the next cleanup.
