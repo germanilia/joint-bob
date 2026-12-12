@@ -129,8 +129,8 @@ export async function watchLocalTeamFollows(): Promise<void> {
 // ── The person's teams as last seen: what the decision model is told, and the Inbox's team folders ────────────
 
 /** A team as this machine last saw it. Kept on disk, so a restarted machine still knows it before it looks again. */
-export interface KnownTeam { id: string; name: string; host: string; projectId: string; roles: string[] }
-const knownTeamSchema = z.array(z.object({ id: z.string(), name: z.string(), host: z.string(), projectId: z.string(), roles: z.array(z.string()) }));
+export interface KnownTeam { id: string; name: string; host: string; projectId: string; roles: string[]; allowBob: boolean }
+const knownTeamSchema = z.array(z.object({ id: z.string(), name: z.string(), host: z.string(), projectId: z.string(), roles: z.array(z.string()), allowBob: z.boolean() }));
 
 const HINTS_FRESH_MS = 5 * 60_000;
 const refreshing = new Set<string>();
@@ -138,9 +138,8 @@ const refreshing = new Set<string>();
 /** `asSeen`: what the hub saw a moment ago will do, rather than asking every machine again. */
 async function refreshKnownTeams(session: AuthSession, asSeen = false): Promise<KnownTeam[]> {
   const { teams } = await hubOverview(session, !asSeen);
-  const known = teams
-    .filter((team) => team.allowBob !== false)
-    .map((team) => ({ id: team.id, name: team.name || team.clusterName, host: team.hostName, projectId: team.projectId, roles: team.members.map((member) => member.role) }));
+  // Every team is kept: the Inbox files a team's conversations in its folder whether or not Bob may talk to it.
+  const known = teams.map((team) => ({ id: team.id, name: team.name || team.clusterName, host: team.hostName, projectId: team.projectId, roles: team.members.map((member) => member.role), allowBob: team.allowBob !== false }));
   (await database()).prepare("INSERT INTO bob_team_hints VALUES (?,?,?) ON CONFLICT(account_id) DO UPDATE SET teams=excluded.teams, updated_at=excluded.updated_at").run(session.accountId, JSON.stringify(known), new Date().toISOString());
   return known;
 }
@@ -148,7 +147,7 @@ async function refreshKnownTeams(session: AuthSession, asSeen = false): Promise<
 /**
  * The teams of the person's clusters as last seen. The first time ever it looks (waiting for the network once); after that the
  * stored list is answered at once and refreshed in the background when it is older than five minutes. A list stored before
- * teams carried their project is looked at again.
+ * teams carried their project or their Bob setting is looked at again.
  */
 export async function knownTeams(session: AuthSession, waitMs?: number): Promise<KnownTeam[]> {
   const row = (await database()).prepare("SELECT teams, updated_at FROM bob_team_hints WHERE account_id=?").get(session.accountId) as { teams: string; updated_at: string } | undefined;
@@ -170,7 +169,7 @@ export async function knownTeams(session: AuthSession, waitMs?: number): Promise
 
 /** What the decision model is told: each team's name and its members' roles. */
 export async function bobTeamHints(session: AuthSession): Promise<BobTeamHint[]> {
-  return (await knownTeams(session)).map((team) => ({ name: team.name, roles: team.roles }));
+  return (await knownTeams(session)).filter((team) => team.allowBob).map((team) => ({ name: team.name, roles: team.roles }));
 }
 
 const teamLabelsSchema = z.array(z.object({ projectId: z.string(), id: z.string(), name: z.string(), host: z.string() }).strict());

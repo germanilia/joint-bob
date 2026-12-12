@@ -38,8 +38,9 @@ test("the non-home twin classifies the same Inbox team conversations as the acco
     homeDb.exec("CREATE TABLE IF NOT EXISTS bob_team_hints (account_id TEXT PRIMARY KEY, teams TEXT NOT NULL, updated_at TEXT NOT NULL)");
     homeDb.prepare("INSERT OR REPLACE INTO bob_team_hints VALUES(?,?,?)")
       .run(homeUser.accountId, JSON.stringify([
-        { ...team, projectId: project.id, roles: ["chief"] },
-        { ...team, projectId: "not-a-shared-project", name: "Private team", roles: ["chief"] },
+        // Bob is not allowed to talk to this team; its conversations still belong in the Inbox's team folder.
+        { ...team, projectId: project.id, roles: ["chief"], allowBob: false },
+        { ...team, projectId: "not-a-shared-project", name: "Private team", roles: ["chief"], allowBob: true },
       ]), now);
   } finally { homeDb.close(); }
 

@@ -284,18 +284,23 @@ export class NeedEngine {
   /**
    * Stores one page pulled with `since`. A page of another index generation, an index that shrank, or
    * a prune since our last page that reached above our cursor (tombstones we never saw are gone, so
-   * rows we hold may be deleted there) resets the peer's rows first; with since > 0 the page is then
+   * rows we hold may be deleted there; `listingBase` excludes what was pruned before a running listing began) resets the peer's rows first; with since > 0 the page is then
    * useless and the caller pulls again from 0. A listing from 0 that passes an older prunedBelow is
    * fine: what was pruned before it started has no row there to miss. The page goes in time slices;
    * a share dropped (or given a new generation) between two of them ends it, so the rest cannot land
    * in its place.
    */
-  async storeRemote(key: string, peer: string, since: number, page: IndexPage): Promise<StoreResult> {
+  async storeRemote(key: string, peer: string, since: number, page: IndexPage, listingBase?: number): Promise<StoreResult> {
     const { db, nodeId } = this.deps;
     checkPage(since, page);
     const cursor = db.cursor(key, peer);
     const otherGeneration = cursor?.indexId !== undefined && cursor.indexId !== null && cursor.indexId !== page.indexId;
-    const missedPrune = since > 0 && since < page.prunedBelow && page.prunedBelow > (cursor?.peerPrunedBelow ?? 0);
+    // A listing that began at `listingBase` (the maxSeq of its first page) holds no row of a path pruned or forgotten at or below it:
+    // those were gone from the index before its first row was read. Only a prune above it can leave a stale row behind.
+    // Without this, a page served the old way (more forget records than a page carries) names the tombstone watermark, which
+    // is above the records watermark the listing's first page named, so the listing reset itself at the same page for ever.
+    const prunedDuringListing = listingBase === undefined || page.prunedBelow > listingBase;
+    const missedPrune = since > 0 && since < page.prunedBelow && page.prunedBelow > (cursor?.peerPrunedBelow ?? 0) && prunedDuringListing;
     const shrank = since > page.maxSeq;
     if (otherGeneration || missedPrune || shrank || (since > 0 && !cursor?.indexId)) {
       this.resetPeer(key, peer);
