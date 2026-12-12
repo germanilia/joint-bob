@@ -527,7 +527,7 @@
 
 - **A Claude turn stopped for an update is a warning, not an error:** when a node prepares to install an update, it stops the Claude turns that are running so they can resume after the restart. The stopped turn failed with a plain "Joint Bob stopped Claude to install an update" error, so the open page showed a red error and sent it as an error report, on a Mac running 2.366.40. That stop is now an expected outcome: the page shows it as a warning and nothing is reported. Any other way a Claude turn fails is still reported.
 
-## 2.366.43 �� 2026-12-09
+## 2.366.43 — 2026-12-09
 
 - Interrupted conversations and automations recovered in their original threads and run histories when safe; uncertain operations were held for review instead of repeated.
 - Team assignments and Telegram replies resumed after a restart without duplicating known or uncertain sends.
