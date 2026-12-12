@@ -83,11 +83,28 @@ export async function flushTwinRelays(peerId?: string): Promise<void> {
   }
 }
 
+/*
+ * What each twin last passed on, per project. A twin sends its whole list whenever any of it changes, and clearing a
+ * project's conversation cache makes its next listing read every transcript again: on 2026-12-12 each request from
+ * the homeserver cleared 18 projects on the Mac, nearly all of them unchanged.
+ */
+const lastRelayed = new Map<string, string>();
+/** The accepted projects whose passed-on description differs from what `sender` passed on last (each once). */
+export function changedRelayedProjects(sender: string, projects: ReadonlyArray<{ id: string }>, accepted: readonly string[]): string[] {
+  const sent = new Map(projects.map((project) => [project.id, JSON.stringify(project)]));
+  return [...new Set(accepted)].filter((id) => {
+    const key = `${sender}\n${id}`, value = sent.get(id);
+    if (value !== undefined && lastRelayed.get(key) === value) return false;
+    if (value !== undefined) lastRelayed.set(key, value);
+    return true;
+  });
+}
+
 export async function receiveTwinRelays(sender: string, input: unknown): Promise<{ accepted: string[] }> {
   const payload = twinRelaySchema.parse(input), db = await clusterV2Database(), local = await getClusterNode();
   if (!isTrustedTwin(db, local.id, sender)) throw new ClusterV2HttpError(403, "Forbidden");
   const accepted = await applyRelayedProjects(sender, payload.projects, getSettings().projects.homePath);
-  for (const id of accepted) clearHarnessSessionCache(id);
+  for (const id of changedRelayedProjects(sender, payload.projects, accepted)) clearHarnessSessionCache(id);
   return { accepted };
 }
 

@@ -518,7 +518,7 @@ const MAIN_FIELDS = [
   "#settingsProjectHome", "#settingsWorktreesPath", "#settingsTempPath", "#settingsGitPullFileLimit", "#settingsGitPullTimeoutSeconds",
   "#harnessPanels input[data-save-when-left]", "#harnessPanels [data-testid='settings-kiro-enabled']",
   "#harnessPanels .searchable-select-trigger[data-testid*='-default-']", "#harnessPanels select[data-testid*='-default-']",
-  "#settingsRemoteTerminalTwins", "#settingsRemoteTerminalOtherNodes", "#settingsRunnerConversations", "#settingsRunnerAutomations", "#settingsMaxConcurrentAutomations",
+  "#settingsRemoteTerminalTwins", "#settingsRemoteTerminalOtherNodes", "#settingsRunnerConversations", "#settingsRunnerAutomations",
   "#settingsResourceSkillsPaths", "#settingsResourcePromptsPaths", "#settingsResourceRulesPaths", "#settingsResourcePluginsPaths",
 ].join(", ");
 /** Saved when the field is left, not while typing: a half-typed number or path must never apply. */
@@ -608,7 +608,6 @@ async function loadSettings() {
   elements.settingsRemoteTerminalOtherNodes.checked = settings.remoteTerminal.otherNodes;
   elements.settingsRunnerConversations.checked = settings.runnerAccess.conversations;
   elements.settingsRunnerAutomations.checked = settings.runnerAccess.automations;
-  elements.settingsMaxConcurrentAutomations.value = settings.maxConcurrentAutomations ?? 15;
   elements.settingsGitPullFileLimit.value = settings.gitPullFileLimit ?? 1000;
   elements.settingsGitPullTimeoutSeconds.value = settings.gitPullTimeoutSeconds ?? 360;
   elements.settingsProjectHome.value = settings.projects.homePath;
@@ -795,7 +794,6 @@ async function saveSettings() {
       gitPullTimeoutSeconds: Number(elements.settingsGitPullTimeoutSeconds.value),
       remoteTerminal: { twins: elements.settingsRemoteTerminalTwins.checked, otherNodes: elements.settingsRemoteTerminalOtherNodes.checked },
       runnerAccess: { conversations: elements.settingsRunnerConversations.checked, automations: elements.settingsRunnerAutomations.checked },
-      maxConcurrentAutomations: Number(elements.settingsMaxConcurrentAutomations.value),
       conversationCommands: { ...personalSettingsValue().conversationCommands, presets },
     }),
   }).catch((error) => { showBackupSaveError(error); throw error; });

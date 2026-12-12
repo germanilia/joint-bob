@@ -11,6 +11,7 @@ import { enqueueReplicationEvent, ensureReplicationSchema, resolveProjectAlias, 
 import { messageAuthorSchema, type MessageAuthor } from "./message-author-schema.js";
 import { isBobPrompt } from "./control-center/review-check.js";
 import { routingScopeSchema, type RoutingScope } from "./routing-scope.js";
+import { untilNextWrite } from "./sqlite-generation.js";
 export { routingScopeSchema, type RoutingScope } from "./routing-scope.js";
 
 export const queuedSettingsSchema = z.object({
@@ -229,19 +230,33 @@ export function projectHasQueuedPrompts(projectId: string): boolean {
 
 /** Who wrote each conversation's waiting messages, by conversation id: a message still queued is already the person's,
     though message-authors records it only once it starts (a conversation whose first message waited was not "mine"). */
-export function projectQueuedAuthors(projectId: string): Map<string, string[]> {
+export function projectQueuedAuthors(projectId: string): ReadonlyMap<string, readonly string[]> {
   const db = queueDatabase();
-  const project = resolveProjectAlias(db, projectId);
-  const rows = db.prepare("SELECT queue_key, prompt FROM queued_prompts WHERE queue_key >= ? AND queue_key < ?").all(`${project}:`, `${project};`) as Array<{ queue_key: string; prompt: string }>;
-  const authors = new Map<string, string[]>();
-  for (const row of rows) {
-    const accountId = promptSchema.parse(JSON.parse(row.prompt)).author?.accountId;
-    if (!accountId) continue;
-    const conversationId = row.queue_key.slice(project.length + 1);
-    const known = authors.get(conversationId) ?? [];
-    if (!known.includes(accountId)) authors.set(conversationId, [...known, accountId]);
-  }
-  return authors;
+  // Every build of the project's conversation list asks. The answer is kept until a waiting message changes, and the
+  // author is read from each message without parsing it: on 2026-12-12 the Mac's busiest project had 56 waiting
+  // messages, 4.9 MB of JSON, each parsed and validated in full on every build (about one a second).
+  return untilNextWrite(db, `prompt-queue.authors:${projectId}`, () => {
+    const project = resolveProjectAlias(db, projectId);
+    const rows = db.prepare("SELECT queue_key, json_extract(prompt, '$.author.accountId') AS account FROM queued_prompts WHERE queue_key >= ? AND queue_key < ?")
+      .all(`${project}:`, `${project};`) as Array<{ queue_key: string; account: unknown }>;
+    const authors = new Map<string, string[]>();
+    for (const row of rows) {
+      if (typeof row.account !== "string" || !row.account) continue;
+      const conversationId = row.queue_key.slice(project.length + 1);
+      const known = authors.get(conversationId) ?? [];
+      if (!known.includes(row.account)) authors.set(conversationId, [...known, row.account]);
+    }
+    return authors;
+  });
+}
+
+/**
+ * When each waiting message of a conversation was queued, and whether it is a system event, in queue order: what a
+ * listing shows about them (how many, whether one waits on a failed start), read without the messages themselves.
+ */
+export function queuedPromptTimes(queueKey: string): Array<{ createdAt: string; systemEvent: boolean }> {
+  return (queueDatabase().prepare("SELECT created_at, json_extract(prompt, '$.systemEventId') IS NOT NULL AS system_event FROM queued_prompts WHERE queue_key = ? ORDER BY sequence, id")
+    .all(logicalQueueKey(queueKey)) as Array<{ created_at: string; system_event: unknown }>).map((row) => ({ createdAt: row.created_at, systemEvent: Boolean(row.system_event) }));
 }
 
 export function listQueuedPrompts(queueKey: string): Array<QueuedPrompt & { createdAt: string }> {
