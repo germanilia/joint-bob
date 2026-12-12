@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -78,6 +78,24 @@ test("a worktree starts from the remote branch, not the folder's HEAD or its unc
   assert.equal(await readFile(path.join(worktree.path, "local.config"), "utf8"), "port=1\n", "ignored local files come along");
   assert.equal(await exists(path.join(worktree.path, WORKTREE_META_DIR, "base.patch")), false);
   assert.deepEqual(await worktreeChanges(project.id, worktree.id, worktrees), { gitBase: main, writes: [], deletes: [], uncommittedPaths: [] });
+});
+
+test("worktrees made from one commit clone one kept export and stay independent copies", async (t) => {
+  const { other, project, worktrees } = await repositories(t);
+  await writeFile(path.join(other, "run.sh"), "#!/bin/sh\n", { mode: 0o755 });
+  git(other, "add", "-A"); git(other, "commit", "-q", "-m", "script"); git(other, "push", "-q", "origin", "main");
+
+  const first = await createProjectWorktree(project, { name: "First" }, worktrees);
+  const second = await createProjectWorktree(project, { name: "Second" }, worktrees);
+  const kept = (await readdir(path.dirname(first.path))).filter((entry) => entry.startsWith(".creating-export-"));
+  assert.equal(kept.length, 1, "one export of the commit is kept, nothing half-built is left");
+  for (const worktree of [first, second]) {
+    assert.equal(await readFile(path.join(worktree.path, "app.txt"), "utf8"), "one\ntwo\nthree\n");
+    assert.equal((await stat(path.join(worktree.path, "run.sh"))).mode & 0o111, 0o111, "the executable bit is kept");
+  }
+  await writeFile(path.join(first.path, "app.txt"), "changed\n");
+  assert.equal(await readFile(path.join(second.path, "app.txt"), "utf8"), "one\ntwo\nthree\n", "editing one worktree never changes another");
+  assert.equal(await readFile(path.join(kept[0] ? path.dirname(first.path) : "", kept[0], "tree", "app.txt"), "utf8"), "one\ntwo\nthree\n", "nor the kept export");
 });
 
 test("automation worktrees fetch origin main even when the remote default points elsewhere", async t => {
