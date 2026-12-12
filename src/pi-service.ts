@@ -546,20 +546,27 @@ export async function loadPiMessages(sessionPath: string, includeToolCalls = fal
   return simplifyTranscriptEntries(entries, includeToolCalls);
 }
 
-function piSessionDirectories(cwd: string): Array<string | undefined> {
-  const root = piSessionPath();
+/** `root`: the configured session folder, or undefined for Pi's own per-folder layout. */
+function piSessionDirectories(cwd: string, root = piSessionPath()): Array<string | undefined> {
   if (!root) return [undefined];
   const safeCwd = `--${path.resolve(cwd).replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
   return [root, path.join(root, safeCwd)];
 }
 
 export async function piSessionFiles(project: SessionProjectPaths): Promise<string[]> {
-  const directories = sessionCwds(project).flatMap((cwd) => piSessionDirectories(cwd).map((directory) => directory ?? path.join(getAgentDir(), "sessions", `--${path.resolve(cwd).replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`)));
+  // Read once per listing: the settings are built afresh on each read, and a project has a working folder per worktree.
+  // Read once per folder, they took 0.5 s of every 30 s on the Mac's main thread on 2026-12-12.
+  const root = piSessionPath();
+  let agentSessions: string | undefined;
+  const directories = sessionCwds(project).flatMap((cwd) => piSessionDirectories(cwd, root).map((directory) =>
+    directory ?? path.join(agentSessions ??= path.join(getAgentDir(), "sessions"), `--${path.resolve(cwd).replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`)));
   const groups = await Promise.all([...new Set(directories)].map(async (directory) => {
+    // A transcript's name has no folder in it, so resolving the folder once resolves every path in it.
+    const resolved = path.resolve(directory);
     try {
       return (await readdir(directory))
         .filter((name) => name.endsWith(".jsonl") && canonicalPiTranscriptName(name) === name)
-        .map((name) => path.join(directory, name));
+        .map((name) => path.join(resolved, name));
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOENT" || code === "ENOTDIR") return [];
@@ -567,7 +574,7 @@ export async function piSessionFiles(project: SessionProjectPaths): Promise<stri
       return [];
     }
   }));
-  return [...new Set(groups.flat().map((filePath) => path.resolve(filePath)))];
+  return [...new Set(groups.flat())];
 }
 
 /** `shared`: a whole listing, which may use the file facts every project's listing shares (listing-facts.ts). A refresh

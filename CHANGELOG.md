@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.45 — 2026-12-12
+
+- Listing a project's Pi conversations reads the Pi session folder setting once. It used to read it once for every working folder, and a project has one per worktree. Each read rebuilt every setting. On the Mac this took 0.5 s of every 30 s.
+
 ## 2.368.44 — 2026-12-12
 
 - The project list no longer recomputes a busy project's usage after every model call. Each new or improved call is added to the saved totals for its project and conversation. A change in the list of sessions without usage now recounts only those sessions. Totals are still read in full when first needed, every ten minutes while calls keep arriving, and when Usage → Refresh is pressed. On the Mac, recomputing three projects of about 200,000 calls each took 1.6 s of every 30 s.
