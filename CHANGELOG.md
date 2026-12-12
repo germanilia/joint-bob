@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.369.8 — 2026-12-12
+
+- The remote browser sizes images to the viewer and skips stale frames instead of queuing them on slow connections. In a WebKit test at 8 Mbit/s and 50 ms round trip, click feedback dropped from about 3.4 seconds to 0.27 seconds.
+
 ## 2.369.7 — 2026-12-12
 
 - A team turn stopped because its machine installed an update is now logged as a warning instead of sending an error report. On 2026-12-12 a team Chief's Claude turn on the Contigos node was stopped for an update and reported "Team chief turn failed Error: Joint Bob stopped Claude to install an update"; the person is still told the turn stopped.
@@ -523,7 +527,7 @@
 
 - **A Claude turn stopped for an update is a warning, not an error:** when a node prepares to install an update, it stops the Claude turns that are running so they can resume after the restart. The stopped turn failed with a plain "Joint Bob stopped Claude to install an update" error, so the open page showed a red error and sent it as an error report, on a Mac running 2.366.40. That stop is now an expected outcome: the page shows it as a warning and nothing is reported. Any other way a Claude turn fails is still reported.
 
-## 2.366.43 — 2026-12-09
+## 2.366.43 �� 2026-12-09
 
 - Interrupted conversations and automations recovered in their original threads and run histories when safe; uncertain operations were held for review instead of repeated.
 - Team assignments and Telegram replies resumed after a restart without duplicating known or uncertain sends.

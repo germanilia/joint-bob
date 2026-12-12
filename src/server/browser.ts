@@ -749,19 +749,22 @@ export async function browserDownload(id: string, downloadId: string, nodeId: st
 export async function attachBrowserViewer(socket: WebSocket, url: URL, actor: BrowserActor, machineNodeId?: string) {
   try {
     const id = idSchema.parse(url.searchParams.get("browserSessionId"));
+    const requestedWidth = url.searchParams.get("frameWidth");
+    const frameWidth = requestedWidth === null ? undefined : z.coerce.number().int().min(320).max(1600).parse(requestedWidth);
     if (machineNodeId) {
       const session = await browserRuntime().get(id);
       if (!(await relayedSessionAllowed(machineNodeId, session))) throw Error(notSharedWithNode);
       trackRuntimeSocket(socket,machineNodeId,session.projectId);
-      await browserRuntime().attachViewer(id, socket, actor, true); return;
+      await browserRuntime().attachViewer(id, socket, actor, true, frameWidth); return;
     }
     const nodeId = idSchema.optional().parse(url.searchParams.get("nodeId") ?? undefined) ?? await browserSessionOwner(id, actor);
     await assertActorSeesSession(id, nodeId, actor);
-    if (nodeId === (await getClusterNode()).id) { await browserRuntime().attachViewer(id, socket, actor, false); return; }
+    if (nodeId === (await getClusterNode()).id) { await browserRuntime().attachViewer(id, socket, actor, false, frameWidth); return; }
     const peer = await getRuntimePeer(nodeId);
     if (!peer) throw Error("Browser node unavailable");
     const remote = new URL("/ws", peer.url); remote.protocol = remote.protocol === "https:" ? "wss:" : "ws:";
     remote.search = new URLSearchParams({ mode: "browser", browserSessionId: id, controllerId: actor.kind === "human" ? actor.id : "agent" }).toString();
+    if (frameWidth !== undefined) remote.searchParams.set("frameWidth", String(frameWidth));
     const upstream = peerWebSocket(remote, { headers: await runtimeSocketHeaders(peer.id,remote), handshakeTimeout: 10000, maxPayload: 32 * 1024 * 1024 }, peer.id);
     const queued: Buffer[] = []; let queuedBytes = 0;
     socket.on("message", data => {

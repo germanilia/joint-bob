@@ -247,6 +247,12 @@ setup before running it. Real credentials, production data, existing user/browse
 profiles, and manual/live-site browsing are outside this exception. Ordinary
 browsing and real-account sign-in still require the designated executor.
 
+`test/ui/ui-browser-stream.test.ts` measures click-to-visible-frame time using
+an animated loopback fixture, with and without an 8 Mbit/s, 50 ms RTT WebSocket
+throttle. It compares the current viewer with legacy frame delivery. Set
+`JOINT_BOB_TEST_WEBKIT_EXECUTABLE` to an installed Playwright WebKit `pw_run.sh`
+to run the viewer in Safari's engine instead of Chrome.
+
 Existing agent sessions may retain the older executor-only instruction. After
 updating Joint Bob, open a fresh agent session to load the exception; a source edit
 or README change does not override instructions already loaded into a session.

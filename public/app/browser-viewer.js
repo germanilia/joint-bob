@@ -5,6 +5,7 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
   const attemptedLoginControl = new Set();
   const requestedLoginViewport = new Map();
   let framePending = null, drawing = false, frameVersion = 0, frameSize = null;
+  let negotiatedFrames = false, requestedFrameWidth = 0;
   let sessionVersion = 0;
   let busy = false, connected = false, loaded = false, profiles = [], sessions = [];
   let uploading = false, uploadTarget = null;
@@ -353,7 +354,7 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
       const key = `${target.nodeId}:${target.sessionId}:${target.requestId}:${target.pageId}`;
       const entry = requestedLoginViewport.get(key) || { sent: null, pending: false };
       requestedLoginViewport.set(key, entry);
-      const width = fullscreen ? Math.max(320, Math.min(3840, stage.clientWidth)) : Math.min(1600, Math.max(700, Math.round(window.innerWidth)));
+      const width = fullscreen ? Math.max(320, Math.min(1600, stage.clientWidth)) : Math.min(1600, Math.max(700, Math.round(window.innerWidth)));
       const height = fullscreen ? Math.max(320, Math.min(2160, stage.clientHeight - typing.offsetHeight)) : Math.min(2000, Math.max(480, Math.round(window.innerHeight)));
       const desired = `${width}x${height}`;
       if (entry.sent !== desired && !entry.pending) {
@@ -514,12 +515,20 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     const old = socket; socket = null; connected = false;
     old?.close();
   }
+  const displayWidth = () => Math.min(1600, Math.max(320, Math.ceil(stage.clientWidth / 64) * 64));
+  function acknowledgeFrame(ws, frame) {
+    if (Number.isInteger(frame.frameId) && ws === socket && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "browserFrameAck", frameId: frame.frameId }));
+    }
+  }
   function connect() {
     stopSocket();
     if (disposed || !running()) return;
     get("connection-status").textContent = "Connecting…"; controls();
     const url = new URL("/ws", location.href); url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    url.search = new URLSearchParams({ mode: "browser", browserSessionId: session.id, nodeId: session.nodeId }).toString();
+    negotiatedFrames = false;
+    requestedFrameWidth = displayWidth();
+    url.search = new URLSearchParams({ mode: "browser", browserSessionId: session.id, nodeId: session.nodeId, frameWidth: requestedFrameWidth }).toString();
     const ws = new WebSocket(url); socket = ws;
     connectionTimer = setTimeout(() => { if (socket === ws && !connected) ws.close(); }, 10000);
     ws.addEventListener("message", (event) => {
@@ -529,8 +538,10 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
         if (message.type === "browserState") {
           clearTimeout(connectionTimer);
           connected = true; get("connection-status").textContent = "Live"; acceptSession(message.session);
-        } else if (message.type === "browserFrame" && message.pageId === session.activePageId) {
-          framePending = message; drawFrame();
+        } else if (message.type === "browserFrame") {
+          negotiatedFrames = Number.isInteger(message.frameId);
+          if (message.pageId !== session.activePageId) acknowledgeFrame(ws, message);
+          else { framePending = message; drawFrame(); }
         } else if (message.type === "browserError") error(message.error);
       } catch { error("Invalid browser stream message. Reconnect the viewer."); }
     });
@@ -547,22 +558,24 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
   }
   function drawFrame() {
     if (drawing || !framePending || disposed) return;
-    const frame = framePending, version = frameVersion;
+    const frame = framePending, version = frameVersion, ws = socket;
     framePending = null; drawing = true;
     const image = new Image();
     image.onload = () => {
       drawing = false;
-      if (!disposed && version === frameVersion && frame.pageId === session?.activePageId) {
+      if (!disposed && ws === socket && version === frameVersion && frame.pageId === session?.activePageId) {
         screen.src = image.src; screen.hidden = false; part("frame-hint").hidden = true;
         frameSize = { pageId: frame.pageId, width: frame.width || image.naturalWidth, height: frame.height || image.naturalHeight };
         // Wide screens must not upscale the remote page past its real size: an
         // enlarged frame is blurry and overflows its scrollbox. Narrower
         // containers still downscale through the stylesheet's width rule.
         screen.style.maxWidth = `${frameSize.width}px`;
-      }
+        // Acknowledge after a paint opportunity, not when bytes arrive.
+        requestAnimationFrame(() => requestAnimationFrame(() => acknowledgeFrame(ws, frame)));
+      } else acknowledgeFrame(ws, frame);
       drawFrame();
     };
-    image.onerror = () => { drawing = false; if (!disposed) error("Could not decode browser image."); drawFrame(); };
+    image.onerror = () => { drawing = false; acknowledgeFrame(ws, frame); if (!disposed) error("Could not decode browser image."); drawFrame(); };
     image.src = `data:image/jpeg;base64,${frame.data}`;
   }
   function selectSession(next) {
@@ -932,7 +945,18 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
   // The on-screen keyboard resizes the window; the sign-in size-follow above
   // reacts from render, so a resize must schedule one.
   let resizeTimer = null;
-  const onWindowResize = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (!disposed) render(); }, 250); };
+  const onWindowResize = () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (disposed) return;
+      const width = displayWidth();
+      if (negotiatedFrames && socket?.readyState === WebSocket.OPEN && width !== requestedFrameWidth) {
+        socket.send(JSON.stringify({ type: "browserFrameWidth", width }));
+        requestedFrameWidth = width;
+      }
+      render();
+    }, 250);
+  };
   window.addEventListener("resize", onWindowResize);
   const stageResize = new ResizeObserver(onWindowResize);
   stageResize.observe(stage);

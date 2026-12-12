@@ -191,6 +191,37 @@ test("static browser frames track phone resize, viewer reopen and restored agent
   }
 });
 
+test("viewer receives scaled frames and skips old images while an acknowledgement is outstanding", { timeout: 30_000 }, async (t) => {
+  const server = http.createServer((_req, res) => {
+    res.setHeader("content-type", "text/html");
+    res.end('<body>Streaming fixture<script>let n=0; setInterval(() => document.body.style.background = `hsl(${n++ * 23} 80% 50%)`, 30)</script>');
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" }); await once(wss, "listening");
+  const connection = once(wss, "connection");
+  const viewer = new WebSocket(`ws://127.0.0.1:${(wss.address() as net.AddressInfo).port}`);
+  const runtime = new BrowserRuntime();
+  t.after(async () => {
+    viewer.terminate(); for (const socket of wss.clients) socket.terminate();
+    await runtime.close(); wss.close(); server.closeAllConnections(); server.close();
+  });
+  const url = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
+  const session = await runtime.create({ projectId: randomUUID(), engine: "pi", conversationId: randomUUID(), appNodeId: randomUUID(), url });
+  const frames: Array<{ frameId: number; width: number; height: number; data: string }> = [];
+  viewer.on("message", raw => { const frame = JSON.parse(raw.toString()); if (frame.type === "browserFrame") frames.push(frame); });
+  await runtime.attachViewer(session.id, (await connection)[0], human, false, 768);
+  await waitFor(() => frames.length > 0);
+  const first = frames[0];
+  assert.equal(first.width, 1512, "Pointer coordinates must still use the unscaled viewport");
+  assert.equal(first.height, 945);
+  assert.ok(jpegMatchesViewport(first.data, 768, 480), "The JPEG should match the requested display size");
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(frames.length, 1, "Only one frame can be sent before the viewer acknowledges it");
+  viewer.send(JSON.stringify({ type: "browserFrameAck", frameId: first.frameId }));
+  await waitFor(() => frames.length > 1);
+  assert.ok(frames[1].frameId > first.frameId + 1, "The viewer must get the latest capture, not the next queued image");
+});
+
 async function waitFor(predicate: () => boolean | Promise<boolean>) {
   const deadline = Date.now() + 15000;
   while (!(await predicate())) { if (Date.now() > deadline) throw Error("Timed out waiting for browser state/frame"); await new Promise(resolve => setTimeout(resolve, 25)); }

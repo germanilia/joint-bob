@@ -74,7 +74,7 @@ export function shouldSendFrame(bufferedAmount: number): boolean {
 }
 
 /** CDP can pair cached pre-resize JPEG pixels with the new viewport metadata. */
-export function jpegMatchesViewport(data: string, width: number, height: number): boolean {
+export function jpegMatchesViewport(data: string, width: number, height: number, tolerance = 0): boolean {
   const jpeg = Buffer.from(data, "base64");
   if (jpeg.length < 4 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) return false;
   for (let offset = 2; offset + 4 <= jpeg.length;) {
@@ -82,7 +82,7 @@ export function jpegMatchesViewport(data: string, width: number, height: number)
     const marker = jpeg[offset + 1], length = jpeg.readUInt16BE(offset + 2);
     if (length < 2 || offset + 2 + length > jpeg.length) return false;
     if (marker === 0xc0 || marker === 0xc2) {
-      return length >= 8 && jpeg.readUInt16BE(offset + 7) === width && jpeg.readUInt16BE(offset + 5) === height;
+      return length >= 8 && Math.abs(jpeg.readUInt16BE(offset + 7) - width) <= tolerance && Math.abs(jpeg.readUInt16BE(offset + 5) - height) <= tolerance;
     }
     if (marker === 0xda || marker === 0xd9) return false;
     offset += 2 + length;
@@ -134,6 +134,7 @@ interface LiveSession {
   activeOperations: number;
   loginVerificationEpoch: number;
   cancelViewerDrag?: () => void;
+  latestFrame?: BrowserFrame;
   credentialOrigins: string[];
   skipLoginPause: boolean;
   viewportOverrides: Set<Page>;
@@ -145,6 +146,8 @@ interface LiveSession {
 const profileLeases = new Set<string>();
 // Every page starts desktop-sized; a sign-in handoff on a phone may shrink one page
 // so the site serves its mobile layout, and the override ends with the handoff.
+type BrowserFrame = { type: "browserFrame"; pageId: string; width: number; height: number; data: string; frameId: number };
+type ViewerFrames = { width: number; sent?: number; waiting: boolean };
 const defaultViewport = { width: 1512, height: 945 };
 export function browserLaunchArguments(platform = process.platform): string[] {
   // Docker and other virtual interfaces churn on Linux hosts. Chromium treats
@@ -192,6 +195,8 @@ export class BrowserRuntime {
   private readonly store = new BrowserStore();
   private readonly sessions = new Map<string, LiveSession>();
   private readonly viewerActors = new WeakMap<WebSocket, BrowserActor>();
+  private readonly viewerFrames = new WeakMap<WebSocket, ViewerFrames>();
+  private frameId = 0;
   private readonly viewerRemote = new WeakMap<WebSocket, boolean>();
   private readonly requestedOrigins = new WeakMap<Page, string>();
   private readonly root = path.join(resolveDataDirectory(), "browser");
@@ -1059,19 +1064,35 @@ export class BrowserRuntime {
     });
   }
 
-  async attachViewer(id: string, ws: WebSocket, actor: BrowserActor, remote = false): Promise<void> {
+  async attachViewer(id: string, ws: WebSocket, actor: BrowserActor, remote = false, frameWidth?: number): Promise<void> {
     void this.ready();
     const session = this.live(id);
     this.used(session);
     session.viewers.add(ws);
     this.viewerActors.set(ws, actor);
     this.viewerRemote.set(ws, remote);
+    const frames: ViewerFrames | undefined = frameWidth === undefined ? undefined : { width: frameWidth, waiting: false };
+    if (frames) this.viewerFrames.set(ws, frames);
     let drag: ReturnType<typeof viewerDrag> | undefined;
     ws.on("message", raw => {
       void (async () => {
         const text = raw.toString();
         if (Buffer.byteLength(text) > 30_000_000) throw new Error("Browser command too large");
         const envelope = JSON.parse(text);
+        if (frames && envelope.type === "browserFrameAck") {
+          if (!frames.waiting || frames.sent !== envelope.frameId) return;
+          frames.waiting = false;
+          this.sendLatestFrame(session, ws, frames);
+          return;
+        }
+        if (frames && envelope.type === "browserFrameWidth") {
+          const width = envelope.width;
+          if (!Number.isInteger(width) || width < 320 || width > 1600 || width === frames.width) return;
+          const previous = this.captureWidth(session);
+          frames.width = width;
+          if (this.captureWidth(session) !== previous) this.restartStream(session);
+          return;
+        }
         if (envelope.type === "browserDrag") {
           const packet = browserDragSchema.parse(envelope);
           if (packet.phase === "start") {
@@ -1092,7 +1113,8 @@ export class BrowserRuntime {
     });
     const disconnect = () => {
       drag?.cancel();
-      if (session.viewers.delete(ws) && !session.viewers.size) this.restartStream(session);
+      const previous = this.captureWidth(session);
+      if (session.viewers.delete(ws) && (!session.viewers.size || this.captureWidth(session) !== previous)) this.restartStream(session);
     };
     ws.on("close", disconnect);
     ws.on("error", disconnect);
@@ -1135,8 +1157,22 @@ export class BrowserRuntime {
     void this.view(session.id).then(view => { for (const ws of session.viewers) this.send(ws, { type: "browserState", session: view }); }).catch(() => {});
   }
 
+  private captureWidth(session: LiveSession): number | undefined {
+    const widths = [...session.viewers].map(ws => this.viewerFrames.get(ws)?.width);
+    return widths.length && widths.every(width => width !== undefined) ? Math.max(...widths) : undefined;
+  }
+
+  private sendLatestFrame(session: LiveSession, ws: WebSocket, viewer: ViewerFrames): void {
+    const frame = session.latestFrame;
+    if (!frame || viewer.waiting || viewer.sent === frame.frameId || ws.readyState !== WebSocket.OPEN) return;
+    viewer.sent = frame.frameId;
+    viewer.waiting = true;
+    ws.send(JSON.stringify(frame), () => {});
+  }
+
   private restartStream(session: LiveSession): void {
     const generation = ++session.streamGeneration;
+    session.latestFrame = undefined;
     const previous = session.cdp; session.cdp = undefined;
     void (async () => {
       await previous?.detach().catch(() => {});
@@ -1153,27 +1189,35 @@ export class BrowserRuntime {
         const { windowId } = await cdp.send("Browser.getWindowForTarget");
         await cdp.send("Browser.setContentsSize", { windowId, ...viewport });
       }
+      const maxWidth = this.captureWidth(session);
       cdp.on("Page.screencastFrame", frame => {
+        const frameId = ++this.frameId;
         void (async () => {
-          if (generation !== session.streamGeneration || ![...session.viewers].some(ws => shouldSendFrame(ws.bufferedAmount))) return;
+          if (generation !== session.streamGeneration || ![...session.viewers].some(ws => this.viewerFrames.has(ws) || shouldSendFrame(ws.bufferedAmount))) return;
           let data = frame.data;
           const size = viewport || { width: frame.metadata.deviceWidth, height: frame.metadata.deviceHeight };
-          // Native Chrome enforces minimum window dimensions (500px wide on macOS).
-          // A narrower emulated page can therefore stream padded/cropped pixels forever.
-          // Capture that viewport exactly rather than discard every frame and leave it blank.
-          if (!jpegMatchesViewport(data, size.width, size.height)) data = (await page.screenshot({ type: "jpeg", quality: 60, caret: "initial", timeout: 10000 })).toString("base64");
-          if (generation !== session.streamGeneration) return;
+          const width = Math.min(size.width, maxWidth ?? size.width);
+          const scale = width / size.width;
+          // Chrome can report a cached or padded image during resize. Recover the
+          // full CSS viewport, but keep the requested pixel scale for the wire.
+          if (!jpegMatchesViewport(data, width, Math.round(size.height * scale), scale < 1 ? 1 : 0)) {
+            data = scale === 1
+              ? (await page.screenshot({ type: "jpeg", quality: 60, caret: "initial", timeout: 10000 })).toString("base64")
+              : (await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 60, clip: { x: 0, y: 0, ...size, scale } })).data;
+          }
+          if (generation !== session.streamGeneration || (session.latestFrame && frameId < session.latestFrame.frameId)) return;
+          session.latestFrame = { type: "browserFrame", pageId: id, frameId, data, ...size };
           for (const ws of session.viewers) {
-            if (shouldSendFrame(ws.bufferedAmount)) this.send(ws, { type: "browserFrame", pageId: id, data, ...size });
+            const viewer = this.viewerFrames.get(ws);
+            if (viewer) this.sendLatestFrame(session, ws, viewer);
+            else if (shouldSendFrame(ws.bufferedAmount)) this.send(ws, { type: "browserFrame", pageId: id, data, ...size });
           }
         })().catch(error => {
           if (generation === session.streamGeneration && !session.stopped) for (const ws of session.viewers) this.send(ws, { type: "browserError", error: message(error) });
         }).finally(() => { void cdp.send("Page.screencastFrameAck", { sessionId: frame.sessionId }).catch(() => {}); });
       });
-      // Keep the page's requested viewport and capture it without output scaling.
-      // Static pages may repaint only once. Capture that frame too; JPEG quality
-      // and per-viewer backpressure limit traffic without leaving a blank viewer.
-      await cdp.send("Page.startScreencast", { format: "jpeg", quality: 60, everyNthFrame: 1 });
+      // Every repaint includes the first frame even if the page then stops moving.
+      await cdp.send("Page.startScreencast", { format: "jpeg", quality: 60, everyNthFrame: 1, ...(maxWidth === undefined ? {} : { maxWidth }) });
     })().catch(error => { if (!session.stopped && generation === session.streamGeneration) for (const ws of session.viewers) this.send(ws, { type: "browserError", error: message(error) }); });
   }
 

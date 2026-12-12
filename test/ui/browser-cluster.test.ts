@@ -144,9 +144,9 @@ test("conversation browser runs independently of its agent node and stays pinned
     async function holdViewerDrag() {
       const screen = viewer.getByTestId('browser-screen');
       await screen.scrollIntoViewIfNeeded();
-      const image = await screen.evaluate((element: HTMLImageElement) => {
+      const image = await screen.evaluate(element => {
         const rect = element.getBoundingClientRect();
-        return { x: rect.x, y: rect.y, scaleX: rect.width / element.naturalWidth, scaleY: rect.height / element.naturalHeight };
+        return { x: rect.x, y: rect.y, scaleX: rect.width / 1512, scaleY: rect.height / 945 };
       });
       await viewer.mouse.move(image.x + 100 * image.scaleX, image.y + 100 * image.scaleY);
       await viewer.mouse.down();
@@ -156,7 +156,7 @@ test("conversation browser runs independently of its agent node and stays pinned
         const movedFrame = await screen.evaluate((element: HTMLImageElement) => {
           const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
           const drawing = canvas.getContext('2d')!;
-          drawing.drawImage(element, 258, 90, 1, 1, 0, 0, 1, 1);
+          drawing.drawImage(element, 258 * element.naturalWidth / 1512, 90 * element.naturalHeight / 945, 1, 1, 0, 0, 1, 1);
           const [r, g, b] = drawing.getImageData(0, 0, 1, 1).data;
           return g > 180 && r < 80 && b < 80;
         });
