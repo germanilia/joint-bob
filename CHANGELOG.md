@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.46 — 2026-12-12
+
+- Live updates in Assistant Teams no longer recheck every installed agent and model. Concurrent catalog requests from the same session share one check.
+
 ## 2.368.45 — 2026-12-12
 
 - Listing a project's Pi conversations reads the Pi session folder setting once. It used to read it once for every working folder, and a project has one per worktree. Each read rebuilt every setting. On the Mac this took 0.5 s of every 30 s.

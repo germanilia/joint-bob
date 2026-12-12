@@ -44,6 +44,8 @@ const teamIdSchema = z.string().min(1).max(200).regex(/^[a-zA-Z0-9_-]+$/);
 const roleSchema = z.string().regex(TEAM_ROLE_PATTERN);
 const resourceNameList = z.array(z.string().min(1).max(200).regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/)).max(1000);
 
+const catalogInFlight = new Map<string, ReturnType<typeof readTeamNodeCatalog>>();
+
 function authSession(response: Response): AuthSession {
   const value = response.locals.authSession as AuthSession | undefined;
   if (!value) throw new TeamError('Authentication required', 401);
@@ -256,7 +258,17 @@ export function registerAssistantTeamUxRoutes(): void {
     await requireTeamMember(auth, teamId);
     const light = request.query.light === '1';
     const host = await getClusterNode();
-    const catalog = light ? null : await readTeamNodeCatalog(teamId);
+    let catalog = null;
+    if (!light) {
+      // Keep discovery shared only inside one authorized session; never reuse returned inventory across users.
+      const key = JSON.stringify([auth.id, auth.accountId, teamId]);
+      let request = catalogInFlight.get(key);
+      if (!request) {
+        request = readTeamNodeCatalog(teamId).finally(() => catalogInFlight.delete(key));
+        catalogInFlight.set(key, request);
+      }
+      catalog = await request;
+    }
     return {
       host: { id: host.id, name: host.name },
       ...(catalog ? { catalog } : {}),

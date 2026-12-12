@@ -1297,6 +1297,8 @@ function followTeam(teamId, here) {
   };
 }
 
+let catalogRequest = null;
+
 async function refresh(force = false) {
   const mine = generation;
   if (!force && (memoryDirty || editingSettings || document.querySelector('.team-modal-dialog[open]'))) return;
@@ -1307,24 +1309,31 @@ async function refresh(force = false) {
     return;
   }
   const teamId = select.value, url = base(), quiet = { quietStatuses: [404] };
+  // Only entering the team or changing its configuration needs live harness discovery.
+  if (force && !catalogRequest) {
+    catalogRequest = api(`${url}/catalog`, quiet).then(catalog => {
+      if (generation === mine) latestCatalog = catalog;
+    }).catch(() => {}).finally(() => {
+      if (generation === mine) catalogRequest = null;
+    });
+  }
   let loaded;
   try {
     loaded = await Promise.all([
       api(url, quiet),
       api(`${url}/agents`, quiet),
       api(`${url}/readiness`, quiet),
-      api(`${url}/catalog`, quiet).catch(() => null),
+      catalogRequest,
     ]);
   }
   catch (e) {
     if (e.status === 404 && (mine !== generation || await noticeIfGone(teamId))) return;
     throw e;
   }
-  const [record, agents, readiness, catalogRes] = loaded;
+  const [record, agents, readiness] = loaded;
   if (mine !== generation || refreshRequest !== refreshGeneration) return;
   team = record.team;
   latestAgents = agents;
-  if (catalogRes) latestCatalog = catalogRes;
   const displayName = team.name || hubTeams.get(team.id)?.clusterName || 'Assistant Team';
   document.body.dataset.teamName = displayName;
   document.body.dataset.teamSubtitle = `${agents.agents.length} member${agents.agents.length === 1 ? '' : 's'} · Host: ${readiness.host.name}`;
@@ -1360,7 +1369,7 @@ function syncTeamManifest(teamId) {
 }
 
 select.addEventListener('change', () => {
-  ++generation; stream?.close(); stream = undefined; team = undefined; latestAgents = null; latestRequests = []; latestCatalog = null; lastMemberDetailSig = '';
+  ++generation; stream?.close(); stream = undefined; team = undefined; latestAgents = null; latestRequests = []; latestCatalog = null; catalogRequest = null; lastMemberDetailSig = '';
   editingSettings = false; memoryDirty = false; memoryQuery = ''; error.textContent = ''; gone.hidden = true;
   activeSettingsSubtab = 'general'; mountedShortTerm = { teamId: null, role: null, node: null };
   work?.stop(); work = undefined;

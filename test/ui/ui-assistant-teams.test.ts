@@ -9,6 +9,36 @@ import path from 'node:path';
 import { addClusterLocalMember } from '../../src/cluster-accounts.js';
 import { createServer } from 'node:http';
 
+test('live team updates do not reload the harness catalog', { timeout: 120_000 }, async t => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  const auth = await signIn(environment, node);
+  const cluster = await api<any>(node, auth, 'POST', '/clusters', { name: 'Synthetic team' });
+  const created = await api<any>(node, auth, 'POST', '/assistant-teams', { clusterId: cluster.body.snapshot.body.clusterId });
+  assert.equal(created.status, 201);
+  const id = created.body.team.id;
+  await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
+  await page.addInitScript(() => {
+    const original = window.EventSource;
+    window.EventSource = class extends original {
+      constructor(url: string | URL, options?: EventSourceInit) {
+        super(url, options);
+        if (String(url).includes('/api/assistant-teams/')) window.addEventListener('fixture-team-event', () => this.dispatchEvent(new MessageEvent('message')));
+      }
+    };
+  });
+  const path = `/api/assistant-teams/${id}`;
+  let catalogs = 0;
+  page.on('request', request => { if (new URL(request.url()).pathname === `${path}/catalog`) catalogs++; });
+  const first = page.waitForResponse(response => new URL(response.url()).pathname === `${path}/catalog`);
+  await page.goto(`${node.url}/team/${id}`);
+  assert.equal((await first).status(), 200);
+  await page.waitForFunction(() => Boolean(document.body.dataset.teamSubtitle));
+  const update = page.waitForResponse(response => new URL(response.url()).pathname === `${path}/agents`);
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture-team-event')));
+  assert.equal((await update).status(), 200);
+  assert.equal(catalogs, 1, 'only entering the team fetches its catalog');
+});
+
 test('team control center shows picked members with free roles and persists ordered percent thresholds', { timeout: 240_000 }, async t => {
   const token = 'fixture-bot-token-not-for-production-123';
   const methods: string[] = [];
