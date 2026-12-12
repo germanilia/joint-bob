@@ -500,7 +500,7 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     return body.result;
   }
   function sendInput(command) {
-    const fromFrame = ["click", "key", "text", "scroll"].includes(command.action);
+    const fromFrame = ["click", "viewerDrag", "key", "text", "scroll"].includes(command.action);
     if (fromFrame ? !canType() : !canInput()) return;
     // Never queue disconnected input or grow an unbounded send buffer. The user
     // must retry, rather than have a delayed click land on a different page.
@@ -771,16 +771,56 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     typing.focus();
   }
   get("show-keyboard").addEventListener("click", focusTyping);
+  function framePoint(event) {
+    const rect = screen.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(frameSize.width, (event.clientX - rect.left) / rect.width * frameSize.width)),
+      y: Math.max(0, Math.min(frameSize.height, (event.clientY - rect.top) / rect.height * frameSize.height)),
+    };
+  }
   function click(event, button) {
     if (!canType()) { if (running() && event.type === "click") error(human() ? "Another viewer controls this browser. Take over control to type." : "Take control to type into the page."); return; }
     if (!frameSize) return;
-    // Focusing the typing input can scroll the viewer. Map the tap against the
-    // image position the human clicked, not its position after focus moves it.
-    const rect = screen.getBoundingClientRect();
+    // Focusing the typing input can scroll the viewer. Map the tap first.
+    const point = framePoint(event);
     event.preventDefault(); focusTyping();
-    sendInput({ action: "click", x: Math.max(0, Math.min(frameSize.width, (event.clientX - rect.left) / rect.width * frameSize.width)), y: Math.max(0, Math.min(frameSize.height, (event.clientY - rect.top) / rect.height * frameSize.height)), button, clickCount: Math.min(event.detail || 1, 3) });
+    sendInput({ action: "click", ...point, button, clickCount: Math.min(event.detail || 1, 3) });
   }
-  screen.addEventListener("click", (event) => click(event, "left"));
+  let drag = null, suppressDragClick = false;
+  screen.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    suppressDragClick = false;
+    if (event.pointerType === "touch" || !canType() || !frameSize) return;
+    event.preventDefault();
+    screen.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, socket, frame: frameSize, x: event.clientX, y: event.clientY, points: [framePoint(event)] };
+  });
+  function recordDragPoint(event) {
+    if (drag?.id !== event.pointerId) return;
+    if (!canType() || !frameSize || drag.socket !== socket || drag.frame.pageId !== frameSize.pageId || drag.frame.width !== frameSize.width || drag.frame.height !== frameSize.height) {
+      drag = null;
+      suppressDragClick = true;
+      return;
+    }
+    if (!suppressDragClick && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
+    suppressDragClick = true;
+    // Send one bounded gesture on release, so a disconnect can't leave the remote button held.
+    if (drag.points.length === 64) drag.points = drag.points.filter((_, i) => i % 2 === 0);
+    drag.points.push(framePoint(event));
+  }
+  screen.addEventListener("pointermove", recordDragPoint);
+  screen.addEventListener("pointerup", (event) => {
+    recordDragPoint(event);
+    if (drag?.id !== event.pointerId) return;
+    const { frame, points } = drag;
+    drag = null;
+    if (points.length > 1) sendInput({ action: "viewerDrag", expectedPageId: frame.pageId, points });
+  });
+  screen.addEventListener("lostpointercapture", (event) => { if (drag?.id === event.pointerId) drag = null; });
+  screen.addEventListener("click", (event) => {
+    if (suppressDragClick) { suppressDragClick = false; event.preventDefault(); return; }
+    click(event, "left");
+  });
   screen.addEventListener("contextmenu", (event) => click(event, "right"));
   screen.addEventListener("auxclick", (event) => { if (event.button === 1) click(event, "middle"); });
   screen.addEventListener("wheel", (event) => {

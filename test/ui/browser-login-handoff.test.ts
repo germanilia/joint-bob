@@ -67,9 +67,9 @@ test("with sign-in codes turned off, matching-secret MFA remains human-only and 
   await assert.rejects(runtime.execute(session.id, { action: "fill", selector: "#otp", text: "123456", expectedOrigin: origin }, actor), /login required|paused/i);
   await runtime.execute(session.id, { action: "takeControl", loginRequestId: paused.loginRequest!.id }, human);
   const done = () => runtime.execute(session.id, { action: "completeLogin", requestId: paused.loginRequest!.id, expectedPageId: session.activePageId! }, human);
-  await assert.rejects(done(), /could not be verified/i);
+  await assert.rejects(done(), /finish the website’s verification challenge/i);
   await runtime.execute(session.id, { action: "navigate", url: `${origin}/empty` }, human);
-  await assert.rejects(done(), /could not be verified/i);
+  await assert.rejects(done(), /wait for the website to finish loading/i);
   await runtime.execute(session.id, { action: "navigate", url: `${origin}/mfa` }, human);
   await runtime.execute(session.id, { action: "clickElement", selector: "text=Finish challenge" }, human);
   const completed = await done() as Awaited<ReturnType<BrowserRuntime["get"]>>;

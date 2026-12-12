@@ -656,6 +656,9 @@ export class BrowserRuntime {
       && (command.action === "resumeAgent" || command.action === "completeLogin" || (actor.kind === "agent" && command.action !== "close"))) {
       throw new Error("Browser profile grant was revoked for this conversation");
     }
+    if (command.action === "viewerDrag" && (actor.kind !== "human" || session.human !== actor.id)) {
+      throw new Error("Only the controlling human can drag in the browser viewer");
+    }
     if (command.action === "readLoginStep" || command.action === "submitLoginStep") {
       if (actor.kind !== "human" || session.human !== actor.id) throw new Error("Only the controlling human can use the sign-in card");
       if (!pending || pending.id !== command.requestId || session.activePageId !== command.expectedPageId) throw new Error("Browser login request or page changed");
@@ -756,6 +759,7 @@ export class BrowserRuntime {
       case "forward": await page.goForward({ waitUntil: "domcontentloaded" }); break;
       case "reload": await page.reload({ waitUntil: "domcontentloaded" }); break;
       case "click": await page.mouse.click(command.x, command.y, { button: command.button, clickCount: command.clickCount }); break;
+      case "viewerDrag": await this.dragFromViewer(session, page, command.points); break;
       case "key": await page.keyboard.press(command.key); break;
       case "text": await page.keyboard.insertText(command.text); break;
       case "scroll":
@@ -804,6 +808,21 @@ export class BrowserRuntime {
     return this.get(session.id);
   }
 
+  private async dragFromViewer(session: LiveSession, page: Page, points: Array<{ x: number; y: number }>): Promise<void> {
+    const epoch = session.loginVerificationEpoch;
+    const stillCurrent = () => !session.stopped && session.loginVerificationEpoch === epoch;
+    const [start, ...moves] = points;
+    await page.mouse.move(start.x, start.y);
+    if (!stillCurrent()) return;
+    await page.mouse.down();
+    try {
+      for (const { x, y } of moves) {
+        if (!stillCurrent()) break;
+        await page.mouse.move(x, y);
+      }
+    } finally { if (!page.isClosed()) await page.mouse.up(); }
+  }
+
   private async completeLogin(session: LiveSession, command: Extract<BrowserCommand, { action: "completeLogin" }>, actor: BrowserActor): Promise<BrowserSessionView> {
     const request = this.store.loginRequest(session.id);
     const page = this.page(session);
@@ -811,19 +830,27 @@ export class BrowserRuntime {
     const epoch = session.loginVerificationEpoch;
     const url = page.url();
     const valid = () => this.sessions.get(session.id) === session && !session.stopped && session.loginVerificationEpoch === epoch && session.activePageId === command.expectedPageId && session.pages.get(command.expectedPageId) === page && page.url() === url && this.store.loginRequest(session.id)?.id === command.requestId && session.human === human;
-    const fail = () => { throw new Error("Login could not be verified; browser remains paused"); };
+    const fail = (next = "") => { throw new Error(`Login could not be verified; browser remains paused.${next ? ` ${next}` : ""}`); };
     if (!request || request.id !== command.requestId || session.activePageId !== command.expectedPageId) return fail();
     const origin = new URL(url).origin;
-    if (request.automatic ? origin !== request.expectedOrigin && origin !== request.returnOrigin : origin !== request.expectedOrigin) return fail();
+    if (request.automatic ? origin !== request.expectedOrigin && origin !== request.returnOrigin : origin !== request.expectedOrigin) {
+      return fail("Return to the sign-in website or the page it sent you back to, then choose Done.");
+    }
     if (request.automatic) {
+      let observation: Awaited<ReturnType<typeof detectBrowserLogin>>;
+      let ready: boolean;
+      let documentReady: boolean;
       try {
-        const ready = await page.locator(request.readySelector).filter({ visible: true }).first().isVisible();
-        if (!valid() || !ready) return fail();
-        const observation = await detectBrowserLogin(page);
-        if (!valid() || observation !== null) return fail();
-        const documentReady = await page.evaluate(`document.readyState !== 'loading' && Boolean(document.body && document.body.innerText.trim())`);
-        if (!valid() || documentReady !== true) return fail();
+        ready = await page.locator(request.readySelector).filter({ visible: true }).first().isVisible();
+        if (!valid()) return fail();
+        observation = await detectBrowserLogin(page);
+        if (!valid()) return fail();
+        documentReady = await page.evaluate(`document.readyState !== 'loading' && Boolean(document.body && document.body.innerText.trim())`);
       } catch { return fail(); }
+      if (!valid()) return fail();
+      if (observation === "challenge") return fail("Finish the website’s verification challenge, then choose Done.");
+      if (observation === "credentials") return fail("Finish signing in to the website, then choose Done.");
+      if (!ready || !documentReady) return fail("Wait for the website to finish loading and show the signed-in page, then choose Done.");
     }
     if (!valid()) return fail();
     this.store.setLoginRequest(session.id, null);

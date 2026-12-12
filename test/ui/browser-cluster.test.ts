@@ -15,19 +15,45 @@ import type { Browser } from "playwright-core";
 import { chromeExecutable, launchChrome } from "./launch-chrome.js";
 import { api, pairTwinNodes, seedDevEnvironment, signIn, startDevNode, stopDevNode } from "../dev-nodes.js";
 import type { BrowserSessionView } from "../../src/browser-types.js";
+import { waitForAssertion } from "../async-assertion.js";
 
 // Real servers, real cluster calls, real Chrome, real viewer. No browser API stubs.
 test("conversation browser runs independently of its agent node and stays pinned when defaults change", { timeout: 180000 }, async (t) => {
   const executablePath=await chromeExecutable();
   const root=await mkdtemp(path.join(os.tmpdir(),"joint-bob-browser-cluster-"));
   const servers:ChildProcess[]=[];let viewerBrowser:Browser|undefined;
-  let uploaded=Buffer.alloc(0),workedAfterClose=false;
+  let uploaded=Buffer.alloc(0),workedAfterClose=false,dragFinished=false;
   const fixture=http.createServer(async (request,response)=>{
     if(request.url==='/upload') { const chunks:Buffer[]=[];for await(const chunk of request)chunks.push(chunk);uploaded=Buffer.concat(chunks);response.end('uploaded');return; }
     if(request.url==='/worked') {workedAfterClose=true;response.end('recorded');return;}
+    if(request.url==='/drag-finished') {dragFinished=true;response.end();return;}
     if(request.url==='/download') {response.setHeader('Content-Disposition','attachment; filename="browser-result.txt"');response.end('downloaded on browser node');return;}
     if(request.url==='/login') {response.end('<title>Popup login</title><button onclick="document.cookie=\'login=remembered; path=/; Max-Age=86400\';opener.postMessage(\'done\',location.origin);window.close()">Sign in</button>');return;}
-    if(request.url==='/handoff') {response.setHeader('Content-Type','text/html');response.end('<title>Login handoff</title><form id="handoff-login"><input id="handoff-password" type="password"><button id="handoff-submit">Sign in</button></form><div id="signed-in" hidden>Signed in</div><script>document.querySelector("#handoff-login").addEventListener("submit",event=>{event.preventDefault();if(document.querySelector("#handoff-password").value==="synthetic-only"){event.currentTarget.remove();document.querySelector("#signed-in").hidden=false}})</script>');return;}
+    if (request.url === '/handoff') {
+      response.setHeader('Content-Type', 'text/html');
+      response.end(`<title>Login handoff</title>
+        <form id="handoff-login"><input id="handoff-password" type="password"><button>Sign in</button></form>
+        <div id="signed-in" hidden>Signed in</div>
+        <button id="slider" type="button" style="position:absolute;left:80px;top:80px;width:40px;height:40px" aria-label="Drag test control">↔</button>
+        <script>
+          document.querySelector('#handoff-login').addEventListener('submit', event => {
+            event.preventDefault();
+            if (document.querySelector('#handoff-password').value === 'synthetic-only') {
+              event.currentTarget.remove(); document.querySelector('#signed-in').hidden = false;
+            }
+          });
+          let moved = false;
+          document.querySelector('#slider').addEventListener('mousedown', () => {
+            const move = event => { if (event.buttons === 1 && event.clientX > 180) moved = true; };
+            document.addEventListener('mousemove', move);
+            document.addEventListener('mouseup', event => {
+              document.removeEventListener('mousemove', move);
+              if (moved && event.clientX > 240) fetch('/drag-finished');
+            }, { once: true });
+          });
+        </script>`);
+      return;
+    }
     response.setHeader('Content-Type','text/html');response.end('<title>Application on source node</title><h1>Remote app</h1><button id="login" onclick="open(\'/login\',\'login\',\'width=520,height=440\')">Popup login</button><input id="upload" type="file" onchange="fetch(\'/upload\',{method:\'POST\',body:this.files[0]})"><a id="download" href="/download" download>Download</a>');
   });
   fixture.listen(0,'127.0.0.1');await once(fixture,'listening');
@@ -105,6 +131,18 @@ test("conversation browser runs independently of its agent node and stays pinned
     await viewer.getByTestId('browser-login-done').click();await viewer.getByTestId('browser-error').filter({hasText:/could not be verified/i}).waitFor();
     const premature=await api<{session:BrowserSessionView}>(a,auth,'GET',`/browser/sessions/${session.id}?nodeId=${b.nodeId}`);
     assert.equal(premature.body.session.loginRequest?.id,loginRequestId);assert.equal(premature.body.session.owner,'human');assert.equal(await viewer.getByTestId('browser-resume-agent').isVisible(),false);
+    const screen = viewer.getByTestId('browser-screen');
+    await screen.scrollIntoViewIfNeeded();
+    const image = await screen.evaluate((element: HTMLImageElement) => {
+      const rect = element.getBoundingClientRect();
+      return { x: rect.x, y: rect.y, scaleX: rect.width / element.naturalWidth, scaleY: rect.height / element.naturalHeight };
+    });
+    await viewer.mouse.move(image.x + 100 * image.scaleX, image.y + 100 * image.scaleY);
+    await viewer.mouse.down();
+    await viewer.mouse.move(image.x + 270 * image.scaleX, image.y + 100 * image.scaleY, { steps: 8 });
+    await viewer.mouse.up();
+    await waitForAssertion(() => assert.ok(dragFinished, 'The remote page must receive a held-button move and release from the human viewer'), 3000);
+    assert.match(await viewer.getByTestId('browser-error').innerText(), /finish signing in/i);
     const loginStep=await api<{result:{stepId:string;origin:string;fields:Array<{type:string}>}}>(a,auth,'POST',`/browser/sessions/${session.id}/command?nodeId=${b.nodeId}`,{action:'readLoginStep',requestId:loginRequestId,expectedPageId:handoffPageId});
     assert.equal(loginStep.status,200,JSON.stringify(loginStep.body));assert.deepEqual(loginStep.body.result.fields.map(field=>field.type),['password']);
     const submit=await api(a,auth,'POST',`/browser/sessions/${session.id}/command?nodeId=${b.nodeId}`,{action:'submitLoginStep',requestId:loginRequestId,expectedPageId:handoffPageId,expectedOrigin:loginStep.body.result.origin,stepId:loginStep.body.result.stepId,values:['synthetic-only']});assert.equal(submit.status,200,JSON.stringify(submit.body));
@@ -112,6 +150,9 @@ test("conversation browser runs independently of its agent node and stays pinned
     await viewer.getByTestId('browser-login-done').click();await viewer.getByTestId('browser-login-notice').waitFor({state:'hidden'});await viewer.getByTestId('browser-control-status').filter({hasText:'Agent control'}).waitFor();
     const completed=await api<{session:BrowserSessionView}>(a,auth,'GET',`/browser/sessions/${session.id}?nodeId=${b.nodeId}`);assert.equal(completed.body.session.loginRequest,null);
     const verified=await command({action:'evaluate',expression:"Boolean(document.querySelector('#signed-in') && !document.querySelector('#signed-in').hidden)"});assert.equal(verified.result,true);
+    const agentDrag = await agent({ operation: 'command', command: { action: 'viewerDrag', expectedPageId: handoffPageId, points: [{ x: 100, y: 100 }, { x: 270, y: 100 }] } });
+    assert.equal(agentDrag.status, 409);
+    assert.match(await agentDrag.text(), /only the controlling human/i);
     const replay=await api<BrowserSessionView>(a,auth,'POST',`/browser/sessions/${session.id}/command?nodeId=${b.nodeId}`,{action:'takeControl',loginRequestId});assert.equal(replay.status,409);
     const afterReplay=await api<{session:BrowserSessionView}>(a,auth,'GET',`/browser/sessions/${session.id}?nodeId=${b.nodeId}`);assert.equal(afterReplay.body.session.owner,'agent');
     await command({action:'navigate',url:fixtureOrigin});

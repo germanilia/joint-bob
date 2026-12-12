@@ -63,7 +63,7 @@
 .browser-tab > button:first-child { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .browser-tab [aria-pressed="true"] { color: var(--accent); background: var(--header); }
 .browser-stage { display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1 0 auto; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; background: var(--field); min-height: 350px; }
-.browser-screen { display: block; width: 100%; height: auto; /* The image rect stays exact for remote pointer coordinates. */ }
+.browser-screen { display: block; width: 100%; height: auto; -webkit-user-select: none; user-select: none; /* The image rect stays exact for remote pointer coordinates. */ }
 .browser-screen[aria-disabled="false"] { cursor: crosshair; }
 .browser-screen:focus { outline: 3px solid var(--accent); outline-offset: -3px; }
 /* Focus target for typing. Kept out of sight but focusable, and 16px so iOS does not zoom. */

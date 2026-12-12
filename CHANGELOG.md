@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.368.47 — 2026-12-12
+
+- The remote browser forwards manual mouse drags instead of selecting the viewer. Done explains when the website still needs sign-in or verification and keeps the browser paused.
+
 ## 2.368.46 — 2026-12-12
 
 - Live updates in Assistant Teams no longer recheck every installed agent and model. Concurrent catalog requests from the same session share one check.
