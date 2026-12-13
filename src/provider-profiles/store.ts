@@ -9,7 +9,7 @@ import { enqueueReplicationEvent, ensureReplicationSchema, type ReplicationEvent
 import { settingsDatabase } from "../settings-store.js";
 import { ensureSubscriptionPoolSchema, removeProfileFromPools } from "./pools.js";
 
-export const profileProviderSchema = z.enum(["claude", "openai-codex", "pi", "kiro", "antigravity"]);
+export const profileProviderSchema = z.enum(["claude", "openai-codex", "pi", "kiro", "antigravity", "codex"]);
 const kiroIdentityCenterSchema = z.object({
   startUrl: z.string().url().max(2048).refine((value) => { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password; }, "Use an HTTPS IAM Identity Center start URL"),
   region: z.string().max(64).regex(/^[a-z]{2}(?:-[a-z]+)+-\d+$/),
@@ -19,6 +19,7 @@ const kiroApiKeySchema = z.object({ apiKey: z.literal(true) }).strict();
 export const kiroProfileConfigSchema = z.union([kiroIdentityCenterSchema, kiroApiKeySchema]);
 function profileConfigRequired(value: { provider: string; kiro?: unknown; shared?: boolean }, ctx: z.RefinementCtx): void {
   if ((value.provider === "kiro") !== Boolean(value.kiro)) ctx.addIssue({ code: "custom", message: "Only Kiro profiles need a Kiro sign-in method: IAM Identity Center settings or an API key" });
+  if (value.provider === "codex" && value.shared) ctx.addIssue({ code: "custom", message: "Codex profiles are private and standalone" });
   if (value.provider === "antigravity" && value.shared) ctx.addIssue({ code: "custom", message: "Antigravity profiles are private and standalone" });
 }
 export type ProfileProvider = z.infer<typeof profileProviderSchema>;
@@ -30,7 +31,7 @@ export const profileSelectionSchema = z.object({ provider: profileProviderSchema
   if ((value.scope === "default") !== (value.scopeId === "")) ctx.addIssue({ code: "custom", message: "Only the default scope has an empty scopeId" });
   if (value.profileId && value.poolId) ctx.addIssue({ code: "custom", message: "Choose either a profile or a pool" });
   if (value.machine && (value.profileId || value.poolId)) ctx.addIssue({ code: "custom", message: "This machine's own sign-in is chosen alone, not with a profile or pool" });
-  if (value.machine && !["claude", "openai-codex", "antigravity"].includes(value.provider)) ctx.addIssue({ code: "custom", message: "Only Claude, ChatGPT, and Google Antigravity can use this machine's own sign-in" });
+  if (value.machine && !["claude", "openai-codex", "antigravity", "codex"].includes(value.provider)) ctx.addIssue({ code: "custom", message: "Only Claude, ChatGPT, Codex, and Google Antigravity can use this machine's own sign-in" });
 });
 /** A pool choice names a scope and a pool, with no provider: the pool's own profiles decide which providers it covers. */
 export const poolChoiceSchema = z.object({ scope: scopeSchema, scopeId: z.string().max(700), poolId: z.string().uuid().nullable() }).strict().superRefine((value, ctx) => {
@@ -161,6 +162,7 @@ export function createProviderProfile(owner: string, input: unknown): ProviderPr
 }
 export function setProviderProfileShared(owner: string, id: string, shared: boolean): ProviderProfile {
   const profile = providerProfile(owner, id), db = database();
+  if (profile.provider === "codex" && shared) throw new Error("Codex profiles are private and standalone");
   if (profile.provider === "antigravity" && shared) throw new Error("Antigravity profiles are private and standalone");
   transaction(db, () => writeProfile(db, { ...profile, shared, deleted: false }, stamp(db, origin(db))));
   return providerProfile(owner, id);
@@ -209,7 +211,7 @@ export function deleteProviderProfile(owner: string, id: string): void {
     writeProfile(db, { ...profile, deleted: true }, stamp(db, origin(db)));
   });
   if (profile.provider === "kiro") removeProfileAuthDirectory(path.join(resolveDataDirectory(), "kiro-profile-auth", profile.id));
-  if (profile.provider === "antigravity") removeProfileAuthDirectory(path.join(resolveDataDirectory(), "provider-profile-auth", profile.id));
+  if (profile.provider === "antigravity" || profile.provider === "codex") removeProfileAuthDirectory(path.join(resolveDataDirectory(), "provider-profile-auth", profile.id));
 }
 /**
  * A Kiro process that is still exiting after logout can add a file after the removal listed the folder.

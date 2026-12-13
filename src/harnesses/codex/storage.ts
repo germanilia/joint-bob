@@ -1,4 +1,4 @@
-import { appendFile, lstat, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
+import { rm, truncate, appendFile, lstat, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseCompletedJsonl } from "../../jsonl.js";
 import { isInternalSession } from "../../internal-sessions.js";
@@ -29,6 +29,16 @@ export async function createCodexTranscript(options: HarnessOpenOptions, setting
   const header: Header = { type: "joint-bob-codex", id: options.sessionId, cwd: options.cwd, createdAt: new Date().toISOString(), settings };
   await writeFile(file, `${JSON.stringify(header)}\n`, { mode: 0o600, flag: "wx" });
   return file;
+}
+
+export async function codexCheckpointSize(file: string) {
+  return (await lstat(await checkedFile(file))).size;
+}
+
+export async function rollbackCodexTranscript(file: string, size: number | undefined) {
+  const target = await checkedFile(file);
+  if (size === undefined) await rm(target);
+  else await truncate(target, size);
 }
 
 export async function appendCodexEntry(file: string, entry: Entry) {

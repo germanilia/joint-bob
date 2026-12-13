@@ -18,6 +18,7 @@ function automationProfileHarness(provider: ProviderProfile["provider"]): Harnes
 async function profileModels(profile: ProviderProfile) {
   switch (profile.provider) {
     case "pi": case "openai-codex": return piAutomationProfileModels(profile);
+    case "codex": return (await import("../harnesses/codex/runtime.js")).codexModels(false, profile);
     case "kiro": return kiroSubscriptionModels(profile);
     case "claude": return (await profileLoginState(profile)).signedIn ? withClaudeProviderProfile(profile, claudeSubscriptionModels) : [];
     case "antigravity": {

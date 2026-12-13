@@ -388,8 +388,10 @@ app.delete(antigravityLoginPath, requireAdmin, async (_request, response) => {
 });
 
 const codexLoginPath = "/api/harnesses/codex/login";
-app.get(codexLoginPath, requireAdmin, (_request, response) => {
-  response.set("Cache-Control", "no-store").json({ login: codexLogins.status((response.locals.authSession as AuthSession).accountId) });
+app.get(codexLoginPath, requireAdmin, async (_request, response) => {
+  const login = codexLogins.status((response.locals.authSession as AuthSession).accountId);
+  const { codexModels } = await import("../../harnesses/codex/runtime.js");
+  response.set("Cache-Control", "no-store").json({ login, ready: login?.state === "waiting" ? undefined : (await codexModels()).length > 0 });
 });
 app.post(codexLoginPath, requireAdmin, async (request, response) => {
   if (!z.object({}).strict().safeParse(request.body).success) { sendError(response, 400, "Invalid Codex sign-in request."); return; }

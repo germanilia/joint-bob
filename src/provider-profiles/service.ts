@@ -91,15 +91,15 @@ export async function piTurnsOnPool(projectId: string, conversationId: string | 
   });
 }
 
-export async function projectProviderProfile(projectId: string, conversationId: string | undefined, provider: string, engine: "claude" | "pi" | "kiro" | "antigravity" = "claude", options?: { allowMissingSignIn: boolean }): Promise<ProviderProfile | undefined> {
-  const targetProvider = provider === "anthropic" ? "claude" : provider;
+export async function projectProviderProfile(projectId: string, conversationId: string | undefined, provider: string, engine: "claude" | "pi" | "kiro" | "antigravity" | "codex" = "claude", options?: { allowMissingSignIn: boolean }): Promise<ProviderProfile | undefined> {
+  const targetProvider = engine === "codex" ? "codex" : provider === "anthropic" ? "claude" : provider;
   const poolProfile = poolProfileContext();
   if (poolProfile) {
-    if ((poolProfile.provider === "pi" || poolProfile.provider === "kiro" || poolProfile.provider === "antigravity") && poolProfile.clusterId) {
+    if ((poolProfile.provider === "pi" || poolProfile.provider === "kiro" || poolProfile.provider === "antigravity" || poolProfile.provider === "codex") && poolProfile.clusterId) {
       const { getClusterNode } = await import("../cluster.js");
       if (poolProfile.poolOwnerNodeId !== (await getClusterNode()).id) {
         const { PoolAttemptFailure } = await import("./pool-execution.js");
-        const label = poolProfile.provider === "pi" ? "Pi" : poolProfile.provider === "kiro" ? "Kiro" : "Antigravity";
+        const label = poolProfile.provider === "pi" ? "Pi" : poolProfile.provider === "kiro" ? "Kiro" : poolProfile.provider === "codex" ? "Codex" : "Antigravity";
         throw new PoolAttemptFailure("unavailable", false, `${label} profile credentials stay on their configured node; this pool member is unavailable here`);
       }
     }
@@ -123,7 +123,7 @@ export async function projectProviderProfile(projectId: string, conversationId: 
     const selected = resolveProviderProfile(owner, "pi", scope, automation ? "automation" : "interactive");
     if (selected) return selected.profile;
   }
-  const subscription = targetProvider === "claude" || targetProvider === "openai-codex" || (engine === "kiro" && targetProvider === "kiro") || (engine === "antigravity" && targetProvider === "antigravity");
+  const subscription = (targetProvider === "codex" && engine === "codex") || targetProvider === "claude" || targetProvider === "openai-codex" || (engine === "kiro" && targetProvider === "kiro") || (engine === "antigravity" && targetProvider === "antigravity");
   // This machine's own sign-in chosen for the provider means no profile at all, Pi profiles included.
   const machine = subscription && machineSignInChosen(owner, targetProvider as ProfileProvider, scope);
   const profile = machine ? undefined : (subscription ? resolveProviderProfile(owner, targetProvider, scope, automation ? "automation" : "interactive")?.profile : undefined)
@@ -132,26 +132,26 @@ export async function projectProviderProfile(projectId: string, conversationId: 
   if (!profile && owner !== adminAccountId() && !options?.allowMissingSignIn) throw new Error("Select your own subscription profile on this node. No other user's account was used.");
   return profile;
 }
-function clusterPoolSupportsEngine(assignment: { poolOwnerNodeId?: string; manifest?: { members: Array<{ provider: ProfileProvider }> } | null }, localNodeId: string, engine: "claude" | "pi" | "kiro" | "antigravity"): boolean {
+function clusterPoolSupportsEngine(assignment: { poolOwnerNodeId?: string; manifest?: { members: Array<{ provider: ProfileProvider }> } | null }, localNodeId: string, engine: "claude" | "pi" | "kiro" | "antigravity" | "codex"): boolean {
   if (!assignment.manifest) return engine === "claude" || engine === "pi";
   return assignment.manifest.members.some((member) => {
     if (engine === "claude") return member.provider === "claude";
     if (engine === "kiro") return member.provider === "kiro" && assignment.poolOwnerNodeId === localNodeId;
-    if (engine === "antigravity") return member.provider === "antigravity" && assignment.poolOwnerNodeId === localNodeId;
+    if (engine === "antigravity" || engine === "codex") return member.provider === engine && assignment.poolOwnerNodeId === localNodeId;
     return member.provider === "pi" || member.provider === "claude" || member.provider === "openai-codex";
   });
 }
-async function mandatoryClusterPool(projectId: string, engine: "claude" | "pi" | "kiro" | "antigravity" = "claude"): Promise<boolean> {
+async function mandatoryClusterPool(projectId: string, engine: "claude" | "pi" | "kiro" | "antigravity" | "codex" = "claude"): Promise<boolean> {
   const [{ clusterV2Database }, { getClusterNode }, { resolveClusterSubscriptionPools }] = await Promise.all([import("../cluster-v2-store.js"), import("../cluster.js"), import("./pool-sharing.js")]);
   const local = await getClusterNode();
   return resolveClusterSubscriptionPools(await clusterV2Database(), local.id, projectId)
     .some((assignment) => clusterPoolSupportsEngine(assignment, local.id, engine));
 }
 /** Where a turn runs, including the clusters its project is shared through for cluster choices. */
-async function projectScope(projectId: string, workspaceId: string, conversationId: string | undefined, engine: "claude" | "pi" | "kiro" | "antigravity" = "claude"): Promise<ProfileScope> {
+async function projectScope(projectId: string, workspaceId: string, conversationId: string | undefined, engine: "claude" | "pi" | "kiro" | "antigravity" | "codex" = "claude"): Promise<ProfileScope> {
   const [{ clusterV2Database }, { getClusterNode }, { projectClusterIds, resolveClusterSubscriptionPools }] = await Promise.all([import("../cluster-v2-store.js"), import("../cluster.js"), import("./pool-sharing.js")]);
   const db = await clusterV2Database(), local = await getClusterNode();
-  const remotePoolClusters = engine === "antigravity" || engine === "kiro"
+  const remotePoolClusters = engine === "codex" || engine === "antigravity" || engine === "kiro"
     ? new Set(resolveClusterSubscriptionPools(db, local.id, projectId).filter((assignment) => assignment.poolOwnerNodeId !== local.id).map((assignment) => assignment.clusterId))
     : undefined;
   return { projectId, workspaceId, conversationId, clusterIds: projectClusterIds(db, local.id, projectId).filter((id) => !remotePoolClusters?.has(id)) };
@@ -264,7 +264,7 @@ function credentialFailureCategory(error: unknown): string {
  * Twins borrow from this.
  */
 export async function localProfileCredential(profile: ProviderProfile, announce = true): Promise<ProfileOAuthCredential | undefined> {
-  if (profile.provider === "kiro" || profile.provider === "antigravity") throw new Error(`${profile.provider === "kiro" ? "Kiro" : "Antigravity"} profiles are standalone; their credentials never leave this node`);
+  if (profile.provider === "kiro" || profile.provider === "codex" || profile.provider === "antigravity") throw new Error(`${profile.provider === "kiro" ? "Kiro" : profile.provider === "codex" ? "Codex" : "Antigravity"} profiles are standalone; their credentials never leave this node`);
   if (profile.provider === "pi") throw new Error("Pi profile credentials stay on this node; OAuth token borrowing is unavailable");
   const message = `Sign in to ${profile.label} again on this node. No other account was used.`;
   const providerId = profile.provider === "claude" ? "anthropic" : "openai-codex";
@@ -316,6 +316,7 @@ type ProfileOAuthCredential = Extract<ProfileCredential, { type: "oauth" }>;
 export async function startProfileLogin(owner: string, id: string) {
   const profile = providerProfile(owner, id);
   if (profile.provider === "kiro") return (await import("../kiro-profiles/native.js")).startKiroProfileLogin(profile);
+  if (profile.provider === "codex") return (await import("../harnesses/codex/login.js")).codexLogins.start(owner, profile);
   if (profile.provider === "antigravity") return (await import("../harnesses/antigravity/login.js")).antigravityLogins.start(owner, profile);
   if (profile.provider === "pi") throw new Error("Choose a provider and login method for this Pi profile");
   if (profile.provider === "claude") {
@@ -345,7 +346,7 @@ export async function startProfileLogin(owner: string, id: string) {
   });
 }
 
-async function authorizedLocalPoolProfile(pool: PoolProfileContext): Promise<ProviderProfile | undefined> {
+export async function authorizedLocalPoolProfile(pool: PoolProfileContext): Promise<ProviderProfile | undefined> {
   if (!pool.clusterId) return pool.profile;
   const [{ getClusterNode }, { clusterV2Database }, { clusterPoolGranted, clusterPoolProfileAuthorized }] = await Promise.all([import("../cluster.js"), import("../cluster-v2-store.js"), import("./pool-sharing.js")]);
   const local = await getClusterNode();
@@ -387,7 +388,7 @@ export async function profileAvailability(profile: ProviderProfile, verifyClaude
     if (readiness) return { signedIn: true, twin: null, readiness, message: claudeReadinessMessages[readiness] };
     local = { signedIn: false, message: "Sign in on this node" };
   }
-  if (profile.provider === "pi" || profile.provider === "kiro" || profile.provider === "antigravity") return { ...local, twin: null };
+  if (profile.provider === "pi" || profile.provider === "kiro" || profile.provider === "codex" || profile.provider === "antigravity") return { ...local, twin: null };
   if (local.signedIn || local.message !== "Sign in on this node") return { ...local, twin: null };
   const { holder, unchecked } = await twinLoginHolder(profile);
   if (holder) return { signedIn: false, twin: holder, message: `Uses the sign-in on ${holder}. Turns here stop while it is offline; sign in here too so this machine works on its own.` };
@@ -397,6 +398,7 @@ export async function profileAvailability(profile: ProviderProfile, verifyClaude
 
 export async function profileLoginState(profile: ProviderProfile): Promise<{ signedIn: boolean; message: string }> {
   if (profile.provider === "kiro") return (await import("../kiro-profiles/native.js")).kiroProfileLoginState(profile);
+  if (profile.provider === "codex") return (await import("../harnesses/codex/profile.js")).codexProfileLoginState(profile);
   if (profile.provider === "antigravity") return (await import("../antigravity-profiles/native.js")).antigravityProfileLoginState(profile);
   if (profile.provider === "pi") {
     const runtime = await profileModelRuntime(profile);
@@ -420,6 +422,7 @@ export async function profileLoginState(profile: ProviderProfile): Promise<{ sig
 
 export async function logoutProfile(profile: ProviderProfile): Promise<void> {
   if (profile.provider === "kiro") return (await import("../kiro-profiles/native.js")).logoutKiroProfile(profile);
+  if (profile.provider === "codex") return (await import("../harnesses/codex/profile.js")).logoutCodexProfile(profile);
   if (profile.provider === "antigravity") return (await import("../antigravity-profiles/native.js")).logoutAntigravityProfile(profile);
   if (profile.provider === "claude") {
     await withProfileAuthority(openAIAuthPath(profile), async () => {

@@ -254,7 +254,7 @@ async function compactConversation(connection: HarnessChatConnection, instructio
     const run = () => session.compact(instructions, () => beforeHarnessStart(connection));
     if (!pool) return run();
     if (!session.checkpointPoolAttempt || !session.restorePoolAttempt) throw new Error("This harness cannot safely retry a subscription pool attempt");
-    const preferred = profileProviderForRuntime(session.settings().provider);
+    const preferred = profileProviderForRuntime(session.settings().provider, connection.engine);
     const candidates = pool.candidates.filter(candidate => candidate.provider === preferred || (connection.engine === "pi" && candidate.provider === "pi"));
     // Only transcript maintenance runs here. Restore a failed summary before trying another account;
     // a normal continuation prompt would start agent work instead of compacting.
@@ -365,7 +365,8 @@ function currentSettings(connection: HarnessChatConnection): QueuedSettings {
 function selectedHarness(settings: QueuedSettings): HarnessId { return settings.harnessId ?? harnessForProvider(settings.provider).id; }
 
 export interface TurnSubscriptionPool { id: string; name: string; nodeName?: string; clusterName?: string; harnessId: HarnessId; fallbackModels: Partial<Record<string, string>>; candidates: PoolProfileContext[]; sameProviderOnly: boolean; routedModelOnly?: boolean }
-export function profileProviderForRuntime(provider: string): ProfileProvider | undefined {
+export function profileProviderForRuntime(provider: string, engine?: HarnessId): ProfileProvider | undefined {
+  if (engine === "codex") return "codex";
   if (provider === "anthropic" || provider === "claude") return "claude";
   if (provider === "kiro") return "kiro";
   if (provider === "antigravity") return "antigravity";
@@ -387,7 +388,7 @@ function clusterTurnPool(db: DatabaseSync, localNodeId: string, assignment: Clus
   if (!members.length) return undefined;
   const host = getMembershipSnapshot(db, assignment.clusterId).body.members.find(member => member.nodeId === assignment.poolOwnerNodeId);
   if (!host) throw new Error(`Missing verified member descriptor for ${assignment.poolOwnerNodeId}`);
-  return { id: assignment.poolId, name: assignment.manifest.name, nodeName: host.name, clusterName: getSharingCluster(db, assignment.clusterId).name, harnessId: engine, fallbackModels: assignment.manifest.fallbackModels, sameProviderOnly: engine === "claude" || engine === "kiro" || engine === "antigravity",
+  return { id: assignment.poolId, name: assignment.manifest.name, nodeName: host.name, clusterName: getSharingCluster(db, assignment.clusterId).name, harnessId: engine, fallbackModels: assignment.manifest.fallbackModels, sameProviderOnly: engine === "claude" || engine === "kiro" || engine === "codex" || engine === "antigravity",
     candidates: members.map((member) => ({ profileId: member.profileId, provider: member.provider, label: member.label,
       poolId: assignment.poolId, clusterId: assignment.clusterId, poolOwnerNodeId: assignment.poolOwnerNodeId })) };
 }
@@ -411,8 +412,8 @@ export async function resolveSubscriptionPool(request: SubscriptionPoolRequest):
   const { engine, accountId, usage } = request;
   // A cluster assistant's turn runs only on its cluster's subscriptions (provider-profiles/cluster-assistant-subscriptions.ts).
   const assistantCluster = clusterOfAssistantsProject(request.projectId);
-  if (assistantCluster && (engine === "kiro" || engine === "antigravity")) throw new Error(clusterSubscriptionMissing(await clusterV2Database(), assistantCluster));
-  const preferred = profileProviderForRuntime(request.provider);
+  if (assistantCluster && (engine === "kiro" || engine === "codex" || engine === "antigravity")) throw new Error(clusterSubscriptionMissing(await clusterV2Database(), assistantCluster));
+  const preferred = profileProviderForRuntime(request.provider, engine);
   const local = await getClusterNode(), db = await clusterV2Database();
   const assignments = resolveClusterSubscriptionPools(db, local.id, request.projectId);
   // An automation runs only on a pool available for automations, and that pool takes the place of the cluster's.
@@ -434,7 +435,7 @@ export async function resolveSubscriptionPool(request: SubscriptionPoolRequest):
   if (assistantCluster && (request.fixedProfile || !preferred || !accountId)) throw new Error(clusterSubscriptionMissing(db, assistantCluster));
   if (request.fixedProfile) return undefined;
   if (!preferred || !accountId) return memberPoolWithoutSignIn(db, local.id, engine, accountId);
-  const remotePoolClusters = engine === "antigravity" || engine === "kiro"
+  const remotePoolClusters = engine === "codex" || engine === "antigravity" || engine === "kiro"
     ? new Set(assignments.filter((assignment) => assignment.poolOwnerNodeId !== local.id).map((assignment) => assignment.clusterId))
     : undefined;
   const scope = { projectId: request.projectId, workspaceId: request.workspaceId, conversationId: request.conversationId, clusterIds: projectClusterIds(db, local.id, request.projectId).filter((id) => !remotePoolClusters?.has(id)) };
@@ -449,7 +450,7 @@ export async function resolveSubscriptionPool(request: SubscriptionPoolRequest):
   if (!pool) return choice || assistantCluster ? undefined : memberPoolWithoutSignIn(db, local.id, engine, accountId);
   const profiles = poolCandidates(pool, preferred).filter((profile) => poolMemberCompatible(engine, profile.provider));
   if (!profiles.length) return undefined;
-  return { id: pool.id, name: pool.name, nodeName: local.name, harnessId: engine, fallbackModels: pool.fallbackModels, sameProviderOnly: engine === "claude" || engine === "kiro" || engine === "antigravity",
+  return { id: pool.id, name: pool.name, nodeName: local.name, harnessId: engine, fallbackModels: pool.fallbackModels, sameProviderOnly: engine === "claude" || engine === "kiro" || engine === "codex" || engine === "antigravity",
     candidates: profiles.map((profile) => ({ profileId: profile.id, provider: profile.provider, label: profile.label, poolId: pool.id, profile })) };
 }
 /**
@@ -565,10 +566,10 @@ export async function promptOnSubscriptionPool(session: HarnessSession, pool: Tu
   if (!session.checkpointPoolAttempt || !session.restorePoolAttempt) throw new Error("This harness cannot safely retry a subscription pool attempt");
   const candidates = await preferPiProfilesWithModel(pool, initial);
   let attempts = 0;
-  await runPoolAttempts(candidates, profileProviderForRuntime(initial.provider), async (candidate, continuing) => {
+  await runPoolAttempts(candidates, profileProviderForRuntime(initial.provider, pool.harnessId), async (candidate, continuing) => {
     // A Pi profile runs only the providers it is signed in to: "Configure openai-codex in Pi profile zai" (Mac, 2026-12-09).
     const memberModels = pool.harnessId === "pi" ? await localPiMemberModels(candidate) : undefined;
-    const switching = attempts++ > 0 || candidate.provider !== "pi" && candidate.provider !== profileProviderForRuntime(initial.provider)
+    const switching = attempts++ > 0 || candidate.provider !== "pi" && candidate.provider !== profileProviderForRuntime(initial.provider, pool.harnessId)
       || memberModels !== undefined && !memberModels.has(`${initial.provider}/${initial.modelId}`);
     let started = false;
     const unsubscribe = session.subscribe((event) => {
@@ -626,7 +627,7 @@ export function announceSharedConnection(shared: SharedHarnessSession, view: Tur
  */
 async function profileConnectionView(projectId: string, conversationId: string, engine: HarnessId, provider: string): Promise<TurnConnectionView | undefined> {
   // Only these harnesses run on Joint Bob profiles; any other keeps its own sign-in, unlabelled.
-  if (engine !== "claude" && engine !== "pi" && engine !== "kiro" && engine !== "antigravity") return undefined;
+  if (engine !== "claude" && engine !== "pi" && engine !== "kiro" && engine !== "codex" && engine !== "antigravity") return undefined;
   const profile = await projectProviderProfile(projectId, conversationId, provider, engine);
   return { profile: { label: profile?.label ?? "this machine's sign-in" } };
 }
@@ -818,7 +819,7 @@ async function automaticPoolCatalogue(connection: HarnessChatConnection, pool: T
   const { harnessId: id } = pool;
   const members = pool.candidates.filter(member => (!member.poolOwnerNodeId || member.poolOwnerNodeId === localId)
     && (entirePiProfile ? member.provider === "pi" || member.provider === "openai-codex"
-      : member.provider === profileProviderForRuntime(provider) || id === "pi" && member.provider === "pi"));
+      : member.provider === profileProviderForRuntime(provider, id) || id === "pi" && member.provider === "pi"));
   const catalogues = await Promise.allSettled(members.map(member => withPoolProfile(member, () =>
     automaticCatalogue(connection, id, entirePiProfile ? member.provider : provider, entirePiProfile))));
   const offered = new Map<string, AutomaticModel>();
@@ -1023,7 +1024,7 @@ function routingModelsHere(engine: string): Promise<Set<string> | null> {
 function poolHeldFirst(connection: HarnessChatConnection, pool: TurnSubscriptionPool, candidates: RoutingCandidate[]): RoutingCandidate[] {
   const members = new Set<string | undefined>(pool.candidates.map((member) => member.provider));
   const held = (candidate: RoutingCandidate) => members.has(profileProviderForRuntime(
-    candidate.provider ?? getHarness(connection.engine).configuration?.fixedProvider ?? connection.shared.session.settings().provider));
+    candidate.provider ?? getHarness(connection.engine).configuration?.fixedProvider ?? connection.shared.session.settings().provider, connection.engine));
   return [...candidates.filter(held), ...candidates.filter((candidate) => !held(candidate))];
 }
 

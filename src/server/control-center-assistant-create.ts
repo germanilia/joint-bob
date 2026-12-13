@@ -56,7 +56,7 @@ async function projectFor(accountId: string, clusterId: string | undefined, harn
   const cluster = getSharingCluster(db, clusterId);
   if (cluster.closed) throw new Error("That cluster is closed");
   // It may only ever run on the cluster's subscriptions, so it is not made before the cluster has one for its agent.
-  const provider = profileProviderForRuntime(getSettings().conversationDefaults[harnessId]?.provider ?? harnessId);
+  const provider = profileProviderForRuntime(getSettings().conversationDefaults[harnessId]?.provider ?? harnessId, harnessId);
   const providers = [...(harnessId === "pi" ? ["pi" as const] : []), ...(provider ? [provider] : [])];
   if (!clusterHasSubscription(db, clusterId, accountId, providers)) throw new Error(clusterSubscriptionMissing(db, clusterId));
   const project = await ownProject(accountId, clusterAssistantsProject(cluster.name));

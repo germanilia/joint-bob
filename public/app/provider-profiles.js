@@ -11,11 +11,12 @@ const PROVIDERS = [
   { id: "claude", name: "Claude", via: "Claude subscription", brand: "claude", note: "Claude subscriptions. Check status to verify the sign-in on this node." },
   { id: "openai-codex", name: "ChatGPT via Pi", via: "ChatGPT subscription via Pi", brand: "openai", note: "These ChatGPT profiles run through Pi. They do not sign in the OpenAI Codex engine." },
   { id: "pi", name: "Pi", via: "Multiple providers · API keys and OAuth", brand: "pi", note: "API keys and OAuth sign-ins for any provider Pi supports. Connect them under Manage providers." },
+  { id: "codex", name: "OpenAI Codex", via: "Native Codex", brand: "openai", note: "Add a profile and sign in with ChatGPT to use native Codex in pools and assignments. Each profile has its own sign-in on this node." },
   { id: "kiro", name: "Kiro", via: "API key or AWS IAM Identity Center", brand: "kiro", note: "Kiro accounts that sign in with an API key or AWS IAM Identity Center. Their sign-ins stay on this node. Profiles can join connection pools and be shared for automation." },
   { id: "antigravity", name: "Google Antigravity", via: "Google Antigravity CLI", brand: "antigravity", note: "Google accounts with a separate native CLI sign-in for each profile on this node. Profiles stay private and can join connection pools." },
 ];
 const POOL_PROVIDERS = PROVIDERS;
-const POOL_HARNESSES = [{ id: "claude", name: "Claude" }, { id: "pi", name: "Pi" }];
+const POOL_HARNESSES = [{ id: "claude", name: "Claude" }, { id: "pi", name: "Pi" }, { id: "codex", name: "OpenAI Codex" }];
 const SCOPES = [
   { id: "workspace", label: "Workspace", icon: "folder" },
   { id: "cluster", label: "Cluster", icon: "share" },
@@ -85,18 +86,16 @@ function sectionHeader(title, hint) {
   if (hint) head.append(el("p", { className: "settings-hint", text: hint }));
   return head;
 }
-const nativeCodex = { id: "codex", name: "OpenAI Codex", brand: "openai" };
 const isPiProvider = (id) => id === "pi" || id === "openai-codex";
 
-function providerTabs(selected, onSelect, testPrefix, count, showCodex = false) {
+function providerTabs(selected, onSelect, testPrefix, count) {
   const piSelected = isPiProvider(selected);
   const engines = PROVIDERS.filter(({ id }) => id !== "openai-codex");
-  if (showCodex) engines.splice(2, 0, nativeCodex);
   const tabs = el("div", { className: "settings-subtabs profile-provider-tabs", testid: `${testPrefix}-tabs` });
   tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Engine");
   for (const item of engines) {
     const active = item.id === "pi" ? piSelected : item.id === selected;
-    const total = item.id === "pi" ? count("pi") + count("openai-codex") : item.id === "codex" ? undefined : count(item.id);
+    const total = item.id === "pi" ? count("pi") + count("openai-codex") : count(item.id);
     tabs.append(providerTab(item, active, testPrefix, total, () => onSelect(active ? selected : item.id)));
   }
   if (!piSelected) return [tabs];
@@ -134,7 +133,6 @@ export async function loadProviderProfiles() {
   profileStatuses.clear();
   claudeReadinessNotices.clear();
   if (!profileProvider) profileProvider = assignmentProvider = (PROVIDERS.find(({ id }) => profiles.some((profile) => profile.provider === id)) ?? PROVIDERS[0]).id;
-  if (profileProvider === "codex" && !isNodeAdmin()) profileProvider = "pi";
   render();
   prefetchStatuses();
   void loadModelCatalog();
@@ -234,13 +232,10 @@ function profilesSection() {
   const section = el("section", { testid: "provider-profile-section", className: "profile-section" });
   const own = profiles.filter((profile) => profile.provider === profileProvider);
   const tabs = providerTabs(profileProvider, (id) => { profileProvider = id; rerender("profiles"); }, "provider-profile-provider",
-    (id) => ownProfiles(id).length, isNodeAdmin());
+    (id) => ownProfiles(id).length);
   section.append(...tabs);
-  if (profileProvider === "codex") {
-    const controls = codexLoginControls(state.harnesses.find(({ id }) => id === "codex")?.ready, refreshHarnessAvailability);
-    section.append(controls);
-    void refreshHarnessAvailability().then(() => controls.setReady(state.harnesses.find(({ id }) => id === "codex")?.ready), (error) => toast.error(error.message));
-    return section;
+  if (profileProvider === "codex" && isNodeAdmin()) {
+    section.append(codexLoginControls(refreshHarnessAvailability));
   }
   const list = el("div", { testid: "provider-profile-list", className: "profile-grid" });
   list.append(...own.map(profileCard));
@@ -494,6 +489,7 @@ function statusOf(body) {
   if (body.signedIn) return { kind: "ok", label: "Signed in on this node", detail: body.provider === "antigravity" ? "This profile's Google sign-in is stored on this node." : "Tokens refresh automatically here." };
   // Twins never borrow a Kiro sign-in, so only this node can sign it in.
   if (body.provider === "kiro" && body.message.startsWith("Sign in on this node")) return { kind: "warn", label: "Not signed in", detail: "Kiro sign-ins stay on this node." };
+  if (body.provider === "codex" && body.message.startsWith("Sign in on this node")) return { kind: "warn", label: "Not signed in", detail: "Sign in to this Codex profile on this node." };
   if (body.provider === "antigravity" && body.message.startsWith("Sign in on this node")) return { kind: "warn", label: "Not signed in", detail: "Each Google sign-in stays in this profile on this node." };
   if (body.twin && body.provider === "claude") return { kind: "twin", label: `Sign-in saved on ${body.twin}`, detail: "Check the profile on that machine to verify its sign-in." };
   if (body.twin) return { kind: "twin", label: `Using the sign-in on ${body.twin}`, detail: `Turns here stop while ${body.twin} is offline. Sign in here too so this machine works on its own.` };
@@ -508,7 +504,7 @@ function profileCard(profile) {
   const card = el("article", { testid: "provider-profile-row", className: `profile-card ${profile.provider}` }); card.dataset.profileId = profile.id;
   const tile = el("span", { className: `profile-tile ${profile.provider}` }); tile.append(providerMark(profile.provider));
   const kiro = profile.provider === "kiro";
-  const standalone = kiro || profile.provider === "antigravity";
+  const standalone = kiro || profile.provider === "codex" || profile.provider === "antigravity";
   const via = kiro ? (profile.kiro.apiKey ? "API key" : `${profile.kiro.startUrl} · ${profile.kiro.region}`) : providerOf(profile.provider).via;
   const meta = el("div", { className: "profile-card-meta" }); meta.append(el("strong", { text: profile.label }), el("span", { text: via }));
   const sharing = el("span", { className: `profile-badge ${profile.shared ? "shared" : "private"}`, text: profile.shared ? "Shared for automation" : "Private" });
@@ -530,7 +526,7 @@ function profileCard(profile) {
     showLogin(profile, login, state, signedIn);
   }, { icon: "key" });
   const signOutMessage = kiro ? "Signs out only this Kiro profile on this node. Other Kiro accounts and conversations stay intact."
-    : profile.provider === "antigravity" ? "Signs out only this Antigravity profile on this node. Other profiles and conversations stay intact."
+    : standalone ? "Signs out only this profile on this node. Other profiles and conversations stay intact."
       : "Signs out on this node only. Conversations here that select this profile pause until you sign in again, unless a twin still holds a sign-in for it.";
   const signOut = actionButton("Sign out", "provider-profile-signout", async () => {
     if (!await confirmAction({ title: `Sign out of ${profile.label}?`, message: signOutMessage })) return;
@@ -547,17 +543,17 @@ function profileCard(profile) {
   }, { icon: profile.shared ? "lock" : "share" });
   const remove = actionButton("Delete", "provider-profile-delete", async () => {
     const deleting = kiro ? "Its native Kiro sign-in is removed; saved conversation transcripts remain."
-      : profile.provider === "antigravity" ? "Its native Google sign-in is removed; saved conversation transcripts remain."
+      : standalone ? "Its native sign-in is removed; saved conversation transcripts remain."
         : "Deleting removes the profile and its sign-in from this node and from your twins.";
     const inPool = pools.some((pool) => pool.members.some((member) => member.profileId === profile.id));
     const poolNote = inPool ? " The profile will be removed from its pools. Pools with no profiles left will need a replacement before they can run." : "";
     if (!await confirmAction({ title: `Delete ${profile.label}?`, message: `Clear any assignments that select this profile directly first. ${deleting}${poolNote}`, destructive: true, confirmLabel: "Delete" })) return;
     await api(`/api/provider-profiles/${profile.id}`, { method: "DELETE" }); await loadProviderProfiles();
-    if (kiro) await refreshHarnessAvailability();
+    if (standalone) await refreshHarnessAvailability();
   }, { icon: "trash", className: "ghost danger profile-action" });
   const actions = el("div", { className: "profile-actions" });
-  // Antigravity profiles are private and standalone: the server refuses to share them.
-  actions.append(actionButton("Check status", "provider-profile-check", checkStatus, { icon: "refresh" }), ...(profile.provider === "pi" ? [] : [signIn, signOut]), ...(profile.provider === "antigravity" ? [] : [share]), remove);
+  // Native Codex and Antigravity sign-ins stay private.
+  actions.append(actionButton("Check status", "provider-profile-check", checkStatus, { icon: "refresh" }), ...(profile.provider === "pi" ? [] : [signIn, signOut]), ...(standalone && !kiro ? [] : [share]), remove);
   card.append(head, status);
   // A Pi provider's key is asked for below the provider it is for, where the user just clicked Connect.
   if (profile.provider === "pi") card.append(createPiProfileProviderEditor(profile, login, (state, settled) => showLogin(profile, login, state, settled), checkStatus).root);
@@ -580,7 +576,8 @@ function showLogin(profile, container, state, settled) {
     if (url.protocol !== "https:") throw new Error("Provider returned a non-HTTPS sign-in URL");
     const link = el("a", { text: "Open provider sign-in", testid: "provider-profile-login-link" }); link.href = url.href; link.target = "_blank"; link.rel = "noopener noreferrer"; container.append(link);
   }
-  if (state.deviceCode) container.append(el("p", { text: `Provider code: ${state.deviceCode}` }));
+  const code = state.deviceCode ?? state.userCode;
+  if (code) container.append(el("p", { text: `Provider code: ${code}` }));
   const actions = el("div", { className: "profile-actions" });
   if (state.prompt) {
     const answer = state.prompt.type === "select"
@@ -637,7 +634,7 @@ function assignmentsSection() {
 }
 /** A relay rule wins in its group's projects over every choice here; set on the relay, never on this page. */
 function relayRuleNote(provider) {
-  if (["kiro", "antigravity"].includes(provider) || !relayRules.length) return [];
+  if (["kiro", "antigravity", "codex"].includes(provider) || !relayRules.length) return [];
   const uses = relayRules.filter((rule) => rule.providers.includes(provider)).map((rule) => `${rule.groupName} uses ${rule.poolName}`);
   if (!uses.length) return [];
   return [el("p", { testid: "provider-assignment-cluster-note", className: "assignment-cluster-note",
@@ -652,7 +649,7 @@ function automaticDefault(provider) {
 }
 function choiceOptions(provider) {
   return [
-    ...(provider === "claude" || provider === "openai-codex" || provider === "antigravity" ? [{ value: "machine", label: "This machine's own sign-in", detail: "No profile: the sign-in on this machine" }] : []),
+    ...(provider === "claude" || provider === "openai-codex" || provider === "antigravity" || provider === "codex" ? [{ value: "machine", label: "This machine's own sign-in", detail: "No profile: the sign-in on this machine" }] : []),
     ...ownProfiles(provider).map((profile) => ({ value: `profile:${profile.id}`, label: profile.label, detail: `${providerOf(provider).name} profile · ${profileStatusLabel(profile.id)}` })),
     ...poolOptions().map((option) => ({ ...option, value: `pool:${option.value}` })),
   ];

@@ -1,3 +1,4 @@
+import type { ProviderProfile } from "../../provider-profiles/store.js";
 import { currentRuntime } from "../../account-runtime.js";
 import { installManagedCodex, managedCodexInstalled } from "../../codex-install.js";
 import { startCodex } from "./process.js";
@@ -5,6 +6,7 @@ import { startCodex } from "./process.js";
 type LoginStatus = { state: "waiting" | "complete" | "failed" | "cancelled"; message: string; url?: string; userCode?: string };
 type Login = {
   owner: string;
+  profile?: ProviderProfile;
   status: LoginStatus;
   server?: Awaited<ReturnType<typeof startCodex>>;
   id?: string;
@@ -31,21 +33,25 @@ function deviceAuthorization(value: unknown) {
 class CodexLogins {
   private readonly active = new Map<string, Login>();
 
-  status(owner: string) {
-    const login = this.active.get(currentRuntime().key);
+  private key(profile?: ProviderProfile) {
+    return profile ? `profile:${profile.id}` : currentRuntime().key;
+  }
+
+  status(owner: string, profile?: ProviderProfile) {
+    const login = this.active.get(this.key(profile));
     return login?.owner === owner ? { ...login.status } : null;
   }
 
-  busy() {
-    const login = this.active.get(currentRuntime().key);
+  busy(profile?: ProviderProfile) {
+    const login = this.active.get(this.key(profile));
     return login?.status.state === "waiting" || Boolean(login?.stopping);
   }
 
-  async start(owner: string): Promise<LoginStatus> {
-    if (this.busy()) throw new CodexLoginError(409, "A Codex sign-in is already in progress on this node.");
+  async start(owner: string, profile?: ProviderProfile): Promise<LoginStatus> {
+    if (this.busy(profile)) throw new CodexLoginError(409, "A Codex sign-in is already in progress on this node.");
     const installed = managedCodexInstalled();
-    const login: Login = { owner, status: { state: "waiting", message: installed ? "Starting OpenAI device sign-in…" : "Installing Codex on this node…" } };
-    this.active.set(currentRuntime().key, login);
+    const login: Login = { owner, profile, status: { state: "waiting", message: installed ? "Starting OpenAI device sign-in…" : "Installing Codex on this node…" } };
+    this.active.set(this.key(profile), login);
     if (installed) return this.begin(login).catch((error: unknown) => {
       if (login.status.state === "waiting") login.status = { state: "failed", message: "Could not start the managed Codex app server on this node." };
       throw error;
@@ -74,7 +80,7 @@ class CodexLogins {
       const completion = raw as { loginId: string | null; success: boolean };
       if (!login.id) login.earlyCompletion = completion;
       else if (completion.loginId === login.id) void this.finish(login, completion.success);
-    });
+    }, undefined, login.profile);
     login.server = server;
     if (login.status.state !== "waiting") {
       await this.stop(login);
@@ -121,8 +127,8 @@ class CodexLogins {
     await this.stop(login);
   }
 
-  async cancel(owner: string) {
-    const login = this.active.get(currentRuntime().key);
+  async cancel(owner: string, profile?: ProviderProfile) {
+    const login = this.active.get(this.key(profile));
     if (!login || login.owner !== owner || login.status.state !== "waiting") throw new CodexLoginError(409, "No Codex sign-in is waiting on this node.");
     login.status = { state: "cancelled", message: "OpenAI Codex sign-in cancelled." };
     try { if (login.id) await login.server!.request("account/login/cancel", { loginId: login.id }); }

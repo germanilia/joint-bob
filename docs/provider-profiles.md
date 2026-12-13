@@ -1,6 +1,6 @@
 # Subscription profiles
 
-Joint Bob supports multiple node-local Claude subscription logins, ChatGPT logins through Pi's OpenAI Codex provider, Pi provider sign-ins, and Kiro accounts that sign in with an API key or AWS IAM Identity Center.
+Joint Bob supports multiple node-local Claude subscription logins, native Codex profiles, ChatGPT logins through Pi's OpenAI Codex provider, Pi provider sign-ins, and Kiro accounts that sign in with an API key or AWS IAM Identity Center.
 
 ## Add a profile
 
@@ -100,7 +100,9 @@ Each Claude turn receives only the selected short-lived access token in `CLAUDE_
 
 A crashed migration writer leaves a fail-closed `.authority-lock` directory beside its auth file. An administrator may remove that lock only after stopping the node service and confirming no writer remains.
 
-OpenAI Codex credentials stay in a separate private auth file for each profile. Pi refreshes tokens through its OAuth provider under the SDK auth-file lock. Concurrent requests therefore share the rotated refresh token rather than refreshing separate stale copies.
+For native Codex, open **Connections → Profiles → OpenAI Codex**, add a named profile and sign in with ChatGPT. Add it to a pool, then select the pool under **Assignments**. Each profile has its own local `CODEX_HOME`. The machine sign-in remains separate. Native Codex turns use only native Codex members, even when the pool also contains ChatGPT via Pi. Switching accounts starts a new native thread with the conversation history.
+
+ChatGPT via Pi credentials stay in a separate private auth file for each profile. Pi refreshes tokens through its OAuth provider under the SDK auth-file lock. Concurrent requests therefore share the rotated refresh token rather than refreshing separate stale copies.
 
 If a provider has revoked a login, that profile's turn stops with a sign-in error. Joint Bob never silently switches to another profile or a provider API key. Sign out or sign in again on that node from Settings → Connections.
 

@@ -280,3 +280,19 @@ test("pool metadata and selections replicate only through twin-scoped event type
   assert.ok(replicatedEntityTypes().includes("provider.pool"));
   assert.ok(replicatedEntityTypes().includes("provider.poolSelection"));
 });
+
+test("native Codex and ChatGPT via Pi retain separate pool assignments and model choices", async () => {
+  const owner = "native-codex-owner";
+  const native = createProviderProfile(owner, { label: "Native", provider: "codex" });
+  const pi = createProviderProfile(owner, { label: "Pi", provider: "openai-codex" });
+  const pool = required(poolApi.createSubscriptionPool)(owner, { name: "Mixed", profileIds: [pi.id, native.id], fallbackModels: { codex: "gpt-test" } });
+  required(poolApi.setSubscriptionPoolChoice)(owner, { scope: "default", scopeId: "", poolId: pool.id });
+  const scope = { projectId: "project", workspaceId: "workspace" };
+  assert.deepEqual(required(poolApi.resolveSubscriptionChoice)(owner, "codex", scope), { kind: "pool", pool, source: "default" });
+  const { poolMemberCompatible } = await import("../src/provider-profiles/pool-sharing.js");
+  assert.equal(poolMemberCompatible("codex", native.provider), true);
+  assert.equal(poolMemberCompatible("codex", pi.provider), false);
+  assert.equal(poolMemberCompatible("pi", native.provider), false);
+  assert.equal(poolMemberCompatible("codex", native.provider, false), false);
+  assert.throws(() => setProviderProfileShared(owner, native.id, true));
+});

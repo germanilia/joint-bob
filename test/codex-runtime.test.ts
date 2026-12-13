@@ -6,6 +6,11 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { nativeSubscriptionModels } from "../src/server/subscription-model-catalog.js";
+import { getClusterNode } from "../src/cluster.js";
+import { createProviderProfile } from "../src/provider-profiles/store.js";
+import { createSubscriptionPool, setSubscriptionPoolChoice } from "../src/provider-profiles/pools.js";
+import { resolvePoolModelSettings } from "../src/provider-profiles/pool-execution.js";
+import { promptOnSubscriptionPool, resolveSubscriptionPool } from "../src/server/harness-chat.js";
 import codex from "../src/harnesses/codex.harness.js";
 import { getSettings, updateSettings } from "../src/settings.js";
 import { addProject } from "../src/store.js";
@@ -54,9 +59,14 @@ rl.on("line", line => {
     const text = p.input[0].text;
     if (text === "first" && !p.input[1]?.url.startsWith("data:image/png;base64,")) process.exit(12);
     if (text === "again" && !fs.readFileSync(native,"utf8").includes("first")) process.exit(13);
+    fs.mkdirSync(path.dirname(native), {recursive:true});
     fs.appendFileSync(native,text+"\\n");
     const turn = {id:"native-turn",status:"inProgress"};
     send({id:msg.id,result:{turn}});
+    if (fs.existsSync(path.join(process.env.CODEX_HOME, "exhausted"))) {
+      event("turn/completed",{turn:{id:turn.id,status:"failed",error:{message:"Usage limit reached"}}});
+      return;
+    }
     if (text === "tool-fixture") {
       send({id:"managed-shell",method:"item/tool/call",params:{threadId:thread.id,turnId:turn.id,tool:"joint_bob_bash",namespace:null,arguments:{command:"printf managed-shell-marker"}}});
       return;
@@ -145,6 +155,30 @@ test("native Codex opens, streams, takes images, persists, resumes and stops via
       const settingsLines = readFileSync(transcript, "utf8").slice(before.length).trimEnd().split("\n").map((line) => JSON.parse(line));
       assert.deepEqual(settingsLines.map(({ type }) => type), ["settings"]);
     } finally { resumed.dispose(); }
+
+    await getClusterNode();
+    const owner = "codex-fixture";
+    const profiles = ["Exhausted", "Backup"].map(label => createProviderProfile(owner, { label, provider: "codex" }));
+    const pi = createProviderProfile(owner, { label: "Pi", provider: "openai-codex" });
+    const pool = createSubscriptionPool(owner, { name: "Personal", profileIds: [pi.id, ...profiles.map(p => p.id)], fallbackModels: { codex: "fixture" } });
+    setSubscriptionPoolChoice(owner, { scope: "default", scopeId: "", poolId: pool.id });
+    const home = (index: number) => path.join(resolveDataDirectory(), "provider-profile-auth", profiles[index].id, "codex-home");
+    await mkdir(home(0), { recursive: true });
+    await writeFile(path.join(home(0), "exhausted"), "");
+    const pooled = await runtime.open({ ...options, sessionId: randomUUID() });
+    const initial = pooled.settings();
+    const selected = await resolveSubscriptionPool({ engine: "codex", provider: initial.provider, projectId: project.id,
+      workspaceId: project.type!, conversationId: pooled.id, accountId: owner, usage: "interactive", fixedProfile: false });
+    assert.ok(selected);
+    const attempts: string[] = [];
+    await promptOnSubscriptionPool(pooled, selected, initial, candidate => resolvePoolModelSettings("codex", candidate.provider, initial),
+      { text: "pooled" }, candidate => attempts.push(candidate.label));
+    assert.deepEqual(attempts, ["Exhausted", "Backup"]);
+    for (const index of [0, 1]) assert.equal(readFileSync(path.join(home(index), "sessions/native.jsonl"), "utf8").trim(), "pooled");
+    const restored = await runtime.open({ ...options, sessionId: pooled.id, sessionPath: pooled.file });
+    assert.deepEqual(restored.messages.map(message => message.text), ["pooled", "reply: pooled"]);
+    restored.dispose();
+    pooled.dispose();
   } finally {
     await supervisor.close();
     updateSettings(previous);

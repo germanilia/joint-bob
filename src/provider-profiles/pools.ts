@@ -28,6 +28,7 @@ import {
 } from "./store.js";
 
 const fallbackModelsSchema = z.object({
+  codex: z.string().trim().min(1).max(200).optional(),
   claude: z.string().trim().min(1).max(200).optional(),
   // Retained for pools saved before model choices became harness-scoped.
   "openai-codex": z.string().trim().min(1).max(200).optional(),

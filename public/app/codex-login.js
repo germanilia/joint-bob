@@ -2,11 +2,12 @@ import { api } from "./api.js";
 
 const endpoint = "/api/harnesses/codex/login";
 
-export function codexLoginControls(ready, onComplete) {
+export function codexLoginControls(onComplete) {
+  let ready;
   const root = document.createElement("fieldset"); root.className = "phase-settings";
   const legend = document.createElement("legend"); legend.textContent = "ChatGPT sign-in on this execution node";
   const hint = document.createElement("p"); hint.className = "hint";
-  hint.textContent = "Sign in here for the native OpenAI Codex engine. Your Pi connections stay separate. Joint Bob installs and updates Codex on this node. This preview uses one local sign-in and does not use connection pools or assignments. OpenAI may require device authorization in your ChatGPT security settings.";
+  hint.textContent = "Sign in here for the native OpenAI Codex engine. Your Pi connections stay separate. Joint Bob installs and updates Codex on this node. This sign-in is for the machine. Use a named profile below for pools and assignments. OpenAI may require device authorization in your ChatGPT security settings.";
   const status = document.createElement("output"); status.setAttribute("aria-live", "polite"); status.dataset.testid = "codex-login-status";
   const start = button("Sign in with ChatGPT", "codex-login-start");
   const cancel = button("Cancel sign-in", "codex-login-cancel");
@@ -45,7 +46,11 @@ export function codexLoginControls(ready, onComplete) {
   }
 
   async function refresh() {
-    try { await update((await api(endpoint)).login); }
+    try {
+      const result = await api(endpoint);
+      ready = result.ready;
+      await update(result.login);
+    }
     catch (error) { status.textContent = `Could not check Codex sign-in: ${error.message}`; }
   }
 
@@ -64,7 +69,6 @@ export function codexLoginControls(ready, onComplete) {
 
   start.addEventListener("click", () => void action("POST"));
   cancel.addEventListener("click", () => void action("DELETE"));
-  root.setReady = (value) => { ready = value; render(current); };
   render(null); void refresh();
   return root;
 }

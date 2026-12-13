@@ -1,5 +1,6 @@
 import os from "node:os";
-import { getHarness, listHarnessModels } from "../harnesses.js";
+import { isRetiredModel } from "../retired-models.js";
+import { getHarness } from "../harnesses.js";
 import { claudeSubscriptionModels } from "../harnesses/claude/models.js";
 import { kiroSubscriptionModels } from "../harnesses/kiro/models.js";
 import { antigravityModelsFromOptions, probeAntigravity } from "../harnesses/antigravity/models.js";
@@ -9,11 +10,12 @@ import { profileLoginState, projectProviderProfile } from "../provider-profiles/
 import { detectHarnessSubscription } from "../subscription-detection.js";
 
 /** Query the same sign-in the queued turn will use, without offering signed-out picker placeholders. */
-export async function nativeSubscriptionModels(engine: "codex" | "claude" | "kiro" | "antigravity", projectId: string, conversationId: string) {
-  if (engine === "codex") {
-    return (await listHarnessModels(engine)).map(model => ({ ...model, billing: "subscription" as const }));
-  }
+export async function nativeSubscriptionModels(engine: "claude" | "kiro" | "antigravity" | "codex", projectId: string, conversationId: string) {
   const profile = await projectProviderProfile(projectId, conversationId, engine, engine);
+  if (engine === "codex") {
+    const { codexModels } = await import("../harnesses/codex/runtime.js");
+    return (await codexModels(false, profile)).filter(model => !isRetiredModel(model.provider, model.id)).map(model => ({ ...model, billing: "subscription" as const }));
+  }
   if (engine === "kiro") {
     const billing = profile?.kiro && "apiKey" in profile.kiro || !profile && process.env.KIRO_API_KEY ? "api" as const : "subscription" as const;
     return (await kiroSubscriptionModels(profile)).map(model => ({ ...model, billing }));

@@ -35,6 +35,7 @@ function profileProviderForModel(provider: string): ProfileProvider | undefined 
 
 export function resolvePoolModelSettings(engine: HarnessId, candidateProvider: ProfileProvider, initial: HarnessModelSettings,
   mapping?: PoolClassifierModelMapping, fallbackModel?: string): HarnessModelSettings {
+  if (engine === "codex" && candidateProvider === "codex" && initial.provider === "openai-codex") return initial;
   if (candidateProvider === "pi" && engine === "pi") return initial;
   if (profileProviderForModel(initial.provider) === candidateProvider) return initial;
   if (engine !== "pi") throw new Error("This harness cannot switch providers while using a subscription pool");
@@ -50,7 +51,7 @@ export function resolvePoolModelSettings(engine: HarnessId, candidateProvider: P
 /** A single harness choice is optional; an incompatible or removed model uses the destination's default. */
 export function resolvePoolSwitchModel(candidate: ProfileProvider, initial: HarnessModelSettings, selected: string | undefined,
   models: HarnessModel[], defaults: { provider: string; modelId: string; thinkingLevel: string }): HarnessModelSettings {
-  const compatible = models.filter((model) => candidate === "pi" || model.provider === candidate || candidate === "claude" && model.provider === "anthropic");
+  const compatible = models.filter((model) => candidate === "pi" || candidate === "codex" && model.provider === "openai-codex" || model.provider === candidate || candidate === "claude" && model.provider === "anthropic");
   const chosen = selected ? compatible.find((model) => selected === `${model.provider}/${model.id}` || selected === model.id) : undefined;
   const model = chosen ?? compatible.find((model) => model.provider === defaults.provider && model.id === defaults.modelId) ?? compatible[0];
   if (!model) throw new Error(`No compatible default model for ${candidate}`);
@@ -69,7 +70,7 @@ export function classifyPoolAttemptFailure(error: unknown, started: boolean): Po
   // Claude reports a subscription limit as "You've hit your 5-hour limit" with the code rate_limit.
   const reason: PoolFailureReason | undefined = status === 429 || /rate[_ -]?limit|quota[_ -]?(?:exceeded|exhausted)|usage limit|hit your [\w'’ -]*limit|too many requests|insufficient_quota|billing_error/.test(message)
     ? "quota"
-    : status === 401 || status === 403 || /invalid_grant|authentication[_ -]?(?:error|failed)|unauthorized|token (?:expired|revoked)|authentication token has expired|sign[- ]in required|sign in to .* (?:again|on this node)|sign in on this node/.test(message)
+    : status === 401 || status === 403 || /invalid_grant|authentication[_ -]?(?:error|failed)|unauthorized|token (?:expired|revoked)|authentication token has expired|sign[- ]in required|sign in to .* (?:again|on this node)|sign in on this node|sign in to native codex/.test(message)
       ? "auth"
       : undefined;
   return reason ? new PoolAttemptFailure(reason, started, error.message, { cause: error }) : undefined;

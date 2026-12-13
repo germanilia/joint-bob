@@ -1,3 +1,9 @@
+import { actingAccount } from "../../account-context.js";
+import { adminAccountId } from "../../ownership.js";
+import { poolProfileContext } from "../../provider-profiles/context.js";
+import { useProviderProfile } from "../../provider-profiles/execution.js";
+import { authorizedLocalPoolProfile, projectProviderProfile } from "../../provider-profiles/service.js";
+import { listAccessibleProviderProfiles, type ProviderProfile } from "../../provider-profiles/store.js";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { runtimeHome } from "../../account-runtime.js";
@@ -14,12 +20,10 @@ import { agentEnvironment, persistConversationSecretAccounts } from "../../secre
 import { getScopedResourcePaths, getSettings } from "../../settings.js";
 import type { ChatMessage, SessionStatus } from "../../types.js";
 import type { HarnessEvent, HarnessModelSettings, HarnessOpenOptions, HarnessPrompt, HarnessRuntime, HarnessSession } from "../runtime.js";
-import { configuredRuntime } from "../runtime-configuration.js";
 import { codexLogins } from "./login.js";
 import { codexProvider, discoverCodexModels } from "./models.js";
-import { codexDefaults } from "../codex.harness.js";
 import { startCodex } from "./process.js";
-import { appendCodexEntry, createCodexTranscript, readCodexTranscript } from "./storage.js";
+import { codexCheckpointSize, rollbackCodexTranscript, appendCodexEntry, createCodexTranscript, readCodexTranscript } from "./storage.js";
 import { codexSkillInstructions } from "./skills.js";
 import { codexMcpServers } from "./mcp.js";
 import { callCodexShell, codexShellTool } from "./shell.js";
@@ -31,15 +35,15 @@ type Turn = { id: string; status: string; error?: { message: string } | null };
 type Thread = { id: string; path: string | null; managedTools?: true };
 type Completion = { threadId: string; turn: Turn };
 
-export async function codexModels(strict = false) {
-  const unavailable = !managedCodexInstalled() ? codexNotInstalled : codexLogins.busy() ? "Finish the native Codex sign-in on this node first." : undefined;
+export async function codexModels(strict = false, profile?: ProviderProfile) {
+  const unavailable = !managedCodexInstalled() ? codexNotInstalled : codexLogins.busy(profile) ? "Finish the native Codex sign-in on this node first." : undefined;
   if (unavailable) {
     if (strict) throw new Error(unavailable);
     return [];
   }
   let server: Server | undefined;
   try {
-    server = await startCodex(runtimeHome(), process.env, () => {});
+    server = await startCodex(runtimeHome(), process.env, () => {}, undefined, profile);
     await server.initialize();
     return await discoverCodexModels(server, strict);
   } catch (error) {
@@ -50,13 +54,35 @@ export async function codexModels(strict = false) {
   } finally { await server?.stop(); }
 }
 
-async function modelSettings(settings: HarnessModelSettings) {
+/** The shared picker can show all local models. A pool switch must only see the destination account. */
+export async function codexPickerModels() {
+  const member = poolProfileContext();
+  if (member?.provider === "codex") {
+    const profile = await authorizedLocalPoolProfile(member);
+    if (!profile) throw new Error("Missing local Codex pool member");
+    return codexModels(true, profile);
+  }
+  const owner = actingAccount()?.accountId ?? adminAccountId();
+  const profiles = owner ? listAccessibleProviderProfiles(owner, "interactive").filter(p => p.provider === "codex") : [];
+  const groups = await Promise.all([codexModels(), ...profiles.map(profile => codexModels(false, profile))]);
+  return [...new Map(groups.flat().map(model => [model.id, model])).values()];
+}
+
+function validateCodexSettings(settings: HarnessModelSettings) {
+  if (!settings.modelId.trim()) throw new Error("Choose a Codex model.");
+  if (settings.enabledTools?.some((name) => !codexTools.some((tool) => tool.name === name))) throw new Error("Unknown managed Codex tool.");
   if (settings.provider !== codexProvider.id) throw new Error("Provider must be openai-codex for native Codex.");
-  const models = await codexModels(true);
+}
+
+async function modelSettings(settings: HarnessModelSettings, profile?: ProviderProfile) {
+  validateCodexSettings(settings);
+  return offeredModel(settings, await codexModels(true, profile));
+}
+
+function offeredModel(settings: HarnessModelSettings, models: Awaited<ReturnType<typeof codexModels>>) {
   const model = settings.modelId === "default" ? models[0] : models.find(({ id }) => id === settings.modelId);
   if (!model) throw new Error(`Native Codex does not offer model ${settings.modelId}.`);
   if (settings.reasoning !== "off" && !model.thinkingLevels.includes(settings.reasoning)) throw new Error(`Unsupported reasoning level for ${model.id}: ${settings.reasoning}.`);
-  if (settings.enabledTools?.some((name) => !codexTools.some((tool) => tool.name === name))) throw new Error("Unknown managed Codex tool.");
   return model;
 }
 
@@ -111,13 +137,37 @@ class CodexSession implements HarnessSession {
   }
   private emit(event: HarnessEvent) { for (const listener of this.listeners) listener(event); }
 
-  async preflight() {
+  private async withProfile<T>(work: (profile?: ProviderProfile) => Promise<T>) {
+    const profile = await projectProviderProfile(this.options.projectId, this.options.conversationId ?? this.id, "codex", "codex");
+    return useProviderProfile(profile, () => work(profile));
+  }
+
+  async checkpointPoolAttempt() {
+    if (this.busy) throw new Error("Native Codex session is busy.");
+    return { transcript: this.transcript, size: this.transcript ? await codexCheckpointSize(this.transcript) : undefined,
+      count: this.messages.length, thread: this.thread, config: this.config, model: this.model };
+  }
+
+  async restorePoolAttempt(checkpoint: unknown) {
+    if (this.busy) throw new Error("Native Codex session is busy.");
+    const saved = checkpoint as Awaited<ReturnType<CodexSession["checkpointPoolAttempt"]>>;
+    if (this.transcript) await rollbackCodexTranscript(this.transcript, saved.size);
+    this.transcript = saved.transcript;
+    this.messages.length = saved.count;
+    this.thread = saved.thread;
+    this.config = saved.config;
+    this.model = saved.model;
+  }
+
+  async preflight() { return this.withProfile(profile => this.checkReady(profile)); }
+
+  private async checkReady(profile?: ProviderProfile) {
     const { projectId, conversationId = this.id } = this.options;
     assertClusterResourceSupport(projectId);
     assertClusterResourcesPresent(projectId, "codex", "plugins", []);
     const problem = await guardianStartProblem("codex", projectId, conversationId);
     if (problem) throw new GuardianRefusal(problem);
-    this.model = await modelSettings(this.config);
+    this.model = await modelSettings(this.config, profile);
   }
 
   private async openThread(server: Server, model: string) {
@@ -137,8 +187,7 @@ class CodexSession implements HarnessSession {
       config: { project_doc_max_bytes: 0, web_search: "disabled", "skills.config": disabledSkills, mcp_servers: mcp } };
     const previous = this.thread;
     if (previous?.path && previous.managedTools) {
-      const settings = configuredRuntime("codex", codexDefaults(runtimeHome()));
-      const relative = path.relative(path.join(settings.configPath, "sessions"), previous.path);
+      const relative = path.relative(path.join(server.home, "sessions"), previous.path);
       const confined = relative && !path.isAbsolute(relative) && !relative.startsWith("..");
       const exists = confined && await stat(previous.path).then((file) => file.isFile(), (error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return false;
@@ -191,6 +240,10 @@ class CodexSession implements HarnessSession {
   }
 
   async prompt(input: HarnessPrompt) {
+    return this.withProfile(profile => this.promptWithProfile(input, profile));
+  }
+
+  private async promptWithProfile(input: HarnessPrompt, profile?: ProviderProfile) {
     if (this.busy) throw new Error("Native Codex session is busy.");
     this.busy = true;
     this.cancelled = false;
@@ -200,7 +253,7 @@ class CodexSession implements HarnessSession {
     const toolsReady = new Promise<void>((resolve) => { allowTools = resolve; });
     let toolQueue = Promise.resolve();
     try {
-      await this.preflight();
+      await this.checkReady(profile);
       const model = this.model!.resolvedModelId ?? this.model!.id;
       let complete!: (completion: Completion) => void;
       const completion = new Promise<Completion>((resolve) => { complete = resolve; });
@@ -223,7 +276,7 @@ class CodexSession implements HarnessSession {
         });
         toolQueue = result.then(() => undefined, () => undefined);
         return result;
-      });
+      }, profile);
       await server.initialize(true);
       const handoff = await this.openThread(server, model);
       const threadId = this.thread!.id;
@@ -282,7 +335,8 @@ class CodexSession implements HarnessSession {
   async stopForUpdate() { this.cancelled = true; this.toolAbort?.abort(); await this.server?.stop(); }
   async configure(settings: HarnessModelSettings) {
     if (this.busy) throw new Error("Native Codex session is busy.");
-    this.model = await modelSettings(settings);
+    validateCodexSettings(settings);
+    this.model = undefined;
     // Every page that opens a conversation restores its saved settings through here. Written again each time, the
     // transcript changed on disk, the watcher took that for an outside change and reopened the conversation for every
     // open page, whose reconnect wrote it again: an idle conversation flickered every 2 s (2026-12-13).
@@ -295,6 +349,10 @@ class CodexSession implements HarnessSession {
   async setTools(names: string[]) { await this.configure({ ...this.config, enabledTools: names }); }
   async setSafeguards() { throw new Error("Native Codex cannot change sandbox safeguards in the preview."); }
   async compact(instructions?: string, beforeStart?: () => Promise<void>) {
+    return this.withProfile(profile => this.compactWithProfile(profile, instructions, beforeStart));
+  }
+
+  private async compactWithProfile(profile?: ProviderProfile, instructions?: string, beforeStart?: () => Promise<void>) {
     if (instructions?.trim()) throw new Error("Native Codex compaction does not accept custom instructions.");
     if (this.busy) throw new Error("Native Codex session is busy.");
     if (!this.thread?.path) throw new Error("No native Codex thread to compact.");
@@ -304,12 +362,12 @@ class CodexSession implements HarnessSession {
     const completion = new Promise<Turn>((resolve) => { complete = resolve; });
     let server: Server | undefined;
     try {
-      await this.preflight();
+      await this.checkReady(profile);
       server = this.server = await startCodex(this.options.cwd, this.environment(), (method, raw) => {
         const params = raw as Completion;
         if (params.threadId !== this.thread?.id) return;
         if (method === "turn/completed") complete(params.turn);
-      }, async () => { throw new Error("Codex compaction cannot run tools."); });
+      }, async () => { throw new Error("Codex compaction cannot run tools."); }, profile);
       await server.initialize(true);
       if (await this.openThread(server, this.model!.resolvedModelId ?? this.model!.id)) throw new Error("Resume this Codex conversation on this node before compacting it.");
       await beforeStart?.();
@@ -341,13 +399,16 @@ const runtime: HarnessRuntime = {
     await session.load();
     return session;
   },
-  async providers() { return (await codexModels()).length ? [codexProvider] : []; },
-  async validateSettings(settings) { await modelSettings(settings); },
+  async providers() { return (await codexPickerModels()).length ? [codexProvider] : []; },
+  async validateSettings(settings) {
+    validateCodexSettings(settings);
+    offeredModel(settings, await codexPickerModels());
+  },
   async readiness() {
     return managedCodexInstalled() ? [] : [codexNotInstalled];
   },
   async signInProblems() {
-    try { return (await codexModels(true)).length ? [] : ["Native Codex offers no selectable models."]; }
+    try { return (await codexPickerModels()).length ? [] : ["Sign in to native Codex on this execution node in Settings → Connections → OpenAI Codex."]; }
     catch (error) { return [error instanceof Error ? error.message : String(error)]; }
   },
 };

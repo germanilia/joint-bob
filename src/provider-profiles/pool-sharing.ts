@@ -6,8 +6,9 @@ import type { HarnessId } from "../types.js";
 import type { ProfileProvider } from "./store.js";
 
 const uuid = z.string().uuid();
-export const poolProfileProviderSchema = z.enum(["claude", "openai-codex", "pi", "kiro", "antigravity"]);
+export const poolProfileProviderSchema = z.enum(["claude", "openai-codex", "pi", "kiro", "antigravity", "codex"]);
 const fallbackModelsSchema = z.object({
+  codex: z.string().trim().min(1).max(200).optional(),
   claude: z.string().trim().min(1).max(200).optional(),
   "openai-codex": z.string().trim().min(1).max(200).optional(),
   pi: z.string().trim().min(1).max(500).optional(),
@@ -305,7 +306,7 @@ export function poolManifestProfiles(manifest: ClusterSubscriptionPoolManifest):
 export function poolMemberCompatible(engine: HarnessId, provider: ProfileProvider, ownedHere = true): boolean {
   if (engine === "claude") return provider === "claude";
   if (engine === "kiro") return provider === "kiro" && ownedHere;
-  if (engine === "antigravity") return provider === "antigravity" && ownedHere;
+  if (engine === "antigravity" || engine === "codex") return provider === engine && ownedHere;
   // Pi runs no Claude model (pi-model-policy.ts): a Pi turn on a Claude member failed with "No compatible default model for claude".
   if (engine === "pi") return provider === "pi" || provider === "openai-codex";
   return false;
