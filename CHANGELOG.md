@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.372.3 — 2026-12-13
+
+- The app no longer fails to start with "Cannot access 'keptAnswers' before initialization". The version label now loads after the page's scripts have finished loading.
+
 ## 2.372.2 — 2026-12-13
 
 - **A first load over a slow link sends less:** the app's files go out compressed with Brotli to browsers that accept it, about 16% smaller than gzip. A first load through the Contigos relay sent 1.24 MB gzipped at about 83 KB/s. Each file's Brotli copy is made in the background, so the first request for it still gets gzip and nothing waits.
