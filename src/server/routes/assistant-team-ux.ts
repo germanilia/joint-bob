@@ -32,7 +32,7 @@ import { announceTeamChange, getTeam, listTeamAgents, saveTeamMembers, TEAM_ROLE
 import { WebhookResourceError } from '../../webhook-resources.js';
 import { announceAssistantChanges } from '../../assistant-collaboration/twin-sync.js';
 import { browserOperation, browserRuntime } from '../browser.js';
-import { publicDir } from '../state.js';
+import { codemirrorDir, publicDir } from '../state.js';
 import { sendAppPage } from '../app-page.js';
 import { ensureSecretSharingSchema, secretGrants, setSecretGrants } from '../scoped-credentials.js';
 import { app } from '../state.js';
@@ -665,10 +665,10 @@ export function registerAssistantTeamUxRoutes(): void {
 
   // The Teams page (/teams, /teams/:id): the app itself, which reads the path and opens the team list and chat.
   // A team's own page names its own install manifest, so it can be put on a home screen as that team.
-  app.get('/teams', (request, response, next) => { sendAppPage(publicDir, request, response).catch(next); });
+  app.get('/teams', (request, response, next) => { sendAppPage({ publicDir, codemirrorDir }, request, response).catch(next); });
   app.get('/teams/:id', (request, response, next) => {
     const parsed = teamIdSchema.safeParse(request.params.id);
-    sendAppPage(publicDir, request, response, parsed.success ? { manifestTeamId: parsed.data } : {}).catch(next);
+    sendAppPage({ publicDir, codemirrorDir }, request, response, parsed.success ? { manifestTeamId: parsed.data } : {}).catch(next);
   });
 
   // Clean short links (/team/:id and /team/:id/:tab) that work over any Relay or Tailscale URL.

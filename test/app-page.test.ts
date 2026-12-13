@@ -34,12 +34,20 @@ async function publicFolder(t: test.TestContext) {
   return dir;
 }
 
+/** A module graph two levels deep, with a module loaded only on demand. */
+async function deeperModules(dir: string) {
+  await writeFile(path.join(dir, "app.js"), 'import "./app/api.js";\nimport {\n  view,\n} from "./app/view.js";\nconst later = () => import("./app/lazy.js");\n');
+  await writeFile(path.join(dir, "app", "view.js"), 'export * from "../app/deep.js";\nexport const view = "import nothing from \'./app/nowhere.js\'";\n');
+  await writeFile(path.join(dir, "app", "deep.js"), "export const deep = 1;\n");
+  await writeFile(path.join(dir, "app", "lazy.js"), "export const lazy = 1;\n");
+}
+
 const fingerprint = (text: string) => createHash("sha256").update(text).digest("base64url").slice(0, 12);
 
 // 2026-12-13: a page through a 30–120 KB/s relay asked again for each of its ~250 files on every load.
 test("the app page names its scripts and stylesheets by content, maps module imports to them, and allows only that map inline", async t => {
   const dir = await publicFolder(t);
-  const { html, scriptHash } = await buildAppPage(dir);
+  const { html, scriptHash } = await buildAppPage({ publicDir: dir });
   const api = `/app/api.js?v=${fingerprint("export const api = 1;\n")}`;
   const entry = `/app.js?v=${fingerprint('import "./app/api.js";\n')}`;
   const map = html.match(/<script type="importmap">(.*?)<\/script>/)?.[1];
@@ -50,9 +58,9 @@ test("the app page names its scripts and stylesheets by content, maps module imp
   assert.ok(html.includes(`<script src="${entry}" type="module">`), "the entry script is named by its fingerprint");
   assert.match(html, /<link rel="stylesheet" href="\/styles\.css\?v=[\w-]{12}" \/>/);
   assert.match(html, /href="\/elsewhere\.js">/, "a URL that is no file of the page is left alone");
-  assert.match(html, /src="\/vendor\/codemirror\/lib\/codemirror\.js"/, "files served from elsewhere are left alone");
+  assert.match(html, /src="\/vendor\/codemirror\/lib\/codemirror\.js"/, "the editor's files are left alone when its folder is not given");
 
-  const team = await buildAppPage(dir, { manifestTeamId: "team-1" });
+  const team = await buildAppPage({ publicDir: dir }, { manifestTeamId: "team-1" });
   assert.match(team.html, /href="\/team\/team-1\/manifest\.webmanifest" crossorigin="use-credentials"/);
   assert.doesNotMatch(team.html, /href="\/manifest\.webmanifest"/);
 });
@@ -62,7 +70,7 @@ test("the page is sent gzipped with a 304 when unchanged; a file is kept for goo
   const app = express();
   app.use(rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use((_request, response, next) => { response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'"); next(); });
-  app.get("/", (request, response, next) => { sendAppPage(dir, request, response).catch(next); });
+  app.get("/", (request, response, next) => { sendAppPage({ publicDir: dir }, request, response).catch(next); });
   app.use(gzipStatic(dir));
   const server = app.listen(0);
   t.after(() => server.close());
@@ -91,4 +99,33 @@ test("the page is sent gzipped with a 304 when unchanged; a file is kept for goo
   const next = JSON.parse(changed.match(/<script type="importmap">(.*?)<\/script>/)![1]).imports["/app/api.js"];
   assert.notEqual(next, api, "a changed file gets a new fingerprint");
   assert.equal((await fetch(`${base}${api}`, { headers: { "Accept-Encoding": "gzip" } })).headers.get("cache-control"), "public, max-age=0");
+});
+
+// A repeat load through the same relay still took 3–7 s: the editor's files were checked again and sent unzipped, and
+// the browser walked the modules one level of imports at a time.
+test("every module the page imports statically is preloaded by its fingerprint, and the editor's linked files are fingerprinted", async t => {
+  const dir = await publicFolder(t);
+  await deeperModules(dir);
+  const editor = await mkdtemp(path.join(os.tmpdir(), "app-page-editor-"));
+  t.after(() => rm(editor, { recursive: true, force: true }));
+  await mkdir(path.join(editor, "lib"));
+  await writeFile(path.join(editor, "lib", "codemirror.js"), "window.CodeMirror = {};\n");
+  const { html } = await buildAppPage({ publicDir: dir, codemirrorDir: editor });
+  const preloaded = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)" \/>/g)].map(match => match[1].replace(/\?v=.*/, ""));
+  assert.deepEqual(preloaded, ["/app/api.js", "/app/deep.js", "/app/view.js"], "static imports at any depth; not the entry, not import(), not text in a string");
+  const imports = JSON.parse(html.match(/<script type="importmap">(.*?)<\/script>/)![1]).imports;
+  for (const url of preloaded) assert.ok(html.includes(`<link rel="modulepreload" href="${imports[url]}" />`), `${url} is preloaded under the URL its importers ask for`);
+  assert.ok(html.indexOf('type="importmap"') < html.indexOf('rel="modulepreload"'), "the map comes before the preloads, or the browser ignores it");
+  assert.ok(html.includes(`src="/vendor/codemirror/lib/codemirror.js?v=${fingerprint("window.CodeMirror = {};\n")}"`));
+  assert.equal(imports["/vendor/codemirror/lib/codemirror.js"], undefined, "the editor's classic scripts are not modules");
+
+  const app = express();
+  app.use(rateLimit({ windowMs: 60_000, limit: 1_000 }));
+  app.use("/vendor/codemirror", gzipStatic(editor));
+  const server = app.listen(0);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const editorFile = await fetch(`${base}/vendor/codemirror/lib/codemirror.js?v=${fingerprint("window.CodeMirror = {};\n")}`, { headers: { "Accept-Encoding": "gzip" } });
+  assert.equal(editorFile.headers.get("content-encoding"), "gzip");
+  assert.equal(editorFile.headers.get("cache-control"), "public, max-age=31536000, immutable");
 });

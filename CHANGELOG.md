@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.372.1 — 2026-12-13
+
+- **Repeat page loads over a slow link are faster still:** after 2.372.0 a repeat load through the Contigos relay still took 3–7 s. The editor's files were checked again on every load and sent unzipped (696 KB, 176 KB zipped), and the browser found the page's ~200 modules one level of imports at a time, even from its own cache. The editor's files are now fingerprinted and zipped like the app's, and the page lists every module it imports up front, so the browser starts loading all of them at once.
+
 ## 2.372.0 — 2026-12-13
 
 - **Pages load much faster over a slow link:** on every load the app page asked again for each of its ~250 script files, one wave of imports after another. A Mac reaching the Contigos relay at 30–120 KB/s waited 4–10 s for that on every load, and 54 s the first time. The page now names each script and stylesheet by a fingerprint of its content, and the browser keeps a fingerprinted file until its content changes. A new release downloads only the files it changed.
