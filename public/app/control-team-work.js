@@ -27,6 +27,12 @@ function avatar(name) {
 const api = (path, options = {}) => request(path, { ...options, ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
 /** Sent for the person when they press New team, so Chief speaks first; the chat does not show it as their message. */
 export const SETUP_OPENER = 'Help me set up this team.';
+/**
+ * How long one refresh may wait for its answers. Without it a host that never answered left "Loading the conversation…"
+ * up for good, because the next poll waits for this one. A relay waits up to 30 s for a free slot before passing a request on.
+ */
+const TEAM_READ_TIMEOUT_MS = 45_000;
+
 const REASONS = {
   dispatch_outcome_unknown: 'stopped without a result; what it already did stays done',
   runtime_unavailable: 'its machine or model was not ready; nothing ran',
@@ -94,6 +100,7 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   /** The conversation the page is showing and replies go to; null shows all and lets the team file each message. */
   let focus = null;
   let access = [];
+  let allAccess = [];
   let proposals = [];
   let automations = [];
   let chosenAccess = null;
@@ -559,15 +566,14 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
   const refresh = async () => {
     if (!isCurrent()) { stop(); return; }
     // A 404 may mean the team is gone, and another machine's 503 that it is away: said once in place rather than toasted on every poll.
-    const quiet = { quietStatuses: isLocal ? [404] : [404, 503] };
-    let loaded;
+    const quiet = { quietStatuses: isLocal ? [404] : [404, 503], signal: AbortSignal.timeout(TEAM_READ_TIMEOUT_MS) };
+    const read = path => api(`/api/team-hub/${encodeURIComponent(teamId)}/${path}`, quiet);
+    // All four are asked at once, but the conversation is drawn as soon as its own read answers: through a slow link
+    // the side lists were the wait (2026-12-12, a Contigos relay page at 30–120 KB/s). A side list that does not answer keeps what it showed.
+    const side = Promise.all(['proposals', 'automations', 'access-requests'].map(path => read(path).catch(() => null)));
+    let answered;
     try {
-      loaded = await Promise.all([
-        api(`/api/team-hub/${encodeURIComponent(teamId)}/requests`, quiet),
-        api(`/api/team-hub/${encodeURIComponent(teamId)}/proposals`, quiet).catch(() => ({ proposals: [] })),
-        api(`/api/team-hub/${encodeURIComponent(teamId)}/automations`, quiet).catch(() => ({ automations: [], requests: [] })),
-        api(`/api/team-hub/${encodeURIComponent(teamId)}/access-requests`, quiet).catch(() => ({ requests: [] })),
-      ]);
+      answered = await read('requests');
     } catch (error) {
       if (error.status === 404 && (!isCurrent() || await noticeIfGone())) return;
       if (isLocal || ![404, 503].includes(error.status)) throw error;
@@ -575,32 +581,42 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
       return;
     }
     away.hidden = true;
-    const [{ requests, chat: around }, proposalsRes, automationsRes, accessRes] = loaded;
+    const { requests, chat: around } = answered;
     if (!isCurrent()) return;
     lastRequests = requests ?? [];
     const shared = Boolean(around?.defaultChat) !== Boolean(chat.defaultChat);
     chat = around ?? { defaultChat: null, messages: [], authors: {} };
     if (shared) setMembers(roster);
     onRequestsUpdated?.(lastRequests);
-    const atBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
-    const allAccess = [...(accessRes.requests ?? [])].reverse();
-    access = allAccess.filter(r => r.state === 'pending');
-    const pending = (proposalsRes.proposals ?? []).filter(p => p.state === 'pending');
-    const proposalsChanged = pending.map(p => p.id).join() !== proposals.map(p => p.id).join();
-    proposals = pending;
-    automations = automationsRes.automations ?? [];
+    const atBottom = () => thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
+    const wasAtBottom = atBottom();
     const messagesChanged = renderThread();
     for (const node of list.querySelectorAll('[data-since]')) node.textContent = duration(node.dataset.since);
+    if (wasAtBottom && messagesChanged) thread.scrollTop = thread.scrollHeight;
+    const [proposalsRes, automationsRes, accessRes] = await side;
+    if (!isCurrent()) return;
+    const stillAtBottom = atBottom();
+    if (accessRes) {
+      allAccess = [...(accessRes.requests ?? [])].reverse();
+      access = allAccess.filter(r => r.state === 'pending');
+    }
+    let proposalsChanged = false;
+    if (proposalsRes) {
+      const pending = (proposalsRes.proposals ?? []).filter(p => p.state === 'pending');
+      proposalsChanged = pending.map(p => p.id).join() !== proposals.map(p => p.id).join();
+      proposals = pending;
+    }
+    if (automationsRes) automations = automationsRes.automations ?? [];
     if (proposalsChanged) proposalsList.replaceChildren(...proposals.map(proposalRow));
     const accessChanged = renderAccess();
     // Asking every browser machine is not free: only while the team has work under way.
     const working = isLocal && lastRequests.some(view => ['running', 'queued', 'needs_you'].includes(view.state));
     const signInsChanged = renderSignIns(working ? (await api('/api/browser/sessions', quiet).catch(() => ({ sessions: [] }))).sessions ?? [] : []);
     if (!isCurrent()) return;
-    automationsList.replaceChildren(...(automationsRes.requests ?? []).filter(r => r.state === 'pending_chief').map(r => automationCard(r, true)));
+    if (automationsRes) automationsList.replaceChildren(...(automationsRes.requests ?? []).filter(r => r.state === 'pending_chief').map(r => automationCard(r, true)));
     renderSide(allAccess);
     renderThreads();
-    if (atBottom && (messagesChanged || proposalsChanged || accessChanged || signInsChanged)) thread.scrollTop = thread.scrollHeight;
+    if (stillAtBottom && (proposalsChanged || accessChanged || signInsChanged)) thread.scrollTop = thread.scrollHeight;
   };
 
   const act = (verb, shortId) => run(async () => { await api(`/api/team-hub/${encodeURIComponent(teamId)}/${verb}`, { method: 'POST', body: { ref: shortId } }); await refresh(); });

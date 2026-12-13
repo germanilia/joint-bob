@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import express from "express";
+import { buildAppPage, sendAppPage } from "../src/server/app-page.js";
+import { gzipStatic } from "../src/server/gzip-static.js";
+
+const INDEX = `<!doctype html>
+<html><head>
+    <meta charset="utf-8" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/boot.js"></script>
+</head><body>
+    <a href="/elsewhere.js">not a file of the page</a>
+    <script src="/vendor/codemirror/lib/codemirror.js"></script>
+    <script src="/app.js" type="module"></script>
+</body></html>`;
+
+async function publicFolder(t: test.TestContext) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "app-page-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(path.join(dir, "app"));
+  await writeFile(path.join(dir, "index.html"), INDEX);
+  await writeFile(path.join(dir, "boot.js"), "window.booted = true;\n");
+  await writeFile(path.join(dir, "styles.css"), "body { color: black; }\n");
+  await writeFile(path.join(dir, "app.js"), 'import "./app/api.js";\n');
+  await writeFile(path.join(dir, "app", "api.js"), "export const api = 1;\n");
+  return dir;
+}
+
+const fingerprint = (text: string) => createHash("sha256").update(text).digest("base64url").slice(0, 12);
+
+// 2026-12-13: a page through a 30–120 KB/s relay asked again for each of its ~250 files on every load.
+test("the app page names its scripts and stylesheets by content, maps module imports to them, and allows only that map inline", async t => {
+  const dir = await publicFolder(t);
+  const { html, scriptHash } = await buildAppPage(dir);
+  const api = `/app/api.js?v=${fingerprint("export const api = 1;\n")}`;
+  const entry = `/app.js?v=${fingerprint('import "./app/api.js";\n')}`;
+  const map = html.match(/<script type="importmap">(.*?)<\/script>/)?.[1];
+  assert.ok(map, "the page has an import map");
+  assert.deepEqual(JSON.parse(map).imports, { "/app.js": entry, "/app/api.js": api, "/boot.js": `/boot.js?v=${fingerprint("window.booted = true;\n")}` });
+  assert.equal(scriptHash, createHash("sha256").update(map).digest("base64"), "the policy hash is the map's own");
+  assert.ok(html.indexOf('type="importmap"') < html.indexOf("/boot.js?v="), "the map comes before the first script");
+  assert.match(html, new RegExp(`<script src="${entry.replace(/[?.]/g, "\\$&")}" type="module">`));
+  assert.match(html, /<link rel="stylesheet" href="\/styles\.css\?v=[\w-]{12}" \/>/);
+  assert.match(html, /href="\/elsewhere\.js">/, "a URL that is no file of the page is left alone");
+  assert.match(html, /src="\/vendor\/codemirror\/lib\/codemirror\.js"/, "files served from elsewhere are left alone");
+
+  const team = await buildAppPage(dir, { manifestTeamId: "team-1" });
+  assert.match(team.html, /href="\/team\/team-1\/manifest\.webmanifest" crossorigin="use-credentials"/);
+  assert.doesNotMatch(team.html, /href="\/manifest\.webmanifest"/);
+});
+
+test("the page is sent gzipped with a 304 when unchanged; a file is kept for good only under its current fingerprint", async t => {
+  const dir = await publicFolder(t);
+  const app = express();
+  app.use((_request, response, next) => { response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'"); next(); });
+  app.get("/", (request, response, next) => { sendAppPage(dir, request, response).catch(next); });
+  app.use(gzipStatic(dir));
+  const server = app.listen(0);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  const page = await fetch(`${base}/`, { headers: { "Accept-Encoding": "gzip" } });
+  const html = await page.text();
+  assert.equal(page.headers.get("content-encoding"), "gzip");
+  assert.equal(page.headers.get("cache-control"), "no-cache");
+  const map = html.match(/<script type="importmap">(.*?)<\/script>/)![1];
+  assert.equal(page.headers.get("content-security-policy"), `default-src 'self'; script-src 'self' 'sha256-${createHash("sha256").update(map).digest("base64")}'`);
+  const again = await fetch(`${base}/`, { headers: { "Accept-Encoding": "gzip", "If-None-Match": page.headers.get("etag")!, "Cache-Control": "max-age=0" } });
+  assert.equal(again.status, 304);
+
+  const api = JSON.parse(map).imports["/app/api.js"] as string;
+  const current = await fetch(`${base}${api}`, { headers: { "Accept-Encoding": "gzip" } });
+  assert.equal(await current.text(), "export const api = 1;\n");
+  assert.equal(current.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  const stale = await fetch(`${base}/app/api.js?v=not-this-one`, { headers: { "Accept-Encoding": "gzip" } });
+  assert.equal(stale.headers.get("cache-control"), "public, max-age=0", "an old page asking for an old fingerprint gets the current file, not kept");
+  const plain = await fetch(`${base}/app/api.js`, { headers: { "Accept-Encoding": "gzip" } });
+  assert.equal(plain.headers.get("cache-control"), "public, max-age=0");
+
+  await writeFile(path.join(dir, "app", "api.js"), "export const api = 22;\n");
+  const changed = await (await fetch(`${base}/`, { headers: { "Accept-Encoding": "gzip" } })).text();
+  const next = JSON.parse(changed.match(/<script type="importmap">(.*?)<\/script>/)![1]).imports["/app/api.js"];
+  assert.notEqual(next, api, "a changed file gets a new fingerprint");
+  assert.equal((await fetch(`${base}${api}`, { headers: { "Accept-Encoding": "gzip" } })).headers.get("cache-control"), "public, max-age=0");
+});

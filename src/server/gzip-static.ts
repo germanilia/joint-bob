@@ -3,6 +3,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import type { RequestHandler } from "express";
+import { assetFingerprint } from "./app-page.js";
 
 const gzipAsync = promisify(gzip);
 const COMPRESSIBLE = new Set([".html", ".js", ".mjs", ".css", ".json", ".svg", ".webmanifest"]);
@@ -31,8 +32,11 @@ export function gzipStatic(root: string): RequestHandler {
         entry = { tag, body: await gzipAsync(await readFile(file)) };
         compressed.set(file, entry);
       }
-      // Same revalidation as the static handler; send() answers 304 when the validators match.
-      response.set({ ETag: tag, "Last-Modified": info.mtime.toUTCString(), "Cache-Control": "public, max-age=0", Vary: "Accept-Encoding", "Content-Encoding": "gzip" });
+      // A URL carrying this content's fingerprint (the app page names its files so, see app-page.ts) is kept by the
+      // browser without asking again. Any other is revalidated like the static handler's; send() answers 304 when the validators match.
+      const wanted = request.query.v;
+      const kept = typeof wanted === "string" && wanted === await assetFingerprint(file);
+      response.set({ ETag: tag, "Last-Modified": info.mtime.toUTCString(), "Cache-Control": kept ? "public, max-age=31536000, immutable" : "public, max-age=0", Vary: "Accept-Encoding", "Content-Encoding": "gzip" });
       response.type(path.extname(file)).send(entry.body);
     } catch (error) {
       next(error);

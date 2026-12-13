@@ -13,7 +13,8 @@ function client(fetch: (...args: any[]) => any, duringWait?: () => void) {
   window.addEventListener("joint-bob-client-error", (event) => alerts.push((event as CustomEvent).detail));
   let signedOut = false;
   const requests = runInNewContext(`${source}\n({ api, apiBlob, apiLines, savePreferencesInBackground })`, {
-    fetch, Error, TypeError, window, CustomEvent, Event, clearTimeout,
+    // The outer JSON, as a page has one realm: answers parsed in the module compare equal to the test's own objects.
+    fetch, Error, TypeError, window, CustomEvent, Event, clearTimeout, JSON,
     setTimeout: (done: () => void, ms: number) => {
       waits.push(ms);
       if (!duringWait) return setTimeout(done, 0);
