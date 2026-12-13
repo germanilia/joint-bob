@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import express from "express";
+import { rateLimit } from "express-rate-limit";
 import { gzipStatic } from "../src/server/gzip-static.js";
 
 test("text files are served gzipped to browsers that accept it, and revalidate with their tag", async () => {
@@ -15,6 +16,7 @@ test("text files are served gzipped to browsers that accept it, and revalidate w
   await writeFile(path.join(root, "icon.png"), "png bytes");
   await mkdir(path.join(root, "sub"));
   const app = express();
+  app.use(rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use(gzipStatic(root));
   app.use((_request, response) => { response.status(404).send("fell through"); });
   const server: Server = await new Promise((resolve) => { const started = app.listen(0, "127.0.0.1", () => resolve(started)); });
@@ -55,6 +57,7 @@ test("a browser that accepts Brotli gets it once its copy is made in the backgro
   const text = Array.from({ length: 400 }, (_, index) => `export const value${index} = "${index.toString(36).repeat(index % 7 + 1)}";\n`).join("");
   await writeFile(path.join(root, "app.js"), text);
   const app = express();
+  app.use(rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use(gzipStatic(root));
   const server: Server = await new Promise((resolve) => { const started = app.listen(0, "127.0.0.1", () => resolve(started)); });
   try {
