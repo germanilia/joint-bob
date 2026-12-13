@@ -131,6 +131,16 @@ test("native Codex opens, streams, takes images, persists, resumes and stops via
       assert.deepEqual(resumed.messages.map(({ text }) => text), ["first", "reply: first", "again", "reply: again", "stop", "reply: stop"]);
       await resumed.prompt({ text: "tool-fixture" });
       assert.equal(resumed.messages.at(-1)?.text, "guarded shell completed");
+      // Each opening page restores the saved settings; unchanged, they must not touch the transcript, or the watcher
+      // reads the write as an outside change and reopens the conversation for every page, in a loop.
+      const transcript = sessionPath.slice("codex:".length);
+      const before = readFileSync(transcript, "utf8");
+      await resumed.configure(resumed.settings());
+      await resumed.configure({ ...resumed.settings() });
+      assert.equal(readFileSync(transcript, "utf8"), before);
+      await resumed.configure({ ...resumed.settings(), enabledTools: ["joint_bob_bash"] });
+      const settingsLines = readFileSync(transcript, "utf8").slice(before.length).trimEnd().split("\n").map((line) => JSON.parse(line));
+      assert.deepEqual(settingsLines.map(({ type }) => type), ["settings"]);
     } finally { resumed.dispose(); }
   } finally {
     await supervisor.close();

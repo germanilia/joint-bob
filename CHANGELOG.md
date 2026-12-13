@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.370.6 — 2026-12-13
+
+- **An idle Codex conversation no longer flickers between connected and connecting:** every page that opened it restored its saved model settings, and Codex wrote them to the conversation's history again each time, even unchanged. The server took that write for a change made elsewhere and reopened the conversation for every open page, whose reconnect wrote the settings again, about every 2 seconds until a turn started. Codex now writes its settings only when they change.
+- **Pushing to main no longer deploys to this Mac and the homeserver by itself:** each push restarted both machines. They now install a release from Settings → Updates, or by themselves while automatic updates are on. Set `JOINT_BOB_PUSH_DEPLOY=1` for a push that should deploy as before.
+
 ## 2.370.5 — 2026-12-13
 
 - **Opening a Pi conversation no longer fails when your subscription choice is a Claude-only pool:** Pi runs no Claude models, so the pool served Pi nothing for Claude, and building the model list then looked up a Claude sign-in, found the pool choice and stopped with "Selected subscription pool requires pool-aware execution". A provider Pi offers no models for is now skipped before any sign-in lookup.

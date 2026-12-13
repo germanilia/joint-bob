@@ -13,6 +13,9 @@ test("main pushes deploy exact commits to durable node installations", async () 
 
   assert.match(hook, /refs\/heads\/main/);
   assert.match(hook, /wait-for-main-and-deploy\.sh/);
+  // Deploying after a push is opt-in: by default a push restarts no machine (2026-12-13).
+  const optIn = hook.indexOf('[ "${JOINT_BOB_PUSH_DEPLOY:-}" = "1" ] || continue');
+  assert.ok(optIn >= 0 && optIn < hook.indexOf("wait-for-main-and-deploy.sh"), "The push deploy must stay behind JOINT_BOB_PUSH_DEPLOY=1");
   assert.match(deploy, /JOINT_BOB_RELEASE_COMMIT/);
   assert.match(deploy, /joint-bob\.mjs/);
   assert.match(cli, /\.local.*share.*joint-bob.*app/);

@@ -283,7 +283,12 @@ class CodexSession implements HarnessSession {
   async configure(settings: HarnessModelSettings) {
     if (this.busy) throw new Error("Native Codex session is busy.");
     this.model = await modelSettings(settings);
-    if (this.transcript) await appendCodexEntry(this.transcript, { type: "settings", settings });
+    // Every page that opens a conversation restores its saved settings through here. Written again each time, the
+    // transcript changed on disk, the watcher took that for an outside change and reopened the conversation for every
+    // open page, whose reconnect wrote it again: an idle conversation flickered every 2 s (2026-12-13).
+    const unchanged = settings.provider === this.config.provider && settings.modelId === this.config.modelId
+      && settings.reasoning === this.config.reasoning && JSON.stringify(settings.enabledTools) === JSON.stringify(this.config.enabledTools);
+    if (this.transcript && !unchanged) await appendCodexEntry(this.transcript, { type: "settings", settings });
     this.config = { ...settings };
   }
   tools() { return codexTools.map(({ name, description }) => ({ name, description, active: !this.config.enabledTools || this.config.enabledTools.includes(name) })); }
