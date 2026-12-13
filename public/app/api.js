@@ -150,39 +150,47 @@ async function send(path, options, consume) {
  * empty 304 when it has not. Pages poll the same lists every few seconds, and through a slow link the full answers were
  * the wait: on 2026-12-12 a Mac reached the Contigos relay at 30–120 KB/s, and its team chat downloaded the same requests
  * every 4 s. The node still builds each answer (Express compares its ETag); only the bytes are saved. Kept per signed-in
- * session, the most recently read paths up to KEPT_TOTAL_CHARS in all, each up to KEPT_ANSWER_CHARS; every caller gets
- * its own parsed copy.
+ * session, the most recently read paths up to 8 M characters in all, each up to 1 M; every caller gets its own parsed
+ * copy.
+ *
+ * `var` and a store made on first use, not module-level `const`: api() is called by modules in an import cycle with this
+ * one, and Safari evaluates that cycle so that a call can come before this module's body has run. A `const` does not
+ * exist until then, and on 2026-12-13 reading one threw "Cannot access 'keptAnswers' before initialization" and kept
+ * the app from starting in Safari. A `var` exists from the start.
  */
-const keptAnswers = new Map();
-const KEPT_ANSWER_CHARS = 1_000_000;
-const KEPT_TOTAL_CHARS = 8_000_000;
-let keptChars = 0;
+var keptStore;
+
+function kept() {
+  return keptStore ??= { answers: new Map(), chars: 0, maxAnswer: 1_000_000, maxTotal: 8_000_000 };
+}
 
 function forgetAnswer(key) {
-  const kept = keptAnswers.get(key);
-  if (!kept) return;
-  keptAnswers.delete(key);
-  keptChars -= kept.text.length;
+  const store = kept();
+  const answer = store.answers.get(key);
+  if (!answer) return;
+  store.answers.delete(key);
+  store.chars -= answer.text.length;
 }
 
 function keepAnswer(key, etag, text) {
+  const store = kept();
   forgetAnswer(key);
-  if (!etag || text.length > KEPT_ANSWER_CHARS) return;
-  keptAnswers.set(key, { etag, text });
-  keptChars += text.length;
-  while (keptChars > KEPT_TOTAL_CHARS) forgetAnswer(keptAnswers.keys().next().value);
+  if (!etag || text.length > store.maxAnswer) return;
+  store.answers.set(key, { etag, text });
+  store.chars += text.length;
+  while (store.chars > store.maxTotal) forgetAnswer(store.answers.keys().next().value);
 }
 
 export async function api(path, options = {}) {
   if ((options.method || "GET").toUpperCase() !== "GET") return send(path, options, (response) => response.status === 204 ? null : readBody(response.json()));
   const key = `${state.csrfToken ?? ""} ${path}`;
-  const kept = keptAnswers.get(key);
+  const answer = kept().answers.get(key);
   // Cache-Control here keeps the browser from adding "no-cache", which tells the node not to answer 304.
-  const asked = kept ? { ...options, headers: { "If-None-Match": kept.etag, "Cache-Control": "max-age=0", ...(options.headers || {}) } } : options;
+  const asked = answer ? { ...options, headers: { "If-None-Match": answer.etag, "Cache-Control": "max-age=0", ...(options.headers || {}) } } : options;
   return send(path, asked, async (response) => {
-    if (response.status === 304 && kept) {
-      keepAnswer(key, kept.etag, kept.text);
-      return JSON.parse(kept.text);
+    if (response.status === 304 && answer) {
+      keepAnswer(key, answer.etag, answer.text);
+      return JSON.parse(answer.text);
     }
     if (response.status === 204) { forgetAnswer(key); return null; }
     const text = await readBody(response.text());

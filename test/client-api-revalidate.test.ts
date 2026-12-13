@@ -79,3 +79,16 @@ test("what is kept stays within its size: the oldest answers go first, and an an
   await request.api("/api/list-0");
   assert.deepEqual(seen.map(entry => entry.ifNoneMatch), [null, '"/api/list-9"', null], "the newest is kept, the oldest went to make room, the huge one was never kept");
 });
+
+// 2026-12-13: Safari evaluated the page's import cycle so that a module called api() before api.js's body had run, and
+// reading a module-level const then threw "Cannot access 'keptAnswers' before initialization": the app never started.
+test("api() works when it is called before the rest of api.js has run, as Safari does in the page's import cycle", async () => {
+  const window = new EventTarget();
+  const fetch = async () => new Response(JSON.stringify({ version: "1.0.0" }), { status: 200, headers: { ETag: '"h"' } });
+  const early = runInNewContext(`const early = api("/api/health");\n${source}\n({ early, api })`, {
+    fetch, Error, TypeError, window, CustomEvent, Event, clearTimeout, setTimeout, JSON,
+    console: { warn: () => {} }, state: { csrfToken: "session-a" }, showSignedOut: () => {}, recordFailure: () => {}, requestStarted: () => () => {}, TextDecoderStream,
+  });
+  assert.deepEqual(await early.early, { version: "1.0.0" });
+  assert.deepEqual(await early.api("/api/health"), { version: "1.0.0" }, "and what it kept is still used after the module has run");
+});
