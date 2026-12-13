@@ -74,7 +74,7 @@ app.get("/sw.js", apiRateLimiter, async (_request, response, next) => {
   }
 });
 // The editor's files, gzipped and kept by fingerprint like the app's own (app-page.ts names them).
-app.use("/vendor/codemirror", gzipStatic(codemirrorDir));
+app.use("/vendor/codemirror", apiRateLimiter, gzipStatic(codemirrorDir));
 app.use("/vendor/codemirror", express.static(codemirrorDir, { index: false }));
 app.get(["/", "/index.html"], (request, response, next) => { sendAppPage({ publicDir, codemirrorDir }, request, response).catch(next); });
 app.use(gzipStatic(publicDir));
