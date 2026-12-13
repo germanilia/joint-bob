@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import express from "express";
+import { rateLimit } from "express-rate-limit";
 import { buildAppPage, sendAppPage } from "../src/server/app-page.js";
 import { gzipStatic } from "../src/server/gzip-static.js";
 
@@ -46,7 +47,7 @@ test("the app page names its scripts and stylesheets by content, maps module imp
   assert.deepEqual(JSON.parse(map).imports, { "/app.js": entry, "/app/api.js": api, "/boot.js": `/boot.js?v=${fingerprint("window.booted = true;\n")}` });
   assert.equal(scriptHash, createHash("sha256").update(map).digest("base64"), "the policy hash is the map's own");
   assert.ok(html.indexOf('type="importmap"') < html.indexOf("/boot.js?v="), "the map comes before the first script");
-  assert.match(html, new RegExp(`<script src="${entry.replace(/[?.]/g, "\\$&")}" type="module">`));
+  assert.ok(html.includes(`<script src="${entry}" type="module">`), "the entry script is named by its fingerprint");
   assert.match(html, /<link rel="stylesheet" href="\/styles\.css\?v=[\w-]{12}" \/>/);
   assert.match(html, /href="\/elsewhere\.js">/, "a URL that is no file of the page is left alone");
   assert.match(html, /src="\/vendor\/codemirror\/lib\/codemirror\.js"/, "files served from elsewhere are left alone");
@@ -59,6 +60,7 @@ test("the app page names its scripts and stylesheets by content, maps module imp
 test("the page is sent gzipped with a 304 when unchanged; a file is kept for good only under its current fingerprint", async t => {
   const dir = await publicFolder(t);
   const app = express();
+  app.use(rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use((_request, response, next) => { response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'"); next(); });
   app.get("/", (request, response, next) => { sendAppPage(dir, request, response).catch(next); });
   app.use(gzipStatic(dir));
