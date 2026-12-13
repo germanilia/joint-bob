@@ -79,6 +79,22 @@ test("Antigravity assignments resolve the acting user's private profile and requ
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test("Pi model listing skips Claude when the chosen pool has only Claude members", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "pi-claude-pool-models-"));
+  try {
+    const project = await addProject("Pi with Claude pool", root, { writeInstructions: false });
+    const owner = "claude-pool-owner";
+    const claude = createProviderProfile(owner, { provider: "claude", label: "Claude only" });
+    const pool = createSubscriptionPool(owner, { name: "Claude pool", profileIds: [claude.id], fallbackModels: {} });
+    setSubscriptionPoolChoice(owner, { scope: "default", scopeId: "", poolId: pool.id });
+    const { listConversationPiModels } = await import("../src/server/harness-chat.js");
+    const listed = await runAsAccount(actor(owner), () => listConversationPiModels({
+      projectId: project.id, workspaceId: project.type!, conversationId: "c", accountId: owner, usage: "interactive",
+    }));
+    assert.deepEqual(listed.filter((model) => model.provider === "anthropic"), []);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("same project resolves the acting user's selection, never its owner's profile", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "user-profile-access-"));
   try {

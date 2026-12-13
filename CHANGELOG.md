@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.370.5 — 2026-12-13
+
+- **Opening a Pi conversation no longer fails when your subscription choice is a Claude-only pool:** Pi runs no Claude models, so the pool served Pi nothing for Claude, and building the model list then looked up a Claude sign-in, found the pool choice and stopped with "Selected subscription pool requires pool-aware execution". A provider Pi offers no models for is now skipped before any sign-in lookup.
+
 ## 2.370.4 — 2026-12-13
 
 - **Automatic model choice no longer picks Fable for small Claude tasks:** at level 4 (a small, contained change) Opus and Fable scored below Sonnet, and Bob auto takes the lowest score that still meets the level as the cheapest, so it chose Fable, the most expensive Claude model, for short edits and message drafts. Their level-4 scores now sit above Sonnet's, so Sonnet leads at levels 2, 4, 6 and 8, Haiku at level 1 and Opus at level 10.

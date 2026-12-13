@@ -1848,6 +1848,9 @@ export async function listConversationPiModels(request: Omit<SubscriptionPoolReq
       const remote = await remotePoolPiModels(provider);
       for (const model of remote) if (!offered.some((entry) => entry.id === model.id)) offered.push(model);
     }
+    // Pi runs no Claude model (pi-model-policy.ts), so a provider with nothing to offer needs no sign-in lookup.
+    // fix: "Selected subscription pool requires pool-aware execution" listing models with a Claude-only pool chosen (HomeMac.local, 2026-12-13).
+    if (!offered.length) return [];
     if (!pool) {
       // A cluster's pool replaces every individual sign-in, so a provider it has no member for offers nothing.
       // fix: "Selected cluster subscription pool requires pool-aware execution" listing models (joint-bob-contigos, 2026-12-09).
