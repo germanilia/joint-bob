@@ -65,13 +65,32 @@ export function telegramHtml(markdown: string): string {
     .replace(/`([^`\n]+)`/g, (_match, code: string) => keep(`<code>${escapeHtml(code)}</code>`));
   return escapeHtml(withoutCode)
     .replace(/^\s*-{3,}\s*$/gm, "")
-    .replace(/^(\s*)[-*]\s+/gm, "$1• ")
+    .replace(/^(\s*)[-*+]\s+/gm, "$1• ")
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)"]+)\)/g, '<a href="$2">$1</a>')
     .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
     .replace(/(^|[\s(])\*([^*\s][^*\n]*)\*/gm, "$1<i>$2</i>")
     .replace(/~~([^~\n]+)~~/g, "<s>$1</s>")
     .replace(/^#{1,6}\s+(.+)$/gm, (_match, title: string) => `<b>${title.replace(/<\/?b>/g, "")}</b>`)
+    // An escaped character such as \* is literal text: show it without the backslash.
+    .replace(/\\([*_`#~[\]])/g, "$1")
     .replace(/\u0000(\d+)\u0000/g, (_match, index: string) => kept[Number(index)]);
+}
+
+/** Telegram refused the formatted message. This plain text keeps the answer readable instead of showing raw markdown. */
+export function telegramPlain(markdown: string): string {
+  const withoutCode = markdown.replace(/\r\n/g, "\n")
+    .replace(/```[^\n]*\n([\s\S]*?)```/g, (_match, code: string) => `${code.replace(/\n$/, "")}\n`)
+    .replace(/(?:^[ \t]*\|.*\|[ \t]*(?:\n|$))+/gm, table => `${tableLines(table)}\n`)
+    .replace(/`([^`\n]+)`/g, "$1");
+  return withoutCode
+    .replace(/^\s*-{3,}\s*$/gm, "")
+    .replace(/^(\s*)[-*+]\s+/gm, "$1• ")
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)"]+)\)/g, "$1 ($2)")
+    .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+    .replace(/(^|[\s(])\*([^*\s][^*\n]*)\*/gm, "$1$2")
+    .replace(/~~([^~\n]+)~~/g, "$1")
+    .replace(/^#{1,6}\s+(.+)$/gm, "$1")
+    .replace(/\\([*_`#~[\]])/g, "$1");
 }
 
 const graphemes = new Intl.Segmenter();
@@ -141,8 +160,9 @@ export async function sendTelegramReply(token: string, chatId: string, text: str
   for (const part of telegramParts(text)) {
     const formatted = await send({ text: telegramHtml(part), parse_mode: "HTML", ...replying });
     if (!formatted.ok) {
-      // Formatting Telegram rejects must not cost the person their answer.
-      const plain = await send({ text: part.slice(0, MESSAGE_LIMIT), ...replying });
+      // Formatting Telegram rejects must not cost the person their answer, and must not reach them as raw markdown.
+      console.warn(`Telegram rejected the formatted reply (${formatted.description}); sending plain text`);
+      const plain = await send({ text: telegramPlain(part).slice(0, MESSAGE_LIMIT), ...replying });
       if (!plain.ok) throw new Error(`Telegram refused the reply: ${plain.description}`);
     }
     replying = {};

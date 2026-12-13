@@ -2,7 +2,7 @@ import { conversationDatabase, recordTeamOutput } from './conversations.js';
 import { requireTeamExecution } from './access.js';
 import { teamTelegramConnection } from './telegram-store.js';
 import { secretAccountVariable } from '../secrets.js';
-import { TELEGRAM_TOKEN_VARIABLE, telegramParts, telegramHtml } from '../webhook-telegram.js';
+import { TELEGRAM_TOKEN_VARIABLE, telegramParts, telegramHtml, telegramPlain } from '../webhook-telegram.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { scheduleTeamChange, type TeamRole } from './store.js';
@@ -83,7 +83,7 @@ export async function deliverTeamOutbox(teamId:string):Promise<void> {
     const post=(text:string,html:boolean)=>fetch(`${process.env.JOINT_BOB_TELEGRAM_API||'https://api.telegram.org'}/bot${token}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({chat_id:row.chatId,text,...(html?{parse_mode:'HTML'}:{}),...replyMarkup,...(row.threadId===null?{}:{message_thread_id:row.threadId}),...(row.replyTo>0?{reply_parameters:{message_id:row.replyTo}}:{})})});
     let response=row.plain?await post(row.text,false):await post(row.kind==='inquiry'||row.kind==='proposal'?row.text:telegramHtml(row.text),row.kind!=='inquiry'&&row.kind!=='proposal');
     let answer=await response.json() as {ok?:boolean;description?:string;result?:{message_id?:number};parameters?:{retry_after?:number}};
-    if(answer.ok===false&&/parse entities/i.test(answer.description??'')){response=await post(row.text,false);answer=await response.json() as typeof answer;}
+    if(answer.ok===false&&/parse entities/i.test(answer.description??'')){console.warn(`Telegram refused the formatted ${row.kind} in ${row.chatId}: ${answer.description??''}; sending plain text`);response=await post(telegramPlain(row.text),false);answer=await response.json() as typeof answer;}
     if(answer.ok===false){row.state='rejected';const delay=answer.parameters?.retry_after;row.retryAt=Number.isFinite(delay)&&delay!>0?Date.now()+delay!*1000:null;}
     else if(response.ok&&answer.ok===true&&Number.isSafeInteger(answer.result?.message_id)&&answer.result!.message_id!>0){row.state='sent';row.receiptId=answer.result!.message_id!;}
     else row.state='uncertain';

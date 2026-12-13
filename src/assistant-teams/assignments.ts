@@ -746,7 +746,7 @@ async function processInbox(teamId:string) {
    const { prepareTeamMessageMedia }=await import('./telegram-media.js');
    const media:StoredTeamMessage[]=[];
    for(const component of components){await authorizeTeamTelegram(teamId,component.chatId,component.telegramUserId);media.push(await prepareTeamMessageMedia(component));}
-   const enriched=mediaText(media);
+   const enriched=`${mediaText(media)}${TEAM_INSTRUCTIONS_MARK}${TELEGRAM_ANSWER}`;
    for(const a of accepted){const w=work(db,a.id)!;w.message=enriched;saveWork(db,w);}
    await deliverTeamOutbox(teamId); // Durable accept -> single acknowledgment -> classifier.
    const previous=claim?(await listTeamDecisions(teamId,1000)).find(d=>d.messageId===message!.id):undefined;
@@ -1025,6 +1025,8 @@ async function runTeamCommand(db:DatabaseSync,member:TeamMember,message:StoredTe
 const SPOKEN_ANSWER='The person spoke this request in the app, so your final answer is read aloud to them: write plain spoken sentences, keep it short, and leave anything that has to be read, such as code or links, for the end.';
 /** Told to the coordinator about a report: its answer goes to the team's group as it is. */
 const ANNOUNCED_ANSWER='This is a report sent to the team by Joint Bob, an automation or another agent, not a question from a person here. Check it if needed, then write a short note for the team about what happened and anything they need to do. Your answer is posted to the team\'s Telegram group as it is, so write only the note.';
+/** Told to whoever answers a request that came from a Telegram group: the answer is one chat message there. */
+const TELEGRAM_ANSWER='This request came from a Telegram group, and your answer is posted there as one chat message. Keep it short: the outcome in a few sentences, no long reports, tables or file contents pasted into the chat. When the person asks for a report or a file, deliver it as a file (for example .html) and mention it in one line.';
 export async function startTeamRequest(member:TeamMember,role:TeamRole|null,typed:string,requestId:string,subjectId:string|null=null,voice=false,announce=false,automation=false,announceChat:string|null=null,fromTeam:FromTeam|null=null,files:TeamAttachment[]=[]):Promise<TeamRequestView> {
  // Files attached in the app show by name in the request; the member reads them in full.
  const message=files.length?[typed,...files.map(attachmentLabel)].join('\n'):typed;

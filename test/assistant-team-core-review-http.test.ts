@@ -87,6 +87,7 @@ import { openNodeDatabase } from "../src/node-database.js";
  await final;
  assert.equal(inputs.length,2,'qa direct turn plus immediate bob coordinator review');const sent=JSON.stringify(inputs[0].messages);
  assert.match(sent,/QUIET_FAILURE/,'real provider receives preceding discussion');assert.match(sent,new RegExp(member.accountId));assert.doesNotMatch(sent,/OTHER_TOPIC_DO_NOT_LEAK|Scroll reference turn/);
+ assert.match(sent,/Keep it short: the outcome in a few sentences/, 'a Telegram request tells the member its answer is one chat message');
  const listing=await api<any>(node,remote,'GET',`/projects/${team.projectId}/sessions`);assert.equal(listing.status,200);const conversation=String(db.prepare('SELECT conversation_id FROM assistant_team_conversations WHERE team_id=? AND assistant_id=?').get(team.id,picked.qa.id)!.conversation_id);const actual=listing.body.sessions.find((s:any)=>s.id===conversation);assert.ok(actual,'ordinary list includes dispatched role conversation');
  const url=new URL('/ws',node.url.replace(/^http/,'ws'));url.searchParams.set('projectId',team.projectId);url.searchParams.set('sessionPath',actual.path);
  const socket=new WebSocket(url,{headers:{Cookie:remote.cookie,Origin:node.url}});

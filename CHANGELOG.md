@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.373.2 — 2026-12-13
+
+- **Team answers to Telegram stay readable:** the Splinter team's expenses answer reached the group as raw markdown — `+` bullets unconverted, `\*` escapes visible — and when Telegram refused the formatted message, the retry posted the whole source text as it was. Markdown conversion now also turns `+` lists into bullets and drops the backslash escapes, and a refused formatted message falls back to plain text with the markdown markers stripped (in both the personal chat and the team outbox). Telegram-sourced requests also tell the member its answer is one chat message — short, outcome in a few sentences — with any requested report as a file, so a chat message no longer carries the whole brief.
+
 ## 2.373.1 — 2026-12-13
 
 - **A conversation switched to another agent before its first reply opens on every machine:** a conversation started in Codex and switched straight to Pi could show on some machines as the empty Codex conversation, and opening it failed with "Conversation not found" while it kept trying again. A machine that came by the Pi part of the conversation before the switch reached it wrote a copy without the link to the conversation, and that copy replaced the link wherever it went. The link is now kept, and a link that arrives late fills a missing one. Once after updating, each machine sends again the links it holds, so conversations already split this way (38 between Contigos, this Mac and the homeserver) join up again.

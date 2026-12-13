@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { transcribeWithElevenLabs } from "../src/server/speech-to-text.js";
-import { sendTelegramFile, sendTelegramReply, sendTelegramVoice, telegramChatId, telegramDownload, telegramHtml, telegramParts, telegramSpoken, telegramText } from "../src/webhook-telegram.js";
+import { sendTelegramFile, sendTelegramReply, sendTelegramVoice, telegramChatId, telegramDownload, telegramHtml, telegramParts, telegramPlain, telegramSpoken, telegramText } from "../src/webhook-telegram.js";
 
 test("a Telegram update names its chat and what the person wrote", () => {
   assert.equal(telegramChatId({ message: { chat: { id: 111 }, text: "hi" } }), "111");
@@ -33,6 +33,15 @@ test("Markdown becomes the formatting Telegram can show, and nothing else is par
     "Costs:\n\n<b>Service · Dev</b>\n• <b>Total</b> · <b>$266.14</b>\n\nDone.");
   assert.equal(telegramHtml("```\n| not | a table |\n```"), "<pre>| not | a table |</pre>", "code that only looks like a table row stays code");
   assert.equal(telegramHtml("*one* 2*3*4"), "<i>one</i> 2*3*4", "a star inside a word stays a star");
+  assert.equal(telegramHtml("+ AWS Dev: $463.19\n+ AWS Prod: $438.61"), "• AWS Dev: $463.19\n• AWS Prod: $438.61", "+ bullets become bullets too");
+  assert.equal(telegramHtml("and \\*provisional\\*"), "and *provisional*", "an escaped star loses its backslash, stays literal");
+});
+
+test("telegramPlain keeps the answer readable without markdown", () => {
+  assert.equal(telegramPlain("**Expense Summary**\n\n| Source | Sep |\n|---|---|\n| AWS Dev | $463.19 |\n\n+ a + bullet\n- a - bullet\n\\*provisional\\*"),
+    "Expense Summary\n\nSource · Sep\n• AWS Dev · $463.19\n\n• a + bullet\n• a - bullet\n*provisional*");
+  assert.equal(telegramPlain("see [the plan](https://example.com/a) and `code`"), "see the plan (https://example.com/a) and code");
+  assert.equal(telegramPlain("```js\nif (a < b) {}\n```"), "if (a < b) {}\n");
 });
 
 test("a long answer splits between paragraphs and stays under Telegram's limit", () => {
@@ -59,13 +68,13 @@ test("a hard cut never splits a character, even an emoji right at the limit", ()
 test("formatting Telegram rejects falls back to plain text, and a refused reply is an error", async () => {
   const sent: Array<Record<string, unknown>> = [];
   const answer = (status: number, description: string) => new Response(JSON.stringify({ description }), { status });
-  await sendTelegramReply("tok", "111", "**hi**", { fetchImpl: (async (url: string, init: RequestInit) => {
+  await sendTelegramReply("tok", "111", "**hi**\n\n| a | b |\n|---|---|\n| 1 | 2 |", { fetchImpl: (async (url: string, init: RequestInit) => {
     assert.match(url, /\/bottok\/sendMessage$/);
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
     sent.push(body);
     return body.parse_mode ? answer(400, "can't parse entities") : answer(200, "");
   }) as typeof fetch });
-  assert.deepEqual(sent, [{ chat_id: "111", text: "<b>hi</b>", parse_mode: "HTML" }, { chat_id: "111", text: "**hi**" }]);
+  assert.deepEqual(sent, [{ chat_id: "111", text: "<b>hi</b>\n\n<b>a · b</b>\n• 1 · 2\n", parse_mode: "HTML" }, { chat_id: "111", text: "hi\n\na · b\n• 1 · 2\n" }]);
   await assert.rejects(sendTelegramReply("tok", "111", "hi", { fetchImpl: (async () => answer(403, "bot was blocked by the user")) as typeof fetch }), /bot was blocked by the user/);
 });
 

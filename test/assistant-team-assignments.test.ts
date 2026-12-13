@@ -219,3 +219,19 @@ test('long member results never stop the coordinator: they pass whole when they 
  for(const index of [0,1]){assert.ok(fitted[index].startsWith(briefing[index].slice(0,5_000)));assert.match(fitted[index],/\[shortened: this member's full result is in its conversation\]$/);}
  assert.ok(fitted.join('').length<20_000+200);
 });
+
+test('a formatted answer Telegram refuses goes out as readable plain text, not raw markdown',async()=>{
+ const f=await fixture();const original=globalThis.fetch;const sends:any[]=[];
+ globalThis.fetch=async(_url,init)=>{const body=JSON.parse(String(init?.body));sends.push(body);if(body.parse_mode==='HTML')return Response.json({ok:false,description:"Bad Request: can't parse entities"});return Response.json({ok:true,result:{message_id:1000+sends.length}});};
+ try{
+  const {deliveryDatabase,enqueueTeamOutput}=await import('../src/assistant-teams/delivery.js');
+  enqueueTeamOutput(await deliveryDatabase(),{id:`${randomUUID()}:notice`,teamId:f.team.id,rootId:randomUUID(),kind:'notice',text:'**Done.**\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n\\*provisional\\*',chatId:'-1',threadId:null,replyTo:0,requestedBy:f.member.accountId,role:'bob',subjectId:null});
+  await deliverTeamOutbox(f.team.id);
+  assert.equal(sends.length,2);
+  assert.equal(sends[0].parse_mode,'HTML');
+  assert.equal(sends[1].parse_mode,undefined);
+  assert.match(sends[1].text,/Done\./);
+  assert.doesNotMatch(sends[1].text,/\*\*|\|/);
+  assert.match(sends[1].text,/\*provisional\*/);
+ }finally{globalThis.fetch=original;}
+});
