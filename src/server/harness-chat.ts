@@ -117,6 +117,8 @@ export interface AttachOptions {
 }
 
 export const harnessChatConnections = new Set<HarnessChatConnection>();
+/** The handoff envelope reaches a new segment once, from whichever window sends first; other windows of the same conversation hold the same envelope. */
+const handoffDelivered = new WeakSet<SharedHarnessSession>();
 const mutations = new Map<string, Promise<void>>();
 const drains = new Map<string, Promise<void>>();
 
@@ -1264,7 +1266,9 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
         ? await personalAssistantContext(assistantAccountId!, connection.project.id, connection.engine, connection.shared.session.id)
         : "";
       const toolPolicy = assistantSettings ? `\n\nPersonal assistant tool policy: Browser access ${assistantSettings.allowBrowser ? "allowed" : "disabled"}; terminal access ${assistantSettings.allowTerminal ? "allowed" : "disabled"}; MCP servers ${assistantSettings.mcpServerNames === null ? "inherit the conversation's installed servers" : `allowlisted to ${assistantSettings.mcpServerNames.join(", ") || "none"}`}. Treat these as access restrictions, not preferences.` : "";
-      const text = `${assistantContext ? `${assistantContext}${toolPolicy}\n\n` : ""}${connection.handoffContext ?? ""}${authored}`;
+      const handoff = connection.handoffContext && !handoffDelivered.has(connection.shared) ? connection.handoffContext : "";
+      if (handoff) handoffDelivered.add(connection.shared);
+      const text = `${assistantContext ? `${assistantContext}${toolPolicy}\n\n` : ""}${handoff}${authored}`;
       const finishSilentReview = queued.requestId && (isScheduledPromptText(queued.promptText) || isSilentWebhookRequest(queued.requestId))
         ? await silentScheduledReview(connection.project, connection.engine, connection.shared.session.id, queued.requestId) : undefined;
       const promptInput = { text: queued.systemEventId ? internalTaskPrompt(queued.systemEventId, text, queued.waitResult) : text, images: attachments.images, beforeStart: async () => {
@@ -1330,7 +1334,8 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
             stopWatchingAnswer = session.subscribe(event => {
               if (event.type === "toolStart" && checkpointTool) { checkpointTool(); checkpointTool = undefined; }
             });
-            const context = connection.handoffContext ?? "";
+            const context = connection.handoffContext && !handoffDelivered.has(connection.shared) ? connection.handoffContext : "";
+            if (context) handoffDelivered.add(connection.shared);
             connection.handoffContext = null;
             return {session,context};
           }});
@@ -1848,11 +1853,28 @@ async function switchHarness(connection: HarnessChatConnection, engine: HarnessI
   }
   connection.engine = engine; connection.shared = shared;
   detachHarnessClient(old, connection.socket); attachHarnessClient(shared, connection.socket);
-  connection.handoffContext = buildHandoffContext(transcript.messages, old.session.file);
+  const handoff = buildHandoffContext(transcript.messages, old.session.file);
+  connection.handoffContext = handoff;
   const segments = await listConversationSegments(connection.project.id, connection.conversationId);
   send(connection.socket, { type: "engineChanged", engine, sessionId: id, conversationId: connection.conversationId, sessionFile: shared.session.file, segments });
   if (shared.session.file) send(connection.socket, { type: "sessionFile", sessionId: id, sessionFile: shared.session.file });
-  sendHarnessStatus(shared, connection.socket); broadcastToProject(connection.project.id, { type: "sessionsChanged" });
+  sendHarnessStatus(shared, connection.socket);
+  // Every other open window of this conversation still sits on the old segment, and its next
+  // send fails with "Conversation has continued in a newer segment"; the person then opens a
+  // fresh conversation to keep talking. Migrate them the same way, so each one follows.
+  // fix: "Conversation has continued in a newer segment" after a harness switch (review automatoins, Contigos EC2, 2026-12-13).
+  if (!old.turnInFlight) {
+    for (const other of harnessChatConnections) {
+      if (other === connection || other.project.id !== connection.project.id || other.conversationId !== connection.conversationId || other.shared !== old) continue;
+      other.engine = engine; other.shared = shared;
+      detachHarnessClient(old, other.socket); attachHarnessClient(shared, other.socket);
+      other.handoffContext = other.handoffContext ?? handoff;
+      send(other.socket, { type: "engineChanged", engine, sessionId: id, conversationId: connection.conversationId, sessionFile: shared.session.file, segments });
+      if (shared.session.file) send(other.socket, { type: "sessionFile", sessionId: id, sessionFile: shared.session.file });
+      sendHarnessStatus(shared, other.socket);
+    }
+  }
+  broadcastToProject(connection.project.id, { type: "sessionsChanged" });
 }
 
 /** The routing state clients need to render the pickers: whether the classifier

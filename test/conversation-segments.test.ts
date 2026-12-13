@@ -132,6 +132,10 @@ test("a harness switch keeps one conversation with embedded, ordered segments", 
     const pi = await openSocket(piTranscriptPath);
     pi.socket.send(JSON.stringify({ type: "prompt", message: "hello pi" }));
     await waitFor(pi.messages, () => pi.messages.some((message) => message.type === "textDelta" && message.text === "stubbed response"));
+    // A second window opens the same conversation and stays open across the switch: it must
+    // follow to the new segment instead of failing its next send with "newer segment".
+    const sibling = await openSocket(piTranscriptPath);
+
     pi.socket.send(JSON.stringify({ type: "setEngine", engine: "claude" }));
     const engineChanged = await (async () => {
       await waitFor(pi.messages, () => pi.messages.some((message) => message.type === "engineChanged"));
@@ -145,6 +149,15 @@ test("a harness switch keeps one conversation with embedded, ordered segments", 
     const claudeRecord = await getConversationRecord(project.id, "claude", claudeSessionId);
     assert.ok(claudeRecord?.worktreeAt, "the switched segment has a saved folder choice");
     assert.equal(claudeRecord.worktree, null, "the switched segment stays in the project folder");
+
+    // The second window was migrated with the switch and keeps the conversation's identity.
+    const siblingChanged = await (async () => {
+      await waitFor(sibling.messages, () => sibling.messages.some((message) => message.type === "engineChanged"));
+      return sibling.messages.find((message) => message.type === "engineChanged") as { engine: string; sessionId: string; conversationId?: string };
+    })();
+    assert.equal(siblingChanged.engine, "claude", "an open second window follows the harness switch");
+    assert.equal(siblingChanged.sessionId, claudeSessionId);
+    assert.equal(siblingChanged.conversationId, piSessionId);
 
     // Before the first Claude turn, reopening the conversation still shows the seam:
     // the Pi history in segment 0 and an empty Claude segment ahead of it.
@@ -161,6 +174,11 @@ test("a harness switch keeps one conversation with embedded, ordered segments", 
     const switchedAt = pi.messages.findIndex((message) => message.type === "engineChanged");
     await waitFor(pi.messages, () => pi.messages.slice(switchedAt).some((message) => message.type === "agent_end"));
 
+    // The migrated window sends on the new segment without any reconnect.
+    const siblingPromptAt = sibling.messages.length;
+    sibling.socket.send(JSON.stringify({ type: "prompt", message: "hello from the second window" }));
+    await waitFor(sibling.messages, () => sibling.messages.slice(siblingPromptAt).some((message) => message.type === "agent_end"));
+
     // The conversation list shows one conversation, faced by its newest segment.
     const listed = await sessions();
     assert.equal(listed.length, 1, `expected one conversation, got ${JSON.stringify(listed)}`);
@@ -170,6 +188,7 @@ test("a harness switch keeps one conversation with embedded, ordered segments", 
     assert.equal(listed[0].title, "seeded pi question", "a switched conversation keeps its first real title, not a handoff-envelope one");
     const firstClaudeTranscript = await readFile(listed[0].path.replace(/^claude:/, ""), "utf8");
     assert.match(firstClaudeTranscript, /truncated to the last 30 of 33 messages/);
+    assert.equal(firstClaudeTranscript.split("truncated to the last 30 of").length - 1, 1, "the handoff envelope reaches the new segment once, whichever window sends first");
     assert.ok(firstClaudeTranscript.includes(`Earlier messages are available at ${piTranscriptPath}`));
 
     // Reopening the ORIGINAL Pi transcript still lands on the whole conversation.

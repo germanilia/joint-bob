@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.372.5 — 2026-12-13
+
+- **Switching the harness now carries the conversation's other open windows along:** a harness switch migrated only the window that made the switch. Another window or tab that had the conversation open stayed on the old segment, its next message failed with "Conversation has continued in a newer segment", and the conversation looked broken — the only way to keep talking was to open a new conversation, which added an extra entry to the list (seen in the Contigos "review automatoins" conversation after switching Claude → Codex). Every open window of the conversation now follows the switch and can keep sending on the new segment. The handoff context is delivered to the new segment once, whichever window sends first.
 ## 2.372.4 — 2026-12-13
 
 - **Safari can no longer get stuck on the splash screen when the app asks the server for something while it is still loading:** since 2.372.0, a request made by a module that loads together with the request code threw "Cannot access 'keptAnswers' before initialization" in Safari, and the app never started. 2.372.3 moved the one request that did this; the request code itself now works at any point while the app loads.
