@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.373.1 — 2026-12-13
+
+- **A conversation switched to another agent before its first reply opens on every machine:** a conversation started in Codex and switched straight to Pi could show on some machines as the empty Codex conversation, and opening it failed with "Conversation not found" while it kept trying again. A machine that came by the Pi part of the conversation before the switch reached it wrote a copy without the link to the conversation, and that copy replaced the link wherever it went. The link is now kept, and a link that arrives late fills a missing one. Once after updating, each machine sends again the links it holds, so conversations already split this way (38 between Contigos, this Mac and the homeserver) join up again.
+- Opening a conversation by its first, empty part, which is how those machines asked for it, now opens the part that holds the conversation. Before, it was refused, or opened the first agent again in an empty conversation.
+
 ## 2.373.0 — 2026-12-13
 
 - **Automations can run in the cloud on AWS Bedrock AgentCore:** an automation's "Runs on" can be set to AgentCore (cloud) as well as this machine. The schedule, the conversation, the transcript and the sign-ins stay on your machine, and only the agent's process runs in the cloud, so the machine has to stay online while a run is going. Claude, Codex, Kiro, Antigravity and Pi can all run there. Where the agent accepts a model address (Claude, Codex, Pi), its model requests go through a proxy on your machine, so the real sign-in stays there. Commands the agent starts in the cloud appear in this machine's Tasks panel, with their output, and can be stopped from there. An AgentCore run needs a project with a git origin, always uses a fresh worktree, and brings its files back to your machine when it ends.

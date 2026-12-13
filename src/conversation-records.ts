@@ -142,6 +142,7 @@ async function database(): Promise<DatabaseSync> {
     ensureReplicationSchema(db);
     publishLegacyRecords(db);
     removeSubagentRecords(db);
+    republishConversationLinks(db);
     return db;
   })();
   return databasePromise;
@@ -477,6 +478,8 @@ export function applyConversationRecordEvent(db: DatabaseSync, event: Replicatio
   if (current && `${payload.updatedAt}\n${payload.originNodeId}` <= `${current.updated_at}\n${current.origin_node_id}`) {
     // Scheduling is historical provenance. Concurrent transcript discovery must
     // not erase it, but a late marker must never recreate a deleted record.
+    // A segment never leaves its conversation, so the link is kept whichever copy is newer (see linkConversationSegment).
+    if (payload.record?.conversationId) linkConversationSegment(db, projectId, payload.engine, payload.sessionId, payload.record.conversationId, payload.record.segmentIndex ?? 0);
     if (payload.record?.cronTaskId) db.prepare("UPDATE conversation_records SET cron_task_id = ? WHERE project_id = ? AND engine = ? AND session_id = ? AND cron_task_id IS NULL").run(payload.record.cronTaskId, projectId, payload.engine, payload.sessionId);
     if (payload.record?.silentReviewUntil && payload.record.silentReviewFrom) db.prepare("UPDATE conversation_records SET silent_review_from = ?, silent_review_until = ? WHERE project_id = ? AND engine = ? AND session_id = ? AND (silent_review_until IS NULL OR silent_review_until < ?)")
       .run(payload.record.silentReviewFrom, payload.record.silentReviewUntil, projectId, payload.engine, payload.sessionId, payload.record.silentReviewUntil);
@@ -519,7 +522,7 @@ export function applyConversationRecordEvent(db: DatabaseSync, event: Replicatio
     }
     return;
   }
-  db.prepare("INSERT INTO conversation_records (project_id, engine, session_id, created_at, updated_at, origin_node_id, task_id, conversation_id, segment_index, cron_task_id, silent_review_from, silent_review_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(project_id, engine, session_id) DO UPDATE SET created_at = excluded.created_at, updated_at = excluded.updated_at, origin_node_id = excluded.origin_node_id, task_id = excluded.task_id, conversation_id = excluded.conversation_id, segment_index = excluded.segment_index, cron_task_id = COALESCE(excluded.cron_task_id, conversation_records.cron_task_id), silent_review_from = CASE WHEN excluded.silent_review_until > COALESCE(conversation_records.silent_review_until, '') THEN excluded.silent_review_from ELSE conversation_records.silent_review_from END, silent_review_until = CASE WHEN excluded.silent_review_until > COALESCE(conversation_records.silent_review_until, '') THEN excluded.silent_review_until ELSE conversation_records.silent_review_until END").run(projectId, payload.engine, payload.sessionId, payload.record.createdAt, payload.updatedAt, payload.originNodeId, payload.record.taskId ?? null, payload.record.conversationId ?? null, payload.record.segmentIndex ?? 0, payload.record.cronTaskId ?? null, payload.record.silentReviewFrom ?? null, payload.record.silentReviewUntil ?? null);
+  db.prepare("INSERT INTO conversation_records (project_id, engine, session_id, created_at, updated_at, origin_node_id, task_id, conversation_id, segment_index, cron_task_id, silent_review_from, silent_review_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(project_id, engine, session_id) DO UPDATE SET created_at = excluded.created_at, updated_at = excluded.updated_at, origin_node_id = excluded.origin_node_id, task_id = excluded.task_id, conversation_id = COALESCE(excluded.conversation_id, conversation_records.conversation_id), segment_index = CASE WHEN excluded.conversation_id IS NULL AND conversation_records.conversation_id IS NOT NULL THEN conversation_records.segment_index ELSE excluded.segment_index END, cron_task_id = COALESCE(excluded.cron_task_id, conversation_records.cron_task_id), silent_review_from = CASE WHEN excluded.silent_review_until > COALESCE(conversation_records.silent_review_until, '') THEN excluded.silent_review_from ELSE conversation_records.silent_review_from END, silent_review_until = CASE WHEN excluded.silent_review_until > COALESCE(conversation_records.silent_review_until, '') THEN excluded.silent_review_until ELSE conversation_records.silent_review_until END").run(projectId, payload.engine, payload.sessionId, payload.record.createdAt, payload.updatedAt, payload.originNodeId, payload.record.taskId ?? null, payload.record.conversationId ?? null, payload.record.segmentIndex ?? 0, payload.record.cronTaskId ?? null, payload.record.silentReviewFrom ?? null, payload.record.silentReviewUntil ?? null);
   const revived = db.prepare("DELETE FROM conversation_record_tombstones WHERE project_id = ? AND engine = ? AND session_id = ?").run(projectId, payload.engine, payload.sessionId).changes;
   // A newer record ends the delete: nothing of it is left to finish, and what was written down about an earlier delete no longer holds.
   if (revived && ensureDeleteQueue(db)) {
@@ -528,6 +531,45 @@ export function applyConversationRecordEvent(db: DatabaseSync, event: Replicatio
   }
   applyRecordedWorktree(db, projectId, payload);
   applyWebhookHistory(db, projectId, payload);
+}
+
+/**
+ * Which conversation a segment belongs to is fixed when a harness switch makes it. A node that came by the segment's
+ * record some other way, before the switch reached it, writes a newer copy without the link; that copy used to replace
+ * the link on every node it reached, and a later copy with the link was dropped as older. On 2026-12-13 a conversation
+ * started in Codex and switched straight to Pi lost its link on the homeserver and the Mac: the Mac listed only the empty
+ * Codex segment, and opening it was refused as "Conversation not found". 38 segments that Contigos linked had lost the
+ * link on both machines. A copy without the link now keeps it, and a link arriving late fills one that is missing.
+ */
+function linkConversationSegment(db: DatabaseSync, projectId: string, engine: ConversationEngine, sessionId: string, conversationId: string, segmentIndex: number): void {
+  db.prepare("UPDATE conversation_records SET conversation_id = ?, segment_index = ? WHERE project_id = ? AND engine = ? AND session_id = ? AND conversation_id IS NULL")
+    .run(conversationId, segmentIndex, projectId, engine, sessionId);
+}
+
+/**
+ * Once on each machine: send again every segment link it holds, so machines whose copy lost the link before the fix
+ * above take it back. Sent as this machine's own copy at the record's own date, so a machine holding a newer copy only
+ * takes the link from it. The mark is kept with the other one-time steps in node_settings; a database without that
+ * table (one the settings have not opened yet) tries again next start.
+ */
+function republishConversationLinks(db: DatabaseSync): void {
+  const mark = "migration.conversationLinksRepublished";
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'node_settings'").get()) return;
+  if (db.prepare("SELECT 1 FROM node_settings WHERE key = ?").get(mark)) return;
+  const local = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cluster_node'").get()
+    ? db.prepare("SELECT id FROM cluster_node WHERE singleton = 1").get() as { id: string } | undefined
+    : undefined;
+  if (!local) return;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const linked = db.prepare("SELECT * FROM conversation_records WHERE conversation_id IS NOT NULL").all() as Record<string, unknown>[];
+    for (const value of linked) {
+      const record = { ...row(value), originNodeId: local.id };
+      publish(db, "upsert", record.projectId, record.engine, record.sessionId, record, record.updatedAt, local.id);
+    }
+    db.prepare("INSERT OR REPLACE INTO node_settings (key, value, is_secret, updated_at) VALUES (?, 'true', 0, ?)").run(mark, new Date().toISOString());
+    db.exec("COMMIT");
+  } catch (error) { db.exec("ROLLBACK"); throw error; }
 }
 
 function applyWebhookHistory(db: DatabaseSync, projectId: string, payload: ConversationRecordPayload): void {

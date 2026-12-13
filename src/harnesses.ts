@@ -636,7 +636,8 @@ export async function findSessionById(project: HarnessProject, engine: HarnessId
   if (isInternalSession(sessionId)) return undefined;
   const [record, files] = await Promise.all([getConversationRecord(project.id, engine, sessionId), transcriptFilesById(project, engine)]);
   const conversationId = record?.conversationId ?? sessionId;
-  const switched = Boolean(record) && (await listConversationSegments(project.id, conversationId)).length > 1;
+  const segments = record ? await listConversationSegments(project.id, conversationId) : [];
+  const switched = segments.length > 1;
   const file = files.get(sessionId);
   if (file && switched) return findConversation(project, { engine, sessionPath: file, sessionId }, conversationId);
   if (file) {
@@ -646,8 +647,25 @@ export async function findSessionById(project: HarnessProject, engine: HarnessId
     if (session) applyConversationRecord(session, record);
     return session;
   }
-  if (!record || switched) return undefined;
+  if (!record) return undefined;
+  if (switched) return newestSegmentWithTranscript(project, segments, { engine, sessionId }, conversationId);
   return recordedDraft(record, (await conversationLabels(project.id)).overrides);
+}
+
+/**
+ * A segment with no transcript in a switched conversation, one whose harness was switched before it ran a turn, opens
+ * the conversation through its newest segment that has one, the way a listing faces it. On Contigos on 2026-12-13 a
+ * conversation started in Codex and switched to Pi straight away; the page reopened it by the Codex segment's draft path
+ * and every try was refused as "Conversation not found", though the Pi segment held the whole conversation.
+ */
+async function newestSegmentWithTranscript(project: HarnessProject, segments: ConversationRecord[], opened: { engine: HarnessId; sessionId: string }, conversationId: string): Promise<SessionSummary | undefined> {
+  const others = segments.filter((segment) => !(segment.engine === opened.engine && segment.sessionId === opened.sessionId) && !isInternalSession(segment.sessionId))
+    .sort((left, right) => (right.segmentIndex ?? 0) - (left.segmentIndex ?? 0));
+  for (const segment of others) {
+    const file = (await transcriptFilesById(project, segment.engine)).get(segment.sessionId);
+    if (file) return findConversation(project, { engine: segment.engine, sessionPath: file, sessionId: segment.sessionId }, conversationId);
+  }
+  return undefined;
 }
 
 /**
