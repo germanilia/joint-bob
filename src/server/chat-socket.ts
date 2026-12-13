@@ -386,7 +386,11 @@ async function handleBrowserConnection(socket: WebSocket, request: IncomingMessa
       const recovered = await measureOperation("chat.open.recover", () => findHarnessSession(sessionSearchProject, routingEngine, rawSessionPath!, requestedSessionId));
       if (recovered) listedSessions = [recovered];
     }
-    const matching = listedSessions.find((candidate) => candidate.id === requestedSessionId);
+    // An earlier segment of a switched conversation opens the conversation, faced by its newest segment: reopened by
+    // the earlier segment's draft path it was refused as not found, and by its harness's new-conversation path it
+    // started that harness again in an empty segment.
+    const matching = listedSessions.find((candidate) => candidate.id === requestedSessionId)
+      ?? listedSessions.find((candidate) => candidate.segments?.some((segment) => segment.sessionId === requestedSessionId));
     if (matching) rawSessionPath = matching.path;
   }
   if (rawSessionPath === "watch") {
