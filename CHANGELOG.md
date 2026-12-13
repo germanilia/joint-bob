@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.372.4 — 2026-12-13
+
+- **Safari can no longer get stuck on the splash screen when the app asks the server for something while it is still loading:** since 2.372.0, a request made by a module that loads together with the request code threw "Cannot access 'keptAnswers' before initialization" in Safari, and the app never started. 2.372.3 moved the one request that did this; the request code itself now works at any point while the app loads.
+
 ## 2.372.3 — 2026-12-13
 
 - The app no longer fails to start with "Cannot access 'keptAnswers' before initialization". The version label now loads after the page's scripts have finished loading.
