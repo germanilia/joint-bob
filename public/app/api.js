@@ -125,7 +125,8 @@ async function send(path, options, consume) {
     const response = await fetchWithRetry(path, { ...options, cache: "no-store", headers: { ...headers(), ...(options.headers || {}) } });
     status = response.status;
     window.dispatchEvent(new Event("joint-bob-server-answered"));
-    if (!response.ok) {
+    // 304 answers only a read that sent the ETag of the answer it kept (api below).
+    if (!response.ok && !(status === 304 && options.headers?.["If-None-Match"])) {
       if (isSignedOutAnswer(status, path)) showSignedOut();
       const body = await response.json().catch((error) => {
         if (error.name !== "SyntaxError") throw error;
@@ -144,8 +145,50 @@ async function send(path, options, consume) {
   }
 }
 
+/**
+ * The last answer to each read, with its ETag, so the next read of the same path can ask "has it changed?" and get an
+ * empty 304 when it has not. Pages poll the same lists every few seconds, and through a slow link the full answers were
+ * the wait: on 2026-12-12 a Mac reached the Contigos relay at 30–120 KB/s, and its team chat downloaded the same requests
+ * every 4 s. The node still builds each answer (Express compares its ETag); only the bytes are saved. Kept per signed-in
+ * session, the most recently read paths up to KEPT_TOTAL_CHARS in all, each up to KEPT_ANSWER_CHARS; every caller gets
+ * its own parsed copy.
+ */
+const keptAnswers = new Map();
+const KEPT_ANSWER_CHARS = 1_000_000;
+const KEPT_TOTAL_CHARS = 8_000_000;
+let keptChars = 0;
+
+function forgetAnswer(key) {
+  const kept = keptAnswers.get(key);
+  if (!kept) return;
+  keptAnswers.delete(key);
+  keptChars -= kept.text.length;
+}
+
+function keepAnswer(key, etag, text) {
+  forgetAnswer(key);
+  if (!etag || text.length > KEPT_ANSWER_CHARS) return;
+  keptAnswers.set(key, { etag, text });
+  keptChars += text.length;
+  while (keptChars > KEPT_TOTAL_CHARS) forgetAnswer(keptAnswers.keys().next().value);
+}
+
 export async function api(path, options = {}) {
-  return send(path, options, (response) => response.status === 204 ? null : readBody(response.json()));
+  if ((options.method || "GET").toUpperCase() !== "GET") return send(path, options, (response) => response.status === 204 ? null : readBody(response.json()));
+  const key = `${state.csrfToken ?? ""} ${path}`;
+  const kept = keptAnswers.get(key);
+  // Cache-Control here keeps the browser from adding "no-cache", which tells the node not to answer 304.
+  const asked = kept ? { ...options, headers: { "If-None-Match": kept.etag, "Cache-Control": "max-age=0", ...(options.headers || {}) } } : options;
+  return send(path, asked, async (response) => {
+    if (response.status === 304 && kept) {
+      keepAnswer(key, kept.etag, kept.text);
+      return JSON.parse(kept.text);
+    }
+    if (response.status === 204) { forgetAnswer(key); return null; }
+    const text = await readBody(response.text());
+    keepAnswer(key, response.headers.get("etag"), text);
+    return JSON.parse(text);
+  });
 }
 
 /** For a route that replies with a file, such as audio. */

@@ -1,6 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import { asNode } from '../../account-context.js';
@@ -35,6 +33,7 @@ import { WebhookResourceError } from '../../webhook-resources.js';
 import { announceAssistantChanges } from '../../assistant-collaboration/twin-sync.js';
 import { browserOperation, browserRuntime } from '../browser.js';
 import { publicDir } from '../state.js';
+import { sendAppPage } from '../app-page.js';
 import { ensureSecretSharingSchema, secretGrants, setSecretGrants } from '../scoped-credentials.js';
 import { app } from '../state.js';
 import { localVoiceStatus } from '../story-voice.js';
@@ -666,12 +665,10 @@ export function registerAssistantTeamUxRoutes(): void {
 
   // The Teams page (/teams, /teams/:id): the app itself, which reads the path and opens the team list and chat.
   // A team's own page names its own install manifest, so it can be put on a home screen as that team.
-  app.get('/teams', (_request, response) => { response.sendFile(path.join(publicDir, 'index.html')); });
-  app.get('/teams/:id', (request, response) => {
+  app.get('/teams', (request, response, next) => { sendAppPage(publicDir, request, response).catch(next); });
+  app.get('/teams/:id', (request, response, next) => {
     const parsed = teamIdSchema.safeParse(request.params.id);
-    if (!parsed.success) { response.sendFile(path.join(publicDir, 'index.html')); return; }
-    response.type('html').setHeader('Cache-Control', 'no-cache');
-    response.send(teamPage(parsed.data));
+    sendAppPage(publicDir, request, response, parsed.success ? { manifestTeamId: parsed.data } : {}).catch(next);
   });
 
   // Clean short links (/team/:id and /team/:id/:tab) that work over any Relay or Tailscale URL.
@@ -689,10 +686,3 @@ export function registerAssistantTeamUxRoutes(): void {
   });
 }
 
-const appManifestLink = '<link rel="manifest" href="/manifest.webmanifest" />';
-/** The app page with the team's manifest in place of the app's. Credentials let the manifest carry the team's name. */
-function teamPage(teamId: string): string {
-  const page = readFileSync(path.join(publicDir, 'index.html'), 'utf8');
-  if (!page.includes(appManifestLink)) throw new Error('index.html no longer links the app manifest');
-  return page.replace(appManifestLink, `<link rel="manifest" href="/team/${encodeURIComponent(teamId)}/manifest.webmanifest" crossorigin="use-credentials" />`);
-}

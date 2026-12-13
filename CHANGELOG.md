@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.372.0 — 2026-12-13
+
+- **Pages load much faster over a slow link:** on every load the app page asked again for each of its ~250 script files, one wave of imports after another. A Mac reaching the Contigos relay at 30–120 KB/s waited 4–10 s for that on every load, and 54 s the first time. The page now names each script and stylesheet by a fingerprint of its content, and the browser keeps a fingerprinted file until its content changes. A new release downloads only the files it changed.
+- **A team's page is sent compressed:** /teams pages went out unzipped, 372 KB instead of 75 KB.
+- **A team's chat shows as soon as its conversation arrives:** it also waited for the team's proposals, automations and access requests, and stayed on "Loading the conversation…" while any of them was slow. Those lists now fill in when they arrive, and a list that does not answer keeps what it showed. A refresh that gets no answer within 45 s now says so and tries again; before, it could wait forever.
+- **A list that has not changed is not downloaded again:** a page that reads the same list every few seconds now asks whether it changed, and gets an empty answer when it has not.
+- The app's offline copy was missing two files added in 2.370.0. They are back.
+
 ## 2.371.0 — 2026-12-13
 
 - Added named OpenAI Codex profiles to Connections. You can assign them to conversations and automations, group them in pools, and switch accounts automatically when a sign-in fails or a quota runs out.

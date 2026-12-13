@@ -7,6 +7,7 @@ import { actingAccount, asNode } from "../../account-context.js";
 import { getProject, projectVisible } from "../../store.js";
 import { createHash } from "node:crypto";
 import { gzipStatic } from "../gzip-static.js";
+import { sendAppPage } from "../app-page.js";
 import { dispatchSignedRuntime, twinRuntimeGuard } from "../runtime-peers.js";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -73,6 +74,7 @@ app.get("/sw.js", apiRateLimiter, async (_request, response, next) => {
   }
 });
 app.use("/vendor/codemirror", express.static(codemirrorDir, { index: false }));
+app.get(["/", "/index.html"], (request, response, next) => { sendAppPage(publicDir, request, response).catch(next); });
 app.use(gzipStatic(publicDir));
 app.use(express.static(publicDir));
 // Until startup reconciliation completes, peers are asked to retry. Their requests (a whole
