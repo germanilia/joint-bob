@@ -1,11 +1,8 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
-import { gzip } from "node:zlib";
 import type { Request, Response } from "express";
-
-const gzipAsync = promisify(gzip);
+import { CompressedBody } from "./compressed-body.js";
 
 /**
  * The app page (index.html) as it is sent: gzipped, with every script and stylesheet it uses named by a fingerprint of
@@ -162,7 +159,7 @@ export async function buildAppPage(roots: AppRoots, options: { manifestTeamId?: 
   return { html, scriptHash };
 }
 
-interface SentPage { signature: string; scriptHash: string; etag: string; plain: Buffer; gzipped: Buffer }
+interface SentPage { signature: string; scriptHash: string; etag: string; plain: Buffer; compressed: CompressedBody }
 const sentPages = new Map<string, SentPage>();
 const SENT_PAGES = 20;
 
@@ -179,7 +176,7 @@ async function sentPage(roots: AppRoots, manifestTeamId?: string): Promise<SentP
   }
   const { html, scriptHash } = await buildAppPage(roots, { manifestTeamId });
   const plain = Buffer.from(html);
-  const page = { signature, scriptHash, etag: `app-${createHash("sha256").update(plain).digest("base64url").slice(0, 20)}`, plain, gzipped: await gzipAsync(plain) };
+  const page = { signature, scriptHash, etag: `app-${createHash("sha256").update(plain).digest("base64url").slice(0, 20)}`, plain, compressed: await CompressedBody.of(plain) };
   sentPages.delete(key);
   sentPages.set(key, page);
   if (sentPages.size > SENT_PAGES) sentPages.delete(sentPages.keys().next().value!);
@@ -191,7 +188,7 @@ export async function sendAppPage(roots: AppRoots, request: Request, response: R
   const page = await sentPage(roots, options.manifestTeamId);
   const policy = response.getHeader("Content-Security-Policy");
   if (typeof policy === "string") response.setHeader("Content-Security-Policy", policy.replace("script-src 'self'", `script-src 'self' 'sha256-${page.scriptHash}'`));
-  const gzipped = request.acceptsEncodings("gzip") === "gzip";
-  response.set({ ETag: `"${page.etag}${gzipped ? "-gz" : ""}"`, "Cache-Control": "no-cache", Vary: "Accept-Encoding", ...(gzipped ? { "Content-Encoding": "gzip" } : {}) });
-  response.type("html").send(gzipped ? page.gzipped : page.plain);
+  const chosen = page.compressed.pick(request);
+  response.set({ ETag: `"${page.etag}${chosen ? `-${chosen.encoding}` : ""}"`, "Cache-Control": "no-cache", Vary: "Accept-Encoding", ...(chosen ? { "Content-Encoding": chosen.encoding } : {}) });
+  response.type("html").send(chosen ? chosen.body : page.plain);
 }
