@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.371.0 — 2026-12-13
+
+- Added named OpenAI Codex profiles to Connections. You can assign them to conversations and automations, group them in pools, and switch accounts automatically when a sign-in fails or a quota runs out.
+- Included native Codex models in automatic model selection.
+
 ## 2.370.6 — 2026-12-13
 
 - **An idle Codex conversation no longer flickers between connected and connecting:** every page that opened it restored its saved model settings, and Codex wrote them to the conversation's history again each time, even unchanged. The server took that write for a change made elsewhere and reopened the conversation for every open page, whose reconnect wrote the settings again, about every 2 seconds until a turn started. Codex now writes its settings only when they change.
