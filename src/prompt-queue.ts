@@ -1,3 +1,4 @@
+import { preferredModelsSchema, type PreferredModel } from "./provider-profiles/preferred-models.js";
 import { randomUUID } from "node:crypto";
 import { autoRespondConfigSchema, type AutoRespondConfig } from "./conversation-auto-respond.js";
 import { existsSync, mkdirSync } from "node:fs";
@@ -15,6 +16,7 @@ import { untilNextWrite } from "./sqlite-generation.js";
 export { routingScopeSchema, type RoutingScope } from "./routing-scope.js";
 
 export const queuedSettingsSchema = z.object({
+  providerPoolId: z.string().uuid().nullable().optional(), preferredModels: preferredModelsSchema.optional(),
   harnessId: z.string().refine(isHarnessId).optional(),
   provider: z.string().min(1).max(80), modelId: z.string().min(1).max(200),
   reasoning: z.enum(["default", "off", "minimal", "low", "medium", "high", "xhigh", "max"]),
@@ -22,7 +24,7 @@ export const queuedSettingsSchema = z.object({
   claudeTools: z.object({ available: z.array(z.string()), enabled: z.array(z.string()).nullable() }).strict().optional(),
 }).strict();
 export type QueuedSettings = z.infer<typeof queuedSettingsSchema>;
-export const queuedAutomationProfileSchema = z.object({ accountId: z.string().min(1), profileId: z.string().min(1).nullable(), poolId: z.string().uuid().nullable().optional(), routingScope: routingScopeSchema.optional(), nodeId: z.string().min(1) }).strict();
+export const queuedAutomationProfileSchema = z.object({ preferredModels: preferredModelsSchema.optional(), accountId: z.string().min(1), profileId: z.string().min(1).nullable(), poolId: z.string().uuid().nullable().optional(), routingScope: routingScopeSchema.optional(), nodeId: z.string().min(1) }).strict();
 const promptSchema = z.object({
   bypassGuardian: z.boolean().optional(),
   waitResult: z.boolean().optional(),
@@ -38,7 +40,7 @@ interface Metadata { bypassGuardian?: boolean; scheduledAutoRespond?: AutoRespon
 export type SystemPromptState = "pending" | "starting" | "consumed" | "missing";
 interface Row { id: string; queue_key: string; prompt: string; created_at: string; sequence: number; revision: number; origin_node_id: string }
 export interface QueuedPromptRef { id: string; revision: number }
-const eventSchema = z.object({ projectId: z.string().min(1), conversationId: z.string().min(1), id: z.string().uuid(), prompt: promptSchema.nullable(), createdAt: z.string(), sequence: z.number().int().positive(), revision: z.number().int().positive(), activeSettings: queuedSettingsSchema.optional(), paused: z.boolean().optional() });
+const eventSchema = z.object({ projectId: z.string().min(1), conversationId: z.string().min(1), id: z.string().uuid(), prompt: promptSchema.nullable(), createdAt: z.string(), sequence: z.number().int().positive(), revision: z.number().int().positive(), activeSettings: queuedSettingsSchema.optional(), paused: z.boolean().optional(), pauseReason: z.string().max(300).optional(), pausedSince: z.number().int().optional() });
 let database: DatabaseSync | undefined;
 
 export function ensurePromptQueueSchema(db: DatabaseSync): void {
@@ -49,6 +51,7 @@ export function ensurePromptQueueSchema(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS queued_prompt_sequences (queue_key TEXT PRIMARY KEY, sequence INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS queued_prompt_settings (queue_key TEXT PRIMARY KEY, sequence INTEGER NOT NULL, settings TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS queued_prompt_tombstones (id TEXT PRIMARY KEY, queue_key TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS queue_pause_details (queue_key TEXT PRIMARY KEY, reason TEXT, since INTEGER);
     CREATE TABLE IF NOT EXISTS queued_prompt_control (queue_key TEXT PRIMARY KEY, sequence INTEGER NOT NULL, paused INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS conversation_routing_state (queue_key TEXT PRIMARY KEY, prompt_count INTEGER NOT NULL DEFAULT 0, last_eval_ordinal INTEGER, mode TEXT NOT NULL DEFAULT 'auto' CHECK(mode IN ('auto','manual')), updated_at TEXT NOT NULL, origin_node_id TEXT NOT NULL DEFAULT '');`);
   const routingColumns = db.prepare("PRAGMA table_info(conversation_routing_state)").all() as unknown as Array<{ name: string }>;
@@ -307,14 +310,20 @@ export function promptQueuePaused(queueKey: string): boolean {
   return row?.paused === 1;
 }
 
-export function setPromptQueuePaused(queueKey: string, paused: boolean): void {
+export function queuePauseReason(queueKey:string) {
+  if (!promptQueuePaused(queueKey)) return;
+  return String(queueDatabase().prepare("SELECT reason FROM queue_pause_details WHERE queue_key=?").get(logicalQueueKey(queueKey))?.reason ?? "Previous pause, reason unknown");
+}
+export function setPromptQueuePaused(queueKey: string, paused: boolean, reason="Stopped by user"): void {
   const db = queueDatabase();
   const key = logicalQueueKey(queueKey);
   transaction(db, () => {
     const sequence = nextSequence(db, key);
+    if (paused) db.prepare("INSERT OR REPLACE INTO queue_pause_details VALUES(?,?,?)").run(key,reason,Date.now());
+    else db.prepare("DELETE FROM queue_pause_details WHERE queue_key=?").run(key);
     db.prepare("INSERT INTO queued_prompt_control VALUES (?, ?, ?) ON CONFLICT(queue_key) DO UPDATE SET sequence = excluded.sequence, paused = excluded.paused").run(key, sequence, Number(paused));
     const separator = key.indexOf(":");
-    enqueueReplicationEvent(db, { originNodeId: origin(db), entityType: "conversation.queue", entityKey: key, operation: "control", payload: { projectId: key.slice(0, separator), conversationId: key.slice(separator + 1), id: randomUUID(), prompt: null, createdAt: new Date().toISOString(), revision: 1, sequence, paused } });
+    enqueueReplicationEvent(db, { originNodeId: origin(db), entityType: "conversation.queue", entityKey: key, operation: "control", payload: { projectId: key.slice(0, separator), conversationId: key.slice(separator + 1), id: randomUUID(), prompt: null, createdAt: new Date().toISOString(), revision: 1, sequence, paused, ...(paused ? {pauseReason:reason,pausedSince:Date.now()} : {}) } });
   });
 }
 
@@ -506,7 +515,8 @@ export function queuedPromptSnapshot(queueKey: string): ReplicationEvent[] {
   const settings = db.prepare("SELECT sequence, settings FROM queued_prompt_settings WHERE queue_key = ?").get(key) as { sequence: number; settings: string } | undefined;
   const state: ReplicationEvent[] = settings ? [{ ...base, id: randomUUID(), entityKey: key, operation: "settings", payload: { projectId, conversationId, id: randomUUID(), prompt: null, revision: 1, sequence: settings.sequence, activeSettings: JSON.parse(settings.settings), createdAt: base.createdAt } }] : [];
   const control = db.prepare("SELECT sequence, paused FROM queued_prompt_control WHERE queue_key = ?").get(key) as { sequence: number; paused: number } | undefined;
-  if (control) state.push({ ...base, id: randomUUID(), entityKey: key, operation: "control", payload: { projectId, conversationId, id: randomUUID(), prompt: null, revision: 1, sequence: control.sequence, paused: control.paused === 1, createdAt: base.createdAt } });
+  const pause = db.prepare("SELECT reason,since FROM queue_pause_details WHERE queue_key=?").get(key);
+  if (control) state.push({ ...base, id: randomUUID(), entityKey: key, operation: "control", payload: { projectId, conversationId, id: randomUUID(), prompt: null, revision: 1, sequence: control.sequence, paused: control.paused === 1, ...(pause ? {pauseReason:pause.reason,pausedSince:pause.since} : {}), createdAt: base.createdAt } });
   return [...active, ...removed, ...state];
 }
 
@@ -520,7 +530,12 @@ export function applyQueuedPromptEvent(db: DatabaseSync, event: ReplicationEvent
   if (event.operation === "control") {
     if (payload.paused === undefined) throw new Error("Missing conversation queue control");
     db.prepare("INSERT INTO queued_prompt_sequences VALUES (?, ?) ON CONFLICT(queue_key) DO UPDATE SET sequence = MAX(sequence, excluded.sequence)").run(key, payload.sequence);
-    db.prepare("INSERT INTO queued_prompt_control VALUES (?, ?, ?) ON CONFLICT(queue_key) DO UPDATE SET sequence = excluded.sequence, paused = excluded.paused WHERE excluded.sequence > sequence").run(key, payload.sequence, Number(payload.paused));
+    const applied = db.prepare("INSERT INTO queued_prompt_control VALUES (?, ?, ?) ON CONFLICT(queue_key) DO UPDATE SET sequence = excluded.sequence, paused = excluded.paused WHERE excluded.sequence > sequence").run(key, payload.sequence, Number(payload.paused));
+    if (applied.changes) {
+      if (payload.paused) db.prepare("INSERT OR REPLACE INTO queue_pause_details VALUES(?,?,?)")
+        .run(key,payload.pauseReason ?? "Previous pause, reason unknown",payload.pausedSince ?? Date.parse(payload.createdAt));
+      else db.prepare("DELETE FROM queue_pause_details WHERE queue_key=?").run(key);
+    }
     return;
   }
   if (event.operation === "settings") {

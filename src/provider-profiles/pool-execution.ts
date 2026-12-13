@@ -2,7 +2,7 @@ import type { HarnessModel, HarnessModelSettings } from "../harnesses/runtime.js
 import type { HarnessId } from "../types.js";
 import type { ProfileProvider } from "./store.js";
 
-export type PoolFailureReason = "quota" | "auth" | "unavailable" | "other";
+export type PoolFailureReason = "quota" | "rate" | "empty" | "auth" | "unavailable" | "other";
 
 export class PoolAttemptFailure extends Error {
   constructor(readonly reason: PoolFailureReason, readonly started: boolean, message: string, options?: ErrorOptions) {
@@ -58,6 +58,13 @@ export function resolvePoolSwitchModel(candidate: ProfileProvider, initial: Harn
   return { ...initial, provider: model.provider, modelId: model.id, reasoning: chosen ? initial.reasoning : defaults.thinkingLevel };
 }
 
+export function resetTime(message: string, provider: string): number | undefined {
+  const match = /(?:reset(?:s| time)?|until|retry|available|try again)[^\d]{0,30}(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d(?::\d\d)?)(?:\s*(Z|[+-]\d\d:?\d\d))?/i.exec(message);
+  if (!match) return;
+  const time = Date.parse(match[1] + "T" + match[2] + (match[3] ?? (provider === "zai" ? "+08:00" : "Z")));
+  if (Number.isFinite(time)) return time;
+}
+
 export function classifyPoolAttemptFailure(error: unknown, started: boolean): PoolAttemptFailure | undefined {
   if (error instanceof PoolAttemptFailure) {
     return new PoolAttemptFailure(error.reason, started || error.started, error.message, { cause: error });
@@ -65,14 +72,17 @@ export function classifyPoolAttemptFailure(error: unknown, started: boolean): Po
   if (!(error instanceof Error)) return undefined;
   const details = error as Error & { status?: unknown; statusCode?: unknown; code?: unknown };
   const status = details.status ?? details.statusCode;
-  const code = typeof details.code === "string" ? details.code.toLowerCase() : "";
+  const code = String(details.code ?? "").toLowerCase();
   const message = `${code} ${error.message}`.toLowerCase();
   // Claude reports a subscription limit as "You've hit your 5-hour limit" with the code rate_limit.
-  const reason: PoolFailureReason | undefined = status === 429 || /rate[_ -]?limit|quota[_ -]?(?:exceeded|exhausted)|usage limit|hit your [\w'’ -]*limit|too many requests|insufficient_quota|billing_error/.test(message)
+  const reason: PoolFailureReason | undefined = /\b1308\b|quota[_ -]?(?:exceeded|exhausted)|usage limit|hit your [\w'’ -]*limit|insufficient_quota|billing_error/.test(message)
     ? "quota"
     : status === 401 || status === 403 || /invalid_grant|authentication[_ -]?(?:error|failed)|unauthorized|token (?:expired|revoked)|authentication token has expired|sign[- ]in required|sign in to .* (?:again|on this node)|sign in on this node|sign in to native codex/.test(message)
       ? "auth"
-      : undefined;
+      : /\bauth\b/.test(message) ? "auth"
+    : status === 429 || /\b(?:1302|429)\b|rate[_ -]?limit|too many requests/.test(message) ? "rate"
+    : /econnreset|econnrefused|etimedout|enotfound|fetch failed|network error|profile .*deleted|profile not found|not authorized this profile|removed this profile|service unavailable|not signed in|configure .* in pi profile/.test(message) ? "unavailable"
+    : undefined;
   return reason ? new PoolAttemptFailure(reason, started, error.message, { cause: error }) : undefined;
 }
 
@@ -84,7 +94,7 @@ export function usageLimitReached(error: unknown): boolean {
 
 /** A failure the next pool member can take over from: quota or sign-in at any point, an unusable member before it starts. */
 function handsOver(failure: PoolAttemptFailure): boolean {
-  return failure.started ? failure.reason === "quota" || failure.reason === "auth" : ["quota", "auth", "unavailable"].includes(failure.reason);
+  return failure.started ? failure.reason === "quota" || failure.reason === "rate" || failure.reason === "auth" : ["quota", "auth", "unavailable", "rate", "empty"].includes(failure.reason);
 }
 
 /**
@@ -175,7 +185,7 @@ export function memberModelLadder(candidate: ProfileProvider, first: { provider:
  */
 function modelRateLimited(failure: PoolAttemptFailure): boolean {
   const message = failure.message.toLowerCase();
-  return failure.reason === "quota" && /rate[_ -]?limit|too many requests|429/.test(message) && !/hit your [\w'’ -]*limit|usage limit|quota|insufficient_quota|billing/.test(message);
+  return failure.reason === "rate" || failure.reason === "quota" && /rate[_ -]?limit|too many requests|429/.test(message) && !/hit your [\w'’ -]*limit|usage limit|quota|insufficient_quota|billing/.test(message);
 }
 
 /**

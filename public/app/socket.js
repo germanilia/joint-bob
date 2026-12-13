@@ -503,6 +503,7 @@ export function handleSocketPayload(payload, scrollOnReady = false) {
     logTranscriptChanges(state.activeConversationId || payload.sessionId, payload.messages, scrollOnReady ? "open" : "reconnect");
     state.conversationStartedAt = payload.conversationStartedAt || null;
     const resumeFromTop = rerenderChatTranscript(payload.messages, payload.segments, state.conversationStartedAt);
+    if (payload.poolAttempts?.length) handleSocketPayload({type:"poolAttempts",attempts:payload.poolAttempts});
     showEarlierMessages(payload.earlierMessages || 0);
     const activeTurnStartedAt = Date.parse(payload.turnStartedAt || "");
     restoreConversationTimer(payload.messages, Number.isFinite(activeTurnStartedAt) ? activeTurnStartedAt : 0, payload.earlierDurationMs || 0);
@@ -623,6 +624,7 @@ export function handleSocketPayload(payload, scrollOnReady = false) {
   // Prompts typed while the agent was busy live on the conversation, not on this
   // socket, so a reload or a reconnect gets them back instead of losing them.
   if (payload.type === "queuedPrompts") {
+    state.queuePauseReason = payload.pauseReason;
     const prompts = payload.prompts;
     const retained = new Set(prompts.map((prompt) => prompt.id));
     for (const bubble of elements.messages.querySelectorAll("[data-queue-id]")) {
@@ -656,6 +658,16 @@ export function handleSocketPayload(payload, scrollOnReady = false) {
   }
   if (payload.type === "promptRouted") {
     markPromptRouted(payload);
+    return;
+  }
+  if (payload.type === "poolAttempts") {
+    const header = [...elements.messages.querySelectorAll(".message-meta")].at(-1);
+    if (header) {
+      const detail=document.createElement("small");
+      detail.textContent=" · "+payload.attempts.map(a=>a.pool+" · "+a.provider+"/"+a.model+" ("+a.reason+")").join(" → ");
+      detail.title="Effective order · "+JSON.parse(payload.attempts[0]?.preferences ?? "[]").map(entry=>entry.provider+"/"+entry.modelId).join(" → ");
+      header.append(detail);
+    }
     return;
   }
   if (payload.type === "turnConnection") {

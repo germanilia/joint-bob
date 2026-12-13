@@ -21,6 +21,11 @@ test("subscription pools are built in their own tab, editable, testable, and clu
   await page.getByTestId("login-submit-button").click();
   await page.locator("#loginDialog[open]").waitFor({ state: "hidden" });
   await page.getByTestId("settings-open-button").click();
+  await page.getByTestId("settings-tab-alerts").click();
+  await page.waitForFunction(()=>document.querySelector<HTMLInputElement>("#alertsCooldown")?.value==="60");
+  await page.locator("#alertsCooldown").fill("45");
+  await page.locator("#alertsSave").click();
+  await page.locator("#alertsStatus").filter({hasText:"Saved"}).waitFor();
   await page.getByTestId("settings-tab-connections").click();
   await page.getByTestId("provider-profile-add").waitFor();
 
@@ -47,32 +52,20 @@ test("subscription pools are built in their own tab, editable, testable, and clu
   assert.equal(await page.getByTestId("subscription-pool-form").count(), 0, "the editor stays closed until New pool");
   assert.equal(await page.getByTestId("provider-profile-row").count(), 0, "profile cards live on the Profiles tab");
   await page.getByTestId("subscription-pool-new").click();
-  assert.equal(await page.getByTestId("subscription-pool-fallback-claude").count(), 1);
-  assert.equal(await page.getByTestId("subscription-pool-fallback-pi").count(), 1, "one optional choice per supported harness, regardless of pool providers");
   await page.getByTestId("subscription-pool-name").fill("Team pool");
   await choose(page, "subscription-pool-member-0", "Claude work", "Claude work");
   assert.equal(await page.getByTestId("subscription-pool-fallback-openai-codex").count(), 0, "only providers in the pool get a switching model");
   assert.equal(await page.getByTestId("subscription-pool-name").inputValue(), "Team pool", "choosing a member keeps the typed name");
 
-  // Pi offers its own models in one unpartitioned picker, each with its provider; Claude models belong to the Claude harness, never Pi.
-  await page.getByTestId("subscription-pool-fallback-pi").click();
-  await page.getByTestId("subscription-pool-fallback-pi-option").filter({ hasText: "dev-environment/dev-model" }).first().waitFor();
-  const listed = await page.getByTestId("subscription-pool-fallback-pi-option").evaluateAll((options) => options.map((option) => option.textContent ?? ""));
-  await page.keyboard.press("Escape");
-  assert.ok(listed.some((text) => text.includes("dev-environment/")), "Pi models retain their provider identity in the single harness picker");
-  assert.equal(listed.some((text) => /anthropic\/|claude-/i.test(text)), false, `Pi never offers Claude models: ${listed.join(" | ")}`);
-  await page.getByTestId("subscription-pool-fallback-claude").click();
-  await page.getByTestId("subscription-pool-fallback-claude-option").filter({ hasText: "claude/" }).first().waitFor();
-  const claudeModels = await page.getByTestId("subscription-pool-fallback-claude-option").allTextContents();
-  assert.equal(claudeModels.some(text => text.includes("anthropic/")), false, "Claude uses its own catalogue, not Pi's");
-  await page.keyboard.press("Escape");
-
   await page.getByTestId("subscription-pool-member-add").click();
   await choose(page, "subscription-pool-member-1", "ChatGPT work", "ChatGPT work");
-  for (const provider of ["claude", "pi"]) {
-    await choose(page, `subscription-pool-fallback-${provider}`, "Enter model ID", "Enter model ID…");
-    await page.getByTestId(`subscription-pool-fallback-${provider}-custom`).fill(`${provider}-fallback-test-model`);
+  const editor=page.getByTestId("subscription-pool-form").locator(".model-order");
+  for(const [index,provider] of ["claude","pi"].entries()){
+    await editor.getByText("Add preferred model").click();
+    await editor.locator("input").nth(index).fill(provider+"/"+provider+"-fallback-test-model");
   }
+  await editor.getByText("↑").last().click();
+  assert.equal(await editor.locator("input").first().inputValue(),"pi/pi-fallback-test-model");
   const poolResponses: string[] = [];
   page.on("response", async (response) => { if (response.url().includes("/api/provider-profiles/pools")) poolResponses.push(`${response.request().method()} ${response.status()} ${await response.text()}`); });
   await page.getByTestId("subscription-pool-save").click();
@@ -109,8 +102,8 @@ test("subscription pools are built in their own tab, editable, testable, and clu
 
   await pool.getByTestId("subscription-pool-edit").click();
   await page.getByTestId("subscription-pool-name").fill("Team pool edited");
-  await choose(page, "subscription-pool-fallback-claude", "Use default", "Use default");
-  await choose(page, "subscription-pool-fallback-pi", "Use default", "Use default");
+  await editor.getByText("Remove").first().click();
+  await editor.getByText("Remove").first().click();
   await page.getByTestId("subscription-pool-save").click();
   const editedPool = page.getByTestId("subscription-pool-card").filter({ hasText: "Team pool edited" });
   await editedPool.waitFor();

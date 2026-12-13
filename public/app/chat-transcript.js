@@ -1040,7 +1040,7 @@ function refreshQueuedControls() {
   const toolbar = document.createElement("div");
   toolbar.className = "queued-batch-controls";
   const status = document.createElement("span");
-  status.textContent = `${queued.length} queued`;
+  status.textContent = `${queued.length} queued` + (state.queuePauseReason ? " · paused: "+state.queuePauseReason : "");
   const merge = queuedButton(selected.length > 1 ? `Merge selected (${selected.length})` : "Merge selected", "queued-message-merge-button");
   merge.disabled = selected.length < 2;
   merge.addEventListener("click", () => sendQueuedPromptAction({ type: "mergeQueuedPrompts", queueItems: selected.map(queuedRef) }));

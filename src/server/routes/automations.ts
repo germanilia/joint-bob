@@ -439,7 +439,16 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
     const { webhook, secret } = regenerateWebhookSecret(db, command.id);
     return { automation: automationItem(db, webhook), secret, bases: await urlBases() };
   }
-  if (command.action === "history") return { calls: webhookDeliveries(db, command.id), runs: cronStore().history(command.id) };
+  if (command.action === "history") {
+    const {turnAttempts} = await import("../../provider-profiles/pool-health.js");
+    const {ensureAutomationExecutionSchema} = await import("../../automation-executions.js");
+    ensureAutomationExecutionSchema(db);
+    const calls=webhookDeliveries(db,command.id).map(call=>{
+      const row=db.prepare("SELECT request_id FROM automation_executions WHERE source_id=? AND session_id=? ORDER BY accepted_at DESC LIMIT 1").get(command.id,call.sessionId);
+      return row ? {...call,attempts:turnAttempts(String(row.request_id))} : call;
+    });
+    return {calls,runs:cronStore().history(command.id).map(run=>({...run,attempts:turnAttempts(run.id)}))};
+  }
   if (command.action === "run") {
     const hook = getWebhook(db, command.id)!;
     if (hook.trigger === "schedule") cronStore().runNow(hook.id);
@@ -669,6 +678,26 @@ app.post("/api/automations/:id/transfer", handle(async (request, response) => {
 }));
 app.post("/api/automations/:id/regenerate", handle(async (request, response) => {
   response.json(await route(request, response, { action: "regenerate", id: z.string().uuid().parse(request.params.id) }));
+}));
+app.get("/api/automations/:id/effective-settings", handle(async (request,response)=>{
+  const id=z.string().uuid().parse(request.params.id);
+  const {automations}=await route(request,response,{action:"list"}) as {automations:AutomationItem[]};
+  const job=automations.find(item=>item.id===id);
+  if(!job) throw new WebhookError(404,"Automation not found");
+  const target=job.target;
+  const assistant=target.kind==="assistant" && job.creatorAccountId ? await getPersonalAssistant(job.creatorAccountId,target.assistantId) : undefined;
+  const settings=assistant?.executionSettings;
+  const engine=settings?.harnessId ?? (target.kind==="assistant" ? assistant?.engine : target.engine) ?? defaultAutomationEngine();
+  const {resolveSubscriptionPool}=await import("../harness-chat.js");
+  const project=await getProject(target.projectId);
+  const pool=job.executionMode==="command"? undefined:await resolveSubscriptionPool({
+    engine,provider:job.model?.provider??settings?.provider??engine,projectId:target.projectId,workspaceId:project?.type??"",
+    conversationId:target.kind==="conversation"?target.sessionId:"",accountId:job.creatorAccountId??undefined,
+    usage:"automation",fixedProfile:Boolean(job.providerProfileId),poolId:job.providerPoolId??settings?.providerPoolId,
+    preferredModels:job.preferredModels??settings?.preferredModels
+  });
+  response.attachment("effective-settings.json").json({id,name:job.name,engine,model:job.model??settings?.modelId,
+    providerPoolId:pool?.id,pool:pool?.name,preferredModels:pool?.preferredModels,reasoning:job.reasoning??settings?.reasoning,routingScope:job.routingScope});
 }));
 app.get("/api/automations/:id/history", handle(async (request, response) => {
   response.json(await route(request, response, { action: "history", id: z.string().uuid().parse(request.params.id) }));

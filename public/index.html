@@ -1056,6 +1056,7 @@
           <button class="settings-tab" type="button" data-settings-tab="connections" role="tab" id="settingsTab-connections" aria-controls="settingsPanel-connections" aria-selected="false" tabindex="-1" data-testid="settings-tab-connections"><span class="settings-tab-icon" style="--tile:#f59e0b" aria-hidden="true">🔌</span><span class="settings-tab-label">Connections</span></button>
           <button class="settings-tab" type="button" data-settings-tab="learning" role="tab" id="settingsTab-learning" aria-controls="settingsPanel-learning" aria-selected="false" tabindex="-1" data-testid="settings-tab-learning"><span class="settings-tab-icon" aria-hidden="true"></span><span class="settings-tab-label">Learning</span></button>
           <button class="settings-tab" type="button" data-settings-tab="classifiers" role="tab" id="settingsTab-classifiers" aria-controls="settingsPanel-classifiers" aria-selected="false" tabindex="-1" data-testid="settings-tab-classifiers"><span class="settings-tab-icon" style="--tile:#14b8a6" aria-hidden="true">🧭</span><span class="settings-tab-label">Classifiers</span></button>
+          <button class="settings-tab" type="button" data-settings-tab="alerts" role="tab" id="settingsTab-alerts" aria-controls="settingsPanel-alerts" aria-selected="false" tabindex="-1" data-testid="settings-tab-alerts" data-admin-only><span class="settings-tab-icon" style="--tile:#6366f1" aria-hidden="true">🔔</span><span class="settings-tab-label">Alerts</span></button>
           <button class="settings-tab" type="button" data-settings-tab="system-ai" role="tab" id="settingsTab-system-ai" aria-controls="settingsPanel-system-ai" aria-selected="false" tabindex="-1" data-testid="settings-tab-system-ai" data-admin-only><span class="settings-tab-icon" style="--tile:#6366f1" aria-hidden="true">🧠</span><span class="settings-tab-label">System AI</span></button>
           <button class="settings-tab" type="button" data-settings-tab="guardian" role="tab" id="settingsTab-guardian" aria-controls="settingsPanel-guardian" aria-selected="false" tabindex="-1" data-testid="settings-tab-guardian" data-admin-only><span class="settings-tab-icon" style="--tile:#dc2626" aria-hidden="true">🛡️</span><span class="settings-tab-label">Guardian</span></button>
           <button class="settings-tab" type="button" data-settings-tab="story" role="tab" id="settingsTab-story" aria-controls="settingsPanel-story" aria-selected="false" tabindex="-1" data-testid="settings-tab-story"><span class="settings-tab-icon" style="--tile:#ec4899" aria-hidden="true">🎙</span><span class="settings-tab-label">Activity overview</span></button>
@@ -2066,6 +2067,21 @@
             <button class="primary" type="button" id="storySave" data-testid="story-save" hidden>Save Activity overview</button>
             <span id="storySaveStatus" class="settings-hint" role="status" data-testid="story-save-status"></span>
           </div>
+        </section>
+        <section class="settings-panel alerts-panel" id="settingsPanel-alerts" role="tabpanel" aria-labelledby="settingsTab-alerts" tabindex="0" data-testid="settings-panel-alerts" data-admin-only hidden>
+          <fieldset class="phase-settings">
+            <legend>Delivery alerts</legend>
+            <p class="settings-hint">Watch automation failures, queues, model limits, empty replies and unconfirmed team reports. Alerts run even when every model is offline.</p>
+            <label class="checkbox-row"><input id="alertsInApp" type="checkbox"> In-app notifications</label>
+            <label>Telegram group<select id="alertsGroup"></select></label>
+            <label>ntfy service<select id="alertsService"></select></label>
+            <label>ntfy topic<input id="alertsTopic" maxlength="64"></label>
+            <label>Limit cooldown in minutes<input id="alertsCooldown" type="number" min="1" max="44640"></label>
+            <label>Probe interval in minutes<input id="alertsProbes" type="number" min="1" max="1440"></label>
+            <button id="alertsSave" disabled class="primary" type="button">Save alerts</button>
+            <output id="alertsStatus" role="status"></output>
+          </fieldset>
+          <fieldset class="phase-settings"><legend>Recent alerts</legend><div id="alertsHistory"></div></fieldset>
         </section>
         <section class="settings-panel system-ai-panel" id="settingsPanel-system-ai" role="tabpanel" aria-labelledby="settingsTab-system-ai" tabindex="0" data-testid="settings-panel-system-ai" data-admin-only hidden>
           <p class="settings-hint">Configuration is shared with trusted twins, not ordinary cluster peers. Credentials are resolved on the execution machine, never attached to projects. Readiness remains machine-local.</p>

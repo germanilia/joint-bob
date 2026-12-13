@@ -1,3 +1,8 @@
+function fixtureAnswer(session: unknown) {
+  const { listeners } = session as { listeners: Set<(event: Record<string, unknown>) => void> };
+  for (const listener of listeners) listener({ type: "assistantFinal", text: "Fixture response" });
+}
+
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, rm, writeFile, readFile } from "node:fs/promises";
@@ -136,7 +141,7 @@ for (const failFirst of [false, true]) test(`update recovery starts every conver
     calls[index].push(input.text);
     await release.promise;
     if (failFirst && index === 0 && calls[index].length === 1) throw new Error("Fixture recovery failed");
-    input.onStarted?.();
+    input.onStarted?.(); fixtureAnswer(session.session);
   }));
   await saveUpdateRecoveries(shared.map((session) => ({
     id: randomUUID(), kind: "chat", engine: "pi", projectId: fixture.projectId, cwd: session.cwd,
@@ -174,7 +179,7 @@ for (const beforeStart of [false, true]) test(`Stop holds the Pi queue ${beforeS
   let promptCount = 0;
   context.mock.method(session, "prompt", async (input) => {
     promptCount += 1;
-    if (!beforeStart || promptCount > 1) input.onStarted?.();
+    if (!beforeStart || promptCount > 1) { input.onStarted?.(); fixtureAnswer(session); }
     if (promptCount === 1) {
       await firstTurn;
       throw new Error("Pi turn aborted");
@@ -229,7 +234,7 @@ test("force starting a queued Pi prompt hides the canceled turn error", async (c
   const prompts: string[] = [];
   context.mock.method(shared.session, "prompt", async (input) => {
     prompts.push(input.text);
-    input.onStarted?.();
+    input.onStarted?.(); fixtureAnswer(shared.session);
     if (input.text === "current") {
       await firstTurn.promise;
       throw new Error("Turn prefix summarization failed: This operation was aborted");
@@ -272,7 +277,7 @@ test("force start hides errors from canceled Pi auto-compaction", async (context
     compacting.resolve();
     await new Promise<void>((_resolve, reject) => { rejectCompaction = reject; });
   });
-  context.mock.method(shared.session, "prompt", async (input) => { prompts.push(input.text); input.onStarted?.(); });
+  context.mock.method(shared.session, "prompt", async (input) => { prompts.push(input.text); input.onStarted?.(); fixtureAnswer(shared.session); });
   context.mock.method(shared.session, "cancel", async () => {
     rejectCompaction(new Error("Turn prefix summarization failed: This operation was aborted"));
   });
@@ -303,7 +308,7 @@ for (const action of ["editQueuedPrompt", "forceStartQueuedPrompt"] as const) {
     const shared = [...harnessSessions.values()].find((candidate) => candidate.session.id === sessionId)!;
     const connection = [...harnessChatConnections].find((candidate) => candidate.shared === shared)!;
     const prompts: string[] = [];
-    context.mock.method(shared.session, "prompt", async (input) => { prompts.push(input.text); input.onStarted?.(); });
+    context.mock.method(shared.session, "prompt", async (input) => { prompts.push(input.text); input.onStarted?.(); fixtureAnswer(shared.session); });
     const engineLog = process.env.JOINT_BOB_TEST_ENGINE_LOG;
     delete process.env.JOINT_BOB_TEST_ENGINE_LOG;
     try {
@@ -335,7 +340,7 @@ test("an automation prompt whose start a restart cut off is retired, not replaye
   const shared = [...harnessSessions.values()].find((candidate) => candidate.session.id === sessionId)!;
   const connection = [...harnessChatConnections].find((candidate) => candidate.shared === shared)!;
   const prompts: string[] = [];
-  context.mock.method(shared.session, "prompt", async (input) => { prompts.push(input.text); input.onStarted?.(); });
+  context.mock.method(shared.session, "prompt", async (input) => { prompts.push(input.text); input.onStarted?.(); fixtureAnswer(shared.session); });
   const engineLog = process.env.JOINT_BOB_TEST_ENGINE_LOG;
   delete process.env.JOINT_BOB_TEST_ENGINE_LOG;
   try {
@@ -365,7 +370,7 @@ for (const action of ["editQueuedPrompt", "cancelQueuedPrompt"] as const) {
     const { enqueuePrompt, listQueuedPrompts } = await import("../src/prompt-queue.js");
     const shared = [...harnessSessions.values()].find((candidate) => candidate.session.id === sessionId)!;
     const connection = [...harnessChatConnections].find((candidate) => candidate.shared === shared)!;
-    context.mock.method(shared.session, "prompt", async (input) => { input.onStarted?.(); });
+    context.mock.method(shared.session, "prompt", async (input) => { input.onStarted?.(); fixtureAnswer(shared.session); });
     const engineLog = process.env.JOINT_BOB_TEST_ENGINE_LOG;
     delete process.env.JOINT_BOB_TEST_ENGINE_LOG;
     try {
@@ -400,7 +405,7 @@ for (const outcome of ["cancelled", "started", "cancel-failed"] as const) {
         await release.promise;
         if (outcome === "cancelled") throw new Error("Start aborted");
       }
-      input.onStarted?.();
+      input.onStarted?.(); fixtureAnswer(shared.session);
     });
     context.mock.method(shared.session, "cancel", async () => {
       cancellations += 1;
@@ -560,7 +565,7 @@ test("Pi queue resumes after update recovery finishes", async (context) => {
       await gate;
       return;
     }
-    input.onStarted?.();
+    input.onStarted?.(); fixtureAnswer(shared.session);
   });
   const { saveUpdateRecoveries } = await import("../src/update-recovery.js");
   const { recoverPendingUpdateRuns } = await import("../src/server/update-recovery-runs.js");
@@ -600,7 +605,7 @@ test("a queued message waits for the turn an update interrupted, then runs after
   const prompts: string[] = [];
   context.mock.method(shared.session, "prompt", async (input) => {
     prompts.push(input.text);
-    input.onStarted?.();
+    input.onStarted?.(); fixtureAnswer(shared.session);
   });
   const { saveUpdateRecoveries } = await import("../src/update-recovery.js");
   const { recoverPendingUpdateRuns } = await import("../src/server/update-recovery-runs.js");
@@ -691,7 +696,7 @@ test("skills changed during a busy turn are reloaded before the next message", a
   let prompts = 0, busy = false;
   context.mock.method(session, "prompt", async (input) => {
     order.push(`prompt ${++prompts}`);
-    input.onStarted?.();
+    input.onStarted?.(); fixtureAnswer(session);
     if (prompts > 1) return;
     busy = true; entered.resolve();
     try { await firstTurn.promise; } finally { busy = false; }

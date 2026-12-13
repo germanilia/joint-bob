@@ -34,7 +34,8 @@ export const profileSelectionSchema = z.object({ provider: profileProviderSchema
   if (value.machine && !["claude", "openai-codex", "antigravity", "codex"].includes(value.provider)) ctx.addIssue({ code: "custom", message: "Only Claude, ChatGPT, Codex, and Google Antigravity can use this machine's own sign-in" });
 });
 /** A pool choice names a scope and a pool, with no provider: the pool's own profiles decide which providers it covers. */
-export const poolChoiceSchema = z.object({ scope: scopeSchema, scopeId: z.string().max(700), poolId: z.string().uuid().nullable() }).strict().superRefine((value, ctx) => {
+import { preferredModelsSchema } from "./preferred-models.js";
+export const poolChoiceSchema = z.object({ preferredModels:preferredModelsSchema.optional(), scope: scopeSchema, scopeId: z.string().max(700), poolId: z.string().uuid().nullable() }).strict().superRefine((value, ctx) => {
   if ((value.scope === "default") !== (value.scopeId === "")) ctx.addIssue({ code: "custom", message: "Only the default scope has an empty scopeId" });
 });
 export type PoolChoice = z.infer<typeof poolChoiceSchema>;

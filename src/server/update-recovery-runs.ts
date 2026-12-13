@@ -25,6 +25,7 @@ import { openHarnessSession, sendHarnessStatus, type SharedHarnessSession } from
 import { broadcastToProject, send } from "./realtime.js";
 import { claimConversationLocally, requireLocalConversationOwner } from "./sessions-helpers.js";
 import { flags, updateContinuationPrompt } from "./state.js";
+import { checkedPrompt, retryDelivery } from "./ordered-pool.js";
 import { claimQueuedPrompt, listQueuedPrompts, promptQueuePaused, setPromptQueuePaused } from "../prompt-queue.js";
 import { recordTurnFailure } from "../turn-failures.js";
 
@@ -87,7 +88,7 @@ async function recoverChat(record: UpdateRecoveryRecord): Promise<void> {
     await resumeRegisteredTurn(record, shared, project.type!, assistant, actor?.accountId ?? null, midTurn);
   };
   await runAsAccount(actor, () => profile
-    ? runWithAutomationProfile({ creatorAccountId: profile.accountId, providerProfileId: profile.profileId, providerPoolId: profile.poolId }, resume)
+    ? runWithAutomationProfile({ creatorAccountId: profile.accountId, providerProfileId: profile.profileId, providerPoolId: profile.poolId, preferredModels:profile.preferredModels }, resume)
     : resume());
 }
 
@@ -204,12 +205,17 @@ async function resumeChat(record: UpdateRecoveryRecord, shared: SharedHarnessSes
       }
       if (flags.updatePreparing) throw new Error("An update is being prepared");
     } };
-    await retryWhileSignInBusy(async () => {
-      if (!pool) await shared.session.prompt(input);
+    const request = record.checkpoint?.requestId ?? record.id;
+    const resume = () => retryWhileSignInBusy(async () => {
+      if (!pool && record.checkpoint) await checkedPrompt(shared.session,input,request);
+      else if (!pool) await shared.session.prompt(input);
       else await promptOnSubscriptionPool(shared.session, pool, initial,
         (candidate) => resolvePoolModelSettings(shared.engine, candidate.provider, initial, undefined, pool.fallbackModels[candidate.provider]), input,
-        (candidate) => announceSharedConnection(shared, { pool: { name: pool.name, nodeName: pool.nodeName, clusterName: pool.clusterName }, profile: { label: candidate.label } }));
+        (candidate) => announceSharedConnection(shared, { pool: { name: pool.name, nodeName: pool.nodeName, clusterName: pool.clusterName }, profile: { label: candidate.label } }), {request});
     });
+    if (!record.checkpoint || record.toolStarted) await resume();
+    else await retryDelivery(request,Boolean(record.checkpoint.automationProfile && !assistant),Boolean(record.checkpoint.assistant?.team),
+      resume,()=>flags.updatePreparing || promptQueuePaused(record.projectId+":"+record.checkpoint!.conversationId));
   }
 }
 
@@ -254,7 +260,7 @@ export async function recoverPendingUpdateRuns(): Promise<void> {
           for (const connection of harnessChatConnections) if (connection.project.id === record.projectId && connection.shared.session.id === record.sessionId) {
             send(connection.socket, { type: "error", nonFatal: true, error: message, turnFailure: { id: failure.id, engine: record.engine, sessionId: record.sessionId } });
           }
-          setPromptQueuePaused(`${record.projectId}:${record.checkpoint.conversationId}`, true);
+          // A failed recovery retires this turn. drainAfterRecovery respects an explicit Stop.
         }
         broadcastToProject(record.projectId, { type: "sessionsChanged" });
       }

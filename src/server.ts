@@ -74,6 +74,7 @@ import "./server/routes/resource-policy.js";
 import "./server/routes/project-owner-transfer.js";
 import "./server/routes/preferences.js";
 import "./server/routes/provider-profiles.js";
+import { startDeliveryAlerts } from "./server/delivery-alerts.js";
 import "./server/routes/automation-tags.js";
 import "./server/routes/automation-executions.js";
 import "./server/routes/routing.js";
@@ -202,6 +203,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`Joint Bob listening on http://${bindHost}:${listeningPort}`);
     void browserRuntime().ready().catch(error => console.warn("Browser profile recovery failed", error));
     reconcileUpdateJobs();
+    startDeliveryAlerts();
     startUpdateScheduler();
     startHarnessUpdateScheduler();
     startKnowledgeCleanupScheduler();

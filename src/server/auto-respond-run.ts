@@ -51,7 +51,7 @@ export async function runAutoResponder(input: AutoRespondRunInput): Promise<stri
   });
   try {
     const runInput = { ...input, signal, onStep: (step: string) => { if (!signal.aborted) input.onStep(step); } };
-    const run = withAutomationProfile({ accountId, profileId: providerProfileId ?? null, ...(providerPoolId ? { poolId: providerPoolId } : {}) }, () => executeAutoResponder(runInput, stopped, onStarted));
+    const run = withAutomationProfile({ preferredModels: input.config.preferredModels, accountId, profileId: providerProfileId ?? null, ...(providerPoolId ? { poolId: providerPoolId } : {}) }, () => executeAutoResponder(runInput, stopped, onStarted));
     // Cleanup still runs inside the throwaway session, but the conversation need not wait for it.
     return await Promise.race([run, stopped]);
   } finally {
@@ -74,20 +74,31 @@ async function executeAutoResponder(input: AutoRespondRunInput, stopped: Promise
   if (!adapter.runtime) throw new Error(`${adapter.label} cannot run the auto responder`);
   const runtime = await getHarnessRuntime(input.config.harnessId as never);
   cancelled();
-  const session = await runtime.open({ projectId: input.projectId, cwd: input.cwd, sessionId: internalSessionId(), conversationId: input.conversationId, ...(input.accountIds ? { accountIds: input.accountIds } : {}) });
+  let session = await runtime.open({ projectId: input.projectId, cwd: input.cwd, sessionId: internalSessionId(), conversationId: input.conversationId, ...(input.accountIds ? { accountIds: input.accountIds } : {}) });
   const events: string[] = [];
-  const unsubscribeText = session.subscribe((event: HarnessEvent) => {
+  const observe = (event: HarnessEvent) => {
     if (event.type === "agent_start") events.length = 0;
     if (event.type === "textDelta" && typeof event.text === "string") events.push(event.text);
     if (event.type === "toolStart") input.onStep(String(event.toolName));
-  });
+  };
+  let unsubscribeText=session.subscribe(observe);
+  const change=async (engine:string)=>{
+    cancelled();
+    const next=await (await getHarnessRuntime(engine)).open({projectId:input.projectId,cwd:input.cwd,sessionId:internalSessionId(),conversationId:input.conversationId,accountIds:input.accountIds});
+    unsubscribeText();
+    session.dispose();
+    session=next;
+    unsubscribeText=session.subscribe(observe);
+    if(!input.config.useTools) await session.setTools([]);
+    return {session,context:""};
+  };
   let unsubscribeEnd: (() => void) | undefined;
   try {
     cancelled();
     const base = session.settings();
     const settings: HarnessModelSettings = { ...base, provider: input.config.provider, modelId: input.config.modelId, reasoning: input.config.thinkingLevel };
     if (!input.config.useTools) settings.enabledTools = [];
-    const turn = await prepareBackgroundTurn({ ...input, harnessId: input.config.harnessId as never, runtime, session, settings });
+    const turn = await prepareBackgroundTurn({ ...input, change, harnessId: input.config.harnessId as never, runtime, session, settings });
     cancelled();
     // With tools off the responder only judges text; a harness that cannot turn its tools off cannot run that way.
     if (!input.config.useTools) await session.setTools([]);

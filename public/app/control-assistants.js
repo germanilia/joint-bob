@@ -32,7 +32,7 @@ function button(label, testid, onClick, className = "ghost compact") {
   const node = el("button", className, label);
   node.type = "button";
   node.dataset.testid = testid;
-  node.addEventListener("click", () => Promise.resolve(onClick()).catch((error) => toast.error(error.message)));
+  node.addEventListener("click", event => Promise.resolve(onClick(event)).catch((error) => toast.error(error.message)));
   return node;
 }
 
@@ -129,7 +129,29 @@ function renderCard(card) {
       event.stopPropagation();
       deleteAssistant(card).catch((error) => toast.error(error.message));
     });
-    head.append(remove);
+    const poolButton=button("Pool","assistant-pool",async event=>{
+      event.stopPropagation();
+      try {
+        const [{assistants},{pools},{modelOrder}]=await Promise.all([api("/api/personal-assistants"),api("/api/provider-profiles/pools"),import("./model-order.js")]);
+        const assistant=assistants.find(a=>a.id===card.id);
+        if(!assistant)throw new Error("Local assistant not found");
+        const dialog=document.createElement("dialog");
+        const select=document.createElement("select");
+        select.append(new Option("Inherit", ""),...pools.map(p=>new Option(p.name,p.id)));
+        select.value=assistant.executionSettings?.providerPoolId??"";
+        const entries=structuredClone(assistant.executionSettings?.preferredModels??[]);
+        dialog.append(el("h3","",card.name+" · Pool"),select,modelOrder(entries),button("Save","assistant-pool-save",async()=>{
+          try{
+            await api("/api/personal-assistants/"+assistant.id+"/pool",{method:"PUT",body:JSON.stringify({providerPoolId:select.value||null,preferredModels:entries})});
+            dialog.close();
+          }catch(error){toast.error(error.message);}
+        }),button("Cancel","assistant-pool-cancel",()=>dialog.close()));
+        dialog.onclose=()=>dialog.remove();
+        document.body.append(dialog);
+        dialog.showModal();
+      }catch(error){toast.error(error.message);}
+    });
+    head.append(poolButton,remove);
   }
 
   const has = el("div", "control-asst-has");

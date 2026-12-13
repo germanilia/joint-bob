@@ -2,6 +2,8 @@
 // Auto leaves the choice to Bob's routing. The choices come from the team machine's catalog.
 import { makeNode, makeButton } from './relay-ui.js';
 
+import {api} from "./api.js";
+import {modelOrder} from "./model-order.js";
 const AUTO = '';
 
 function fillModels(model, effort, harness, chosen) {
@@ -26,6 +28,14 @@ function fieldBox(labelText, control, extraClass = '') {
 /** Reusable harness/model/effort editor for one member (used in Members & Work and Settings → Agents). */
 export function memberAgentEditor(agent, harnesses, save, fail, { showIdentity = true } = {}) {
   const current = agent.profile?.executionSettings ?? null;
+  const order=structuredClone(current?.preferredModels??[]);
+  const pool=makeNode("select");
+  pool.append(new Option("Inherit",""));
+  if(current?.providerPoolId) pool.append(new Option("Saved pool",current.providerPoolId,true,true));
+  api("/api/provider-profiles/pools").then(({pools})=>{
+    pool.replaceChildren(new Option("Inherit",""),...pools.filter(p=>p.automationSelectable || p.id===current?.providerPoolId).map(p=>new Option(p.name,p.id)));
+    pool.value=current?.providerPoolId??"";
+  }).catch(fail);
   const readyHarnesses = harnesses.filter(item => item.ready);
   const row = makeNode('div', `team-agent-row${showIdentity ? '' : ' is-embedded'}`);
   row.dataset.testid = `team-agent-${agent.role}`;
@@ -84,10 +94,17 @@ export function memberAgentEditor(agent, harnesses, save, fail, { showIdentity =
   const currentSig = () => (harness.value === AUTO ? AUTO : `${harness.value}|${model.value}|${effort.value}`);
 
   const saveButton = makeButton('Save', 'team-agent-save', () => Promise.resolve().then(() => {
-    if (harness.value === AUTO) return save(agent.role, null);
+    const assignment={providerPoolId:pool.value||null,preferredModels:order};
+    if (harness.value === AUTO) {
+      if(!pool.value&&!order.length) return save(agent.role,null);
+      const first=readyHarnesses.find(h=>h.models?.length);
+      if(!first) throw new Error("Choose an available harness");
+      const model=first.models[0];
+      return save(agent.role,{...assignment,harnessId:first.harnessId,provider:model.provider,modelId:model.modelId,reasoning:"default"});
+    }
     const [provider, ...rest] = model.value.split('|');
     if (!rest.length || !effort.value) throw new Error(`Choose a model and effort for /${agent.role}.`);
-    return save(agent.role, { harnessId: harness.value, provider, modelId: rest.join('|'), reasoning: effort.value });
+    return save(agent.role, { ...assignment, harnessId: harness.value, provider, modelId: rest.join('|'), reasoning: effort.value });
   }).catch(fail));
 
   const picked = () => harnesses.find(item => item.harnessId === harness.value);
@@ -127,7 +144,7 @@ export function memberAgentEditor(agent, harnesses, save, fail, { showIdentity =
 
   const grid = makeNode('div', 'team-agent-grid');
   grid.append(harnessWrap, modelWrap, effortWrap, autoNote, saveButton);
-  row.append(top, grid);
+  row.append(top, grid, fieldBox("Pool",pool),modelOrder(order,harnesses.flatMap(h=>h.models??[])));
   return row;
 }
 

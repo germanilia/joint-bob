@@ -364,6 +364,11 @@ function currentSettings(connection: HarnessChatConnection): QueuedSettings {
 }
 function selectedHarness(settings: QueuedSettings): HarnessId { return settings.harnessId ?? harnessForProvider(settings.provider).id; }
 
+import { queuePauseReason } from "../prompt-queue.js";
+import { runOrderedPool, fixedPrompt, retryDelivery } from "./ordered-pool.js";
+import { alertEpisode, reliabilityDatabase, turnAttempts, latestPoolAttempts } from "../provider-profiles/pool-health.js";
+import type { PreferredModel } from "../provider-profiles/preferred-models.js";
+export interface TurnSubscriptionPool { preferredModels?: PreferredModel[] }
 export interface TurnSubscriptionPool { id: string; name: string; nodeName?: string; clusterName?: string; harnessId: HarnessId; fallbackModels: Partial<Record<string, string>>; candidates: PoolProfileContext[]; sameProviderOnly: boolean; routedModelOnly?: boolean }
 export function profileProviderForRuntime(provider: string, engine?: HarnessId): ProfileProvider | undefined {
   if (engine === "codex") return "codex";
@@ -380,17 +385,18 @@ interface SubscriptionPoolRequest {
   /** An automation that names its own profile never runs on a pool. */
   fixedProfile: boolean;
   poolId?: string | null;
+  preferredModels?: PreferredModel[];
 }
 /** A cluster's pool as the turn uses it; nothing when no member of it can run this agent. */
 function clusterTurnPool(db: DatabaseSync, localNodeId: string, assignment: ClusterSubscriptionPoolAssignment, engine: HarnessId): TurnSubscriptionPool | undefined {
   if (!assignment.manifest) return undefined;
-  const members = assignment.manifest.members.filter((member) => poolMemberCompatible(engine, member.provider, assignment.poolOwnerNodeId === localNodeId));
+  const members = assignment.manifest.members.filter((member) => poolMemberCompatible(engine, member.provider, assignment.poolOwnerNodeId === localNodeId, Boolean(assignment.manifest!.preferredModels)));
   if (!members.length) return undefined;
   const host = getMembershipSnapshot(db, assignment.clusterId).body.members.find(member => member.nodeId === assignment.poolOwnerNodeId);
   if (!host) throw new Error(`Missing verified member descriptor for ${assignment.poolOwnerNodeId}`);
   return { id: assignment.poolId, name: assignment.manifest.name, nodeName: host.name, clusterName: getSharingCluster(db, assignment.clusterId).name, harnessId: engine, fallbackModels: assignment.manifest.fallbackModels, sameProviderOnly: engine === "claude" || engine === "kiro" || engine === "codex" || engine === "antigravity",
     candidates: members.map((member) => ({ profileId: member.profileId, provider: member.provider, label: member.label,
-      poolId: assignment.poolId, clusterId: assignment.clusterId, poolOwnerNodeId: assignment.poolOwnerNodeId })) };
+      poolId: assignment.poolId, clusterId: assignment.clusterId, poolOwnerNodeId: assignment.poolOwnerNodeId })), preferredModels: assignment.manifest.preferredModels };
 }
 /**
  * The pool of a cluster or relay this machine belongs to, for a turn nothing else covers on
@@ -409,6 +415,22 @@ async function memberPoolWithoutSignIn(db: DatabaseSync, localNodeId: string, en
   return undefined;
 }
 export async function resolveSubscriptionPool(request: SubscriptionPoolRequest): Promise<TurnSubscriptionPool | undefined> {
+  const resolved = await selectedSubscriptionPool(request);
+  if (request.preferredModels?.length) {
+    if (!resolved) {
+      if (!request.accountId || request.fixedProfile || clusterOfAssistantsProject(request.projectId))
+        throw new Error("An ordered model list requires an accessible pool");
+      const {listAccessibleProviderProfiles}=await import("../provider-profiles/store.js");
+      const profiles=listAccessibleProviderProfiles(request.accountId,request.usage);
+      if (!profiles.length) throw new Error("No accessible profiles for this model list");
+      return {id:"inline:"+request.accountId,name:"Inline",harnessId:request.engine,preferredModels:request.preferredModels,
+        fallbackModels:{},sameProviderOnly:false,candidates:profiles.map(profile=>({profile,profileId:profile.id,provider:profile.provider,label:profile.label,poolId:"inline:"+request.accountId}))};
+    }
+    return { ...resolved, preferredModels:request.preferredModels, fallbackModels:{} };
+  }
+  return resolved;
+}
+async function selectedSubscriptionPool(request: SubscriptionPoolRequest): Promise<TurnSubscriptionPool | undefined> {
   const { engine, accountId, usage } = request;
   // A cluster assistant's turn runs only on its cluster's subscriptions (provider-profiles/cluster-assistant-subscriptions.ts).
   const assistantCluster = clusterOfAssistantsProject(request.projectId);
@@ -431,6 +453,7 @@ export async function resolveSubscriptionPool(request: SubscriptionPoolRequest):
     if (request.poolId && request.poolId !== assignment.poolId) throw new Error("This project requires its cluster subscription pool; the automation selected a different pool");
     if (pool && request.fixedProfile && usage === "automation") throw new Error("This project requires a cluster subscription pool; an automation cannot use a standalone profile here");
     if (pool) return pool;
+    if (request.preferredModels?.length) throw new Error("The mandatory cluster pool has no available member");
   }
   if (assistantCluster && (request.fixedProfile || !preferred || !accountId)) throw new Error(clusterSubscriptionMissing(db, assistantCluster));
   if (request.fixedProfile) return undefined;
@@ -448,7 +471,15 @@ export async function resolveSubscriptionPool(request: SubscriptionPoolRequest):
     : !choice && usage === "automation" ? automationFallbackPool(engine === "pi" ? ["pi", preferred] : [preferred], scope) : undefined;
   // Nothing was chosen for this turn: a machine with no sign-in of its own still has its cluster's pool.
   if (!pool) return choice || assistantCluster ? undefined : memberPoolWithoutSignIn(db, local.id, engine, accountId);
-  const profiles = poolCandidates(pool, preferred).filter((profile) => poolMemberCompatible(engine, profile.provider));
+  const profiles = poolCandidates(pool, preferred).filter((profile) => poolMemberCompatible(engine, profile.provider,true,Boolean(pool.preferredModels)));
+  if (pool.preferredModels && profiles.length) {
+    const candidates = pool.members.flatMap(({profileId}) => {
+      const profile = profiles.find(profile => profile.id === profileId);
+      return profile ? [{profileId, provider:profile.provider, label:profile.label, poolId:pool.id, profile}] : [];
+    });
+    return {id:pool.id, name:pool.name, nodeName:local.name, harnessId:engine, candidates,
+      preferredModels:pool.preferredModels, fallbackModels:pool.fallbackModels, sameProviderOnly:false};
+  }
   if (!profiles.length) return undefined;
   return { id: pool.id, name: pool.name, nodeName: local.name, harnessId: engine, fallbackModels: pool.fallbackModels, sameProviderOnly: engine === "claude" || engine === "kiro" || engine === "codex" || engine === "antigravity",
     candidates: profiles.map((profile) => ({ profileId: profile.id, provider: profile.provider, label: profile.label, poolId: pool.id, profile })) };
@@ -477,13 +508,13 @@ function resolveTurnSubscriptionPool(connection: HarnessChatConnection, queued: 
     engine, provider,
     projectId: connection.project.id, workspaceId: connection.project.type!, conversationId: connection.conversationId,
     accountId: queued.automationProfile?.accountId ?? actingAccount()?.accountId ?? queued.author?.accountId ?? connection.author?.accountId,
-    usage: queued.automationProfile ? "automation" : "interactive", fixedProfile: Boolean(queued.automationProfile?.profileId), poolId: queued.automationProfile?.poolId,
+    usage: queued.automationProfile ? "automation" : "interactive", fixedProfile: Boolean(queued.automationProfile?.profileId), poolId: queued.automationProfile?.poolId ?? queued.settings?.providerPoolId, preferredModels: queued.automationProfile?.preferredModels ?? queued.settings?.preferredModels,
   });
 }
 /** The pool a turn an update interrupted resumes on: the choice of the account it runs as (see recoverChat). */
 export function resolveRecoverySubscriptionPool(shared: SharedHarnessSession, workspaceId: string, automation?: AutomationProfileContext): Promise<TurnSubscriptionPool | undefined> {
   return resolveSubscriptionPool({ engine: shared.engine, provider: shared.session.settings().provider, projectId: shared.projectId, workspaceId,
-    conversationId: shared.conversationId, accountId: automation?.accountId ?? actingAccount()?.accountId, usage: automation ? "automation" : "interactive", fixedProfile: Boolean(automation?.profileId), poolId: automation?.poolId });
+    conversationId: shared.conversationId, accountId: automation?.accountId ?? actingAccount()?.accountId, usage: automation ? "automation" : "interactive", fixedProfile: Boolean(automation?.profileId), poolId: automation?.poolId, preferredModels: automation?.preferredModels });
 }
 
 const POOL_CONTINUATION_PROMPT = "The subscription account this turn was running on reached its usage limit or lost its sign-in, so the turn moved to another account in the pool. Continue from where it stopped; do not repeat completed side effects.";
@@ -562,7 +593,10 @@ async function preferPiProfilesWithModel(pool: TurnSubscriptionPool, { provider,
  * over mid-turn gets a continuation prompt instead of the original, which already ran.
  */
 export async function promptOnSubscriptionPool(session: HarnessSession, pool: TurnSubscriptionPool, initial: HarnessModelSettings,
-  settingsFor: (candidate: PoolProfileContext) => HarnessModelSettings, input: HarnessPrompt, announce: (candidate: PoolProfileContext) => void): Promise<void> {
+  settingsFor: (candidate: PoolProfileContext) => HarnessModelSettings, input: HarnessPrompt, announce: (candidate: PoolProfileContext) => void, options?: Pick<Parameters<typeof runOrderedPool>[4],"request"|"signal"|"change"|"report">): Promise<void> {
+  if (pool.preferredModels && !pool.routedModelOnly) return runOrderedPool(session,pool,initial,input,{
+    ...options, piModels:localPiMemberModels, continuation:POOL_CONTINUATION_PROMPT, announce
+  });
   if (!session.checkpointPoolAttempt || !session.restorePoolAttempt) throw new Error("This harness cannot safely retry a subscription pool attempt");
   const candidates = await preferPiProfilesWithModel(pool, initial);
   let attempts = 0;
@@ -662,7 +696,7 @@ export function refreshHarnessPromptQueue(connection: HarnessChatConnection): vo
   // Starting is still durable and unclaimed. Reconnecting clients need its text
   // until onStarted transfers the queued bubble into history.
   const prompts = listQueuedPrompts(queueKey(connection)).filter((prompt) => !prompt.systemEventId);
-  publish(connection, { type: "queuedPrompts", prompts: prompts.map((prompt) => {
+  publish(connection, { type: "queuedPrompts", ...(promptQueuePaused(queueKey(connection)) ? {pauseReason:queuePauseReason(queueKey(connection))} : {}), prompts: prompts.map((prompt) => {
     const starting = startingIds.has(prompt.id);
     // A reply the responder wrote keeps its badge, and no name, for a browser that connects while it waits.
     const auto = autoReplyOf(connection.project.id, connection.conversationId, prompt.promptText);
@@ -743,7 +777,7 @@ async function enqueue(connection: HarnessChatConnection, message: string, image
   }
   if (!scheduledAutoRespond) await resetAutoRespondCount(connection.project.id, connection.conversationId);
   if (!scheduledAutoRespond && connection.author && !connection.automationProfile) await releaseCompletionCheck(connection);
-  if (settings) await (await getHarnessRuntime(selectedHarness(settings))).validateSettings(runtimeSettings(settings));
+  if (settings && !settings.providerPoolId && !settings.preferredModels?.length) await (await getHarnessRuntime(selectedHarness(settings))).validateSettings(runtimeSettings(settings));
   const cwd = attachmentCwd(connection);
   const saved = await persistTaskAttachments(cwd, images, files);
   const absolute = saved.map((attachment) => ({ ...attachment, path: path.resolve(cwd, attachment.path) }));
@@ -912,6 +946,7 @@ async function routePromptByDifficulty(connection: HarnessChatConnection, queued
   // Team agents default to Auto mode (executionSettings === null). When a specific model is pinned,
   // queued.settings carries it and the manual check below skips difficulty routing automatically.
   if (queued.systemEventId) return result("internal");
+  if (pool?.preferredModels?.length) return result("pool-order");
   const key = queueKey(connection);
   const state = readRoutingState(key);
   const automationScope = queued.settings ? undefined : queued.automationProfile?.routingScope;
@@ -1141,9 +1176,11 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       return;
     }
     if (teamTurn && (queued.settings?.harnessId !== teamTurn.profile.executionSettings?.harnessId || queued.settings?.provider !== teamTurn.profile.executionSettings?.provider || queued.settings?.modelId !== teamTurn.profile.executionSettings?.modelId)) throw new Error('Team queue settings do not match the configured role');
+    if (teamTurn && (queued.settings?.providerPoolId !== teamTurn.profile.executionSettings?.providerPoolId ||
+      JSON.stringify(queued.settings?.preferredModels)!==JSON.stringify(teamTurn.profile.executionSettings?.preferredModels))) throw new Error("Team pool settings changed before dispatch");
     if (teamTurn && queued.scheduledAutoRespond) throw new Error('Team turns cannot enable automatic responses');
     pool = await resolveTurnSubscriptionPool(connection, queued);
-    if (queued.settings) await applyQueuedSettings(connection, queued.settings, Boolean(pool));
+    if (queued.settings && !pool?.preferredModels?.length) await applyQueuedSettings(connection, queued.settings, Boolean(pool));
     const routing = { pool, pinned: Boolean(teamTurn || queued.automationProfile?.profileId || queued.automationProfile?.poolId && !queued.automationProfile.routingScope), automatic: false };
     const difficulty = await routePromptByDifficulty(connection, queued, routing);
     pool = routing.pool;
@@ -1245,6 +1282,11 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
               ...(assistantSettings && assistantAccountId ? { assistant: { id: assistantSettings.id, accountId: assistantAccountId, team: Boolean(teamTurn), authorAccountId: queued.author?.accountId } } : {}) } });
           checkpointTool = await trackRecoveryTools(queued.id);
           await beforeHarnessStart(connection);
+        } else if (checkpointProcess && pool?.preferredModels) {
+          const {moveTurnRecovery} = await import("../update-recovery.js");
+          await moveTurnRecovery(queued.id, engine, session.id, session.file ?? "", session.settings());
+          if (assistantSettings) recoverAssistantFrom = session.messages.length;
+          await beforeHarnessStart(connection);
         }
         promptSent = true;
       }, onProcess: (pid: number, group?: boolean) => {
@@ -1266,18 +1308,38 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
         if (event.type === "toolStart" && checkpointTool) { checkpointTool(); checkpointTool = undefined; }
         if (event.type === "status") void startQueuedPastBackgroundTasks(connection).catch(promptQueueFailed(connection));
       });
-      if (!pool) await connection.shared.session.prompt(promptInput);
+      const request = queued.requestId ?? queued.id;
+      reliabilityDatabase().prepare("INSERT OR REPLACE INTO attempt_targets VALUES(?,?,?,?)")
+        .run(request,connection.project.id,connection.conversationId,assistantSettings?.id ?? null);
+      const run = async () => {
+      if (!pool) await fixedPrompt(connection.shared.session,promptInput,request,drainStops.get(queueKey(connection))?.signal);
       else {
         const saved = queued.settings ?? readQueueSettings(queueKey(connection));
         // Settings saved while Pi still ran Claude name a model Pi now refuses; the turn starts from the model the session opened on instead.
         // fix: "Model unavailable in Pi: anthropic/claude-sonnet-5-5" on a Pi pool turn (Ido's Mac, 2026-12-09).
         const runnable = saved && selectedHarness(saved) === connection.engine && (connection.engine !== "pi" || piModelAllowed(saved.provider, saved.modelId));
         const initialSettings = runnable ? runtimeSettings(saved) : connection.shared.session.settings();
-        await promptOnSubscriptionPool(connection.shared.session, pool, initialSettings,
+        await promptOnSubscriptionPool(connection.shared.session, {...pool,harnessId:connection.engine}, initialSettings,
           (candidate) => poolCandidateSettings(connection, pool!, candidate, initialSettings, difficulty), promptInput,
-          (candidate) => { if (!queued.systemEventId) announceConnection(connection, queued.id, { pool: { name: pool!.name, nodeName: pool!.nodeName, clusterName: pool!.clusterName }, profile: { label: candidate.label } }); });
+          (candidate) => { if (!queued.systemEventId) announceConnection(connection, queued.id, { pool: { name: pool!.name, nodeName: pool!.nodeName, clusterName: pool!.clusterName }, profile: { label: candidate.label } }); },
+          {request, report: Boolean(teamTurn && !teamTurn.assignment.parentId), signal:drainStops.get(queueKey(connection))?.signal, change:async engine => {
+            await switchHarness(connection,engine,true);
+            const session = connection.shared.session;
+            if (assistantSettings) await session.setTools(filterPersonalAssistantTools(session.tools().filter(t=>t.active).map(t=>t.name),assistantSettings));
+            stopWatchingAnswer?.();
+            stopWatchingAnswer = session.subscribe(event => {
+              if (event.type === "toolStart" && checkpointTool) { checkpointTool(); checkpointTool = undefined; }
+            });
+            const context = connection.handoffContext ?? "";
+            connection.handoffContext = null;
+            return {session,context};
+          }});
         recordQueueSettings(queueKey(connection), currentSettings(connection));
       }
+      };
+      if (queued.systemEventId || queued.bypassGuardian || teamTurn?.assignment.parentId) await run();
+      else await retryDelivery(request,Boolean(queued.automationProfile && !teamTurn),Boolean(teamTurn),run,()=>flags.updatePreparing || promptQueuePaused(queueKey(connection)) || pausedDrains.has(queueKey(connection)));
+
       if (!claimed) throw new Error("Harness did not start the queued prompt");
       if (finishSilentReview) await finishSilentReview();
       outcome = "completed";
@@ -1298,7 +1360,8 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       // when transport failed before onStarted, so it is retired, never replayed.
       const recovering = promptSent && (await getAutoRespond(connection.project.id, connection.conversationId))?.status === "active";
       if (!claimed) {
-        if (!displaced && (queued.systemEventId || recovering)) claimQueuedPrompt(queued.id);
+        const exhausted = error instanceof PoolAttemptFailure && (pool || queued.automationProfile);
+        if (!displaced && (queued.systemEventId || recovering || exhausted && !flags.updatePreparing && !promptQueuePaused(queueKey(connection)))) claimQueuedPrompt(queued.id);
         else resetQueuedPromptAttempt(queued.id);
       }
       if (!displaced && !pausedDrains.has(queueKey(connection)) && !promptQueuePaused(queueKey(connection))) {
@@ -1312,6 +1375,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       }
     } finally {
       stopWatchingAnswer?.();
+      if (!queued.systemEventId) publish(connection,{type:"poolAttempts", queueId:queued.id, attempts:turnAttempts(queued.requestId ?? queued.id)});
       try {
         if (checkpointProcess && completed) {
           const messages = recoverAssistantFrom === undefined ? [] : connection.shared.session.messages.slice(recoverAssistantFrom);
@@ -1697,10 +1761,15 @@ async function drainLoop(connection: HarnessChatConnection): Promise<void> {
     }
     if (next) {
       if (next.systemEventId && Date.now() - (heldCompletions.get(queueKey(connection)) ?? -Infinity) < BACKGROUND_COMPLETION_RETRY_MS) return;
-      try { await dispatch(connection, next); lastPrompt = next; heldCompletions.delete(queueKey(connection)); }
+      try { await dispatch(connection, next); alertEpisode("queue:"+queueKey(connection),false,"Queue moving in "+connection.project.name); lastPrompt = next; heldCompletions.delete(queueKey(connection)); }
       catch (error) {
         if (!next.systemEventId) {
-          throw error;
+          if (error instanceof ConversationOwnershipError || promptQueuePaused(queueKey(connection))) throw error;
+          // A rejected start remains editable. Only advance past a consumed item.
+          if (flags.updatePreparing || listQueuedPrompts(queueKey(connection)).some(item=>item.id===next.id)) throw error;
+          alertEpisode("queue:"+queueKey(connection),true,"Queue item failed in "+connection.project.name+" · "+next.id);
+          if (responder?.status==="active") throw error;
+          continue;
         }
         heldCompletions.set(queueKey(connection), Date.now());
         console.warn("Background completion dispatch failed", error instanceof Error ? error.message.slice(0, 200) : "unknown error");
@@ -2393,7 +2462,7 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
     if (options.socket.readyState !== WebSocket.OPEN) return;
     if (inputs !== inputState() || liveTurn !== shared.liveEvents) continue;
     if (!shared.session.messages.length && transcript.segments.length > 1 && !connection.handoffContext) connection.handoffContext = buildHandoffContext(transcript.messages);
-    send(options.socket, { type: "ready", project: options.project, engine: options.engine, sessionId: shared.session.id, sessionFile: shared.session.file ?? null, messages: opening.messages, ...(opening.earlier ? { earlierMessages: opening.earlier - (browserMessages[0]?.id === "transcript-trimmed" ? 1 : 0), earlierDurationMs: opening.earlierDurationMs } : {}), status: harnessStatus(shared), ownership: options.ownership, executionNodeId: local.id, executionNodeName: local.name, readOnly: options.readOnly, readOnlyReason: options.readOnly ? options.readOnlyReason ?? null : null, conversationId, conversationStartedAt, turnStartedAt: shared.turnStartedAt ?? null, turnConnection: shared.turnInFlight ? shared.turnConnection ?? null : null, scheduled, scheduledTurn: scheduled && shared.scheduledTurn, bobGoal: goal ?? null, autoRespond: autoRespond ?? null, autoRespondDecision: autoDecisionView(connection), autoRespondDefaults: { instructions: DEFAULT_AUTO_RESPOND_INSTRUCTIONS, stopInstructions: DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, maxResponses: 10 }, routing: routing ?? { active: false, mode: routingMode }, conversationCommands, diagnostics, digest: storedDigest(options.project.id, conversationId) ?? null, summaryPolicy: summaryPolicyView(summaryPolicy), guardianReviews: pendingGuardianReviews(options.project.id, conversationId), ...(transcript.segments.length > 1 ? { segments: transcript.segments } : {}) });
+    send(options.socket, { type: "ready", poolAttempts: latestPoolAttempts(options.project.id,conversationId), project: options.project, engine: options.engine, sessionId: shared.session.id, sessionFile: shared.session.file ?? null, messages: opening.messages, ...(opening.earlier ? { earlierMessages: opening.earlier - (browserMessages[0]?.id === "transcript-trimmed" ? 1 : 0), earlierDurationMs: opening.earlierDurationMs } : {}), status: harnessStatus(shared), ownership: options.ownership, executionNodeId: local.id, executionNodeName: local.name, readOnly: options.readOnly, readOnlyReason: options.readOnly ? options.readOnlyReason ?? null : null, conversationId, conversationStartedAt, turnStartedAt: shared.turnStartedAt ?? null, turnConnection: shared.turnInFlight ? shared.turnConnection ?? null : null, scheduled, scheduledTurn: scheduled && shared.scheduledTurn, bobGoal: goal ?? null, autoRespond: autoRespond ?? null, autoRespondDecision: autoDecisionView(connection), autoRespondDefaults: { instructions: DEFAULT_AUTO_RESPOND_INSTRUCTIONS, stopInstructions: DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, maxResponses: 10 }, routing: routing ?? { active: false, mode: routingMode }, conversationCommands, diagnostics, digest: storedDigest(options.project.id, conversationId) ?? null, summaryPolicy: summaryPolicyView(summaryPolicy), guardianReviews: pendingGuardianReviews(options.project.id, conversationId), ...(transcript.segments.length > 1 ? { segments: transcript.segments } : {}) });
     for (const event of shared.liveEvents) send(options.socket, event);
     refreshHarnessPromptQueue(connection);
     // A summary that fell behind while nobody had this open catches up now; one is first written after the next answer.

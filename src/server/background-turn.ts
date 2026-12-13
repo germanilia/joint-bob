@@ -11,6 +11,8 @@ export async function prepareBackgroundTurn(input: {
   runtime: HarnessRuntime; session: HarnessSession; settings: HarnessModelSettings;
   /** False keeps the session's own model: a task with no model of its own was never reconfigured. */
   configure?: boolean;
+  signal?: AbortSignal;
+  change?: (engine:string)=>Promise<{session:HarnessSession;context:string}>;
 }): Promise<{ pooled: boolean; prompt: (prompt: HarnessPrompt) => Promise<void> }> {
   const poolRunner = await import("./harness-chat.js");
   const { runtime, session, settings } = input;
@@ -20,7 +22,7 @@ export async function prepareBackgroundTurn(input: {
     // Node-level helpers such as label icons have no workspace or source conversation.
     projectId: input.projectId, workspaceId: project?.type ?? "", conversationId: input.conversationId ?? session.id,
     accountId: automation?.accountId ?? actingAccount()?.accountId,
-    usage: automation ? "automation" : "interactive", fixedProfile: Boolean(automation?.profileId), poolId: automation?.poolId });
+    usage: automation ? "automation" : "interactive", fixedProfile: Boolean(automation?.profileId), poolId: automation?.poolId, preferredModels: automation?.preferredModels });
   if (!pool) {
     if (input.configure !== false) {
       await runtime.validateSettings(settings);
@@ -33,7 +35,7 @@ export async function prepareBackgroundTurn(input: {
     prompt: prompt => pool
       ? poolRunner!.promptOnSubscriptionPool(session, pool, settings,
         candidate => resolvePoolModelSettings(input.harnessId, candidate.provider, settings, undefined, pool.fallbackModels[candidate.provider]),
-        prompt, () => {})
+        prompt, () => {},{signal:input.signal,change:input.change})
       : session.prompt(prompt),
   };
 }

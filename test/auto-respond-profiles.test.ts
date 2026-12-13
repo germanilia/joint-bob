@@ -54,7 +54,7 @@ test("auto replies persist a responder pool and run with it as the creator", asy
   const output = await runAutoResponder({ ...input, creatorAccountId: owner });
   assert.deepEqual(JSON.parse(output), { accountId: owner, profileId: null, poolId: pool.id });
   await assert.rejects(runAutoResponder({ ...input, creatorAccountId: "viewer" }), /pool/i);
-  assert.throws(() => validateAutoRespondProfile(owner, { ...pinned, harnessId: "kiro" }), /pool/i);
+  assert.doesNotThrow(() => validateAutoRespondProfile(owner, { ...pinned, harnessId: "kiro" }));
   assert.throws(() => validateAutoRespondProfile(owner, { ...pinned, providerProfileId: profile.id }), /pool or a profile/i);
 });
 

@@ -98,6 +98,7 @@ export async function teamAgentReadiness(profile: PersonalAssistant, teamProject
   if (await productionGuard(teamProjectId) !== 'on') return ['Production-capable team work is blocked: enable the production Guardian guard'];
   if (profile.nodeId !== (await getClusterNode()).id) return ['This assistant is on another machine'];
   if (!listLocalUsers().some(user => user.accountId === profile.accountId && !user.disabled)) return ["The assistant's owner account is unavailable"];
+  if (profile.executionSettings?.providerPoolId || profile.executionSettings?.preferredModels?.length) return [];
   if (!profile.executionSettings) {
     // Auto mode (default): let Bob difficulty routing pick the model on this assistant's harness.
     if (!isHarnessId(profile.engine)) return [`Unknown harness "${profile.engine}"`];

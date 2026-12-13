@@ -15,7 +15,7 @@ function automationProfileHarness(provider: ProviderProfile["provider"]): Harnes
   return provider === "openai-codex" ? "pi" : provider;
 }
 
-async function profileModels(profile: ProviderProfile) {
+export async function profileModels(profile: ProviderProfile) {
   switch (profile.provider) {
     case "pi": case "openai-codex": return piAutomationProfileModels(profile);
     case "codex": return (await import("../harnesses/codex/runtime.js")).codexModels(false, profile);

@@ -16,7 +16,7 @@ function fixture(deferred: boolean) {
   const connection = { project: { id: "project" }, conversationId: "conversation", shared: { session: {} } };
   const exports: { drainLoop?: (connection: unknown) => Promise<void> } = {};
   vm.runInNewContext(compiled, {
-    exports, queueKey: () => "project:conversation", getAutoRespond: async () => state,
+    exports, deletedUnderConnection: () => false, alertEpisode: () => {}, queueKey: () => "project:conversation", getAutoRespond: async () => state,
     ensureCurrentSession: async () => {}, pausedDrains: new Set(), promptQueuePaused: () => false,
     harnessTurnBusy: () => false, updateRecoveryPending: async () => false, listQueuedPrompts: () => queue,
     autoCompactBetweenTurns: async () => {}, getSettings: () => ({ autoCompactThreshold: null }),

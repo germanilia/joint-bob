@@ -41,12 +41,13 @@ app.get("/api/control-center/automations/:kind/:id/team-report", route(async (re
   response.json(await automationTeamReportChoice(session(response), kindSchema.parse(request.params.kind), idSchema.parse(request.params.id)));
 }));
 app.put("/api/control-center/automations/:kind/:id/team-report", route(async (request, response) => {
-  const { teamId, chatId = null, instructions = null } = z.object({
+  const { teamId, chatId = null, instructions = null, direct=false } = z.object({
+    direct:z.boolean().optional(),
     teamId: z.string().uuid().nullable(),
     chatId: z.string().regex(/^-?\d{1,20}$/).nullable().optional(),
     instructions: z.string().trim().max(2000).nullable().optional().transform(value => value || null),
   }).strict().parse(request.body);
-  await setAutomationTeamReportChoice(session(response), kindSchema.parse(request.params.kind), idSchema.parse(request.params.id), teamId, chatId, instructions);
+  await setAutomationTeamReportChoice(session(response), kindSchema.parse(request.params.kind), idSchema.parse(request.params.id), teamId, chatId, instructions,direct);
   response.json({ teamId, chatId, instructions });
 }));
 

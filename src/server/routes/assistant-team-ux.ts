@@ -151,12 +151,7 @@ const chiefSetupSchema = z.discriminatedUnion('mode', [
     role: roleSchema.default('chief'),
     instructions: z.string().max(20_000).optional(),
     harnessId: z.string().min(1).max(50).optional(),
-    executionSettings: z.object({
-      harnessId: z.string().min(1).max(50),
-      provider: z.string().min(1).max(100),
-      modelId: z.string().min(1).max(200),
-      reasoning: z.string().min(1).max(100),
-    }).strict().nullable().optional(),
+    executionSettings: executionSettingsSchema.nullable().optional(),
   }).strict(),
 ]);
 

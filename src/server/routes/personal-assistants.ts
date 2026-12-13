@@ -1,3 +1,4 @@
+import { preferredModelsSchema, type PreferredModel } from "../../provider-profiles/preferred-models.js";
 import { asNode } from "../../account-context.js";
 import { z } from "zod";
 import { teamAssignmentDestination, teamConversation, teamAgentReadiness, validateTeamAssignment } from '../../assistant-teams/runtime.js';
@@ -31,7 +32,7 @@ const profileSchema = z.object({
   instructions: z.string().max(20000), allowBrowser: z.boolean().optional(), allowTerminal: z.boolean().optional(),
   mcpServerNames: z.array(z.string().min(1).max(200)).max(100).optional(),
   classifierId: z.enum(["typesafe", "laya"]).optional(),
-  executionSettings: z.object({ harnessId: z.string().min(1).max(50), provider: z.string().min(1).max(100), modelId: z.string().min(1).max(200), reasoning: z.string().min(1).max(100) }).strict().nullable().optional(),
+  executionSettings: z.object({ providerPoolId: z.string().uuid().nullable().optional(), preferredModels: preferredModelsSchema.optional(), harnessId: z.string().min(1).max(50), provider: z.string().min(1).max(100), modelId: z.string().min(1).max(200), reasoning: z.string().min(1).max(100) }).strict().nullable().optional(),
 }).strict();
 import { addRoutingScopeTopic, personalAssistantDatabase, routingScopeTopicIds } from "../../personal-assistants.js";
 import { removeAssistantCapabilities } from "../../assistant-capabilities.js";
@@ -126,6 +127,7 @@ async function validateExecutionSettings(settings: PersonalAssistantExecutionSet
   if (!isHarnessId(settings.harnessId)) throw new Error("Unknown assistant agent");
   const adapter = listHarnesses().find(candidate => candidate.id === settings.harnessId);
   if (!adapter?.runtime) throw new Error("Selected agent is unavailable on this machine");
+  if (settings.providerPoolId || settings.preferredModels?.length) return;
   const runtime = await getHarnessRuntime(settings.harnessId);
   const problems = await runtime.readiness(process.cwd());
   if (problems.length) throw new Error(problems.join("\n"));
@@ -275,8 +277,13 @@ async function processAssistantTurn(accountId: string, entry: AssistantEntry, se
       const project = await asNode(() => getProject(team.projectId));
       if (!project) throw new Error('Team project unavailable');
       const initiator: AuthSession = { ...session, accountId: member.accountId, username: member.username, email: null, homeNodeId: member.homeNodeId };
+      const db=await (await import("../../cluster-v2-store.js")).clusterV2Database();
+      const scheduled=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='automation_executions'").get()
+        && db.prepare("SELECT source_id FROM automation_executions WHERE request_id=? AND source_kind='scheduled'").get(input.requestId);
+      const task=scheduled ? (await import("../../webhooks.js")).getWebhook(db,String(scheduled.source_id)) : undefined;
+      const assignment=task?.creatorAccountId===accountId ? (await import("../automation-profile.js")).automationProfileContext(task) : undefined;
       return browserRuntime().holdForTurn(project.id, destination.sessionId, () =>
-        executeAssistantTurn(accountId, profile, initiator, input, { ...destination, message: input.message, isNew: false }, project, 'assistant', { label: options.label, origin: 'assistant', team: options.team, automationProfile: { accountId, profileId: null } }));
+        executeAssistantTurn(accountId, profile, initiator, input, { ...destination, message: input.message, isNew: false }, project, 'assistant', { label: options.label, origin: 'assistant', team: options.team, automationProfile: assignment ?? { accountId, profileId: null } }));
     }
     if (await teamConversation(entry.projectId, entry.sessionId)) throw new Error('Team assistant requires a team assignment');
     const context = await assistantRoutingContext(accountId, entry, session, true);
@@ -447,6 +454,20 @@ app.post("/api/personal-assistants/:id/turn", async (request, response, next) =>
     if (error instanceof Error && error.message.startsWith("Assistant ")) { sendError(response, 503, error.message); return; }
     next(error);
   }
+});
+app.put("/api/personal-assistants/:id/pool", async (request,response,next)=>{
+  try {
+    const account=actor(response), entry=await visible(account,request.params.id);
+    if(!entry || entry.nodeId && entry.nodeId!==(await getClusterNode()).id) {sendError(response,404,"Local assistant not found");return;}
+    const {providerPoolId,preferredModels}=z.object({providerPoolId:z.string().uuid().nullable(),preferredModels:preferredModelsSchema}).strict().parse(request.body);
+    if(providerPoolId) (await import("../../provider-profiles/pools.js")).getSubscriptionPool(account,providerPoolId);
+    const defaults=(await import("../../settings.js")).getSettings().conversationDefaults[entry.engine];
+    const base=entry.executionSettings??{harnessId:entry.engine,provider:defaults.provider,modelId:defaults.modelId,reasoning:defaults.thinkingLevel};
+    const executionSettings=providerPoolId||preferredModels.length?{...base,providerPoolId,preferredModels}:null;
+    await savePersonalAssistant(account,{...entry,executionSettings},entry.id);
+    announceAssistantChanges();
+    response.json({executionSettings});
+  }catch(error){next(error);}
 });
 app.put("/api/personal-assistants/:id", async (request, response, next) => {
   try {

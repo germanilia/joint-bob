@@ -272,7 +272,7 @@ test("pool metadata and selections replicate only through twin-scoped event type
   const selectionEvent = events.find(({ type }) => type === "provider.poolSelection");
   assert.ok(poolEvent);
   assert.ok(selectionEvent);
-  assert.deepEqual(Object.keys(poolEvent.payload).sort(), ["createdAt", "deleted", "fallbackModels", "id", "members", "name", "originNodeId", "updatedAt", "username"]);
+  assert.deepEqual(Object.keys(poolEvent.payload).sort(), ["createdAt", "deleted", "fallbackModels", "id", "members", "name", "originNodeId", "preferredModels", "updatedAt", "username"]);
   assert.deepEqual(Object.keys(selectionEvent.payload).sort(), ["originNodeId", "poolId", "provider", "scope", "scopeId", "updatedAt", "username"]);
   assert.equal(selectionEvent.payload.poolId, pool.id);
   assert.equal(EVENT_SCOPES["provider.pool"], "twins-only");
