@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.372.2 — 2026-12-13
+
+- **A first load over a slow link sends less:** the app's files go out compressed with Brotli to browsers that accept it, about 16% smaller than gzip. A first load through the Contigos relay sent 1.24 MB gzipped at about 83 KB/s. Each file's Brotli copy is made in the background, so the first request for it still gets gzip and nothing waits.
+- The app's offline copy was missing the two files added for model pools and delivery alerts in 2.372.0. They are back.
+
 ## 2.372.1 — 2026-12-13
 
 - **Repeat page loads over a slow link are faster still:** after 2.372.0 a repeat load through the Contigos relay still took 3–7 s. The editor's files were checked again on every load and sent unzipped (696 KB, 176 KB zipped), and the browser found the page's ~200 modules one level of imports at a time, even from its own cache. The editor's files are now fingerprinted and zipped like the app's, and the page lists every module it imports up front, so the browser starts loading all of them at once.

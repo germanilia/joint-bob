@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import express from "express";
+import { rateLimit } from "express-rate-limit";
 import { gzipStatic } from "../src/server/gzip-static.js";
 
 test("text files are served gzipped to browsers that accept it, and revalidate with their tag", async () => {
@@ -15,6 +16,7 @@ test("text files are served gzipped to browsers that accept it, and revalidate w
   await writeFile(path.join(root, "icon.png"), "png bytes");
   await mkdir(path.join(root, "sub"));
   const app = express();
+  app.use(rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use(gzipStatic(root));
   app.use((_request, response) => { response.status(404).send("fell through"); });
   const server: Server = await new Promise((resolve) => { const started = app.listen(0, "127.0.0.1", () => resolve(started)); });
@@ -42,6 +44,39 @@ test("text files are served gzipped to browsers that accept it, and revalidate w
     assert.equal((await raw("/..%2f..%2fetc%2fpasswd.css")).response.status, 404, "never outside the folder");
     const plain = await fetch(base + "/styles.css", { headers: { "Accept-Encoding": "identity" } });
     assert.equal(plain.status, 404, "a client that does not accept gzip is not served here");
+  } finally {
+    server.close();
+  }
+});
+
+// 2026-12-13: a first load through the Contigos relay sent 1.24 MB gzipped at about 83 KB/s; Brotli is about 16% smaller.
+test("a browser that accepts Brotli gets it once its copy is made in the background, and gzip until then", async () => {
+  const { brotliSettled } = await import("../src/server/compressed-body.js");
+  const { brotliDecompressSync } = await import("node:zlib");
+  const root = await mkdtemp(path.join(os.tmpdir(), "brotli-static-"));
+  const text = Array.from({ length: 400 }, (_, index) => `export const value${index} = "${index.toString(36).repeat(index % 7 + 1)}";\n`).join("");
+  await writeFile(path.join(root, "app.js"), text);
+  const app = express();
+  app.use(rateLimit({ windowMs: 60_000, limit: 1_000 }));
+  app.use(gzipStatic(root));
+  const server: Server = await new Promise((resolve) => { const started = app.listen(0, "127.0.0.1", () => resolve(started)); });
+  try {
+    const port = (server.address() as { port: number }).port;
+    const get = (encodings: string): Promise<{ encoding: string | undefined; etag: string | undefined; bytes: Buffer }> => new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port, path: "/app.js", headers: { "Accept-Encoding": encodings } }, (reply) => {
+        const chunks: Buffer[] = [];
+        reply.on("data", (chunk) => chunks.push(chunk)).on("end", () => resolve({ encoding: reply.headers["content-encoding"], etag: reply.headers.etag, bytes: Buffer.concat(chunks) }));
+      }).on("error", reject);
+    });
+    const first = await get("gzip, deflate, br, zstd");
+    assert.equal(first.encoding, "gzip", "nothing waits for Brotli");
+    await brotliSettled();
+    const second = await get("gzip, deflate, br, zstd");
+    assert.equal(second.encoding, "br");
+    assert.equal(brotliDecompressSync(second.bytes).toString("utf8"), text);
+    assert.ok(second.bytes.length < first.bytes.length, `smaller than gzip (${second.bytes.length} < ${first.bytes.length})`);
+    assert.notEqual(second.etag, first.etag, "each encoding has its own tag");
+    assert.equal((await get("gzip")).encoding, "gzip", "a client without Brotli still gets gzip");
   } finally {
     server.close();
   }
