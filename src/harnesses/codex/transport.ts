@@ -5,6 +5,7 @@ export function connectCodex(
   child: ChildProcessWithoutNullStreams,
   onEvent: (method: string, params: unknown) => void,
   onRequest: (method: string, params: unknown) => Promise<unknown>,
+  timeouts: { initialize?: number } = {},
 ) {
   let nextId = 0, failure: Error | undefined;
   const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
@@ -51,21 +52,23 @@ export function connectCodex(
       child.kill();
     }
   });
-  function request<T>(method: string, params: object): Promise<T> {
+  function request<T>(method: string, params: object, timeoutMs = 30_000): Promise<T> {
     if (failure) return Promise.reject(failure);
     const id = ++nextId;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         fail(new Error(`Codex app-server request timed out: ${method}`));
         child.kill();
-      }, 30_000);
+      }, timeoutMs);
       pending.set(id, { resolve: (value) => resolve(value as T), reject, timer });
       try { send({ id, method, params }); }
       catch (error) { fail(error instanceof Error ? error : new Error(String(error))); }
     });
   }
   return { request, closed, async initialize(experimental = false) {
-    await request("initialize", { clientInfo: { name: "joint-bob", version: "1" }, ...(experimental ? { capabilities: { experimentalApi: true } } : {}) });
+    // On AgentCore the CLI and the app install at run start, so the first answer can take minutes.
+    await request("initialize", { clientInfo: { name: "joint-bob", version: "1" }, ...(experimental ? { capabilities: { experimentalApi: true } } : {}) }, timeouts.initialize ?? 30_000);
     send({ method: "initialized" });
   } };
 }
+

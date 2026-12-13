@@ -39,6 +39,8 @@ import { runPersonalAssistantAutomationTurn } from "./routes/personal-assistants
 import { telegramChatId, telegramText } from "../webhook-telegram.js";
 import { announceWebhookCall } from "../control-center/triggers-observe.js";
 import type { ProjectWorktree } from "../project-worktrees.js";
+import { agentcoreGitFor, runOnAgentcore } from "../agentcore/automation.js";
+import { agentcoreGitInstruction } from "../agentcore/git.js";
 import { automationCleanupInstruction, automationWorktreeInstruction, withAutomationWorktree } from "./automation-worktree.js";
 import { AutomationCommandInterrupted, runAutomationCommandProcess } from "./automation-command.js";
 
@@ -272,7 +274,11 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
   broadcastToProject(project.id, { type: "sessionsChanged" });
   try {
     await attachAutomationSecrets(webhook, webhook.target.projectId, engine, sessionId);
-    await queueConversationPrompt({ projectId: project.id, engine, sessionId, ...prompt });
+    // On AgentCore the agent runs in a microVM holding a git clone of the worktree; the conversation itself stays here.
+    if (webhook.executionTarget === "agentcore" && worktree) {
+      const git = await agentcoreGitFor(project.id, worktree);
+      await runOnAgentcore({ projectId: project.id, sessionId, runId: call.requestId!, worktree, git }, () => queueConversationPrompt({ projectId: project.id, engine, sessionId, ...prompt, message: `${prompt.message}\n\n${agentcoreGitInstruction(git)}` }));
+    } else await queueConversationPrompt({ projectId: project.id, engine, sessionId, ...prompt });
   } catch (error) {
     // The conversation is already listed. It says why it is empty, instead of opening blank.
     recordTurnFailure(activeEngine, activeSessionId, `Webhook "${webhook.name}" could not start this conversation: ${error instanceof Error ? error.message : String(error)}`);

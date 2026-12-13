@@ -1,0 +1,10 @@
+{
+  "name": "joint-bob-agentcore-executor",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Runs one Joint Bob automation's agent process inside an AgentCore Runtime microVM",
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

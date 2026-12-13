@@ -1,4 +1,5 @@
 import { currentRuntime, runtimeExec, spawnInRuntime } from "../../account-runtime.js";
+import { remoteRunFor, spawnRemote, type HarnessStage } from "../../agentcore/runs.js";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { getSettings } from "../../settings.js";
 import path from "node:path";
@@ -33,13 +34,24 @@ export function antigravityEnvironment(environment: NodeJS.ProcessEnv, home?: st
   return result;
 }
 
-export function spawnAntigravity(cwd: string, args: string[], environment: NodeJS.ProcessEnv, home?: string): ChildProcessWithoutNullStreams {
+/** The microVM gets the profile's whole home, or this machine's own Google sign-in files. */
+function remoteStage(home?: string): HarnessStage {
+  // A profile's home also holds its whole conversation history and caches (over a gigabyte): only what signs the CLI in is sent.
+  if (home) return { harness: "antigravity", env: { HOME: "/root/agy-home" }, map: [".gemini/config", ".gemini/antigravity-cli/antigravity-oauth-token", ".gemini/antigravity-cli/installation_id", ".gemini/antigravity-cli/cache"]
+    .map((name) => ({ local: path.join(home, name), remote: path.join("/root/agy-home", name) })) };
+  const folder = antigravitySettings().configPath;
+  return { harness: "antigravity", env: { HOME: "/root" }, map: ["oauth_creds.json", "google_accounts.json", "installation_id"].map((name) => ({ local: path.join(folder, name), remote: `/root/.gemini/${name}` })) };
+}
+
+export function spawnAntigravity(cwd: string, args: string[], environment: NodeJS.ProcessEnv, home?: string, conversation?: { projectId: string; sessionId: string }): ChildProcessWithoutNullStreams {
+  const options = { cwd, env: antigravityEnvironment(environment, home), detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"] };
+  // On AgentCore the CLI runs in the microVM, signed in with the files staged beside it.
+  const remote = conversation && remoteRunFor(conversation.projectId, conversation.sessionId);
+  if (remote) return spawnRemote(remote, "agy", args, options, remoteStage(home));
   const executable = antigravitySettings().executable || "agy";
   const command = home ? "/usr/bin/env" : executable;
   const commandArgs = home ? [`HOME=${home}`, executable, ...args] : args;
-  return spawnInRuntime(currentRuntime(), command, commandArgs, {
-    cwd, env: antigravityEnvironment(environment, home), detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"],
-  });
+  return spawnInRuntime(currentRuntime(), command, commandArgs, options);
 }
 
 export function antigravityRuntimeCommand(args: string[], environment: NodeJS.ProcessEnv, home?: string) {

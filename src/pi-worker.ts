@@ -61,6 +61,21 @@ function hook(key: string, name: string, args: unknown[]): Promise<unknown> {
   });
 }
 
+// Building the model list asks for one provider's credential once per model: thousands of questions. Over a slow link that is minutes,
+// so on AgentCore (which sets this) a question asked in the last few seconds gets the answer already on its way.
+const MODEL_ANSWER_MS = Number(process.env.JOINT_BOB_PI_ANSWER_CACHE_MS || 0);
+const recentAnswers = new Map<string, { at: number; answer: Promise<unknown> }>();
+function recentHook(key: string, name: string, args: unknown[]): Promise<unknown> {
+  if (!MODEL_ANSWER_MS) return hook(key, name, args);
+  const id = `${key}:${name}:${JSON.stringify(args)}`;
+  const known = recentAnswers.get(id);
+  if (known && Date.now() - known.at < MODEL_ANSWER_MS) return known.answer;
+  const answer = hook(key, name, args);
+  recentAnswers.set(id, { at: Date.now(), answer });
+  answer.catch(() => recentAnswers.delete(id));
+  return answer;
+}
+
 function state(handle: PiSessionHandle, full: boolean) {
   const session = handle.session;
   const usage = session.getContextUsage();
@@ -104,9 +119,9 @@ async function open(key: string, inputs: PiCoreInputs) {
     guardian: async (logical, request) => await hook(key, "guardian", [logical, request]) as Awaited<ReturnType<NonNullable<PiCoreHooks["guardian"]>>>,
   };
   const models = await createSessionModelRuntime(
-    async (provider) => await hook(key, "modelCredential", [provider]) as Credential | undefined,
-    async () => await hook(key, "modelCredentialList", []) as Array<{ providerId: string; type: Credential["type"] }>,
-    async () => await hook(key, "modelProfileIsolated", []) as boolean,
+    async (provider) => await recentHook(key, "modelCredential", [provider]) as Credential | undefined,
+    async () => await recentHook(key, "modelCredentialList", []) as Array<{ providerId: string; type: Credential["type"] }>,
+    async () => await recentHook(key, "modelProfileIsolated", []) as boolean,
   );
   const handle = await createCoreSession(models, inputs, hooks);
   sessions.set(key, handle);

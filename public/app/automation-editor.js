@@ -43,7 +43,7 @@ const EXECUTION_MODES = {
 };
 const TABS = [["setup", "Setup"], ["trigger", "Trigger"], ["run", "Run"], ["context", "Context"], ["history", "History"]];
 const INPUT_KEYS = ["trigger", "executionMode", "name", "target", "context", "enabled", "tags", "model", "reasoning", "titleTemplate", "secretAccountIds", "providerProfileId", "providerPoolId", "preferredModels", "routingScope",
-  "bypassGuardian", "markForReview", "hideFromHistory", "preserveFiles", "runInWorktree", "cleanupAfterRun", "autoRespond", "pauseOnFailure", "maxConcurrent", "maxQueued", "schedule", "attachments", "senders"];
+  "bypassGuardian", "markForReview", "hideFromHistory", "preserveFiles", "runInWorktree", "cleanupAfterRun", "executionTarget", "autoRespond", "pauseOnFailure", "maxConcurrent", "maxQueued", "schedule", "attachments", "senders"];
 const NO_TAGS = { managedTagIds: [], manualTags: [] };
 const BADGE_TONES = { ok: "ok", succeeded: "ok", delivered: "ok", failed: "bad", refused: "bad" };
 
@@ -689,3 +689,4 @@ export async function openAutomationEditor({ item = null, projectId = null, node
   await fillAll();
   showTab("setup");
 }
+

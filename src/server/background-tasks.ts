@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { setTimeout as delay } from "node:timers/promises";
-import { readActiveConversationTaskIds, readBackgroundTaskIdentity, readBackgroundTasks, readPersistedBackgroundTask, type TaskCursor } from "../background-tasks.js";
+import { readActiveConversationTaskIds, readBackgroundTaskIdentity, readBackgroundTasks, readPersistedBackgroundTask, type BackgroundTask, type TaskCursor } from "../background-tasks.js";
+import { remoteRunFor, type RemoteRun } from "../agentcore/runs.js";
 import { getClusterNode } from "../cluster.js";
 import { conversationPrivacy, privateConversationMayTravel, privateConversationVisible } from "../conversation-privacy.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
@@ -116,11 +117,29 @@ async function stopAccountProcesses(projectId: string, groupId: unknown): Promis
   if (runtime) await stopRuntimeTaskGroup(runtime, groupId);
 }
 
+/** A conversation running in an AgentCore microVM: its tasks live there, and the supervisor there answers as this one would. */
+async function remoteTaskOperation(remote: RemoteRun, command: BackgroundTaskCommand, identities: string[], node: { id: string; name: string }): Promise<unknown> {
+  try {
+    if (command.action === "list") {
+      const stored = await remote.link.rpc("task-op", { action: "list", identities, limit: command.limit, before: command.before }) as { tasks: BackgroundTask[]; nextCursor: TaskCursor | null };
+      return { tasks: stored.tasks.map((value) => publicTask({ ...value }, node)), node: { nodeId: node.id, nodeName: node.name, supported: true, available: true, nextCursor: stored.nextCursor } } satisfies ListResult;
+    }
+    // One AgentCore frame holds 64 KB, and the chunk travels base64: ask for what fits.
+    const result = await remote.link.rpc("task-op", { ...command, ...(command.action === "output" ? { limit: Math.min(command.limit, 32768) } : {}), identities });
+    return command.action === "output" ? outputSchema.parse(result) : publicTask(result as Record<string, unknown>, node);
+  } catch (error) {
+    if (error instanceof TaskRequestError) throw error;
+    throw error instanceof Error && /not found/i.test(error.message) ? new TaskRequestError(404, "Background task not found") : new TaskRequestError(503, "Background task supervisor is unavailable");
+  }
+}
+
 export async function localBackgroundTaskOperation(commandInput: BackgroundTaskCommand, callerNodeId?: string): Promise<unknown> {
   const command = backgroundTaskCommandSchema.parse(commandInput);
   const { identities } = await projectScope(command, callerNodeId);
   const node = await getClusterNode();
   const data = resolveDataDirectory();
+  const remote = remoteRunFor(command.projectId, command.conversationId);
+  if (remote) return remoteTaskOperation(remote, command, identities, node);
   if (command.action === "list") {
     const stored = readBackgroundTasks(data, identities, command.limit, command.before);
     let live = true;

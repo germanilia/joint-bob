@@ -98,7 +98,7 @@ export async function streamAnswer(answer: Response, response: http.ServerRespon
 
 /** A placeholder lasts as long as one long Claude turn can; the relay also re-checks the machine on every request. */
 const LEASE_MS = 6 * 60 * 60_000;
-interface Lease { context: PoolProfileContext; provider: ProxiedProvider; expires: number }
+interface Lease { context?: PoolProfileContext; provider: ProxiedProvider; expires: number; direct?: { access: string; origin?: string } }
 /** Placeholder token → the pool member it stands for. A placeholder only works on this machine's loopback proxy. */
 const leases = new Map<string, Lease>();
 const memberLeases = new Map<string, string>();
@@ -266,10 +266,13 @@ async function proxyToRelay(request: http.IncomingMessage, response: http.Server
   let answer: Response;
   try {
     // The harness keeps this request open while the relay is waited for; stopping the turn closes it.
-    answer = await relayAnswer(lease.context, { path: request.url ?? "/", headers: forwardedHeaders(Object.entries(request.headers)), body: body.toString("base64") }, abort.signal);
+    const forwarded = { path: request.url ?? "/", headers: forwardedHeaders(Object.entries(request.headers)), body: body.toString("base64") };
+    answer = lease.direct
+      ? await forwardToProvider(lease.provider, lease.direct.access, forwarded, abort.signal, lease.direct.origin)
+      : await relayAnswer(lease.context!, forwarded, abort.signal);
   } catch {
     if (abort.signal.aborted) return;
-    refuse(response, 503, relayUnreachable(lease.context, lease.context.label));
+    refuse(response, 503, lease.context ? relayUnreachable(lease.context, lease.context.label) : "The model provider could not be reached");
     return;
   }
   await streamAnswer(answer, response);
@@ -325,3 +328,18 @@ export async function relayProxyCredential(profile: ProviderProfile, context: Po
   return { type: "oauth" as const, access, refresh: "" as const, expires: lease.expires,
     proxyBaseUrl: profile.provider === "claude" ? base : `${base}/backend-api` };
 }
+
+/**
+ * A turn that runs in another machine (an AgentCore microVM) must not hold the sign-in. It gets a placeholder and the
+ * address of this loopback proxy, which is tunnelled to it, and the proxy puts the real token on each model request.
+ */
+export async function directProxyCredential(access: string, provider: ProxiedProvider = "claude", origin?: string): Promise<{ placeholder: string; baseUrl: string }> {
+  const port = await modelProxyPort();
+  const placeholder = placeholderToken(provider);
+  leases.set(placeholder, { provider, expires: Date.now() + LEASE_MS, direct: { access, origin } });
+  const base = `http://127.0.0.1:${port}`;
+  return { placeholder, baseUrl: provider === "claude" ? base : `${base}/backend-api` };
+}
+
+/** The loopback proxy's port; a process in a microVM is given a tunnel to it. */
+export function modelProxyPort(): Promise<number> { return startProxy(); }

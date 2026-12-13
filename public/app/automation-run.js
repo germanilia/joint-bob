@@ -43,7 +43,10 @@ export function createRunTab(ctx) {
   let sources = null;
   const worktree = switchRow("Fresh worktree each run", "Starts from origin/main in a temporary worktree and removes it after the run. Each run starts its own conversation.", "automation-worktree");
   const preserve = switchRow("Keep files between runs", "Leaves the run's files in place for the next run. Only without a fresh worktree.", "automation-preserve-files");
-  const where = card("Where and with what", "", kind.element, conversationField, assistantNote, grid, worktree.row, preserve.row);
+  const executionTarget = select();
+  executionTarget.replaceChildren(new Option("This machine", "local"), new Option("AgentCore (cloud)", "agentcore"));
+  const executionTargetField = field("Runs on", executionTarget, "automation-execution-target", "AgentCore needs a fresh worktree. Sign-ins and pools come from this machine.");
+  const where = card("Where and with what", "", kind.element, conversationField, assistantNote, grid, worktree.row, preserve.row, executionTargetField);
 
   // Around the run
   const cleanup = switchRow("Clean up after run", "Removes the isolated worktree and its downloads, attachments and generated files after success or failure. Keeps run metadata and logs. Files outside the worktree are not removed.", "automation-cleanup-after-run");
@@ -267,7 +270,7 @@ export function createRunTab(ctx) {
     pool.element.hidden = isCommand;
     profileField.hidden = isCommand || isAssistant || pool.select.value !== "none";
     harness.disabled = isCommand || isConversation || isAssistant;
-    for (const node of [harnessField, modelField, reasoningField, preserve.row]) node.hidden = isCommand || isAssistant;
+    for (const node of [harnessField, modelField, reasoningField, preserve.row, executionTargetField]) node.hidden = isCommand || isAssistant;
     for (const node of [markForReview.row, hideFromHistory.row, bypass.row, autoReply]) node.hidden = isCommand;
     if (cleanup.input.checked) {
       worktree.input.checked = true;
@@ -362,6 +365,7 @@ export function createRunTab(ctx) {
       worktree.input.checked = item?.runInWorktree ?? (ctx.state.executionMode !== "command");
       preserve.input.checked = item?.preserveFiles ?? false;
       cleanup.input.checked = item?.cleanupAfterRun ?? false;
+      executionTarget.value = item?.executionTarget ?? "local";
       pauseOnFailure.input.checked = item?.pauseOnFailure ?? false;
       maxConcurrent.value = String(item?.maxConcurrent || RUNS_AT_ONCE);
       maxQueued.value = String(item?.maxQueued || RUNS_WAITING);
@@ -384,7 +388,7 @@ export function createRunTab(ctx) {
         return {
           target: { kind: "project", projectId },
           model: null, reasoning: null, providerProfileId: null, providerPoolId: null, routingScope: null,
-          runInWorktree: worktree.input.checked, cleanupAfterRun: cleanup.input.checked, preserveFiles: false, bypassGuardian: false,
+          runInWorktree: worktree.input.checked, cleanupAfterRun: cleanup.input.checked, executionTarget: "local", preserveFiles: false, bypassGuardian: false,
           markForReview: false, hideFromHistory: false, pauseOnFailure: pauseOnFailure.input.checked, maxConcurrent: limitOf(maxConcurrent, RUNS_AT_ONCE), maxQueued: limitOf(maxQueued, RUNS_WAITING),
           autoRespond: null,
         };
@@ -416,7 +420,7 @@ export function createRunTab(ctx) {
       if (target.kind === "project" && !target.engine && (chosenModel || chosenReasoning)) target.engine = ctx.state.options.harnesses[0]?.id;
       return {
         target, model: chosenModel, reasoning: chosenReasoning, routingScope, ...assignment,
-        runInWorktree: worktree.input.checked, cleanupAfterRun: cleanup.input.checked, preserveFiles: preserve.input.checked, bypassGuardian: bypass.input.checked,
+        runInWorktree: worktree.input.checked, cleanupAfterRun: cleanup.input.checked, executionTarget: picked === "assistant" ? "local" : executionTarget.value, preserveFiles: preserve.input.checked, bypassGuardian: bypass.input.checked,
         markForReview: markForReview.input.checked, hideFromHistory: hideFromHistory.input.checked, pauseOnFailure: pauseOnFailure.input.checked, maxConcurrent: limitOf(maxConcurrent, RUNS_AT_ONCE), maxQueued: limitOf(maxQueued, RUNS_WAITING),
         autoRespond: readAutoReply(),
       };
@@ -450,3 +454,4 @@ export function createRunTab(ctx) {
     },
   };
 }
+

@@ -298,7 +298,7 @@ class AntigravitySession implements HarnessSession {
     }
     assertClusterResourceSupport(this.options.projectId);
     const args = getSettings().strictResourceIsolation ? ["acp", "--include-default-customizations=false"] : ["acp"];
-    this.child = spawnAntigravity(this.options.cwd, args, env, this.profile ? env.HOME : undefined);
+    this.child = spawnAntigravity(this.options.cwd, args, env, this.profile ? env.HOME : undefined, { projectId: this.options.projectId, sessionId: this.id });
     this.connection = createAntigravityConnection(this.child, (method, params) => this.notification(method, params), (method, params) => this.serverRequest(method, params));
   }
 

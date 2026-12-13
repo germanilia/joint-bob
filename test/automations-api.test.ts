@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
@@ -29,6 +30,22 @@ test("one automation is created, run, switched between a schedule and a webhook,
 
     const missingModel = await api(node, session, "POST", "/automations", { name: "Missing model", target, model: { provider: "claude", modelId: "nonexistent-model" }, trigger: "webhook" });
     assert.equal(missingModel.status, 400, JSON.stringify(missingModel.body));
+
+    // AgentCore runs any harness, for either trigger; the setting is stored and listed.
+    // Git is a prerequisite: a project without an origin cannot be saved to run there.
+    const noGit = await api<{ error: string }>(node, session, "POST", "/automations", { name: "Cloud run", context: "Check", trigger: "webhook", executionTarget: "agentcore", target });
+    assert.equal(noGit.status, 409, JSON.stringify(noGit.body));
+    assert.match(noGit.body.error, /git project with an origin remote/);
+    execFileSync("git", ["init", "-q"], { cwd: node.projects[0].path });
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/owner/repo.git"], { cwd: node.projects[0].path });
+    for (const trigger of ["schedule", "webhook"]) {
+      const body = { name: "Cloud run", context: "Check", trigger, executionTarget: "agentcore", ...(trigger === "schedule" ? { schedule } : {}) };
+      const cloud = await api<{ automation: Item & { executionTarget: string } }>(node, session, "POST", "/automations", { ...body, target });
+      assert.equal(cloud.status, 201, JSON.stringify(cloud.body));
+      assert.equal(cloud.body.automation.executionTarget, "agentcore");
+      const removed = await fetch(`${node.url}/api/automations/${cloud.body.automation.id}`, { method: "DELETE", headers: { Cookie: session.cookie, "x-csrf-token": session.csrfToken } });
+      assert.equal(removed.status, 204);
+    }
 
     // A scheduled automation has no address and a next run.
     const created = await api<{ automation: Item; secret: string | null; bases: unknown[] }>(node, session, "POST", "/automations", { name: "Nightly check [date]", target, context: "Check the build", trigger: "schedule", schedule });

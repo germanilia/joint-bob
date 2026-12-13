@@ -1,3 +1,4 @@
+import { remoteRunFor, spawnRemote } from "./agentcore/runs.js";
 import { failUnobservedConversationWork, recordConversationWork } from "./conversation-work.js";
 import { selectedClaudeConfigPath, selectedClaudeEnvironment } from "./provider-profiles/execution.js";
 import { claudeSubscriptionEnvironment, currentRuntime, spawnInRuntime } from "./account-runtime.js";
@@ -700,7 +701,7 @@ export function runClaudePrompt(options: ClaudeRunOptions): ClaudeRunHandle {
   const settings = getSettings().claude;
   const configPath = claudeConfigPath();
   trustWorkspace(options.cwd);
-  const child = spawnInRuntime(currentRuntime(), settings.executable || "claude", args, {
+  const spawnOptions = {
     detached: process.platform !== "win32",
     cwd: options.cwd,
     env: selectedClaudeEnvironment({
@@ -710,8 +711,11 @@ export function runClaudePrompt(options: ClaudeRunOptions): ClaudeRunHandle {
       // Bob's inactivity watchdog decides when one is stale instead.
       CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0",
     }),
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+    stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
+  };
+  // An automation that runs on AgentCore has its turns started in the microVM, with the same arguments and environment.
+  const remote = remoteRunFor(options.projectId, options.resumeSessionId ?? options.sessionId);
+  const child = remote ? spawnRemote(remote, "claude", args, spawnOptions) : spawnInRuntime(currentRuntime(), settings.executable || "claude", args, spawnOptions);
   // Claude can exit before reading its prompt (a broken install, an unknown flag). The run then
   // fails through "close" with its stderr; the broken pipe must not become an uncaught error
   // that takes the whole node down.

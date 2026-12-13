@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { piSdkEntry } from "../../pi-sdk.js";
+import { agentcoreConfig, REMOTE_ACCOUNT, spawnRemote, type RemoteRun } from "../../agentcore/runs.js";
+import { directProxyCredential } from "../../provider-profiles/relay-proxy.js";
 import { runInRuntime, runtimeEnvironment, serviceRuntime, spawnInRuntime, type RuntimeAccount } from "../../account-runtime.js";
 import { getSettings } from "../../settings.js";
 
@@ -83,9 +85,10 @@ class PiWorker {
   readonly hooks = new Map<string, PiCoreHooks>();
   closed = false;
 
-  constructor(readonly runtime: RuntimeAccount, onExit: () => void) {
+  constructor(readonly runtime: RuntimeAccount, onExit: () => void, remote?: RemoteRun) {
     const { command, args } = workerCommand();
-    this.child = spawnInRuntime(runtime, command, args, {
+    // On AgentCore the worker is the compiled app in the image, with the sessions and sign-ins it asks of this machine over its pipe.
+    this.child = remote ? spawnRemote(remote, "node", ["/opt/joint-bob/dist/pi-worker.js"], { cwd: runtime.home, env: { ...process.env, JOINT_BOB_PI_WORKER: "1" } }, { harness: "pi", env: { JOINT_BOB_PI_ANSWER_CACHE_MS: "5000", HOME: runtime.home, JOINT_BOB_DATA_DIR: path.join(runtime.home, ".joint-bob"), PI_CODING_AGENT_DIR: path.join(runtime.home, ".pi", "agent") } }) : spawnInRuntime(runtime, command, args, {
       cwd: runtime.home,
       env: runtimeEnvironment(runtime, { ...process.env, PI_CODING_AGENT_DIR: path.join(runtime.home, ".pi", "agent"), JOINT_BOB_PI_WORKER: "1", ...(piSdkEntry ? { JOINT_BOB_PI_SDK_ENTRY: piSdkEntry } : {}) }),
       stdio: ["pipe", "pipe", "pipe"],
@@ -188,6 +191,44 @@ async function workerFor(runtime: RuntimeAccount): Promise<PiWorker> {
   await provisionAgentDir(runtime);
   const worker = new PiWorker(runtime, () => { if (workers.get(runtime.key) === worker) workers.delete(runtime.key); });
   workers.set(runtime.key, worker);
+  return worker;
+}
+
+/**
+ * A Claude or ChatGPT sign-in this machine holds stays here: the microVM gets a placeholder and this machine's proxy
+ * address, as a relay pool member does. Other providers' keys are what Pi asked for and go as they are.
+ */
+function brokeredHooks(hooks: PiCoreHooks, remote: RemoteRun): PiCoreHooks {
+  const providers = { anthropic: "claude", "openai-codex": "openai-codex" } as const;
+  return {
+    ...hooks,
+    // The shell, task variables and secret token each prompt carries name this machine's supervisor and database; the microVM has its own.
+    credentials: async (sessionId, conversationId) => {
+      const credentials = await hooks.credentials(sessionId, conversationId);
+      const kept = Object.entries(credentials.capabilityEnvironment).filter(([name]) => !/^(JOINT_BOB_TASK_|JOINT_BOB_SECRET_TOKEN$|CLAUDE_CODE_SHELL$|KIRO_CHAT_SHELL$)/.test(name));
+      return { ...credentials, capabilityEnvironment: { ...Object.fromEntries(kept), ...await remote.taskVariables() } };
+    },
+    modelCredential: async (provider) => {
+      const credential = await hooks.modelCredential!(provider);
+      if (credential?.type !== "oauth" || typeof credential.proxyBaseUrl === "string" || !(provider in providers)) return credential;
+      const lease = await directProxyCredential(credential.access, providers[provider as keyof typeof providers], agentcoreConfig().modelOrigin);
+      return { ...credential, access: lease.placeholder, refresh: "", proxyBaseUrl: lease.baseUrl };
+    },
+  };
+}
+
+const runWorkers = new WeakMap<RemoteRun, PiWorker>();
+
+/** One worker per AgentCore run, started in the microVM with this node's model list and a way back for its session files. */
+async function workerForRun(remote: RemoteRun): Promise<PiWorker> {
+  const existing = runWorkers.get(remote);
+  if (existing && !existing.closed) return existing;
+  const agentDir = path.join(REMOTE_ACCOUNT.home, ".pi", "agent");
+  const settings = serviceRuntimeSettings().pi;
+  await remote.putMapped([{ local: path.join(settings.configPath, "models.json"), remote: path.join(agentDir, "models.json") }]);
+  remote.pulls.push({ local: settings.sessionPath || path.join(settings.configPath, "sessions"), remote: path.join(agentDir, "sessions") });
+  const worker = new PiWorker(REMOTE_ACCOUNT, () => { if (runWorkers.get(remote) === worker) runWorkers.delete(remote); }, remote);
+  runWorkers.set(remote, worker);
   return worker;
 }
 
@@ -320,10 +361,10 @@ function pinnedHooks(hooks: PiCoreHooks, expectedSessionId: string | undefined):
   };
 }
 
-export async function createRemotePiSession(options: { cwd: string; sessionPath?: string; sessionId?: string; safeguardsEnabled?: boolean }, runtime: RuntimeAccount, hooks: PiCoreHooks, defaults: PiCoreInputs["defaults"]): Promise<PiSessionHandle> {
-  const worker = await workerFor(runtime);
+export async function createRemotePiSession(options: { cwd: string; sessionPath?: string; sessionId?: string; safeguardsEnabled?: boolean }, runtime: RuntimeAccount, hooks: PiCoreHooks, defaults: PiCoreInputs["defaults"], remote?: RemoteRun): Promise<PiSessionHandle> {
+  const worker = remote ? await workerForRun(remote) : await workerFor(runtime);
   const key = randomUUID();
-  const pinned = pinnedHooks(hooks, options.sessionId);
+  const pinned = pinnedHooks(remote ? brokeredHooks(hooks, remote) : hooks, options.sessionId);
   worker.hooks.set(key, pinned);
   const inputs: PiCoreInputs = {
     cwd: options.cwd,

@@ -3,6 +3,7 @@
 // Both live in one table, so one set of commands lists, creates, changes, moves and deletes either. A person
 // reaches them at `/api/automations`; another machine reaches the same commands, signed, at
 // `/api/cluster/v2/automations`.
+import { projectOrigin } from "../../agentcore/git.js";
 import { automationGate } from "../automation-gate.js";
 import { lstat, readFile } from "node:fs/promises";
 import type { NextFunction, Request, Response } from "express";
@@ -420,6 +421,8 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
     await checkTarget(command.input);
     const tagProject = await getProject(command.input.target.projectId);
     if (!tagProject) throw new WebhookError(404, "Project not found on this machine");
+    // Git is what an AgentCore run is made of: refused at save, not at the first run.
+    if (command.input.executionTarget === "agentcore") await projectOrigin(tagProject.path).catch((error: Error) => { throw new WebhookError(409, error.message); });
     const local = await getClusterNode();
     const workspace = automationWorkspaceIdentity(db, local.id, tagProject.type ?? "personal");
     validateAutomationTagAssignments(db, workspace.workspaceId, command.input.tags, workspace.ownerNodeId);
@@ -715,4 +718,5 @@ app.delete("/api/automations/:id", handle(async (request, response) => {
   await route(request, response, { action: "delete", id: z.string().uuid().parse(request.params.id) });
   response.status(204).end();
 }));
+
 

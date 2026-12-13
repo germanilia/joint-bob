@@ -32,7 +32,8 @@ import { kiroThinkingLevels as levels } from "./models.js";
 import { ProfileSignInRejected, projectProviderProfile } from "../../provider-profiles/service.js";
 import { useProviderProfile } from "../../provider-profiles/execution.js";
 import type { ProviderProfile } from "../../provider-profiles/store.js";
-import { kiroProfileLaunch, prepareKiroProfile, kiroProfileEnvironment, kiroProfileApiKey, kiroProfileLoginState, kiroProfileAuthBusy } from "../../kiro-profiles/native.js";
+import { remoteRunFor, spawnRemote } from "../../agentcore/runs.js";
+import { kiroProfileDirectory, kiroProfileLaunch, prepareKiroProfile, kiroProfileEnvironment, kiroProfileApiKey, kiroProfileLoginState, kiroProfileAuthBusy } from "../../kiro-profiles/native.js";
 import { actingAccount } from "../../account-context.js";
 import { adminAccountId } from "../../ownership.js";
 import { listAccessibleProviderProfiles } from "../../provider-profiles/store.js";
@@ -348,12 +349,14 @@ class KiroSession implements HarnessSession {
       this.handoffPending = this.transcript.length > 0;
     }
     const launch = this.profile ? await kiroProfileLaunch(this.profile, env, args) : { command: settings.executable || "kiro-cli", args, env };
-    this.child = spawnInRuntime(currentRuntime(), launch.command, launch.args, {
-      cwd: this.options.cwd,
-      env: launch.env,
-      detached: process.platform !== "win32",
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const spawnOptions = { cwd: this.options.cwd, env: launch.env, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"] };
+    // On AgentCore the CLI runs in the microVM with the profile's sign-in folder beside it. This machine's own Kiro sign-in
+    // is in its OS data folder and stays here, so a profile is required.
+    const remote = remoteRunFor(this.options.projectId, this.id);
+    if (remote && !this.profile) throw new Error("AgentCore runs need a Kiro profile (API key or IAM Identity Center). This machine's own Kiro sign-in stays on this machine");
+    this.child = remote
+      ? spawnRemote(remote, "kiro-cli", args, spawnOptions, { harness: "kiro", map: [{ local: kiroProfileDirectory(this.profile!), remote: "/root/kiro-profile" }] })
+      : spawnInRuntime(currentRuntime(), launch.command, launch.args, spawnOptions);
     this.connection = createKiroConnection(this.child, (method, params) => this.notification(method, params), (method, params) => this.serverRequest(method, params));
   }
 

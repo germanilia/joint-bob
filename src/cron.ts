@@ -47,6 +47,7 @@ export const cronInputSchema = z.object({
   maxQueued: z.number().int().min(0).max(1000).default(0),
   runInWorktree: z.boolean().default(true),
   cleanupAfterRun: z.boolean().default(false),
+  executionTarget: z.enum(["local", "agentcore"]).default("local"),
   bypassGuardian: z.boolean().default(false),
   sessionId: z.string().min(1).max(240).nullable(), enabled: z.boolean(), pauseOnFailure: z.boolean().default(false), markForReview: z.boolean().default(false), hideFromHistory: z.boolean().default(false),
   schedule: scheduleSchema,
@@ -55,6 +56,11 @@ export const cronInputSchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["routingScope"], message: "Bob Auto cannot be combined with this target or pinned execution settings" });
   }
   if (input.cleanupAfterRun && !input.runInWorktree) context.addIssue({ code: z.ZodIssueCode.custom, path: ["runInWorktree"], message: "Cleanup requires a fresh worktree" });
+  if (input.executionTarget === "agentcore") {
+    if (input.executionMode !== "agent") context.addIssue({ code: z.ZodIssueCode.custom, path: ["executionTarget"], message: "AgentCore runs need an agent automation" });
+    if (!input.runInWorktree) context.addIssue({ code: z.ZodIssueCode.custom, path: ["runInWorktree"], message: "AgentCore runs need a fresh worktree" });
+    if (input.assistantId) context.addIssue({ code: z.ZodIssueCode.custom, path: ["executionTarget"], message: "Assistant automations run on this machine" });
+  }
   if (input.executionMode === "command") {
     if (input.assistantId || input.sessionId) context.addIssue({ code: z.ZodIssueCode.custom, path: ["sessionId"], message: "Command tasks run in a project, not a conversation or assistant" });
     if (input.model || input.reasoning || input.providerProfileId || input.providerPoolId || input.preferredModels?.length) context.addIssue({ code: z.ZodIssueCode.custom, path: ["model"], message: "Command tasks do not use a model, profile, or pool" });
@@ -93,18 +99,18 @@ function taskColumns(data: CronInput): Record<string, string | number | null> {
     secret_account_ids: JSON.stringify(data.secretAccountIds), title_template: data.titleTemplate, creator_account_id: data.creatorAccountId ?? null, provider_profile_id: data.providerProfileId ?? null,
     provider_pool_id: data.providerPoolId ?? null, preferred_models: data.preferredModels?.length ? JSON.stringify(data.preferredModels) : null, routing_scope: data.routingScope ?? null, tags: JSON.stringify(data.tags), hide_from_history: data.hideFromHistory ? 1 : 0, reply: null, run_in_worktree: data.runInWorktree ? 1 : 0,
     bypass_guardian: data.bypassGuardian ? 1 : 0, trigger_kind: "schedule", execution_mode: data.executionMode, schedule: JSON.stringify(data.schedule), auto_respond: data.autoRespond ? JSON.stringify(data.autoRespond) : null,
-    max_concurrent: data.maxConcurrent, max_queued: data.maxQueued, pause_on_failure: data.pauseOnFailure ? 1 : 0, owner_node_id: data.ownerNodeId, cleanup_after_run: data.cleanupAfterRun ? 1 : 0,
+    max_concurrent: data.maxConcurrent, max_queued: data.maxQueued, pause_on_failure: data.pauseOnFailure ? 1 : 0, owner_node_id: data.ownerNodeId, cleanup_after_run: data.cleanupAfterRun ? 1 : 0, execution_target: data.executionTarget,
   };
 }
 
 /** A scheduled automation's settings as the task they run as, so the checks a task has always had can be applied before it is saved. */
 export function cronInputOf(input: { creatorAccountId?: string | null; providerProfileId?: string | null; preferredModels?: PreferredModel[]; providerPoolId?: string | null; routingScope?: RoutingScope | null; secretAccountIds: string[]; titleTemplate: string; tags: CronInput["tags"];
-  name: string; executionMode?: "agent" | "command"; context: string; model: { provider: string; modelId: string } | null; reasoning: string | null; autoRespond: CronInput["autoRespond"]; runInWorktree: boolean; cleanupAfterRun: boolean; bypassGuardian: boolean; enabled: boolean;
+  name: string; executionMode?: "agent" | "command"; context: string; model: { provider: string; modelId: string } | null; reasoning: string | null; autoRespond: CronInput["autoRespond"]; runInWorktree: boolean; cleanupAfterRun: boolean; executionTarget: CronInput["executionTarget"]; bypassGuardian: boolean; enabled: boolean;
   pauseOnFailure: boolean; maxConcurrent?: number; maxQueued?: number; markForReview: boolean; hideFromHistory: boolean; schedule: Schedule | null; target: { kind: string; projectId: string; sessionId?: string; assistantId?: string } }, ownerNodeId: string, engine: string | null): unknown {
   return {
     creatorAccountId: input.creatorAccountId ?? null, assistantId: input.target.kind === "assistant" ? input.target.assistantId : null, providerProfileId: input.providerProfileId ?? null, providerPoolId: input.providerPoolId ?? null, preferredModels: input.preferredModels, routingScope: input.routingScope,
     secretAccountIds: input.secretAccountIds, titleTemplate: input.titleTemplate, tags: input.tags, projectId: input.target.projectId, name: input.name, executionMode: input.executionMode ?? "agent", prompt: input.context, ownerNodeId, engine,
-    model: input.model, ...(input.reasoning ? { reasoning: input.reasoning } : {}), autoRespond: input.autoRespond, runInWorktree: input.runInWorktree, cleanupAfterRun: input.cleanupAfterRun, bypassGuardian: input.bypassGuardian,
+    model: input.model, ...(input.reasoning ? { reasoning: input.reasoning } : {}), autoRespond: input.autoRespond, runInWorktree: input.runInWorktree, cleanupAfterRun: input.cleanupAfterRun, executionTarget: input.executionTarget, bypassGuardian: input.bypassGuardian,
     sessionId: input.target.kind === "conversation" ? input.target.sessionId : null, enabled: input.enabled, pauseOnFailure: input.pauseOnFailure, maxConcurrent: input.maxConcurrent ?? 0, maxQueued: input.maxQueued ?? 0, markForReview: input.markForReview,
     hideFromHistory: input.hideFromHistory, schedule: input.schedule,
   };
@@ -117,7 +123,7 @@ function taskInput(row: Row): CronInput {
     secretAccountIds: JSON.parse(String(row.secret_account_ids ?? "[]")), titleTemplate: String(row.title_template ?? ""), tags: JSON.parse(String(row.tags || "{}")),
     projectId: String(row.project_id), name: String(row.name), executionMode: row.execution_mode === "command" ? "command" : "agent", prompt: String(row.context), ownerNodeId: String(row.owner_node_id), engine: row.engine ? String(row.engine) : null,
     model: row.model ? JSON.parse(String(row.model)) : null, ...(row.reasoning ? { reasoning: String(row.reasoning) } : {}), autoRespond: row.auto_respond ? JSON.parse(String(row.auto_respond)) : null,
-    runInWorktree: row.run_in_worktree === 1, cleanupAfterRun: row.cleanup_after_run === 1, bypassGuardian: row.bypass_guardian === 1, sessionId: row.session_id ? String(row.session_id) : null, enabled: row.enabled === 1,
+    runInWorktree: row.run_in_worktree === 1, cleanupAfterRun: row.cleanup_after_run === 1, executionTarget: row.execution_target === "agentcore" ? "agentcore" : "local", bypassGuardian: row.bypass_guardian === 1, sessionId: row.session_id ? String(row.session_id) : null, enabled: row.enabled === 1,
     maxConcurrent: Number(row.max_concurrent ?? 0), maxQueued: Number(row.max_queued ?? 0), pauseOnFailure: row.pause_on_failure === 1, markForReview: row.mark_for_review === 1, hideFromHistory: row.hide_from_history === 1, schedule: JSON.parse(String(row.schedule)),
   });
 }
@@ -255,3 +261,4 @@ export function cronStore(): CronStore {
   }
   return store;
 }
+

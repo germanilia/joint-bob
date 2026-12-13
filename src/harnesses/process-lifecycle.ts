@@ -20,6 +20,9 @@ function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
 }
 
 export async function stopProcessGroup(child: ChildProcess, label: string): Promise<void> {
+  // A process in an AgentCore microVM has no local pid or group; its link stops it.
+  const remote = (child as ChildProcess & { remote?: { stop(): Promise<void> } }).remote;
+  if (remote) { await remote.stop(); return; }
   if (!child.pid || process.platform === "win32") {
     throw new UpdateRefusalError(`Cannot verify ${label} process group shutdown on this platform`);
   }

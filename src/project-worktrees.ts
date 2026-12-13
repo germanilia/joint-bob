@@ -167,6 +167,11 @@ async function writeAtomic(file: string, content: string, container = path.dirna
   await fs.rename(temporary, target);
 }
 
+/** The commit of the remote branch the worktree's files started as, when it was made from one. */
+export async function worktreeGitBase(worktree: ProjectWorktree): Promise<string | null> {
+  return (await readMetadata(worktree.path))?.gitBase ?? null;
+}
+
 async function readMetadata(worktree: string): Promise<WorktreeMetadata | undefined> {
   try {
     const base = path.resolve(worktree);

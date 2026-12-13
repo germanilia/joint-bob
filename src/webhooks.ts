@@ -77,6 +77,8 @@ export const webhookInputSchema = z.object({
   preserveFiles: z.boolean().default(false),
   runInWorktree: z.boolean().default(true),
   cleanupAfterRun: z.boolean().default(false),
+  /** Where an agent run happens: on this machine, or in AgentCore in the cloud. */
+  executionTarget: z.enum(["local", "agentcore"]).default("local"),
   /** Set only on the webhook behind a connected Telegram bot, which is managed from the assistant. */
   reply: z.enum(["telegram"]).nullable().default(null),
   /**
@@ -91,6 +93,11 @@ export const webhookInputSchema = z.object({
 }).strict().superRefine((input, context) => {
   if (input.cleanupAfterRun && !input.runInWorktree) context.addIssue({ code: z.ZodIssueCode.custom, path: ["runInWorktree"], message: "Cleanup requires a fresh worktree" });
   if (input.cleanupAfterRun && input.preserveFiles) context.addIssue({ code: z.ZodIssueCode.custom, path: ["preserveFiles"], message: "Cleanup cannot keep files between runs" });
+  if (input.executionTarget === "agentcore") {
+    if (input.executionMode !== "agent") context.addIssue({ code: z.ZodIssueCode.custom, path: ["executionTarget"], message: "AgentCore runs need an agent automation" });
+    if (!input.runInWorktree) context.addIssue({ code: z.ZodIssueCode.custom, path: ["runInWorktree"], message: "AgentCore runs need a fresh worktree" });
+    if (input.target.kind === "assistant") context.addIssue({ code: z.ZodIssueCode.custom, path: ["executionTarget"], message: "Assistant automations run on this machine" });
+  }
   if (input.executionMode === "command") {
     if (!input.context.trim()) context.addIssue({ code: z.ZodIssueCode.custom, path: ["context"], message: "A command automation needs a command to run" });
     if (input.target.kind !== "project") context.addIssue({ code: z.ZodIssueCode.custom, path: ["target"], message: "Command automations run in a project, not a conversation or assistant" });
@@ -137,6 +144,7 @@ export interface Webhook {
   preserveFiles: boolean;
   runInWorktree: boolean;
   cleanupAfterRun: boolean;
+  executionTarget: "local" | "agentcore";
   reply: "telegram" | null;
   senders: WebhookSenders | null;
   trigger: "webhook" | "schedule";
@@ -193,6 +201,7 @@ export function ensureWebhookSchema(db: DatabaseSync): void {
   if (!columns.some(column => column.name === "bypass_guardian")) db.exec("ALTER TABLE webhooks ADD COLUMN bypass_guardian INTEGER NOT NULL DEFAULT 0");
   if (!columns.some((column) => column.name === "attachments")) db.exec("ALTER TABLE webhooks ADD COLUMN attachments INTEGER NOT NULL DEFAULT 0");
   if (!columns.some(column => column.name === "cleanup_after_run")) db.exec("ALTER TABLE webhooks ADD COLUMN cleanup_after_run INTEGER NOT NULL DEFAULT 0");
+  if (!columns.some(column => column.name === "execution_target")) db.exec("ALTER TABLE webhooks ADD COLUMN execution_target TEXT NOT NULL DEFAULT 'local'");
   if (!columns.some(column => column.name === "run_in_worktree")) db.exec("ALTER TABLE webhooks ADD COLUMN run_in_worktree INTEGER NOT NULL DEFAULT 1");
   if (!columns.some((column) => column.name === "preserve_files")) db.exec("ALTER TABLE webhooks ADD COLUMN preserve_files INTEGER NOT NULL DEFAULT 1");
   if (!columns.some((column) => column.name === "mark_for_review")) db.exec("ALTER TABLE webhooks ADD COLUMN mark_for_review INTEGER NOT NULL DEFAULT 0");
@@ -307,6 +316,7 @@ function webhookRow(row: Record<string, unknown>): Webhook {
     maxConcurrent: Number(row.max_concurrent ?? 0),
     maxQueued: Number(row.max_queued ?? 0),
     cleanupAfterRun: row.cleanup_after_run === 1,
+    executionTarget: row.execution_target === "agentcore" ? "agentcore" : "local",
     ownerNodeId: row.owner_node_id ? String(row.owner_node_id) : null,
     createdAt: String(row.created_at), updatedAt: String(row.updated_at),
     lastReceivedAt: row.last_received_at ? String(row.last_received_at) : null, receivedCount: Number(row.received_count),
@@ -356,7 +366,7 @@ function inputColumns(input: WebhookInput): Record<string, string | number | nul
     title_template: input.titleTemplate, creator_account_id: input.creatorAccountId ?? null, provider_profile_id: input.providerProfileId ?? null, provider_pool_id: input.providerPoolId ?? null, preferred_models: input.preferredModels?.length ? JSON.stringify(input.preferredModels) : null, routing_scope: input.routingScope ?? null,
     tags: JSON.stringify(input.tags), hide_from_history: input.hideFromHistory ? 1 : 0, reply: input.reply, run_in_worktree: input.runInWorktree ? 1 : 0, bypass_guardian: input.bypassGuardian ? 1 : 0,
     trigger_kind: input.trigger, execution_mode: input.executionMode, schedule: input.schedule ? JSON.stringify(input.schedule) : null, auto_respond: input.autoRespond ? JSON.stringify(input.autoRespond) : null,
-    max_concurrent: input.maxConcurrent, max_queued: input.maxQueued, pause_on_failure: input.pauseOnFailure ? 1 : 0, cleanup_after_run: input.cleanupAfterRun ? 1 : 0,
+    max_concurrent: input.maxConcurrent, max_queued: input.maxQueued, pause_on_failure: input.pauseOnFailure ? 1 : 0, cleanup_after_run: input.cleanupAfterRun ? 1 : 0, execution_target: input.executionTarget,
   };
 }
 
@@ -613,3 +623,4 @@ export function webhookMessage(webhook: Pick<Webhook, "name" | "context">, call:
   if (call.attachments?.length) lines.push("", `The call carried ${call.attachments.length} file${call.attachments.length === 1 ? "" : "s"}, attached below. They come from the same outside sender.`);
   return lines.join("\n");
 }
+

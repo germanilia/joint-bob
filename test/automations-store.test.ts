@@ -29,6 +29,60 @@ test("cleanup is opt-in, persists across triggers and rejects shared or preserve
   } finally { db.close(); }
 });
 
+test("an automation runs on this machine unless it is set to AgentCore, which round-trips through both triggers", async () => {
+  const { createAutomation, updateAutomation, webhookInputSchema, getWebhook, listWebhooks } = await import("../src/webhooks.js");
+  const { CronStore, cronInputOf, cronInputSchema } = await import("../src/cron.js");
+  const db = new DatabaseSync(":memory:");
+  try {
+    const base = { name: "Cloud", target: { kind: "project", projectId: "project", engine: "claude" }, context: "Check files" };
+    const local = createAutomation(db, webhookInputSchema.parse(base)).webhook;
+    assert.equal(local.executionTarget, "local");
+    const input = webhookInputSchema.parse({ ...base, executionTarget: "agentcore" });
+    const cloud = updateAutomation(db, local.id, input).webhook;
+    assert.equal(getWebhook(db, cloud.id)!.executionTarget, "agentcore");
+    assert.equal(listWebhooks(db)[0]!.executionTarget, "agentcore");
+    const owner = randomUUID();
+    const scheduled = webhookInputSchema.parse({ ...input, trigger: "schedule", schedule });
+    updateAutomation(db, cloud.id, scheduled, { ownerNodeId: owner });
+    const store = new CronStore(db);
+    assert.equal(store.get(cloud.id)!.executionTarget, "agentcore");
+    assert.equal(cronInputSchema.parse(cronInputOf(scheduled, owner, "claude")).executionTarget, "agentcore");
+    const { id, nextRun, lastRun, ...task } = store.get(cloud.id)!;
+    store.update(id, { ...task, executionTarget: "local" });
+    assert.equal(getWebhook(db, id)!.executionTarget, "local");
+  } finally { db.close(); }
+});
+
+test("an automation table of an older build gains the execution target column, defaulting to this machine", async () => {
+  const { ensureWebhookSchema, getWebhook } = await import("../src/webhooks.js");
+  const db = new DatabaseSync(":memory:");
+  try {
+    ensureWebhookSchema(db);
+    db.exec("ALTER TABLE webhooks DROP COLUMN execution_target");
+    assert.equal((db.prepare("PRAGMA table_info(webhooks)").all() as Array<{ name: string }>).some(column => column.name === "execution_target"), false);
+    const id = randomUUID();
+    db.prepare("INSERT INTO webhooks(id,name,target_kind,project_id,context,secret_hash,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run(id, "Old", "project", "project", "Check", "hash", "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
+    ensureWebhookSchema(db);
+    assert.equal(getWebhook(db, id)!.executionTarget, "local");
+  } finally { db.close(); }
+});
+
+test("AgentCore runs need an agent and a fresh worktree, and never run for an assistant", async () => {
+  const { webhookInputSchema } = await import("../src/webhooks.js");
+  const { cronInputSchema } = await import("../src/cron.js");
+  const base = { name: "Cloud", target: { kind: "project", projectId: "project", engine: "claude" }, context: "Check files", executionTarget: "agentcore" };
+  assert.equal(webhookInputSchema.parse(base).executionTarget, "agentcore");
+  assert.throws(() => webhookInputSchema.parse({ ...base, executionMode: "command" }), /AgentCore runs need an agent automation/);
+  assert.throws(() => webhookInputSchema.parse({ ...base, runInWorktree: false }), /AgentCore runs need a fresh worktree/);
+  assert.throws(() => webhookInputSchema.parse({ ...base, target: { kind: "assistant", projectId: "project", assistantId: randomUUID() } }), /Assistant automations run on this machine/);
+  assert.throws(() => webhookInputSchema.parse({ ...base, executionTarget: "elsewhere" }));
+  const task = { name: "Cloud", prompt: "Check files", projectId: "project", ownerNodeId: randomUUID(), engine: "claude", sessionId: null, assistantId: null, enabled: true, schedule, executionTarget: "agentcore" };
+  assert.equal(cronInputSchema.parse(task).executionTarget, "agentcore");
+  assert.throws(() => cronInputSchema.parse({ ...task, runInWorktree: false }), /AgentCore runs need a fresh worktree/);
+  assert.equal(cronInputSchema.parse({ ...task, engine: "pi" }).executionTarget, "agentcore");
+  assert.throws(() => cronInputSchema.parse({ ...task, executionMode: "command", engine: null }), /AgentCore runs need an agent automation/);
+});
+
 const schedule = { frequency: "daily" as const, hour: 9, minute: 15, weekday: 1, timezone: "UTC" };
 const legacyTask = (id: string, extra: Record<string, unknown> = {}) => ({
   name: "Nightly check", prompt: "Check the build", projectId: "project", ownerNodeId: randomUUID(), engine: "claude", sessionId: null, assistantId: null, enabled: true,

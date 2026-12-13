@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { REMOTE_ACCOUNT, remoteRunFor } from "./agentcore/runs.js";
 import { isInternalSession } from "./internal-sessions.js";
 import { piModelAllowed } from "./pi-model-policy.js";
 import { isRetiredModel } from "./retired-models.js";
@@ -935,7 +936,11 @@ export async function createPiSession(options: PiSessionOptions): Promise<PiSess
     }
   }
   const runtime = currentRuntime();
-  const handle = runtime.name
+  // An automation on AgentCore runs the Pi worker in its microVM; the conversation, sign-ins and pools stay on this node.
+  const agentcore = remoteRunFor(options.projectId, options.sessionId);
+  const handle = agentcore
+    ? await (await import("./harnesses/pi/remote.js")).createRemotePiSession(options, REMOTE_ACCOUNT, hooks, defaults, agentcore)
+    : runtime.name
     ? await (await import("./harnesses/pi/remote.js")).createRemotePiSession(options, runtime, hooks, defaults)
     : await createCoreSession(await createSessionModelRuntime(hooks.modelCredential, hooks.modelCredentialList, hooks.modelProfileIsolated), {
       cwd: options.cwd, agentDir: getAgentDir(), sessionRoot: piSessionPath(), sessionPath: options.sessionPath,

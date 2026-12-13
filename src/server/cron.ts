@@ -1,3 +1,5 @@
+import { agentcoreGitFor, runOnAgentcore } from "../agentcore/automation.js";
+import { agentcoreGitInstruction, type AgentcoreGit } from "../agentcore/git.js";
 import { randomUUID } from "node:crypto";
 import { getAutoRespond } from "../conversation-auto-respond.js";
 import { automationRecoveryTarget, followRecoveredRun, recoverAgentRun, recoverCommandRun } from "./automation-recovery.js";
@@ -71,7 +73,7 @@ async function prepareConversation(task: CronTask & { engine: string }): Promise
   return task.sessionId;
 }
 
-export async function queuedCronPrompt(task: CronTask & { engine: string }, run: CronRun, sessionId: string, worktreeId?: string, onStarted?: (destination: { engine: string; sessionId: string }) => void): Promise<void> {
+export async function queuedCronPrompt(task: CronTask & { engine: string }, run: CronRun, sessionId: string, worktreeId?: string, onStarted?: (destination: { engine: string; sessionId: string }) => void, agentcoreGit?: AgentcoreGit): Promise<void> {
   const reasoning = task.reasoning ?? task.model?.reasoning;
   let titleInstruction = "";
   if (!task.sessionId) {
@@ -87,7 +89,7 @@ export async function queuedCronPrompt(task: CronTask & { engine: string }, run:
     automationProfile: automationProfileContext(task),
     // A run that opens its own conversation and has no responder is still pushed until it is done.
     scheduledAutoRespond: task.autoRespond ?? (task.sessionId ? undefined : completionCheckConfig(task.engine)),
-    projectId: task.projectId, engine: task.engine, sessionId, worktreeId, message: [scheduledPromptText(task.prompt), resourceContext, worktreeId ? automationWorktreeInstruction : "", task.cleanupAfterRun ? automationCleanupInstruction : "", titleInstruction].filter(Boolean).join("\n\n"), requestId: run.id, label: "Scheduled", until: "completed",
+    projectId: task.projectId, engine: task.engine, sessionId, worktreeId, message: [scheduledPromptText(task.prompt), resourceContext, worktreeId ? automationWorktreeInstruction : "", agentcoreGit ? agentcoreGitInstruction(agentcoreGit) : "", task.cleanupAfterRun ? automationCleanupInstruction : "", titleInstruction].filter(Boolean).join("\n\n"), requestId: run.id, label: "Scheduled", until: "completed",
     // Model and reasoning ride along with the queued prompt instead of
     // configuring the live session here: unrelated scheduled tasks share a
     // conversation, and configuring one mid-turn throws "session is busy".
@@ -191,7 +193,11 @@ export async function executeCronRun(task: CronTask, run: CronRun): Promise<void
       cronStore().target(run.id, sessionId, currentTask.engine);
       await attachAutomationSecrets(currentTask, currentTask.projectId, currentTask.engine, sessionId);
       await bindAutomationConversation(currentTask.id, currentTask.projectId, sessionId, !currentTask.sessionId);
-      await queuedCronPrompt(currentTask, run, sessionId, worktree?.id, started => { destination = started; });
+      const agentcoreGit = currentTask.executionTarget === "agentcore" ? await agentcoreGitFor(currentTask.projectId, worktree!) : undefined;
+      const prompt = () => queuedCronPrompt(currentTask, run, sessionId, worktree?.id, started => { destination = started; }, agentcoreGit);
+      // On AgentCore the turns run in a microVM holding a git clone of this worktree; the conversation itself stays here.
+      if (!agentcoreGit) { await prompt(); return; }
+      await runOnAgentcore({ projectId: currentTask.projectId, sessionId, runId: run.id, worktree: worktree!, git: agentcoreGit }, prompt);
     }));
     transitionAutomationExecution(await clusterV2Database(), run.id, "succeeded");
     cronStore().finish(run.id, "succeeded", null);

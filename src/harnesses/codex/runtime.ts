@@ -23,6 +23,7 @@ import type { HarnessEvent, HarnessModelSettings, HarnessOpenOptions, HarnessPro
 import { codexLogins } from "./login.js";
 import { codexProvider, discoverCodexModels } from "./models.js";
 import { startCodex } from "./process.js";
+import { remoteRunFor } from "../../agentcore/runs.js";
 import { codexCheckpointSize, rollbackCodexTranscript, appendCodexEntry, createCodexTranscript, readCodexTranscript } from "./storage.js";
 import { codexSkillInstructions } from "./skills.js";
 import { codexMcpServers } from "./mcp.js";
@@ -183,7 +184,9 @@ class CodexSession implements HarnessSession {
     const instructions = [renderInstructions(agentInstructionFiles(resources, "codex", { cwd, rules: [...global.rules, ...project.rules] })),
       skills, ...agentCapabilityInstructionFiles(projectId, conversationId).map(({ content }) => content)].filter(Boolean).join("\n\n");
     const disabledSkills = [...new Set(native.data.flatMap(({ skills }) => skills.map(({ path: file }) => file)))].map((file) => ({ path: file, enabled: false }));
-    const safeThreadSettings = { cwd, developerInstructions: instructions, approvalPolicy: "never", sandbox: "read-only",
+    const safeThreadSettings = { cwd, developerInstructions: instructions, approvalPolicy: "never",
+      // In an AgentCore microVM the microVM is the sandbox; Codex's own Linux sandbox would also cut the loopback tunnel to this machine.
+      sandbox: remoteRunFor(projectId, this.id) ? "danger-full-access" : "read-only",
       config: { project_doc_max_bytes: 0, web_search: "disabled", "skills.config": disabledSkills, mcp_servers: mcp } };
     const previous = this.thread;
     if (previous?.path && previous.managedTools) {
@@ -276,7 +279,7 @@ class CodexSession implements HarnessSession {
         });
         toolQueue = result.then(() => undefined, () => undefined);
         return result;
-      }, profile);
+      }, profile, { projectId: this.options.projectId, sessionId: this.id });
       await server.initialize(true);
       const handoff = await this.openThread(server, model);
       const threadId = this.thread!.id;
@@ -367,7 +370,7 @@ class CodexSession implements HarnessSession {
         const params = raw as Completion;
         if (params.threadId !== this.thread?.id) return;
         if (method === "turn/completed") complete(params.turn);
-      }, async () => { throw new Error("Codex compaction cannot run tools."); }, profile);
+      }, async () => { throw new Error("Codex compaction cannot run tools."); }, profile, { projectId: this.options.projectId, sessionId: this.id });
       await server.initialize(true);
       if (await this.openThread(server, this.model!.resolvedModelId ?? this.model!.id)) throw new Error("Resume this Codex conversation on this node before compacting it.");
       await beforeStart?.();
@@ -413,3 +416,4 @@ const runtime: HarnessRuntime = {
   },
 };
 export default runtime;
+
