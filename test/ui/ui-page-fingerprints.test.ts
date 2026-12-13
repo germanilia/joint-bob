@@ -12,7 +12,7 @@ test('every script the app loads, and every stylesheet its page links, comes by 
   const loaded: Array<{ url: URL; cacheControl: string }> = [];
   page.on('response', (response: any) => {
     const url = new URL(response.url());
-    if (url.origin === new URL(node.url).origin && /\.(m?js|css)$/.test(url.pathname) && !url.pathname.startsWith('/vendor/codemirror/') && url.pathname !== '/sw.js') {
+    if (url.origin === new URL(node.url).origin && /\.(m?js|css)$/.test(url.pathname) && url.pathname !== '/sw.js') {
       loaded.push({ url, cacheControl: response.headers()['cache-control'] ?? '' });
     }
   });
@@ -27,6 +27,11 @@ test('every script the app loads, and every stylesheet its page links, comes by 
   const source = await (await page.request.get(node.url)).text();
   const linked = new Set([...source.matchAll(/<link rel="stylesheet" href="([^"?]+)/g)].map(match => match[1]));
   assert.ok(linked.size > 5, 'the page links its stylesheets');
+  assert.ok(loaded.some(entry => entry.url.pathname === '/vendor/codemirror/lib/codemirror.js'), 'the editor\'s files were seen');
+  const preloads = [...source.matchAll(/<link rel="modulepreload" href="([^"]+)"/g)].map(match => match[1]);
+  assert.ok(preloads.length > 100, `the page preloads the modules it imports statically (${preloads.length})`);
+  assert.ok(!preloads.some(url => url.startsWith('/app/command-sharing.js')), 'a module only loaded on demand is not preloaded');
+  assert.ok(preloads.some(url => url.startsWith('/app/settings.js?v=')), 'a module also imported statically is');
   const unnamed = loaded.filter(entry => (!entry.url.pathname.endsWith('.css') || linked.has(entry.url.pathname)) && !entry.url.searchParams.get('v')).map(entry => entry.url.pathname);
   assert.deepEqual(unnamed, [], 'every file is asked for by its fingerprint');
   const revalidated = loaded.filter(entry => entry.url.searchParams.get('v') && !entry.cacheControl.includes('immutable')).map(entry => `${entry.url.pathname}${entry.url.search} ${entry.cacheControl}`);
