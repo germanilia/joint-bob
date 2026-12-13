@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.370.4 — 2026-12-13
+
+- **Automatic model choice no longer picks Fable for small Claude tasks:** at level 4 (a small, contained change) Opus and Fable scored below Sonnet, and Bob auto takes the lowest score that still meets the level as the cheapest, so it chose Fable, the most expensive Claude model, for short edits and message drafts. Their level-4 scores now sit above Sonnet's, so Sonnet leads at levels 2, 4, 6 and 8, Haiku at level 1 and Opus at level 10.
+
 ## 2.370.3 — 2026-12-13
 
 - **New worktrees are created faster:** the files of the commit a worktree starts from were read out of git again for every worktree. The first worktree made from a commit now keeps one copy of it, and every later one clones that copy in a single step. On a large project this saved about one to one and a half seconds per worktree. The kept copy is removed a day after it was made.

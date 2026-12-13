@@ -103,3 +103,17 @@ test("a conversation already on a stronger adequate model still moves to the che
   assert.equal(routing.rankAutomaticModels(defaults, "2", [opus, sonnet], onOpus)[0].id, "sonnet");
   assert.equal(routing.rankAutomaticModels(defaults, "2", [opus, sonnet], null)[0].id, "sonnet");
 });
+
+test("a stronger Claude tier never outranks Sonnet at a level where Sonnet is adequate", () => {
+  const claude = (id: string, resolved: string) => choice("claude", "claude", id, "subscription", resolved);
+  const models = [claude("fable", "claude-fable-5-2"), claude("opus", "claude-opus-5-5"), claude("sonnet", "claude-sonnet-5-5"), claude("haiku", "claude-haiku-5-5")];
+  const defaults = routing.readRoutingDefaults();
+  const onFable = { harness: "claude", provider: "claude", modelId: "fable" };
+  // Level 4: Fable and Opus once scored below Sonnet, so the lowest-adequate-score order picked the most expensive tier.
+  for (const level of ["2", "4", "6", "8"]) {
+    assert.equal(routing.rankAutomaticModels(defaults, level, models, null)[0].id, "sonnet", `level ${level}`);
+    assert.equal(routing.rankAutomaticModels(defaults, level, models, onFable)[0].id, "sonnet", `level ${level} from fable`);
+  }
+  assert.equal(routing.rankAutomaticModels(defaults, "1", models, onFable)[0].id, "haiku");
+  assert.equal(routing.rankAutomaticModels(defaults, "10", models, null)[0].id, "opus");
+});

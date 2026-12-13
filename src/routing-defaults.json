@@ -1,6 +1,6 @@
 {
-  "reviewedAt": "2026-12-12",
-  "notes": "Added GPT-6.3 Astra (released 2026-12-11, same price as 6.2 Astra) as a later Pi candidate with 6.2 Astra's scores; without an entry the app drops 6.2 Astra as superseded and leaves the Astra tier unscored. No first pick, order or thinking level changed: no judged turns were underpowered in the last 7 reports.",
+  "reviewedAt": "2026-12-13",
+  "notes": "Claude level 4: Opus and Fable scored below Sonnet, so the lowest-adequate-score ordering picked Fable for small tasks; their level-4 scores now sit above Sonnet. Added GPT-6.3 Astra (released 2026-12-11, same price as 6.2 Astra) as a later Pi candidate with 6.2 Astra's scores; without an entry the app drops 6.2 Astra as superseded and leaves the Astra tier unscored. No first pick, order or thinking level changed: no judged turns were underpowered in the last 7 reports.",
   "sources": [
     {
       "id": "s1",
@@ -546,7 +546,7 @@
             "thinkingLevel": "medium"
           },
           "4": {
-            "score": 90,
+            "score": 94,
             "thinkingLevel": "low"
           },
           "6": {
@@ -562,7 +562,7 @@
             "thinkingLevel": "high"
           }
         },
-        "evidence": "Opus 5.5: Terminal-Bench 4.0 65.2%, tied #1 [s1]; SWE-bench Pro 89.9% [s9]."
+        "evidence": "Opus 5.5: Terminal-Bench 4.0 65.2%, tied #1 [s1]; SWE-bench Pro 89.9% [s9]. Level 4 score raised from 90 to 94 on 2026-12-13: at the same low thinking level it sat below Sonnet (92), so Bob auto, which takes the lowest adequate score as the cheapest, could pick it ahead of Sonnet."
       },
       {
         "provider": "claude",
@@ -583,7 +583,7 @@
             "thinkingLevel": "medium"
           },
           "4": {
-            "score": 88,
+            "score": 96,
             "thinkingLevel": "low"
           },
           "6": {
@@ -599,7 +599,7 @@
             "thinkingLevel": "high"
           }
         },
-        "evidence": "Fable 5.2: AA Intelligence Index 65, #1 [s2]; Terminal-Bench 4.0 65.2%, tied #1 at $14.56/test [s1]; FrontierCode 2.0 49.1% [s11]."
+        "evidence": "Fable 5.2: AA Intelligence Index 65, #1 [s2]; Terminal-Bench 4.0 65.2%, tied #1 at $14.56/test [s1]; FrontierCode 2.0 49.1% [s11]. Level 4 score raised from 88 to 96 on 2026-12-13: it sat below Sonnet (92), so Bob auto picked Fable, the most expensive tier, for 4 simple level-4 turns that Sonnet would have done (4 overkill verdicts, none underpowered)."
       }
     ],
     "kiro": [
