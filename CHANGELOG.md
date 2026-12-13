@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.373.0 — 2026-12-13
+
+- **Automations can run in the cloud on AWS Bedrock AgentCore:** an automation's "Runs on" can be set to AgentCore (cloud) as well as this machine. The schedule, the conversation, the transcript and the sign-ins stay on your machine, and only the agent's process runs in the cloud, so the machine has to stay online while a run is going. Claude, Codex, Kiro, Antigravity and Pi can all run there. Where the agent accepts a model address (Claude, Codex, Pi), its model requests go through a proxy on your machine, so the real sign-in stays there. Commands the agent starts in the cloud appear in this machine's Tasks panel, with their output, and can be stopped from there. An AgentCore run needs a project with a git origin, always uses a fresh worktree, and brings its files back to your machine when it ends.
+- The Alerts tab in Settings has an icon.
+
 ## 2.372.5 — 2026-12-13
 
 - **Switching the harness now carries the conversation's other open windows along:** a harness switch migrated only the window that made the switch. Another window or tab that had the conversation open stayed on the old segment, its next message failed with "Conversation has continued in a newer segment", and the conversation looked broken — the only way to keep talking was to open a new conversation, which added an extra entry to the list (seen in the Contigos "review automatoins" conversation after switching Claude → Codex). Every open window of the conversation now follows the switch and can keep sending on the new segment. The handoff context is delivered to the new segment once, whichever window sends first.
