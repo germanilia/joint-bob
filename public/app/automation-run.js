@@ -60,6 +60,7 @@ export function createRunTab(ctx) {
   const groupField = field("In the Telegram group", reportGroup, "automation-team-report-group", "Only this group gets the note.");
   groupField.hidden = true;
   // Told to the Chief with every report from this automation: what to include, when to stay quiet, whom to call.
+  const direct = switchRow("Post the run’s answer as written", "Skip the Chief. Empty Chief replies also fall back to the original answer, without redaction.", "automation-report-direct", false);
   const reportHow = textarea(3);
   reportHow.maxLength = 2000;
   reportHow.placeholder = "For example: post only when there are new errors, as a short list with counts, and call /devops if one is critical.";
@@ -67,7 +68,7 @@ export function createRunTab(ctx) {
   howField.hidden = true;
   let reportTeams = [];
   let reportSaved = null;
-  const reportChoice = () => JSON.stringify([reportTeam.value || null, reportTeam.value && reportGroup.value || null, reportTeam.value && reportHow.value.trim() || null]);
+  const reportChoice = () => JSON.stringify([reportTeam.value || null, reportTeam.value && reportGroup.value || null, reportTeam.value && reportHow.value.trim() || null,direct.input.checked]);
   function showGroups(chatId) {
     const groups = reportTeams.find((team) => team.id === reportTeam.value)?.groups ?? [];
     reportGroup.replaceChildren(new Option("The team chat group, or every group", ""), ...groups.map((group) => new Option(group.title ?? `Group ${group.chatId}`, group.chatId)));
@@ -88,13 +89,14 @@ export function createRunTab(ctx) {
     return chosen === fallback ? 0 : chosen;
   };
   const after = card("After the run", "", cleanup.row, pauseOnFailure.row, markForReview.row, hideFromHistory.row, bypass.row);
-  const reporting = card("Report each run", "A team's Chief gets each finished run's answer and posts a note about it to Telegram.", reportField, groupField, howField);
+  const reporting = card("Report each run", "A team's Chief gets each finished run's answer and posts a note about it to Telegram.", reportField, groupField, howField,direct.row);
   reporting.dataset.testid = "automation-reporting";
   reporting.hidden = true;
   const reportUrl = (item) => `/api/control-center/automations/${item.trigger}/${encodeURIComponent(item.id)}/team-report`;
   async function loadTeamReport(item) {
-    const { teamId, chatId, instructions, teams, here } = await ctx.api(reportUrl(item));
+    const { teamId, chatId, instructions, teams, here, direct:asWritten } = await ctx.api(reportUrl(item));
     if (ctx.state.item?.id !== item.id || !here || !teams.length) return;
+    direct.input.checked = Boolean(asWritten);
     reportTeams = teams;
     reportTeam.replaceChildren(new Option("No team", ""), ...teams.map((team) => new Option(team.name, team.id)));
     reportTeam.value = teamId ?? "";
@@ -262,7 +264,7 @@ export function createRunTab(ctx) {
     kind.element.hidden = isCommand;
     conversationField.hidden = !isConversation;
     assistantNote.hidden = !isAssistant;
-    pool.element.hidden = isCommand || isAssistant;
+    pool.element.hidden = isCommand;
     profileField.hidden = isCommand || isAssistant || pool.select.value !== "none";
     harness.disabled = isCommand || isConversation || isAssistant;
     for (const node of [harnessField, modelField, reasoningField, preserve.row]) node.hidden = isCommand || isAssistant;
@@ -422,8 +424,8 @@ export function createRunTab(ctx) {
     /** Saved on its own after the automation itself: it lives on the machine that runs it. */
     async saveTeamReport(item) {
       if (reportSaved === null || reportChoice() === reportSaved) return;
-      const [teamId, chatId, instructions] = JSON.parse(reportChoice());
-      await ctx.api(reportUrl(item), { method: "PUT", body: JSON.stringify({ teamId, chatId, instructions }) });
+      const [teamId, chatId, instructions, direct] = JSON.parse(reportChoice());
+      await ctx.api(reportUrl(item), { method: "PUT", body: JSON.stringify({ teamId, chatId, instructions, direct }) });
       reportSaved = reportChoice();
     },
     onShow: syncKind,

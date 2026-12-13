@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { preferredModelsSchema, legacyModels, type PreferredModel } from "./preferred-models.js";
 import { z } from "zod";
 import { settingsDatabase } from "../settings-store.js";
 import { enqueueReplicationEvent, type ReplicationEvent } from "../replication.js";
@@ -37,6 +38,7 @@ const fallbackModelsSchema = z.object({
 const poolInputSchema = z.object({
   name: z.string().trim().min(1).max(80),
   profileIds: z.array(z.string().uuid()).min(1),
+  preferredModels: preferredModelsSchema.optional(),
   fallbackModels: fallbackModelsSchema,
 }).strict().superRefine(({ profileIds }, ctx) => {
   if (new Set(profileIds).size !== profileIds.length) ctx.addIssue({ code: "custom", message: "Pool profiles must be unique" });
@@ -47,6 +49,7 @@ const poolEventSchema = z.object({
   id: z.string().uuid(),
   name: z.string().trim().min(1).max(80),
   members: z.array(memberSchema),
+  preferredModels: preferredModelsSchema.optional(),
   fallbackModels: fallbackModelsSchema,
   createdAt: z.string().datetime(),
   deleted: z.boolean(),
@@ -70,6 +73,7 @@ export interface SubscriptionPool {
   owner: string;
   name: string;
   members: Array<{ profileId: string; position: number }>;
+  preferredModels?: PreferredModel[];
   fallbackModels: Partial<Record<string, string>>;
   /** Marked for automation: automations may run on it, and its profiles count as shared for automation. */
   automation: boolean;
@@ -91,6 +95,14 @@ export function ensureSubscriptionPoolSchema(db: DatabaseSync): void {
     pool_id TEXT NOT NULL, profile_id TEXT NOT NULL, position INTEGER NOT NULL,
     PRIMARY KEY(pool_id,profile_id), UNIQUE(pool_id,position)
   );`);
+  db.exec("CREATE TABLE IF NOT EXISTS pool_orders(owner TEXT,scope TEXT,scope_id TEXT,pool TEXT,models TEXT,PRIMARY KEY(owner,scope,scope_id))");
+  const fields = db.prepare("PRAGMA table_info(subscription_pools)").all();
+  if (!fields.some(field => field.name === "preferred_models")) {
+    db.exec("ALTER TABLE subscription_pools ADD COLUMN preferred_models TEXT");
+  }
+  for (const row of db.prepare("SELECT id,fallback_models FROM subscription_pools WHERE preferred_models IS NULL").all()) {
+    db.prepare("UPDATE subscription_pools SET preferred_models=? WHERE id=?").run(JSON.stringify(legacyModels(fallbackModels(String(row.fallback_models)))), row.id);
+  }
   // NULL until markAutomationPools has decided it once on this machine.
   const columns = db.prepare("PRAGMA table_info(subscription_pools)").all() as Array<{ name: string }>;
   if (!columns.some(({ name }) => name === "automation")) db.exec("ALTER TABLE subscription_pools ADD COLUMN automation INTEGER");
@@ -154,6 +166,7 @@ function poolFromRow(db: DatabaseSync, row: Record<string, unknown>): Subscripti
   const members = (db.prepare("SELECT profile_id AS profileId,position FROM subscription_pool_members WHERE pool_id=? ORDER BY position").all(String(row.id)) as Array<{ profileId: string; position: number }>).map(({ profileId, position }) => ({ profileId, position }));
   return {
     id: String(row.id), owner: String(row.owner), name: String(row.name), members,
+    preferredModels: preferredModelsSchema.parse(JSON.parse(String(row.preferred_models))),
     fallbackModels: fallbackModels(String(row.fallback_models)), automation: row.automation === 1, createdAt: String(row.created_at), updatedAt: String(row.updated_at),
   };
 }
@@ -161,6 +174,7 @@ function writePool(db: DatabaseSync, pool: SubscriptionPool, deleted: boolean, a
   db.prepare(`INSERT INTO subscription_pools (id,owner,name,fallback_models,created_at,deleted,updated_at,origin_node_id,automation) VALUES(?,?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET name=excluded.name,fallback_models=excluded.fallback_models,deleted=excluded.deleted,updated_at=excluded.updated_at,origin_node_id=excluded.origin_node_id,automation=excluded.automation`)
     .run(pool.id, pool.owner, pool.name, JSON.stringify(pool.fallbackModels), pool.createdAt, deleted ? 1 : 0, at.updatedAt, at.originNodeId, pool.automation ? 1 : 0);
+  db.prepare("UPDATE subscription_pools SET preferred_models=? WHERE id=?").run(JSON.stringify(pool.preferredModels ?? legacyModels(pool.fallbackModels)), pool.id);
   db.prepare("DELETE FROM subscription_pool_members WHERE pool_id=?").run(pool.id);
   if (!deleted) {
     const insert = db.prepare("INSERT INTO subscription_pool_members (pool_id,profile_id,position) VALUES(?,?,?)");
@@ -172,7 +186,7 @@ function writePool(db: DatabaseSync, pool: SubscriptionPool, deleted: boolean, a
   }
   if (!publish) return;
   enqueueReplicationEvent(db, { originNodeId: at.originNodeId, entityType: "provider.pool", entityKey: pool.id, operation: "upsert",
-    payload: { username: pool.owner, id: pool.id, name: pool.name, members: pool.members, fallbackModels: pool.fallbackModels, createdAt: pool.createdAt, deleted, ...(pool.automation ? { automation: true } : {}), ...at } });
+    payload: { username: pool.owner, id: pool.id, name: pool.name, members: pool.members, preferredModels: pool.preferredModels, fallbackModels: pool.fallbackModels, createdAt: pool.createdAt, deleted, ...(pool.automation ? { automation: true } : {}), ...at } });
 }
 function poolProfiles(owner: string, profileIds: string[]): ProviderProfile[] {
   return profileIds.map((id) => providerProfile(owner, id));
@@ -183,7 +197,8 @@ function poolFromInput(owner: string, id: string, input: unknown, automation: bo
   return {
     id, owner, name: parsed.name,
     members: parsed.profileIds.map((profileId, position) => ({ profileId, position })),
-    fallbackModels: parsed.fallbackModels,
+    preferredModels: parsed.preferredModels ?? legacyModels(parsed.fallbackModels),
+    fallbackModels: parsed.preferredModels ? {} : parsed.fallbackModels,
     automation, createdAt, updatedAt,
   };
 }
@@ -228,6 +243,10 @@ export function updateSubscriptionPool(owner: string, id: string, input: unknown
   const db = database();
   const at = stamp(db, origin(db));
   const updated = poolFromInput(owner, id, input, previous.automation, previous.createdAt, at.updatedAt);
+  if (input && typeof input === "object" && !("preferredModels" in input) && !("fallbackModels" in input)) {
+    updated.preferredModels = previous.preferredModels;
+    updated.fallbackModels = previous.fallbackModels;
+  }
   transaction(db, () => {
     writePool(db, updated, false, at);
     syncPoolChoices(owner, id, poolProviders(owner, updated));
@@ -282,6 +301,10 @@ export function setSubscriptionPoolChoice(owner: string, input: unknown): void {
   const choice = poolChoiceSchema.parse(input);
   const providers = choice.poolId ? poolProviders(owner, getSubscriptionPool(owner, choice.poolId)) : [];
   setPoolChoice(owner, choice, providers);
+  const db=database();
+  if (choice.poolId && choice.preferredModels?.length) db.prepare("INSERT OR REPLACE INTO pool_orders VALUES(?,?,?,?,?)")
+    .run(owner,choice.scope,choice.scopeId,choice.poolId,JSON.stringify(choice.preferredModels));
+  else db.prepare("DELETE FROM pool_orders WHERE owner=? AND scope=? AND scope_id=?").run(owner,choice.scope,choice.scopeId);
 }
 /** The providers a pool covers: the providers of its own profiles. */
 function poolProviders(owner: string, pool: SubscriptionPool): ProfileProvider[] {
@@ -289,8 +312,16 @@ function poolProviders(owner: string, pool: SubscriptionPool): ProfileProvider[]
 }
 export function resolveSubscriptionChoice(owner: string, provider: ProfileProvider, scope: ProfileScope, usage: ProfileUsage = "interactive"): SubscriptionChoice | undefined {
   owner = subscriptionOwner(owner, scope.projectId);
-  const match = matchingSelection(listSubscriptionSelections(owner).filter((entry) => entry.provider === profileProviderSchema.parse(provider)), scope);
-  if (match?.entry.poolId) return { kind: "pool", pool: getSubscriptionPool(owner, match.entry.poolId), source: match.source };
+  const selections=listSubscriptionSelections(owner);
+  const selectedProvider = profileProviderSchema.parse(provider);
+  const match = matchingSelection(selections.filter(entry =>
+    entry.provider === selectedProvider || entry.poolId && entry.scope !== "default"),scope);
+  if (match?.entry.poolId) {
+    const pool=getSubscriptionPool(owner, match.entry.poolId);
+    const order=database().prepare("SELECT models FROM pool_orders WHERE owner=? AND scope=? AND scope_id=? AND pool=?").get(owner,match.source,match.entry.scopeId,pool.id);
+    if (order) {pool.preferredModels=preferredModelsSchema.parse(JSON.parse(String(order.models)));pool.fallbackModels={};}
+    return {kind:"pool",pool,source:match.source};
+  }
   if (match?.entry.profileId) return { kind: "profile", profile: accessibleProviderProfile(owner, match.entry.profileId, usage), source: match.source };
   if (match?.entry.machine) return { kind: "machine", source: match.source };
   const only = onlyOwnProfile(owner, profileProviderSchema.parse(provider));
@@ -339,6 +370,8 @@ export function applySubscriptionPoolEvent(db: DatabaseSync, event: ReplicationE
   const pool: SubscriptionPool = {
     id: value.id, owner: value.username, name: value.name,
     members: value.members.map(({ profileId, position }) => ({ profileId, position })),
+    preferredModels: value.preferredModels ?? (db.prepare("SELECT preferred_models FROM subscription_pools WHERE id=?").get(value.id)?.preferred_models
+      ? preferredModelsSchema.parse(JSON.parse(String(db.prepare("SELECT preferred_models FROM subscription_pools WHERE id=?").get(value.id)!.preferred_models))) : legacyModels(value.fallbackModels)),
     fallbackModels: value.fallbackModels, automation: value.automation === true, createdAt: value.createdAt, updatedAt: value.updatedAt,
   };
   transaction(db, () => {

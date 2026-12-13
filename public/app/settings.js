@@ -130,7 +130,7 @@ function renderClientLogs() {
 }
 
 // These panels guard their own loading and do not depend on Save settings.
-const ownLoading = (panel) => ["settingsPanel-cluster", "settingsPanel-relay", "settingsPanel-browser", "settingsPanel-node", "settingsPanel-users", "settingsPanel-file-sync", "settingsPanel-workspace-cleanup", "settingsPanel-automation-tags", "settingsPanel-story", "settingsPanel-voice", "settingsPanel-guardian", "settingsPanel-system-ai"].includes(panel.id);
+const ownLoading = (panel) => ["settingsPanel-cluster", "settingsPanel-relay", "settingsPanel-browser", "settingsPanel-node", "settingsPanel-users", "settingsPanel-file-sync", "settingsPanel-workspace-cleanup", "settingsPanel-automation-tags", "settingsPanel-story", "settingsPanel-voice", "settingsPanel-guardian", "settingsPanel-alerts","settingsPanel-system-ai"].includes(panel.id);
 
 /** Shows one settings panel and hides the rest, keeping the tablist's roving tabindex correct. */
 function selectSettingsTab(requested) {
@@ -160,6 +160,7 @@ function selectSettingsTab(requested) {
   if (name === "learning") void loadLearning(() => selectSettingsTab("classifiers"));
   if (name === "classifiers") void loadRoutingConfigs().catch((error) => { elements.routingConfigStatus.textContent = error.message; });
   if (name === "guardian" || name === "classifiers") void loadGuardianSettings().catch((error) => toast.error(error.message));
+  if (name === "alerts") void import("./delivery-alerts.js").then(m=>m.showAlerts()).catch(error=>toast.error(error.message));
   if (name === "system-ai") {
     void loadSystemAiSettings({ controls: (descriptor, settings, prefix, options) => createConversationControls(descriptor, settings, prefix, { ...options, preserveUnavailableThinking: true }), render: (settings, descriptors) => {
       systemHarnessDescriptors = descriptors;
@@ -185,6 +186,20 @@ function selectSettingsTab(requested) {
 }
 
 /** Hides the tabs a replicated user cannot use. Their only feature is `conversations`, so settings tabs go. */
+let lastAlert = Date.now();
+let lastAlertId = 0;
+async function pollAlerts() {
+  if (!isNodeAdmin() || state.isRemoteLogin || document.hidden) return;
+  const notifications = await api("/api/alerts/notifications");
+  for (const item of notifications.reverse()) {
+    if (item.created >= lastAlert && item.id > lastAlertId) {
+      toast(item.message);
+      lastAlertId = item.id;
+    }
+  }
+}
+setInterval(() => pollAlerts().catch(error => console.warn("Alert check failed",error.message)), 30000);
+
 export function syncSettingsAccess() {
   const allowed = !state.isRemoteLogin;
   for (const node of document.querySelectorAll("[data-requires-settings]")) {

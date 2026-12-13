@@ -160,7 +160,7 @@ test("one optional switch model per harness falls back to a compatible default",
 
 test("provider error classification recognizes quota and auth responses only before output", async () => {
   const { classifyPoolAttemptFailure } = await import("../src/provider-profiles/pool-execution.js");
-  assert.equal(classifyPoolAttemptFailure(Object.assign(new Error("429 rate limit exceeded"), { status: 429 }), false)?.reason, "quota");
+  assert.equal(classifyPoolAttemptFailure(Object.assign(new Error("429 rate limit exceeded"), { status: 429 }), false)?.reason, "rate");
   assert.equal(classifyPoolAttemptFailure(Object.assign(new Error("unauthorized"), { status: 401 }), false)?.reason, "auth");
   assert.equal(classifyPoolAttemptFailure(new Error("model not found"), false), undefined);
   assert.equal(classifyPoolAttemptFailure(new Error("Your authentication token has expired. Please try refreshing it."), true)?.reason, "auth");

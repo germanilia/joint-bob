@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { preferredModelsSchema, legacyModels, type PreferredModel } from "./preferred-models.js";
 import { z } from "zod";
 import { ensureClusterSharingPolicySchema, getSharingCluster, listSharingClusterMembers, listSharingMemberships } from "../cluster-sharing-policy.js";
 import { enqueueReplicationEvent, ensureReplicationSchema, type ReplicationEvent } from "../replication.js";
@@ -22,6 +23,7 @@ const manifestMemberSchema = z.object({
 const manifestSchema = z.object({
   poolId: uuid,
   name: z.string().trim().min(1).max(80),
+  preferredModels: preferredModelsSchema.optional(),
   fallbackModels: fallbackModelsSchema,
   members: z.array(manifestMemberSchema),
 }).strict().superRefine((manifest, context) => {
@@ -303,7 +305,8 @@ export function poolManifestProfiles(manifest: ClusterSubscriptionPoolManifest):
   return manifestSchema.parse(manifest).members.map((member) => ({ ...member }));
 }
 
-export function poolMemberCompatible(engine: HarnessId, provider: ProfileProvider, ownedHere = true): boolean {
+export function poolMemberCompatible(engine: HarnessId, provider: ProfileProvider, ownedHere = true, ordered = false): boolean {
+  if (ordered) return ownedHere || !["kiro","antigravity","codex"].includes(provider);
   if (engine === "claude") return provider === "claude";
   if (engine === "kiro") return provider === "kiro" && ownedHere;
   if (engine === "antigravity" || engine === "codex") return provider === engine && ownedHere;
@@ -316,6 +319,6 @@ export function poolMemberCompatible(engine: HarnessId, provider: ProfileProvide
 export function clusterPoolServesEngine(db: DatabaseSync, localNodeId: string, engine: HarnessId): boolean {
   return listSharingMemberships(db, localNodeId, true).some(({ clusterId }) => {
     const assignment = getClusterSubscriptionPool(db, clusterId);
-    return assignment?.manifest?.members.some((member) => poolMemberCompatible(engine, member.provider, assignment.poolOwnerNodeId === localNodeId)) ?? false;
+    return assignment?.manifest?.members.some((member) => poolMemberCompatible(engine, member.provider, assignment.poolOwnerNodeId === localNodeId, false)) ?? false;
   });
 }

@@ -1,3 +1,4 @@
+import { preferredModelsSchema, type PreferredModel } from "./provider-profiles/preferred-models.js";
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
@@ -38,6 +39,7 @@ export type SystemControlLimits = Pick<z.input<typeof systemControlRequestSchema
 
 export const autoRespondConfigSchema = z.object({
   providerProfileId: z.string().uuid().nullable().default(null),
+  preferredModels: preferredModelsSchema.optional(),
   providerPoolId: z.string().uuid().nullable().optional(),
   harnessId: z.string().min(1).max(100),
   provider: z.string().trim().min(1).max(200),
@@ -167,7 +169,7 @@ export function validateAutoRespondProfile(accountId: string | null, config: Aut
     if (config.providerProfileId) throw new Error("Select either a pool or a profile, not both");
     if (!accountId) throw new Error("An authenticated creator is required for a responder pool");
     const pool = getSubscriptionPool(accountId, config.providerPoolId);
-    if (!poolCandidates(pool, "claude").some((profile) => poolMemberCompatible(config.harnessId as HarnessId, profile.provider))) {
+    if (!poolCandidates(pool, "claude").some((profile) => poolMemberCompatible(config.harnessId as HarnessId, profile.provider, true, Boolean(pool.preferredModels)))) {
       throw new Error("The responder pool has no profiles compatible with the selected harness");
     }
   } else if (config.providerProfileId) {

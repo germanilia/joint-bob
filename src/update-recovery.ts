@@ -79,6 +79,12 @@ export async function beginTurnRecovery(record: UpdateRecoveryRecord): Promise<(
 }
 
 /** The harness saves the child identity synchronously before delivering the prompt. */
+export async function moveTurnRecovery(id:string, engine:HarnessId, sessionId:string, path:string, settings:HarnessModelSettings) {
+  const db = await recoveryDatabase();
+  db.prepare("UPDATE update_recoveries SET engine=?, session_id=?, session_path=?, settings=?, process_group_id=NULL WHERE id=? AND status='active'")
+    .run(engine,sessionId,path,JSON.stringify(settings),id);
+}
+
 export async function trackRecoveryProcess(id: string): Promise<(pid: number, processGroup?: boolean) => void> {
   const db = await recoveryDatabase();
   const update = db.prepare("UPDATE update_recoveries SET process_group_id=? WHERE id=? AND status IN ('active','pending')");

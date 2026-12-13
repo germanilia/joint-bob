@@ -1,3 +1,4 @@
+import { modelOrder } from "./model-order.js";
 import { field } from "./automation-trigger.js";
 
 /** Automation-only pool selection. Keep saved legacy profiles until explicitly replaced. */
@@ -8,7 +9,9 @@ export function createAutomationPoolPicker(anchor, testId, load, { allowProfile 
   const problem = document.createElement("small");
   problem.hidden = true;
   problem.dataset.testid = `${testId}-problem`;
-  wrapper.append(problem);
+  const order = document.createElement("div");
+  let entries=[];
+  wrapper.append(problem,order);
   anchor.after(wrapper);
   let revision = 0, failure = null;
   function options(pools, saved) {
@@ -23,6 +26,8 @@ export function createAutomationPoolPicker(anchor, testId, load, { allowProfile 
     element: wrapper,
     select,
     async refresh(saved = null) {
+      entries=structuredClone(saved?.preferredModels ?? []);
+      order.replaceChildren(modelOrder(entries));
       const current = ++revision;
       failure = null; problem.hidden = true; select.disabled = true; options([], saved);
       try {
@@ -44,7 +49,7 @@ export function createAutomationPoolPicker(anchor, testId, load, { allowProfile 
       if (failure) throw new Error("Subscription pools could not be loaded. Reopen the form to retry.");
       return select.value.startsWith("profile:")
         ? { providerProfileId: select.value.slice(8), providerPoolId: null }
-        : { providerProfileId: null, providerPoolId: select.value || null };
+        : { providerProfileId: null, providerPoolId: select.value || null, ...(entries.length ? {preferredModels:entries} : {}) };
     },
   };
 }

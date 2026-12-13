@@ -1,3 +1,4 @@
+import {modelOrder} from "./model-order.js";
 import { api } from "./api.js";
 import { codexLoginControls } from "./codex-login.js";
 import { isNodeAdmin } from "./node-admin.js";
@@ -173,10 +174,10 @@ document.addEventListener("claude-profile-readiness", ({ detail: { profileId, re
 });
 function loadModelCatalog() {
   if (modelCatalogLoad) return modelCatalogLoad;
-  modelCatalogLoad = Promise.all(POOL_HARNESSES.map(async ({ id, name }) => {
+  modelCatalogLoad = Promise.all([...POOL_HARNESSES, {id:"kiro", name:"Kiro"}, {id:"antigravity", name:"Antigravity"}].map(async ({ id, name }) => {
     try {
       const body = await api(`/api/harnesses/${id}/model-options`);
-      return body.models.map((model) => ({ ...model, harnessId: id }));
+      return body.models.map((model) => ({ ...model, provider:id==="codex" ? "codex" : model.provider, harnessId: id }));
     } catch (error) {
       modelCatalogError += `${name}: ${error.message}. `;
       return [];
@@ -301,39 +302,6 @@ function iconButton(glyph, label, testid, action) {
   item.setAttribute("aria-label", label); item.title = label;
   return item;
 }
-const DATED_SNAPSHOT = /-\d{8}$/;
-const modelVersion = (id) => (id.match(/\d+/g) ?? []).slice(0, 2).map(Number);
-/** Newest first. A dated snapshot is left out when its alias is listed, so each model appears once. */
-function fallbackModelOptions(harness) {
-  const listed = modelCatalog.filter((model) => model.harnessId === harness);
-  const ids = new Set(listed.map((model) => `${model.provider}/${model.id}`));
-  return listed
-    .filter((model) => !DATED_SNAPSHOT.test(model.id) || !ids.has(`${model.provider}/${model.id.replace(DATED_SNAPSHOT, "")}`))
-    .map((model) => ({ value: harness === "pi" ? `${model.provider}/${model.id}` : model.id, label: (model.label || model.id).replace(/ \(latest\)$/, ""), detail: `${model.provider}/${model.id}`, version: modelVersion(model.id) }))
-    .sort((left, right) => (right.version[0] ?? 0) - (left.version[0] ?? 0) || (right.version[1] ?? 0) - (left.version[1] ?? 0) || left.label.localeCompare(right.label))
-    .map(({ version: _version, ...option }) => option);
-}
-function fallbackModelControl(provider) {
-  const id = `subscription-pool-fallback-${provider}`;
-  const current = poolEditor.fallbackModels[provider] ?? "";
-  const models = fallbackModelOptions(provider);
-  if (current && !models.some((model) => model.value === current)) poolEditor.customModels.add(provider);
-  const custom = poolEditor.customModels.has(provider);
-  const name = POOL_HARNESSES.find(({ id }) => id === provider).name;
-  const picker = createSearchableSelect({ id: `poolFallback${provider}`, testid: id, label: `${name} model after switching`, prompt: "Use default", placeholder: "Search models", emptyText: "No models found" });
-  picker.setOptions([{ value: "", label: "Use default" }, ...models, { value: "__custom__", label: "Enter model ID…", detail: "Use an ID not listed on this node" }]);
-  picker.setValue(custom ? "__custom__" : current);
-  const input = el("input", { testid: `${id}-custom` }); input.placeholder = "Model ID"; input.autocomplete = "off"; input.value = custom ? current : ""; input.hidden = !custom;
-  input.addEventListener("input", () => { poolEditor.fallbackModels[provider] = input.value.trim(); });
-  picker.onChange((value) => {
-    if (value === "__custom__") { poolEditor.customModels.add(provider); input.hidden = false; input.focus(); return; }
-    poolEditor.customModels.delete(provider); poolEditor.fallbackModels[provider] = value; input.value = ""; input.hidden = true;
-  });
-  const hint = "Optional. If blank or incompatible with the next profile, its compatible default is used.";
-  const field = el("div", { className: "pool-fallback-field" });
-  field.append(labeled(`${name} model after switching`, picker.root), input, el("span", { className: "profile-status-detail", text: hint }));
-  return field;
-}
 function poolForm() {
   const form = el("div", { testid: "subscription-pool-form", className: "pool-form" });
   const name = el("input", { testid: "subscription-pool-name" }); name.maxLength = 80; name.placeholder = "e.g. Team Claude accounts"; name.value = poolEditor.name;
@@ -342,15 +310,15 @@ function poolForm() {
   members.append(...poolEditor.profileIds.map((_, index) => poolMemberRow(index)));
   const addMember = actionButton("Add another profile", "subscription-pool-member-add", () => { poolEditor.profileIds.push(""); rerender("pools"); }, { icon: "plus" });
   const fallback = el("div", { className: "pool-fallback-grid" });
-  fallback.append(...POOL_HARNESSES.map(({ id }) => fallbackModelControl(id)));
+  fallback.append(modelOrder(poolEditor.preferredModels,modelCatalog));
   if (modelCatalogError) fallback.append(el("p", { className: "settings-hint", text: `Model suggestions unavailable: ${modelCatalogError}. You can enter a model ID.` }));
   const save = actionButton(poolEditor.id ? "Save pool" : "Create pool", "subscription-pool-save", savePool, { icon: poolEditor.id ? "check" : "plus", className: "primary profile-action" });
   const cancel = actionButton("Cancel", "subscription-pool-cancel", () => { poolEditor = emptyPoolEditor(); poolMode = "list"; rerender("pools"); });
   const actions = el("div", { className: "profile-actions" }); actions.append(save, cancel);
   form.append(
     poolStep(1, "Name the pool"), name,
-    poolStep(2, "Add profiles in the order they are tried", "A turn starts with the first profile of the conversation's provider. If its quota runs out or its sign-in fails before the reply starts, the turn moves to the next profile."), members, addMember,
-    poolStep(3, "Model to use after switching profile", "One optional model per harness. Models come from each harness's catalogue on this node."), fallback, actions);
+    poolStep(2, "Add profiles in the order they are tried", "For each model, eligible profiles are tried in this order."), members, addMember,
+    poolStep(3, "Preferred models", "Try models from top to bottom. Leave empty to start with the conversation model."), fallback, actions);
   return form;
 }
 function poolStep(number, title, hint) {
@@ -358,20 +326,18 @@ function poolStep(number, title, hint) {
   head.firstChild.prepend(el("span", { className: "pool-step-number", text: String(number) }));
   return head;
 }
-function emptyPoolEditor() { return { id: null, name: "", profileIds: [""], fallbackModels: {}, customModels: new Set() }; }
+function emptyPoolEditor() { return { id: null, name: "", profileIds: [""], preferredModels: [] }; }
 async function savePool() {
   const profileIds = poolEditor.profileIds.filter(Boolean);
   if (!poolEditor.name.trim() || !profileIds.length) throw new Error("Enter a pool name and choose at least one profile");
   if (new Set(profileIds).size !== profileIds.length) throw new Error("Choose each profile only once");
   const members = profileIds.map((id) => profileNamed(id));
   if (members.some((profile) => !profile)) throw new Error("Pools can contain only your own profiles");
-  const fallbackModels = Object.fromEntries(POOL_HARNESSES.map(({ id }) => [id, poolEditor.fallbackModels[id]?.trim()]).filter(([, value]) => value));
-  const payload = { name: poolEditor.name.trim(), profileIds, fallbackModels };
-  if (poolEditor.id) await api(`/api/provider-profiles/pools/${poolEditor.id}`, { method: "PUT", body: JSON.stringify(payload) });
-  else await api("/api/provider-profiles/pools", { method: "POST", body: JSON.stringify(payload) });
+  const payload = { name: poolEditor.name.trim(), profileIds, preferredModels:poolEditor.preferredModels };
+  const result = await api("/api/provider-profiles/pools"+(poolEditor.id ? "/"+poolEditor.id : ""),{method:poolEditor.id?"PUT":"POST",body:JSON.stringify(payload)});
   poolEditor = emptyPoolEditor(); poolMode = "list";
   await loadProviderProfiles();
-  toast("Subscription pool saved.");
+  toast(result.warnings?.length ? result.warnings.join(" · ") : "Subscription pool saved.");
 }
 function sortedMembers(pool) { return [...pool.members].sort((left, right) => left.position - right.position); }
 /** Where a pool is chosen, in words, so a card says whether it does anything yet. */
@@ -390,15 +356,19 @@ function poolCard(pool) {
     if (profile) row.append(providerMark(profile.provider), el("strong", { text: profile.label }), el("span", { className: "profile-pill", text: profileStatusLabel(profile.id) }));
     else row.append(el("strong", { text: "Unavailable profile" }));
     if (profile) row.lastChild.dataset.poolStatusId = profile.id;
+    for (const m of pool.health?.find(h=>h.profileId===member.profileId)?.models ?? []) {
+      const status = m.limitedUntil>Date.now() ? "limited until "+new Date(m.limitedUntil).toLocaleTimeString() : m.result==="auth" ? "signed out" : m.result==="success" ? "ready" : m.result;
+      row.append(el("small",{text:m.model+" · "+status+(m.result.startsWith("Probe") && status!==m.result ? " · "+m.result : "")}));
+    }
     members.append(row);
   }
-  const switched = POOL_HARNESSES.filter(({ id }) => pool.fallbackModels[id]).map(({ id, name }) => `${name}: ${pool.fallbackModels[id]}`);
-  const fallback = el("p", { className: "profile-status-detail", text: switched.length ? `After switching profile: ${switched.join(" · ")}` : "After switching profile: use default" });
+  const switched = (pool.preferredModels??[]).map(m=>m.provider+"/"+m.modelId+(m.reasoning?" ("+m.reasoning+")":""));
+  const fallback = el("p", { className:"profile-status-detail",text:switched.join(" → ") || "Start with the conversation model" });
   const uses = poolUses(pool);
   const used = el("p", { className: "profile-status-detail pool-card-uses", text: uses.length ? `Used for ${uses.join(", ")}` : "Not used yet. Choose it under Assignments." });
   const actions = el("div", { className: "profile-actions" });
   actions.append(actionButton("Edit", "subscription-pool-edit", () => {
-    poolEditor = { id: pool.id, name: pool.name, profileIds: sortedMembers(pool).map(({ profileId }) => profileId), fallbackModels: { ...pool.fallbackModels }, customModels: new Set() };
+    poolEditor = { id: pool.id, name: pool.name, profileIds: sortedMembers(pool).map(({ profileId }) => profileId), preferredModels: structuredClone(pool.preferredModels ?? []) };
     poolMode = "edit"; rerender("pools");
   }, { icon: "pencil" }), actionButton("Test failover", "subscription-pool-test", () => { testedPoolId = pool.id; poolMode = "test"; rerender("pools"); }, { icon: "play" }));
   const remove = actionButton("Delete", "subscription-pool-delete", async () => {
@@ -750,6 +720,7 @@ function exceptionForm(provider) {
     : createSearchableSelect({ id: "providerExceptionChoice", testid: "provider-exception-choice-select", label: "Profile or pool", prompt: "Choose a profile or pool", placeholder: "Search profiles and pools", emptyText: "No profiles or pools found" });
   account.setOptions(pool ? poolOptions() : choiceOptions(provider));
   const scopeId = () => ({ default: "", workspace: workspace.value, cluster: cluster.value, project: project.value })[exceptionDraft.scope] ?? JSON.stringify([project.value, conversation.value]);
+  const order=[];
   const save = actionButton(pool ? "Assign pool" : "Add exception", `${prefix}-add`, async () => {
     if ((exceptionDraft.scope !== "default" && !scopeId()) || (exceptionDraft.scope === "conversation" && !conversation.value)) throw new Error(`Choose a ${exceptionDraft.scope} first`);
     if (!account.value) throw new Error(pool ? "Choose a pool first" : `Choose a ${providerOf(provider).name} profile or a pool first`);
@@ -759,11 +730,12 @@ function exceptionForm(provider) {
     if (!await confirmAction({ title: pool ? "Assign pool?" : "Add exception?", message, confirmLabel: pool ? "Assign pool" : "Add exception" })) return;
     const { scope: chosen } = exceptionDraft, target = scopeId();
     exceptionDraft = null;
-    if (pool) await putSelection({ scope: chosen, scopeId: target, poolId: account.value }, POOL_PATH);
+    if (pool) await putSelection({ scope: chosen, scopeId: target, poolId: account.value, ...(order.length?{preferredModels:order}:{}) }, POOL_PATH);
     else await saveChoice(provider, chosen, target, account.value);
   }, { icon: "check", className: "primary profile-action" });
   const cancel = actionButton("Cancel", `${prefix}-cancel`, () => { exceptionDraft = null; rerender("assignments"); });
   form.append(labeled("In", scope), ...targets, labeled("use", account.root), save, cancel);
+  if(pool && scope.value!=="cluster") form.append(modelOrder(order,modelCatalog));
   return form;
 }
 function scopeName(entry) {

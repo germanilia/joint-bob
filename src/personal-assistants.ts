@@ -10,7 +10,7 @@ import type { HarnessId } from "./types.js";
 import { resolveDataDirectory } from "./data-directory.js";
 import { JOINT_BOB_AGENT_TOOL_NAMES } from "./assistant-collaboration/bridge-tools.js";
 
-export interface PersonalAssistantExecutionSettings { harnessId: HarnessId; provider: string; modelId: string; reasoning: string }
+export interface PersonalAssistantExecutionSettings { providerPoolId?: string | null; preferredModels?: import("./provider-profiles/preferred-models.js").PreferredModel[]; harnessId: HarnessId; provider: string; modelId: string; reasoning: string }
 export interface PersonalAssistant {
   id: string; accountId: string; projectId: string; engine: string; sessionId: string; nodeId: string;
   name: string; instructions: string; allowBrowser: boolean; allowTerminal: boolean; mcpServerNames: string[] | null; classifierId: "typesafe" | "laya"; executionSettings: PersonalAssistantExecutionSettings | null; createdAt: string;

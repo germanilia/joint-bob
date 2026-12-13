@@ -390,6 +390,10 @@ const memberTurns=new Map<string,Set<string>>();
 const MEMBER_TURN_LIMIT=3;
 /** Capability listing may occur while a real dispatcher is opening Pi, just before promptStarted. */
 export function teamDispatchActive(assignmentId:string):boolean {return executing.has(assignmentId);}
+function reportRecord(db:DatabaseSync, rootId:string) {
+ if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='report_ledger'").get()) return;
+ return db.prepare("SELECT request,answer,direct FROM report_ledger WHERE root=?").get(rootId);
+}
 async function complete(a:TeamAssignment,text:string,conversationId:string) {
  const db=await assignmentDatabase();transaction(db,()=>{const current=assignments(db,a.teamId).find(t=>t.id===a.id)!;if(current.requestId!==a.requestId||current.state==='cancelled')return;const w=work(db,a.id)!;w.phase='done';w.result=text;w.conversationId=conversationId;w.finishedAt=new Date().toISOString();current.state='completed';saveWork(db,w);saveAssignment(db,current);});
 }
@@ -405,6 +409,12 @@ async function holdFailedTurn(a:TeamAssignment,startedAt:string,thrown:string):P
  const db=await assignmentDatabase(),current=work(db,a.id)!,latest=await getTeamAssignment(a.id);
  if(current.phase==='done'||latest?.state==='cancelled')return;
  current.phase='held';current.error=failure?.error??thrown;current.finishedAt=new Date().toISOString();
+ const report=reportRecord(db,a.rootId);
+ if(report&&!a.parentId&&/empty assistant answer/i.test(current.error)){
+  await complete(a,String(report.answer),current.conversationId??"");
+  await (await import('../server/automation-team-reports.js')).sendRunAnswer(String(report.request));
+  return;
+ }
  const attempt=current.retries??0,delay=failure?.retryable?TURN_RETRY_DELAYS_MS[attempt]:undefined;
  if(delay===undefined){
   a.state='uncertain';current.reason='dispatch_outcome_unknown';
@@ -593,6 +603,12 @@ export async function publishTeamResult(assignmentId:string):Promise<void> {
  try{await requireTeamExecution(a.teamId,a.requestedBy);}catch{w.reason='membership_removed_before_publication';saveWork(db,w);return;}
  const r=root(db,a.rootId);
  if(r.browser){
+  const report=reportRecord(db,a.rootId);
+  if(report) {
+   if(report.direct)return;
+   db.prepare("UPDATE report_ledger SET step='assistant answered' WHERE root=? AND step='handed to assistant'").run(a.rootId);
+   if(!w.result?.trim())return (await import('../server/automation-team-reports.js')).sendRunAnswer(String(report.request));
+  }
   if(r.fromTeam)transaction(db,()=>settleSubteamRoot(db,r,w.result||'(No text result)'));
   if(r.announce||r.automation||r.fromTeam)await announceTeamResult(db,r,a,w.result||'(No text result)');
   return;
@@ -610,6 +626,7 @@ async function announceTeamResult(db:DatabaseSync,r:Root,a:TeamAssignment,result
  const chosen=await teamDefaultChat(a.teamId);
  // A group chosen for this report wins while it is still linked.
  const pinned=r.announceChat&&(await telegramDatabase()).prepare('SELECT 1 FROM assistant_team_telegram_groups WHERE team_id=? AND chat_id=?').get(a.teamId,r.announceChat)?r.announceChat:null;
+ if(r.announceChat&&!pinned&&reportRecord(db,r.id))return;
  const groups=pinned?[{chatId:pinned}]:chosen?[{chatId:chosen}]:r.announce||r.fromTeam?(await telegramDatabase()).prepare('SELECT chat_id chatId FROM assistant_team_telegram_groups WHERE team_id=?').all(a.teamId) as {chatId:string}[]:[];
  if(!groups.length)return;
  const title=(r.automation||r.fromTeam)&&r.subjectId?(db.prepare('SELECT record FROM assistant_team_subjects WHERE team_id=? AND id=?').get(a.teamId,r.subjectId) as {record:string}|undefined):undefined;

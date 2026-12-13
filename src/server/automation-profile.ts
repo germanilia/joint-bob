@@ -4,7 +4,7 @@ import { withAutomationProfile, withoutAutomationProfile } from "../provider-pro
 
 import type { RoutingScope } from "../prompt-queue.js";
 
-export interface AutomationAssignment { creatorAccountId?: string | null; providerProfileId?: string | null; providerPoolId?: string | null; routingScope?: RoutingScope | null }
+export interface AutomationAssignment { preferredModels?: import("../provider-profiles/preferred-models.js").PreferredModel[]; creatorAccountId?: string | null; providerProfileId?: string | null; providerPoolId?: string | null; routingScope?: RoutingScope | null }
 
 export function validateAutomationAssignment(input: AutomationAssignment): void {
   if (input.providerProfileId && input.providerPoolId) throw new Error("Select either a pool or a profile, not both");
@@ -19,7 +19,7 @@ export function automationProfileContext(input: AutomationAssignment) {
   if (!input.creatorAccountId) {
     return undefined;
   }
-  return { accountId: input.creatorAccountId, profileId: input.providerProfileId ?? null, ...(input.providerPoolId ? { poolId: input.providerPoolId } : {}), ...(input.routingScope ? { routingScope: input.routingScope } : {}) };
+  return { ...(input.preferredModels?.length ? { preferredModels: input.preferredModels } : {}), accountId: input.creatorAccountId, profileId: input.providerProfileId ?? null, ...(input.providerPoolId ? { poolId: input.providerPoolId } : {}), ...(input.routingScope ? { routingScope: input.routingScope } : {}) };
 }
 /** Legacy unassigned jobs retain node defaults. Explicit assignments fail closed. */
 export function runWithAutomationProfile<T>(input: AutomationAssignment, work: () => T): T {

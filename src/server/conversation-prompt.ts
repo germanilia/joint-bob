@@ -159,7 +159,7 @@ export async function wakePersistedConversationQueue(projectId: string, conversa
   const owner = await getConversationOwnership(segment.engine, segment.sessionId);
   if (owner ? owner.status !== "owned" || owner.ownerNodeId !== local : segment.originNodeId !== local) return undefined;
   if (prompt.bypassGuardian) {
-    setPromptQueuePaused(key, true);
+    setPromptQueuePaused(key, true,"Safety bypass needs review");
     recordTurnFailure(segment.engine as HarnessId, segment.sessionId, "The earlier safety bypass cannot be reused after a restart or handoff. Review the queued request before continuing.");
     return undefined;
   }

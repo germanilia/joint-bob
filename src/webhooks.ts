@@ -1,3 +1,4 @@
+import { preferredModelsSchema, type PreferredModel } from "./provider-profiles/preferred-models.js";
 // Automations. One automation is instructions for an agent plus what starts it: a call to a secret
 // URL (the webhook trigger), or the clock (the schedule trigger). A webhook call becomes a message in
 // one conversation, or the first message of a new conversation in one project; a scheduled run does
@@ -37,6 +38,7 @@ export const TELEGRAM_SENDER_FIELDS = [
 export const webhookInputSchema = z.object({
   creatorAccountId: z.string().min(1).nullable().optional(),
   providerProfileId: z.string().min(1).nullable().optional(),
+  preferredModels: preferredModelsSchema.optional(),
   providerPoolId: z.string().uuid().nullable().optional(),
   routingScope: routingScopeSchema.nullable().optional(),
   tags: automationTagAssignmentSchema.default({ managedTagIds: [], manualTags: [] }),
@@ -92,7 +94,7 @@ export const webhookInputSchema = z.object({
   if (input.executionMode === "command") {
     if (!input.context.trim()) context.addIssue({ code: z.ZodIssueCode.custom, path: ["context"], message: "A command automation needs a command to run" });
     if (input.target.kind !== "project") context.addIssue({ code: z.ZodIssueCode.custom, path: ["target"], message: "Command automations run in a project, not a conversation or assistant" });
-    if (input.model || input.reasoning || input.providerProfileId || input.providerPoolId) context.addIssue({ code: z.ZodIssueCode.custom, path: ["executionMode"], message: "Command automations do not use a model, profile, or pool" });
+    if (input.model || input.reasoning || input.providerProfileId || input.providerPoolId || input.preferredModels?.length) context.addIssue({ code: z.ZodIssueCode.custom, path: ["executionMode"], message: "Command automations do not use a model, profile, or pool" });
     if (input.autoRespond) context.addIssue({ code: z.ZodIssueCode.custom, path: ["autoRespond"], message: "Command automations do not use auto reply" });
     if (input.reply) context.addIssue({ code: z.ZodIssueCode.custom, path: ["reply"], message: "Command automations cannot reply through an assistant" });
   }
@@ -116,7 +118,7 @@ export type WebhookSenders = NonNullable<WebhookInput["senders"]>;
 export interface Webhook {
   creatorAccountId?: string | null;
   providerProfileId?: string | null;
-  providerPoolId?: string | null;
+  preferredModels?: PreferredModel[]; providerPoolId?: string | null;
   routingScope?: RoutingScope | null;
   tags: WebhookInput["tags"];
   id: string;
@@ -204,6 +206,7 @@ export function ensureWebhookSchema(db: DatabaseSync): void {
   if (!columns.some(column => column.name === "creator_account_id")) db.exec("ALTER TABLE webhooks ADD COLUMN creator_account_id TEXT");
   if (!columns.some(column => column.name === "provider_profile_id")) db.exec("ALTER TABLE webhooks ADD COLUMN provider_profile_id TEXT");
   if (!columns.some(column => column.name === "provider_pool_id")) db.exec("ALTER TABLE webhooks ADD COLUMN provider_pool_id TEXT");
+  if (!columns.some(column => column.name === "preferred_models")) db.exec("ALTER TABLE webhooks ADD COLUMN preferred_models TEXT");
   if (!columns.some(column => column.name === "routing_scope")) db.exec("ALTER TABLE webhooks ADD COLUMN routing_scope TEXT");
   if (!columns.some(column => column.name === "assistant_id")) db.exec("ALTER TABLE webhooks ADD COLUMN assistant_id TEXT");
   if (!columns.some(column => column.name === "reply")) db.exec("ALTER TABLE webhooks ADD COLUMN reply TEXT");
@@ -283,7 +286,7 @@ function webhookRow(row: Record<string, unknown>): Webhook {
     creatorAccountId: row.creator_account_id ? String(row.creator_account_id) : null,
     providerProfileId: row.provider_profile_id ? String(row.provider_profile_id) : null,
     providerPoolId: row.provider_pool_id ? String(row.provider_pool_id) : null,
-    ...(row.routing_scope ? { routingScope: routingScopeSchema.parse(row.routing_scope) } : {}),
+    ...(row.preferred_models ? { preferredModels: preferredModelsSchema.parse(JSON.parse(String(row.preferred_models))) } : {}), ...(row.routing_scope ? { routingScope: routingScopeSchema.parse(row.routing_scope) } : {}),
     secretAccountIds: row.secret_account_ids ? JSON.parse(String(row.secret_account_ids)) as string[] : [],
     model: modelOf(row.model).model,
     reasoning: row.reasoning ? String(row.reasoning) : modelOf(row.model).reasoning,
@@ -350,7 +353,7 @@ function inputColumns(input: WebhookInput): Record<string, string | number | nul
     name: input.name, target_kind: targetKind, project_id: input.target.projectId, session_id: sessionId, engine: input.executionMode === "command" ? null : engine, assistant_id: assistantId, context: input.context,
     enabled: input.enabled ? 1 : 0, attachments: input.attachments ? 1 : 0, preserve_files: input.preserveFiles ? 1 : 0, mark_for_review: input.markForReview ? 1 : 0,
     senders: sendersColumn(input), model: input.model ? JSON.stringify(input.model) : null, reasoning: input.reasoning, secret_account_ids: JSON.stringify(input.secretAccountIds),
-    title_template: input.titleTemplate, creator_account_id: input.creatorAccountId ?? null, provider_profile_id: input.providerProfileId ?? null, provider_pool_id: input.providerPoolId ?? null, routing_scope: input.routingScope ?? null,
+    title_template: input.titleTemplate, creator_account_id: input.creatorAccountId ?? null, provider_profile_id: input.providerProfileId ?? null, provider_pool_id: input.providerPoolId ?? null, preferred_models: input.preferredModels?.length ? JSON.stringify(input.preferredModels) : null, routing_scope: input.routingScope ?? null,
     tags: JSON.stringify(input.tags), hide_from_history: input.hideFromHistory ? 1 : 0, reply: input.reply, run_in_worktree: input.runInWorktree ? 1 : 0, bypass_guardian: input.bypassGuardian ? 1 : 0,
     trigger_kind: input.trigger, execution_mode: input.executionMode, schedule: input.schedule ? JSON.stringify(input.schedule) : null, auto_respond: input.autoRespond ? JSON.stringify(input.autoRespond) : null,
     max_concurrent: input.maxConcurrent, max_queued: input.maxQueued, pause_on_failure: input.pauseOnFailure ? 1 : 0, cleanup_after_run: input.cleanupAfterRun ? 1 : 0,

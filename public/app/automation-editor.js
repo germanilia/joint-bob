@@ -42,7 +42,7 @@ const EXECUTION_MODES = {
   },
 };
 const TABS = [["setup", "Setup"], ["trigger", "Trigger"], ["run", "Run"], ["context", "Context"], ["history", "History"]];
-const INPUT_KEYS = ["trigger", "executionMode", "name", "target", "context", "enabled", "tags", "model", "reasoning", "titleTemplate", "secretAccountIds", "providerProfileId", "providerPoolId", "routingScope",
+const INPUT_KEYS = ["trigger", "executionMode", "name", "target", "context", "enabled", "tags", "model", "reasoning", "titleTemplate", "secretAccountIds", "providerProfileId", "providerPoolId", "preferredModels", "routingScope",
   "bypassGuardian", "markForReview", "hideFromHistory", "preserveFiles", "runInWorktree", "cleanupAfterRun", "autoRespond", "pauseOnFailure", "maxConcurrent", "maxQueued", "schedule", "attachments", "senders"];
 const NO_TAGS = { managedTagIds: [], manualTags: [] };
 const BADGE_TONES = { ok: "ok", succeeded: "ok", delivered: "ok", failed: "bad", refused: "bad" };
@@ -291,13 +291,18 @@ function createHistoryTab(ctx, { onAdopt }) {
     });
   }
 
+  const attempts = item => {
+    if (!item.attempts?.length) return "";
+    const order = JSON.parse(item.attempts[0].preferences).map(m=>m.provider+"/"+m.modelId).join(" → ");
+    return "Order · "+order+" · "+item.attempts.map(a=>a.pool+" · "+a.provider+"/"+a.model+" ("+a.reason+")").join(" → ");
+  };
   const runs = section("Runs", "automation-runs", "No runs yet.", () => history.runs, (item) => {
-    const cells = [makeNode("span", "automation-history-when", formatWhen(item.dueAt)), badge(item.status), makeNode("span", "automation-history-detail", item.error ?? "")];
+    const cells = [makeNode("span", "automation-history-when", formatWhen(item.dueAt)), badge(item.status), makeNode("span", "automation-history-detail", [item.error,attempts(item)].filter(Boolean).join(" · "))];
     if (item.sessionId) cells.push(conversationAction(item, "automation-run-open"));
     return row(...cells);
   });
   const calls = section("Calls", "automation-calls", "No calls yet.", () => history.calls, (call) => {
-    const cells = [makeNode("span", "automation-history-when", formatWhen(call.at)), badge(call.status), makeNode("span", "automation-history-detail", call.detail)];
+    const cells = [makeNode("span", "automation-history-when", formatWhen(call.at)), badge(call.status), makeNode("span", "automation-history-detail", [call.detail,attempts(call)].filter(Boolean).join(" · "))];
     if (call.sessionId) cells.push(conversationAction(call, "automation-call-open"));
     const senders = state.item.senders;
     if (call.status === "refused" && call.sender && senders && !senders.allowed.some(({ value }) => value === call.sender)) {
@@ -305,9 +310,11 @@ function createHistoryTab(ctx, { onAdopt }) {
     }
     return row(...cells);
   });
-  element.append(runs.box, calls.box);
+  const download=makeNode("a","ghost compact","Export effective settings (JSON)");
+  element.append(download,runs.box, calls.box);
 
   async function refresh() {
+    download.href=ctx.url("/effective-settings");
     history = await api(ctx.url("/history"));
     await Promise.all([runs.fitted.reload(), calls.fitted.reload()]);
   }

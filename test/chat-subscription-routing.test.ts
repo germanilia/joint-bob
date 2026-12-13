@@ -1,3 +1,6 @@
+import { reliabilityDatabase, turnAttempts } from "../src/provider-profiles/pool-health.js";
+import { retryDelivery, fixedPrompt } from "../src/server/ordered-pool.js";
+import { alertEpisode } from "../src/provider-profiles/pool-health.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -9,7 +12,7 @@ import test from "node:test";
 import ts from "typescript";
 import { actingAccount, asNode, runAsAccount } from "../src/account-context.js";
 import { automationProfileContext, poolProfileContext, withAutomationProfile, withPoolProfile, withoutAutomationProfile } from "../src/provider-profiles/context.js";
-import { classifyPoolAttemptFailure, usageLimitReached, memberModelLadder, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts } from "../src/provider-profiles/pool-execution.js";
+import { PoolAttemptFailure, classifyPoolAttemptFailure, usageLimitReached, memberModelLadder, resolvePoolModelSettings, resolvePoolSwitchModel, runOnModels, runPoolAttempts } from "../src/provider-profiles/pool-execution.js";
 import { ConversationOwnershipError } from "../src/conversation-ownership.js";
 import { isBobsOwnPrompt } from "../src/control-center/review-check.js";
 import { withGuardianBypass } from "../src/guardian/bypass.js";
@@ -92,12 +95,12 @@ function fixture(selection: Selection, failure?: string) {
     // An ordinary public conversation: nothing about it is kept private.
     conversationPrivacy: () => undefined, keepConversationPrivate: () => {}, privateAttachmentCwd: (sessionId: string) => `/private/${sessionId}`,
     withGuardianBypass, flags: {}, onGuardianEvent: () => {}, actingAccount, asNode, runAsAccount, withPoolProfile, withoutAutomationProfile, automationProfileContext,
-    runPoolAttempts, runOnModels, memberModelLadder, classifyPoolAttemptFailure, usageLimitReached, resolvePoolModelSettings, resolvePoolSwitchModel, ConversationOwnershipError, QueuedPromptEditorError, piModelAllowed,
+    runPoolAttempts, runOnModels, memberModelLadder, PoolAttemptFailure, classifyPoolAttemptFailure, usageLimitReached, resolvePoolModelSettings, resolvePoolSwitchModel, ConversationOwnershipError, QueuedPromptEditorError, piModelAllowed,
     listHarnessModels: async () => [{ provider: "claude", id: "opus", thinkingLevels: ["high"] }],
     nearestReasoning: (_levels: string[], reasoning: string) => reasoning,
     ownerAsActor: actor, resourceOwner: () => "project-owner",
     runWithAutomationProfile: (input: any, work: () => any) => withAutomationProfile({ accountId: input.creatorAccountId, profileId: input.providerProfileId }, work),
-    poolMemberCompatible, getClusterNode: async () => ({ id: "node", name: "Execution Mac" }), clusterV2Database: async () => ({}), projectClusterIds: () => ["cluster"],
+    retryDelivery, fixedPrompt, reliabilityDatabase, turnAttempts, drainStops:new Map(), alertEpisode, poolMemberCompatible, getClusterNode: async () => ({ id: "node", name: "Execution Mac" }), clusterV2Database: async () => ({}), projectClusterIds: () => ["cluster"],
     getSharingCluster: () => ({ name: "Contigos" }),
     getMembershipSnapshot: () => ({ body: { members: [{ nodeId: "node", name: "Homeserver" }] } }),
     getProject: async () => connection.project,

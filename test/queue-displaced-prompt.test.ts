@@ -1,3 +1,4 @@
+import { PoolAttemptFailure } from "../src/provider-profiles/pool-execution.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -20,7 +21,7 @@ function fixture(promptError: string, otherTurnRunning: boolean) {
   const connection = { project: { id: "project" }, conversationId: "conversation", engine: "claude", cwd: "/synthetic", shared: { session, turnInFlight: 0 } };
   const queued = { id: "queued", revision: 1, promptText: "next message", messageText: "next message", settings: null };
   const stubs: Record<string, unknown> = {
-    exports: {},
+    exports: {}, PoolAttemptFailure, retryDelivery: async (_id: string, _automation: boolean, _team: boolean, run: () => Promise<void>) => run(), fixedPrompt: session.prompt, reliabilityDatabase:()=>({prepare:()=>({run:()=>{}})}), drainStops:new Map(), turnAttempts:()=>[],
     ensureCurrentSession: async () => {}, actingAccount: () => undefined, markHarnessInput: () => {},
     teamQueuedTurn: async () => null, resolveTurnSubscriptionPool: async () => undefined, readRoutingState: () => ({ mode: "automatic" }),
     routePromptByDifficulty: async () => ({}), announceTurnConnection: async () => {}, writable: async () => {}, catchUpProjectGit: async () => {},

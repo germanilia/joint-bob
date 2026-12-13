@@ -73,6 +73,8 @@ test("a queue drain woken after a delete stops instead of reopening the deleted 
     const created = await fetch(`${baseUrl}/api/projects`, { method: "POST", headers, body: JSON.stringify({ name: "Deleted", path: projectPath }) });
     const { project } = await created.json() as { project: { id: string } };
 
+    const { signInPiApp } = await import("./queued-prompt-harness.js");
+    await signInPiApp({ zai: { type: "api_key", key: "test-key" } });
     const url = new URL(`/ws?projectId=${project.id}&sessionPath=${encodeURIComponent(transcriptPath)}&sessionId=${sessionId}`, baseUrl);
     url.protocol = "ws:";
     const socket = new WebSocket(url, { origin: baseUrl, headers: { Cookie: cookie } });
@@ -81,10 +83,11 @@ test("a queue drain woken after a delete stops instead of reopening the deleted 
     await new Promise<void>((resolve, reject) => {
       socket.on("message", (raw) => {
         const message = JSON.parse(raw.toString()) as Record<string, unknown>;
-        if (message.type === "error") errors.push(message);
+        if (message.type === "error") {errors.push(message); reject(new Error(String(message.error)));}
         if (message.type === "ready") resolve();
       });
       socket.once("error", reject);
+      socket.once("close", () => reject(new Error("socket closed")));
     });
     const chat = await import("../src/server/harness-chat.ts");
     const connection = [...chat.harnessChatConnections].find((candidate) => candidate.shared.session.id === sessionId);

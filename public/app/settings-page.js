@@ -34,6 +34,7 @@ export const SECTION_INFO = {
   connections: { kind: "tabs", scope: "machines", text: "Sign in to your model accounts, group them so one takes over when another runs out, and choose which one each conversation uses." },
   learning: { kind: "form", scope: "cluster", text: "See what Bob learned, what this node contributed, and how it chooses models." },
   classifiers: { kind: "form", scope: "machine", text: "Send each prompt to a model that suits how hard it is." },
+  "alerts": { kind:"form", scope:"machines", text:"Alert channels, service health and delivery history." },
   "system-ai": { kind: "form", scope: "machines", text: "The agents Joint Bob uses for its own work: Bob, summaries, the sync check and dashboards." },
   guardian: { kind: "form", scope: "machine", text: "Checks every tool call and everything sent to the AI, and keeps secrets out of both." },
   secrets: { kind: "list", scope: "machines", text: "Encrypted accounts agents use in a workspace, a project or a single conversation." },

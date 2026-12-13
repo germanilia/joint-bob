@@ -122,3 +122,20 @@ test('an automation set to report to a team hands each ended run to the Chief on
     assert.equal((await listTeamRequests(f.member)).length, 1, 'turning the choice off stops the reports');
   } finally { runs.close(); restore(); }
 });
+
+test("direct reports use exact text without invoking the Chief and deduplicate receipts",async()=>{
+  const f=await fixture(), sent:Record<string,unknown>[]=[],restore=fakeTelegram(sent);
+  try {
+    const {sendRunAnswer}=await import("../src/server/automation-team-reports.js");
+    const request=randomUUID();
+    await setAutomationTeamReport("webhook",randomUUID(),f.team.id,"-1",null,true);
+    f.db.prepare("INSERT INTO report_ledger VALUES(?,?,?,NULL,?,'run finished',?,?,1)").run(request,"Job",f.team.id,"**as written**",Date.now(),"-1");
+    await sendRunAnswer(request);
+    await sendRunAnswer(request);
+    assert.equal(sent.length,1);
+    assert.equal(sent[0].text,"**as written**");
+    assert.equal(sent[0].parse_mode,undefined);
+    assert.equal(f.db.prepare("SELECT step FROM report_ledger WHERE request=?").get(request)!.step,"confirmed");
+    assert.equal((await listTeamRequests(f.member)).length,0);
+  } finally {restore();}
+});

@@ -847,7 +847,7 @@ export async function takeLocalSessionOwnership(project: ProjectRecord, payload:
         : { engine, sessionId, ownerNodeId: local.id, epoch: (expected?.epoch ?? 0) + 1, status: "owned", transferToNodeId: null };
       const queue = `${project.id}:${recoveryConversation}`;
       const uncertainQueue = offline && listQueuedPrompts(queue).length > 0;
-      if (uncertainQueue) setPromptQueuePaused(queue, true);
+      if (uncertainQueue) setPromptQueuePaused(queue, true,"Uncertain prompt start");
       const result = await compareAndSetConversationOwnership(expected, ownership, local.id);
       if (!result.accepted) throw new ConversationTransferError("Conversation ownership changed during transfer; check again");
       if (uncertainQueue) recordTurnFailure(engine, sessionId, "The previous owner could not confirm its queue. Check what ran before resuming these prompts.");

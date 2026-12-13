@@ -305,7 +305,8 @@ test("what Bob or the responder writes names no author, so it does not make the 
     chat.socket.send(JSON.stringify({ type: "prompt", message: "my own words" }));
     await waitFor(chat.messages, () => chat.messages.some((message) => message.type === "textDelta" && message.text === "agent heard: my own words"));
     assert.equal(sent().at(-1)!.author?.username, environment.username);
-    assert.equal((await authorIds()).length, 1);
+    const author = sent().at(-1)!.author as unknown as { accountId: string; email: string | null };
+    assert.deepEqual(await authorIds(), [author.accountId, ...(author.email ? [author.email.toLowerCase()] : [])]);
   } finally {
     for (const socket of sockets) socket.close();
     if (server) await stopDevNode(server);

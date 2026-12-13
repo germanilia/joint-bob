@@ -9,11 +9,12 @@ import { getClusterNode } from "../src/cluster.js";
 import { createProviderProfile } from "../src/provider-profiles/store.js";
 import { automationProfileContext, runWithAutomationProfile } from "../src/server/automation-profile.js";
 
+import * as preferredModels from "../src/provider-profiles/preferred-models.js";
 const require = createRequire(import.meta.url);
 function load(file: string, dependency: Record<string, any>, extra = ""): any {
   const compiled = ts.transpileModule(readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
   const exports: any = {};
-  vm.runInThisContext(`(function(require, exports) { ${compiled}\n${extra}\n})`)((name: string) => name.startsWith("node:") || name === "zod" ? require(name) : dependency, exports);
+  vm.runInThisContext(`(function(require, exports) { ${compiled}\n${extra}\n})`)((name: string) => name.startsWith("node:") || name === "zod" ? require(name) : name.endsWith("/preferred-models.js") ? preferredModels : dependency, exports);
   return exports;
 }
 

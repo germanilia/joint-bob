@@ -12,7 +12,7 @@ import { clusterV2Database } from "../../cluster-v2-store.js";
 import { clusterManager, signedPost } from "../cluster-v2.js";
 import { ClusterV2HttpError } from "../../cluster-v2-errors.js";
 import { assertProviderProfileDeletable, createProviderProfile, deleteProviderProfile, listProviderProfiles, providerProfile, providerProfileById, poolChoiceSchema, profileSelectionSchema, setProviderProfileSelection, listSubscriptionSelections, listAccessibleProviderProfiles, setProviderProfileShared, twinProviderProfile } from "../../provider-profiles/store.js";
-import { createSubscriptionPool, deleteSubscriptionPool, getSubscriptionPool, listSubscriptionPools, poolsWithoutProfile, setSubscriptionPoolAutomation, setSubscriptionPoolChoice, updateSubscriptionPool, type SubscriptionPool } from "../../provider-profiles/pools.js";
+import { automationSelectablePool, createSubscriptionPool, deleteSubscriptionPool, getSubscriptionPool, listSubscriptionPools, poolsWithoutProfile, setSubscriptionPoolAutomation, setSubscriptionPoolChoice, updateSubscriptionPool, type SubscriptionPool } from "../../provider-profiles/pools.js";
 import { clusterPoolGranted, setClusterPoolGrant, poolProfileProviderSchema, applyClusterSubscriptionPoolEvent, assignedClusterPoolsForOwner, clusterPoolProfileAuthorized, getClusterSubscriptionPool, parseClusterSubscriptionPoolAssignment, setClusterSubscriptionPool, type ClusterSubscriptionPoolManifest } from "../../provider-profiles/pool-sharing.js";
 import { authorizeClusterPoolUse } from "../../provider-profiles/pool-authorization.js";
 import { localProfileCredential, logoutProfile, onClaudeReadiness, profileAvailability, profileLoginState, startProfileLogin } from "../../provider-profiles/service.js";
@@ -61,6 +61,7 @@ function poolManifest(ownerId: string, pool: SubscriptionPool): ClusterSubscript
   return {
     poolId: pool.id,
     name: pool.name,
+    preferredModels: pool.preferredModels,
     fallbackModels: pool.fallbackModels,
     members: pool.members.map(({ profileId, position }) => {
       const profile = providerProfile(ownerId, profileId);
@@ -119,16 +120,31 @@ app.get("/api/provider-profiles", route((_request, response) => {
 app.post("/api/provider-profiles", route((request, response) => {
   response.status(201).json({ profile: createProviderProfile(owner(response), request.body) });
 }));
+import { profileHealth } from "../../provider-profiles/pool-health.js";
+async function poolWarnings(pool: SubscriptionPool) {
+  const warnings:string[] = [];
+  for (const member of pool.members) {
+    const profile = providerProfile(pool.owner,member.profileId);
+    if (profile.provider !== "pi" || !pool.preferredModels?.length) continue;
+    const configured = (await piProfileProviders(profile)).filter(item=>item.configured).map(item=>item.id);
+    for (const {provider} of pool.preferredModels) {
+      if (!["claude","anthropic","kiro","antigravity","codex"].includes(provider) && !configured.includes(provider))
+        warnings.push("Configure "+provider+" in Pi profile "+profile.label);
+    }
+  }
+  return warnings;
+}
 app.get("/api/provider-profiles/pools", route((_request, response) => {
-  response.json({ pools: listSubscriptionPools(owner(response)) });
+  response.json({ pools: listSubscriptionPools(owner(response)).map(pool=>({...pool, automationSelectable:automationSelectablePool(pool), health:pool.members.map(m=>({profileId:m.profileId,models:profileHealth(m.profileId)}))})) });
 }));
-app.post("/api/provider-profiles/pools", route((request, response) => {
-  response.status(201).json({ pool: createSubscriptionPool(owner(response), request.body) });
+app.post("/api/provider-profiles/pools", route(async (request, response) => {
+  const pool=createSubscriptionPool(owner(response),request.body);
+  response.status(201).json({pool,warnings:await poolWarnings(pool)});
 }));
 app.put("/api/provider-profiles/pools/:id", route(async (request, response) => {
   const accountId = owner(response), pool = updateSubscriptionPool(accountId, idSchema.parse(request.params.id), request.body);
   await refreshAssignedPoolManifests(accountId, pool);
-  response.json({ pool });
+  response.json({ pool, warnings:await poolWarnings(pool) });
 }));
 app.put("/api/provider-profiles/pools/:id/automation", route((request, response) => {
   const { automation } = z.object({ automation: z.boolean() }).strict().parse(request.body);

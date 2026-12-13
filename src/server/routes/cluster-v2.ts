@@ -164,6 +164,7 @@ function poolManifest(owner: string, poolId: string): ClusterSubscriptionPoolMan
   return {
     poolId: pool.id,
     name: pool.name,
+    preferredModels: pool.preferredModels,
     fallbackModels: pool.fallbackModels,
     members: pool.members.map(({ profileId, position }) => {
       const profile = providerProfile(owner, profileId);
