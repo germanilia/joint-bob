@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { nativeSubscriptionModels } from "../src/server/subscription-model-catalog.js";
 import codex from "../src/harnesses/codex.harness.js";
 import { getSettings, updateSettings } from "../src/settings.js";
 import { addProject } from "../src/store.js";
@@ -90,6 +91,8 @@ test("native Codex opens, streams, takes images, persists, resumes and stops via
     const runtime = await codex.runtime!();
     const project = await addProject("Codex runtime fixture", root, { writeInstructions: false });
     const options = { cwd: root, projectId: project.id, sessionId: randomUUID() };
+    const models = await nativeSubscriptionModels("codex", project.id, options.sessionId);
+    assert.deepEqual(models.map(model => [model.provider, model.id, model.billing]), [["openai-codex", "fixture", "subscription"]]);
     const conversation = await runtime.open(options);
     const streamed: string[] = [];
     const unsubscribe = conversation.subscribe((event) => { if (event.type === "textDelta") streamed.push(String(event.text)); });

@@ -808,7 +808,7 @@ async function automaticCatalogue(connection: HarnessChatConnection, id: Harness
     const profile = await projectProviderProfile(projectId, conversationId, provider, id);
     return profile ? (await (await import("../pi-service.js")).piProfileRoutingModels(profile, entirePiProfile ? undefined : provider)).map(model => ({ ...model, harness: id })) : [];
   }
-  if (id === "claude" || id === "kiro" || id === "antigravity") {
+  if (id === "codex" || id === "claude" || id === "kiro" || id === "antigravity") {
     return (await nativeSubscriptionModels(id, projectId, conversationId)).map(model => ({ ...model, harness: id }));
   }
   return [];

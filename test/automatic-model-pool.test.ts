@@ -117,3 +117,15 @@ test("a stronger Claude tier never outranks Sonnet at a level where Sonnet is ad
   assert.equal(routing.rankAutomaticModels(defaults, "1", models, onFable)[0].id, "haiku");
   assert.equal(routing.rankAutomaticModels(defaults, "10", models, null)[0].id, "opus");
 });
+
+test("native Codex shares GPT scores with Pi and keeps its own catalogue IDs", () => {
+  const defaults = routing.readRoutingDefaults();
+  const native = choice("codex", "openai-codex", "native-sol", "subscription", "gpt-6.2-sol");
+  const unknown = choice("codex", "openai-codex", "unscored", "subscription");
+  const ranked = routing.rankAutomaticModels(defaults, "6", [unknown, native], null);
+  assert.equal(ranked[0].id, "native-sol");
+  assert.equal(ranked[0].thinkingLevel, "high");
+  assert.equal(ranked[1].thinkingLevel, undefined);
+  assert.deepEqual([...routing.subscriptionProviders("codex")], ["openai-codex"]);
+  assert.ok(routing.defaultRoutingPolicy().harnesses.codex.levels["6"]);
+});

@@ -261,7 +261,10 @@ export type ScoredRoutingCandidate = { provider: string; modelId: string; thinki
 /** The shipped defaults (src/routing-defaults.json), updated through releases. The path
     resolves to the package's src/ from both src/ and the compiled dist/. */
 export function readRoutingDefaults(): RoutingDefaults {
-  return routingDefaultsSchema.parse(JSON.parse(readFileSync(new URL("../src/routing-defaults.json", import.meta.url), "utf8")));
+  const defaults = routingDefaultsSchema.parse(JSON.parse(readFileSync(new URL("../src/routing-defaults.json", import.meta.url), "utf8")));
+  // Native Codex and ChatGPT via Pi share release evidence, but discover models under separate sign-ins.
+  defaults.models.codex = defaults.models.pi.filter(model => model.provider === "openai-codex");
+  return defaults;
 }
 
 /** Input:output blended 3:1, as public price comparisons do. Unknown prices sort last. */
@@ -286,7 +289,8 @@ function compareRelease(a: NonNullable<ReturnType<typeof releaseOf>>, b: NonNull
 }
 
 function modelEvidence(defaults: RoutingDefaults, model: LiveRoutingModel, release: ReturnType<typeof releaseOf>) {
-  const explicit = defaults.models[model.harness]?.find(entry => entry.provider === model.provider && entry.modelId === model.id);
+  const evidenceId = model.harness === "codex" ? model.resolvedModelId ?? model.id : model.id;
+  const explicit = defaults.models[model.harness]?.find(entry => entry.provider === model.provider && entry.modelId === evidenceId);
   if (!release || explicit && !explicit.resolvedModelId) return explicit;
   if (!release.family.startsWith("claude-")) return undefined;
   return defaults.models.claude?.find(entry => {
