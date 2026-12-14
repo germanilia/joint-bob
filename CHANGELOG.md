@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.377.2 — 2026-12-14
+
+- Keep interrupted conversations pending until startup succeeds, so a failed update can roll back and resume them.
+
 ## 2.377.1 — 2026-12-14
 
 - **Opening an automation shows a spinner at once and is faster:** clicking an automation in the list used to wait for the whole list to load again with nothing on screen, then showed a small "Loading" line and a half-empty form for a moment. The editor now opens right away with the automation's name and a spinner, and shows the form only once it is filled. The list also reads the machine's harnesses and models while it is on screen, so opening an automation within a minute no longer waits about two seconds for those checks.

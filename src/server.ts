@@ -287,14 +287,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       }
       flushClusterWork();
     };
-    // The periodic passes run as background sync: they send nothing to a peer that is away (peer-presence.ts).
-    initializeStartupReadiness()
-      .then(scheduleWaits)
-      .then(() => inBackground(runClusterWork))
-      .then(() => recoverPendingUpdateRuns())
-      // A returning node pulls the dashboards it missed while away; afterwards change notices keep it current.
-      .then(() => inBackground(refreshSharedDashboards))
-      .catch((error) => console.warn("Startup recovery failed", error));
+    // A release that fails its health check can roll back. Keep interrupted turns pending until startup succeeds.
+    const checkStartupReadiness = (): void => {
+      void initializeStartupReadiness().then(async (becameReady) => {
+        if (!becameReady) return;
+        scheduleWaits();
+        inBackground(runClusterWork);
+        await recoverPendingUpdateRuns();
+        // A returning node pulls the dashboards it missed while away; afterwards change notices keep it current.
+        await inBackground(refreshSharedDashboards);
+      }).catch((error) => console.warn("Startup recovery failed", error));
+    };
+    checkStartupReadiness();
     setInterval(() => { if (clusterWorkAllowed()) inBackground(() => pullFromHubs()).catch((error) => console.warn("Hub pull failed", error)); }, 60_000).unref();
     setInterval(() => reapInactiveConversations().catch((error) => console.warn("Inactive conversation reap failed", error)), 60_000).unref();
     setInterval(() => sweepStaleConversations().catch((error) => console.warn("Stale conversation sweep failed", error)), 60_000).unref();
@@ -328,7 +332,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     setInterval(() => {
       const now = Date.now(), slept = now - lastTick > 30_000;
       lastTick = now;
-      void initializeStartupReadiness();
+      checkStartupReadiness();
       sweepRuntimeLeases();
       // A relay out of reach (its VPN is down) is tried rarely; a wake or a new network address tries it now.
       relayRuntimeInstance()?.networkTick(slept);

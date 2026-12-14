@@ -42,8 +42,9 @@ export async function reconcileManagedAgentResources(): Promise<void> {
   catch (error) { console.warn("Selective skill refresh failed", error); }
 }
 
-export async function initializeStartupReadiness(): Promise<void> {
-  if (flags.startupReady || flags.startupReadinessInProgress) return;
+/** Returns true only on the attempt that makes the node ready. */
+export async function initializeStartupReadiness(): Promise<boolean> {
+  if (flags.startupReady || flags.startupReadinessInProgress) return false;
   flags.startupReadinessInProgress = true;
   try {
     await measureOperation("startup.agentResources", () => reconcileManagedAgentResources());
@@ -55,10 +56,12 @@ export async function initializeStartupReadiness(): Promise<void> {
     void import("./skill-sharing.js").then(async ({ syncRelaySkills }) => {
       if (await syncRelaySkills()) await (await import("./realtime.js")).reloadSharedSkills();
     }).catch((error) => console.warn("Relay skill sync at startup failed", error));
+    return true;
   } catch (error) {
     const failure = error instanceof Error ? error : new Error("Startup reconciliation failed");
     if (flags.startupError?.message !== failure.message) console.warn("Startup reconciliation failed, retrying", failure);
     flags.startupError = failure;
+    return false;
   } finally {
     flags.startupReadinessInProgress = false;
   }
