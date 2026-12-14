@@ -854,7 +854,7 @@ async function automaticCatalogue(connection: HarnessChatConnection, id: Harness
 async function automaticPoolCatalogue(connection: HarnessChatConnection, pool: TurnSubscriptionPool, provider: string, localId: string, entirePiProfile: boolean) {
   const { harnessId: id } = pool;
   const members = pool.candidates.filter(member => (!member.poolOwnerNodeId || member.poolOwnerNodeId === localId)
-    && (entirePiProfile ? member.provider === "pi" || member.provider === "openai-codex"
+    && (entirePiProfile ? member.provider === "pi"
       : member.provider === profileProviderForRuntime(provider, id) || id === "pi" && member.provider === "pi"));
   const catalogues = await Promise.allSettled(members.map(member => withPoolProfile(member, () =>
     automaticCatalogue(connection, id, entirePiProfile ? member.provider : provider, entirePiProfile))));
@@ -877,10 +877,7 @@ async function automaticModelPool(connection: HarnessChatConnection, queued: Que
   const selectedPool = queued.automationProfile?.poolId;
   const groups = await Promise.all(listHarnesses().filter(adapter => adapter.runtime && adapter.models && (scope === "all" || adapter.id === connection.engine)).map(async ({ id, configuration }) => {
     const entirePiProfile = id === "pi" && Boolean(selectedPool || mandatory.length);
-    const providers = entirePiProfile ? ["pi"] : id === "pi" ? [...new Set(["zai", "openai-codex", ...await listHarnessModels(id).then(models => models.map(model => model.provider), (error: unknown) => {
-      console.warn("Pi provider catalogue unavailable", error instanceof Error ? error.name : "unknown error");
-      return [];
-    })])] : configuration?.fixedProvider ? [configuration.fixedProvider] : [];
+    const providers = entirePiProfile ? ["pi"] : id === "pi" ? ["zai"] : configuration?.fixedProvider ? [configuration.fixedProvider] : [];
     const catalogues = await Promise.all(providers.map(async (provider): Promise<AutomaticModel[]> => {
       try {
         const pool = await resolveTurnSubscriptionPool(connection, queued, id, provider);

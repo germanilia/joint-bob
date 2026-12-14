@@ -15,8 +15,19 @@ import { isRetiredModel } from "./retired-models.js";
 /** The routing policy of the implicit legacy cluster, where every peer sees every project. */
 export const LEGACY_CLUSTER_ID = "";
 export const ROUTING_LEVELS = 10;
+const GOOGLE_ROUTING_MODEL = /^(?:(?:google|models)\/)?(?:gemini|gemma)(?:$|[-._/])/i;
+const GLM_ROUTING_MODEL = /^(?:zai\/)?glm-/i;
+const SUNSETTED_GLM_MODEL = /^(?:zai\/)?glm-(?:[0-4](?:[.-]|$)|5(?:$|-|(?:\.[0-3])(?:-|$)))/i;
+const OPENAI_ROUTING_MODEL = /^(?:openai\/)?(?:gpt|o[134]|codex)(?:$|[-._/])/i;
+const ANTHROPIC_ROUTING_MODEL = /^(?:anthropic\/)?(?:default|haiku|sonnet|opus|fable|claude(?:$|[-._/\[])|.*[-._/]claude(?:$|[-._/\[]))/i;
+
 export function automaticRoutingModelAllowed(provider: string | undefined, modelId: string, harness?: string): boolean {
-  return !(harness === "pi" && !piModelAllowed(provider, modelId)) && !isRetiredModel(provider ?? "", modelId);
+  if (isRetiredModel(provider ?? "", modelId)) return false;
+  if (harness === "antigravity") return modelId === "default" || GOOGLE_ROUTING_MODEL.test(modelId);
+  if (harness === "pi") return piModelAllowed(provider, modelId) && provider === "zai" && GLM_ROUTING_MODEL.test(modelId) && !SUNSETTED_GLM_MODEL.test(modelId);
+  if (harness === "codex") return (!provider || provider === "openai-codex" || provider === "openai") && OPENAI_ROUTING_MODEL.test(modelId);
+  if (harness === "claude") return (!provider || provider === "claude" || provider === "anthropic") && ANTHROPIC_ROUTING_MODEL.test(modelId);
+  return true;
 }
 
 /** True when the harness lists this model here. "default" is the harness's own choice and always
@@ -261,18 +272,13 @@ export type ScoredRoutingCandidate = { provider: string; modelId: string; thinki
 /** The shipped defaults (src/routing-defaults.json), updated through releases. The path
     resolves to the package's src/ from both src/ and the compiled dist/. */
 export function readRoutingDefaults(): RoutingDefaults {
-  const defaults = routingDefaultsSchema.parse(JSON.parse(readFileSync(new URL("../src/routing-defaults.json", import.meta.url), "utf8")));
-  // Native Codex and ChatGPT via Pi share release evidence, but discover models under separate sign-ins.
-  defaults.models.codex = defaults.models.pi.filter(model => model.provider === "openai-codex");
-  return defaults;
+  return routingDefaultsSchema.parse(JSON.parse(readFileSync(new URL("../src/routing-defaults.json", import.meta.url), "utf8")));
 }
 
 /** Input:output blended 3:1, as public price comparisons do. Unknown prices sort last. */
 function blendedPrice(price: { input: number; output: number } | null): number {
   return price ? (3 * price.input + price.output) / 4 : Number.POSITIVE_INFINITY;
 }
-
-const ZAI_ROUTING_MODELS = ["glm-5.5", "glm-5.4"];
 
 type LiveRoutingModel = HarnessModel & { harness: string; billing: "subscription" | "api" };
 
@@ -292,7 +298,7 @@ function modelEvidence(defaults: RoutingDefaults, model: LiveRoutingModel, relea
   const evidenceId = model.harness === "codex" ? model.resolvedModelId ?? model.id : model.id;
   const explicit = defaults.models[model.harness]?.find(entry => entry.provider === model.provider && entry.modelId === evidenceId);
   if (!release || explicit && !explicit.resolvedModelId) return explicit;
-  if (!release.family.startsWith("claude-")) return undefined;
+  if (!release.family.startsWith("claude-") || model.harness !== "claude" && model.harness !== "kiro") return undefined;
   return defaults.models.claude?.find(entry => {
     const resolved = entry.resolvedModelId && releaseOf(entry.resolvedModelId);
     return resolved && release.family === resolved.family && compareRelease(release, resolved) === 0;
@@ -306,8 +312,9 @@ export function rankAutomaticModels<T extends LiveRoutingModel>(defaults: Routin
   const releases = available.flatMap(model => {
     const id = model.resolvedModelId ?? model.id;
     const release = releaseOf(id);
-    // Claude can still offer a previous release on accounts that have not received its successor.
-    if (!automaticRoutingModelAllowed(model.provider, id, model.harness) && !(model.harness !== "pi" && release?.family.startsWith("claude-"))) return [];
+    // Claude and Kiro can still offer a previous Claude release on accounts that have not received its successor.
+    const claudeFallbackAllowed = (model.harness === "claude" || model.harness === "kiro") && release?.family.startsWith("claude-");
+    if (!automaticRoutingModelAllowed(model.provider, id, model.harness) && !claudeFallbackAllowed) return [];
     return [{ model, release }];
   });
   const latest = new Map<string, NonNullable<ReturnType<typeof releaseOf>>>();
@@ -343,7 +350,6 @@ export function scoredCandidates(defaults: RoutingDefaults, harness: string, lev
   if (!category) return [];
   const scored = (defaults.models[harness] ?? []).filter((model) => automaticRoutingModelAllowed(model.provider, model.modelId, harness)).flatMap((model) => {
     const entry = model.levels[level];
-    if (model.provider === "zai" && !ZAI_ROUTING_MODELS.includes(model.modelId)) return [];
     return entry ? [{ model, candidate: { provider: model.provider, modelId: model.modelId, thinkingLevel: entry.thinkingLevel, score: entry.score, billing: model.billing, adequate: entry.score >= category.minimumScore } }] : [];
   });
   const adequate = scored.filter((item) => item.candidate.adequate).sort((left, right) =>
