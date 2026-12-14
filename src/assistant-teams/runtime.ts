@@ -53,11 +53,11 @@ async function database() {
   return db;
 }
 /** Only conversations created for team work count; the assistant's personal topics never do. */
-export async function teamConversation(projectId: string, conversationId: string): Promise<{ teamId: string; role: TeamRole; subjectId: string } | null> {
+export async function teamConversation(projectId: string, conversationId: string): Promise<{ teamId: string; role: TeamRole; subjectId: string; engine: string } | null> {
   const db = await database();
-  return db.prepare(`SELECT c.team_id teamId,a.role,c.subject_id subjectId FROM assistant_team_conversations c
+  return db.prepare(`SELECT c.team_id teamId,a.role,c.subject_id subjectId,c.engine FROM assistant_team_conversations c
     JOIN assistant_team_agents a ON a.team_id=c.team_id AND a.assistant_id=c.assistant_id
-    WHERE c.project_id=? AND c.conversation_id=?`).get(projectId, conversationId) as { teamId: string; role: TeamRole; subjectId: string } | undefined ?? null;
+    WHERE c.project_id=? AND c.conversation_id=?`).get(projectId, conversationId) as { teamId: string; role: TeamRole; subjectId: string; engine: string } | undefined ?? null;
 }
 export class AssignmentStoppedError extends TeamError {}
 /** No team assignment issued this prompt (a person's own message, a wait result, a sign-in continuation): it never runs in a team conversation. */
