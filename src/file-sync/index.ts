@@ -861,7 +861,12 @@ export async function fileSyncWorkspaceResidency(projectId:string,id:string,acti
   if (!spec) throw new Error('Workspace sync is not available on this machine');
   const checkPeers = () => {
     const report = statuses.get(spec.key);
-    if (!report?.indexed || spec.peers.some(peer => peerAway(peer) || !fileSyncPulledSinceStart(spec.key,peer) || !report.peers.some(p => p.peer === peer && p.caughtUp && p.rulesMatch))) throw new Error('Workspace sync has not caught up with every peer');
+    const ready = report?.indexed && spec.peers.every(peer => {
+      if (peerAway(peer)) return action === 'restore';
+      return fileSyncPulledSinceStart(spec.key, peer) &&
+        report.peers.some(p => p.peer === peer && p.caughtUp && p.rulesMatch);
+    });
+    if (!ready) throw new Error('Workspace sync has not caught up with every peer');
   };
   checkPeers();
   const result = await neutral(() => current.bridge.call('workspaceResidency',{share:spec.key,id,action},{timeoutMs: RESCAN_TIMEOUT_MS}));

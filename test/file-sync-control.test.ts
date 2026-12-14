@@ -525,14 +525,20 @@ test("the engine's configure, its records and capability events, and the admin r
     workerData: {
       log, origins: ["http://127.0.0.1:22755"],
       emit: {
-        configure: [{ event: "shareState", status: { ...share({ phase: "shadow" }), peers: [peerRoute] } }],
+        configure: [
+          { event: "shareState", status: { ...share({ phase: "shadow" }), peers: [peerRoute] } },
+          ...[2, 3].map(cursor => ({
+            event: "shareState",
+            status: { ...share({ share: "worktrees:alpha", kind: "worktrees", phase: "shadow", indexed: true }), peers: [{ ...peerRoute, cursor, caughtUp: cursor === 3 }] },
+          })),
+        ],
         announce: [
           { event: "capability", peer: PEER, protocol: 1, enabled: true, origins: ["http://192.168.1.20:22700", "http://169.254.169.254:80"], hostId: "host-peer" },
           // Only PEER's own global rules count.
           { event: "records", fromPeer: PEER, settings: [peerGlobal, { ...peerGlobal, key: "project:alpha", origin: SECOND }] },
         ],
       },
-      answers: { errors: errorsPage, differences: differencesPage, confirmReplacedRoot: scanResult("tickets:alpha") },
+      answers: { workspaceResidency: { released: false }, pending: { blocked: 0, errors: 0, files: 0, waiting: { files: 0 } }, errors: errorsPage, differences: differencesPage, confirmReplacedRoot: scanResult("tickets:alpha") },
       failures: [{ op: "repair", peer: SECOND, message: "File sync cannot repair yet: this phase of the engine has no network part", code: "unavailable" }],
     },
   });
@@ -570,6 +576,17 @@ test("the engine's configure, its records and capability events, and the admin r
   assert.deepEqual(latest.records, { settings: [peerGlobal] });
   assert.deepEqual(latest.peers.map((spec) => [spec.nodeId, spec.origins]), [[PEER, ["http://192.168.1.20:22700"]], [SECOND, []]]);
   assert.deepEqual((await stubOps(log)).filter((entry) => entry.op === "announce").map((entry) => entry.args), [{ slept: false }], "one announce after the worker started");
+
+  const { markPeerUnreachable, markPeerReachable } = await import("../src/peer-presence.js");
+  const restore = () => index.fileSyncWorkspaceResidency("alpha", "tree", "restore");
+  await assert.rejects(restore(), /Workspace sync has not caught up/);
+  markPeerUnreachable(SECOND);
+  try {
+    await assert.rejects(index.fileSyncWorkspaceResidency("alpha", "tree", "release"), /Workspace sync has not caught up/);
+    assert.deepEqual(await restore(), { released: false });
+  } finally {
+    markPeerReachable(SECOND);
+  }
 
   const status = await call("GET", "/status");
   assert.equal(status.status, 200);

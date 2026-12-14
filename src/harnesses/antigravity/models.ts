@@ -131,14 +131,16 @@ function failureDetails(error: unknown) {
 
 /** The machine's own sign-in first, then the signed-in Antigravity profiles this account can use: a node that signs in only through profiles still lists its models. */
 async function discoverAntigravityModels(owner: string | undefined): Promise<HarnessModel[] | undefined> {
+  const failures = [];
   try { return antigravityModelsFromOptions(await probeAntigravity(os.tmpdir())); }
-  catch (error) { console.warn("Google Antigravity model discovery unavailable", failureDetails(error)); }
+  catch (error) { failures.push(failureDetails(error)); }
   const { prepareAntigravityProfile } = await import("../../antigravity-profiles/native.js");
   const profiles = owner ? listAccessibleProviderProfiles(owner, "interactive").filter((profile) => profile.provider === "antigravity") : [];
   for (const profile of profiles) {
     try { return antigravityModelsFromOptions(await probeAntigravity(os.tmpdir(), process.env, await prepareAntigravityProfile(profile))); }
-    catch (error) { console.warn("Google Antigravity model discovery with a profile unavailable", failureDetails(error)); }
+    catch (error) { failures.push(failureDetails(error)); }
   }
+  console.warn("Google Antigravity model discovery unavailable", { machine: failures[0], profiles: failures.slice(1) });
   return undefined;
 }
 

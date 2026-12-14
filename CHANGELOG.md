@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.376.3 — 2026-12-14
+
+- Workspaces can reopen while a peer is offline. Cleanup still waits for every peer.
+- Antigravity model discovery reports a sign-in failure only when the machine and all available profiles fail.
+
 ## 2.376.2 — 2026-12-14
 
 - Fixed Codex conversations stopping for good after an update or restart. The interrupted turn failed with "ENOENT: no such file or directory, realpath …/codex:/…" instead of continuing; it now picks up where it stopped.
