@@ -121,12 +121,68 @@ function verdictPill(verdict) {
   return pill;
 }
 
+const usesExecutionStages = row => row.plan?.automatic && !row.plan.draftedAt;
+const isRunning = (row) => (row.activeRuns ?? 0) > 0 || row.last?.state === "running";
+
+export function createAutomationFilters(onChange) {
+  const element = makeNode("div", "aflow-summary");
+  element.setAttribute("role", "group");
+  element.setAttribute("aria-label", "Filter automations by status");
+  const hasCheck = choice => row => !usesExecutionStages(row)
+    && row.plan?.phases.some(phase => row.latestPlanState?.verdicts?.[phase.id]?.choice === choice);
+  const options = [
+    ["Workers", () => true, ""],
+    ["Running now", isRunning, "live"],
+    ["Failures", row => row.last?.state === "failed", "error"],
+    ["Possible gaps", hasCheck("missed"), "warn"],
+    ["Unverified", hasCheck("uncertain"), ""],
+  ];
+  let selected = 0;
+  const buttons = options.map(([label], index) => {
+    const button = makeNode("button", "aflow-stat");
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(index === selected));
+    button.append(makeNode("strong"), makeNode("span", "", label));
+    button.addEventListener("click", () => {
+      selected = selected === index ? 0 : index;
+      buttons.forEach((item, i) => item.setAttribute("aria-pressed", String(i === selected)));
+      onChange();
+    });
+    return button;
+  });
+  const legend = makeNode("details", "aflow-key");
+  legend.append(makeNode("summary", "", "Status guide"));
+  for (const [label, meaning, tone] of [
+    ["Failed", "The latest run or webhook delivery failed.", "error"],
+    ["Verified", "The AI found evidence that the step was completed.", "ok"],
+    ["Possibly missed", "The step appears skipped or incomplete. See Possible gaps.", "warn"],
+    ["Unverified", "The AI lacked enough evidence to judge this step.", ""],
+  ]) {
+    const line = makeNode("div");
+    line.append(makeBadge(label, tone), makeNode("span", "", meaning));
+    legend.append(line);
+  }
+  legend.append(makeNode("small", "", "AI checks can flag successful runs. Each filter counts workers once. A worker can match several filters."));
+  element.append(...buttons, legend);
+  return {
+    element,
+    apply: rows => rows.filter(options[selected][1]),
+    render(rows) {
+      options.forEach(([, matches, tone], i) => {
+        const count = rows.filter(matches).length;
+        buttons[i].firstElementChild.textContent = String(count);
+        buttons[i].className = count && tone ? "aflow-stat " + tone : "aflow-stat";
+      });
+    },
+  };
+}
+
 export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
   const root = makeNode("div", "aflow");
   root.dataset.testid = "automations-flow";
   root.hidden = true;
 
-  const summary = makeNode("div", "aflow-summary");
+
   const body = makeNode("div", "aflow-body");
   const lanes = makeNode("div", "aflow-lanes");
   lanes.dataset.testid = "automations-flow-lanes";
@@ -134,39 +190,13 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
   drawer.dataset.testid = "automations-flow-drawer";
   drawer.hidden = true;
   body.append(lanes, drawer);
-  root.append(summary, body);
+  root.append(body);
 
   let currentRows = [];
   let selectedId = null;
   let selectedExecId = null;
   let drawerHistory = null;
   let drawerLoading = false;
-
-  const usesExecutionStages = row => row.plan?.automatic && !row.plan.draftedAt;
-  const isRunning = (row) => (row.activeRuns ?? 0) > 0 || row.last?.state === "running";
-
-  function renderSummary(rows) {
-    const runningCount = rows.reduce((sum, r) => sum + Math.max(r.activeRuns ?? 0, r.last?.state === "running" ? 1 : 0), 0);
-    const failures = rows.filter(row => row.last?.state === "failed").length;
-    const assessments = rows.filter(row => !usesExecutionStages(row))
-      .map(row => Object.values(row.latestPlanState?.verdicts ?? {}));
-    const countWith = choice => assessments.filter(checks => checks.some(check => check.choice === choice)).length;
-    const gaps = countWith("missed");
-
-    const stat = (label, value, tone = "") => {
-      const box = makeNode("div", `aflow-stat ${tone}`.trim());
-      box.append(makeNode("strong", "", String(value)), makeNode("span", "", label));
-      return box;
-    };
-    summary.replaceChildren(
-      stat("Workers", rows.length),
-      stat("Running now", runningCount, runningCount ? "live" : ""),
-      stat("Failures", failures, failures ? "error" : ""),
-      stat("Possible gaps", gaps, gaps ? "warn" : ""),
-      stat("Unverified", countWith("uncertain")),
-      makeNode("small", "aflow-guide", "Red shows the latest run or webhook delivery failed. Orange means AI spotted a possible gap. Gray means AI lacked evidence."),
-    );
-  }
 
   function renderLane(row) {
     const running = isRunning(row);
@@ -195,6 +225,11 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     if (row.plan?.phases?.length) titleLine.append(makeNode("span", "aflow-plan-chip", usesExecutionStages(row) ? "Execution stages" : `plan v${row.plan.version}`));
     const subLine = makeNode("small", "aflow-node-sub", [row.projectName, row.nodeName && row.nodeId !== state.localNodeId ? `on ${row.nodeName}` : ""].filter(Boolean).join(" · "));
     workerInfo.append(titleLine, subLine);
+    if (row.detail) {
+      const description = makeNode("small", "aflow-description", row.detail);
+      description.title = row.detail;
+      workerInfo.append(description);
+    }
     workerNode.append(avatar, workerInfo);
 
     const arrow2 = makeNode("span", "aflow-arrow", "→");
@@ -257,21 +292,24 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     selectedId = row.id;
     selectedExecId = null;
     drawerHistory = null;
+    drawerLoading = row.kind !== "bob";
     renderLanes();
     drawer.hidden = false;
     renderDrawer(row);
     if (row.kind === "bob") return;
-    drawerLoading = true;
-    renderDrawer(row);
     try {
-      drawerHistory = await api(`/api/automations/${encodeURIComponent(row.id)}/history${nodeQuery(row.nodeId)}`);
+      const history = await api(`/api/automations/${encodeURIComponent(row.id)}/history${nodeQuery(row.nodeId)}`);
+      if (selectedId !== row.id) return;
+      drawerHistory = history;
       if (drawerHistory.executions?.length) selectedExecId = drawerHistory.executions[0].requestId;
     } catch (error) {
       toast.error(error.message);
     } finally {
-      drawerLoading = false;
-      const latestRow = currentRows.find(r => r.id === selectedId) ?? row;
-      renderDrawer(latestRow);
+      if (selectedId === row.id) {
+        drawerLoading = false;
+        const latestRow = currentRows.find(r => r.id === selectedId) ?? row;
+        renderDrawer(latestRow);
+      }
     }
   }
 
@@ -326,6 +364,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     headBtns.append(makeButton("✕", "aflow-drawer-close", () => { selectedId = null; drawer.hidden = true; renderLanes(); }, "compact"));
     head.append(who, headBtns);
     drawer.append(head);
+    if (row.detail) drawer.append(makeNode("p", "aflow-drawer-sub", row.detail));
 
     // Selected execution's planState (or automation's latestPlanState)
     const executions = drawerHistory?.executions ?? [];
@@ -417,7 +456,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
 
   function renderLanes() {
     if (!currentRows.length) {
-      lanes.replaceChildren(makeNode("p", "relay-empty", "No automations match. Add one with + Automation above."));
+      lanes.replaceChildren(makeNode("p", "relay-empty", "No matching automations. Select Workers to clear the status filter."));
       return;
     }
     lanes.replaceChildren(...currentRows.map(renderLane));
@@ -427,7 +466,6 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     element: root,
     render(rows) {
       currentRows = rows;
-      renderSummary(rows);
       renderLanes();
       if (selectedId) {
         const found = rows.find(r => r.id === selectedId);

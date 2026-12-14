@@ -43,7 +43,7 @@ const EXECUTION_MODES = {
   },
 };
 const TABS = [["setup", "Setup"], ["trigger", "Trigger"], ["run", "Run"], ["context", "Context"], ["history", "History"]];
-const INPUT_KEYS = ["trigger", "executionMode", "name", "target", "context", "enabled", "tags", "model", "reasoning", "titleTemplate", "secretAccountIds", "providerProfileId", "providerPoolId", "preferredModels", "routingScope",
+const INPUT_KEYS = ["trigger", "executionMode", "name", "description", "target", "context", "enabled", "tags", "model", "reasoning", "titleTemplate", "secretAccountIds", "providerProfileId", "providerPoolId", "preferredModels", "routingScope",
   "bypassGuardian", "markForReview", "hideFromHistory", "preserveFiles", "runInWorktree", "cleanupAfterRun", "executionTarget", "character", "plan", "autoRespond", "pauseOnFailure", "maxConcurrent", "maxQueued", "schedule", "attachments", "senders"];
 const NO_TAGS = { managedTagIds: [], manualTags: [] };
 const BADGE_TONES = { ok: "ok", succeeded: "ok", delivered: "ok", failed: "bad", refused: "bad" };
@@ -140,6 +140,10 @@ function createSetupTab(ctx, { onPick, onPickMode, onProject }) {
   name.dataset.testid = "automation-setup-name";
   const project = makeNode("select");
   project.dataset.testid = "automation-setup-project";
+  const description = makeNode("input");
+  description.maxLength = 240;
+  description.dataset.testid = "automation-setup-description";
+  const descriptionField = labeled("Description", description, "Optional. Explain what this automation does in Table and Flow.");
   const instructions = makeNode("textarea");
   instructions.rows = 6;
   instructions.dataset.testid = "automation-setup-instructions";
@@ -290,7 +294,7 @@ function createSetupTab(ctx, { onPick, onPickMode, onProject }) {
     });
   }
 
-  element.append(choice, modeChoice, pair, instructionsField, planCard, charCard, titleTemplateField, tagField);
+  element.append(choice, modeChoice, pair, descriptionField, instructionsField, planCard, charCard, titleTemplateField, tagField);
 
   const fillProjects = () => {
     project.replaceChildren(...state.options.projects.map((option) => new Option(option.name, option.id)));
@@ -336,6 +340,7 @@ function createSetupTab(ctx, { onPick, onPickMode, onProject }) {
     async fill(item, defaults) {
       originalTrigger = item?.trigger ?? null;
       name.value = item?.name ?? "";
+      description.value = item?.description ?? "";
       instructions.value = item?.context ?? "";
       titleTemplate.value = item?.titleTemplate ?? "";
       fillProjects();
@@ -373,7 +378,7 @@ function createSetupTab(ctx, { onPick, onPickMode, onProject }) {
           };
         }
       }
-      return { name: name.value, context: instructions.value, tags: tagPicker.getValue(), titleTemplate: state.executionMode === "command" ? "" : titleTemplate.value, character: chosenCharacter, plan };
+      return { name: name.value, description: description.value.trim() || (state.item?.description ? "" : undefined), context: instructions.value, tags: tagPicker.getValue(), titleTemplate: state.executionMode === "command" ? "" : titleTemplate.value, character: chosenCharacter, plan };
     },
     onTrigger() { syncCopy(); },
     onExecutionMode() { syncCopy(); },

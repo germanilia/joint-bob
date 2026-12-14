@@ -3,7 +3,7 @@
 // Scheduled tasks and webhooks are automations with their own full editor (automation-editor.js); Bob reports keep a compact form here.
 import { api } from "./api.js";
 import { closeAutomationEditor, mountAutomationEditor, openAutomationEditor } from "./automation-editor.js";
-import { createAutomationFlowView, renderCharacterAvatar } from "./automation-flow.js";
+import { createAutomationFilters, createAutomationFlowView, renderCharacterAvatar } from "./automation-flow.js";
 import { isControlCenterOpen, saveControlCenter, refreshControlCenter } from "./control-center.js";
 import { createControlViewElement, registerControlView, showControlView } from "./control-views.js";
 import { setMobileView } from "./layout.js";
@@ -132,18 +132,20 @@ table.append(columns, list, pager);
 
 const form = testid(makeNode("form", "automations-form"), "automation-form");
 form.hidden = true;
+const statusFilters = createAutomationFilters(() => paint());
 const flowView = createAutomationFlowView({
   onEdit: (row) => editRow(row),
   onRun: (row) => runNow(row),
   onRefresh: () => load(),
 });
-root.append(head, bar, problems, notices, table, flowView.element, form);
+root.append(head, bar, problems, notices, statusFilters.element, table, flowView.element, form);
 
 function syncViewMode() {
   tableViewBtn.classList.toggle("active", viewMode === "table");
   flowViewBtn.classList.toggle("active", viewMode === "flow");
   tableViewBtn.setAttribute("aria-selected", String(viewMode === "table"));
   flowViewBtn.setAttribute("aria-selected", String(viewMode === "flow"));
+  statusFilters.element.hidden = !form.hidden;
   if (!form.hidden) return;
   table.hidden = viewMode !== "table";
   flowView.element.hidden = viewMode !== "flow";
@@ -152,9 +154,7 @@ function syncViewMode() {
 function setViewMode(next) {
   viewMode = next;
   localStorage.setItem(VIEW_STORAGE_KEY, next);
-  syncViewMode();
-  if (viewMode === "flow") flowView.render(visibleRows());
-  else fitted.reload();
+  paint("same");
 }
 
 async function runNow(row) {
@@ -170,9 +170,9 @@ async function runNow(row) {
 
 const fitted = createFittedList({
   list, pager, testPrefix: "automations", initialSize: 8,
-  emptyText: "No automations or Bob reports match. Add one with the buttons above, or ask Bob.",
+  emptyText: "No matching automations or Bob reports. Select Workers to clear the status filter.",
   async fetchPage(page, size) {
-    const rows = visibleRows();
+    const rows = statusFilters.apply(visibleRows());
     return { total: rows.length, items: rows.slice((page - 1) * size, page * size) };
   },
   renderItem: renderRow,
@@ -216,7 +216,11 @@ function renderRow(row) {
     nameLine.append(badge);
   }
   name.append(nameLine);
-  if (row.detail) name.append(makeNode("small", "", row.detail));
+  if (row.detail) {
+    const description = makeNode("small", "", row.detail);
+    description.title = row.detail;
+    name.append(description);
+  }
 
   const project = makeNode("span", "automation-project");
   project.append(makeNode("span", "", row.projectName));
@@ -293,7 +297,8 @@ function paint(page = "first") {
   const rows = visibleRows();
   handle.setBadge(rows.length);
   syncViewMode();
-  if (viewMode === "flow") { flowView.render(rows); return; }
+  statusFilters.render(rows);
+  if (viewMode === "flow") { flowView.render(statusFilters.apply(rows)); return; }
   return page === "first" ? fitted.first() : fitted.reload();
 }
 
@@ -400,6 +405,7 @@ function openForm(row) {
   };
   table.hidden = true;
   flowView.element.hidden = true;
+  statusFilters.element.hidden = true;
   form.hidden = false;
   controls.name.focus();
 }

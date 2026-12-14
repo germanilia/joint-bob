@@ -111,7 +111,17 @@
 
 .aflow { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 8px 14px 12px; overflow: hidden; }
 .aflow[hidden] { display: none; }
-.aflow-summary { display: flex; flex-wrap: wrap; gap: 8px; flex: none; }
+.aflow-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 14px 0; flex: none; }
+.aflow-summary[hidden] { display: none; }
+.aflow-stat[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--field)); color: var(--text); }
+.aflow-stat:hover { border-color: var(--accent); }
+.aflow-description { font-size: 11.5px; color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; }
+.automation-name small { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.aflow-key { margin-left: auto; font-size: 12px; }
+.aflow-key summary { color: var(--accent); cursor: pointer; font-weight: 600; }
+.aflow-key[open] { flex-basis: 100%; max-height: 26vh; overflow: auto; padding: 8px; background: var(--field); border-radius: 8px; }
+.aflow-key > div { display: flex; align-items: baseline; gap: 8px; margin: 6px 0; }
+.aflow-key small { color: var(--muted); font-size: 11px; }
 .aflow-stat {
   display: flex; align-items: baseline; gap: 6px; padding: 6px 12px; border-radius: 10px;
   background: var(--field); border: 1px solid var(--line); font-size: 12px; color: var(--muted);
@@ -120,8 +130,7 @@
 .aflow-stat.live { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .aflow-stat.live strong { color: var(--accent); }
 .aflow-stat.error strong { color: var(--danger); }
-.aflow-stat.warn strong, .aflow .cluster-badge.warn { color: var(--amber); }
-.aflow-guide { flex: 1 1 270px; align-self: center; color: var(--muted); line-height: 1.4; }
+.aflow-stat.warn strong, .aflow .cluster-badge.warn, .aflow-key .cluster-badge.warn { color: var(--amber); }
 .aflow-drawer-section > .cluster-badge { align-self: flex-start; }
 
 .aflow-body { flex: 1; min-height: 0; display: flex; gap: 12px; overflow: hidden; }

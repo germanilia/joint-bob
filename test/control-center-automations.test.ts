@@ -109,6 +109,21 @@ const scheduleInput = (extra: Record<string, unknown> = {}) => webhookInputSchem
   schedule: { frequency: "daily", hour: 2, minute: 0, weekday: 1, timezone: "UTC", days: [0, 1, 2, 3, 4, 5, 6] }, ...extra,
 });
 
+test("descriptions survive older clients and never replace commands", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const input = scheduleInput({ executionMode: "command", context: "/opt/jobs/publish.sh" });
+    const { webhook } = createAutomation(db, input);
+    assert.equal(scheduleRow(withDelivery(webhook), context).detail, "Runs a scheduled command.");
+    updateAutomation(db, webhook.id, { ...input, description: "Publishes the status report." });
+    const saved = updateAutomation(db, webhook.id, input).webhook;
+    assert.equal(saved.context, input.context);
+    assert.equal(scheduleRow(withDelivery(saved), context).detail, "Publishes the status report.");
+    assert.equal(updateAutomation(db, webhook.id, { ...input, description: "" }).webhook.description, "");
+    assert.equal(webhookRow(hook({ description: "Reviews changes." }), context).detail, "Reviews changes.");
+  } finally { db.close(); }
+});
+
 test("a stored scheduled automation that also keeps its files and pauses on failure is still a schedule row with its next run", () => {
   const db = new DatabaseSync(":memory:");
   try {

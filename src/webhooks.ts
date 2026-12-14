@@ -52,6 +52,7 @@ export const webhookInputSchema = z.object({
   secretAccountIds: z.array(z.string().uuid()).max(100).refine(ids => new Set(ids).size === ids.length, "Secret account IDs must be unique").default([]),
   model: z.object({ provider: z.string().trim().min(1).max(240), modelId: z.string().trim().min(1).max(240) }).strict().nullable().default(null),
   reasoning: z.string().trim().min(1).max(80).nullable().default(null),
+  description: z.string().trim().max(240).optional(),
   titleTemplate: webhookTitleTemplateSchema,
   context: z.string().trim().max(100_000).default(""),
   enabled: z.boolean().default(true),
@@ -139,6 +140,7 @@ export interface Webhook {
   secretAccountIds: string[];
   model: WebhookInput["model"];
   reasoning: string | null;
+  description?: string;
   titleTemplate: string;
   context: string;
   enabled: boolean;
@@ -217,6 +219,7 @@ export function ensureWebhookSchema(db: DatabaseSync): void {
   if (!columns.some((column) => column.name === "model")) db.exec("ALTER TABLE webhooks ADD COLUMN model TEXT");
   if (!columns.some((column) => column.name === "reasoning")) db.exec("ALTER TABLE webhooks ADD COLUMN reasoning TEXT");
   if (!columns.some((column) => column.name === "secret_account_ids")) db.exec("ALTER TABLE webhooks ADD COLUMN secret_account_ids TEXT NOT NULL DEFAULT '[]'");
+  if (!columns.some(column => column.name === "description")) db.exec("ALTER TABLE webhooks ADD COLUMN description TEXT NOT NULL DEFAULT ''");
   if (!columns.some((column) => column.name === "title_template")) db.exec("ALTER TABLE webhooks ADD COLUMN title_template TEXT NOT NULL DEFAULT ''");
   if (!columns.some(column => column.name === "tags")) db.exec("ALTER TABLE webhooks ADD COLUMN tags TEXT NOT NULL DEFAULT '{}'");
   if (!columns.some(column => column.name === "creator_account_id")) db.exec("ALTER TABLE webhooks ADD COLUMN creator_account_id TEXT");
@@ -308,6 +311,7 @@ function webhookRow(row: Record<string, unknown>): Webhook {
     secretAccountIds: row.secret_account_ids ? JSON.parse(String(row.secret_account_ids)) as string[] : [],
     model: modelOf(row.model).model,
     reasoning: row.reasoning ? String(row.reasoning) : modelOf(row.model).reasoning,
+    description: String(row.description),
     titleTemplate: String(row.title_template ?? ""),
     context: String(row.context), enabled: row.enabled === 1, attachments: row.attachments === 1, markForReview: row.mark_for_review === 1,
     hideFromHistory: row.hide_from_history === 1,
@@ -374,6 +378,7 @@ function inputColumns(input: WebhookInput): Record<string, string | number | nul
     name: input.name, target_kind: targetKind, project_id: input.target.projectId, session_id: sessionId, engine: input.executionMode === "command" ? null : engine, assistant_id: assistantId, context: input.context,
     enabled: input.enabled ? 1 : 0, attachments: input.attachments ? 1 : 0, preserve_files: input.preserveFiles ? 1 : 0, mark_for_review: input.markForReview ? 1 : 0,
     senders: sendersColumn(input), model: input.model ? JSON.stringify(input.model) : null, reasoning: input.reasoning, secret_account_ids: JSON.stringify(input.secretAccountIds),
+    ...(input.description !== undefined ? { description: input.description } : {}),
     title_template: input.titleTemplate, creator_account_id: input.creatorAccountId ?? null, provider_profile_id: input.providerProfileId ?? null, provider_pool_id: input.providerPoolId ?? null, preferred_models: input.preferredModels?.length ? JSON.stringify(input.preferredModels) : null, routing_scope: input.routingScope ?? null,
     tags: JSON.stringify(input.tags), hide_from_history: input.hideFromHistory ? 1 : 0, reply: input.reply, run_in_worktree: input.runInWorktree ? 1 : 0, bypass_guardian: input.bypassGuardian ? 1 : 0,
     trigger_kind: input.trigger, execution_mode: input.executionMode, schedule: input.schedule ? JSON.stringify(input.schedule) : null, auto_respond: input.autoRespond ? JSON.stringify(input.autoRespond) : null,

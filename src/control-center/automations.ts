@@ -120,6 +120,14 @@ function flowPlan(worker: AutomationItem): AutomationPlan {
   ] };
 }
 
+function automationDescription(item: AutomationItem): string {
+  if (item.description) return item.description;
+  if (item.executionMode === "command") {
+    return item.trigger === "schedule" ? "Runs a scheduled command." : "Runs a command when a webhook arrives.";
+  }
+  return item.context.replace(/\s+/g, " ").trim().slice(0, 140) || targetText(item);
+}
+
 function lastOfTask(task: Pick<AutomationItem, "enabled" | "lastRun">): AutomationLast {
   const run = task.lastRun;
   if (!run) return { state: task.enabled ? "never" : "paused", at: null, detail: null };
@@ -138,7 +146,7 @@ export function scheduleRow(task: AutomationItem, context: RowContext & { nodeId
   const schedule = task.schedule!;
   const projectId = task.target.projectId;
   return {
-    kind: "schedule", id: task.id, name: task.name, detail: task.context.replace(/\s+/g, " ").trim().slice(0, 140), enabled: task.enabled,
+    kind: "schedule", id: task.id, name: task.name, detail: automationDescription(task), enabled: task.enabled,
     projectId, projectName: context.projectName(projectId), projectIds: [projectId],
     nodeId: context.nodeId, nodeName: context.nodeName(context.nodeId), when: task.executionMode === "command" ? `${describeSchedule(schedule)} · command` : describeSchedule(schedule), last: lastOfTask(task),
     editable: true,
@@ -168,7 +176,7 @@ export function webhookRow(hook: AutomationItem, context: RowContext & { nodeId:
     : delivery ? { state: delivery.status === "delivered" ? "ok" : delivery.status === "failed" ? "failed" : "refused", at: delivery.at, detail: delivery.status === "delivered" ? null : delivery.detail }
     : { state: hook.lastReceivedAt ? "ok" : "never", at: hook.lastReceivedAt, detail: null };
   return {
-    kind: "webhook", id: hook.id, name: hook.name, detail: hook.context.replace(/\s+/g, " ").trim().slice(0, 140), enabled: hook.enabled,
+    kind: "webhook", id: hook.id, name: hook.name, detail: automationDescription(hook), enabled: hook.enabled,
     projectId: hook.target.projectId, projectName: context.projectName(hook.target.projectId), projectIds: [hook.target.projectId],
     nodeId: context.nodeId, nodeName: context.nodeName(context.nodeId), when: `${targetText(hook)} · ${senders}`, last,
     editable: true,

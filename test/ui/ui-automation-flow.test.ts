@@ -88,17 +88,36 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
 
   const lanes = page.getByTestId("automation-flow-card");
   assert.equal(await lanes.count(), 19);
-  const summary = page.getByTestId("automations-flow").locator(".aflow-stat");
+  const summary = page.locator("button.aflow-stat");
+  assert.equal(await summary.count(), 5);
+  await summary.filter({ hasText: "Failures" }).click();
+  assert.equal(await lanes.count(), 0);
+  await page.getByTestId("automations-view-table").click();
+  assert.equal(await page.getByTestId("automation-row").count(), 0);
+  await summary.filter({ hasText: "Workers" }).click();
+  await page.getByTestId("automation-row").first().waitFor();
+  await page.getByTestId("automations-view-flow").click();
+  assert.equal(await lanes.count(), 19);
+  assert.match(await card.innerText(), /Run tests and post summary/);
   assert.equal(await summary.filter({ hasText: "Failures" }).locator("strong").innerText(), "0");
   const example = await page.evaluate(async () => {
-    const { createAutomationFlowView } = await import("/app/automation-flow.js");
+    const { createAutomationFlowView, createAutomationFilters } = await import("/app/automation-flow.js");
     const view = createAutomationFlowView({});
-    view.render(["ok", "failed", "refused"].map((state, index) => ({
+    const rows = ["ok", "failed", "refused"].map((state, index) => ({
       id: String(index), name: "Stale PR cleanup", editable: true, enabled: true, last: { state },
       kind: index === 2 ? "webhook" : "schedule",
       plan: { version: 1, phases: [{ id: "test", name: "Gather relevant evidence", question: "Checked?" }] },
       latestPlanState: { verdicts: { test: { choice: ["uncertain", "missed", "met"][index], confidence: .66 } } },
-    })));
+      activeRuns: index === 2 ? 3 : 0,
+    }));
+    view.render(rows);
+    const filters = createAutomationFilters(() => {});
+    filters.render(rows);
+    const matches = [];
+    for (const btn of filters.element.querySelectorAll("button.aflow-stat")) {
+      btn.click();
+      matches.push(filters.apply(rows).map((row: {id: string}) => row.id));
+    }
     // The drawer can leave a narrow list even on a desktop.
     const list = view.element.querySelector(".aflow-lanes");
     document.body.append(view.element);
@@ -115,7 +134,8 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
     view.element.remove();
     return {
       widths,
-      stats: Array.from(view.element.querySelectorAll(".aflow-stat"), (n: Element) => n.textContent),
+      matches,
+      stats: Array.from(filters.element.querySelectorAll(".aflow-stat"), (n: Element) => n.textContent),
       checks: Array.from(view.element.querySelectorAll(".aflow-verdict"), (n: Element) => n.textContent),
       outcomes: Array.from(view.element.querySelectorAll(".aflow-outcome .cluster-badge"), (n: Element) => n.textContent),
     };
@@ -123,6 +143,7 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   for (const row of example.widths.flat()) {
     assert.ok(row.overflow <= 1 && row.nameHeight <= 60, JSON.stringify(row));
   }
+  assert.deepEqual(example.matches, [["0", "1", "2"], ["2"], ["1"], ["1"], ["0"]]);
   assert.ok(example.stats.includes("1Failures"));
   assert.ok(example.stats.includes("1Possible gaps"));
   assert.ok(example.stats.includes("1Unverified"));
@@ -144,6 +165,7 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   // Open editor from the drawer, change character to Maya and add a 3rd phase, then save.
   await page.getByTestId("aflow-drawer-edit").click();
   await editorReady(page);
+  await page.getByTestId("automation-setup-description").fill("Checks release readiness before tagging.");
   await page.getByTestId("automation-character-maya").click();
   await page.getByTestId("automation-plan-add").click();
   const phaseNames = page.getByTestId("automation-plan-phase-name");
@@ -159,5 +181,8 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   await page.getByTestId("automations-flow").waitFor({ state: "visible" });
   const updatedCard = page.locator('[data-testid="automation-flow-card"]', { hasText: "Release Gate Worker" });
   await updatedCard.locator('[data-character="maya"]').waitFor();
+  assert.match(await updatedCard.innerText(), /Checks release readiness before tagging/);
+  await page.getByTestId("automations-view-table").click();
+  await page.getByTestId("automation-row").filter({ hasText: "Checks release readiness before tagging" }).waitFor();
   assert.equal(await updatedCard.getByTestId("automation-flow-phase").count(), 3, "All 3 phases render in Flow view");
 });
