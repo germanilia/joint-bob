@@ -7,6 +7,7 @@ import { createSearchableSelect } from "./searchable-select.js";
 import { loadSecretAccounts, providerBadge, secretAccounts } from "./secrets.js";
 import { confirmAction, toast } from "./shell.js";
 import { openSession } from "./socket.js";
+import { onPageWake, pageActive } from "./paced.js";
 import { state } from "./state.js";
 
 const dialog = document.querySelector("#quickNoteDialog");
@@ -94,10 +95,14 @@ function setProjectContentTab(tab) {
 
 /** The queue drains on its own, so a visible Notes tab refreshes on a bounded interval. */
 function syncNotesPolling() {
-  const active = !document.hidden && !section.hidden && Boolean(state.activeProjectId);
+  const active = pageActive() && !section.hidden && Boolean(state.activeProjectId);
   if (active && !notesPollTimer) {
     notesPollTimer = setInterval(() => {
-      if (document.hidden || section.hidden || !state.activeProjectId) return;
+      if (!pageActive() || section.hidden || !state.activeProjectId) {
+        clearInterval(notesPollTimer);
+        notesPollTimer = null;
+        return;
+      }
       void refreshQuickNotes().catch(() => {});
       if (!queueSaving && ![queueToggle, queueParallelInput].includes(document.activeElement)) void loadQueue();
     }, NOTES_POLL_MS);
@@ -108,6 +113,7 @@ function syncNotesPolling() {
 }
 
 document.addEventListener("visibilitychange", syncNotesPolling);
+onPageWake(syncNotesPolling);
 
 function applyQueueState(queue) {
   queueToggle.checked = queue.enabled === true;

@@ -16,6 +16,7 @@ import { refreshRunningConversations } from "./running.js";
 import { renderSessions } from "./session-list.js";
 import { setListLoading, subscribeToPush, toast } from "./shell.js";
 import { closeSocket, ensureWatchSocket, openSession } from "./socket.js";
+import { onPageWake, pageActive } from "./paced.js";
 import { state } from "./state.js";
 
 /** Which scheduled automations the history hides, and which ones exist at all (a conversation from a deleted one is shown as a plain conversation). */
@@ -27,6 +28,18 @@ export async function loadHiddenCronTasks(projectId) {
   renderSessions();
 }
 
+const PROJECTS_STALE_MS = 15_000;
+let projectsRefreshedAt = 0;
+let crossProjectRefreshedAt = 0;
+
+function projectsListShown() {
+  return Boolean(elements.projectsPanel && elements.projectsPanel.offsetParent !== null);
+}
+
+function anyProjectSyncing() {
+  return state.projects.some((project) => project.syncStatus?.state === "syncing" || project.syncStatus?.engine === "moving");
+}
+
 export async function refreshProjectsQuietly() {
   if (state.projectsRefreshing) return;
   state.projectsRefreshing = true;
@@ -34,6 +47,7 @@ export async function refreshProjectsQuietly() {
     const body = await api("/api/projects");
     state.projects = body.projects;
     state.liveHome = body.liveHome;
+    projectsRefreshedAt = Date.now();
     renderProjects();
   } catch (error) {
     console.warn("Could not refresh project sync status", error);
@@ -42,19 +56,43 @@ export async function refreshProjectsQuietly() {
   }
 }
 
+function refreshCrossProjectBadges() {
+  crossProjectRefreshedAt = Date.now();
+  refreshPendingReviews().catch((error) => console.warn("Could not refresh pending reviews", error));
+  refreshRunningConversations().catch((error) => console.warn("Could not refresh running conversations", error));
+}
+
 export function startProjectSyncPolling() {
   if (state.projectSyncTimer) clearInterval(state.projectSyncTimer);
-  state.projectSyncTimer = setInterval(() => refreshProjectsQuietly(), 10_000);
+  // Project changes arrive over the watch socket (projectsChanged); only a visible Projects list with active file sync needs a 10 s poll.
+  state.projectSyncTimer = setInterval(() => {
+    if (!pageActive() || !projectsListShown() || !anyProjectSyncing()) return;
+    void refreshProjectsQuietly();
+  }, 10_000);
   // Scanning every project's transcripts is far heavier than a project list refresh,
-  // so the review badge runs on its own, slower clock.
+  // so the review badge runs on its own, slower clock and pauses on hidden or idle tabs.
   if (state.pendingReviewsTimer) clearInterval(state.pendingReviewsTimer);
   state.pendingReviewsTimer = setInterval(() => {
-    refreshPendingReviews().catch((error) => console.warn("Could not refresh pending reviews", error));
-    refreshRunningConversations().catch((error) => console.warn("Could not refresh running conversations", error));
+    if (!pageActive()) return;
+    if (projectsListShown()) void refreshProjectsQuietly();
+    refreshCrossProjectBadges();
   }, 60_000);
-  refreshPendingReviews().catch((error) => console.warn("Could not load pending reviews", error));
-  refreshRunningConversations().catch((error) => console.warn("Could not load running conversations", error));
+  refreshCrossProjectBadges();
 }
+
+for (const eventName of ["workspace-column-changed", "app-view-changed"]) {
+  window.addEventListener(eventName, () => {
+    if (pageActive() && projectsListShown() && Date.now() - projectsRefreshedAt >= PROJECTS_STALE_MS) {
+      void refreshProjectsQuietly();
+    }
+  });
+}
+
+onPageWake(() => {
+  if (!state.authenticated) return;
+  if (projectsListShown() && Date.now() - projectsRefreshedAt >= PROJECTS_STALE_MS) void refreshProjectsQuietly();
+  if (crossProjectRefreshedAt && Date.now() - crossProjectRefreshedAt >= 60_000) refreshCrossProjectBadges();
+});
 
 export async function loadProjects() {
   setListLoading("projects", true);

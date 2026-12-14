@@ -14,6 +14,7 @@ import { confirmAction, formatDate, toast } from "./shell.js";
 import { activeConversationReady, openSession, refreshSessionsQuietly } from "./socket.js";
 import { state } from "./state.js";
 import { noteOpenTiming, startOpenTiming } from "./open-timing.js";
+import { pendingReviewsSignature } from "./running-signature.js";
 
 /**
  * The open project's conversations are the live source for its own review count. Redrawing
@@ -85,6 +86,7 @@ let pendingReviewsRefreshPromise;
 let pendingReviewsRefreshPending = false;
 /** True while a mark-all run is in flight, so a second click and stale inbox reads are ignored. */
 let markingAllPending = false;
+let announcedPendingReviews = null;
 
 export function refreshPendingReviews() {
   pendingReviewsRefreshPending = true;
@@ -102,6 +104,11 @@ async function refreshPendingReviewSnapshots() {
     state.pendingReviews = body.projects;
     renderProjects();
     window.dispatchEvent(new CustomEvent("pending-reviews-refreshed"));
+    const signature = pendingReviewsSignature(body.projects);
+    if (signature !== announcedPendingReviews) {
+      announcedPendingReviews = signature;
+      window.dispatchEvent(new CustomEvent("pending-reviews-changed"));
+    }
   }
 }
 

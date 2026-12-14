@@ -27,7 +27,7 @@ import { maybeNotifyTurnComplete, playCompletionSound, setConnecting, setStatus,
 import { state } from "./state.js";
 import { logTranscriptChanges } from "./transcript-diagnostics.js";
 import { finishOpenTiming, markOpenStep } from "./open-timing.js";
-import { paced } from "./paced.js";
+import { onPageWake, paced, pageActive } from "./paced.js";
 
 const GOAL_COMPLETE_MARKER = "BOB_GOAL_COMPLETE";
 
@@ -856,15 +856,26 @@ export function handleSocketPayload(payload, scrollOnReady = false) {
   }
 }
 
+const deferredOnInactive = {
+  sessions: false,
+  worktrees: false,
+  crossProject: false,
+  projects: false,
+  pins: false,
+  recents: false,
+};
+
 function scheduleAgentRunPoll() {
   if (state.agentRunPollTimer) clearTimeout(state.agentRunPollTimer);
   state.agentRunPollTimer = null;
+  if (!pageActive()) return;
   const hasActiveRun = state.sessions.some((session) =>
     session.running || session.backgroundRunning || session.reviewState === "running"
     || session.agentRuns?.some((run) => ["queued", "running"].includes(run.status)));
   if (!state.activeProjectId || !hasActiveRun) return;
   state.agentRunPollTimer = setTimeout(() => {
     state.agentRunPollTimer = null;
+    if (!pageActive()) return;
     refreshSessionsQuietly({ poll: true });
   }, 2000);
 }
@@ -873,12 +884,20 @@ function scheduleAgentRunPoll() {
 const INVALIDATION_HANDLERS = {
   automationsChanged: () => {
     window.dispatchEvent(new CustomEvent("automations-changed"));
-    if (state.activeProjectId) loadHiddenCronTasks(state.activeProjectId).catch((error) => console.warn("Could not load scheduled task visibility", error));
+    if (state.activeProjectId && pageActive()) loadHiddenCronTasks(state.activeProjectId).catch((error) => console.warn("Could not load scheduled task visibility", error));
   },
   sessionsChanged: (payload) => {
     // A notice that names the projects it concerns (`projectIds`: those of them this page shows) leaves this project's
     // list alone when it is not among them. A notice that names none may concern any project.
     const named = Array.isArray(payload.projectIds) ? payload.projectIds : null;
+    if (!pageActive()) {
+      if (!named || named.includes(state.activeProjectId)) {
+        deferredOnInactive.sessions = true;
+        deferredOnInactive.worktrees = true;
+      }
+      if (!payload.projectId || payload.projectId !== state.activeProjectId) deferredOnInactive.crossProject = true;
+      return;
+    }
     if (!named || named.includes(state.activeProjectId)) {
       refreshSessionsOnNotice();
       // A worktree that arrived by sync has no notice of its own; the list refresh picks it up.
@@ -897,15 +916,30 @@ const INVALIDATION_HANDLERS = {
   takebackRequested: (payload) => document.dispatchEvent(new CustomEvent("takeback-requested", { detail: payload })),
   takebackClosed: (payload) => document.dispatchEvent(new CustomEvent("takeback-closed", { detail: payload.id })),
   guardianReviewsChanged: (payload) => {
-    if (payload.projectId === state.activeProjectId) refreshSessionsQuietly();
+    if (payload.projectId === state.activeProjectId) {
+      if (pageActive()) refreshSessionsQuietly();
+      else deferredOnInactive.sessions = true;
+    }
     document.dispatchEvent(new CustomEvent("guardian-elsewhere", { detail: payload }));
   },
   instructionsChanged: () => document.dispatchEvent(new Event("instructions-changed")),
-  projectsChanged: () => refreshProjectsQuietly(),
-  pinsChanged: () => loadPins().catch((error) => console.warn(error)),
+  projectsChanged: () => {
+    if (pageActive()) refreshProjectsQuietly();
+    else deferredOnInactive.projects = true;
+  },
+  pinsChanged: () => {
+    if (pageActive()) loadPins().catch((error) => console.warn(error));
+    else deferredOnInactive.pins = true;
+  },
   controlCenterChanged: () => window.dispatchEvent(new CustomEvent("control-center-changed")),
-  recentsChanged: () => loadRecentSessions().catch((error) => console.warn(error)),
-  worktreesChanged: () => loadWorktrees().catch((error) => console.warn(error)),
+  recentsChanged: () => {
+    if (pageActive()) loadRecentSessions().catch((error) => console.warn(error));
+    else deferredOnInactive.recents = true;
+  },
+  worktreesChanged: () => {
+    if (pageActive()) loadWorktrees().catch((error) => console.warn(error));
+    else deferredOnInactive.worktrees = true;
+  },
   profileChanged: () => reloadTravellingPreferences().catch((error) => console.warn(error)),
   claudeProfileReadiness: (payload) => document.dispatchEvent(new CustomEvent("claude-profile-readiness", { detail: payload })),
 };
@@ -1076,6 +1110,21 @@ export function ensureWatchSocket() {
     }, 3000);
   });
 }
+
+onPageWake(() => {
+  const hadDeferred = Object.values(deferredOnInactive).some(Boolean);
+  if (deferredOnInactive.projects) refreshProjectsQuietly();
+  if (deferredOnInactive.worktrees && state.activeProjectId) loadWorktrees().catch((error) => console.warn(error));
+  if (deferredOnInactive.recents) loadRecentSessions().catch((error) => console.warn(error));
+  if (deferredOnInactive.sessions) refreshSessionsQuietly();
+  if (deferredOnInactive.pins) loadPins().catch((error) => console.warn(error));
+  if (deferredOnInactive.crossProject) {
+    schedulePendingReviewsRefresh();
+    scheduleRunningRefresh();
+  }
+  for (const key of Object.keys(deferredOnInactive)) deferredOnInactive[key] = false;
+  if (!hadDeferred) scheduleAgentRunPoll();
+});
 
 // Resume the WebSocket after the phone UI returns to the foreground, after a
 // back/forward cache restore, or when the network comes back online. Without

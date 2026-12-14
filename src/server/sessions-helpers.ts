@@ -99,12 +99,12 @@ export function doneCoversActivity(doneAt: string | undefined, updatedAt: string
   return !updatedAt || Date.parse(updatedAt) <= Date.parse(doneAt);
 }
 
-export async function listProjectSessionsWithReviewState(project: ProjectRecord, userId: string, username: string, historyDays = getSettings().conversationHistoryDays, includeTemporarySessionId?: string, rootLimit = 50, lookupSessionId?: string): Promise<SessionSummary[]> {
+export async function listProjectSessionsWithReviewState(project: ProjectRecord, userId: string, username: string, historyDays = getSettings().conversationHistoryDays, includeTemporarySessionId?: string, rootLimit = 50, lookupSessionId?: string, includeUsage = true): Promise<SessionSummary[]> {
   const scope = await measureOperation("sessions.review_scope", () => reviewScope(project, userId, username, historyDays));
   const searchProject = scope.project;
   sessionWatcher.ensureProject(searchProject);
   const temporarySessionIds = await listByTheWaySessionIds(project.id);
-  const catalog = await measureOperation("sessions.transcript_catalog", () => listHarnessSessions(searchProject, scope.includedSessionPaths, scope.includedSessionIds, rootLimit));
+  const catalog = await measureOperation("sessions.transcript_catalog", () => listHarnessSessions(searchProject, scope.includedSessionPaths, scope.includedSessionIds, rootLimit, { usage: includeUsage }));
   const hiddenCronTaskIds = new Set(!lookupSessionId && userId && catalog.some((session) => session.cronTaskId)
     ? (await listProjectAutomations(project.id)).automations.filter((automation) => automation.trigger === "schedule" && automation.hideFromHistory).map((automation) => automation.id)
     : []);
@@ -259,10 +259,10 @@ export async function noteUnannouncedRunChanges(): Promise<void> {
  * acts on one conversation's state at that moment (a takeover, a scheduled run, a review
  * notification) calls listProjectSessionsWithReviewState itself.
  */
-export function sharedProjectSessions(project: ProjectRecord, userId: string, username: string, onlyInFlight = false, rootLimit = 50): Promise<SessionSummary[]> {
-  const key = JSON.stringify([project.id, userId, username, getSettings().conversationHistoryDays, project.path, project.macPath ?? "", project.locations ?? [], rootLimit]);
+export function sharedProjectSessions(project: ProjectRecord, userId: string, username: string, onlyInFlight = false, rootLimit = 50, includeUsage = true): Promise<SessionSummary[]> {
+  const key = JSON.stringify([project.id, userId, username, getSettings().conversationHistoryDays, project.path, project.macPath ?? "", project.locations ?? [], rootLimit, ...(includeUsage ? [] : ["no-usage"])]);
   const reusedBefore = sharedProjectListingUse().reused;
-  const listing = sharedProjectListing(project.id, key, () => listProjectSessionsWithReviewState(project, userId, username, undefined, undefined, rootLimit), accountListingRevision(userId, username), Date.now(), onlyInFlight, !onlyInFlight);
+  const listing = sharedProjectListing(project.id, key, () => listProjectSessionsWithReviewState(project, userId, username, undefined, undefined, rootLimit, undefined, includeUsage), accountListingRevision(userId, username), Date.now(), onlyInFlight, !onlyInFlight);
   // Counted in the performance log, so what sharing saves can be read there: how many requests
   // built a list, and how many took one that was being built or kept.
   const reused = sharedProjectListingUse().reused > reusedBefore;

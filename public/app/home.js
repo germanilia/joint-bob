@@ -22,6 +22,7 @@ import { currentMobileView, setMobileView } from "./layout.js";
 import { toast } from "./shell.js";
 import { state } from "./state.js";
 import { openGroupPage, useNeedCards } from "./workspace.js";
+import { onPageWake, pageActive } from "./paced.js";
 
 const byId = (id) => document.getElementById(id);
 const body = document.body;
@@ -441,7 +442,11 @@ function wanted() {
   return requested || !(opening || state.activeSessionId || state.activeSessionPath);
 }
 
+let clockTickOnly = false;
+
 function sync() {
+  const clockOnly = clockTickOnly;
+  clockTickOnly = false;
   const key = activeKey();
   // Another conversation opened: it takes the middle.
   if (key !== lastActive) { lastActive = key; if (state.activeSessionId || state.activeSessionPath) requested = false; }
@@ -461,9 +466,9 @@ function sync() {
       shownFor = drawing;
       render();
     }
-    syncHomeSections({ visible: true });
-    // Read when signed in, then every few minutes (a day without prices stays without the spend, not read again at once).
-    if (state.authenticated && (!spentReadAt || Date.now() - spentReadAt > SPENT_REFRESH_MS)) void readSpent();
+    if (!clockOnly || homeChanged) syncHomeSections({ visible: true });
+    // Read when signed in, then every few minutes while the page is actively viewed (a day without prices stays without the spend).
+    if (state.authenticated && pageActive() && (!spentReadAt || Date.now() - spentReadAt > SPENT_REFRESH_MS)) void readSpent();
   } else {
     shownFor = "";
     syncHomeSections({ visible: false });
@@ -555,8 +560,17 @@ initHomeSections({
     schedule();
   },
 });
-// The greeting follows the time of day, the Running times the clock.
-setInterval(() => { shownFor = ""; schedule(); }, 60_000);
+// The greeting follows the time of day, the Running times the clock; network sections are not re-fetched on clock ticks.
+setInterval(() => {
+  if (!pageActive()) return;
+  clockTickOnly = true;
+  shownFor = "";
+  schedule();
+}, 60_000);
+onPageWake(() => {
+  shownFor = "";
+  schedule();
+});
 schedule();
 // The phone's Home shows the same cards under its greeting.
 useNeedCards((items) => needDeck(items));

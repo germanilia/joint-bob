@@ -9,6 +9,7 @@ import { blobBase64, canRecord, createVoiceRecorder, voiceReply } from './team-v
 import { state } from './state.js';
 import { attachMentionPicker, leadingMention } from './team-mentions.js';
 import { createTeamFilePicker } from './team-files.js';
+import { onPageWake, pageActive } from './paced.js';
 
 /** Per-browser marker of the last team message read here; it draws the Unread divider and counters. */
 export const TEAM_READ_KEY = 'jb.team.readAt.';
@@ -966,7 +967,10 @@ export function createTeamWork(teamId, members, { isCurrent, fail, noticeIfGone,
     return polling;
   };
   poll();
-  timer = setInterval(poll, 4000);
-  function stop() { clearInterval(timer); signInViewer?.dispose(); signInViewer = null; }
-  return { node, threads, setMembers, setSubteams, refresh, stop, latestRequests: () => lastRequests };
+  const isVisible = () => options.isVisible ? options.isVisible() : true;
+  const wake = () => { if (isCurrent() && pageActive() && isVisible()) void poll(); };
+  timer = setInterval(() => { if (pageActive() && isVisible()) void poll(); }, 4000);
+  const stopWake = onPageWake(wake);
+  function stop() { clearInterval(timer); stopWake(); signInViewer?.dispose(); signInViewer = null; }
+  return { node, threads, setMembers, setSubteams, refresh, wake, stop, latestRequests: () => lastRequests };
 }

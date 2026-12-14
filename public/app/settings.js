@@ -43,6 +43,7 @@ import { loadGuardianSettings } from "./guardian-settings.js";
 import { loadSystemAiSettings, saveSystemAiSettings } from "./system-ai-settings.js";
 import { loadConversationChatSettings } from "./conversation-chat.js";
 import { buildSectionHeads, drawSectionIcons, installSettingsPage, showSection } from "./settings-page.js";
+import { onPageWake, pageActive } from "./paced.js";
 import { autosaveFields, deferSave, invalidSetting, settingsAutosave, stillTyping } from "./settings-autosave.js";
 
 const settingsSaveState = document.querySelector("#settingsSaveState");
@@ -189,7 +190,7 @@ function selectSettingsTab(requested) {
 let lastAlert = Date.now();
 let lastAlertId = 0;
 async function pollAlerts() {
-  if (!isNodeAdmin() || state.isRemoteLogin || document.hidden) return;
+  if (!state.authenticated || !isNodeAdmin() || state.isRemoteLogin || !pageActive()) return;
   const notifications = await api("/api/alerts/notifications");
   for (const item of notifications.reverse()) {
     if (item.created >= lastAlert && item.id > lastAlertId) {
@@ -199,6 +200,7 @@ async function pollAlerts() {
   }
 }
 setInterval(() => pollAlerts().catch(error => console.warn("Alert check failed",error.message)), 30000);
+onPageWake(() => pollAlerts().catch(error => console.warn("Alert check failed", error.message)));
 
 export function syncSettingsAccess() {
   const allowed = !state.isRemoteLogin;

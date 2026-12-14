@@ -88,7 +88,7 @@ export async function loadBoard(session: AuthSession, options: { earlier?: boole
   const groups = await Promise.all(projects.map(async (project) => ({
     projectId: project.id,
     projectName: project.name,
-    sessions: (await sharedProjectSessions(project, session.userId, session.accountId, false, Infinity)).filter((entry) => options.othersMachines || !theirs(entry.executionNodeId)),
+    sessions: (await sharedProjectSessions(project, session.userId, session.accountId, false, Infinity, false)).filter((entry) => options.othersMachines || !theirs(entry.executionNodeId)),
   })));
   const cards = buildBoard(groups, {
     summaryOf: (projectId, conversationId) => storedDigest(projectId, conversationId)?.summary ?? null,

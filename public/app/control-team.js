@@ -10,11 +10,12 @@ import { subteamsCard } from './control-team-subteams.js';
 import { createTeamWork, SETUP_OPENER, TEAM_READ_KEY } from './control-team-work.js';
 import { makeLoading, openExecutionDetailModal, openMemberConnectionsModal } from './control-team-modals.js';
 import { applyNewTeamStorage, openNewTeamWizard, renderStoragePanel, shortTermBlock } from './control-team-storage.js';
-import { openConversation } from './control-center.js';
+import { isControlCenterOpen, openConversation } from './control-center.js';
 import { chooseOption, confirmAction, toast } from './shell.js';
 import { setMobileView } from './layout.js';
 import { animate } from './motion.js';
 import { createTeamPhoneBar, teamSettingsHub } from './team-phone-bar.js';
+import { onPageWake, pageActive } from './paced.js';
 
 const api = (path, options = {}) => request(path, { ...options, ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
 const tagged = (node, id) => { node.dataset.testid = id; return node; };
@@ -399,7 +400,7 @@ window.addEventListener('team-read-updated', () => renderSidebarTeams());
 // The server answers with the teams it saw in the last 15 s and looks again behind its answer (team-hub.ts), telling the
 // pages when their alerts changed. A fresh look from every open window every 12 s asked every machine of every cluster
 // each time, and the window waited for the slowest: 2.7 s a request, five a minute, on the Mac on 2026-12-10.
-setInterval(() => { if (!document.hidden && hubTeams.size) void loadTeams(true, { fresh: false }).catch(() => {}); }, 12_000);
+setInterval(() => { if (pageActive() && hubTeams.size) void loadTeams(true, { fresh: false }).catch(() => {}); }, 12_000);
 
 const syncMobile = () => {
   mobileSelect.replaceChildren(...[...select.options].map(option => new Option(option.text, option.value)));
@@ -1279,10 +1280,32 @@ async function noticeIfGone(teamId, remoteClusterId) {
  * stream: the chat keeps polling meanwhile, and the stream is opened again until the person leaves the team or
  * the poll finds it deleted.
  */
+let teamRefreshDeferred = false;
+const teamViewVisible = () => isControlCenterOpen() && Boolean(select.value);
+
+function flushTeamView() {
+  if (!pageActive() || !teamViewVisible()) return;
+  work?.wake?.();
+  if (teamRefreshDeferred && !select.value.startsWith('remote:')) {
+    teamRefreshDeferred = false;
+    refresh(false).catch(fail);
+  }
+}
+
+onPageWake(() => {
+  if (hubTeams.size) void loadTeams(true, { fresh: false }).catch(() => {});
+  flushTeamView();
+});
+window.addEventListener('app-view-changed', flushTeamView);
+
 function followTeam(teamId, here) {
   const connection = new EventSource(`/api/assistant-teams/${encodeURIComponent(teamId)}/events`);
   stream = connection;
-  connection.onmessage = () => { if (stream === connection) refresh(false).catch(fail); };
+  connection.onmessage = () => {
+    if (stream !== connection) return;
+    if (!pageActive() || !teamViewVisible()) { teamRefreshDeferred = true; return; }
+    refresh(false).catch(fail);
+  };
   connection.onerror = () => {
     // The browser reconnects a lost connection itself; one the server refused stays closed.
     if (stream !== connection || connection.readyState !== EventSource.CLOSED) return;
@@ -1398,7 +1421,7 @@ select.addEventListener('change', () => {
     // A team reached through a cluster it is shared with is deleted only from its own cluster.
     if (!remote.shared) intro.append(deleteButton(remote.id, remote.name || remote.clusterName));
     panels.assistants.append(intro);
-    work = createTeamWork(remote.id, remote.members, { teamName: () => hubTeams.get(remote.id)?.name, isCurrent: () => mine === generation, fail, noticeIfGone: () => noticeIfGone(remote.id, remote.clusterId), isLocal: false, hostName: remote.hostName, openConversation, onThreadChosen: () => switchTeamTab('live') });
+    work = createTeamWork(remote.id, remote.members, { teamName: () => hubTeams.get(remote.id)?.name, isCurrent: () => mine === generation, isVisible: teamViewVisible, fail, noticeIfGone: () => noticeIfGone(remote.id, remote.clusterId), isLocal: false, hostName: remote.hostName, openConversation, onThreadChosen: () => switchTeamTab('live') });
     placeWork(false);
     return;
   }
@@ -1412,6 +1435,7 @@ select.addEventListener('change', () => {
   storageWorkspacePanel.append(makeLoading('Loading storage…'));
   work = createTeamWork(teamId, hubTeams.get(select.value)?.members ?? [], {
     isCurrent: () => here === generation,
+    isVisible: teamViewVisible,
     fail,
     noticeIfGone: () => noticeIfGone(teamId),
     isLocal: true,
@@ -1456,7 +1480,7 @@ window.addEventListener('open-team-workspace', async event => {
   if (event.detail?.teamId) selectTeamById(event.detail.teamId, tab);
 });
 window.addEventListener('exit-team-context', () => exitTeamContext());
-window.addEventListener('pagehide', () => { ++generation; stream?.close(); stream = undefined; });
+window.addEventListener('pagehide', () => { ++generation; stream?.close(); stream = undefined; work?.stop(); });
 // A page brought back as it was left, as Back does, opens its team again: nothing in it is being followed any more.
 window.addEventListener('pageshow', event => { if (event.persisted && select.value) select.dispatchEvent(new Event('change')); });
 window.addEventListener('control-center-activated', () => loadTeams().catch(fail));

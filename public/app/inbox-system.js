@@ -5,6 +5,7 @@
 // and how to fix it (control-system.js `systemPanel`), its button to the fix, and "Check again".
 
 import { loadSystem, systemList, systemPanel } from "./control-system.js";
+import { onPageWake, pageActive } from "./paced.js";
 import { toast } from "./shell.js";
 import { state } from "./state.js";
 
@@ -77,7 +78,8 @@ export function refreshSystemStrip(force = false) {
   return loadSystem({ force }).then(drawStrip).catch((error) => console.warn("Could not read the system messages", error));
 }
 
-setInterval(() => { if (!document.hidden) void refreshSystemStrip(true); }, EVERY_MS);
+setInterval(() => { if (pageActive()) void refreshSystemStrip(true); }, EVERY_MS);
+onPageWake(() => { void refreshSystemStrip(); });
 // A setting changed elsewhere (a key saved, a harness signed in) can clear a message: the board's signals read them again.
 window.addEventListener("control-center-changed", () => { void refreshSystemStrip(true); });
 window.addEventListener("running-changed", () => { void refreshSystemStrip(); });
