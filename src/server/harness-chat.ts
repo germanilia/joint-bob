@@ -374,8 +374,14 @@ import { queuePauseReason } from "../prompt-queue.js";
 import { runOrderedPool, fixedPrompt, retryDelivery } from "./ordered-pool.js";
 import { alertEpisode, reliabilityDatabase, turnAttempts, latestPoolAttempts } from "../provider-profiles/pool-health.js";
 import type { PreferredModel } from "../provider-profiles/preferred-models.js";
+export interface RoutedPoolModel extends PreferredModel {
+  harnessId: HarnessId;
+  candidates: PoolProfileContext[];
+  thinkingLevel: string;
+  model: Pick<HarnessModel, "provider" | "id" | "thinkingLevels">;
+}
 export interface TurnSubscriptionPool { preferredModels?: PreferredModel[] }
-export interface TurnSubscriptionPool { id: string; name: string; nodeName?: string; clusterName?: string; harnessId: HarnessId; fallbackModels: Partial<Record<string, string>>; candidates: PoolProfileContext[]; sameProviderOnly: boolean; routedModelOnly?: boolean }
+export interface TurnSubscriptionPool { id: string; name: string; nodeName?: string; clusterName?: string; harnessId: HarnessId; fallbackModels: Partial<Record<string, string>>; candidates: PoolProfileContext[]; sameProviderOnly: boolean; routedModels?: RoutedPoolModel[] }
 export function profileProviderForRuntime(provider: string, engine?: HarnessId): ProfileProvider | undefined {
   if (engine === "codex") return "codex";
   if (provider === "anthropic" || provider === "claude") return "claude";
@@ -600,7 +606,7 @@ async function preferPiProfilesWithModel(pool: TurnSubscriptionPool, { provider,
  */
 export async function promptOnSubscriptionPool(session: HarnessSession, pool: TurnSubscriptionPool, initial: HarnessModelSettings,
   settingsFor: (candidate: PoolProfileContext) => HarnessModelSettings, input: HarnessPrompt, announce: (candidate: PoolProfileContext) => void, options?: Pick<Parameters<typeof runOrderedPool>[4],"request"|"signal"|"change"|"report">): Promise<void> {
-  if (pool.preferredModels && !pool.routedModelOnly) return runOrderedPool(session,pool,initial,input,{
+  if (pool.routedModels || pool.preferredModels) return runOrderedPool(session,pool,initial,input,{
     ...options, piModels:localPiMemberModels, continuation:POOL_CONTINUATION_PROMPT, announce
   });
   if (!session.checkpointPoolAttempt || !session.restorePoolAttempt) throw new Error("This harness cannot safely retry a subscription pool attempt");
@@ -619,14 +625,14 @@ export async function promptOnSubscriptionPool(session: HarnessSession, pool: Tu
       announce(candidate);
       await withPoolProfile(candidate, async () => {
         let chosen: HarnessModelSettings;
-        if (!pool.routedModelOnly && switching) chosen = await preparePoolSwitch(session, pool, candidate, initial, memberModels);
+        if (switching) chosen = await preparePoolSwitch(session, pool, candidate, initial, memberModels);
         else {
-          chosen = pool.routedModelOnly ? initial : await offeredReasoning(settingsFor(candidate), initial);
+          chosen = await offeredReasoning(settingsFor(candidate), initial);
           await session.configure(chosen);
           await session.preflight();
         }
         // A Claude member limits each model on its own: one that is rate-limited before answering tries the member's next model.
-        const ladder = candidate.provider === "claude" && !pool.routedModelOnly
+        const ladder = candidate.provider === "claude"
           ? memberModelLadder(candidate.provider, chosen, await listHarnessModels(pool.harnessId), pool.fallbackModels[candidate.provider])
           : [chosen.modelId];
         // Only a member with another model to try needs a point to roll back to before its first answer.
@@ -869,7 +875,7 @@ async function automaticPoolCatalogue(connection: HarnessChatConnection, pool: T
       const key = JSON.stringify([model.provider, model.id, model.resolvedModelId, model.billing]);
       const entry = offered.get(key);
       if (entry) entry.pool!.candidates.push(members[index]);
-      else offered.set(key, { ...model, pool: { ...pool, routedModelOnly: true, candidates: [members[index]] } });
+      else offered.set(key, { ...model, pool: { ...pool, candidates: [members[index]] } });
     }
   }
   return [...offered.values()];
@@ -898,6 +904,16 @@ async function automaticModelPool(connection: HarnessChatConnection, queued: Que
   return groups.flat();
 }
 
+async function preserveDisabledTools(source: HarnessSession, target: HarnessSession): Promise<void> {
+  const disabled = new Set(source.tools().filter(tool => !tool.active).map(tool => tool.name.toLowerCase()));
+  if (!disabled.size) return;
+  const tools = target.tools();
+  if ([...disabled].some(name => !tools.some(tool => tool.name.toLowerCase() === name))) {
+    throw new PoolAttemptFailure("unavailable", false, "The destination agent cannot preserve this conversation's tool restrictions");
+  }
+  await target.setTools(tools.filter(tool => tool.active && !disabled.has(tool.name.toLowerCase())).map(tool => tool.name));
+}
+
 async function applyAutomaticModel(connection: HarnessChatConnection, models: AutomaticModel[], level: number, defaults: ReturnType<typeof readRoutingDefaults>, unclassified = false) {
   const session = connection.shared.session;
   const current = session.settings();
@@ -914,15 +930,8 @@ async function applyAutomaticModel(connection: HarnessChatConnection, models: Au
     try {
       if (pick.harness !== connection.engine) {
         if (!pick.pool) await (await getHarnessRuntime(pick.harness)).validateSettings(settings);
-        const disabledTools = new Set(session.tools().filter(tool => !tool.active).map(tool => tool.name.toLowerCase()));
         await switchHarness(connection, pick.harness, true, async (target) => {
-          if (disabledTools.size) {
-            const tools = target.tools();
-            if ([...disabledTools].some(name => !tools.some(tool => tool.name.toLowerCase() === name))) {
-              throw new Error("The destination agent cannot preserve this conversation's tool restrictions");
-            }
-            await target.setTools(tools.filter(tool => tool.active && !disabledTools.has(tool.name.toLowerCase())).map(tool => tool.name));
-          }
+          await preserveDisabledTools(session, target);
           if (pick.pool) return;
           await target.configure(settings);
           await target.preflight();
@@ -931,7 +940,14 @@ async function applyAutomaticModel(connection: HarnessChatConnection, models: Au
       } else if (pick.pool) {
         recordQueueSettings(queueKey(connection), queuedSettingsSchema.parse({ ...currentSettings(connection), ...settings }));
       } else if (!sameModel || current.reasoning !== reasoning) await applyRoutedSettings(connection, settings, false);
-      return { settings, index, pool: pick.pool };
+      const pool = pick.pool;
+      if (!pool) return { settings, index };
+      const routedModels = ranked.slice(index).flatMap(model => model.pool?.id === pool.id ? [{
+        provider: model.provider, modelId: model.id, harnessId: model.harness, candidates: model.pool.candidates,
+        thinkingLevel: model.thinkingLevel ?? current.reasoning,
+        model: { provider: model.provider, id: model.id, thinkingLevels: model.thinkingLevels },
+      }] : []);
+      return { settings, index, pool: { ...pool, routedModels } };
     } catch (error) {
       if (connection.engine !== previousEngine) throw error;
       console.warn("Routed subscription model unavailable", error instanceof Error ? error.name : "unknown error");
@@ -1287,7 +1303,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
               ...(assistantSettings && assistantAccountId ? { assistant: { id: assistantSettings.id, accountId: assistantAccountId, team: Boolean(teamTurn), authorAccountId: queued.author?.accountId } } : {}) } });
           checkpointTool = await trackRecoveryTools(queued.id);
           await beforeHarnessStart(connection);
-        } else if (checkpointProcess && pool?.preferredModels) {
+        } else if (checkpointProcess && (pool?.routedModels || pool?.preferredModels)) {
           const {moveTurnRecovery} = await import("../update-recovery.js");
           await moveTurnRecovery(queued.id, engine, session.id, session.file ?? "", session.settings());
           if (assistantSettings) recoverAssistantFrom = session.messages.length;
@@ -1328,7 +1344,8 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
           (candidate) => poolCandidateSettings(connection, pool!, candidate, initialSettings, difficulty), promptInput,
           (candidate) => { if (!queued.systemEventId) announceConnection(connection, queued.id, { pool: { name: pool!.name, nodeName: pool!.nodeName, clusterName: pool!.clusterName }, profile: { label: candidate.label } }); },
           {request, report: Boolean(teamTurn && !teamTurn.assignment.parentId), signal:drainStops.get(queueKey(connection))?.signal, change:async engine => {
-            await switchHarness(connection,engine,true);
+            const previous = connection.shared.session;
+            await switchHarness(connection, engine, true, pool?.routedModels ? target => preserveDisabledTools(previous, target) : undefined);
             const session = connection.shared.session;
             if (assistantSettings) await session.setTools(filterPersonalAssistantTools(session.tools().filter(t=>t.active).map(t=>t.name),assistantSettings));
             stopWatchingAnswer?.();

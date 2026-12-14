@@ -65,6 +65,8 @@ export function resetTime(message: string, provider: string): number | undefined
   if (Number.isFinite(time)) return time;
 }
 
+const SUBSCRIPTION_USAGE_LIMIT = /usage limit|weekly\/monthly limit exhausted|hit your [\w'’ -]*limit|insufficient_quota|quota[_ -]?(?:exceeded|exhausted)/i;
+
 export function classifyPoolAttemptFailure(error: unknown, started: boolean): PoolAttemptFailure | undefined {
   if (error instanceof PoolAttemptFailure) {
     return new PoolAttemptFailure(error.reason, started || error.started, error.message, { cause: error });
@@ -75,7 +77,7 @@ export function classifyPoolAttemptFailure(error: unknown, started: boolean): Po
   const code = String(details.code ?? "").toLowerCase();
   const message = `${code} ${error.message}`.toLowerCase();
   // Claude reports a subscription limit as "You've hit your 5-hour limit" with the code rate_limit.
-  const reason: PoolFailureReason | undefined = /\b1308\b|quota[_ -]?(?:exceeded|exhausted)|usage limit|hit your [\w'’ -]*limit|insufficient balance|insufficient_quota|billing_error/.test(message)
+  const reason: PoolFailureReason | undefined = SUBSCRIPTION_USAGE_LIMIT.test(message) || /\b1308\b|insufficient balance|billing_error/.test(message)
     ? "quota"
     : status === 401 || status === 403 || /invalid_grant|authentication[_ -]?(?:error|failed)|unauthorized|token (?:expired|revoked)|authentication token has expired|sign[- ]in required|sign in to .* (?:again|on this node)|sign in on this node|sign in to native codex/.test(message)
       ? "auth"
@@ -89,7 +91,7 @@ export function classifyPoolAttemptFailure(error: unknown, started: boolean): Po
 /** Whether an account ran out of its plan's usage (not a per-model rate limit): the person is told, it is not a fault. */
 export function usageLimitReached(error: unknown): boolean {
   const failure = classifyPoolAttemptFailure(error, false);
-  return failure?.reason === "quota" && /usage limit|hit your [\w'’ -]*limit|insufficient_quota|quota[_ -]?(?:exceeded|exhausted)/.test(failure.message.toLowerCase());
+  return failure?.reason === "quota" && SUBSCRIPTION_USAGE_LIMIT.test(failure.message);
 }
 
 /** A failure the next pool member can take over from: quota or sign-in at any point, an unusable member before it starts. */
@@ -185,7 +187,7 @@ export function memberModelLadder(candidate: ProfileProvider, first: { provider:
  */
 function modelRateLimited(failure: PoolAttemptFailure): boolean {
   const message = failure.message.toLowerCase();
-  return failure.reason === "rate" || failure.reason === "quota" && /rate[_ -]?limit|too many requests|429/.test(message) && !/hit your [\w'’ -]*limit|usage limit|quota|insufficient_quota|billing/.test(message);
+  return failure.reason === "rate" || failure.reason === "quota" && /rate[_ -]?limit|too many requests|429/.test(message) && !SUBSCRIPTION_USAGE_LIMIT.test(message) && !/quota|billing/.test(message);
 }
 
 /**

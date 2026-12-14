@@ -1,5 +1,5 @@
 import { reliabilityDatabase, turnAttempts } from "../src/provider-profiles/pool-health.js";
-import { retryDelivery, fixedPrompt } from "../src/server/ordered-pool.js";
+import { retryDelivery, fixedPrompt, runOrderedPool } from "../src/server/ordered-pool.js";
 import { alertEpisode } from "../src/provider-profiles/pool-health.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -145,7 +145,7 @@ function fixture(selection: Selection, failure?: string) {
     recordConversationGoalResponse: async () => { completed = true; return { status: "completed" }; },
     blockConversationGoal: async (_project: string, _conversation: string, _at: string, error: string) => { blocked = error; return { status: "blocked" }; },
   };
-  const exports = load("server/harness-chat.ts", dependencies, "exports.dispatch = dispatch; exports.runGoalTurn = runGoalTurn; exports.drainLoop = drainLoop; exports.announceTurnConnection = announceTurnConnection;");
+  const exports = load("server/harness-chat.ts", dependencies, "exports.dispatch = dispatch; exports.runGoalTurn = runGoalTurn; exports.drainLoop = drainLoop; exports.announceTurnConnection = announceTurnConnection; exports.automaticPoolCatalogue = automaticPoolCatalogue; exports.applyAutomaticModel = applyAutomaticModel;");
   Object.assign(dependencies, { resolveSubscriptionPool: exports.resolveSubscriptionPool, promptOnSubscriptionPool: exports.promptOnSubscriptionPool });
   Object.assign(dependencies, load("server/background-turn.ts", dependencies));
   exports.harnessChatConnections.add(connection);
@@ -481,6 +481,61 @@ test("a turn Bob Auto moved off its queued agent's pool names the sign-in it now
   };
   await runAsAccount(actor("writer"), () => f.exports.announceTurnConnection(f.connection, f.queued));
   assert.deepEqual(f.events.find(event => event.type === "turnConnection"), { type: "turnConnection", queueId: "queued", profile: { label: "this machine's sign-in" } });
+});
+
+test("Bob Auto hands a failed Pi prompt to Antigravity from the selected pool", async () => {
+  const f = fixture("pool", "Weekly/Monthly Limit Exhausted");
+  const initial = { provider: "zai", modelId: "glm-5.4", reasoning: "high" };
+  const pi = { provider: "zai", id: "glm-5.4", billing: "subscription", thinkingLevels: ["high"] };
+  const gemini = { provider: "antigravity", id: "gemini-4-neon", billing: "subscription", thinkingLevels: ["medium"] };
+  const fallback = { profileId: "auto-antigravity", provider: "antigravity", label: "Antigravity", poolId: "auto" };
+  const pool = { id: "auto", name: "Auto", fallbackModels: {}, sameProviderOnly: false };
+  const inputs: unknown[] = [];
+  let emit: (event: unknown) => void;
+  const destination = {
+    messages: [], settings: () => ({}), configure: async () => {}, preflight: async () => {},
+    subscribe(listener: typeof emit) { emit = listener; return () => {}; },
+    async prompt(input: unknown) {
+      inputs.push([poolProfileContext()?.profileId, input]);
+      emit({ type: "assistantFinal", text: "Answered" });
+    },
+  };
+  f.connection.engine = "pi";
+  f.shared.session.settings = () => initial;
+  Object.assign(f.dependencies, {
+    rankAutomaticModels: (_defaults: unknown, _level: string, models: unknown[]) => models,
+    runOrderedPool,
+    localProviderProfile: () => undefined,
+    nativeSubscriptionModels: async () => [gemini],
+    piProfileRoutingModels: async () => [pi],
+  });
+  const primary = await f.exports.automaticPoolCatalogue(f.connection, {
+    ...pool, harnessId: "pi", candidates: [{ profileId: "auto-pi", provider: "pi", label: "Pi", poolId: pool.id }],
+  }, "zai", "node", false);
+  const foreign = await f.exports.automaticPoolCatalogue(f.connection, {
+    ...pool, id: "outside", harnessId: "antigravity",
+    candidates: [{ ...fallback, profileId: "outside-antigravity", poolId: "outside" }],
+  }, "antigravity", "node", false);
+  const alternate = await f.exports.automaticPoolCatalogue(f.connection, {
+    ...pool, harnessId: "antigravity", candidates: [fallback],
+  }, "antigravity", "node", false);
+
+  const route = await f.exports.applyAutomaticModel(f.connection, [...primary, ...foreign, ...alternate], 8, {});
+  const input = { text: "Original prompt", images: [{ type: "image", data: "fixture", mimeType: "image/png" }] };
+  await f.exports.promptOnSubscriptionPool(f.shared.session, route.pool, route.settings, () => initial, input, () => {}, {
+    request: "auto-failover",
+    change: async (engine: string) => {
+      assert.equal(engine, "antigravity");
+      return { session: destination, context: "" };
+    },
+  });
+  assert.deepEqual(f.calls.map(call => call.profile), ["auto-pi"]);
+  assert.deepEqual(inputs, [["auto-antigravity", input]]);
+  const attempts = turnAttempts("auto-failover");
+  assert.deepEqual(attempts.map(attempt => attempt.reason), ["started", "quota", "started", "success"]);
+  assert.deepEqual(JSON.parse(String(attempts[0].preferences)), [
+    { provider: "zai", modelId: "glm-5.4" }, { provider: "antigravity", modelId: "gemini-4-neon" },
+  ]);
 });
 
 test("only an automation's own pool marked for automations takes the place of its project's mandatory cluster pool", async () => {

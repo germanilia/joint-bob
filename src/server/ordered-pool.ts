@@ -1,13 +1,14 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import type { HarnessModelSettings, HarnessPrompt, HarnessSession } from "../harnesses/runtime.js";
+import type { HarnessId } from "../types.js";
 import { listHarnessModels } from "../harnesses.js";
 import { nearestReasoning } from "./git-review-run.js";
 import { withPoolProfile, type PoolProfileContext } from "../provider-profiles/context.js";
 import { alertEpisode, limitUntil, modelResult, recordAttempt, reliabilityDatabase } from "../provider-profiles/pool-health.js";
 import { classifyPoolAttemptFailure, PoolAttemptFailure } from "../provider-profiles/pool-execution.js";
 import type { PreferredModel } from "../provider-profiles/preferred-models.js";
-import type { TurnSubscriptionPool } from "./harness-chat.js";
+import type { RoutedPoolModel, TurnSubscriptionPool } from "./harness-chat.js";
 
 export const modelEngine = (provider: string) => provider === "anthropic" ? "claude"
   : ["kiro","antigravity","claude","codex"].includes(provider) ? provider : "pi";
@@ -103,12 +104,30 @@ async function memberModels(member: PoolProfileContext, engine: ReturnType<typeo
   return profileModels(member.profile);
 }
 
+async function findMemberModel(member: PoolProfileContext, entry: PreferredModel, target: HarnessId, options: Options) {
+  const offered = await memberModels(member, target, options);
+  if (!offered.length) throw new PoolAttemptFailure("auth",false,"No signed-in models for this profile");
+  const usable = (m: {provider: string}) => m.provider===entry.provider || entry.provider==="pi" || target==="claude" || target==="codex";
+  // "default" is the agent's own default, which Codex takes as the first model it offers (codex/runtime.ts),
+  // not a model a profile lists. Matched by name it was "unavailable", and the turn went to the next agent.
+  // fix: a Codex turn on the Personal pool skipped its signed-in Codex member for Antigravity (HomeMac, 2026-12-14).
+  // The Claude CLI lists aliases ("opus") that resolve to a pinned id ("claude-opus-5-5"). A turn on the pinned id
+  // matched no listed model, so every Claude member was "unavailable"; the member now runs the pinned id it resolves to.
+  // fix: an Opus 5.5 turn on sela-pool failed on all three Claude profiles (Mac, 2026-12-14).
+  const pinned = target==="claude" ? offered.find(m => "resolvedModelId" in m && m.resolvedModelId===entry.modelId) : undefined;
+  return offered.find(m => m.id===entry.modelId && usable(m)) ?? (pinned && {...pinned,id:entry.modelId})
+    ?? (entry.modelId==="default" ? offered.find(usable) : undefined);
+}
+
 export async function runOrderedPool(session: HarnessSession, pool: TurnSubscriptionPool, initial: HarnessModelSettings, input: HarnessPrompt, options: Options) {
   const request = options.request ?? randomUUID();
-  const choices = pool.preferredModels!;
+  const choices = pool.preferredModels ?? [];
   const current = {provider:pool.harnessId==="codex"?"codex":initial.provider,modelId:initial.modelId};
-  const order: PreferredModel[] = choices.length && !Object.keys(pool.fallbackModels).length ? [...choices] : [current,...choices.filter(m=>m.provider!==current.provider || m.modelId!==current.modelId)];
-  if (!choices.length || Object.keys(pool.fallbackModels).length) {
+  const startsWithCurrent = !choices.length || Object.keys(pool.fallbackModels).length > 0;
+  const order: Array<PreferredModel | RoutedPoolModel> = pool.routedModels ?? (startsWithCurrent
+    ? [current, ...choices.filter(model => model.provider !== current.provider || model.modelId !== current.modelId)]
+    : [...choices]);
+  if (!pool.routedModels && startsWithCurrent) {
     for (const member of pool.candidates) {
       if (order.some(entry => matches(member,entry))) continue;
       const engine = modelEngine(member.provider);
@@ -120,6 +139,7 @@ export async function runOrderedPool(session: HarnessSession, pool: TurnSubscrip
       if (model) order.push({provider:member.provider==="codex"?"codex":model.provider,modelId:model.id});
     }
   }
+  const preferences = order.map(({ provider, modelId, reasoning }) => ({ provider, modelId, reasoning }));
   let engine = pool.harnessId, context = "", continuing = false;
   let failure: PoolAttemptFailure | undefined;
   const limits = new Map<string,string>();
@@ -128,8 +148,9 @@ export async function runOrderedPool(session: HarnessSession, pool: TurnSubscrip
   const skip = new Set<string>();
   try {
     for (const entry of order) {
-      const members = pool.candidates.filter(m => matches(m,entry));
-      const log = (label: string, reason: string) => recordAttempt(request,pool.name,label,entry,reason,order);
+      const route = "harnessId" in entry ? entry : undefined;
+      const members = route?.candidates ?? pool.candidates.filter(m => matches(m,entry));
+      const log = (label: string, reason: string) => recordAttempt(request,pool.name,label,entry,reason,preferences);
       if (!members.length) log("","no member");
       for (const member of members) {
         if (skip.has(member.profileId)) { log(member.label,"unavailable"); continue; }
@@ -138,7 +159,7 @@ export async function runOrderedPool(session: HarnessSession, pool: TurnSubscrip
           failure ??= new PoolAttemptFailure("quota",false,"Pool usage limit reached");
           continue;
         }
-        const target = modelEngine(entry.provider);
+        const target = route?.harnessId ?? modelEngine(entry.provider);
         if (target !== engine && (!options.change || continuing && !options.request)) { log(member.label,"unsupported harness"); continue; }
         for (let retry=0; ; retry++) {
           options.signal?.throwIfAborted();
@@ -146,18 +167,7 @@ export async function runOrderedPool(session: HarnessSession, pool: TurnSubscrip
           try {
             await withPoolProfile(member,async()=>{
               const keys = member.profile ? undefined : await options.piModels(member);
-              const offered = await memberModels(member,target,options);
-              const usable = (m: {provider: string}) => m.provider===entry.provider || entry.provider==="pi" || target==="claude" || target==="codex";
-              // "default" is the agent's own default, which Codex takes as the first model it offers (codex/runtime.ts),
-              // not a model a profile lists. Matched by name it was "unavailable", and the turn went to the next agent.
-              // fix: a Codex turn on the Personal pool skipped its signed-in Codex member for Antigravity (HomeMac, 2026-12-14).
-              // The Claude CLI lists aliases ("opus") that resolve to a pinned id ("claude-opus-5-5"). A turn on the pinned id
-              // matched no listed model, so every Claude member was "unavailable"; the member now runs the pinned id it resolves to.
-              // fix: an Opus 5.5 turn on sela-pool failed on all three Claude profiles (Mac, 2026-12-14).
-              const pinned = target==="claude" ? offered.find(m => "resolvedModelId" in m && m.resolvedModelId===entry.modelId) : undefined;
-              const model = offered.find(m => m.id===entry.modelId && usable(m)) ?? (pinned && {...pinned,id:entry.modelId})
-                ?? (entry.modelId==="default" ? offered.find(usable) : undefined);
-              if (!offered.length) throw new PoolAttemptFailure("auth",false,"No signed-in models for this profile");
+              const model = route?.model ?? await findMemberModel(member, entry, target, options);
               if (!model || keys && !keys.has(model.provider+"/"+model.id))
                 throw new PoolAttemptFailure("unavailable",false,"Model unavailable in this profile");
               if (target !== engine) {
@@ -168,7 +178,7 @@ export async function runOrderedPool(session: HarnessSession, pool: TurnSubscrip
               if (session.restorePoolAttempt && session.checkpointPoolAttempt) restore = () => session.restorePoolAttempt!(checkpoint);
               // Tool names belong to a harness. The responder applies its tools-off policy when opening the new session.
               const enabledTools = options.request || engine !== pool.harnessId ? session.settings().enabledTools : initial.enabledTools;
-              await session.configure({...initial,enabledTools,provider:model.provider,modelId:model.id,reasoning:nearestReasoning(model.thinkingLevels,entry.reasoning ?? initial.reasoning)});
+              await session.configure({...initial,enabledTools,provider:model.provider,modelId:model.id,reasoning:nearestReasoning(model.thinkingLevels,route?.thinkingLevel ?? entry.reasoning ?? initial.reasoning)});
               await session.preflight();
               options.signal?.throwIfAborted();
               options.announce(member);

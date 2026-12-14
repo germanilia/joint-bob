@@ -11,6 +11,12 @@ test("quota beats HTTP 429, Beijing reset is absolute and request pressure is tr
   assert.equal(resetTime("Usage limit reached for 5 hour. Reset at 2026-12-13 16:00:00", "zai"), Date.parse("2026-12-13T08:00:00Z"));
   assert.equal(resetTime("Usage limit reached for 5 hour","zai"),undefined);
 });
+test("Z.ai weekly and monthly exhaustion is a subscription quota", () => {
+  const message = '429: {"code":"1310","message":"Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-12-20 02:58:43"}';
+  assert.equal(classifyPoolAttemptFailure(new Error(message), false)?.reason, "quota");
+  assert.equal(resetTime(message, "zai"), Date.parse("2026-12-19T18:58:43Z"));
+});
+
 test("legacy choices preserve provider paths, explicit lists allow several models per provider",()=>{
   assert.deepEqual(legacyModels({pi:"zai/glm-5.4",claude:"opus"}),[{provider:"zai",modelId:"glm-5.4"},{provider:"claude",modelId:"opus"}]);
   assert.equal(preferredModelsSchema.parse([{provider:"zai",modelId:"a"},{provider:"zai",modelId:"b"}]).length,2);
