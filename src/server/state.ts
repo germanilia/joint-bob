@@ -8,6 +8,7 @@ import express from "express";
 import { rateLimit } from "express-rate-limit";
 import WebSocket, { WebSocketServer } from "ws";
 import { performanceDiagnostics } from "./performance-diagnostics.js";
+import { compressBrowserAnswers } from "./compressed-answers.js";
 import { forwardAsyncRouteErrors } from "./error-capture.js";
 
 /** Node-wide mutable flags shared by several server modules. */
@@ -109,6 +110,7 @@ export const apiRateLimiter = rateLimit({
   keyGenerator: (request) => request.ip || request.socket?.remoteAddress || "local",
 });
 app.use("/api", performanceDiagnostics.middleware);
+app.use("/api", compressBrowserAnswers);
 export function createApp(): express.Express {
   return app;
 }
