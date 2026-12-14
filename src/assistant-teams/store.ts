@@ -12,7 +12,7 @@ import { asNode } from '../account-context.js';
 import { addProject, saveWorkspace } from '../store.js';
 import { setWorkspaceSharing } from '../workspace-sharing.js';
 import { resolveDataDirectory } from '../data-directory.js';
-import { recheckTeamActor, requireTeamExecution, teamAdmitsCluster, type ClusterMember, type TeamMember } from './access.js';
+import { isLocalTeamScope, recheckTeamActor, requireTeamExecution, teamAdmitsCluster, type ClusterMember, type TeamMember } from './access.js';
 import { TEAM_COMMANDS } from './control-text.js';
 
 /** A free role name chosen when an assistant is picked into a team; it is also its Telegram command. */
@@ -194,7 +194,7 @@ export async function prepareTeamProject(member: ClusterMember): Promise<string>
   const project = await asNode(async () => {
     const workspace = await saveWorkspace({ label: `Team ${randomUUID().slice(0, 30)}` });
     // Shared before the project exists, so the project inherits the share: the team's cluster sees the workspace it works in.
-    setWorkspaceSharing(await clusterV2Database(), (await getClusterNode()).id, workspace.id, { clusterIds: [member.clusterId], nodeIds: [], relayIds: [] });
+    if (!isLocalTeamScope(member.clusterId)) setWorkspaceSharing(await clusterV2Database(), (await getClusterNode()).id, workspace.id, { clusterIds: [member.clusterId], nodeIds: [], relayIds: [] });
     return addProject('Assistant team', path.join(resolveDataDirectory(), 'assistant-teams', 'projects', randomUUID()), { type: workspace.id, teamScope: { clusterId: member.clusterId, executorAccountId: executor } });
   });
   return project.id;

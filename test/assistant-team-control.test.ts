@@ -21,7 +21,7 @@ test('the group can ask what the team is doing, stop a request, and run a stoppe
   const f = await fixture(), sends: any[] = [], restore = telegramOnly(sends);
   const say = async (text: string) => { const before = sends.length; await f.message(text); await recoverTeamWork(f.team.id); return before; };
   try {
-    // The fixture host has no production guard, so the member cannot start: a stopped request to work with.
+    // The fixture has no available model, so the request stops.
     const before = await say('/qa check the sign-in page');
     await settle(() => sends.slice(before).some(send => /runtime is unavailable/.test(send.text)));
     const [first] = await listTeamRequests(f.member);

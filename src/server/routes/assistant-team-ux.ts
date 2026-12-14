@@ -14,7 +14,7 @@ import { saveSecretAccount } from '../../secrets.js';
 import { KOKORO_VOICES, voiceLabel } from '../../story-settings.js';
 import { OPENAI_VOICES } from '../../voice-settings.js';
 import { getProject } from '../../store.js';
-import { requireTeamMember } from '../../assistant-teams/access.js';
+import { isLocalTeamScope, requireTeamMember } from '../../assistant-teams/access.js';
 import { startTeamVoiceRequest, teamReplySpeech, TEAM_VOICE_MAX_BYTES } from '../../assistant-teams/voice.js';
 import {
   attachOrDetachAssistantSecret,
@@ -410,7 +410,7 @@ export function registerAssistantTeamUxRoutes(): void {
     const localNodeId = (await getClusterNode()).id;
     ensureSecretSharingSchema(db);
     const existingGrants = secretGrants(db, localNodeId, created.id);
-    if (!existingGrants.some(grant => grant.clusterId === team.clusterId && grant.nodeId === null)) {
+    if (!isLocalTeamScope(team.clusterId) && !existingGrants.some(grant => grant.clusterId === team.clusterId && grant.nodeId === null)) {
       setSecretGrants(db, localNodeId, created.id, [...existingGrants, { clusterId: team.clusterId, nodeId: null }]);
     }
     await attachOrDetachAssistantSecret(profile, created.id, 'attach');

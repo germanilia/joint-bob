@@ -1,6 +1,6 @@
 import { visitorClusterIds } from "./auth.js";
 import { canonicalLocalHome } from './accounts.js';
-import { verifyReceivedMember } from './assistant-teams/access.js';
+import { isLocalTeamScope, verifyReceivedMember } from './assistant-teams/access.js';
 import { teamProjectClusterIds } from './assistant-teams/shared-clusters.js';
 import { inheritWorkspaceSharing } from "./selected-sharing.js";
 import { NotFoundError } from "./not-found.js";
@@ -493,7 +493,7 @@ function visibleToActor(db: DatabaseSync, projectId: string, account: ActingAcco
     // A member of the team's own cluster, or of one it is shared with.
     return teamClusters.some((clusterId) => {
       try {
-        if (!sharedTeamHostPresent(db, clusterId)) return false;
+        if (!isLocalTeamScope(clusterId) && !sharedTeamHostPresent(db, clusterId)) return false;
         verifyReceivedMember(db, { clusterId, accountId: account.accountId, username: account.username, homeNodeId: account.homeNodeId ?? canonicalLocalHome(db) });
         return true;
       } catch { return false; }

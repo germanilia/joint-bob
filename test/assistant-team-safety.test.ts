@@ -23,7 +23,7 @@ import { autoRespondHeldBack } from '../src/server/control-center-watch.js';
 import { personalContinuationAllowed } from '../src/control-center/auto-respond.js';
 import { checkGuardian } from '../src/guardian/check.js';
 
-test('all team roles refuse personal auto-response and review continuations; production readiness fails closed',async()=>{
+test('all team roles refuse personal auto-response and review continuations; Guardian is optional',async()=>{
  const f=await fixture();
  for(const role of ['bob','product','designer','qa','pr_reviewer','support'] as const){
   const [initial]=await acceptTeamAssignment(f.member,await f.message(`/${role} test`),[role],null);await routeTeamAssignment(initial.id,{kind:'new'});
@@ -33,8 +33,9 @@ test('all team roles refuse personal auto-response and review continuations; pro
   await assert.rejects(enableAutoRespond(f.team.projectId,resolved.destination.sessionId,config,null),/team/i);
   assert.equal(await autoRespondHeldBack({projectId:f.team.projectId,conversationId:resolved.destination.sessionId,enabledBy:null,creatorAccountId:f.member.accountId} as any),true);
   const settings=getGuardianSettings();
-  try{updateGuardianSettings({...settings,enabled:false});assert.match((await teamAgentReadiness({...resolved.profile,allowTerminal:true})).join(' '),/production.*guard/i);assert.match((await teamAgentReadiness({...resolved.profile,allowTerminal:false})).join(' '),/production.*guard/i);
-   assert.equal((await checkGuardian({projectId:f.team.projectId,conversationId:resolved.destination.sessionId,harness:'pi',cwd:process.cwd(),canReplaceTool:true},{kind:'tool',tool:'write',category:'file-changes',input:{path:'/synthetic-production/file',content:'synthetic'}})).action,'block');
+  try{updateGuardianSettings({...settings,enabled:false});assert.doesNotMatch((await teamAgentReadiness({...resolved.profile,allowTerminal:true})).join(' '),/production.*guard/i);assert.doesNotMatch((await teamAgentReadiness({...resolved.profile,allowTerminal:false})).join(' '),/production.*guard/i);
+   assert.equal((await checkGuardian({projectId:f.team.projectId,conversationId:resolved.destination.sessionId,harness:'pi',cwd:process.cwd(),canReplaceTool:true},{kind:'outgoing',source:"the user's message",text:'Hello Chief'})).action,'continue');
+   assert.equal((await checkGuardian({projectId:f.team.projectId,conversationId:resolved.destination.sessionId,harness:'pi',cwd:process.cwd(),canReplaceTool:true},{kind:'tool',tool:'write',category:'file-changes',input:{path:'/synthetic-production/file',content:'synthetic'}})).action,'continue');
   }finally{updateGuardianSettings(settings);}
  }
  assert.equal(await personalContinuationAllowed('private','ordinary'),true);

@@ -17,6 +17,9 @@ test('creating a team shows a progress cover until the team opens', { timeout: 2
   await page.waitForFunction(() => !document.body.classList.contains('booting'));
   await page.getByTestId('projects-open-control-center-button').click();
   await page.getByTestId('team-sidebar-new').click();
+  const access = page.getByTestId('team-wizard-access');
+  assert.equal(await access.inputValue(), '');
+  await access.selectOption({ label: 'Cover cluster' });
   await page.getByTestId('team-wizard-name').fill('Cover team');
   await page.getByTestId('team-wizard-next').click();
   await page.getByTestId('team-wizard-next').click();

@@ -1,3 +1,4 @@
+import { teamProjectClusterIds } from "./assistant-teams/shared-clusters.js";
 import { PRODUCTION_RULE } from "./guardian/production-rule.js";
 import { readOncePerPass } from "./resource-pass.js";
 import type { DatabaseSync } from "node:sqlite";
@@ -122,14 +123,16 @@ function readProjectAgentPolicies(db: DatabaseSync, projectId: string, guardianD
   ensureClusterSharingPolicySchema(db);
   if (!db.prepare("SELECT 1 FROM sharing_resource_shares WHERE kind='project' AND resource_id=? LIMIT 1").get(projectId)) return [];
   const local = db.prepare("SELECT id FROM cluster_node WHERE singleton=1").get() as { id: string };
-  return projectClusterIds(db, local.id, projectId).flatMap(clusterId => clusterAgentPolicyLayers(db, clusterId, guardianDefaults));
+  // Teams inherit explicit cluster and relay rules but never synthesize a Jev requirement.
+  const defaultRule = guardianDefaults && !teamProjectClusterIds(db, projectId);
+  return projectClusterIds(db, local.id, projectId).flatMap(clusterId => clusterAgentPolicyLayers(db, clusterId, guardianDefaults, defaultRule));
 }
 /** The policy layers of every cluster this machine has a policy for, one list per cluster, whatever project they apply to. */
 export function allClusterAgentPolicies(db: DatabaseSync): ProjectAgentPolicy[][] {
   ensureClusterAgentPolicySchema(db);
   return (db.prepare("SELECT cluster_id FROM cluster_agent_policies").all() as Array<{ cluster_id: string }>).map(({ cluster_id }) => clusterAgentPolicyLayers(db, cluster_id));
 }
-function clusterAgentPolicyLayers(db: DatabaseSync, clusterId: string, guardianDefaults = true): ProjectAgentPolicy[] {
+function clusterAgentPolicyLayers(db: DatabaseSync, clusterId: string, guardianDefaults = true, defaultRule = guardianDefaults): ProjectAgentPolicy[] {
   const assignment = getClusterAgentPolicy(db, clusterId);
   if (!guardianDefaults && !assignment) return [];
   const cluster = getSharingCluster(db, clusterId);
@@ -142,10 +145,10 @@ function clusterAgentPolicyLayers(db: DatabaseSync, clusterId: string, guardianD
     const relayId = relayGroup.relay_node_id;
     const localId = (db.prepare('SELECT id FROM cluster_node WHERE singleton=1').get() as { id: string }).id;
     const statement = relayId === localId ? publishedRelayPolicy(db, relayId) : relayPolicySubscriptions(db).find(item => item.relay.relayNodeId === relayId)?.statement;
-    const guardian = statement ? statement.body.guardian : { model: 'jev' as const, layaUrl: '', rules: [PRODUCTION_RULE] };
+    const guardian = statement ? statement.body.guardian : !defaultRule ? null : { model: 'jev' as const, layaUrl: '', rules: [PRODUCTION_RULE] };
     return [{ clusterId, source: cluster.name, sourceNodeId: relayId, relaySource: localId !== relayId, policy: { ...policy, guardian } }];
   }
-  const effective = useDefault
+  const effective = useDefault && defaultRule
     ? { ...policy, guardian: { model: 'jev' as const, layaUrl: '', rules: [PRODUCTION_RULE] } } : policy;
   const layers: ProjectAgentPolicy[] = [{ clusterId, source: cluster.name, sourceNodeId: cluster.managerNodeId, policy: effective }];
   if (assignment?.sourceRelayNodeId) {

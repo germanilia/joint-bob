@@ -282,11 +282,13 @@ export function shortTermBlock(url, roles, { only = null, onTyping = () => {} } 
 }
 
 /** New team: Name → Memory → Backups. Resolves with the plan, or null when the person cancels. */
-export function openNewTeamWizard({ clusterId, clusterName }) {
+export function openNewTeamWizard({ clusterId, clusters, allowLocal }) {
   return new Promise(resolve => {
     const { dialog, body, head } = createDialog('team-wizard', 'New team', 'A Chief and the members you give it. Memory and backups can be changed later in the Storage tab.');
     let step = 0, accounts = [], result = null;
-    const plan = { name: '', store: { kind: 'folder', tested: false }, backups: [] };
+    const scopes = Object.fromEntries(clusters.map(cluster => [cluster.id, cluster.name]));
+    if (allowLocal) scopes[''] = 'Only me on this machine';
+    const plan = { clusterId: clusterId ?? (allowLocal ? undefined : clusters[0].id), name: '', store: { kind: 'folder', tested: false }, backups: [] };
     const steps = ['Name', 'Memory', 'Backups'];
     const stepsRow = makeNode('ol', 'team-wizard-steps');
     head.querySelector('.team-modal-titles').append(stepsRow);
@@ -297,12 +299,20 @@ export function openNewTeamWizard({ clusterId, clusterName }) {
       const last = step === steps.length - 1;
       const next = makeButton(last ? 'Create team' : 'Next', last ? 'team-wizard-create' : 'team-wizard-next', () => {
         if (!last) { step += 1; paint(); return; }
-        result = { name: plan.name, store: storeFromDraft(plan.store), backups: plan.backups };
+        result = { clusterId: plan.clusterId, name: plan.name, store: storeFromDraft(plan.store), backups: plan.backups };
         dialog.close();
       }, 'primary compact');
       const content = makeNode('div', 'team-wizard-body');
-      if (step === 0) content.append(textInput('Name', plan.name, value => { plan.name = value; }, clusterName, 'team-wizard-name'));
-      else if (step === 1) content.append(storeChooser(plan.store, { accounts, test: async store => (await api('/api/assistant-teams/storage-test', { method: 'POST', quietStatuses: [400], body: { clusterId, store } })).message, onReady: ok => { next.disabled = !ok; } }));
+      if (step === 0) {
+        const placeholder = () => plan.clusterId ? scopes[plan.clusterId] : 'Local team';
+        const name = textInput('Name', plan.name, value => { plan.name = value; }, placeholder(), 'team-wizard-name');
+        content.append(name);
+        if (Object.keys(scopes).length > 1) content.append(choice('Who can use this team?', scopes, plan.clusterId ?? '', value => {
+          plan.clusterId = value || undefined;
+          name.querySelector('input').placeholder = placeholder();
+        }, 'team-wizard-access'));
+      }
+      else if (step === 1) content.append(storeChooser(plan.store, { accounts, test: async store => (await api('/api/assistant-teams/storage-test', { method: 'POST', quietStatuses: [400], body: { clusterId: plan.clusterId, store } })).message, onReady: ok => { next.disabled = !ok; } }));
       else {
         const holder = makeNode('div', '');
         const repaint = () => holder.replaceChildren(makeNode('p', 'team-muted', 'Optional. Without a backup the memory exists in one place only.'), backupList(plan.backups, accounts, {
