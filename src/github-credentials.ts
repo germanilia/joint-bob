@@ -253,6 +253,24 @@ export function applyGithubAccounts(values: NodeJS.ProcessEnv, accounts: GithubA
   config.forEach(([key, value], index) => { values[`GIT_CONFIG_KEY_${index}`] = key; values[`GIT_CONFIG_VALUE_${index}`] = value; });
 }
 
+const GITHUB_HELPER = "credential.https://github.com.helper";
+
+/**
+ * Git asks the machine's own credential helpers before GIT_ASKPASS, so with a token in the environment
+ * the machine still answered first: Apple's git ships `credential.helper = osxkeychain`. An agent's push
+ * on the home Mac hung for minutes while reads, which need no sign-in, answered at once (2026-12-14).
+ * An empty helper for github.com clears them for GitHub only, so the token answers; other hosts keep theirs.
+ */
+export function clearMachineGithubHelpers(values: NodeJS.ProcessEnv): void {
+  const count = Number(values.GIT_CONFIG_COUNT ?? 0);
+  if (!Number.isInteger(count) || count < 0) return;
+  // Owner routing (applyGithubAccounts) already cleared them and put its own helper after.
+  for (let index = 0; index < count; index += 1) if (values[`GIT_CONFIG_KEY_${index}`] === GITHUB_HELPER) return;
+  values[`GIT_CONFIG_KEY_${count}`] = GITHUB_HELPER;
+  values[`GIT_CONFIG_VALUE_${count}`] = "";
+  values.GIT_CONFIG_COUNT = String(count + 1);
+}
+
 export function githubAccountContext(account: GithubAccount): string {
   const parts = [account.app ? `GitHub App installation ${account.app.installationId}` : account.token ? "API token (GH_TOKEN)" : "no API token: Pipelines, pull requests and gh need one", account.sshKey ? `SSH key ${sshFingerprint(account.publicKey ?? "") ?? ""} on host ${account.sshHost}`.trim() : "", `git over ${account.protocol === "ssh" ? "SSH" : "HTTPS"}`];
   const route = account.owners.length

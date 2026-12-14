@@ -311,6 +311,17 @@ test("a GitHub token produces the whole git push contract, and no token produces
     assert.equal((await stat(env.GIT_ASKPASS)).mode & 0o777, 0o700);
     assert.equal(env.AWS_ACCESS_KEY_ID, "access-key");
 
+    // 2026-12-14 (home Mac): the machine's own credential helper (Apple's git ships osxkeychain) answered
+    // before the token, and an agent's push hung. The token answers GitHub; other hosts keep the machine's store.
+    const home = await mkdtemp(path.join(os.tmpdir(), "jb-test-home-"));
+    try {
+      await writeFile(path.join(home, ".git-credentials"), "https://stale:ghp_stale@github.com\nhttps://other:pw_other@git.example.test\n", { mode: 0o600 });
+      await writeFile(path.join(home, ".gitconfig"), "[credential]\n\thelper = store\n");
+      const fill = async (host: string) => (await isolatedGit(env, home, ["credential", "fill"], `protocol=https\nhost=${host}\n\n`)).match(/^username=(.+)\npassword=(.+)$/m)?.slice(1);
+      assert.deepEqual(await fill("github.com"), ["x-access-token", "ghp_test_alpha"]);
+      assert.deepEqual(await fill("git.example.test"), ["other", "pw_other"]);
+    } finally { await rm(home, { recursive: true, force: true }); }
+
     const context = secrets.agentCredentialContext("project-a");
     assert.match(context, /gh CLI/);
     assert.match(context, /AWS CLI/);

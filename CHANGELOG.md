@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.376.2 — 2026-12-14
+
+- Fixed Codex conversations stopping for good after an update or restart. The interrupted turn failed with "ENOENT: no such file or directory, realpath …/codex:/…" instead of continuing; it now picks up where it stopped.
+- Fixed agents' pushes to GitHub hanging on a Mac. Git asked the Mac's keychain for a GitHub password before using the conversation's GitHub account, and could wait there for minutes. The account's token now answers for GitHub; other Git hosts still use the machine's saved passwords.
+
 ## 2.376.1 — 2026-12-14
 
 - Fixed the oversized circle beside automation names. The badge now shows the phase or stage count, with the plan version available on hover.

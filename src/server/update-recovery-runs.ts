@@ -4,6 +4,7 @@ import { loadClaudeMessages } from "../claude-service.js";
 import { loadPiMessages } from "../pi-service.js";
 import { readKiroSession } from "../harnesses/kiro/storage.js";
 import { readAntigravitySession } from "../harnesses/antigravity/storage.js";
+import { readCodexTranscript } from "../harnesses/codex/storage.js";
 import { filterPersonalAssistantTools, finishPersonalAssistantTurn, getPersonalAssistantTurn, personalAssistantSettings, type PersonalAssistant } from "../personal-assistants.js";
 import { teamQueuedTurn } from "../assistant-teams/runtime.js";
 import { promptEnded, promptStarted } from "../assistant-collaboration/bridge-tools.js";
@@ -156,10 +157,14 @@ async function checkTurnCheckpoint(record: UpdateRecoveryRecord, key: string): P
     if (code !== "ESRCH" && !(code === "EPERM" && process.platform === "darwin" && record.processGroupId > 0)) throw error;
   }
   if (!record.sessionPath) throw new Error("The restart interrupted dispatch before its transcript was saved");
+  // fix: every interrupted Codex turn failed with "ENOENT … realpath '<app folder>/codex:/…/codex/sessions'": its
+  // transcript went to the Antigravity reader, the fallback for any agent not named here (home Mac, 2026-12-14).
   const messages = await (record.engine === "claude" ? loadClaudeMessages(record.sessionPath, { includeToolCalls: true })
     : record.engine === "pi" ? loadPiMessages(record.sessionPath, true)
     : record.engine === "kiro" ? readKiroSession(record.sessionPath.replace(/^kiro:/, "")).then(saved => saved.messages)
-    : readAntigravitySession(record.sessionPath.replace(/^antigravity:/, "")).then(saved => saved.messages));
+    : record.engine === "codex" ? readCodexTranscript(record.sessionPath.replace(/^codex:/, "")).then(saved => saved.messages)
+    : record.engine === "antigravity" ? readAntigravitySession(record.sessionPath.replace(/^antigravity:/, "")).then(saved => saved.messages)
+    : Promise.reject(new Error(`Joint Bob cannot read ${record.engine} transcripts to see where the interrupted turn stopped. Check the turn before continuing.`)));
   const start = messages.findIndex(message => message.role === "user" && message.source !== "runtime" && message.timestamp && message.timestamp >= record.createdAt);
   if (start < 0) throw new Error("The restart interrupted dispatch. Joint Bob could not confirm the original message reached the agent.");
   if (listQueuedPrompts(key).some(prompt => prompt.id === record.id)) claimQueuedPrompt(record.id);

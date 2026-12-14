@@ -15,7 +15,7 @@ import { openNodeDatabase } from "./node-database.js";
 import { isHarnessId, type HarnessId } from "./types.js";
 import { isTrustedTwin, mayReceiveResource } from "./cluster-sharing-policy.js";
 import { ClusterV2HttpError } from "./cluster-v2-errors.js";
-import { applyGithubAccounts, assertGithubAccountsDistinct, assertGithubVariableNames, finalizeGithubVariables, githubAccount, githubAccountContext, githubAccountSummary, githubOwnerFromRemote, GITHUB_TOKEN_VARIABLE, type GithubAccount, type GithubAccountSummary } from "./github-credentials.js";
+import { applyGithubAccounts, assertGithubAccountsDistinct, clearMachineGithubHelpers, assertGithubVariableNames, finalizeGithubVariables, githubAccount, githubAccountContext, githubAccountSummary, githubOwnerFromRemote, GITHUB_TOKEN_VARIABLE, type GithubAccount, type GithubAccountSummary } from "./github-credentials.js";
 import { SecretAccountInputError } from "./secret-account-input-error.js";
 
 /** Every provider a secret account can have. Anything that checks a provider (saving, replication, scoped sharing) uses this list, so a new provider cannot be missing from one of them. */
@@ -649,6 +649,7 @@ function applyGitHubEnvironment(values: NodeJS.ProcessEnv): void {
   values.PI_GITHUB_TOKEN = token;
   values.GIT_ASKPASS = ensureAskPassHelper();
   values.GIT_TERMINAL_PROMPT = "0";
+  clearMachineGithubHelpers(values);
 }
 
 const appTokens = new Map<string, { token: string; expiresAt: number }>();
