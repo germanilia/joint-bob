@@ -67,7 +67,8 @@ async function openRow(page: Page, name: string) {
 test("the automation editor keeps its Back button while loading and can retry a failed load", { timeout: 90_000 }, async (t) => {
   const { page, environment, node } = await nativeUiFixture(t);
   await signInAndOpen(page, node.url, environment.username, environment.password);
-  const options = "**/api/automations/options";
+  // The options come from the list's earlier read, so the editor's own read of the automations is the one refused.
+  const automations = (url: URL) => url.pathname === "/api/automations";
   let release!: () => void;
   const slow = new Promise<void>((resolve) => { release = resolve; });
   const refuse = async (route: import("playwright-core").Route) => {
@@ -75,7 +76,7 @@ test("the automation editor keeps its Back button while loading and can retry a 
     await route.fulfill({ status: 502, json: { error: "Node unavailable" } });
   };
   const create = page.getByTestId("automations-new-automation");
-  await page.route(options, refuse);
+  await page.route(automations, refuse);
   try {
     await create.click();
     await page.getByRole("status").filter({ hasText: "Loading automation settings" }).waitFor({ timeout: 3_000 });
@@ -84,9 +85,52 @@ test("the automation editor keeps its Back button while loading and can retry a 
     await create.click();
   } finally { release(); }
   await page.getByRole("status").filter({ hasText: "Node unavailable" }).waitFor();
-  await page.unroute(options, refuse);
+  await page.unroute(automations, refuse);
   await page.getByTestId("automation-load-retry").click();
   await ready(page);
+});
+
+test("opening an automation shows its name and a spinner at once, then the filled form, with the options the list already read", { timeout: 120_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await signInAndOpen(page, node.url, environment.username, environment.password);
+  await newAutomation(page);
+  await page.getByTestId("automation-setup-name").fill("Morning digest");
+  await page.getByTestId("automation-setup-instructions").fill("Summarize the night");
+  await save(page);
+  await backToList(page);
+  const row = page.locator('[data-testid="automation-row"]', { hasText: "Morning digest" }).first();
+  await row.waitFor();
+
+  const optionReads: string[] = [];
+  page.on("request", (request) => { if (new URL(request.url()).pathname === "/api/automations/options") optionReads.push(request.url()); });
+  // The first value the name field shows when it becomes visible: the form must never appear before it is filled.
+  // A string, not a function: the test compiler wraps named functions in a helper the page does not have.
+  await page.evaluate(`(() => {
+    const watch = () => {
+      const input = document.querySelector('[data-testid="automation-setup-name"]');
+      if (input && input.offsetParent !== null) window.firstSeenName = input.value;
+      else requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  })()`);
+  // Holding the editor's read of the automations keeps it loading, so what it shows meanwhile can be checked.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const list = (url: URL) => url.pathname === "/api/automations";
+  const hold = async (route: import("playwright-core").Route) => { await held; await route.continue(); };
+  await page.route(list, hold);
+  try {
+    await row.getByTestId("automation-edit").click();
+    await page.getByTestId("automation-loading").filter({ hasText: "Morning digest" }).waitFor({ timeout: 1_000 });
+    assert.equal(await page.getByTestId("automation-editor").getAttribute("aria-busy"), "true", "the editor says it is busy while it loads");
+    assert.equal(await page.locator('[data-testid="automation-editor"] .automation-load .control-spinner').count(), 1, "a spinner shows while it loads");
+  } finally { release(); }
+  await ready(page);
+  await page.unroute(list, hold);
+  assert.equal(await page.getByTestId("automation-setup-name").inputValue(), "Morning digest");
+  assert.equal(await page.evaluate(() => (window as unknown as { firstSeenName?: string }).firstSeenName), "Morning digest", "the form first shows already filled");
+  assert.equal(await page.getByTestId("automation-editor").getAttribute("aria-busy"), null, "the editor is no longer busy once filled");
+  assert.deepEqual(optionReads, [], "opening reuses the harnesses and models the list read moments ago");
 });
 
 test("a malformed conversation title is said in the editor, without a toast or an error report", { timeout: 90_000 }, async (t) => {

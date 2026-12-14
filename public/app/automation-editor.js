@@ -51,6 +51,19 @@ const BADGE_TONES = { ok: "ok", succeeded: "ok", delivered: "ok", failed: "bad",
 let host = null;
 let afterClose = () => undefined;
 let active = null;
+/** How long the harnesses and models this machine offers are reused: they come from slow checks of every installed harness. */
+const OPTIONS_REUSE_MS = 60_000;
+let prefetchedOptions = null;
+
+/** The Automations list starts reading this machine's options when it shows, so opening an automation from it does not wait for them. */
+export function prefetchAutomationOptions() {
+  if (prefetchedOptions && Date.now() - prefetchedOptions.at < OPTIONS_REUSE_MS) return;
+  const read = { at: Date.now(), promise: api("/api/automations/options", { quietStatuses: [503] }) };
+  prefetchedOptions = read;
+  read.promise.catch(() => { if (prefetchedOptions === read) prefetchedOptions = null; });
+}
+
+const reusableOptions = (nodeId) => (!nodeId && prefetchedOptions && Date.now() - prefetchedOptions.at < OPTIONS_REUSE_MS ? prefetchedOptions.promise : null);
 
 const errorText = (error) => error?.message || "Something went wrong";
 const nodeQuery = (nodeId, separator = "?") => (nodeId ? `${separator}nodeId=${encodeURIComponent(nodeId)}` : "");
@@ -505,14 +518,27 @@ function createHistoryTab(ctx, { onAdopt }) {
 
 // ── The editor ────────────────────────────────────────────────────────────────────────────────────────
 
-export async function openAutomationEditor({ item = null, projectId = null, nodeId = null, target = null }) {
+/** Opens the editor at once with a spinner; `id` and `name` open a saved automation that is read from its machine while the spinner shows. */
+export async function openAutomationEditor({ item = null, id = null, name = "", projectId = null, nodeId = null, target = null }) {
   active?.remove();
   const element = makeNode("section", "automation-editor");
   element.dataset.testid = "automation-editor";
+  element.setAttribute("aria-busy", "true");
   const loadPanel = makeNode("div", "automation-panels automation-load");
-  const loadStatus = makeNode("p", "automation-hint", "Loading automation settings…");
+  const loadStatus = makeNode("p", "automation-hint automation-loading");
   loadStatus.setAttribute("role", "status");
+  loadStatus.dataset.testid = "automation-loading";
+  const spinner = makeNode("span", "control-spinner");
+  spinner.setAttribute("aria-hidden", "true");
+  const shownName = item?.name ?? name;
+  loadStatus.append(spinner, makeNode("span", "", shownName ? `Opening ${shownName}…` : "Loading automation settings…"));
   loadPanel.append(makeButton("‹ Automations", "automation-back", closeAutomationEditor), loadStatus);
+  /** Ends the loading state with a message and a Retry button instead of the spinner. */
+  const failLoad = (message) => {
+    element.removeAttribute("aria-busy");
+    loadStatus.textContent = message;
+    loadPanel.append(makeButton("Retry", "automation-load-retry", () => openAutomationEditor({ item, id, name, projectId, nodeId, target })));
+  };
   element.append(loadPanel);
   active = element;
   host.classList.add("editing");
@@ -553,10 +579,17 @@ export async function openAutomationEditor({ item = null, projectId = null, node
   async function loadMachine() {
     // An away machine answers 503; the editor shows that inline with Retry, so it is not reported as a fault.
     const request = { signal: AbortSignal.timeout(20_000), quietStatuses: [503] };
-    const [list, options, { projects }] = await Promise.all([api(endpoint(""), request), api(endpoint("/options"), request), api(endpoint("/projects"), request)]);
+    const options = reusableOptions(state.nodeId) ?? api(endpoint("/options"), request);
+    const [list, machineOptions, { projects }] = await Promise.all([api(endpoint(""), request), options, api(endpoint("/projects"), request)]);
+    if (id && !state.item) {
+      const found = list.automations.find((automation) => automation.id === id);
+      if (!found) throw new Error("This automation is no longer on this machine");
+      Object.assign(state, { item: found, trigger: found.trigger, executionMode: found.executionMode ?? "agent", projectId: found.target.projectId });
+      enabled = found.enabled;
+    }
     state.projectId ||= projects[0]?.id ?? "";
     state.telegramSenderFields = list.telegramSenderFields;
-    state.options = { ...options, projects, owners: state.options.owners };
+    state.options = { ...machineOptions, projects, owners: state.options.owners };
     if (state.projectId) await loadOwners(request.signal);
   }
   let loadMessage = "";
@@ -568,8 +601,7 @@ export async function openAutomationEditor({ item = null, projectId = null, node
   }
   if (active !== element) return;
   if (loadMessage) {
-    loadStatus.textContent = loadMessage;
-    loadPanel.append(makeButton("Retry", "automation-load-retry", () => openAutomationEditor({ item, projectId, nodeId, target })));
+    failLoad(loadMessage);
     return;
   }
 
@@ -710,7 +742,9 @@ export async function openAutomationEditor({ item = null, projectId = null, node
   view.append(header, transfer, strip, panels, saveBar);
   const page = makeNode("div", "automation-view automation-address-page");
   page.hidden = true;
-  element.replaceChildren(view, page);
+  // The form stays hidden behind the spinner until its tabs are filled, so it never shows half empty.
+  view.hidden = true;
+  element.append(view, page);
   element.addEventListener("click", (event) => { if (!menu.contains(event.target)) togglePop(false); });
 
   function togglePop(open) {
@@ -864,7 +898,15 @@ export async function openAutomationEditor({ item = null, projectId = null, node
     page.hidden = false;
   }
 
-  await fillAll();
+  try {
+    await fillAll();
+  } catch (error) {
+    failLoad(`Could not load automation settings: ${errorText(error)}`);
+    return;
+  }
   showTab("setup");
+  loadPanel.remove();
+  view.hidden = false;
+  element.removeAttribute("aria-busy");
 }
 
