@@ -31,6 +31,10 @@ import { callCodexShell, codexShellTool } from "./shell.js";
 import { callCodexFile, codexFileTools } from "./files.js";
 
 const codexTools = [codexShellTool, ...codexFileTools];
+// Codex's own sandbox stays read-only because its native tools are off; workspace work goes through Joint Bob's tools.
+// Its built-in permissions notice would tell the model the whole session is read-only, so it is replaced with this.
+const workspaceAccess = "Your workspace tools (joint_bob_bash, joint_bob_read, joint_bob_write, joint_bob_edit) run through Joint Bob, outside Codex's built-in sandbox, "
+  + "with write access to this project or worktree. Use them to change files and run commands. This session is not read-only.";
 type Server = Awaited<ReturnType<typeof startCodex>>;
 type Turn = { id: string; status: string; error?: { message: string } | null };
 type Thread = { id: string; path: string | null; managedTools?: true };
@@ -181,13 +185,13 @@ class CodexSession implements HarnessSession {
       server.request<{ config: { mcp_servers?: Record<string, unknown> | null } }>("config/read", { cwd }),
     ]);
     const mcp = await codexMcpServers(this.options, effective.config.mcp_servers ?? {});
-    const instructions = [renderInstructions(agentInstructionFiles(resources, "codex", { cwd, rules: [...global.rules, ...project.rules] })),
+    const instructions = [workspaceAccess, renderInstructions(agentInstructionFiles(resources, "codex", { cwd, rules: [...global.rules, ...project.rules] })),
       skills, ...agentCapabilityInstructionFiles(projectId, conversationId).map(({ content }) => content)].filter(Boolean).join("\n\n");
     const disabledSkills = [...new Set(native.data.flatMap(({ skills }) => skills.map(({ path: file }) => file)))].map((file) => ({ path: file, enabled: false }));
     const safeThreadSettings = { cwd, developerInstructions: instructions, approvalPolicy: "never",
       // In an AgentCore microVM the microVM is the sandbox; Codex's own Linux sandbox would also cut the loopback tunnel to this machine.
       sandbox: remoteRunFor(projectId, this.id) ? "danger-full-access" : "read-only",
-      config: { project_doc_max_bytes: 0, web_search: "disabled", "skills.config": disabledSkills, mcp_servers: mcp } };
+      config: { project_doc_max_bytes: 0, include_permissions_instructions: false, web_search: "disabled", "skills.config": disabledSkills, mcp_servers: mcp } };
     const previous = this.thread;
     if (previous?.path && previous.managedTools) {
       const relative = path.relative(path.join(server.home, "sessions"), previous.path);

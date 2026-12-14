@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.376.8 — 2026-12-14
+
+- **Codex no longer believes its session is read-only:** Joint Bob turns Codex's built-in tools off and runs its file and shell work through Joint Bob's own tools, which can write to the project or worktree, so Codex's own sandbox stays read-only. Codex still told the model that "the sandbox only permits reading files", and a Codex conversation could stop and ask for a writable worktree without trying a single write. That notice is now left out, and Codex's instructions say its Joint Bob tools can change files.
+
 ## 2.376.7 — 2026-12-14
 
 - Fixed the running indicator getting cut off around avatars in the Automations table.

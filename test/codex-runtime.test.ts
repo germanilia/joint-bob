@@ -47,6 +47,7 @@ rl.on("line", line => {
   else if (msg.method === "skills/list") result = {data:[{skills:[{path:"/native/AGENTS/unmanaged/SKILL.md"}]}]};
   else if (msg.method === "thread/start") {
     if (p.sandbox !== "read-only" || p.approvalPolicy !== "never") process.exit(10);
+    if (p.config.include_permissions_instructions !== false || !p.developerInstructions.includes("This session is not read-only.")) process.exit(20);
     if (p.config["skills.config"]?.[0]?.enabled !== false || !p.developerInstructions.includes("managed-skill-marker")) process.exit(15);
     if (p.developerInstructions.includes("/native/AGENTS/unmanaged/")) process.exit(16);
     if (p.config.mcp_servers?.unmanaged?.enabled !== false) process.exit(17);
