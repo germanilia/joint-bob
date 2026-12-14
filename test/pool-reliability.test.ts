@@ -109,6 +109,27 @@ test("a quota after a tool continues on Claude, then a new delivery skips the li
   assert.deepEqual(turnAttempts("second").map(r=>r.reason),["limited","started","success"]);
 });
 
+test("a turn on the agent's default model runs on that agent's member, not the next agent's", async () => {
+  const configured:string[] = [];
+  let emit:(event:HarnessEvent)=>void = ()=>{};
+  const session = {
+    messages:[], settings:()=>({}),
+    subscribe(fn:typeof emit) { emit=fn; return ()=>{}; },
+    configure(value:{provider:string;modelId:string}) { configured.push(value.provider+"/"+value.modelId); },
+    preflight() {},
+    prompt() { emit({type:"assistantFinal",text:"ok"}); },
+  } as unknown as HarnessSession;
+  const candidates=(["codex","antigravity"] as const).map(provider=>({provider,profileId:provider,label:provider,poolId:"personal"}));
+  await runOrderedPool(session,{id:"personal",name:"Personal",candidates,preferredModels:[],harnessId:"codex",fallbackModels:{},sameProviderOnly:false},
+    {provider:"codex",modelId:"default",reasoning:"medium"},{text:"hello"},{
+      request:"codex-default", continuation:"continue", announce:()=>{}, piModels:async()=>undefined,
+      catalog:async engine=>engine==="codex" ? [{provider:"codex",id:"gpt-6.3-astra",thinkingLevels:["medium"]}] : [{provider:"antigravity",id:"default",thinkingLevels:["medium"]}],
+      change:async engine=>{throw new Error("switched to "+engine);},
+    });
+  assert.deepEqual(configured,["codex/gpt-6.3-astra"]);
+  assert.deepEqual(turnAttempts("codex-default").map(r=>r.reason),["started","success"]);
+});
+
 test("retry budgets survive a new dispatch of the same delivery",async()=>{
   for(const automation of [true,false]){
     let attempts=0;

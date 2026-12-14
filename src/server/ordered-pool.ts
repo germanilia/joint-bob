@@ -147,7 +147,11 @@ export async function runOrderedPool(session: HarnessSession, pool: TurnSubscrip
             await withPoolProfile(member,async()=>{
               const keys = member.profile ? undefined : await options.piModels(member);
               const offered = await memberModels(member,target,options);
-              const model = offered.find(m => m.id===entry.modelId && (m.provider===entry.provider || entry.provider==="pi" || target==="claude" || target==="codex"));
+              const usable = (m: {provider: string}) => m.provider===entry.provider || entry.provider==="pi" || target==="claude" || target==="codex";
+              // "default" is the agent's own default, which Codex takes as the first model it offers (codex/runtime.ts),
+              // not a model a profile lists. Matched by name it was "unavailable", and the turn went to the next agent.
+              // fix: a Codex turn on the Personal pool skipped its signed-in Codex member for Antigravity (HomeMac, 2026-12-14).
+              const model = offered.find(m => m.id===entry.modelId && usable(m)) ?? (entry.modelId==="default" ? offered.find(usable) : undefined);
               if (!offered.length) throw new PoolAttemptFailure("auth",false,"No signed-in models for this profile");
               if (!model || keys && !keys.has(model.provider+"/"+model.id))
                 throw new PoolAttemptFailure("unavailable",false,"Model unavailable in this profile");

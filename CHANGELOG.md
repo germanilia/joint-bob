@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.374.4 — 2026-12-14
+
+- **A Codex conversation runs on the pool's Codex account:** a Codex conversation left on Codex's default model went to Antigravity, even with a signed-in Codex account in its pool. The pool looked for a model named "default" in that account's model list, did not find one, skipped the account as unavailable, and moved on to the next agent. "Default" now means the account's first model, the same way Codex itself reads it.
+
 ## 2.374.3 — 2026-12-14
 
 - **Choosing Claude or Codex no longer lands the conversation on Antigravity:** since 2.372.0, a pool assigned to a workspace also took the turns of agents it has no account for. In the personal workspace, the Personal pool (Pi and Antigravity accounts) took every Claude and Codex turn. With no Claude account in it, the turn went to its other members and ended on Antigravity, so whatever agent was picked, the conversation switched back to Antigravity. A pool now takes only the agents it has accounts for, as before 2.372.0. Adding a Claude account to the pool still brings Claude turns into it.
