@@ -65,6 +65,26 @@ function loginProblem(error: unknown, profile?: ProviderProfile): string | undef
     : "Google Antigravity is not signed in on this node. Open Settings > Harnesses > Google Antigravity and sign in with Google.";
 }
 
+const QUOTA_NOTICE = /(?:^|\n)[ \t]*(?:⚠️?[ \t]*)?((?:individual |team |project )?quota reached\b[^\n]*)\s*$/i;
+
+/**
+ * Antigravity answers a spent quota with a reply, not an error: "⚠ Individual quota reached. Please upgrade your
+ * subscription to increase your limits. Resets in 2h55m21s." Taken as the answer, a pool counted it as a success
+ * and stopped on Antigravity instead of moving on. This turns it into a usage-limit failure (pool-execution.ts)
+ * with an absolute reset time, and returns any text the reply had before the notice.
+ * fix: "whatever I select it switches back to Antigravity" (Personal pool, Mac, 2026-12-14).
+ */
+export function antigravityQuotaNotice(text: string, now = Date.now()): { before: string; message: string } | undefined {
+  const match = QUOTA_NOTICE.exec(text);
+  if (!match || match[1].length > 300) return undefined;
+  const notice = match[1].trim();
+  const reset = /resets in\s+(?=\d)(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?/i.exec(notice);
+  const ms = reset ? ((Number(reset[1] ?? 0) * 60 + Number(reset[2] ?? 0)) * 60 + Number(reset[3] ?? 0)) * 1000 : 0;
+  const until = ms ? ` Resets at ${new Date(now + ms).toISOString().replace(/\.\d{3}Z$/, "Z")}.` : "";
+  const head = /^[^.]*quota reached/i.exec(notice)?.[0] ?? "Quota reached";
+  return { before: text.slice(0, match.index).trimEnd(), message: `Google Antigravity usage limit reached (${head}).${until}` };
+}
+
 /** A missing sign-in is the person's to fix, so it is a warning, not a fault. */
 function turnFailure(error: unknown, profile?: ProviderProfile): Error {
   const problem = loginProblem(error, profile);
@@ -433,6 +453,13 @@ class AntigravitySession implements HarnessSession {
     if (reason !== "end_turn") throw new Error(`Google Antigravity turn failed with stop reason: ${reason}`);
     this.markStarted();
     if (!this.replied) throw new Error("Google Antigravity ended the turn without a reply");
+    const quota = antigravityQuotaNotice(this.assistant);
+    if (quota) {
+      // The notice is not kept as the answer; text written before it is.
+      this.assistant = quota.before;
+      this.persistAssistant();
+      throw new Error(quota.message);
+    }
     this.persistAssistant();
     await this.finishWrites();
   }

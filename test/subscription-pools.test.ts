@@ -242,6 +242,26 @@ test("a pool assignment covers every provider its profiles use, and clearing it 
   assert.notEqual((resolve("pool-fan", "openai-codex", scope) as { kind?: string } | undefined)?.kind, "pool");
 });
 
+test("a workspace pool takes only the providers it has profiles for, until a profile of another one joins", () => {
+  const owner = "pool-cover";
+  const create = required(poolApi.createSubscriptionPool);
+  const update = required(poolApi.updateSubscriptionPool);
+  const setPoolChoice = required(poolApi.setSubscriptionPoolChoice);
+  const resolve = required(poolApi.resolveSubscriptionChoice);
+  const claude = createProviderProfile(owner, { label: "Claude", provider: "claude" });
+  const codex = createProviderProfile(owner, { label: "Codex", provider: "openai-codex" });
+  setProviderProfileSelection(owner, { provider: "claude", scope: "default", scopeId: "", profileId: claude.id });
+  const pool = create(owner, { name: "Personal", profileIds: [codex.id] });
+  setPoolChoice(owner, { scope: "workspace", scopeId: scope.workspaceId, poolId: pool.id });
+
+  // A Claude turn stays on Claude's own choice: the pool has no Claude profile to run it.
+  assert.deepEqual(resolve(owner, "claude", scope), { kind: "profile", profile: claude, source: "default" });
+  assert.deepEqual(resolve(owner, "openai-codex", scope), { kind: "pool", pool, source: "workspace" });
+
+  const joined = update(owner, pool.id, { name: "Personal", profileIds: [codex.id, claude.id] });
+  assert.deepEqual(resolve(owner, "claude", scope), { kind: "pool", pool: joined, source: "workspace" });
+});
+
 test("editing a pool's profiles moves its assignments with them", () => {
   const create = required(poolApi.createSubscriptionPool);
   const update = required(poolApi.updateSubscriptionPool);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.374.3 — 2026-12-14
+
+- **Choosing Claude or Codex no longer lands the conversation on Antigravity:** since 2.372.0, a pool assigned to a workspace also took the turns of agents it has no account for. In the personal workspace, the Personal pool (Pi and Antigravity accounts) took every Claude and Codex turn. With no Claude account in it, the turn went to its other members and ended on Antigravity, so whatever agent was picked, the conversation switched back to Antigravity. A pool now takes only the agents it has accounts for, as before 2.372.0. Adding a Claude account to the pool still brings Claude turns into it.
+- **Antigravity's "Individual quota reached" reply counts as a used-up quota:** Antigravity reports a spent quota as an ordinary reply, so a pool counted it as an answer and stopped there. It is now a usage-limit failure with its reset time: the pool moves on to its next account, and the notice is not kept as the conversation's answer.
+
 ## 2.374.2 — 2026-12-14
 
 - **Automatic model routing stays within each agent's model family:** Bob Auto and routing validation now restrict Antigravity to the Google model family (Gemini/Gemma and Antigravity default), Pi to current non-sunsetted Z.ai GLM models (blocking retired/sunsetted GLM releases such as GLM-5.3 and GLM-5-turbo as well as non-GLM providers), Codex to OpenAI models, and Claude to Anthropic models.

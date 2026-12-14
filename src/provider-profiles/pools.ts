@@ -312,10 +312,12 @@ function poolProviders(owner: string, pool: SubscriptionPool): ProfileProvider[]
 }
 export function resolveSubscriptionChoice(owner: string, provider: ProfileProvider, scope: ProfileScope, usage: ProfileUsage = "interactive"): SubscriptionChoice | undefined {
   owner = subscriptionOwner(owner, scope.projectId);
-  const selections=listSubscriptionSelections(owner);
   const selectedProvider = profileProviderSchema.parse(provider);
-  const match = matchingSelection(selections.filter(entry =>
-    entry.provider === selectedProvider || entry.poolId && entry.scope !== "default"),scope);
+  // A pool assigned to a scope is saved once per provider its profiles cover (setSubscriptionPoolChoice, and
+  // syncPoolChoices when members change), so only this provider's rows apply. A pool without a Claude profile
+  // never takes a Claude turn: it walked its Pi and Antigravity members and left the conversation on Antigravity.
+  // fix: "whatever I select it switches back to Antigravity" (Personal pool on the personal workspace, Mac, 2026-12-14).
+  const match = matchingSelection(listSubscriptionSelections(owner).filter(entry => entry.provider === selectedProvider), scope);
   if (match?.entry.poolId) {
     const pool=getSubscriptionPool(owner, match.entry.poolId);
     const order=database().prepare("SELECT models FROM pool_orders WHERE owner=? AND scope=? AND scope_id=? AND pool=?").get(owner,match.source,match.entry.scopeId,pool.id);

@@ -10,7 +10,8 @@ import { runAsAccount } from "../src/account-context.js";
 import { createProviderProfile, setProviderProfileSelection } from "../src/provider-profiles/store.js";
 import { antigravityProfileHome } from "../src/antigravity-profiles/native.js";
 import { ProfileSignInRejected } from "../src/provider-profiles/service.js";
-import runtime from "../src/harnesses/antigravity/runtime.js";
+import runtime, { antigravityQuotaNotice } from "../src/harnesses/antigravity/runtime.js";
+import { classifyPoolAttemptFailure, resetTime, usageLimitReached } from "../src/provider-profiles/pool-execution.js";
 import { readAntigravitySession } from "../src/harnesses/antigravity/storage.js";
 import { managedMcpStore } from "../src/mcp/agent.js";
 import { agentPolicyBodySchema, setClusterAgentPolicy } from "../src/cluster-agent-policy.js";
@@ -104,6 +105,10 @@ if(text==='missing during prompt')return send({jsonrpc:'2.0',id:request.id,error
 if(text==='tool'){
 send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'tool_call',toolCallId:'tool-1',title:'Run command',kind:'execute',rawInput:{command:'echo fixture'}}}});
 return send({jsonrpc:'2.0',id:'permission',method:'session/request_permission',params:{sessionId,toolCall:{toolCallId:'tool-1',title:'Run command',kind:'execute',rawInput:{command:'echo fixture'}},options:[{optionId:'allow',kind:'allow_once'},{optionId:'reject',kind:'reject_once'}]}});
+}
+if(text==='quota'){
+send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'\\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h55m21s.\\n'}}}});
+return send({jsonrpc:'2.0',id:promptId,result:{stopReason:'end_turn'}});
 }
 if(text==='wait')return send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Waiting'}}}});
 send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Antigravity reply'}}}});
@@ -382,6 +387,36 @@ test("Google Antigravity reports official CLI sign-in instructions without attem
     session?.dispose();
     if (priorFlag === undefined) delete process.env.AGY_FIXTURE_UNAUTHENTICATED;
     else process.env.AGY_FIXTURE_UNAUTHENTICATED = priorFlag;
+    updateSettings({ runtimes: previous.runtimes });
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Antigravity's quota notice reads as a usage-limit failure with its reset time, not as the answer", () => {
+  const now = Date.parse("2026-12-14T08:46:35Z");
+  const notice = antigravityQuotaNotice("\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h55m21s.\n", now)!;
+  assert.deepEqual(notice, { before: "", message: "Google Antigravity usage limit reached (Individual quota reached). Resets at 2026-12-14T11:41:56Z." });
+  const failure = classifyPoolAttemptFailure(new Error(notice.message), false);
+  assert.equal(failure?.reason, "quota");
+  assert.equal(resetTime(notice.message, "antigravity"), Date.parse("2026-12-14T11:41:56Z"));
+  assert.equal(antigravityQuotaNotice("Checked the files.\n⚠ Individual quota reached. Resets in 5m.", now)?.before, "Checked the files.");
+  assert.equal(antigravityQuotaNotice("The pool reports that its quota reached zero yesterday, so I added a probe."), undefined);
+});
+
+test("an Antigravity turn that only says its quota ran out fails and keeps no answer", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "antigravity-quota-")), previous = getSettings();
+  let session: Awaited<ReturnType<typeof runtime.open>> | undefined;
+  try {
+    const executable = path.join(root, "agy");
+    await writeFile(executable, fixture); await chmod(executable, 0o700);
+    updateSettings({ runtimes: { ...previous.runtimes, antigravity: { executable, configPath: path.join(root, ".gemini"), sessionPath: path.join(root, "sessions") } } });
+    const project = await addProject("Antigravity quota", root, { writeInstructions: false });
+    session = await runtime.open({ projectId: project.id, cwd: root, sessionId: "antigravity-quota" });
+    await assert.rejects(session.prompt({ text: "quota" }), (error) => usageLimitReached(error) && /Resets at \d{4}-\d\d-\d\dT/.test((error as Error).message));
+    const stored = await readAntigravitySession(session.file!.replace(/^antigravity:/, ""));
+    assert.deepEqual(stored.messages.map(({ role }) => role), ["user"]);
+  } finally {
+    session?.dispose();
     updateSettings({ runtimes: previous.runtimes });
     await rm(root, { recursive: true, force: true });
   }
