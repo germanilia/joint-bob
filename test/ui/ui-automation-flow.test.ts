@@ -43,8 +43,9 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   });
 
   // Open Control Center -> Automations.
-  await page.getByTestId("control-center-toggle").click();
-  await page.getByTestId("control-tab-automations").click();
+  await page.getByTestId("projects-open-control-center-button").click();
+  await page.getByTestId("control-tab-automations").waitFor({ state: "attached" });
+  await page.getByTestId("workspace-automations-button").click();
   await page.getByTestId("automation-row").first().waitFor();
 
   // Switch to Flow view.
@@ -74,13 +75,12 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   await phaseNames.nth(2).fill("Tag release");
   await phaseQuestions.nth(2).fill("Was the git release tag pushed?");
   await page.getByTestId("automation-save").click();
-  await page.waitForFunction(() => document.querySelector('[data-testid="automation-save"]')?.textContent?.includes("Save changes"));
+  await page.waitForFunction(() => /saved/i.test(document.querySelector('[data-testid="automation-status"]')?.textContent ?? ""));
 
   // Return to Automations Flow view and confirm Maya + 3 phases are persisted and rendered.
-  await backToList(page);
+  await page.getByTestId("automation-back").click();
   await page.getByTestId("automations-flow").waitFor({ state: "visible" });
   const updatedCard = page.locator('[data-testid="automation-flow-card"]', { hasText: "Release Gate Worker" });
-  await updatedCard.waitFor();
-  assert.equal(await updatedCard.locator('[data-character="maya"]').count(), 1, "Character updated to Maya");
+  await updatedCard.locator('[data-character="maya"]').waitFor();
   assert.equal(await updatedCard.getByTestId("automation-flow-phase").count(), 3, "All 3 phases render in Flow view");
 });

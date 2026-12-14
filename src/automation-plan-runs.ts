@@ -16,7 +16,10 @@ export interface AutomationRunPlanState {
   updatedAt: string;
 }
 
+const initializedDbs = new WeakSet<DatabaseSync>();
+
 export function ensureAutomationRunPlanSchema(db: DatabaseSync): void {
+  if (initializedDbs.has(db)) return;
   db.exec(`CREATE TABLE IF NOT EXISTS automation_run_phases (
     request_id TEXT PRIMARY KEY,
     automation_id TEXT NOT NULL,
@@ -28,6 +31,7 @@ export function ensureAutomationRunPlanSchema(db: DatabaseSync): void {
     updated_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS automation_run_phases_automation ON automation_run_phases(automation_id, updated_at DESC);`);
+  initializedDbs.add(db);
 }
 
 function fromRow(row: Record<string, unknown>): AutomationRunPlanState {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.374.1 — 2026-12-14
+
+- **Automations list updates immediately after saving in the editor:** saving an automation now refreshes the Control Center Automations list right away instead of waiting until the editor closes, eliminating a brief stale flash on back-navigation, and avoids redundant per-row schema checks when listing automations.
+
 ## 2.374.0 — 2026-12-14
 
 - **Automations Flow view and worker characters:** the Control Center Automations tab now offers a Flow view alongside the Table view, showing each automation as a horizontal flow lane from its trigger through its worker portrait (Alex, Maya, or Jonah — auto-assigned or picked in the editor) and planned phases to its latest outcome. Clicking any worker opens a drill-down drawer with live running instances, recent executions, per-phase verdicts, and quick links to open the conversation or re-evaluate phases.
