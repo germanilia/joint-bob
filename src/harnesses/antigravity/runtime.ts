@@ -1,3 +1,4 @@
+import { isAntigravityGoogleModel } from "./model-policy.js";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { isInternalSession } from "../../internal-sessions.js";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -49,6 +50,7 @@ function requiredString(value: unknown, label: string): string {
 function validate(settings: HarnessModelSettings): void {
   if (settings.provider !== "antigravity") throw new Error("Provider must be antigravity");
   if (!settings.modelId.trim() || settings.modelId.length > 300) throw new Error("Google Antigravity model ID must be between 1 and 300 characters");
+  if (settings.modelId !== "default" && !isAntigravityGoogleModel(settings.modelId)) throw new Error("Antigravity only supports Google models");
   if (!antigravityThinkingLevels.includes(settings.reasoning)) throw new Error("Google Antigravity thinking level is not supported");
   if (settings.enabledTools?.some((name) => !toolCategories.includes(name))) throw new Error("Unknown Google Antigravity tool category");
 }

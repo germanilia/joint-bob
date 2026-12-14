@@ -65,3 +65,32 @@ test("Antigravity environment excludes API keys and ADC and bypasses the OS keyr
   }
   assert.equal(environment.KEEP_ME, "present");
 });
+
+test("Antigravity lists only Gemini IDs and rejects saved third-party selections", async () => {
+  const mixed = structuredClone(config);
+  mixed[0].options.push({ value: "claude-opus-5-5", name: "Claude Opus" }, { value: "gemini-pro-orchestrator", name: "Orchestrator" });
+  assert.deepEqual(antigravityModelsFromOptions(mixed).map(model => model.id),
+    ["default", "gemini-3.1-pro-low", "gemini-3.1-pro-medium", "gemini-pro-orchestrator"]);
+  mixed[0].currentValue = "claude-opus-5-5";
+  await assert.rejects(applyAntigravitySettings({} as never, "s", mixed, {
+    provider: "antigravity", modelId: "claude-opus-5-5", reasoning: "medium",
+  }), /does not offer model/);
+});
+
+test("Antigravity default switches off Claude and verifies the native selection", async () => {
+  const mixed = structuredClone(config);
+  mixed[0].currentValue = "claude-sonnet-5-5";
+  mixed[0].options.unshift({ value: mixed[0].currentValue, name: "Claude Sonnet" });
+  const settings = { provider: "antigravity", modelId: "default", reasoning: "medium" };
+  const ignored = { request: async () => ({ configOptions: mixed }) } as never;
+  await assert.rejects(applyAntigravitySettings(ignored, "s", mixed, settings), /did not select/);
+  const connection = { request: async (_: string, params: { value: string }) => {
+    mixed[0].currentValue = params.value;
+    return { configOptions: mixed };
+  } } as never;
+  const updated = await applyAntigravitySettings(connection, "s", mixed, settings);
+  assert.equal(updated[0].currentValue, "gemini-3.1-pro-low");
+  mixed[0].options.splice(1);
+  mixed[0].currentValue = "claude-sonnet-5-5";
+  await assert.rejects(applyAntigravitySettings(connection, "s", mixed, settings), /no Google models/);
+});
