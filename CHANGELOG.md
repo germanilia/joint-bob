@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.376.5 — 2026-12-14
+
+- Fixed Claude conversations on a pool failing with "Model unavailable in this profile" when set to a specific model such as Opus 5.5. The pool only knew the short names Claude lists (Opus, Sonnet), so it turned down every Claude profile; it now runs the chosen model on them.
+
 ## 2.376.4 — 2026-12-14
 
 - Fixed a team chief losing its team tools when a subscription pool moved its turn to another agent (for example from Pi to Antigravity after a usage limit). The chief answered that its tools were not loaded and could not delegate to another team; it now keeps every team tool on the agent that runs the turn.

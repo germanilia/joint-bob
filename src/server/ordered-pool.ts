@@ -86,7 +86,7 @@ function rateBackoff(retry:number,signal?:AbortSignal) {
 }
 
 interface Options {
-  catalog?: (engine:string)=>Promise<Array<{provider:string; id:string; thinkingLevels:string[]}>>;
+  catalog?: (engine:string)=>Promise<Array<{provider:string; id:string; thinkingLevels:string[]; resolvedModelId?:string}>>;
   request?: string;
   report?: boolean;
   signal?: AbortSignal;
@@ -151,7 +151,12 @@ export async function runOrderedPool(session: HarnessSession, pool: TurnSubscrip
               // "default" is the agent's own default, which Codex takes as the first model it offers (codex/runtime.ts),
               // not a model a profile lists. Matched by name it was "unavailable", and the turn went to the next agent.
               // fix: a Codex turn on the Personal pool skipped its signed-in Codex member for Antigravity (HomeMac, 2026-12-14).
-              const model = offered.find(m => m.id===entry.modelId && usable(m)) ?? (entry.modelId==="default" ? offered.find(usable) : undefined);
+              // The Claude CLI lists aliases ("opus") that resolve to a pinned id ("claude-opus-5-5"). A turn on the pinned id
+              // matched no listed model, so every Claude member was "unavailable"; the member now runs the pinned id it resolves to.
+              // fix: an Opus 5.5 turn on sela-pool failed on all three Claude profiles (Mac, 2026-12-14).
+              const pinned = target==="claude" ? offered.find(m => "resolvedModelId" in m && m.resolvedModelId===entry.modelId) : undefined;
+              const model = offered.find(m => m.id===entry.modelId && usable(m)) ?? (pinned && {...pinned,id:entry.modelId})
+                ?? (entry.modelId==="default" ? offered.find(usable) : undefined);
               if (!offered.length) throw new PoolAttemptFailure("auth",false,"No signed-in models for this profile");
               if (!model || keys && !keys.has(model.provider+"/"+model.id))
                 throw new PoolAttemptFailure("unavailable",false,"Model unavailable in this profile");

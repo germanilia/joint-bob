@@ -130,6 +130,28 @@ test("a turn on the agent's default model runs on that agent's member, not the n
   assert.deepEqual(turnAttempts("codex-default").map(r=>r.reason),["started","success"]);
 });
 
+test("a turn on a pinned Claude model runs on a member whose CLI lists only the alias", async () => {
+  const configured:string[] = [];
+  let emit:(event:HarnessEvent)=>void = ()=>{};
+  const session = {
+    messages:[], settings:()=>({}),
+    subscribe(fn:typeof emit) { emit=fn; return ()=>{}; },
+    configure(value:{provider:string;modelId:string}) { configured.push(value.provider+"/"+value.modelId); },
+    preflight() {},
+    prompt() { emit({type:"assistantFinal",text:"ok"}); },
+  } as unknown as HarnessSession;
+  const listed = [["default","claude-opus-5-5"],["opus","claude-opus-5-5"],["sonnet","claude-sonnet-5-5"]]
+    .map(([id,resolvedModelId])=>({provider:"claude",id,resolvedModelId,thinkingLevels:["default","medium"]}));
+  await runOrderedPool(session,{id:"sela",name:"sela-pool",candidates:[{provider:"claude",profileId:"sela",label:"claude - sela",poolId:"sela"}],
+    preferredModels:[{provider:"claude",modelId:"claude-opus-5-5"}],harnessId:"claude",fallbackModels:{},sameProviderOnly:false},
+    {provider:"claude",modelId:"claude-opus-5-5",reasoning:"medium"},{text:"hello"},{
+      request:"claude-pinned", continuation:"continue", announce:()=>{}, piModels:async()=>undefined,
+      catalog:async()=>listed,
+    });
+  assert.deepEqual(configured,["claude/claude-opus-5-5"]);
+  assert.deepEqual(turnAttempts("claude-pinned").map(r=>r.reason),["started","success"]);
+});
+
 test("retry budgets survive a new dispatch of the same delivery",async()=>{
   for(const automation of [true,false]){
     let attempts=0;
