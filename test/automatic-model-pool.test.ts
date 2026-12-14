@@ -5,9 +5,9 @@ import * as routing from "../src/routing-policy.js";
 const choice = (harness: string, provider: string, id: string, billing: "subscription" | "api" = "api", resolvedModelId?: string) => ({
   harness, provider, id, label: id, billing, resolvedModelId, thinkingLevels: ["low", "medium", "high", "max"],
 });
-const current = { harness: "pi", provider: "openai-codex", modelId: "gpt-6.2-sol" };
-const existing = choice("pi", "openai-codex", "gpt-6.2-sol");
-const peer = choice("pi", "openai-codex", "gpt-6.2-astra");
+const current = { harness: "codex", provider: "openai-codex", modelId: "gpt-6.2-sol" };
+const existing = choice("codex", "openai-codex", "gpt-6.2-sol");
+const peer = choice("codex", "openai-codex", "gpt-6.2-astra");
 const otherAgent = choice("claude", "claude", "sonnet");
 
 const prices = { [existing.id]: { input: 1, output: 5 }, [peer.id]: { input: 8, output: 40 }, [otherAgent.id]: { input: 0.5, output: 2 } };
@@ -51,13 +51,14 @@ test("a model without evidence for the level only leads when nothing else meets 
   assert.equal(rank([unknown], undefined, incumbent)[0], unknown.id);
 });
 
-test("new GLM selections prefer catalogued 5.5 and fall back to 5.4, not older GLM releases", () => {
+test("new GLM selections prefer catalogued 5.5 and fall back to 5.4, not sunsetted GLM releases", () => {
   const older = choice("pi", "zai", "glm-5.3");
+  const turbo = choice("pi", "zai", "glm-5-turbo");
   const fallback = choice("pi", "zai", "glm-5.4");
   const latest = choice("pi", "zai", "glm-5.5");
-  assert.deepEqual(rank([older, fallback, latest], undefined, null), [latest.id]);
-  assert.deepEqual(rank([older, fallback], undefined, null), [fallback.id]);
-  assert.deepEqual(rank([older], undefined, null), []);
+  assert.deepEqual(rank([older, turbo, fallback, latest], undefined, null), [latest.id]);
+  assert.deepEqual(rank([older, turbo, fallback], undefined, null), [fallback.id]);
+  assert.deepEqual(rank([older, turbo], undefined, null), []);
   assert.equal(rank([latest, fallback], undefined, { harness: "pi", provider: "zai", modelId: fallback.id })[0], latest.id);
 });
 
@@ -91,7 +92,7 @@ test("subscription routes ignore API token prices, but an adequate metered model
 });
 
 test("new Codex tiers advertised by authorized credentials can enter Auto", () => {
-  const newSol = choice("pi", "openai-codex", "gpt-6.3-sol", "subscription");
+  const newSol = choice("codex", "openai-codex", "gpt-6.3-sol", "subscription");
   assert.deepEqual(rank([existing, newSol]), [newSol.id]);
 });
 
@@ -118,14 +119,38 @@ test("a stronger Claude tier never outranks Sonnet at a level where Sonnet is ad
   assert.equal(routing.rankAutomaticModels(defaults, "10", models, null)[0].id, "opus");
 });
 
-test("native Codex shares GPT scores with Pi and keeps its own catalogue IDs", () => {
+test("native Codex uses its OpenAI GPT scores and keeps its own catalogue IDs", () => {
   const defaults = routing.readRoutingDefaults();
   const native = choice("codex", "openai-codex", "native-sol", "subscription", "gpt-6.2-sol");
-  const unknown = choice("codex", "openai-codex", "unscored", "subscription");
+  const unknown = choice("codex", "openai-codex", "gpt-9-unscored", "subscription");
   const ranked = routing.rankAutomaticModels(defaults, "6", [unknown, native], null);
   assert.equal(ranked[0].id, "native-sol");
   assert.equal(ranked[0].thinkingLevel, "high");
   assert.equal(ranked[1].thinkingLevel, undefined);
   assert.deepEqual([...routing.subscriptionProviders("codex")], ["openai-codex"]);
   assert.ok(routing.defaultRoutingPolicy().harnesses.codex.levels["6"]);
+});
+
+test("Bob Auto restricts Antigravity to Google models, Pi to GLM, Codex to OpenAI, and Claude to Anthropic", () => {
+  const defaults = routing.readRoutingDefaults();
+  const pool = [
+    choice("antigravity", "antigravity", "claude-sonnet-5-5", "subscription"),
+    choice("antigravity", "antigravity", "claude-opus-4-8", "subscription"),
+    choice("antigravity", "antigravity", "gpt-6.2-sol", "subscription"),
+    choice("antigravity", "antigravity", "gemini-4-neon", "subscription"),
+    choice("pi", "openai-codex", "gpt-6.2-sol", "subscription"),
+    choice("pi", "zai", "glm-5-turbo", "subscription"),
+    choice("pi", "zai", "glm-5.4", "subscription"),
+    choice("codex", "openai-codex", "claude-sonnet-5-5", "subscription"),
+    choice("codex", "openai-codex", "gpt-6.2-sol", "subscription"),
+    choice("claude", "claude", "gpt-6.2-sol", "subscription"),
+    choice("claude", "claude", "sonnet", "subscription", "claude-sonnet-5-5"),
+  ];
+  const ranked = routing.rankAutomaticModels(defaults, "10", pool, null);
+  assert.deepEqual(new Set(ranked.map(m => `${m.harness}/${m.id}`)), new Set([
+    "antigravity/gemini-4-neon",
+    "pi/glm-5.4",
+    "codex/gpt-6.2-sol",
+    "claude/sonnet",
+  ]));
 });

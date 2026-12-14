@@ -154,16 +154,16 @@ test("defaultRoutingPolicy shares task categories across harnesses and evaluates
   assert.doesNotThrow(() => validateRoutingPolicy(generated), "generated defaults must satisfy the policy schema");
 });
 
-test("routing policy rejects retired and unapproved Codex models", () => {
-  assert.doesNotThrow(() => validateRoutingPolicy(policy({ harnesses: { pi: { levels: { "3": { provider: "openai-codex", modelId: "gpt-6.2-sol", thinkingLevel: "medium", description: "Git operations" } } } } })), "GPT-6.2 Sol is available for automatic routing");
+test("routing policy rejects retired and unapproved Codex models and blocks Codex on Pi", () => {
+  assert.doesNotThrow(() => validateRoutingPolicy(policy({ harnesses: { codex: { levels: { "3": { provider: "openai-codex", modelId: "gpt-6.2-sol", thinkingLevel: "medium", description: "Git operations" } } } } })), "GPT-6.2 Sol is available for automatic routing on Codex");
   for (const modelId of ["gpt-6.1-terra", "gpt-6-luna"]) {
-    assert.doesNotThrow(() => validateRoutingPolicy(policy({ harnesses: { pi: { levels: { "3": { provider: "openai-codex", modelId, thinkingLevel: "medium", description: "Git operations" } } } } })), `${modelId} is the current release of its tier`);
+    assert.doesNotThrow(() => validateRoutingPolicy(policy({ harnesses: { codex: { levels: { "3": { provider: "openai-codex", modelId, thinkingLevel: "medium", description: "Git operations" } } } } })), `${modelId} is the current release of its tier`);
   }
   for (const modelId of ["gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-4.1", "gpt-6-sol", "gpt-6.1-sol"]) {
-    assert.throws(() => validateRoutingPolicy(policy({ harnesses: { pi: { levels: { "3": { provider: "openai-codex", modelId, thinkingLevel: "medium", description: "Git operations" } } } } })), /not allowed for automatic routing/);
+    assert.throws(() => validateRoutingPolicy(policy({ harnesses: { codex: { levels: { "3": { provider: "openai-codex", modelId, thinkingLevel: "medium", description: "Git operations" } } } } })), /not allowed for automatic routing/);
   }
-  assert.throws(() => validateRoutingPolicy(policy({ harnesses: { pi: { levels: { "3": { provider: "openai", modelId: "gpt-5.6-sol", thinkingLevel: "medium", description: "Git operations" } } } } })), /not allowed for automatic routing/);
-  assert.throws(() => validateRoutingPolicy(policy({ harnesses: { pi: { levels: { "1": { provider: "openai-codex", modelId: "gpt-5.5", thinkingLevel: "low", description: "Small obvious request" } } } } })), /not allowed for automatic routing/);
+  assert.throws(() => validateRoutingPolicy(policy({ harnesses: { pi: { levels: { "3": { provider: "openai-codex", modelId: "gpt-6.2-sol", thinkingLevel: "medium", description: "Git operations" } } } } })), /not allowed for automatic routing/);
+  assert.throws(() => validateRoutingPolicy(policy({ harnesses: { codex: { levels: { "1": { provider: "openai-codex", modelId: "gpt-5.5", thinkingLevel: "low", description: "Small obvious request" } } } } })), /not allowed for automatic routing/);
 });
 
 test("every configured model option requires a classifier description", () => {

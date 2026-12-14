@@ -162,7 +162,7 @@
     }
   ],
   "models": {
-    "pi": [
+    "codex": [
       {
         "provider": "openai-codex",
         "modelId": "gpt-6-luna",
@@ -342,7 +342,9 @@
           }
         },
         "evidence": "GPT-6.3 Astra (released 2026-12-11) keeps GPT-6.2 Astra's API price [s22]; Artificial Analysis ranks it second on its Intelligence Index, 2 points above 6.2 Astra [s23]; scores carried over from 6.2 Astra until judged turns exist. Costly for simple work."
-      },
+      }
+    ],
+    "pi": [
       {
         "provider": "zai",
         "modelId": "glm-5.3-flash",
