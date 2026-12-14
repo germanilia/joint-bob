@@ -42,6 +42,15 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
     },
   });
 
+  for (let index = 1; index <= 18; index++) {
+    await call(page, "POST", "/api/automations", {
+      name: `Webhook worker ${index}`,
+      target: { kind: "project", projectId: alpha.id },
+      context: "Review the incoming webhook payload and summarize the requested changes.",
+      trigger: "webhook",
+    });
+  }
+
   // Open Control Center -> Automations.
   await page.getByTestId("projects-open-control-center-button").click();
   await page.getByTestId("control-tab-automations").waitFor({ state: "attached" });
@@ -56,6 +65,13 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   await card.waitFor();
   assert.equal(await card.locator('[data-character="jonah"]').count(), 1, "Jonah avatar renders on the worker card");
   assert.equal(await card.getByTestId("automation-flow-phase").count(), 2, "Both planned phases render in the pipeline");
+
+  const lanes = page.getByTestId("automation-flow-card");
+  assert.equal(await lanes.count(), 19);
+  assert.ok(await lanes.evaluateAll(rows => rows.every(row => row.scrollHeight <= row.clientHeight + 1)),
+    "Crowded Flow rows keep their full height");
+  assert.ok(await lanes.locator(".aflow-pipeline").evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth + 1)),
+    "Long instructions stay inside the pipeline");
 
   // Click the worker card to open the drill-down drawer.
   await card.click();

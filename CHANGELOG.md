@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.374.5 — 2026-12-14
+
+- Automations Flow now scrolls long lists without clipping worker names, statuses or buttons. Long instructions and phases wrap within their row.
+
 ## 2.374.4 — 2026-12-14
 
 - **A Codex conversation runs on the pool's Codex account:** a Codex conversation left on Codex's default model went to Antigravity, even with a signed-in Codex account in its pool. The pool looked for a model named "default" in that account's model list, did not find one, skipped the account as unavailable, and moved on to the next agent. "Default" now means the account's first model, the same way Codex itself reads it.
