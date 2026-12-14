@@ -348,14 +348,16 @@ function vapidKeys(): { publicKey: string; privateKey: string } {
   return { publicKey: row.public_key, privateKey: decrypt(row.private_key) };
 }
 
+const VAPID_SUBJECT = "https://github.com/germanilia/joint-bob";
+
 function configureWebPush(): void {
   const keys = vapidKeys();
-  webpush.setVapidDetails("https://github.com/iliagerman/joint-bob", keys.publicKey, keys.privateKey);
+  webpush.setVapidDetails(VAPID_SUBJECT, keys.publicKey, keys.privateKey);
 }
 
 export async function getVapidPublicKey(): Promise<string> {
   const keys = vapidKeys();
-  webpush.setVapidDetails("https://github.com/iliagerman/joint-bob", keys.publicKey, keys.privateKey);
+  webpush.setVapidDetails(VAPID_SUBJECT, keys.publicKey, keys.privateKey);
   return keys.publicKey;
 }
 
@@ -745,7 +747,7 @@ export async function notifyConversationReview(userId: string, projectId: string
   const records = rows.map((row) => ({
     subscription: JSON.parse(decrypt(row.subscription)) as PushSubscription,
     vapidDetails: {
-      subject: "https://github.com/iliagerman/joint-bob",
+      subject: VAPID_SUBJECT,
       publicKey: row.vapid_public_key ?? keys.publicKey,
       privateKey: row.vapid_private_key ? decrypt(row.vapid_private_key) : keys.privateKey,
     },

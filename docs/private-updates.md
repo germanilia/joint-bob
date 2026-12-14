@@ -12,8 +12,8 @@ After the full test suite, the private repository's Release workflow publishes
 its package, then copies the verified archive and checksum only to
 `germanilia/joint-bob-releases`, using the `PUBLIC_RELEASE_TOKEN` Actions secret.
 
-Legacy publishing has ended. Existing migration releases on `iliagerman/joint-bob`
-remain available, but that repository receives no new packages. Retries verify
+Nothing is published to `iliagerman/joint-bob`: every installation has migrated
+(confirmed 2026-12-14), and no code, installer or release note points there. Retries verify
 existing assets and repair partial uploads; different bytes are rejected.
 Only CI holds publishing credentials. Public release tags point at the releases
 repository's own `main`; no private source refs are copied. The package's
@@ -21,15 +21,10 @@ repository's own `main`; no private source refs are copied. The package's
 
 ## Existing installations
 
-Keep `iliagerman/joint-bob` public with `v2.249.0` or a newer migration release.
-An old public-feed installation downloads that package normally, then checks
-`germanilia/joint-bob-releases` after restarting. Automatic updates must be enabled
-for an unattended migration; otherwise select Check for updates and install it.
-
-The interim `v2.248.0` build used a private feed. Such an installation needs its
-existing private credential for this one update, or a manual installation of the
-public bridge package. A release on the old public feed cannot repair a client
-that is already checking a different private feed without credentials.
+Every installation checks `germanilia/joint-bob-releases`; none is left on the old
+`iliagerman/joint-bob` feed or the interim `v2.248.0` private feed. A machine that
+somehow still runs one of those builds is reinstalled as described under
+"Fresh installs and manual migration" below.
 
 The public default ignores `github-update-token`, even if an old token expired.
 Explicit `JOINT_BOB_RELEASE_API` overrides are not silently changed; remove a
@@ -47,8 +42,9 @@ https://github.com/germanilia/joint-bob-releases/releases/latest
 Verify the checksum, extract the archive, and run `node package/bin/joint-bob.mjs install`.
 Alternatively, the public repository's `install.sh` downloads and verifies the
 latest package before invoking its transactional installer. The standalone
-installer's explicit `JOINT_BOB_REF` option still addresses old public source
-commits; new private commits are installed from published packages instead.
+installer's explicit `JOINT_BOB_REF` option pins a published release tag such as
+`v2.376.6` on `germanilia/joint-bob-releases`, together with its
+`JOINT_BOB_ARCHIVE_SHA256`.
 
 ## Retiring the old feed
 

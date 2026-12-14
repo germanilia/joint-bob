@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.376.6 — 2026-12-14
+
+- New AWS machines now install Joint Bob from the public releases repository. They used to fetch the installer from the old iliagerman repository, which stopped at 2.250.0.
+- A pinned install now takes a release version, for example `JOINT_BOB_REF=v2.376.6` with that package's checksum. It used to download source from the old repository.
+
 ## 2.376.5 — 2026-12-14
 
 - Fixed Claude conversations on a pool failing with "Model unavailable in this profile" when set to a specific model such as Opus 5.5. The pool only knew the short names Claude lists (Opus, Sonnet), so it turned down every Claude profile; it now runs the chosen model on them.

@@ -52,7 +52,7 @@ export async function mirrorRelease({ sourceRepository, targetRepository, tag, s
     if (!target) {
       // Public tags point at the destination's own main, never the private commit.
       // The verified package carries the real build commit marker.
-      gh(["release", "create", tag, "--repo", targetRepository, "--target", "main", "--draft", "--title", `Joint Bob ${tag}`, "--notes", "Verified Joint Bob release. Updates use https://github.com/germanilia/joint-bob-releases without GitHub tokens. This package also migrates installations using the old public feed."], targetToken);
+      gh(["release", "create", tag, "--repo", targetRepository, "--target", "main", "--draft", "--title", `Joint Bob ${tag}`, "--notes", "Verified Joint Bob release. Updates use https://github.com/germanilia/joint-bob-releases without GitHub tokens."], targetToken);
       target = { assets: [], draft: true };
     }
     for (const name of assetNames) {

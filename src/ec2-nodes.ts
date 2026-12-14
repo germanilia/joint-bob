@@ -12,7 +12,7 @@ package_update: true
 packages: [ca-certificates, curl]
 runcmd:
   - [loginctl, enable-linger, ubuntu]
-  - [su, -, ubuntu, -c, "curl -fsSL https://raw.githubusercontent.com/iliagerman/joint-bob/main/scripts/install.sh | bash"]
+  - [su, -, ubuntu, -c, "curl -fsSL https://raw.githubusercontent.com/germanilia/joint-bob-releases/main/install.sh | bash"]
 `;
 
 export const ec2LaunchSchema = z.object({

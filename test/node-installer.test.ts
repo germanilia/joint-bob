@@ -38,7 +38,7 @@ test("one bootstrap supports Linux and macOS native user services", async () => 
     readFile("deploy/com.joint-bob.node.plist", "utf8"),
   ]);
 
-  assert.match(bootstrap, /github\.com\/iliagerman\/joint-bob/);
+  assert.match(bootstrap, /github\.com\/germanilia\/joint-bob-releases/);
   assert.match(installer, /Darwin/);
   assert.match(installer, /Linux/);
   assert.match(installer, /Create the administrator in the browser on first open/);
@@ -60,10 +60,11 @@ test("remote bootstrap accepts only checksum-verified immutable archives", async
   const bootstrap = await readFile("scripts/install.sh", "utf8");
 
   assert.match(bootstrap, /JOINT_BOB_REF/);
-  assert.match(bootstrap, /\^\[0-9a-fA-F\]\{40\}\$/);
+  assert.match(bootstrap, /\^v\[0-9\]\+/);
   assert.match(bootstrap, /JOINT_BOB_ARCHIVE_SHA256/);
   assert.match(bootstrap, /\^\[0-9a-fA-F\]\{64\}\$/);
-  assert.match(bootstrap, /https:\/\/github\.com\/iliagerman\/joint-bob\/archive\/\$\{REF\}\.tar\.gz/);
+  assert.match(bootstrap, /https:\/\/github\.com\/germanilia\/joint-bob-releases\/releases\/download\/\$\{REF\}\/joint-bob\.tar\.gz/);
+  assert.doesNotMatch(bootstrap, /iliagerman/);
   assert.match(bootstrap, /curl -fsSL/);
   assert.match(bootstrap, /sha256sum|shasum -a 256/);
   assert.doesNotMatch(bootstrap, /git clone/);

@@ -31,7 +31,7 @@ test("remote upgrade restores the prior release when interrupted", async () => {
   const installer = path.join(root, "install.sh");
   const marker = path.join(root, "new-installer-started");
   const fakeBin = path.join(root, "bin");
-  const ref = "a".repeat(40);
+  const ref = "v1.2.3";
 
   try {
     await mkdir(path.join(installDir, "scripts"), { recursive: true });

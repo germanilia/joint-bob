@@ -36,5 +36,5 @@ test("runtime-facing text and new paths use Joint Bob", async () => {
   // Apple's push service rejects VAPID JWTs whose contact is a fake domain
   // ("BadJwtToken"), so the subject must be a real, reachable URL.
   assert.doesNotMatch(push, /mailto:joint-bob@localhost/);
-  assert.match(push, /https:\/\/github\.com\/iliagerman\/joint-bob/);
+  assert.match(push, /https:\/\/github\.com\/germanilia\/joint-bob"/);
 });

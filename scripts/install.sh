@@ -14,8 +14,8 @@ REF="${JOINT_BOB_REF:-${MASTER_BOB_REF:-}}"
 ARCHIVE_SHA256="${JOINT_BOB_ARCHIVE_SHA256:-${MASTER_BOB_ARCHIVE_SHA256:-}}"
 LATEST_ARCHIVE_URL="https://github.com/germanilia/joint-bob-releases/releases/latest/download/joint-bob.tar.gz"
 LATEST_CHECKSUM_URL="https://github.com/germanilia/joint-bob-releases/releases/latest/download/joint-bob.tar.gz.sha256"
-if [ -n "${REF}" ] && ! [[ "${REF}" =~ ^[0-9a-fA-F]{40}$ ]]; then
-  echo "JOINT_BOB_REF must be a full 40-character Git commit SHA" >&2
+if [ -n "${REF}" ] && ! [[ "${REF}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "JOINT_BOB_REF must be a published release tag such as v2.376.6" >&2
   exit 1
 fi
 if [ -n "${REF}" ] && ! [[ "${ARCHIVE_SHA256}" =~ ^[0-9a-fA-F]{64}$ ]]; then
@@ -45,7 +45,7 @@ trap 'exit 143' TERM
 
 archive="${staging}/joint-bob.tar.gz"
 if [ -n "${REF}" ]; then
-  archive_url="https://github.com/iliagerman/joint-bob/archive/${REF}.tar.gz"
+  archive_url="https://github.com/germanilia/joint-bob-releases/releases/download/${REF}/joint-bob.tar.gz"
   expected_sha256="${ARCHIVE_SHA256}"
 else
   curl -fsSL "${LATEST_CHECKSUM_URL}" -o "${staging}/joint-bob.tar.gz.sha256"
@@ -79,7 +79,6 @@ fi
 runtime_bin="$(bash "${verified_source}/scripts/install-node-runtime.sh")"
 if [ -n "${runtime_bin}" ]; then export PATH="${runtime_bin}:${PATH}"; fi
 export JOINT_BOB_INSTALL_DIR="${INSTALL_DIR}"
-if [ -n "${REF}" ]; then export JOINT_BOB_RELEASE_COMMIT="${REF}"; fi
 node "${verified_source}/bin/joint-bob.mjs" install &
 installer_pid=$!
 install_status=0
