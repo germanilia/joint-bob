@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.374.2 — 2026-12-14
+
+- **Automatic model routing stays within each agent's model family:** Bob Auto and routing validation now restrict Antigravity to the Google model family (Gemini/Gemma and Antigravity default), Pi to current non-sunsetted Z.ai GLM models (blocking retired/sunsetted GLM releases such as GLM-5.3 and GLM-5-turbo as well as non-GLM providers), Codex to OpenAI models, and Claude to Anthropic models.
+
 ## 2.374.1 — 2026-12-14
 
 - **Automations list updates immediately after saving in the editor:** saving an automation now refreshes the Control Center Automations list right away instead of waiting until the editor closes, eliminating a brief stale flash on back-navigation, and avoids redundant per-row schema checks when listing automations.
