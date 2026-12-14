@@ -193,9 +193,9 @@ function createSetupTab(ctx, { onPick, onPickMode, onProject }) {
 
   // Phase plan editor (AI split + manual editing)
   let currentPlan = null;
-  const planCard = card("Phase plan", "Split instructions into verifiable phases. Shown as a live flow pipeline and checked by the decision model after each run.");
+  const planCard = card("Phase plan", "Flow shows phases automatically. Agent instructions are split after saving. Commands show execution stages. Edit phases here to customize them.");
   const planBar = makeNode("div", "automation-plan-bar");
-  const planBadge = makeNode("span", "aflow-plan-chip", "No plan yet");
+  const planBadge = makeNode("span", "aflow-plan-chip", "Automatic phases");
   planBadge.dataset.testid = "automation-plan-version";
   const planStatus = makeNode("span", "automation-status");
   const draftBtn = makeButton("Split into phases with AI", "automation-plan-draft", () => ctx.run(async () => {
@@ -233,7 +233,7 @@ function createSetupTab(ctx, { onPick, onPickMode, onProject }) {
     renderPhases();
     ctx.markDirty();
   }, "compact");
-  const clearPlanBtn = makeButton("Clear plan", "automation-plan-clear", () => {
+  const clearPlanBtn = makeButton("Reset to automatic", "automation-plan-clear", () => {
     currentPlan = null;
     renderPhases();
     ctx.markDirty();
@@ -258,7 +258,7 @@ function createSetupTab(ctx, { onPick, onPickMode, onProject }) {
 
   function renderPhases() {
     const phases = currentPlan?.phases ?? [];
-    planBadge.textContent = phases.length ? `plan v${currentPlan.version} · ${phases.length} phase${phases.length === 1 ? "" : "s"}` : "No plan yet";
+    planBadge.textContent = phases.length ? `plan v${currentPlan.version} · ${phases.length} phase${phases.length === 1 ? "" : "s"}` : "Automatic phases";
     clearPlanBtn.hidden = !phases.length;
     phasesList.replaceChildren();
     phases.forEach((phase, index) => {
@@ -366,6 +366,7 @@ function createSetupTab(ctx, { onPick, onPickMode, onProject }) {
         }
         if (cleaned.length) {
           plan = {
+            ...(currentPlan.automatic && JSON.stringify(currentPlan.phases) === JSON.stringify(state.item.plan.phases) ? { automatic: true } : {}),
             version: Math.max(1, Number(currentPlan.version) || 1),
             draftedAt: currentPlan.draftedAt ?? null,
             phases: cleaned.map(p => ({ id: slugifyPhase(p.name, used), name: p.name, question: p.question })),

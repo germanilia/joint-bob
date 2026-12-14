@@ -177,7 +177,9 @@ export class CronStore {
     if (old.ownerNodeId !== data.ownerNodeId || old.projectId !== data.projectId) throw new Error("Task owner and project cannot be changed in place");
     if (old.assistantId !== data.assistantId) throw new Error("Assistant target cannot be changed in place");
     const next = JSON.stringify(old.schedule) === JSON.stringify(data.schedule) && old.enabled === data.enabled ? old.nextRun : nextCronRun(data.schedule, now);
-    const columns = { ...taskColumns(data), updated_at: new Date(now).toISOString(), next_run: next };
+    const changed = old.prompt !== data.prompt || old.executionMode !== data.executionMode;
+    const resetPlan = changed && this.db.prepare("SELECT 1 FROM webhooks WHERE id=? AND json_valid(plan) AND json_extract(plan,'$.automatic')=1").get(id);
+    const columns = { ...taskColumns(data), ...(resetPlan ? { plan: null } : {}), updated_at: new Date(now).toISOString(), next_run: next };
     this.db.prepare(`UPDATE webhooks SET ${Object.keys(columns).map(name => `${name} = ?`).join(", ")} WHERE id = ? AND trigger_kind = 'schedule'`).run(...Object.values(columns), id);
     return this.get(id)!;
   }

@@ -422,6 +422,9 @@ export function updateAutomation(db: DatabaseSync, id: string, input: WebhookInp
   const old = getWebhook(db, id);
   if (!old) throw new WebhookError(404, "Webhook not found");
   const columns: Record<string, string | number | null> = { ...inputColumns(input), ...(options.engine ? { engine: options.engine } : {}), ...(input.trigger === "schedule" && options.ownerNodeId ? { owner_node_id: options.ownerNodeId } : {}), updated_at: new Date().toISOString() };
+  if (input.plan?.automatic && (input.context !== old.context || input.trigger !== old.trigger || input.executionMode !== old.executionMode)) {
+    columns.plan = null;
+  }
   let secret: string | null = null;
   if (input.trigger === "webhook") {
     if (old.trigger === "schedule") { secret = newWebhookSecret(); columns.secret_hash = hashWebhookSecret(secret); }

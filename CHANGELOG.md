@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.375.0 — 2026-12-14
+
+- Added automatic phases to Flow for existing and new automations. Agent jobs get detailed AI checkpoints in the background. Command jobs show execution stages without sending scripts to AI.
+- Kept custom plans intact and added “Reset to automatic” in Setup.
+
 ## 2.374.5 — 2026-12-14
 
 - Automations Flow now scrolls long lists without clipping worker names, statuses or buttons. Long instructions and phases wrap within their row.

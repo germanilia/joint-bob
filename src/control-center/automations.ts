@@ -109,6 +109,17 @@ export type AutomationItem = Webhook & {
   latestPlanState?: AutomationRunPlanState | null;
 };
 
+/** Built-in stages are available even on first load or while the owner drafts detailed checkpoints. */
+function flowPlan(worker: AutomationItem): AutomationPlan {
+  if (worker.plan?.phases.length) return worker.plan;
+  const command = worker.executionMode === "command";
+  return { version: 1, automatic: true, draftedAt: null, phases: [
+    { id: "accepted", name: worker.trigger === "schedule" ? "Schedule due" : "Accept webhook", question: "Was the run accepted?" },
+    { id: "started", name: command ? "Run command" : "Run agent", question: "Did execution start?" },
+    { id: "completed", name: command ? "Check exit status" : "Check result", question: "Did the run finish successfully?" },
+  ] };
+}
+
 function lastOfTask(task: Pick<AutomationItem, "enabled" | "lastRun">): AutomationLast {
   const run = task.lastRun;
   if (!run) return { state: task.enabled ? "never" : "paused", at: null, detail: null };
@@ -133,7 +144,7 @@ export function scheduleRow(task: AutomationItem, context: RowContext & { nodeId
     editable: true,
     character: characterOf(task.id, task.character),
     characterAssigned: task.character ?? null,
-    plan: task.plan ?? null,
+    plan: flowPlan(task),
     activeRuns: task.activeRuns ?? 0,
     latestPlanState: task.latestPlanState ?? null,
     edit: {
@@ -163,7 +174,7 @@ export function webhookRow(hook: AutomationItem, context: RowContext & { nodeId:
     editable: true,
     character: characterOf(hook.id, hook.character),
     characterAssigned: hook.character ?? null,
-    plan: hook.plan ?? null,
+    plan: flowPlan(hook),
     activeRuns: hook.activeRuns ?? 0,
     latestPlanState: hook.latestPlanState ?? null,
     edit: { kind: "webhook", context: hook.context },
@@ -182,7 +193,10 @@ export function bobRow(schedule: BobSchedule, context: Pick<RowContext, "project
     when: `Daily ${clock(schedule.hour, schedule.minute)} · Bob's chat`, last: schedule.enabled ? last : { ...last, state: "paused" }, editable: true,
     character: characterOf(schedule.id, null),
     characterAssigned: null,
-    plan: null,
+    plan: { version: 1, automatic: true, draftedAt: null, phases: [
+      { id: "collect", name: "Collect activity", question: "Was project activity collected?" },
+      { id: "report", name: "Write report", question: "Was the report written in Bob’s chat?" },
+    ] },
     activeRuns: 0,
     latestPlanState: null,
     edit: { kind: "bob", report: schedule.report, time: clock(schedule.hour, schedule.minute), timezone: schedule.timezone },

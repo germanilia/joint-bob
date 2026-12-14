@@ -1,5 +1,5 @@
 // Automation phase plan. A small LLM splits an automation's instructions into named phases
-// ("split it to phases") when the person asks for it; the plan is stored on the automation,
+// automatically or on request; the plan is stored on the automation,
 // versioned, and every phase is a checkpoint: during a run, the decision model estimates which
 // phase is active; after a run ends, the decision model answers, per phase, whether the run's
 // transcript shows it was met, missed, or is uncertain.
@@ -14,7 +14,8 @@ export const automationPhaseSchema = z.object({
 export type AutomationPhase = z.infer<typeof automationPhaseSchema>;
 
 export const automationPlanSchema = z.object({
-  /** Bumped every time a draft is accepted; a run is judged against the plan of its moment. */
+  /** Automatically generated checkpoints are observational until edited. */
+  automatic: z.boolean().optional(),
   version: z.number().int().min(1),
   phases: z.array(automationPhaseSchema).max(12),
   draftedAt: z.string().datetime().nullable().default(null),
@@ -79,7 +80,8 @@ export function slugifyPhaseId(name: string, used: Set<string>): string {
 
 /** Formats an automation's phase plan as a clear checklist to guide execution when present. */
 export function formatPlanGuidance(plan: AutomationPlan | null | undefined): string {
-  if (!plan?.phases.length) return "";
+  // Unreviewed checkpoints describe progress and must never add instructions to a run.
+  if (!plan?.phases.length || plan.automatic) return "";
   const lines = plan.phases.map((phase, index) => `${index + 1}. ${phase.name} — ${phase.question}`);
   return `Follow these planned phases in order (plan v${plan.version}):\n${lines.join("\n")}`;
 }

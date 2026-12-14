@@ -126,7 +126,7 @@ import { startConversationDigests } from "./server/conversation-digest-runner.js
 import { startKnowledgeCleanupScheduler } from "./server/knowledge-cleanup.js";
 import { startConversationCloseoutScheduler } from "./server/conversation-closeout.js";
 import { startQuickNoteScheduler } from "./server/quick-note-dispatch.js";
-import { resumeTransferredAutomationCleanup } from "./server/routes/automations.js";
+import { resumeTransferredAutomationCleanup, startAutomaticPlans } from "./server/routes/automations.js";
 import "./server/routes/worktrees.js";
 import "./server/routes/workspace-cleanup.js";
 import "./server/routes/project-files.js";
@@ -223,6 +223,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     void wakePersistedQueues().catch(error => console.error("Saved conversation queue recovery failed", error));
     void resumeTransferredAutomationCleanup().catch(error => console.error("Transferred automation cleanup recovery failed", error));
     void startCronScheduler().catch(error => console.error("Scheduled task recovery failed; scheduler not started", error));
+    startAutomaticPlans();
     startConversationDigests();
     void startQuickNoteScheduler().catch(error => console.error("Quick note recovery failed; scheduler not started", error));
     // Relays connect out at once: a machine without a direct URL is reachable only through them.

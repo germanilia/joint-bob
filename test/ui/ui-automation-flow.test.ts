@@ -68,6 +68,10 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
 
   const lanes = page.getByTestId("automation-flow-card");
   assert.equal(await lanes.count(), 19);
+  const summary = page.getByTestId("automations-flow").locator(".aflow-stat");
+  assert.equal(await summary.filter({ hasText: "Detailed plans" }).locator("strong").innerText(), "1");
+  assert.equal(await summary.filter({ hasText: "Execution stages" }).locator("strong").innerText(), "18");
+  assert.equal(await lanes.filter({ hasText: "Webhook worker 1" }).first().getByTestId("automation-flow-phase").count(), 3);
   assert.ok(await lanes.evaluateAll(rows => rows.every(row => row.scrollHeight <= row.clientHeight + 1)),
     "Crowded Flow rows keep their full height");
   assert.ok(await lanes.locator(".aflow-pipeline").evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth + 1)),

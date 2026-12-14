@@ -8,7 +8,9 @@ import { DatabaseSync } from "node:sqlite";
 import { autoCharacter, characterOf, formatPlanGuidance, parsePlan, parseVerdict, slugifyPhaseId, type AutomationPlan } from "../src/automation-plan.js";
 import { getAutomationRunPlanState, listAutomationRunPlanStates, mapAutomationRunPlanStates, saveAutomationRunPlanState } from "../src/automation-plan-runs.js";
 import { createAutomationExecution } from "../src/automation-executions.js";
-import { draftAutomationPlan, evaluateRunPhases, locateActivePhase } from "../src/server/automation-plan-ai.js";
+import { createAutomation, getWebhook, updateAutomation, webhookInputSchema } from "../src/webhooks.js";
+import { scheduleRow, webhookRow } from "../src/control-center/automations.js";
+import { draftAutomationPlan, fillMissingPlans, evaluateRunPhases, locateActivePhase } from "../src/server/automation-plan-ai.js";
 import { openNodeDatabase } from "../src/node-database.js";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode } from "./dev-nodes.js";
 
@@ -206,4 +208,59 @@ test("automations API persists character & phase plan, preserves them on toggle,
     await stopDevNode(child);
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("existing and new workers get phases, manual plans survive, and commands never need AI", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const base = { name: "Release", target: { kind: "project", projectId: "p" }, context: "Build then publish" };
+  const create = (extra: object) => createAutomation(db, webhookInputSchema.parse({ ...base, ...extra })).webhook;
+  const agent = create({ enabled: false });
+  const command = create({ executionMode: "command", trigger: "schedule", context: "echo test",
+    schedule: { frequency: "daily", hour: 1, minute: 0, weekday: 1, timezone: "UTC" } });
+  const context = { projectName: () => "Demo", nodeName: () => "owner", nodeId: "owner" };
+  const history = { lastDelivery: null, lastRun: null, activeRuns: 0, latestPlanState: null };
+  assert.ok(webhookRow({ ...agent, ...history }, context).plan!.phases.length >= 2);
+  assert.ok(scheduleRow({ ...command, ...history }, context).plan!.phases.length >= 2);
+  const answer = JSON.stringify({ phases: [{ name: "Build", question: "Built?" }, { name: "Publish", question: "Published?" }] });
+  let calls = 0;
+  const run = async () => { calls++; return answer; };
+  await fillMissingPlans(db, run);
+  const plan = getWebhook(db, agent.id)!.plan!;
+  assert.equal(formatPlanGuidance(plan), "", "unreviewed AI checkpoints never change execution instructions");
+  assert.deepEqual(plan.phases.map(p => p.name), ["Build", "Publish"]);
+  assert.equal(getWebhook(db, agent.id)!.enabled, false);
+  const manual = create({ plan: { version: 4, phases: plan.phases } });
+  await fillMissingPlans(db, run);
+  assert.equal(calls, 1);
+  const newHook = create({});
+  await fillMissingPlans(db, async () => {
+    updateAutomation(db, newHook.id, webhookInputSchema.parse({ ...base, plan: manual.plan }));
+    return answer;
+  });
+  assert.deepEqual(getWebhook(db, newHook.id)!.plan, manual.plan);
+  const edited = updateAutomation(db, agent.id, webhookInputSchema.parse({ ...base, context: "Review", plan })).webhook;
+  assert.equal(edited.plan, null);
+  await fillMissingPlans(db, run);
+  assert.equal(calls, 2);
+});
+
+test("a failed draft keeps execution stages, backs off and lets the next automation proceed", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const make = (name: string) => createAutomation(db, webhookInputSchema.parse({
+    name, target: { kind: "project", projectId: "p" }, context: name,
+  })).webhook;
+  const failed = make("Bad draft");
+  const good = make("Good draft");
+  const changed: string[] = [];
+  const run = async (_prompt: string, text: string) => text === failed.context ? "invalid" :
+    JSON.stringify({ phases: [{ name: "Collect", question: "Collected?" }, { name: "Report", question: "Reported?" }] });
+  await fillMissingPlans(db, run, project => changed.push(project));
+  assert.deepEqual(changed, ["p"]);
+  assert.equal(getWebhook(db, failed.id)!.plan, null);
+  assert.equal(getWebhook(db, good.id)!.plan?.phases.length, 2);
+  let retries = 0;
+  await fillMissingPlans(db, async () => { retries++; return "invalid"; });
+  assert.equal(retries, 0);
 });

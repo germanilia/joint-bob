@@ -142,11 +142,12 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
   let drawerHistory = null;
   let drawerLoading = false;
 
+  const usesExecutionStages = row => row.plan?.automatic && !row.plan.draftedAt;
   const isRunning = (row) => (row.activeRuns ?? 0) > 0 || row.last?.state === "running";
 
   function renderSummary(rows) {
     const runningCount = rows.reduce((sum, r) => sum + Math.max(r.activeRuns ?? 0, r.last?.state === "running" ? 1 : 0), 0);
-    const plannedCount = rows.filter(r => r.plan?.phases?.length).length;
+    const plannedCount = rows.filter(r => r.plan?.phases?.length && !usesExecutionStages(r)).length;
     const reviewCount = rows.filter(r =>
       r.last?.state === "failed"
       || Object.values(r.latestPlanState?.verdicts ?? {}).some(v => v.choice === "uncertain" || v.choice === "missed")
@@ -160,7 +161,8 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     summary.replaceChildren(
       stat("Workers", rows.length),
       stat("Running now", runningCount, runningCount ? "live" : ""),
-      stat("With phase plan", plannedCount),
+      stat("Detailed plans", plannedCount),
+      stat("Execution stages", rows.filter(usesExecutionStages).length),
       stat("Needs attention", reviewCount, reviewCount ? "warn" : ""),
     );
   }
@@ -189,7 +191,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     const titleLine = makeNode("div", "aflow-worker-title");
     titleLine.append(makeNode("strong", "", row.name));
     if (running) titleLine.append(makeBadge(row.activeRuns > 1 ? `${row.activeRuns} running` : "running", "ok"));
-    if (row.plan?.phases?.length) titleLine.append(makeNode("span", "aflow-plan-chip", `plan v${row.plan.version}`));
+    if (row.plan?.phases?.length) titleLine.append(makeNode("span", "aflow-plan-chip", usesExecutionStages(row) ? "Execution stages" : `plan v${row.plan.version}`));
     const subLine = makeNode("small", "aflow-node-sub", [row.projectName, row.nodeName && row.nodeId !== state.localNodeId ? `on ${row.nodeName}` : ""].filter(Boolean).join(" · "));
     workerInfo.append(titleLine, subLine);
     workerNode.append(avatar, workerInfo);
@@ -199,7 +201,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     // 3. Phase pipeline
     const pipeline = makeNode("div", "aflow-pipeline");
     const phases = row.plan?.phases ?? [];
-    const latest = row.latestPlanState;
+    const latest = usesExecutionStages(row) ? null : row.latestPlanState;
     if (phases.length) {
       phases.forEach((phase, index) => {
         if (index > 0) pipeline.append(makeNode("span", "aflow-arrow small", "→"));
@@ -289,6 +291,15 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     }
   }
 
+  function executionStages(exec) {
+    if (!exec) return null;
+    const met = { choice: "met", confidence: 1 };
+    const verdicts = { accepted: met };
+    if (exec.startedAt) verdicts.started = met;
+    if (exec.finishedAt) verdicts.completed = exec.status === "succeeded" ? met : { choice: "missed", confidence: 1 };
+    return { currentPhaseId: exec.status === "running" ? "started" : null, currentConfidence: 1, verdicts };
+  }
+
   function renderDrawer(row) {
     if (!row) { drawer.hidden = true; return; }
     drawer.replaceChildren();
@@ -313,12 +324,13 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     // Selected execution's planState (or automation's latestPlanState)
     const executions = drawerHistory?.executions ?? [];
     const activeExec = executions.find(e => e.requestId === selectedExecId) ?? null;
-    const planState = activeExec?.planState ?? row.latestPlanState ?? null;
+    const builtIn = usesExecutionStages(row);
+    const planState = builtIn ? executionStages(activeExec) : activeExec ? activeExec.planState : row.latestPlanState;
 
     // Phases checklist
     const phaseSection = makeNode("section", "aflow-drawer-section");
     const phaseHead = makeNode("div", "aflow-drawer-sec-head");
-    phaseHead.append(makeNode("h4", "", row.plan?.phases?.length ? `Phases (plan v${row.plan.version})` : "Phases"));
+    phaseHead.append(makeNode("h4", "", builtIn ? "Execution stages" : row.plan?.phases?.length ? `Phases (plan v${row.plan.version})` : "Phases"));
     phaseSection.append(phaseHead);
     if (row.plan?.phases?.length) {
       const list = makeNode("ol", "aflow-drawer-phases");
@@ -336,7 +348,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
       }
       phaseSection.append(list);
     } else {
-      const empty = makeNode("p", "aflow-drawer-empty", "No phase plan yet. Open Edit → Setup and click “Split into phases with AI” to break this automation into verifiable checkpoints.");
+      const empty = makeNode("p", "aflow-drawer-empty", "Phases appear automatically when the worker refreshes.");
       phaseSection.append(empty);
     }
     drawer.append(phaseSection);
@@ -365,7 +377,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
           if (exec.sessionId) {
             btns.append(makeButton("Open chat", "aflow-exec-open", (event) => { event.stopPropagation(); openConversation(row.projectId, exec.sessionId); }, "compact"));
           }
-          if (row.plan?.phases?.length) {
+          if (!builtIn && row.plan?.phases?.length) {
             const label = exec.status === "running" || exec.status === "queued" ? "Locate phase" : "Evaluate";
             btns.append(makeButton(label, "aflow-exec-eval", (event) => { event.stopPropagation(); evaluateExecution(row, exec.requestId); }, "compact"));
           }

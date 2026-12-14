@@ -43,7 +43,7 @@ import { broadcastToProject } from "../realtime.js";
 import { exportWebhookTransfer, installWebhookTransfer, removeTransferredWebhook, webhookTransferSchema } from "../../webhook-transfer.js";
 import { isOpenWebhookRun } from "../../automation-executions.js";
 import { ensureAutomationRunPlanSchema, listAutomationRunPlanStates, mapAutomationRunPlanStates, type AutomationRunPlanState } from "../../automation-plan-runs.js";
-import { draftAutomationPlan, evaluateAutomationExecution } from "../automation-plan-ai.js";
+import { draftAutomationPlan, evaluateAutomationExecution, fillMissingPlans } from "../automation-plan-ai.js";
 import { updateWebhookHistory } from "../webhook-history.js";
 import { getPersonalAssistant } from "../../personal-assistants.js";
 import { snapshotWebhookResources, listWebhookResources, saveWebhookResource, removeWebhookResource, revertWebhookResource, WebhookResourceError } from "../../webhook-resources.js";
@@ -308,6 +308,27 @@ async function savedAutomation(db: Awaited<ReturnType<typeof clusterV2Database>>
 /** Its twins keep this machine's automations, so each change is sent to them; one that is away fetches the list when it returns. */
 function pushToTwins(db: Awaited<ReturnType<typeof clusterV2Database>>): void {
   void pushAutomationsToTwins(listWebhooks(db).filter(hook => !hook.reply).map(hook => automationItem(db, hook)));
+}
+
+/** Serial passes also pick up legacy schedules and transfers that bypass the editor. */
+export function startAutomaticPlans(): void {
+  if (process.env.NODE_ENV === "test") return;
+  async function refresh() {
+    try {
+      const db = await clusterV2Database();
+      let updated = false;
+      await fillMissingPlans(db, undefined, projectId => {
+        updated = true;
+        broadcastToProject(projectId, { type: "automationsChanged" });
+      });
+      if (updated) pushToTwins(db);
+    } catch (error) {
+      console.warn("Automatic phase planning unavailable", error);
+    } finally {
+      setTimeout(refresh, 60_000).unref();
+    }
+  }
+  void refresh();
 }
 
 async function manage(command: Command, scope?: AutomationPeerScope): Promise<unknown> {
