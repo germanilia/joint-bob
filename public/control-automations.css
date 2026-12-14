@@ -85,6 +85,8 @@
 /* ── View switcher, character avatars & Flow view ────────────────────────────────────────────────── */
 .automations-view-switch { display: inline-flex; gap: 4px; margin-left: auto; }
 .automation-name-line { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+/* Keep the full running pulse inside the clipped name cell without shifting rows on start. */
+.automation-name-line .aflow-avatar { margin-block: 5px; margin-inline-start: 5px; }
 .automation-name-line strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .aflow-avatar { display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: 50%; position: relative; }
@@ -117,10 +119,13 @@
 .aflow-stat strong { font-size: 15px; color: var(--text); }
 .aflow-stat.live { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .aflow-stat.live strong { color: var(--accent); }
-.aflow-stat.warn strong { color: #f2b44b; }
+.aflow-stat.error strong { color: var(--danger); }
+.aflow-stat.warn strong, .aflow .cluster-badge.warn { color: var(--amber); }
+.aflow-guide { flex: 1 1 270px; align-self: center; color: var(--muted); line-height: 1.4; }
+.aflow-drawer-section > .cluster-badge { align-self: flex-start; }
 
 .aflow-body { flex: 1; min-height: 0; display: flex; gap: 12px; overflow: hidden; }
-.aflow-lanes { flex: 1; min-width: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
+.aflow-lanes { container: flow-list / inline-size; flex: 1; min-width: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
 .aflow-lane {
   flex: none;
   display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px;
@@ -152,14 +157,15 @@
 
 .aflow-pipeline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 160px; }
 .aflow-phase {
-  display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 8px;
+  display: inline-flex; flex-wrap: wrap; text-align: left; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--field); color: var(--text); font-size: 11.5px;
   max-width: 100%; white-space: normal; overflow-wrap: anywhere; cursor: pointer;
 }
+.aflow-phase-name { flex: 1 1 auto; }
 .aflow-phase.active { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent); }
 .aflow-phase.v-met { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
-.aflow-phase.v-uncertain { border-color: color-mix(in srgb, #f2b44b 55%, var(--line)); }
-.aflow-phase.v-missed { border-color: color-mix(in srgb, #ef6b6b 55%, var(--line)); }
+.aflow-phase.v-uncertain { border-color: var(--muted); }
+.aflow-phase.v-missed { border-color: var(--amber); }
 .aflow-phase.empty { color: var(--muted); cursor: default; font-style: italic; }
 
 .aflow-outcome { align-items: flex-end; gap: 5px; margin-left: auto; }
@@ -171,16 +177,16 @@
   padding: 12px; display: flex; flex-direction: column; gap: 12px;
 }
 .aflow-drawer[hidden] { display: none; }
-.aflow-drawer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.aflow-drawer-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .aflow-drawer-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.aflow-drawer-who h3 { margin: 0; font-size: 14px; }
+.aflow-drawer-who h3 { overflow-wrap: anywhere; margin: 0; font-size: 14px; }
 .aflow-drawer-sub { margin: 2px 0 0; font-size: 11.5px; color: var(--muted); }
 .aflow-drawer-actions { display: flex; gap: 4px; flex: none; }
 .aflow-drawer-section { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
 .aflow-drawer-section h4 { margin: 0; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .aflow-drawer-empty { margin: 0; font-size: 12px; color: var(--muted); }
 .aflow-drawer-phases { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
-.aflow-drawer-phase-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.aflow-drawer-phase-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 .aflow-drawer-phase small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
 
 .aflow-exec-list { display: flex; flex-direction: column; gap: 6px; }
@@ -189,7 +195,7 @@
   background: var(--field); border: 1px solid var(--line); cursor: pointer; font-size: 12px;
 }
 .aflow-exec-row.selected { border-color: var(--accent); }
-.aflow-exec-top { display: flex; align-items: center; gap: 8px; }
+.aflow-exec-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .aflow-exec-when { color: var(--muted); font-size: 11.5px; }
 .aflow-exec-dur { margin-left: auto; color: var(--muted); font-size: 11px; }
 .aflow-exec-error { color: #ef6b6b; font-size: 11.5px; }
@@ -215,6 +221,35 @@
 .automation-plan-row { display: grid; grid-template-columns: 22px minmax(140px, 1fr) minmax(200px, 2fr) auto; gap: 6px; align-items: center; }
 .automation-plan-num { text-align: center; font-size: 11.5px; font-weight: 600; color: var(--muted); }
 .automation-history-verdicts { display: flex; flex-wrap: wrap; gap: 4px; }
+
+/* The inspector and project column can leave a narrow list on a wide screen. */
+@container flow-list (max-width: 980px) {
+  .aflow-lane {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "trigger worker outcome" "steps steps steps";
+    gap: 12px;
+  }
+  .aflow-trigger { grid-area: trigger; }
+  .aflow-worker { grid-area: worker; min-width: 0; max-width: none; }
+  .aflow-outcome { grid-area: outcome; }
+  .aflow-pipeline { grid-area: steps; min-width: 0; }
+  .aflow-arrow { display: none; }
+  .aflow-phase { flex: 1 1 210px; }
+  .aflow-worker-title strong { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+}
+@container flow-list (max-width: 570px) {
+  .aflow-lane {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "worker" "trigger" "steps" "outcome";
+    gap: 8px;
+  }
+  .aflow-trigger, .aflow-outcome {
+    flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin: 0; width: auto; padding: 0; border: 0; background: none;
+  }
+  .aflow-outcome { justify-content: space-between; }
+}
 
 @media (max-width: 960px) {
   .aflow-body { flex-direction: column; }

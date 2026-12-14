@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.376.7 — 2026-12-14
+
+- Fixed the running indicator getting cut off around avatars in the Automations table.
+- Fixed phase names wrapping one letter at a time when the details panel opens. Narrow cards now show the phases below the worker.
+- Separated failed runs and webhook deliveries from AI checks in Automation Flow. Orange marks a possible missed step and gray marks insufficient evidence. Select a worker to see its run status.
+
 ## 2.376.6 — 2026-12-14
 
 - New AWS machines now install Joint Bob from the public releases repository. They used to fetch the installer from the old iliagerman repository, which stopped at 2.250.0.

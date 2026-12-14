@@ -17,9 +17,9 @@ export const CHARACTERS = {
 };
 
 const VERDICT_META = {
-  met: { label: "met", tone: "ok" },
-  missed: { label: "missed", tone: "bad" },
-  uncertain: { label: "uncertain · review", tone: "warn" },
+  met: { label: "Verified", tone: "ok" },
+  missed: { label: "Possibly missed", tone: "warn" },
+  uncertain: { label: "Unverified", tone: "" },
 };
 
 function svgEl(tag, attrs = {}) {
@@ -115,8 +115,8 @@ function nodeQuery(nodeId, sep = "?") {
 function verdictPill(verdict) {
   if (!verdict) return null;
   const meta = VERDICT_META[verdict.choice] ?? { label: verdict.choice, tone: "" };
-  const pct = Math.round((verdict.confidence ?? 0) * 100);
-  const pill = makeBadge(`${meta.label} ${pct}%`, meta.tone);
+  const pill = makeBadge(meta.label, meta.tone);
+  pill.title = "AI confidence in this assessment: " + Math.round(verdict.confidence * 100) + "%";
   pill.classList.add("aflow-verdict");
   return pill;
 }
@@ -147,11 +147,11 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
 
   function renderSummary(rows) {
     const runningCount = rows.reduce((sum, r) => sum + Math.max(r.activeRuns ?? 0, r.last?.state === "running" ? 1 : 0), 0);
-    const plannedCount = rows.filter(r => r.plan?.phases?.length && !usesExecutionStages(r)).length;
-    const reviewCount = rows.filter(r =>
-      r.last?.state === "failed"
-      || Object.values(r.latestPlanState?.verdicts ?? {}).some(v => v.choice === "uncertain" || v.choice === "missed")
-    ).length;
+    const failures = rows.filter(row => row.last?.state === "failed").length;
+    const assessments = rows.filter(row => !usesExecutionStages(row))
+      .map(row => Object.values(row.latestPlanState?.verdicts ?? {}));
+    const countWith = choice => assessments.filter(checks => checks.some(check => check.choice === choice)).length;
+    const gaps = countWith("missed");
 
     const stat = (label, value, tone = "") => {
       const box = makeNode("div", `aflow-stat ${tone}`.trim());
@@ -161,9 +161,10 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     summary.replaceChildren(
       stat("Workers", rows.length),
       stat("Running now", runningCount, runningCount ? "live" : ""),
-      stat("Detailed plans", plannedCount),
-      stat("Execution stages", rows.filter(usesExecutionStages).length),
-      stat("Needs attention", reviewCount, reviewCount ? "warn" : ""),
+      stat("Failures", failures, failures ? "error" : ""),
+      stat("Possible gaps", gaps, gaps ? "warn" : ""),
+      stat("Unverified", countWith("uncertain")),
+      makeNode("small", "aflow-guide", "Red shows the latest run or webhook delivery failed. Orange means AI spotted a possible gap. Gray means AI lacked evidence."),
     );
   }
 
@@ -207,7 +208,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
         if (index > 0) pipeline.append(makeNode("span", "aflow-arrow small", "→"));
         const verdict = latest?.verdicts?.[phase.id] ?? null;
         const activeHere = running && latest?.currentPhaseId === phase.id;
-        const step = makeNode("button", `aflow-phase${activeHere ? " active" : ""}${verdict ? ` v-${verdict.choice}` : ""}`);
+        const step = makeNode("button", `aflow-phase${activeHere ? " active" : ""}${!activeHere && verdict ? ` v-${verdict.choice}` : ""}`);
         step.type = "button";
         step.dataset.testid = "automation-flow-phase";
         step.dataset.phaseId = phase.id;
@@ -228,11 +229,16 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
 
     // 4. Outcome + quick actions
     const outcome = makeNode("div", "aflow-node aflow-outcome");
-    const stateLabel = row.last?.at && !["running", "never", "paused"].includes(row.last.state)
-      ? `${row.last.state} · ${ago(row.last.at)}`
-      : (row.last?.state ?? "never");
-    const tone = row.last?.state === "ok" || row.last?.state === "running" ? "ok" : row.last?.state === "failed" || row.last?.state === "refused" ? "bad" : row.last?.state === "skipped" ? "warn" : "";
-    outcome.append(makeBadge(stateLabel, tone));
+    const status = row.last?.state ?? "never";
+    const labels = row.kind === "webhook"
+      ? { ok: "Webhook received", failed: "Webhook failed", refused: "Webhook refused" }
+      : { ok: "Succeeded", failed: "Failed" };
+    let label = labels[status] ?? status;
+    if (row.last?.at && !["running", "never", "paused"].includes(status)) label += " · " + ago(row.last.at);
+    const tone = status === "failed" ? "error" : ["ok", "running"].includes(status) ? "ok" : "";
+    const outcomeBadge = makeBadge(label, tone);
+    if (row.last?.detail) outcomeBadge.title = row.last.detail;
+    outcome.append(outcomeBadge);
     const quick = makeNode("div", "aflow-quick");
     if (row.kind !== "bob" && row.editable) {
       quick.append(makeButton("Run", "automation-flow-run", (event) => { event.stopPropagation(); onRun(row); }, "compact"));
@@ -332,6 +338,12 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     const phaseHead = makeNode("div", "aflow-drawer-sec-head");
     phaseHead.append(makeNode("h4", "", builtIn ? "Execution stages" : row.plan?.phases?.length ? `Phases (plan v${row.plan.version})` : "Phases"));
     phaseSection.append(phaseHead);
+    if (activeExec) {
+      phaseSection.append(makeBadge("Run " + activeExec.status, activeExec.status === "failed" ? "error" : activeExec.status === "succeeded" ? "ok" : ""));
+    }
+    if (!builtIn && row.plan?.phases?.length) {
+      phaseSection.append(makeNode("p", "aflow-drawer-empty", "AI checks the run transcript. Possibly missed means a step appears skipped or incomplete. Unverified means there was too little evidence to tell."));
+    }
     if (row.plan?.phases?.length) {
       const list = makeNode("ol", "aflow-drawer-phases");
       for (const phase of row.plan.phases) {
@@ -340,7 +352,8 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
         const here = (activeExec ? (activeExec.status === "running" || activeExec.status === "queued") : running) && planState?.currentPhaseId === phase.id;
         const top = makeNode("div", "aflow-drawer-phase-top");
         top.append(makeNode("strong", "", phase.name));
-        if (here) top.append(makeBadge(`active · ${Math.round((planState.currentConfidence ?? 0) * 100)}%`, "ok"));
+        if (here) top.append(makeBadge("Active", "ok"));
+        else if (builtIn && verdict) top.append(verdict.choice === "met" ? makeBadge("Completed", "ok") : makeBadge(activeExec.status, activeExec.status === "failed" ? "error" : ""));
         else if (verdict) top.append(verdictPill(verdict));
         else top.append(makeBadge("not evaluated", ""));
         li.append(top, makeNode("small", "", phase.question));
@@ -366,7 +379,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
         for (const exec of executions.slice(0, 12)) {
           const item = makeNode("div", `aflow-exec-row${selectedExecId === exec.requestId ? " selected" : ""}`);
           item.dataset.testid = "automation-flow-execution";
-          const tone = exec.status === "succeeded" || exec.status === "running" ? "ok" : exec.status === "failed" ? "bad" : "warn";
+          const tone = exec.status === "succeeded" || exec.status === "running" ? "ok" : exec.status === "failed" ? "error" : "";
           const top = makeNode("div", "aflow-exec-top");
           top.append(
             makeBadge(exec.status, tone),
@@ -387,7 +400,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
             const chips = makeNode("div", "aflow-exec-verdicts");
             for (const [pid, v] of Object.entries(exec.planState.verdicts)) {
               const pName = row.plan?.phases?.find(p => p.id === pid)?.name ?? pid;
-              const chip = makeBadge(`${pName}: ${v.choice}`, VERDICT_META[v.choice]?.tone ?? "");
+              const chip = makeBadge(`${pName}: ${VERDICT_META[v.choice].label}`, VERDICT_META[v.choice]?.tone ?? "");
               chips.append(chip);
             }
             item.append(chips);

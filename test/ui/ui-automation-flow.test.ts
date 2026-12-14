@@ -63,6 +63,20 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   assert.equal(await badge.textContent(), "2 phases");
   assert.equal(await badge.getAttribute("title"), "Phase plan v1");
 
+  const avatar = page.getByTestId("automation-row").filter({ hasText: "Release Gate Worker" }).locator(".aflow-avatar");
+  const clearance = await avatar.evaluate(node => {
+    node.classList.add("running");
+    const ring = getComputedStyle(node, "::after");
+    const bounds = node.getBoundingClientRect();
+    const cell = node.closest(".automation-name")!.getBoundingClientRect();
+    // Include the pulse at its maximum scale of 1.12.
+    const radius = (bounds.width / 2 - parseFloat(ring.left)) * 1.12;
+    node.classList.remove("running");
+    return Math.min(bounds.left - cell.left, bounds.top - cell.top, cell.bottom - bounds.bottom,
+      cell.right - bounds.right) + bounds.width / 2 - radius;
+  });
+  assert.ok(clearance >= 0, "Running avatar ring fits inside the name cell throughout its pulse");
+
   // Switch to Flow view.
   await page.getByTestId("automations-view-flow").click();
   await page.getByTestId("automations-flow").waitFor({ state: "visible" });
@@ -75,8 +89,45 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   const lanes = page.getByTestId("automation-flow-card");
   assert.equal(await lanes.count(), 19);
   const summary = page.getByTestId("automations-flow").locator(".aflow-stat");
-  assert.equal(await summary.filter({ hasText: "Detailed plans" }).locator("strong").innerText(), "1");
-  assert.equal(await summary.filter({ hasText: "Execution stages" }).locator("strong").innerText(), "18");
+  assert.equal(await summary.filter({ hasText: "Failures" }).locator("strong").innerText(), "0");
+  const example = await page.evaluate(async () => {
+    const { createAutomationFlowView } = await import("/app/automation-flow.js");
+    const view = createAutomationFlowView({});
+    view.render(["ok", "failed", "refused"].map((state, index) => ({
+      id: String(index), name: "Stale PR cleanup", editable: true, enabled: true, last: { state },
+      kind: index === 2 ? "webhook" : "schedule",
+      plan: { version: 1, phases: [{ id: "test", name: "Gather relevant evidence", question: "Checked?" }] },
+      latestPlanState: { verdicts: { test: { choice: ["uncertain", "missed", "met"][index], confidence: .66 } } },
+    })));
+    // The drawer can leave a narrow list even on a desktop.
+    const list = view.element.querySelector(".aflow-lanes");
+    document.body.append(view.element);
+    view.element.hidden = false;
+    view.element.style.cssText = "position:fixed; inset:0; height:600px";
+    const widths = [];
+    for (const width of [785, 610, 340]) {
+      list.style.maxWidth = width + "px";
+      widths.push(Array.from(list.querySelectorAll(".aflow-lane"), (lane: HTMLElement) => ({
+        overflow: lane.scrollWidth - lane.clientWidth,
+        nameHeight: lane.querySelector(".aflow-phase-name")!.getBoundingClientRect().height,
+      })));
+    }
+    view.element.remove();
+    return {
+      widths,
+      stats: Array.from(view.element.querySelectorAll(".aflow-stat"), (n: Element) => n.textContent),
+      checks: Array.from(view.element.querySelectorAll(".aflow-verdict"), (n: Element) => n.textContent),
+      outcomes: Array.from(view.element.querySelectorAll(".aflow-outcome .cluster-badge"), (n: Element) => n.textContent),
+    };
+  });
+  for (const row of example.widths.flat()) {
+    assert.ok(row.overflow <= 1 && row.nameHeight <= 60, JSON.stringify(row));
+  }
+  assert.ok(example.stats.includes("1Failures"));
+  assert.ok(example.stats.includes("1Possible gaps"));
+  assert.ok(example.stats.includes("1Unverified"));
+  assert.deepEqual(example.checks, ["Unverified", "Possibly missed", "Verified"]);
+  assert.deepEqual(example.outcomes, ["Succeeded", "Failed", "Webhook refused"]);
   assert.equal(await lanes.filter({ hasText: "Webhook worker 1" }).first().getByTestId("automation-flow-phase").count(), 3);
   assert.ok(await lanes.evaluateAll(rows => rows.every(row => row.scrollHeight <= row.clientHeight + 1)),
     "Crowded Flow rows keep their full height");
