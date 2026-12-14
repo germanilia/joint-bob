@@ -57,6 +57,12 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   await page.getByTestId("workspace-automations-button").click();
   await page.getByTestId("automation-row").first().waitFor();
 
+  const badge = page.getByTestId("automation-row").filter({ hasText: "Release Gate Worker" }).locator(".aflow-plan-chip");
+  const height = await badge.evaluate(node => node.getBoundingClientRect().height);
+  assert.ok(height <= 22, `Phase badge should fit beside the 22px avatar, got ${height}px`);
+  assert.equal(await badge.textContent(), "2 phases");
+  assert.equal(await badge.getAttribute("title"), "Phase plan v1");
+
   // Switch to Flow view.
   await page.getByTestId("automations-view-flow").click();
   await page.getByTestId("automations-flow").waitFor({ state: "visible" });

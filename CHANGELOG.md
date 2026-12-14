@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.376.1 — 2026-12-14
+
+- Fixed the oversized circle beside automation names. The badge now shows the phase or stage count, with the plan version available on hover.
+
 ## 2.376.0 — 2026-12-14
 
 - Added extra times to daily automations so one schedule can run at several local times and follow daylight saving changes.

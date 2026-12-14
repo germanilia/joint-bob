@@ -207,7 +207,14 @@ function renderRow(row) {
   const nameLine = makeNode("span", "automation-name-line");
   if (row.character) nameLine.append(renderCharacterAvatar(row.character, { size: 22, running: (row.activeRuns ?? 0) > 0 || row.last?.state === "running" }));
   nameLine.append(testid(makeNode("strong", "", row.name), "automation-name"));
-  if (row.plan?.phases?.length) nameLine.append(makeNode("span", "aflow-plan-chip compact", `v${row.plan.version} · ${row.plan.phases.length}p`));
+  if (row.plan?.phases?.length) {
+    const count = row.plan.phases.length;
+    const stages = row.plan.automatic && !row.plan.draftedAt;
+    const label = stages ? "stage" : "phase";
+    const badge = makeNode("span", "aflow-plan-chip", `${count} ${label}${count === 1 ? "" : "s"}`);
+    badge.title = stages ? "Execution stages" : `Phase plan v${row.plan.version}`;
+    nameLine.append(badge);
+  }
   name.append(nameLine);
   if (row.detail) name.append(makeNode("small", "", row.detail));
 
