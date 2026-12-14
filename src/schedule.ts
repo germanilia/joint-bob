@@ -16,9 +16,16 @@ export const calendarDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use Y
 // Like a meeting in a calendar: once on a day, or repeating (every few minutes or hours, daily, weekly, monthly), from a first
 // day until a last one. A monthly task repeats on its first day's day of the month.
 export const scheduleSchema = z.object({ frequency: z.enum(["once", "minutely", "hourly", "daily", "weekly", "monthly"]), intervalMinutes: z.number().int().min(1).max(1440).optional(), intervalHours: z.number().int().min(1).max(168).optional(), hour: z.number().int().min(0).max(23), minute: z.number().int().min(0).max(59), weekday: z.number().int().min(0).max(6), timezone: timezoneSchema, startHour: z.number().int().min(0).max(23).optional(),
+  additionalTimes: z.array(clockSchema).min(1).max(23).optional(),
   days: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(), quietStart: clockSchema.optional(), quietEnd: clockSchema.optional(),
   startDate: calendarDateSchema.optional(), endDate: calendarDateSchema.optional(),
 }).strict().superRefine((schedule, context) => {
+  if (schedule.additionalTimes) {
+    const times = [`${pad2(schedule.hour)}:${pad2(schedule.minute)}`, ...schedule.additionalTimes];
+    if (schedule.frequency !== "daily" || new Set(times).size !== times.length) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["additionalTimes"], message: "Choose distinct times on a daily schedule" });
+    }
+  }
   if ((schedule.frequency === "once" || schedule.frequency === "monthly") && !schedule.startDate) context.addIssue({ code: "custom", path: ["startDate"], message: "Choose the date" });
   if (schedule.frequency === "once" && schedule.endDate) context.addIssue({ code: "custom", path: ["endDate"], message: "A one-time task has no end date" });
   if (schedule.startDate && schedule.endDate && schedule.endDate < schedule.startDate) context.addIssue({ code: "custom", path: ["endDate"], message: "The end date is before the start date" });
@@ -86,7 +93,12 @@ function nextRepeat(schedule: Schedule, after: number): number {
   const parts = (time: number) => Object.fromEntries(formatter.formatToParts(time).map(part => [part.type, part.value]));
   const start = parts(after);
   const date = (p: Record<string, string>) => `${p.year}-${p.month}-${p.day}`;
-  const todayPassed = Number(start.hour) * 60 + Number(start.minute) >= schedule.hour * 60 + schedule.minute;
+  const startMinuteOfDay = Number(start.hour) * 60 + Number(start.minute);
+  const times = new Set([schedule.hour * 60 + schedule.minute]);
+  for (const time of schedule.additionalTimes ?? []) {
+    const [hour, minute] = time.split(":").map(Number);
+    times.add(hour * 60 + minute);
+  }
   for (let time = Math.floor(after / 60000) * 60000 + 60000; time <= after + 16 * 86400000; time += 60000) {
     const p = parts(time);
     const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(p.weekday);
@@ -100,6 +112,12 @@ function nextRepeat(schedule: Schedule, after: number): number {
     if (schedule.frequency === "minutely") {
       const day = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day)) / 86400000;
       if ((day * 1440 + wallMinute - schedule.hour * 60 - schedule.minute) % schedule.intervalMinutes! === 0) return time;
+      continue;
+    }
+    if (schedule.frequency === "daily" || schedule.frequency === "weekly") {
+      // Skip any local time already reached today, including a second occurrence after a clock change.
+      if (!times.has(wallMinute) || (date(p) === date(start) && wallMinute <= startMinuteOfDay)) continue;
+      if (schedule.frequency === "daily" || weekday === schedule.weekday) return time;
       continue;
     }
     if (Number(p.minute) !== schedule.minute) continue;
@@ -116,9 +134,6 @@ function nextRepeat(schedule: Schedule, after: number): number {
       }
       continue;
     }
-    // A daily/weekly wall-clock occurrence runs once, even when DST repeats it.
-    if (Number(p.hour) !== schedule.hour || todayPassed && date(p) === date(start)) continue;
-    if (schedule.frequency === "daily" || weekday === schedule.weekday) return time;
   }
   throw new Error("No schedule occurrence within sixteen days");
 }

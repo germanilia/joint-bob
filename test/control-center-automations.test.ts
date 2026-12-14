@@ -310,3 +310,22 @@ test("Bob leaves a message alone unless it may be about automations", async () =
   assert.equal(await handleBobAutomation(turn("what is running in dak?"), { kind: "question", size: "short", projectId: null, confidence: 0.95 }, never), null);
   assert.equal(await handleBobAutomation(turn("thanks"), null, never), null);
 });
+
+test("one daily schedule runs at both Jerusalem release times across daylight saving changes", async () => {
+  const { scheduleSchema, nextCronRun } = await import("../src/schedule.js");
+  const settings = { frequency: "daily", hour: 8, minute: 0, additionalTimes: ["15:00"], weekday: 1, timezone: "Asia/Jerusalem" };
+  const schedule = scheduleSchema.parse(settings);
+  assert.equal(describeSchedule(schedule), "Daily 08:00, 15:00");
+  assert.equal(isSimpleSchedule(schedule), false);
+  for (const [after, next] of [
+    ["2026-12-14T05:59Z", "2026-12-14T06:00Z"],
+    ["2026-12-14T06:00Z", "2026-12-14T13:00Z"],
+    ["2026-12-14T13:00Z", "2026-12-15T06:00Z"],
+    ["2026-03-26T13:00Z", "2026-03-27T05:00Z"],
+    ["2026-03-27T05:00Z", "2026-03-27T12:00Z"],
+  ]) assert.equal(nextCronRun(schedule, Date.parse(after)), Date.parse(next));
+  for (const additionalTimes of [["08:00"], ["15:00", "15:00"], ["24:01"]]) {
+    assert.equal(scheduleSchema.safeParse({ ...settings, additionalTimes }).success, false);
+  }
+  assert.equal(scheduleSchema.safeParse({ ...settings, frequency: "weekly" }).success, false);
+});

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.376.0 — 2026-12-14
+
+- Added extra times to daily automations so one schedule can run at several local times and follow daylight saving changes.
+
 ## 2.375.0 — 2026-12-14
 
 - Added automatic phases to Flow for existing and new automations. Agent jobs get detailed AI checkpoints in the background. Command jobs show execution stages without sending scripts to AI.

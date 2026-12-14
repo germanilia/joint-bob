@@ -89,14 +89,14 @@ function repeatText(schedule: Schedule): string {
       const every = schedule.intervalHours ?? 1;
       return `${every === 1 ? "Every hour" : `Every ${every} hours`} at :${pad(schedule.minute)}${daysText(schedule.days)}`;
     }
-    case "daily": return `Daily ${clock(schedule.hour, schedule.minute)}${daysText(schedule.days)}`;
+    case "daily": return `Daily ${[clock(schedule.hour, schedule.minute), ...schedule.additionalTimes ?? []].sort().join(", ")}${daysText(schedule.days)}`;
     case "weekly": return `${DAY_NAMES[schedule.weekday]} ${clock(schedule.hour, schedule.minute)}`;
   }
 }
 
 /** Whether the compact editor can show and rewrite this schedule without losing something. */
 export function isSimpleSchedule(schedule: Schedule): boolean {
-  if (schedule.quietStart || schedule.frequency === "minutely") return false;
+  if (schedule.additionalTimes || schedule.quietStart || schedule.frequency === "minutely") return false;
   if (schedule.frequency === "hourly") return (schedule.intervalHours ?? 1) === 1 && schedule.startHour !== undefined;
   return !schedule.days || schedule.days.length === 7 || schedule.frequency === "weekly";
 }

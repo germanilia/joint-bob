@@ -111,6 +111,16 @@ test("the Automations tab lists every scheduled task, webhook and Bob report, fi
   await editorTab(page, "trigger");
   assert.equal(await page.getByTestId("automation-frequency-daily").getAttribute("aria-pressed"), "true");
   assert.equal(await page.getByTestId("automation-time").inputValue(), "02:00");
+  await page.getByTestId("automation-additional-times").fill("15:00, 19:30");
+  await page.getByTestId("automation-save").click();
+  await page.waitForFunction(() => /saved/i.test(document.querySelector('[data-testid="automation-status"]')?.textContent ?? ""));
+  await backToList(page);
+  const daily = await findRow(page, "Nightly release check");
+  assert.match(await daily.locator(".automation-when").innerText(), /02:00, 15:00, 19:30/);
+  await daily.getByTestId("automation-edit").click();
+  await editorReady(page);
+  await editorTab(page, "trigger");
+  assert.equal(await page.getByTestId("automation-additional-times").inputValue(), "15:00, 19:30");
   await editorTab(page, "setup");
   await page.getByTestId("automation-setup-name").fill("Weekly release check");
   await editorTab(page, "trigger");

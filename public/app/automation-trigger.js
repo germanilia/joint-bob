@@ -124,10 +124,12 @@ export function createTriggerTab(ctx) {
   const weekdayField = field("On", weekday, "automation-weekday");
   const startDateField = field("From (optional)", startDate, "automation-start-date");
   const timeField = field("At", time, "automation-time");
+  const extraTimes = input("text", { placeholder: "15:00, 18:30" });
+  const extraTimesField = field("Additional times (optional)", extraTimes, "automation-additional-times", "Use 24-hour times separated by commas.");
   const endDateField = field("Until (optional)", endDate, "automation-end-date");
   const nextRun = makeNode("p", "atab-hint");
   const timing = makeNode("div", "atab-grid");
-  timing.append(minutesField, hoursField, weekdayField, startDateField, timeField, endDateField);
+  timing.append(minutesField, hoursField, weekdayField, startDateField, timeField, extraTimesField, endDateField);
   const when = card("How often", "Like a meeting in a calendar: once, or repeating from a first day until an optional last one.", freq.element, timing, nextRun);
 
   const dayButtons = new Map(DAY_CHIPS.map(([value, label]) => [value, makeButton(label, `automation-days-${value}`, (event) => {
@@ -184,6 +186,7 @@ export function createTriggerTab(ctx) {
     const once = frequency === "once";
     const monthly = frequency === "monthly";
     const dated = once || monthly;
+    extraTimesField.hidden = frequency !== "daily";
     minutesField.hidden = frequency !== "minutely";
     hoursField.hidden = frequency !== "hourly";
     weekdayField.hidden = frequency !== "weekly";
@@ -214,6 +217,11 @@ export function createTriggerTab(ctx) {
     const dated = frequency === "once" || frequency === "monthly";
     if (!time.value) throw new Error("Choose the time of day");
     if (dated && !startDate.value) throw new Error(frequency === "once" ? "Choose the day it runs" : "Choose the first date it runs on");
+    const additionalTimes = frequency === "daily" && extraTimes.value.trim() ? extraTimes.value.split(",").map(t => t.trim()) : undefined;
+    if (additionalTimes) {
+      if (additionalTimes.length > 23 || additionalTimes.some(t => !/^([01]\d|2[0-3]):[0-5]\d$/.test(t))) throw new Error("Enter up to 23 additional times as HH:MM, separated by commas");
+      if (new Set([time.value, ...additionalTimes]).size !== additionalTimes.length + 1) throw new Error("Choose distinct times");
+    }
     const [hour, minute] = time.value.split(":").map(Number);
     const picked = DAY_CHIPS.filter(([value]) => dayButtons.get(value).getAttribute("aria-pressed") === "true").map(([value]) => value).sort((a, b) => a - b);
     if (frequency !== "weekly" && !dated && !picked.length) throw new Error("Select at least one run day");
@@ -224,7 +232,7 @@ export function createTriggerTab(ctx) {
       frequency,
       intervalMinutes: frequency === "minutely" ? positive(minutes, "Repeat every") : undefined,
       intervalHours: frequency === "hourly" ? positive(hours, "Repeat every") : undefined,
-      hour, minute, startHour: frequency === "hourly" ? hour : undefined,
+      hour, minute, additionalTimes, startHour: frequency === "hourly" ? hour : undefined,
       weekday: Number(weekday.value), timezone: timezone.value,
       days: frequency === "weekly" || dated ? undefined : picked,
       startDate: startDate.value || undefined, endDate: frequency === "once" ? undefined : endDate.value || undefined,
@@ -241,6 +249,7 @@ export function createTriggerTab(ctx) {
       hours.value = schedule?.intervalHours ?? 1;
       weekday.value = schedule?.weekday ?? 1;
       time.value = schedule ? `${pad(schedule.startHour ?? schedule.hour)}:${pad(schedule.minute)}` : "09:00";
+      extraTimes.value = schedule?.additionalTimes?.join(", ") ?? "";
       startDate.value = schedule?.startDate ?? "";
       endDate.value = schedule?.endDate ?? "";
       quiet.input.checked = Boolean(schedule?.quietStart);
