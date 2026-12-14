@@ -20,7 +20,7 @@ import {
   type SharedResourceKind,
 } from "./cluster-sharing-policy.js";
 import { ensureTwinSchema } from "./cluster-twins.js";
-import { teamProjectClusterIds } from "./assistant-teams/shared-clusters.js";
+import { isLocalTeamScope, teamProjectClusterIds } from "./assistant-teams/shared-clusters.js";
 
 export type PolicyKind = "project" | "secret";
 export type SharingContext =
@@ -401,7 +401,7 @@ export function registerLocalSharingResource(
     // Resolve dedicated scope before the FIRST policy emission, including legacy auto-share.
     if (kind === 'project' && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_team_projects'").get()) {
       const team = db.prepare('SELECT cluster_id FROM assistant_team_projects WHERE project_id=?').get(id) as { cluster_id: string } | undefined;
-      if (team) setResourceShares(db, nodeId, kind, id, [{ clusterId: team.cluster_id, projectId: null }]);
+      if (team) setResourceShares(db, nodeId, kind, id, isLocalTeamScope(team.cluster_id) ? [] : [{ clusterId: team.cluster_id, projectId: null }]);
     }
     db.prepare(`
       INSERT INTO cluster_v2_resource_policy

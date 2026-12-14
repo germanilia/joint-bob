@@ -6,7 +6,6 @@ import { readKiroSession } from "../harnesses/kiro/storage.js";
 import { readAntigravitySession } from "../harnesses/antigravity/storage.js";
 import { filterPersonalAssistantTools, finishPersonalAssistantTurn, getPersonalAssistantTurn, personalAssistantSettings, type PersonalAssistant } from "../personal-assistants.js";
 import { teamQueuedTurn } from "../assistant-teams/runtime.js";
-import { productionGuard } from "../guardian/settings.js";
 import { promptEnded, promptStarted } from "../assistant-collaboration/bridge-tools.js";
 import { automationProfileContext as currentAutomationProfile } from "../provider-profiles/context.js";
 import { runWithAutomationProfile } from "./automation-profile.js";
@@ -101,7 +100,7 @@ async function recoveryAssistant(record: UpdateRecoveryRecord, conversationId: s
   if (turn?.status !== "running") throw new Error("The interrupted assistant request is no longer running");
   if (identity.team) {
     const team = await teamQueuedTurn(record.projectId, conversationId, requestId, identity.authorAccountId, identity.accountId, turn.message);
-    if (!team || team.profile.id !== identity.id || await productionGuard(record.projectId) !== "on") throw new Error("The team request no longer has permission to run");
+    if (!team || team.profile.id !== identity.id) throw new Error("The team request no longer has permission to run");
     return team.profile;
   }
   const assistant = await personalAssistantSettings(identity.accountId, record.projectId, record.engine, record.sessionId);

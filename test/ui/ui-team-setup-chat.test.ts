@@ -3,11 +3,9 @@ import test from 'node:test';
 import { nativeUiFixture } from './native-ui-fixture.js';
 import { api, signIn } from '../dev-nodes.js';
 
-test('New team creates the team with a Chief and opens its chat with the setup request', { timeout: 240_000 }, async t => {
+test('New team without a cluster creates the team with a Chief and opens its chat with the setup request', { timeout: 240_000 }, async t => {
   const { page, environment, node } = await nativeUiFixture(t);
   const auth = await signIn(environment, node);
-  const cluster = await api<any>(node, auth, 'POST', '/clusters', { name: 'Synthetic setup' });
-  assert.equal(cluster.status, 201);
   await page.context().addCookies([{ name: node.cookieName, value: auth.cookie.split('=')[1], url: node.url }]);
   await page.goto(node.url);
   await page.waitForFunction(() => !document.body.classList.contains('booting'));

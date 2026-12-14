@@ -1,5 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite';
 
+// Local scopes are account-bound and cannot be supplied as cluster UUIDs by peers.
+export const localTeamScope = (accountId: string) => 'local:' + accountId;
+export const isLocalTeamScope = (scope: string) => scope.startsWith('local:');
+
 // A team belongs to one cluster and may be shared with others its host is in. Members of a shared cluster use the team
 // exactly as its own cluster's members do. These reads have no imports, so the project and sharing stores can ask them.
 

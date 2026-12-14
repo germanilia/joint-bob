@@ -7,8 +7,9 @@ import { getClusterNode } from '../cluster.js';
 import { getMembershipSnapshot } from '../cluster-membership.js';
 import { pinnedClusterPublicKey, verifyClusterMessage } from '../cluster-identity.js';
 import { getTeam, teamDatabase, TeamError, type AssistantTeam } from './store.js';
-import { sharedClusterIds } from './shared-clusters.js';
+import { sharedClusterIds, isLocalTeamScope, localTeamScope } from './shared-clusters.js';
 
+export { isLocalTeamScope, localTeamScope } from './shared-clusters.js';
 export interface ClusterMember { clusterId: string; accountId: string; homeNodeId: string; username: string }
 export interface TeamMember extends ClusterMember { teamId: string }
 const issued = new WeakSet<object>();
@@ -27,13 +28,19 @@ export async function teamMembershipRevision(clusterId: string): Promise<number>
 }
 
 async function verify(member: ClusterMember): Promise<void> {
-  await teamMembershipRevision(member.clusterId);
+  if (!isLocalTeamScope(member.clusterId)) await teamMembershipRevision(member.clusterId);
   const db = await teamDatabase();
   verifyReceivedMember(db, member);
 }
 
 /** Synchronous form for ordinary project inventory/transcript authorization. */
 export function verifyReceivedMember(db: DatabaseSync, member: ClusterMember): void {
+  if (isLocalTeamScope(member.clusterId)) {
+    if (member.clusterId !== localTeamScope(member.accountId) || member.homeNodeId !== canonicalLocalHome(db)
+      || !listLocalUsers().some(user => !user.disabled && user.accountId === member.accountId && user.username === member.username))
+      throw new TeamError('Local team access denied', 403);
+    return;
+  }
   const snapshot = getMembershipSnapshot(db, member.clusterId);
   const key = pinnedClusterPublicKey(db, snapshot.signerNodeId);
   if (!key || snapshot.body.closed || snapshot.signerNodeId !== snapshot.body.managerNodeId

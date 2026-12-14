@@ -136,6 +136,12 @@ test('real team HTTP to queue to synthetic provider: subject continuity, isolati
     await writeFile(path.join(env.home, '.pi', 'skills', 'private-only', 'SKILL.md'), '---\nname: private-only\ndescription: PRIVATE_SKILL_MUST_NOT_LEAK\n---\nPrivate instructions.');
     await writeFile(path.join(env.home, '.pi', 'AGENTS.md'), 'PRIVATE_INSTRUCTIONS_MUST_NOT_LEAK');
     child = await startDevNode(env, node); const auth = await signIn(env, node);
+    const local = await api<any>(node, auth, 'POST', '/assistant-teams', { name: 'Private team' });
+    assert.equal(local.status, 201, JSON.stringify(local.body));
+    const localId = local.body.team.id;
+    const hub = await api<any>(node, auth, 'GET', '/team-hub?fresh=1');
+    assert.ok(hub.body.teams.some((item: any) => item.id === localId));
+    assert.equal((await api(node, auth, 'POST', `/assistant-teams/${localId}/chief`, { mode: 'create', name: 'Chief', role: 'chief' })).status, 200);
     const cluster = await api<any>(node, auth, 'POST', '/clusters', { name: 'Team execution fixture' });
     assert.equal(cluster.status, 201);
     const created = await api<any>(node, auth, 'POST', '/assistant-teams', { clusterId: cluster.body.snapshot.body.clusterId });
@@ -148,15 +154,14 @@ test('real team HTTP to queue to synthetic provider: subject continuity, isolati
     const humanAuth = await signIn({ ...env, username: 'teamhuman', password: 'Synthetic-member-password-123!' }, node);
     // Members are the owner's ordinary assistants, picked in with free role names.
     const settings = { harnessId: 'pi', provider: 'dev-environment', modelId: 'dev-model', reasoning: 'off' };
+    assert.equal((await api(node, humanAuth, 'GET', `/assistant-teams/${localId}`)).status, 403);
     const call = (method: string, route: string, body?: unknown) => api<any>(node, auth, method as any, route, body);
     const { addNodeMembers } = await import('./team-members-fixture.js');
     const picked = await addNodeMembers(call, node.projects.map((p: any) => p.id), team.id, [{ role: 'bob', instructions: 'Team bob' }, { role: 'qa', instructions: 'OWN_QA_INSTRUCTIONS' }, { role: 'support', instructions: 'Team support' }], 'bob', settings);
     const agents = await api<any>(node, auth, 'GET', `/assistant-teams/${team.id}/agents`);
     assert.deepEqual(agents.body.agents.map((a: any) => a.role), ['bob', 'qa', 'support']); assert.equal(agents.body.coordinatorRole, 'bob');
     assert.equal(requests.length, 0, 'picking members never runs a model');
-    assert.ok(agents.body.agents.every((agent: any) => agent.readiness.some((problem: string) => /production.*guard/i.test(problem))), 'missing production guard blocks effect-capable readiness, including file tools');
-    const guard = await api<any>(node, auth, 'PUT', '/guardian', { settings: { ...DEFAULT_GUARDIAN_SETTINGS, enabled: true, model: 'laya-remote', layaUrl: `http://127.0.0.1:${address.port}`, rules: [PRODUCTION_RULE] } });
-    assert.equal(guard.status, 200, JSON.stringify(guard.body));
+    assert.ok(agents.body.agents.every((agent: any) => agent.readiness.length === 0), 'agents are ready with local Guardian off and cluster opt-out');
     const qa = picked.qa as any;
     const available = await api<any>(node, humanAuth, 'GET', `/assistant-teams/${team.id}/available-assistants`);
     assert.deepEqual(available.body.assistants, [], 'only your own assistants are offered');
@@ -170,6 +175,8 @@ test('real team HTTP to queue to synthetic provider: subject continuity, isolati
     assert.equal(first.body.text, 'Team fixture answer'); assert.notEqual(first.body.conversationId, qa.sessionId, 'team work gets its own conversation');
     const repeated = await api<any>(node, humanAuth, 'POST', endpoint, { subjectId: 'alpha', requestId, message: 'First team question' });
     assert.deepEqual(repeated.body, first.body); assert.equal(requests.length, 1, 'confirmed receipt is reused');
+    const guard = await api<any>(node, auth, 'PUT', '/guardian', { settings: { ...DEFAULT_GUARDIAN_SETTINGS, enabled: true, model: 'laya-remote', layaUrl: `http://127.0.0.1:${address.port}`, rules: [PRODUCTION_RULE] } });
+    assert.equal(guard.status, 200, JSON.stringify(guard.body));
     const second = await api<any>(node, auth, 'POST', endpoint, { subjectId: 'alpha', requestId: randomUUID(), message: 'Follow up' });
     assert.equal(second.status, 200, JSON.stringify(second.body)); assert.equal(second.body.conversationId, first.body.conversationId);
     const other = await api<any>(node, auth, 'POST', endpoint, { subjectId: 'beta', requestId: randomUUID(), message: 'Different subject' });

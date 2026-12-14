@@ -2,7 +2,7 @@ import type WebSocket from 'ws';
 import type { MessageAuthor } from '../message-authors.js';
 import { canonicalLocalHome } from '../accounts.js';
 import { getClusterNode } from '../cluster.js';
-import { verifyReceivedMember } from '../assistant-teams/access.js';
+import { isLocalTeamScope, verifyReceivedMember } from '../assistant-teams/access.js';
 import { teamProjectClusterIds } from '../assistant-teams/shared-clusters.js';
 import { onTeamChange } from '../assistant-teams/invalidation.js';
 import { teamDatabase } from '../assistant-teams/store.js';
@@ -17,7 +17,7 @@ export async function guardTeamSocket(socket: WebSocket, projectId: string, auth
   const person = { accountId: author.accountId, username: author.username, homeNodeId: author.homeNodeId ?? canonicalLocalHome(db) };
   const memberOf = (clusterId: string): boolean => {
     try {
-      if (!db.prepare('SELECT 1 FROM sharing_memberships WHERE cluster_id=? AND node_id=?').get(clusterId, local)) return false; // the host left this cluster
+      if (!isLocalTeamScope(clusterId) && !db.prepare('SELECT 1 FROM sharing_memberships WHERE cluster_id=? AND node_id=?').get(clusterId, local)) return false; // the host left this cluster
       verifyReceivedMember(db, { clusterId, ...person });
       return true;
     } catch { return false; }

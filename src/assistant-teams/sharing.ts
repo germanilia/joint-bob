@@ -3,7 +3,7 @@ import { getClusterNode } from '../cluster.js';
 import { getSharingCluster } from '../cluster-sharing-policy.js';
 import { registerLocalSharingResource, updateResourceSharing } from '../cluster-sharing.js';
 import { setWorkspaceSharing, workspaceSharingDestinations } from '../workspace-sharing.js';
-import { teamMembershipRevision } from './access.js';
+import { isLocalTeamScope, teamMembershipRevision } from './access.js';
 import { sharedClusterIds } from './shared-clusters.js';
 import { announceTeamChange, getTeam, teamDatabase, TeamError } from './store.js';
 
@@ -18,7 +18,7 @@ export interface TeamSharing { clusters: { id: string; name: string; own: boolea
 export async function teamSharing(teamId: string): Promise<TeamSharing> {
   const team = await getTeam(teamId), db = await teamDatabase(), local = (await getClusterNode()).id;
   const shared = sharedClusterIds(db, teamId);
-  const clusters = [{ id: team.clusterId, name: getSharingCluster(db, team.clusterId).name, own: true, shared: true }];
+  const clusters = isLocalTeamScope(team.clusterId) ? [] : [{ id: team.clusterId, name: getSharingCluster(db, team.clusterId).name, own: true, shared: true }];
   for (const cluster of asNode(() => workspaceSharingDestinations(db, local).clusters)) {
     if (cluster.id === team.clusterId || !await hostIsMember(cluster.id)) continue;
     clusters.push({ id: cluster.id, name: cluster.name, own: false, shared: shared.includes(cluster.id) });
@@ -31,7 +31,7 @@ const hostIsMember = (clusterId: string): Promise<boolean> => teamMembershipRevi
 export async function setTeamSharing(teamId: string, clusterIds: string[]): Promise<TeamSharing> {
   const team = await getTeam(teamId), db = await teamDatabase(), local = (await getClusterNode()).id;
   if (team.hostNodeId !== local) throw new TeamError('A team is shared from the machine that hosts it', 403);
-  if (!clusterIds.includes(team.clusterId)) throw new TeamError('A team always stays in its own cluster', 400);
+  if (!isLocalTeamScope(team.clusterId) && !clusterIds.includes(team.clusterId)) throw new TeamError('A team always stays in its own cluster', 400);
   const offered = (await teamSharing(teamId)).clusters.map(cluster => cluster.id);
   if (clusterIds.some(id => !offered.includes(id))) throw new TeamError('The team machine is not a member of that cluster', 403);
   const workspace = db.prepare('SELECT workspace_id id FROM projects WHERE id=?').get(team.projectId) as { id: string };

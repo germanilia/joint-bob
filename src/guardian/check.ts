@@ -18,7 +18,7 @@ import { guardianBypassed } from "./bypass.js";
 import { guardianCommandPolicy, guardianCommandText } from './commands.js';
 import { ruleApplies, ruleChecksOutgoing, ruleOutcome, usesSecretPatterns, attachmentIndexStart, worstOutcome, type GuardianRequest, type GuardianRule, type RuleOutcome } from "./rules.js";
 import { fetchThroughRelay } from "./relay-model.js";
-import { getGuardianSettings, guardianGroups, productionGuard, type GuardianGroup } from "./settings.js";
+import { getGuardianSettings, guardianGroups, type GuardianGroup } from "./settings.js";
 
 export interface GuardianIdentity {
   projectId: string;
@@ -180,11 +180,10 @@ async function checkRequest(identity: GuardianIdentity, original: GuardianReques
   if (commandPolicy === 'allow') return { action: 'continue' };
   const team = !!teamAssistantForConversation(identity.projectId, identity.conversationId);
   const effectCapable = original.kind === 'tool' && (original.category === 'commands' || original.category === 'file-changes');
-  if (team && effectCapable && await productionGuard(identity.projectId) !== 'on') return announced(identity, 'Production-capable team operation blocked: production Guardian guard is unavailable.');
   // Joint Bob's own background runs (summaries, reviews, fixers) are not a person's message.
   const exempt = !team && (isInternalSession(identity.conversationId) || isGuardianExempt(identity.projectId, identity.conversationId));
   const groups = (await guardianGroups(identity.projectId)).filter(group => group.relay || !exempt);
-  // Team Pi retains write/edit without a shell. The mandatory production rule checks those effects too.
+  // Team Pi retains write/edit without a shell. An enabled production rule checks those effects too.
   if (team && effectCapable) for (const group of groups) group.rules = group.rules.map(rule => rule.id === PRODUCTION_RULE_ID ? { ...rule, check: 'all' } : rule);
   if (!(original.kind === 'outgoing' && original.source === "the user's message") && !groups.some((group) => group.rules.some((rule) => ruleApplies(rule, original)))) return { action: "continue" };
   if (commandPolicy === 'block') return announced(identity, 'Guardian blocked deletion of a protected branch (dev, main, master or staging), or a deletion whose branch cannot be determined.');

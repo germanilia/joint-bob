@@ -3,7 +3,7 @@ import type { TeamAppFile } from '../assistant-teams/app-files.js';
 import type { AuthSession } from '../auth.js';
 import { getClusterNode } from '../cluster.js';
 import { getSharingCluster } from '../cluster-sharing-policy.js';
-import { requireClusterMember, type ClusterMember } from '../assistant-teams/access.js';
+import { localTeamScope, requireClusterMember, type ClusterMember } from '../assistant-teams/access.js';
 import { TeamError } from '../assistant-teams/store.js';
 import type { TeamRequestView } from '../assistant-teams/assignments.js';
 import type { TeamProposal } from '../assistant-teams/proposals.js';
@@ -135,6 +135,10 @@ async function lookAgain(session: AuthSession, before: { teams: HubTeam[] } | un
         return [];
       }
     }));
+    if (!session.isRemoteLogin) {
+      const owner = await requireClusterMember(session, localTeamScope(session.accountId));
+      lookups.push(teamsOn(owner, here.id, 'Local team', here.name));
+    }
     const found = (await Promise.all(lookups)).flat();
     // A team reached through more than one of the person's clusters is listed once, through its own cluster when they are in it.
     const teams = found.filter(team => team === (found.find(other => other.id === team.id && !other.shared) ?? found.find(other => other.id === team.id)))

@@ -1,3 +1,4 @@
+import { state } from './state.js';
 // Shared host team workspace: first-class Teams sidebar, Chat, Members & Work, Memory CRUD, Channels & Settings.
 import { api as request } from './api.js';
 import { makeNode, makeButton, copyText } from './relay-ui.js';
@@ -466,22 +467,14 @@ async function startNewTeam(clusterId = null) {
   creatingTeam = true;
   try {
     await loadTeams(true);
-    // A cluster can have as many teams as it needs, so every cluster you joined is offered.
-    const creatable = knownClusters;
-    // Nothing to create is guidance for the person, so it is a warning, not a reported error.
-    if (!creatable.length) {
-      toast('Create a cluster in Settings → Clusters first.', 8000, 'warning');
+    if (state.isRemoteLogin && !knownClusters.length) {
+      toast('Sign in on your home machine to create a local team.', 8000, 'warning');
       return;
     }
-    let chosenId = clusterId ?? (creatable.length === 1 ? creatable[0].id : null);
-    if (!chosenId) {
-      chosenId = await chooseOption({ eyebrow: 'New team', title: 'Which cluster should host the team?', confirmLabel: 'Start', options: creatable.map(c => ({ value: c.id, label: c.name })) });
-      if (!chosenId) return;
-    }
-    const plan = await openNewTeamWizard({ clusterId: chosenId, clusterName: knownClusters.find(c => c.id === chosenId)?.name ?? '' });
+    const plan = await openNewTeamWizard({ clusterId, clusters: knownClusters, allowLocal: !state.isRemoteLogin });
     if (!plan) return;
     showTeamCreating(true);
-    const { team: created } = await api('/api/assistant-teams', { method: 'POST', body: { clusterId: chosenId, ...(plan.name ? { name: plan.name } : {}) } });
+    const { team: created } = await api('/api/assistant-teams', { method: 'POST', body: { clusterId: plan.clusterId, ...(plan.name ? { name: plan.name } : {}) } });
     await api(`/api/assistant-teams/${encodeURIComponent(created.id)}/chief`, { method: 'POST', body: { mode: 'create', name: 'Chief', role: 'chief' } });
     await applyNewTeamStorage(`/api/assistant-teams/${encodeURIComponent(created.id)}`, plan);
     await loadTeams(true);
@@ -504,15 +497,15 @@ async function loadTeams(force = false, { fresh = force } = {}) {
     knownClusters = clusters ?? [];
     hubTeams = new Map((teams ?? []).map(item => [item.id, item]));
     teamsLoaded = true;
-    const options = [new Option(teams.length || clusters.length ? 'Select a team' : 'No cluster yet', '')];
+    const options = [new Option('Select a team', '')];
     for (const item of teams) {
       const label = item.name || item.clusterName;
       options.push(new Option(item.local ? label : `${label} — on ${item.hostName}`, item.local ? item.id : `remote:${item.id}`));
     }
     select.replaceChildren(...options);
     if (previous && [...select.options].some(o => o.value === previous)) select.value = previous;
-    const creatable = clusters;
-    newTeamButtons.replaceChildren(...creatable.map(cluster => button(`+ New team (${cluster.name})`, 'team-new', () => startNewTeam(cluster.id))));
+    newTeamButtons.replaceChildren(...clusters.map(cluster => button(`+ New team (${cluster.name})`, 'team-new', () => startNewTeam(cluster.id))));
+    if (!clusters.length && !state.isRemoteLogin) newTeamButtons.append(button('+ New team', 'team-new', () => startNewTeam()));
     syncMobile();
   })().finally(() => { if (teamsLoadPromise === run) teamsLoadPromise = null; });
   teamsLoadPromise = run;

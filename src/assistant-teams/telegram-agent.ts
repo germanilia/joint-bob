@@ -11,7 +11,7 @@ import { regenerateWebhookSecret } from '../webhooks.js';
 import { TEAM_TELEGRAM_UPDATES, telegramSetWebhook, TELEGRAM_TOKEN_VARIABLE } from '../webhook-telegram.js';
 import { WebhookResourceError } from '../webhook-resources.js';
 import { urlBases } from '../server/routes/webhooks.js';
-import { requireTeamMember } from './access.js';
+import { isLocalTeamScope, requireTeamMember } from './access.js';
 import { getTeam, isReservedTeamRole, listTeamAgents, saveTeamMembers, TEAM_ROLE_PATTERN, TeamError, announceTeamChange } from './store.js';
 import { teamTelegramConnection, telegramDatabase, tokenHash } from './telegram-store.js';
 import { refreshTeamCommands } from './telegram-commands.js';
@@ -33,7 +33,7 @@ export async function assignableTeams(session: AuthSession): Promise<{ id: strin
   const teams: { id: string; label: string }[] = [];
   for (const row of rows) {
     try { await requireTeamMember(session, row.id); } catch (error) { if (error instanceof TeamError) continue; throw error; }
-    teams.push({ id: row.id, label: `${getSharingCluster(db, row.clusterId).name} team` });
+    teams.push({ id: row.id, label: isLocalTeamScope(row.clusterId) ? 'Local team' : `${getSharingCluster(db, row.clusterId).name} team` });
   }
   return teams;
 }

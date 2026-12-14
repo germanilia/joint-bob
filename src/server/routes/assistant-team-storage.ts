@@ -2,7 +2,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import type { AuthSession } from '../../auth.js';
-import { requireClusterMember, requireTeamMember } from '../../assistant-teams/access.js';
+import { localTeamScope, requireClusterMember, requireTeamMember } from '../../assistant-teams/access.js';
 import { addTeamBackup, removeTeamBackup, runTeamBackup, runTeamIndexCheck, saveShortTermLimits, saveTeamStore, teamStorageView, testTeamStore } from '../../assistant-teams/memory-storage.js';
 import { addShortTermNote, dropShortTermNote, listShortTermNotes } from '../../assistant-teams/short-term-memory.js';
 import { listTeamAgents, TEAM_ROLE_PATTERN, TeamError } from '../../assistant-teams/store.js';
@@ -38,8 +38,8 @@ async function teamRole(id: string, value: unknown): Promise<string> {
 export function registerAssistantTeamStorageRoutes(): void {
   // A new team's place is tested before the team exists, by a member of the cluster that will host it.
   app.post('/api/assistant-teams/storage-test', route(async (request, session) => {
-    const body = z.object({ clusterId: z.string().uuid(), store: z.unknown() }).strict().parse(request.body);
-    await requireClusterMember(session, body.clusterId);
+    const body = z.object({ clusterId: z.string().uuid().optional(), store: z.unknown() }).strict().parse(request.body);
+    await requireClusterMember(session, body.clusterId ?? localTeamScope(session.accountId));
     return { message: await testTeamStore(null, storeFor(session, body.store)) };
   }));
   app.get('/api/assistant-teams/:id/storage', route(async (request, session) => teamStorageView((await member(request, session)).teamId)));

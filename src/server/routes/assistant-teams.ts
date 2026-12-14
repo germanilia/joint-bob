@@ -9,7 +9,7 @@ import { teamMemoryRoot } from '../../assistant-teams/memory.js';
 import { deleteProjectAsActor } from './projects.js';
 import type { AuthSession } from '../../auth.js';
 import { app } from '../state.js';
-import { requireClusterMember, requirePeerClusterMember, requireTeamMember, teamMemberFromCluster, teamMembershipRevision, type ClusterMember, type TeamMember } from '../../assistant-teams/access.js';
+import { isLocalTeamScope, localTeamScope, requireClusterMember, requirePeerClusterMember, requireTeamMember, teamMemberFromCluster, teamMembershipRevision, type ClusterMember, type TeamMember } from '../../assistant-teams/access.js';
 import { createTeam, deleteTeam, getTeam, getTeamAssignment, listTeamAgents, listTeams, prepareTeamProject, resolveTeamExecutor, saveTeamSettings, announceTeamChange, onTeamChange, teamDatabase, TeamError } from '../../assistant-teams/store.js';
 import { disconnectTeamTelegram } from './assistant-team-telegram.js';
 import { postAppMessageToTeamGroup, teamChatView } from '../../assistant-teams/app-group.js';
@@ -88,7 +88,7 @@ function route(handler: (request: Request, response: Response) => Promise<unknow
 }
 export async function operate(member: ClusterMember, operation: Operation, body: unknown): Promise<unknown> {
   const input = operations[operation].parse(body);
-  const snapshotRevision = await teamMembershipRevision(member.clusterId);
+  const snapshotRevision = isLocalTeamScope(member.clusterId) ? 0 : await teamMembershipRevision(member.clusterId);
   if (operation === 'list') return { teams: await listTeams(member), snapshotRevision };
   if (operation === 'create') {
     const createInput = operations.create.parse(input);
@@ -167,12 +167,12 @@ function session(response: Response): AuthSession {
   if (!value) throw new TeamError('Authentication required', 401); return value;
 }
 app.get('/api/assistant-teams', route(async (request, response) => {
-  const input = z.object({ clusterId }).strict().parse(request.query);
-  return operate(await requireClusterMember(session(response), input.clusterId), 'list', {});
+  const input = z.object({ clusterId: clusterId.optional() }).strict().parse(request.query);
+  return operate(await requireClusterMember(session(response), input.clusterId ?? localTeamScope(session(response).accountId)), 'list', {});
 }));
 app.post('/api/assistant-teams', route(async (request, response) => {
-  const input = z.object({ clusterId, name: teamNameSchema, allowBob: z.boolean().optional() }).strict().parse(request.body);
-  const result = await operate(await requireClusterMember(session(response), input.clusterId), 'create', { ...(input.name !== undefined ? { name: input.name } : {}), ...(input.allowBob !== undefined ? { allowBob: input.allowBob } : {}) });
+  const input = z.object({ clusterId: clusterId.optional(), name: teamNameSchema, allowBob: z.boolean().optional() }).strict().parse(request.body);
+  const result = await operate(await requireClusterMember(session(response), input.clusterId ?? localTeamScope(session(response).accountId)), 'create', { ...(input.name !== undefined ? { name: input.name } : {}), ...(input.allowBob !== undefined ? { allowBob: input.allowBob } : {}) });
   response.status(201); return result;
 }));
 app.get('/api/assistant-teams/:id', route(async (request, response) => {
