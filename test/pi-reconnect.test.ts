@@ -195,6 +195,7 @@ test("changed Pi tools register a local write while later external transcript ed
   await appendFile(file, `${JSON.stringify({ type: "session_info", id: "external-title", parentId: appended[0].id, timestamp: new Date().toISOString(), name: "External edit" })}\n`);
   await waitFor(opened.messages, () => opened.messages.some(({ type }) => type === "sessionFileChanged"));
   await disconnect(opened);
+  await watcherQuiet(watch.messages);
 });
 
 test("a model switch no connection offers is refused as a warning, not a server fault", async () => {

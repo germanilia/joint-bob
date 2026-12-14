@@ -73,7 +73,9 @@ export const cronInputSchema = z.object({
   const adapter = listDiscoveredHarnesses().find((candidate) => candidate.id === input.engine);
   if (!adapter?.configuration) return;
   const reasoning = input.reasoning ?? input.model?.reasoning;
-  const reservedProvider = input.model
+  // Pi and native Codex both use the OpenAI Codex provider.
+  const sharedWithPi = input.engine === "pi" && input.model?.provider === "openai-codex";
+  const reservedProvider = input.model && !sharedWithPi
     ? listDiscoveredHarnesses().find((candidate) => candidate.id !== input.engine && candidate.configuration?.fixedProvider === input.model!.provider)
     : undefined;
   const fixedProvider = adapter.configuration.fixedProvider;

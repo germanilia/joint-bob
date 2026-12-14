@@ -8,7 +8,7 @@ async function fixture(confirm = async () => true, configuredNode: string | null
   const source = await readFile("public/app/browser-viewer.js", "utf8");
   const nodes = new Map<string, any>(), requests: any[] = [], sockets: any[] = [], images: any[] = [];
   function element() {
-    return { dataset: {}, value: "", textContent: "", hidden: false, disabled: false, children: [] as any[], handlers: {} as Record<string, Function>,
+    return { parentElement: { clientWidth: 1024, clientHeight: 900 }, dataset: {}, value: "", textContent: "", hidden: false, disabled: false, children: [] as any[], handlers: {} as Record<string, Function>,
       classList: { add() {} }, setAttribute() {}, querySelectorAll: () => [],
       append(...children: any[]) { this.children.push(...children); }, replaceChildren(...children: any[]) { this.children = children; },
       addEventListener(name: string, handler: Function) { this.handlers[name] = handler; } };

@@ -118,7 +118,7 @@ test("every caller owns what it gets, and the fields come in the order they alwa
     "conversationLabelIcons", "conversationHistoryDays", "conversationRetentionDays", "conversationRetentionScope", "conversationBackup", "autoCompactThreshold", "shellCommandTimeoutSeconds",
     "subprocessMaxLifetimeMinutes", "conversationCpuLimitCores", "conversationMemoryLimitGb", "digestAttachments", "showProjectsOnOtherNodes",
     "newConversationWorktree", "strictResourceIsolation", "autoActivateSharedSkills", "gitPullFileLimit", "gitPullTimeoutSeconds", "syncCheck",
-    "dashboards", "backgroundAgent", "remoteTerminal", "runnerAccess", "conversationCommands", "restartRequired",
+    "dashboards", "backgroundAgent", "remoteTerminal", "runnerAccess", "maxConcurrentAutomations", "conversationCommands", "restartRequired",
   ]);
 });
 

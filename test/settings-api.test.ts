@@ -58,11 +58,11 @@ test("settings API persists runtime choices without returning secrets", async ()
     const kiroRuntime = runtimeDefaults.kiro;
     // These assertions also verify an omitted harness retains all its defaults.
     function withAntigravity(expected: Record<string, any>) {
-      return { ...expected, antigravity: runtimeDefaults.antigravity,
-        conversationDefaults: { ...expected.conversationDefaults, antigravity: initialSettings.conversationDefaults.antigravity },
-        runtimes: { ...expected.runtimes, antigravity: runtimeDefaults.antigravity },
-        runtimeOverrides: { ...expected.runtimeOverrides, antigravity: { executable: "", configPath: "", sessionPath: "" } },
-        restartRequired: { ...expected.restartRequired, antigravity: false },
+      return { ...expected, maxConcurrentAutomations: 15, codex: runtimeDefaults.codex, antigravity: runtimeDefaults.antigravity,
+        conversationDefaults: { ...expected.conversationDefaults, codex: initialSettings.conversationDefaults.codex, antigravity: initialSettings.conversationDefaults.antigravity },
+        runtimes: { ...expected.runtimes, codex: runtimeDefaults.codex, antigravity: runtimeDefaults.antigravity },
+        runtimeOverrides: { ...expected.runtimeOverrides, codex: { executable: "", configPath: "", sessionPath: "" }, antigravity: { executable: "", configPath: "", sessionPath: "" } },
+        restartRequired: { ...expected.restartRequired, codex: false, antigravity: false },
       };
     }
     const checked = await fetch(`${node.baseUrl}/api/settings/runtime-check`, {

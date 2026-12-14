@@ -42,6 +42,7 @@ test('a login name another member of the team uses is refused in words, and the 
     assert.equal(taken.status, 409);
     assert.equal(taken.body.error, 'This team already has a saved login named "Synthetic chat". Choose another name, or attach the saved login.');
     const again = await call('POST', logins, { label: 'Synthetic inbox', url: 'https://example.com' });
+    assert.equal(again.status, 503);
     assert.match(again.body.error, /Browser executable unavailable/, "the member's own login is reopened (this machine has no browser to show it in)");
   } finally {
     if (server) await stopDevNode(server);

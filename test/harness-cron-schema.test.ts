@@ -10,11 +10,11 @@ const validInput = (engine: string) => ({
 });
 
 test("cron accepts every registered executable harness", () => {
-  for (const engine of ["pi", "claude", "kiro"]) assert.equal(cronInputSchema.parse(validInput(engine)).engine, engine);
+  for (const engine of ["pi", "claude", "kiro", "codex", "antigravity"]) assert.equal(cronInputSchema.parse(validInput(engine)).engine, engine);
 });
 
 test("cron rejects unknown and unregistered harnesses", () => {
-  for (const engine of ["future", "codex"]) assert.throws(() => cronInputSchema.parse(validInput(engine)), /Harness/);
+  for (const engine of ["future", "unregistered"]) assert.throws(() => cronInputSchema.parse(validInput(engine)), /Harness/);
 });
 
 test("cron validates schedule timezones", () => {

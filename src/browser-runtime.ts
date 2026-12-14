@@ -33,6 +33,8 @@ interface DetectionOptions {
   candidates?: string[];
 }
 
+export class BrowserUnavailableError extends Error {}
+
 /** Detect installed browsers on this node; downloads happen only during installation. */
 export async function browserCapability(options: DetectionOptions = {}): Promise<BrowserCapability> {
   const unavailable = (supported: boolean, reason: string): BrowserCapability => ({ supported, available: false, executable: null, reason });
@@ -377,7 +379,7 @@ export class BrowserRuntime {
       catch { throw new Error(profileBusyMessage); }
     } else {
       const capability = await (this.options.capability ?? browserCapability)();
-      if (!capability.supported || !capability.available || !capability.executable) throw new Error(capability.reason || "Browser unavailable on this node");
+      if (!capability.supported || !capability.available || !capability.executable) throw new BrowserUnavailableError(capability.reason || "Browser unavailable on this node");
       const labels = new Set(this.store.profiles(start.projectId).map(profile => profile.label));
       let label = "Default";
       for (let n = 2; labels.has(label); n++) label = `Default ${n}`;
@@ -407,7 +409,7 @@ export class BrowserRuntime {
       // Reserve in SQLite before yielding to native launch or filesystem I/O.
       if (!id) id = this.store.create(start, accessNodeId).id;
       const capability = await (this.options.capability ?? browserCapability)();
-      if (!capability.supported || !capability.available || !capability.executable) throw new Error(capability.reason || "Browser unavailable on this node");
+      if (!capability.supported || !capability.available || !capability.executable) throw new BrowserUnavailableError(capability.reason || "Browser unavailable on this node");
       // With several people on the node the browser runs as the profile's own account, so
       // its logins live in that person's home and the port wall between people holds for it.
       const runtime = await profileRuntime(profile.projectId);
@@ -459,6 +461,7 @@ export class BrowserRuntime {
         if (id) this.store.finish(id, this.cancelledRecoveries.has(id) ? "closed" : "interrupted", message(error), Boolean(restoreId) && !this.cancelledRecoveries.has(id));
       }
       profileLeases.delete(lease);
+      if (error instanceof BrowserUnavailableError) throw error;
       throw new Error(`Browser start failed on this node: ${message(error)}`);
     }
   }

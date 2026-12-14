@@ -55,6 +55,10 @@ test("every registered harness has a brand mark", async () => {
   for (const harness of harnesses) {
     const id = /\bid: "([^"]+)"/.exec(harness)?.[1];
     assert.ok(id, "harness module has no id");
+    if (id === "codex") {
+      assert.match(brands, /get codex\(\) \{ return this\.openai; \}/);
+      continue;
+    }
     assert.match(brands, new RegExp(`\\n  ${id}: \\[`), `brandIconPaths is missing the ${id} harness`);
   }
 });

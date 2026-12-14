@@ -75,7 +75,7 @@ export function classifyPoolAttemptFailure(error: unknown, started: boolean): Po
   const code = String(details.code ?? "").toLowerCase();
   const message = `${code} ${error.message}`.toLowerCase();
   // Claude reports a subscription limit as "You've hit your 5-hour limit" with the code rate_limit.
-  const reason: PoolFailureReason | undefined = /\b1308\b|quota[_ -]?(?:exceeded|exhausted)|usage limit|hit your [\w'’ -]*limit|insufficient_quota|billing_error/.test(message)
+  const reason: PoolFailureReason | undefined = /\b1308\b|quota[_ -]?(?:exceeded|exhausted)|usage limit|hit your [\w'’ -]*limit|insufficient balance|insufficient_quota|billing_error/.test(message)
     ? "quota"
     : status === 401 || status === 403 || /invalid_grant|authentication[_ -]?(?:error|failed)|unauthorized|token (?:expired|revoked)|authentication token has expired|sign[- ]in required|sign in to .* (?:again|on this node)|sign in on this node|sign in to native codex/.test(message)
       ? "auth"

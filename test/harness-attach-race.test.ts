@@ -52,6 +52,10 @@ function fixture(overrides: Record<string, any> = {}) {
   const socket = { on: (type: string, listener: (raw?: Buffer) => void) => listeners.set(type, listener), readyState: 1, frames };
   const options: any = { socket, project: { id: "project" }, engine: "pi", sessionId: "conversation", conversationId: "conversation", cwd: "/synthetic", accountIds: [], readOnly: false, ownership: {}, autoStartPrompt: null };
   const mocks: Record<string, any> = {
+    retryDelivery: (_request: string, _automation: boolean, _team: boolean, run: () => Promise<void>) => run(),
+    reliabilityDatabase: () => ({ prepare: () => ({ run() {} }) }),
+    fixedPrompt: (session: any, input: any) => session.prompt(input),
+    latestPoolAttempts: () => [], turnAttempts: () => [],
     resourceOwner: () => undefined, flags: {}, getProjectLock: async () => null,
     withoutAutomationProfile: (action: () => any) => action(),
     runAsAccount: (_account: unknown, action: () => any) => action(), actingAccount: () => undefined,

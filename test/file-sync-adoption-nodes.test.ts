@@ -238,7 +238,7 @@ async function runPair(t: TestContext, mode: "direct" | "relay", options: { unre
     assert.equal(testPhase.status, 404, `no test-phase route: ${JSON.stringify(testPhase.body)}`);
 
     // A started taking the project over by itself, and cannot finish while B's file sync is off: it has no list from B.
-    const waiting = await until(() => project(a, projectId), (entry) => entry?.phase === "bootstrapping" && Boolean(entry.phaseMessage), 60_000);
+    const waiting = await until(() => project(a, projectId), (entry) => entry?.phase === "bootstrapping" && Boolean(entry.phaseMessage?.startsWith("Checking both machines' files")), 60_000);
     assert.equal(waiting?.phase, "bootstrapping", `${JSON.stringify(waiting)}\n${lines(sides)}`);
     assert.match(waiting?.phaseMessage ?? "", /^Checking both machines' files/);
     assert.deepEqual([waiting?.owner, waiting?.shares], [true, KINDS]);

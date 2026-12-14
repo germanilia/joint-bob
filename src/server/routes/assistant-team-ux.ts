@@ -31,7 +31,8 @@ import { getTeamAccessRequest, listTeamAccessRequests, resolveTeamAccessRequest,
 import { announceTeamChange, getTeam, listTeamAgents, saveTeamMembers, TEAM_ROLE_PATTERN, TeamError } from '../../assistant-teams/store.js';
 import { WebhookResourceError } from '../../webhook-resources.js';
 import { announceAssistantChanges } from '../../assistant-collaboration/twin-sync.js';
-import { browserOperation, browserRuntime } from '../browser.js';
+import { BrowserUnavailableError } from '../../browser-runtime.js';
+import { BrowserRequestError, browserOperation, browserRuntime } from '../browser.js';
 import { codemirrorDir, publicDir } from '../state.js';
 import { sendAppPage } from '../app-page.js';
 import { ensureSecretSharingSchema, secretGrants, setSecretGrants } from '../scoped-credentials.js';
@@ -52,7 +53,8 @@ function authSession(response: Response): AuthSession {
 }
 
 function sendTeamError(error: unknown, response: Response, next: NextFunction): void {
-  if (error instanceof TeamError) { response.status(error.status).json({ error: error.message }); return; }
+  if (error instanceof BrowserUnavailableError) { response.status(503).json({ error: error.message }); return; }
+  if (error instanceof BrowserRequestError || error instanceof TeamError) { response.status(error.status).json({ error: error.message }); return; }
   if (error instanceof WebhookResourceError) { response.status(error.statusCode).json({ error: error.message }); return; }
   if (error instanceof z.ZodError) { response.status(400).json({ error: error.issues[0]?.message || 'Invalid team request' }); return; }
   next(error);

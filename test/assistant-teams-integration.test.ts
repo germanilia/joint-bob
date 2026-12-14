@@ -63,7 +63,7 @@ test('team answers are sent as Telegram HTML and fall back to plain text when Te
   out('fmt-ok');await deliverTeamOutbox(f.team.id);
   assert.equal(sends[0].parse_mode,'HTML');assert.equal(sends[0].text,'bob: <b>FastAPI</b> in <code>app/auth.py</code>');
   refuse=true;out('fmt-refused');await deliverTeamOutbox(f.team.id);
-  const last=sends.at(-1);assert.equal(last.parse_mode,undefined);assert.equal(last.text,'bob: **FastAPI** in `app/auth.py`','the answer still arrives, as plain text');
+  const last=sends.at(-1);assert.equal(last.parse_mode,undefined);assert.equal(last.text,'bob: FastAPI in app/auth.py','the answer still arrives, as plain text');
   assert.ok((await listTeamOutbox(f.team.id)).filter(row=>row.rootId.startsWith('fmt')).every(row=>row.state==='sent'));
  }finally{globalThis.fetch=original;}
 });

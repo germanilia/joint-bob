@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.378.1 — 2026-12-15
+
+- Restored scheduled Pi tasks that use ChatGPT and the OpenAI icon for native Codex.
+- Show a warning when a busy profile cannot be deleted and explain when a team login cannot start a browser.
+- Recognize insufficient provider balance as an exhausted quota.
+- Updated test coverage for Codex, browser sessions, file sync and queued conversations.
+
 ## 2.378.0 — 2026-12-14
 
 - Added reasons to automation phase checks. The decision model and a language model review recorded answers and tool results, distinguish valid early exits, and explain missing evidence or conflicting assessments.

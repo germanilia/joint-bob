@@ -14,9 +14,9 @@ function teamList() {
     let teamsLoaded = false, teamsLoadPromise = null, knownClusters = [], knownUnreachable = [], hubTeams = new Map();
     ${loadTeamsSource}
     loadTeams`, {
-    Option: class {}, button: () => ({}), syncMobile: () => {}, startNewTeam: () => {},
+    state: { isRemoteLogin: false }, Option: class {}, button: () => ({}), syncMobile: () => {}, startNewTeam: () => {},
     select: { value: "", options: [], replaceChildren: () => {} },
-    newTeamButtons: { replaceChildren: () => {} },
+    newTeamButtons: { append: () => {}, replaceChildren: () => {} },
     api: async (path: string) => {
       asked.push(path);
       if (!page.signedIn) throw new Error(`Could not complete GET ${path}: Unauthorized`);

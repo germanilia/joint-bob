@@ -153,6 +153,7 @@ test("shared skills override unmanaged copies and project skills override shared
     const skills = await listSkills(project, { piUser, claudeUser, shared });
     assert.deepEqual(skills.map((skill) => `${skill.harness}:${skill.description}`), [
       "claude:Claude project",
+      "codex:Pi project",
       "kiro:Shared",
       "pi:Pi project",
     ]);
