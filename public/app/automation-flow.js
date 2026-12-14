@@ -20,6 +20,7 @@ const VERDICT_META = {
   met: { label: "Verified", tone: "ok" },
   missed: { label: "Possibly missed", tone: "warn" },
   uncertain: { label: "Unverified", tone: "" },
+  not_applicable: { label: "Not applicable", tone: "" },
 };
 
 function svgEl(tag, attrs = {}) {
@@ -112,11 +113,25 @@ function nodeQuery(nodeId, sep = "?") {
   return nodeId && nodeId !== state.localNodeId ? `${sep}nodeId=${encodeURIComponent(nodeId)}` : "";
 }
 
+export function phaseReason(verdict) {
+  return verdict.reason || "No reason was saved for this older assessment. Choose Evaluate in Flow to check it again.";
+}
+
+export function phaseHistoryChip(name, verdict) {
+  const info = makeNode("details", "aflow-check-detail");
+  const meta = VERDICT_META[verdict.choice];
+  const title = makeNode("summary");
+  title.append(makeBadge(name + ": " + meta.label, meta.tone));
+  info.append(title, makeNode("p", "aflow-reason", phaseReason(verdict)));
+  info.addEventListener("click", event => event.stopPropagation());
+  return info;
+}
+
 function verdictPill(verdict) {
   if (!verdict) return null;
   const meta = VERDICT_META[verdict.choice] ?? { label: verdict.choice, tone: "" };
   const pill = makeBadge(meta.label, meta.tone);
-  pill.title = "AI confidence in this assessment: " + Math.round(verdict.confidence * 100) + "%";
+  pill.title = phaseReason(verdict);
   pill.classList.add("aflow-verdict");
   return pill;
 }
@@ -156,7 +171,8 @@ export function createAutomationFilters(onChange) {
     ["Failed", "The latest run or webhook delivery failed.", "error"],
     ["Verified", "The AI found evidence that the step was completed.", "ok"],
     ["Possibly missed", "The step appears skipped or incomplete. See Possible gaps.", "warn"],
-    ["Unverified", "The AI lacked enough evidence to judge this step.", ""],
+    ["Unverified", "The evidence or model checks were inconclusive. Open the step for the reason.", ""],
+    ["Not applicable", "A condition made this step unnecessary for this run.", ""],
   ]) {
     const line = makeNode("div");
     line.append(makeBadge(label, tone), makeNode("span", "", meaning));
@@ -247,11 +263,11 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
         step.type = "button";
         step.dataset.testid = "automation-flow-phase";
         step.dataset.phaseId = phase.id;
-        step.title = phase.question;
+        step.title = verdict ? phaseReason(verdict) : phase.question;
         step.append(makeNode("span", "aflow-phase-name", `${index + 1}. ${phase.name}`));
         if (activeHere) step.append(makeBadge("here now", "ok"));
         else if (verdict) step.append(verdictPill(verdict));
-        step.addEventListener("click", (event) => { event.stopPropagation(); selectRow(row); });
+        step.addEventListener("click", (event) => { event.stopPropagation(); selectRow(row, latest?.requestId); });
         pipeline.append(step);
       });
     } else {
@@ -288,7 +304,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     return lane;
   }
 
-  async function selectRow(row) {
+  async function selectRow(row, requestId) {
     selectedId = row.id;
     selectedExecId = null;
     drawerHistory = null;
@@ -301,7 +317,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
       const history = await api(`/api/automations/${encodeURIComponent(row.id)}/history${nodeQuery(row.nodeId)}`);
       if (selectedId !== row.id) return;
       drawerHistory = history;
-      if (drawerHistory.executions?.length) selectedExecId = drawerHistory.executions[0].requestId;
+      selectedExecId = history.executions?.find(exec => exec.requestId === requestId)?.requestId ?? history.executions?.[0]?.requestId ?? null;
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -324,14 +340,28 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     }
   }
 
-  async function evaluateExecution(row, requestId) {
+  async function evaluateExecution(row, requestId, button) {
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = "Checking…";
     try {
-      await api(`/api/automations/${encodeURIComponent(row.id)}/executions/${encodeURIComponent(requestId)}/evaluate${nodeQuery(row.nodeId)}`, { method: "POST", body: "{}" });
+      const { planState } = await api(`/api/automations/${encodeURIComponent(row.id)}/executions/${encodeURIComponent(requestId)}/evaluate${nodeQuery(row.nodeId)}`, { method: "POST", body: "{}" });
       toast("Phase check updated");
+      if (selectedId === row.id) {
+        const exec = drawerHistory?.executions.find(item => item.requestId === requestId);
+        if (exec) {
+          exec.planState = planState;
+          selectedExecId = requestId;
+          renderDrawer(row);
+          drawer.scrollTop = 0;
+        }
+      }
       await onRefresh();
-      await selectRow(currentRows.find(r => r.id === row.id) ?? row);
     } catch (error) {
       toast.error(error.message);
+    } finally {
+      button.disabled = false;
+      button.textContent = label;
     }
   }
 
@@ -378,10 +408,10 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     phaseHead.append(makeNode("h4", "", builtIn ? "Execution stages" : row.plan?.phases?.length ? `Phases (plan v${row.plan.version})` : "Phases"));
     phaseSection.append(phaseHead);
     if (activeExec) {
-      phaseSection.append(makeBadge("Run " + activeExec.status, activeExec.status === "failed" ? "error" : activeExec.status === "succeeded" ? "ok" : ""));
+      phaseSection.append(makeBadge("Run " + activeExec.status + " · " + formatWhen(activeExec.acceptedAt), activeExec.status === "failed" ? "error" : activeExec.status === "succeeded" ? "ok" : ""));
     }
     if (!builtIn && row.plan?.phases?.length) {
-      phaseSection.append(makeNode("p", "aflow-drawer-empty", "AI checks the run transcript. Possibly missed means a step appears skipped or incomplete. Unverified means there was too little evidence to tell."));
+      phaseSection.append(makeNode("p", "aflow-drawer-empty", "Select a run below to see why each step received its label. Evaluate checks the transcript again without rerunning the automation."));
     }
     if (row.plan?.phases?.length) {
       const list = makeNode("ol", "aflow-drawer-phases");
@@ -396,6 +426,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
         else if (verdict) top.append(verdictPill(verdict));
         else top.append(makeBadge("not evaluated", ""));
         li.append(top, makeNode("small", "", phase.question));
+        if (!builtIn && verdict && !here) li.append(makeNode("p", "aflow-reason", phaseReason(verdict)));
         list.append(li);
       }
       phaseSection.append(list);
@@ -431,7 +462,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
           }
           if (!builtIn && row.plan?.phases?.length) {
             const label = exec.status === "running" || exec.status === "queued" ? "Locate phase" : "Evaluate";
-            btns.append(makeButton(label, "aflow-exec-eval", (event) => { event.stopPropagation(); evaluateExecution(row, exec.requestId); }, "compact"));
+            btns.append(makeButton(label, "aflow-exec-eval", (event) => { event.stopPropagation(); evaluateExecution(row, exec.requestId, event.currentTarget); }, "compact"));
           }
           item.append(top);
           if (exec.error) item.append(makeNode("small", "aflow-exec-error", exec.error));
@@ -439,13 +470,12 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
             const chips = makeNode("div", "aflow-exec-verdicts");
             for (const [pid, v] of Object.entries(exec.planState.verdicts)) {
               const pName = row.plan?.phases?.find(p => p.id === pid)?.name ?? pid;
-              const chip = makeBadge(`${pName}: ${VERDICT_META[v.choice].label}`, VERDICT_META[v.choice]?.tone ?? "");
-              chips.append(chip);
+              chips.append(phaseHistoryChip(pName, v));
             }
             item.append(chips);
           }
           if (btns.childNodes.length) item.append(btns);
-          item.addEventListener("click", () => { selectedExecId = exec.requestId; renderDrawer(row); });
+          item.addEventListener("click", () => { selectedExecId = exec.requestId; renderDrawer(row); drawer.scrollTop = 0; });
           execList.append(item);
         }
         execSection.append(execList);

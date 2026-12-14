@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.378.0 — 2026-12-14
+
+- Added reasons to automation phase checks. The decision model and a language model review recorded answers and tool results, distinguish valid early exits, and explain missing evidence or conflicting assessments.
+- Added expandable explanations to run history. Evaluating an older run keeps its results in view.
+
 ## 2.377.2 — 2026-12-14
 
 - Keep interrupted conversations pending until startup succeeds, so a failed update can roll back and resume them.

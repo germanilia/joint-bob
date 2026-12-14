@@ -208,6 +208,11 @@
 .aflow-exec-when { color: var(--muted); font-size: 11.5px; }
 .aflow-exec-dur { margin-left: auto; color: var(--muted); font-size: 11px; }
 .aflow-exec-error { color: #ef6b6b; font-size: 11.5px; }
+.aflow-reason { margin: 4px 0 0; color: var(--text); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.aflow-check-detail { min-width: 0; max-width: 100%; }
+.aflow-check-detail summary { cursor: pointer; font-size: 11px; color: var(--muted); }
+.aflow-check-detail .cluster-badge { white-space: normal; overflow-wrap: anywhere; }
+.aflow-check-detail[open] { flex-basis: 100%; }
 .aflow-exec-verdicts { display: flex; flex-wrap: wrap; gap: 4px; }
 .aflow-exec-btns { display: flex; gap: 5px; margin-top: 2px; }
 

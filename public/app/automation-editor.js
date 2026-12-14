@@ -5,7 +5,7 @@
 import { api } from "./api.js";
 import { createAutomationTagPicker } from "./automation-tag-picker.js";
 import { createContextTab } from "./automation-context.js";
-import { CHARACTERS, renderCharacterAvatar } from "./automation-flow.js";
+import { CHARACTERS, renderCharacterAvatar, phaseHistoryChip } from "./automation-flow.js";
 import { createRunTab } from "./automation-run.js";
 import { createTriggerTab } from "./automation-trigger.js";
 import { selectProject } from "./project-selection.js";
@@ -477,8 +477,7 @@ function createHistoryTab(ctx, { onAdopt }) {
     const phases = state.item?.plan?.phases ?? [];
     for (const [pid, v] of Object.entries(verdicts)) {
       const label = phases.find(p => p.id === pid)?.name ?? pid;
-      const tone = v.choice === "met" ? "ok" : v.choice === "missed" ? "bad" : "warn";
-      wrap.append(makeBadge(`${label}: ${v.choice}`, tone));
+      wrap.append(phaseHistoryChip(label, v));
     }
     return wrap;
   };

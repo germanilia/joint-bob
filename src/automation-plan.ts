@@ -54,14 +54,14 @@ export function parsePlanText(text: string | null | undefined): AutomationPlan |
 }
 
 /** The verdict the decision model may give per phase after a run. */
-export type PhaseVerdict = { choice: "met" | "missed" | "uncertain"; confidence: number };
+export type PhaseVerdict = { choice: "met" | "missed" | "uncertain" | "not_applicable"; confidence: number; reason?: string };
 
 export function parseVerdict(value: unknown): PhaseVerdict | null {
   if (!value || typeof value !== "object") return null;
-  const { choice, confidence } = value as Record<string, unknown>;
-  if ((choice !== "met" && choice !== "missed" && choice !== "uncertain") || typeof confidence !== "number") return null;
+  const { choice, confidence, reason } = value as Record<string, unknown>;
+  if ((choice !== "met" && choice !== "missed" && choice !== "uncertain" && choice !== "not_applicable") || typeof confidence !== "number") return null;
   if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) return null;
-  return { choice, confidence };
+  return { choice, confidence, ...(typeof reason === "string" && reason.trim() ? { reason } : {}) };
 }
 
 /** Turns a phase name into a valid lowercase slug id, ensuring uniqueness against existing ids. */

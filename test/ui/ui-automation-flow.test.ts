@@ -155,12 +155,41 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   assert.ok(await lanes.locator(".aflow-pipeline").evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth + 1)),
     "Long instructions stay inside the pipeline");
 
+  const historyPattern = "**/api/automations/*/history*";
+  await page.route(historyPattern, route => route.fulfill({ json: { executions: [
+    { requestId: "latest", status: "succeeded", acceptedAt: new Date().toISOString(), planState: { verdicts: {
+      run_tests: { choice: "uncertain", reason: "The log ended before tests finished." },
+      post_summary: { choice: "not_applicable", reason: "Reports are only posted after tests pass." },
+    } } },
+    { requestId: "older", status: "succeeded", acceptedAt: new Date().toISOString(), planState: { verdicts: {
+      run_tests: { choice: "missed", confidence: 0.75 },
+    } } },
+  ] } }));
   // Click the worker card to open the drill-down drawer.
   await card.click();
   const drawer = page.getByTestId("automations-flow-drawer");
   await drawer.waitFor({ state: "visible" });
   assert.match((await drawer.textContent()) ?? "", /Phases \(plan v1\)/);
   assert.match((await drawer.textContent()) ?? "", /Did all tests pass\?/);
+
+  await drawer.getByTestId("automation-flow-execution").first().waitFor();
+  const phases = drawer.locator(".aflow-drawer-phases");
+  assert.match(await phases.innerText(), /The log ended before tests finished/);
+  assert.match(await phases.innerText(), /Not applicable/);
+  const older = drawer.getByTestId("automation-flow-execution").last();
+  await older.locator("summary").click();
+  assert.match(await older.innerText(), /No reason was saved/);
+  await older.locator(".aflow-exec-top").click();
+  assert.match(await phases.innerText(), /No reason was saved/);
+  assert.doesNotMatch(await phases.innerText(), /log ended/);
+  const checkPattern = "**/executions/older/evaluate*";
+  await page.route(checkPattern, route => route.fulfill({ json: {
+    planState: { verdicts: { run_tests: { choice: "met", reason: "All release checks passed." } } },
+  } }));
+  await older.getByTestId("aflow-exec-eval").click();
+  await phases.getByText("All release checks passed.").waitFor();
+  await page.unroute(checkPattern);
+  await page.unroute(historyPattern);
 
   // Open editor from the drawer, change character to Maya and add a 3rd phase, then save.
   await page.getByTestId("aflow-drawer-edit").click();

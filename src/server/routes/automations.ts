@@ -662,8 +662,8 @@ export async function dispatchAutomationCommand(nodeId: string | undefined, comm
   if (!peer) throw new WebhookError(403, "Webhook owner is unavailable or does not share this project");
   if (projectId && !isTrustedTwin(await clusterV2Database(), local.id, nodeId) && !(await listRuntimePeers(projectId)).some(candidate => candidate.id === nodeId)) throw new WebhookError(403, "Webhook project is not shared with this machine");
   const timeout = timeoutMs ?? (isWebhookResourceCommand(command) || command.action === "transfer" || command.action === "install-transfer" ? 210_000
-    : command.action === "plan-draft" ? 60_000
-    : command.action === "execution-evaluate" || (command.action === "profiles" && command.models) ? 30_000 : 10_000);
+    : command.action === "plan-draft" || command.action === "execution-evaluate" ? 60_000
+    : (command.action === "profiles" && command.models) ? 30_000 : 10_000);
   return signedAutomationFetch(peer, command, timeout);
 }
 

@@ -10,7 +10,7 @@ import { getAutomationRunPlanState, listAutomationRunPlanStates, mapAutomationRu
 import { createAutomationExecution } from "../src/automation-executions.js";
 import { createAutomation, getWebhook, updateAutomation, webhookInputSchema } from "../src/webhooks.js";
 import { scheduleRow, webhookRow } from "../src/control-center/automations.js";
-import { draftAutomationPlan, fillMissingPlans, evaluateRunPhases, locateActivePhase } from "../src/server/automation-plan-ai.js";
+import { draftAutomationPlan, fillMissingPlans, evaluateRunPhases, locateActivePhase, runEvidence } from "../src/server/automation-plan-ai.js";
 import { openNodeDatabase } from "../src/node-database.js";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode } from "./dev-nodes.js";
 
@@ -99,8 +99,12 @@ test("automation-plan-ai drafts plans, locates active phases conservatively, and
   assert.equal(lowConfidence.currentPhaseId, null, "low confidence falls back to null instead of guessing");
 
   const evaluated = await evaluateRunPhases(
-    { plan: drafted, transcript: "npm test passed. Skipped Telegram.", status: "succeeded" },
+    { plan: drafted, projectId: "p1", transcript: "npm test passed. Skipped Telegram.", status: "succeeded" },
     {
+      runLlm: async () => JSON.stringify([
+        { id: "run_tests", choice: "met", evidence: "npm test passed", reason: "The test suite passed." },
+        { id: "notify_team", choice: "missed", evidence: "Skipped Telegram", reason: "The agent explicitly skipped Telegram." },
+      ]),
       ask: async () => ({
         run_tests: { choice: "met", confidence: 0.95 },
         notify_team: { choice: "missed", confidence: 0.88 },
@@ -110,6 +114,7 @@ test("automation-plan-ai drafts plans, locates active phases conservatively, and
   assert.ok(evaluated);
   assert.equal(evaluated.verdicts.run_tests.choice, "met");
   assert.equal(evaluated.verdicts.notify_team.choice, "missed");
+  assert.equal(parseVerdict(evaluated.verdicts.notify_team)?.reason, "The agent explicitly skipped Telegram.");
 });
 
 test("automations API persists character & phase plan, preserves them on toggle, and surfaces executions + verdicts", { timeout: 60_000 }, async () => {
@@ -263,4 +268,40 @@ test("a failed draft keeps execution stages, backs off and lets the next automat
   let retries = 0;
   await fillMissingPlans(db, async () => { retries++; return "invalid"; });
   assert.equal(retries, 0);
+});
+
+test("phase assessments distinguish missing evidence, conditional exits, disagreement and provider failures", async () => {
+  const plan = { version: 1, draftedAt: null, phases: [{ id: "review", name: "Review", question: "Was this eligible PR reviewed?" }] };
+  const input = { projectId: "p1", plan, transcript: "Draft PR excluded by policy.", status: "succeeded" };
+  const ask = async () => ({ review: { choice: "missed", confidence: .92 } });
+  const runLlm = async () => JSON.stringify([{ id: "review", choice: "not_applicable", evidence: "Draft PR excluded", reason: "Draft PRs are exempt." }]);
+  const conflict = await evaluateRunPhases(input, { ask, runLlm });
+  assert.equal(conflict?.verdicts.review.choice, "uncertain");
+  assert.match(conflict!.verdicts.review.reason!, /disagree/i);
+  const excluded = await evaluateRunPhases(input, { ask: async () => ({ review: { choice: "uncertain", confidence: .6 } }), runLlm });
+  assert.equal(excluded?.verdicts.review.choice, "not_applicable");
+  const unsupported = await evaluateRunPhases({ ...input, transcript: "Checking..." }, { ask, runLlm });
+  assert.equal(unsupported?.verdicts.review.choice, "uncertain");
+  assert.match(unsupported!.verdicts.review.reason!, /evidence/i);
+  const unavailable = await evaluateRunPhases(input, { ask, runLlm: async () => { throw Error("private provider error"); } });
+  assert.match(unavailable!.verdicts.review.reason!, /language model/i);
+  assert.doesNotMatch(unavailable!.verdicts.review.reason!, /private/);
+  const noDecision = await evaluateRunPhases(input, { ask: async () => null, runLlm });
+  assert.match(noDecision!.verdicts.review.reason!, /decision model was unavailable/);
+  const malformed = await evaluateRunPhases(input, { ask, runLlm: async () => "invalid" });
+  assert.match(malformed!.verdicts.review.reason!, /unreadable/);
+  const empty = await evaluateRunPhases({ ...input, transcript: "" }, { ask, runLlm });
+  assert.match(empty!.verdicts.review.reason!, /no .*transcript/i);
+});
+
+test("run evidence includes tools, excludes earlier runs and ignores trailing requests", () => {
+  const evidence = runEvidence([
+    { id: "a", role: "assistant", text: "old approval", timestamp: "2026-12-14T10:00:00Z" },
+    { id: "b", role: "toolResult", toolName: "checks", text: "test job failed", isError: true, timestamp: "2026-12-14T10:05:15Z" },
+    { id: "c", role: "assistant", text: "Requested changes", timestamp: "2026-12-14T10:05:30Z" },
+    { id: "d", role: "user", text: "next request", timestamp: "2026-12-14T10:08:00Z" },
+  ], "2026-12-14T10:05:00Z", "2026-12-14T10:06:00Z");
+  assert.match(evidence, /Tool checks failed: test job failed/);
+  assert.match(evidence, /Requested changes/);
+  assert.doesNotMatch(evidence, /old approval|next request/);
 });
