@@ -1,5 +1,6 @@
 import { api, NO_RESPONSE } from "./api.js";
 import { createBrowserViewer } from "./browser-viewer.js";
+import { onPageWake, pageActive } from "./paced.js";
 import { createBrowserLoginCard } from "./browser-login-card.js";
 import { elements } from "./elements.js";
 import { sessionDisplayTitle } from "./layout.js";
@@ -200,8 +201,8 @@ async function discover() {
 }
 
 function schedule() { void discover(); }
-// The poll only starts a look; an announcement during one asks for another (above).
-function poll() { if (!discovering && Date.now() >= quietUntil) schedule(); }
+// The poll only starts a look while the page is actively viewed; a browser starting announces itself over the socket.
+function poll() { if (pageActive() && !discovering && Date.now() >= quietUntil) schedule(); }
 // Selecting another conversation must take its sign-in away immediately, not on the next poll.
 // The signal arrives as a DOM event so chat rendering never has to import this module. It is
 // announced on every redraw of the chat controls, about once a second while an agent works, and
@@ -219,9 +220,11 @@ document.addEventListener("activeConversationChanged", syncBrowserLogin);
 document.addEventListener("browserSessionsChanged", schedule);
 window.addEventListener("focus", schedule);
 document.addEventListener("visibilitychange", schedule);
+const stopWake = onPageWake(schedule);
 timer = setInterval(poll, 2000);
 window.addEventListener("pagehide", () => {
   clearInterval(timer); timer = null;
+  stopWake();
   document.removeEventListener("activeConversationChanged", syncBrowserLogin);
   document.removeEventListener("browserSessionsChanged", schedule);
   window.removeEventListener("focus", schedule);

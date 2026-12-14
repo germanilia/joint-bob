@@ -21,6 +21,8 @@ interface ProjectListOptions {
   includeUsage?: boolean;
   /** When set, filter to projects shared with clusters this node belongs to. */
   filterForHomeNodeId?: string | null;
+  /** Narrow sync status and usage queries to a single project. */
+  projectId?: string;
 }
 
 /** Lists projects visible to the current user, optionally filtered for replicated users. */
@@ -28,8 +30,9 @@ export async function projectsWithSharedNames(includeSyncStatusOrOptions?: boole
   const options = typeof includeSyncStatusOrOptions === "boolean"
     ? { includeSyncStatus: includeSyncStatusOrOptions }
     : includeSyncStatusOrOptions ?? {};
-  const { includeSyncStatus = true, includeUsage = true, filterForHomeNodeId } = options;
-  const [projects, overrides, locks, local] = await Promise.all([listProjects(), projectNameOverrides(), projectLocks(), getClusterNode()]);
+  const { includeSyncStatus = true, includeUsage = true, filterForHomeNodeId, projectId } = options;
+  const [listedProjects, overrides, locks, local] = await Promise.all([listProjects(), projectNameOverrides(), projectLocks(), getClusterNode()]);
+  const projects = projectId ? listedProjects.filter((project) => project.id === projectId) : listedProjects;
   const statuses = includeSyncStatus ? await projectSyncStatuses(projects) : {};
 
   let visibleProjects = projects;
@@ -92,8 +95,8 @@ export async function assertProjectEditable(project: ProjectRecord): Promise<voi
 }
 
 export async function projectView(project: ProjectRecord): Promise<ProjectView> {
-  const views = await projectsWithSharedNames();
-  return views.find((view) => view.id === project.id)!;
+  const [view] = await projectsWithSharedNames({ projectId: project.id });
+  return view!;
 }
 
 async function assertProjectRelocationIdle(project: ProjectRecord): Promise<void> {

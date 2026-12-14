@@ -28,6 +28,7 @@ import { showQuickNotes } from "./quick-notes.js";
 import { openSessionAction, SESSION_ACTIONS } from "./session-list.js";
 import { startConversationInProject } from "./new-session.js";
 import { selectProject } from "./project-selection.js";
+import { onPageWake, pageActive } from "./paced.js";
 import { movesJobPanel } from "./control-moves.js";
 import { chooseSnooze, snoozedWords, wakeCard } from "./control-snooze.js";
 import { refreshSystemStrip, systemStrip } from "./inbox-system.js";
@@ -1239,8 +1240,8 @@ export function scheduleGroupsRefresh(delay = 800) {
   refreshTimer = setTimeout(() => { void readBoard(); }, delay);
 }
 
-// A change to what runs, not every read of the running list (running-signature.js).
-for (const name of ["running-changed", "control-center-changed", "conversation-started", "pending-reviews-refreshed"]) {
+// A change to what runs or waits for review, not every read of those lists (running-signature.js, reviews.js).
+for (const name of ["running-changed", "control-center-changed", "conversation-started", "pending-reviews-changed"]) {
   window.addEventListener(name, () => scheduleGroupsRefresh());
 }
 // Marked done or not done anywhere (the chat's menu, a row's menu, Home, the Needs you sheet; optimistic-sessions.js): the
@@ -1285,10 +1286,10 @@ document.addEventListener("activeConversationChanged", () => {
   renderGroups();
   if (!page.hidden) renderGroupPage();
 });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) scheduleGroupsRefresh(200); });
-// What a running turn is doing changes all the time; while something runs and the page is seen, its line is read again.
+onPageWake(() => scheduleGroupsRefresh(200));
+// What a running turn is doing changes all the time; while something runs and the page is actively viewed, its line is read again.
 setInterval(() => {
-  if (document.hidden || !(desktop.matches || phoneHomeShown()) || !cards.some((card) => card.column === "running")) return;
+  if (!pageActive() || !(desktop.matches || phoneHomeShown()) || !cards.some((card) => card.column === "running")) return;
   void readBoard();
 }, 20_000);
 

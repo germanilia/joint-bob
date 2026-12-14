@@ -18,3 +18,68 @@ export function paced(run, gapMs, firstMs = 0) {
     }, wait);
   };
 }
+
+/** How long an open, untouched tab keeps background polling before pausing until the person returns. */
+export const IDLE_POLL_PAUSE_MS = 5 * 60_000;
+
+export function createPageActivity({
+  idleMs = IDLE_POLL_PAUSE_MS,
+  now = () => Date.now(),
+  isHidden = () => typeof document !== "undefined" && Boolean(document.hidden),
+} = {}) {
+  let lastInputAt = now();
+  let paused = isHidden();
+  const wakeListeners = new Set();
+
+  function active() {
+    if (isHidden() || now() - lastInputAt >= idleMs) {
+      paused = true;
+      return false;
+    }
+    return true;
+  }
+
+  function noteActivity() {
+    const wasPaused = paused || now() - lastInputAt >= idleMs;
+    lastInputAt = now();
+    if (isHidden()) {
+      paused = true;
+      return;
+    }
+    paused = false;
+    if (wasPaused) for (const listener of [...wakeListeners]) listener();
+  }
+
+  function noteVisibility() {
+    if (isHidden()) {
+      paused = true;
+      return;
+    }
+    noteActivity();
+  }
+
+  function onWake(listener) {
+    wakeListeners.add(listener);
+    return () => wakeListeners.delete(listener);
+  }
+
+  return { active, noteActivity, noteVisibility, onWake };
+}
+
+const defaultPageActivity = createPageActivity();
+
+if (typeof document !== "undefined" && typeof window !== "undefined") {
+  document.addEventListener("visibilitychange", defaultPageActivity.noteVisibility);
+  window.addEventListener("focus", defaultPageActivity.noteActivity);
+  for (const eventName of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"]) {
+    window.addEventListener(eventName, defaultPageActivity.noteActivity, { passive: true, capture: true });
+  }
+}
+
+export function pageActive() {
+  return defaultPageActivity.active();
+}
+
+export function onPageWake(listener) {
+  return defaultPageActivity.onWake(listener);
+}

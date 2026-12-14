@@ -17,3 +17,16 @@ export function runningSignature(projects) {
   }
   return rows.sort().join("\u0002");
 }
+
+/** What waits for review across projects, so the Inbox only re-reads the board when pending reviews actually changed. */
+export function pendingReviewsSignature(projects) {
+  const rows = [];
+  for (const project of projects ?? []) {
+    for (const session of project.sessions ?? []) {
+      rows.push([project.projectId, project.projectName, session.id, session.path, session.title, session.agentId, session.agentLabel,
+        session.updatedAt, session.cronTaskId, session.doneAt].map((value) => value ?? "").join("\u0001"));
+    }
+    rows.push(`project\u0001${project.projectId}\u0001${(project.sessions ?? []).length}`);
+  }
+  return rows.sort().join("\u0002");
+}

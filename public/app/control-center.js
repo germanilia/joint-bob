@@ -14,7 +14,7 @@ import { announceDoneChange } from "./optimistic-sessions.js";
 import { registerCardAction } from "./control-cards.js";
 import { openQuickNote } from "./quick-notes.js";
 import { PROJECT_COLORS } from "./session-rows.js";
-import { paced } from "./paced.js";
+import { onPageWake, paced, pageActive } from "./paced.js";
 
 let board = { cards: [], projects: [] };
 let refreshing = null;
@@ -327,12 +327,17 @@ const onChanged = paced(() => {
 }, 2_000);
 // Only a change to what runs: every read of the running list (5 s, and every notice) read the board again on every page.
 window.addEventListener("running-changed", onChanged);
-// What a running turn is doing changes all the time, so while the board is in view and something runs it is read again.
+// What a running turn is doing changes all the time, so while the board is actively viewed and something runs it is read again.
 const LIVE_REFRESH_MS = 10_000;
 setInterval(() => {
-  if (!isControlCenterOpen() || document.hidden || !board.cards.some((card) => card.column === "running")) return;
+  if (!isControlCenterOpen() || !pageActive() || !board.cards.some((card) => card.column === "running")) return;
   refreshControlCenter().catch((error) => console.warn("Could not refresh the control center", error));
 }, LIVE_REFRESH_MS);
+onPageWake(() => {
+  if (!state.authenticated) return;
+  if (isControlCenterOpen()) refreshControlCenter().catch((error) => console.warn("Could not refresh the control center", error));
+  refreshWaiting();
+});
 window.addEventListener("control-center-changed", onChanged);
 // Leaving the control center closes the conversation over it.
 window.addEventListener("app-view-changed", () => { if (!isControlCenterOpen()) closeConversationPopup(); });
