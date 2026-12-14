@@ -5,6 +5,7 @@
 import { api } from "./api.js";
 import { createAutomationTagPicker } from "./automation-tag-picker.js";
 import { createContextTab } from "./automation-context.js";
+import { CHARACTERS, renderCharacterAvatar } from "./automation-flow.js";
 import { createRunTab } from "./automation-run.js";
 import { createTriggerTab } from "./automation-trigger.js";
 import { selectProject } from "./project-selection.js";
@@ -43,7 +44,7 @@ const EXECUTION_MODES = {
 };
 const TABS = [["setup", "Setup"], ["trigger", "Trigger"], ["run", "Run"], ["context", "Context"], ["history", "History"]];
 const INPUT_KEYS = ["trigger", "executionMode", "name", "target", "context", "enabled", "tags", "model", "reasoning", "titleTemplate", "secretAccountIds", "providerProfileId", "providerPoolId", "preferredModels", "routingScope",
-  "bypassGuardian", "markForReview", "hideFromHistory", "preserveFiles", "runInWorktree", "cleanupAfterRun", "executionTarget", "autoRespond", "pauseOnFailure", "maxConcurrent", "maxQueued", "schedule", "attachments", "senders"];
+  "bypassGuardian", "markForReview", "hideFromHistory", "preserveFiles", "runInWorktree", "cleanupAfterRun", "executionTarget", "character", "plan", "autoRespond", "pauseOnFailure", "maxConcurrent", "maxQueued", "schedule", "attachments", "senders"];
 const NO_TAGS = { managedTagIds: [], manualTags: [] };
 const BADGE_TONES = { ok: "ok", succeeded: "ok", delivered: "ok", failed: "bad", refused: "bad" };
 
@@ -157,7 +158,139 @@ function createSetupTab(ctx, { onPick, onPickMode, onProject }) {
   );
   const tagField = makeNode("div", "automation-field");
   tagField.append(makeNode("span", "automation-field-label", "Tags"), tags);
-  element.append(choice, modeChoice, pair, instructionsField, titleTemplateField, tagField);
+
+  // Worker character assignment
+  let chosenCharacter = null;
+  const charCard = card("Worker character", "Shown in the Automations Flow view. Auto spreads the cast across your automations.");
+  const charPicker = makeNode("div", "automation-char-picker");
+  charPicker.setAttribute("role", "radiogroup");
+  charPicker.setAttribute("aria-label", "Worker character");
+  const charOptions = [
+    [null, "Auto", "Spread across Alex, Maya, Jonah"],
+    ...Object.entries(CHARACTERS).map(([id, info]) => [id, info.name, info.blurb]),
+  ];
+  const charButtons = charOptions.map(([id, label, blurb]) => {
+    const btn = makeNode("button", "automation-char-option");
+    btn.type = "button";
+    btn.setAttribute("role", "radio");
+    btn.dataset.testid = `automation-character-${id ?? "auto"}`;
+    if (id) btn.append(renderCharacterAvatar(id, { size: 32 }));
+    else btn.append(makeNode("span", "automation-char-auto", "✦"));
+    const copy = makeNode("span", "automation-char-copy");
+    copy.append(makeNode("b", "", label), makeNode("small", "", blurb));
+    btn.append(copy);
+    btn.addEventListener("click", () => { chosenCharacter = id; syncCharacter(); ctx.markDirty(); });
+    charPicker.append(btn);
+    return [id, btn];
+  });
+  function syncCharacter() {
+    for (const [id, btn] of charButtons) {
+      btn.classList.toggle("picked", id === chosenCharacter);
+      btn.setAttribute("aria-checked", String(id === chosenCharacter));
+    }
+  }
+  charCard.append(charPicker);
+
+  // Phase plan editor (AI split + manual editing)
+  let currentPlan = null;
+  const planCard = card("Phase plan", "Split instructions into verifiable phases. Shown as a live flow pipeline and checked by the decision model after each run.");
+  const planBar = makeNode("div", "automation-plan-bar");
+  const planBadge = makeNode("span", "aflow-plan-chip", "No plan yet");
+  planBadge.dataset.testid = "automation-plan-version";
+  const planStatus = makeNode("span", "automation-status");
+  const draftBtn = makeButton("Split into phases with AI", "automation-plan-draft", () => ctx.run(async () => {
+    const text = instructions.value.trim();
+    if (!text) { showStatus(planStatus, "Write instructions first.", "error"); return; }
+    draftBtn.disabled = true;
+    draftBtn.textContent = "Splitting…";
+    showStatus(planStatus, "");
+    try {
+      const { plan } = await api(ctx.endpoint("/plan/draft"), {
+        method: "POST",
+        body: JSON.stringify({
+          name: name.value.trim(),
+          instructions: text,
+          trigger: state.trigger,
+          projectId: state.projectId,
+          currentVersion: currentPlan?.version ?? 0,
+        }),
+      });
+      currentPlan = plan;
+      renderPhases();
+      ctx.markDirty();
+      showStatus(planStatus, `Drafted ${plan.phases.length} phases (v${plan.version}). Save to keep.`, "ok");
+    } catch (error) {
+      showStatus(planStatus, errorText(error), "error");
+    } finally {
+      draftBtn.disabled = false;
+      draftBtn.textContent = "Split into phases with AI";
+    }
+  }), "compact");
+  const addPhaseBtn = makeButton("+ Add phase", "automation-plan-add", () => {
+    const nextNum = (currentPlan?.phases?.length ?? 0) + 1;
+    if (!currentPlan) currentPlan = { version: 1, phases: [], draftedAt: null };
+    currentPlan.phases.push({ id: `phase_${nextNum}`, name: "", question: "" });
+    renderPhases();
+    ctx.markDirty();
+  }, "compact");
+  const clearPlanBtn = makeButton("Clear plan", "automation-plan-clear", () => {
+    currentPlan = null;
+    renderPhases();
+    ctx.markDirty();
+  }, "compact");
+  planBar.append(planBadge, draftBtn, addPhaseBtn, clearPlanBtn, planStatus);
+  const phasesList = makeNode("div", "automation-plan-list");
+  phasesList.dataset.testid = "automation-plan-list";
+  planCard.append(planBar, phasesList);
+
+  function slugifyPhase(label, used) {
+    const base = String(label || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").replace(/^[^a-z]+/, "") || "phase";
+    const trimmed = base.slice(0, 34);
+    if (!used.has(trimmed)) { used.add(trimmed); return trimmed; }
+    for (let i = 2; i < 100; i++) {
+      const candidate = `${trimmed}_${i}`;
+      if (!used.has(candidate)) { used.add(candidate); return candidate; }
+    }
+    const fallback = `phase_${used.size + 1}`;
+    used.add(fallback);
+    return fallback;
+  }
+
+  function renderPhases() {
+    const phases = currentPlan?.phases ?? [];
+    planBadge.textContent = phases.length ? `plan v${currentPlan.version} · ${phases.length} phase${phases.length === 1 ? "" : "s"}` : "No plan yet";
+    clearPlanBtn.hidden = !phases.length;
+    phasesList.replaceChildren();
+    phases.forEach((phase, index) => {
+      const rowEl = makeNode("div", "automation-plan-row");
+      rowEl.dataset.testid = "automation-plan-phase";
+      const num = makeNode("span", "automation-plan-num", `${index + 1}`);
+      const nameIn = makeNode("input");
+      nameIn.type = "text";
+      nameIn.maxLength = 80;
+      nameIn.placeholder = "Phase name (e.g. Run tests)";
+      nameIn.value = phase.name;
+      nameIn.dataset.testid = "automation-plan-phase-name";
+      nameIn.addEventListener("input", () => { phase.name = nameIn.value; ctx.markDirty(); });
+      const qIn = makeNode("input");
+      qIn.type = "text";
+      qIn.maxLength = 400;
+      qIn.placeholder = "Verification question (e.g. Did all tests pass?)";
+      qIn.value = phase.question;
+      qIn.dataset.testid = "automation-plan-phase-question";
+      qIn.addEventListener("input", () => { phase.question = qIn.value; ctx.markDirty(); });
+      const del = makeButton("✕", "automation-plan-phase-remove", () => {
+        currentPlan.phases.splice(index, 1);
+        if (!currentPlan.phases.length) currentPlan = null;
+        renderPhases();
+        ctx.markDirty();
+      }, "compact");
+      rowEl.append(num, nameIn, qIn, del);
+      phasesList.append(rowEl);
+    });
+  }
+
+  element.append(choice, modeChoice, pair, instructionsField, planCard, charCard, titleTemplateField, tagField);
 
   const fillProjects = () => {
     project.replaceChildren(...state.options.projects.map((option) => new Option(option.name, option.id)));
@@ -211,13 +344,35 @@ function createSetupTab(ctx, { onPick, onPickMode, onProject }) {
       modeChoice.hidden = isAssistant;
       await syncWorkspace();
       tagPicker.setValue(item?.tags ?? NO_TAGS);
+      chosenCharacter = item?.character ?? null;
+      syncCharacter();
+      currentPlan = item?.plan ? structuredClone(item.plan) : null;
+      showStatus(planStatus, "");
+      renderPhases();
       syncCopy();
     },
     read() {
       if (!name.value.trim()) throw new Error("Give the automation a name.");
       if (state.executionMode === "command" && !instructions.value.trim()) throw new Error("Enter the command or script to run.");
       if (state.executionMode !== "command" && state.trigger === "schedule" && !instructions.value.trim()) throw new Error("Say what the agent should do each time.");
-      return { name: name.value, context: instructions.value, tags: tagPicker.getValue(), titleTemplate: state.executionMode === "command" ? "" : titleTemplate.value };
+      let plan = null;
+      if (currentPlan?.phases?.length) {
+        const used = new Set();
+        const cleaned = currentPlan.phases
+          .map(p => ({ name: p.name.trim(), question: p.question.trim() }))
+          .filter(p => p.name || p.question);
+        for (const p of cleaned) {
+          if (!p.name || !p.question) throw new Error("Every phase needs both a name and a verification question.");
+        }
+        if (cleaned.length) {
+          plan = {
+            version: Math.max(1, Number(currentPlan.version) || 1),
+            draftedAt: currentPlan.draftedAt ?? null,
+            phases: cleaned.map(p => ({ id: slugifyPhase(p.name, used), name: p.name, question: p.question })),
+          };
+        }
+      }
+      return { name: name.value, context: instructions.value, tags: tagPicker.getValue(), titleTemplate: state.executionMode === "command" ? "" : titleTemplate.value, character: chosenCharacter, plan };
     },
     onTrigger() { syncCopy(); },
     onExecutionMode() { syncCopy(); },
@@ -296,13 +451,29 @@ function createHistoryTab(ctx, { onAdopt }) {
     const order = JSON.parse(item.attempts[0].preferences).map(m=>m.provider+"/"+m.modelId).join(" → ");
     return "Order · "+order+" · "+item.attempts.map(a=>a.pool+" · "+a.provider+"/"+a.model+" ("+a.reason+")").join(" → ");
   };
+  const verdictChips = (item) => {
+    const verdicts = item.planState?.verdicts;
+    if (!verdicts || !Object.keys(verdicts).length) return null;
+    const wrap = makeNode("span", "automation-history-verdicts");
+    const phases = state.item?.plan?.phases ?? [];
+    for (const [pid, v] of Object.entries(verdicts)) {
+      const label = phases.find(p => p.id === pid)?.name ?? pid;
+      const tone = v.choice === "met" ? "ok" : v.choice === "missed" ? "bad" : "warn";
+      wrap.append(makeBadge(`${label}: ${v.choice}`, tone));
+    }
+    return wrap;
+  };
   const runs = section("Runs", "automation-runs", "No runs yet.", () => history.runs, (item) => {
     const cells = [makeNode("span", "automation-history-when", formatWhen(item.dueAt)), badge(item.status), makeNode("span", "automation-history-detail", [item.error,attempts(item)].filter(Boolean).join(" · "))];
+    const chips = verdictChips(item);
+    if (chips) cells.push(chips);
     if (item.sessionId) cells.push(conversationAction(item, "automation-run-open"));
     return row(...cells);
   });
   const calls = section("Calls", "automation-calls", "No calls yet.", () => history.calls, (call) => {
     const cells = [makeNode("span", "automation-history-when", formatWhen(call.at)), badge(call.status), makeNode("span", "automation-history-detail", [call.detail,attempts(call)].filter(Boolean).join(" · "))];
+    const chips = verdictChips(call);
+    if (chips) cells.push(chips);
     if (call.sessionId) cells.push(conversationAction(call, "automation-call-open"));
     const senders = state.item.senders;
     if (call.status === "refused" && call.sender && senders && !senders.allowed.some(({ value }) => value === call.sender)) {

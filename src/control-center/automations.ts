@@ -1,6 +1,8 @@
 import type { Schedule } from "../schedule.js";
 import type { CronRun } from "../cron.js";
 import type { Webhook, WebhookDelivery } from "../webhooks.js";
+import { characterOf, type AutomationCharacter, type AutomationPlan } from "../automation-plan.js";
+import type { AutomationRunPlanState } from "../automation-plan-runs.js";
 import type { BobSchedule } from "./bob-schedules.js";
 
 /** What the Automations table lists: scheduled tasks and webhooks of the projects, and the schedules Bob owns. */
@@ -33,6 +35,16 @@ export interface AutomationRow {
   last: AutomationLast;
   /** Anyone who can see the automation may edit it. Bob's reports are listed only to their owner. */
   editable: boolean;
+  /** Resolved worker character from the cast (Alex, Maya, Jonah). */
+  character: AutomationCharacter;
+  /** Explicitly assigned character, or null when auto-assigned. */
+  characterAssigned: AutomationCharacter | null;
+  /** Versioned phase plan when drafted or edited. */
+  plan: AutomationPlan | null;
+  /** Count of currently queued or running executions. */
+  activeRuns: number;
+  /** Most recent run's live phase or evaluated phase verdicts. */
+  latestPlanState: AutomationRunPlanState | null;
   /** What the compact editor starts from. */
   edit: AutomationEdit;
 }
@@ -90,7 +102,12 @@ export function isSimpleSchedule(schedule: Schedule): boolean {
 }
 
 /** What a list says about an automation: its settings and the last thing that happened to it. */
-export type AutomationItem = Webhook & { lastDelivery: WebhookDelivery | null; lastRun: CronRun | null };
+export type AutomationItem = Webhook & {
+  lastDelivery: WebhookDelivery | null;
+  lastRun: CronRun | null;
+  activeRuns?: number;
+  latestPlanState?: AutomationRunPlanState | null;
+};
 
 function lastOfTask(task: Pick<AutomationItem, "enabled" | "lastRun">): AutomationLast {
   const run = task.lastRun;
@@ -114,6 +131,11 @@ export function scheduleRow(task: AutomationItem, context: RowContext & { nodeId
     projectId, projectName: context.projectName(projectId), projectIds: [projectId],
     nodeId: context.nodeId, nodeName: context.nodeName(context.nodeId), when: task.executionMode === "command" ? `${describeSchedule(schedule)} · command` : describeSchedule(schedule), last: lastOfTask(task),
     editable: true,
+    character: characterOf(task.id, task.character),
+    characterAssigned: task.character ?? null,
+    plan: task.plan ?? null,
+    activeRuns: task.activeRuns ?? 0,
+    latestPlanState: task.latestPlanState ?? null,
     edit: {
       kind: "schedule", prompt: task.context, frequency: schedule.frequency === "minutely" ? "daily" : schedule.frequency,
       time: clock(schedule.startHour ?? schedule.hour, schedule.minute), weekday: schedule.weekday, timezone: schedule.timezone,
@@ -139,6 +161,11 @@ export function webhookRow(hook: AutomationItem, context: RowContext & { nodeId:
     projectId: hook.target.projectId, projectName: context.projectName(hook.target.projectId), projectIds: [hook.target.projectId],
     nodeId: context.nodeId, nodeName: context.nodeName(context.nodeId), when: `${targetText(hook)} · ${senders}`, last,
     editable: true,
+    character: characterOf(hook.id, hook.character),
+    characterAssigned: hook.character ?? null,
+    plan: hook.plan ?? null,
+    activeRuns: hook.activeRuns ?? 0,
+    latestPlanState: hook.latestPlanState ?? null,
     edit: { kind: "webhook", context: hook.context },
   };
 }
@@ -153,6 +180,11 @@ export function bobRow(schedule: BobSchedule, context: Pick<RowContext, "project
     detail: schedule.report === "morning" ? "What finished overnight, what is still running, what waits for you, failed runs, spend" : "What got done today, what is still running, what waits for you, failed runs, cost by project",
     enabled: schedule.enabled, projectId: null, projectName: where, projectIds: schedule.projectIds, nodeId: context.nodeId, nodeName: context.nodeName,
     when: `Daily ${clock(schedule.hour, schedule.minute)} · Bob's chat`, last: schedule.enabled ? last : { ...last, state: "paused" }, editable: true,
+    character: characterOf(schedule.id, null),
+    characterAssigned: null,
+    plan: null,
+    activeRuns: 0,
+    latestPlanState: null,
     edit: { kind: "bob", report: schedule.report, time: clock(schedule.hour, schedule.minute), timezone: schedule.timezone },
   };
 }

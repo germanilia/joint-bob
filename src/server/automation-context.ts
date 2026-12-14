@@ -8,6 +8,8 @@ import { isHarnessId } from "../types.js";
 import { bindWebhookConversation } from "../webhook-agent.js";
 import { readWebhookMemory } from "../webhook-memory.js";
 import { resolveWebhookResources, snapshotWebhookResources, webhookResourceInstructions, type WebhookResourceSnapshot } from "../webhook-resources.js";
+import { getWebhook } from "../webhooks.js";
+import { formatPlanGuidance } from "../automation-plan.js";
 
 /**
  * The instructions that list the automation's files, tools, skills and memory, or an empty string when it has none.
@@ -20,11 +22,14 @@ export async function automationResourceContext(automationId: string, snapshot?:
   if (resourceSnapshot.ownerNodeId !== local.id || resourceSnapshot.webhookId !== automationId) throw new Error("Automation resources belong to another owner");
   const resources = await resolveWebhookResources(db, resourceSnapshot);
   const memory = resourceSnapshot.memoryEnabled ? await readWebhookMemory(automationId) : undefined;
-  return webhookResourceInstructions({
+  const resourceText = webhookResourceInstructions({
     files: resources.files.map(({ name, description, path: filePath }) => ({ name, description, path: filePath })),
     tools: resources.tools.map(({ name, description, usage, path: filePath }) => ({ name, description, usage, path: filePath })),
     skills: resources.skills, memoryPath: memory?.path, memoryCli: memory ? 'node "$JOINT_BOB_WEBHOOK_MEMORY_CLI"' : undefined,
   });
+  const hook = getWebhook(db, automationId);
+  const planGuidance = hook?.trigger === "schedule" ? formatPlanGuidance(hook.plan) : "";
+  return [resourceText, planGuidance].filter(Boolean).join("\n\n");
 }
 
 /** The automation's picked secret accounts join the conversation's own; they never replace them. */

@@ -112,6 +112,7 @@ import "./server/routes/team-hub.js";
 import "./server/routes/assistant-team-telegram.js";
 import "./server/routes/assistant-team-reports.js";
 import "./server/automation-team-reports.js";
+import "./server/automation-plan-ai.js";
 import { cleanupAbandonedByTheWayConversations } from "./server/routes/sessions.js";
 import { sweepConversationRetention } from "./server/conversation-retention.js";
 import "./server/routes/retention.js";

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.374.0 — 2026-12-14
+
+- **Automations Flow view and worker characters:** the Control Center Automations tab now offers a Flow view alongside the Table view, showing each automation as a horizontal flow lane from its trigger through its worker portrait (Alex, Maya, or Jonah — auto-assigned or picked in the editor) and planned phases to its latest outcome. Clicking any worker opens a drill-down drawer with live running instances, recent executions, per-phase verdicts, and quick links to open the conversation or re-evaluate phases.
+- **AI phase plans and decision-model evaluation:** in the automation editor's Setup tab, you can split an automation's instructions into ordered, verifiable phases with AI (or add and edit phases manually). Planned phases are passed as guidance when the automation runs, tracked conservatively while running, and checked by the decision model when a run finishes (`met`, `missed`, or `uncertain` with confidence).
+
 ## 2.373.2 — 2026-12-13
 
 - **Team answers to Telegram stay readable:** the Splinter team's expenses answer reached the group as raw markdown — `+` bullets unconverted, `\*` escapes visible — and when Telegram refused the formatted message, the retry posted the whole source text as it was. Markdown conversion now also turns `+` lists into bullets and drops the backslash escapes, and a refused formatted message falls back to plain text with the markdown markers stripped (in both the personal chat and the team outbox). Telegram-sourced requests also tell the member its answer is one chat message — short, outcome in a few sentences — with any requested report as a file, so a chat message no longer carries the whole brief.

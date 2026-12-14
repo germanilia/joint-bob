@@ -42,6 +42,8 @@ import { cronConversationReady } from "../cron.js";
 import { broadcastToProject } from "../realtime.js";
 import { exportWebhookTransfer, installWebhookTransfer, removeTransferredWebhook, webhookTransferSchema } from "../../webhook-transfer.js";
 import { isOpenWebhookRun } from "../../automation-executions.js";
+import { ensureAutomationRunPlanSchema, listAutomationRunPlanStates, mapAutomationRunPlanStates, type AutomationRunPlanState } from "../../automation-plan-runs.js";
+import { draftAutomationPlan, evaluateAutomationExecution } from "../automation-plan-ai.js";
 import { updateWebhookHistory } from "../webhook-history.js";
 import { getPersonalAssistant } from "../../personal-assistants.js";
 import { snapshotWebhookResources, listWebhookResources, saveWebhookResource, removeWebhookResource, revertWebhookResource, WebhookResourceError } from "../../webhook-resources.js";
@@ -176,6 +178,8 @@ const commandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("regenerate"), id: z.string().uuid() }).strict(),
   z.object({ action: z.literal("history"), id: z.string().uuid() }).strict(),
   z.object({ action: z.literal("run"), id: z.string().uuid() }).strict(),
+  z.object({ action: z.literal("plan-draft"), name: z.string().trim().max(120).default(""), instructions: z.string().trim().min(1).max(100_000), trigger: z.enum(["webhook", "schedule"]).default("webhook"), projectId: z.string().min(1).max(240), currentVersion: z.number().int().min(0).optional() }).strict(),
+  z.object({ action: z.literal("execution-evaluate"), id: z.string().uuid(), requestId: z.string().min(1).max(200) }).strict(),
   z.object({ action: z.literal("ready"), projectId: z.string().min(1), sessionId: z.string().min(1), engine: z.string().min(1).max(80) }).strict(),
   z.object({ action: z.literal("delete"), id: z.string().uuid(), edit: queuedEditSchema.optional() }).strict(),
   ...webhookResourceCommandSchema.options,
@@ -252,10 +256,28 @@ function assertAutomationPeerScope(db: Awaited<ReturnType<typeof clusterV2Databa
   if (command.action === "skill-inventory" || command.action === "skill-import-existing") throw new WebhookError(403, "Machine-local skill imports require a trusted twin; upload a skill or import it from Git instead");
 }
 
-/** What a list shows for one automation: its settings and the last thing that happened to it. */
-export type AutomationItem = Webhook & { lastDelivery: WebhookDelivery | null; lastRun: CronRun | null };
-export const automationItem = (db: Awaited<ReturnType<typeof clusterV2Database>>, hook: Webhook): AutomationItem =>
-  ({ ...hook, lastDelivery: webhookDeliveries(db, hook.id)[0] ?? null, lastRun: hook.trigger === "schedule" ? cronStore().history(hook.id, 1)[0] ?? null : null });
+/** What a list shows for one automation: its settings, the last thing that happened to it, active runs, and latest phase evaluation. */
+export type AutomationItem = Webhook & {
+  lastDelivery: WebhookDelivery | null;
+  lastRun: CronRun | null;
+  activeRuns: number;
+  latestPlanState: AutomationRunPlanState | null;
+};
+export const automationItem = (db: Awaited<ReturnType<typeof clusterV2Database>>, hook: Webhook): AutomationItem => {
+  ensureAutomationRunPlanSchema(db);
+  const hasExecutions = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='automation_executions'").get());
+  const activeRuns = hasExecutions
+    ? Number((db.prepare("SELECT COUNT(*) count FROM automation_executions WHERE source_id=? AND status IN ('queued','running')").get(hook.id) as { count: number } | undefined)?.count ?? 0)
+    : 0;
+  const latestPlanState = listAutomationRunPlanStates(db, hook.id, 1)[0] ?? null;
+  return {
+    ...hook,
+    lastDelivery: webhookDeliveries(db, hook.id)[0] ?? null,
+    lastRun: hook.trigger === "schedule" ? cronStore().history(hook.id, 1)[0] ?? null : null,
+    activeRuns,
+    latestPlanState,
+  };
+};
 
 /** A scheduled automation runs the way a scheduled task always did, so it is held to the same checks before it is saved. */
 async function checkSchedule(input: WebhookInput, ownerNodeId: string): Promise<{ engine: string | null }> {
@@ -307,6 +329,15 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
   if (command.action === "ready") {
     if (!await getProject(command.projectId)) throw new WebhookError(404, "Project not found");
     return { ready: await cronConversationReady(command.projectId, command.sessionId, command.engine) };
+  }
+  if (command.action === "plan-draft") {
+    if (!await getProject(command.projectId)) throw new WebhookError(404, "Project not found on this machine");
+    try {
+      const plan = await draftAutomationPlan({ name: command.name, instructions: command.instructions, trigger: command.trigger, projectId: command.projectId, currentVersion: command.currentVersion });
+      return { plan };
+    } catch (error) {
+      throw new WebhookError(503, error instanceof Error ? error.message : "Could not draft phase plan");
+    }
   }
   if (command.action === "options") {
     const installed = listHarnesses().filter(({ runtime }) => runtime);
@@ -446,11 +477,42 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
     const {turnAttempts} = await import("../../provider-profiles/pool-health.js");
     const {ensureAutomationExecutionSchema} = await import("../../automation-executions.js");
     ensureAutomationExecutionSchema(db);
+    ensureAutomationRunPlanSchema(db);
+    const execRows = db.prepare(`SELECT id, request_id requestId, session_id sessionId, engine, status, error, accepted_at acceptedAt, started_at startedAt, finished_at finishedAt
+      FROM automation_executions WHERE source_id=? ORDER BY accepted_at DESC LIMIT 25`).all(command.id) as Array<{
+      id: string; requestId: string; sessionId: string | null; engine: string | null; status: string; error: string | null; acceptedAt: string; startedAt: string | null; finishedAt: string | null;
+    }>;
+    const planStates = mapAutomationRunPlanStates(db, execRows.map(r => r.requestId));
+    const executions = execRows.map(row => ({
+      ...row,
+      attempts: turnAttempts(row.requestId),
+      planState: planStates.get(row.requestId) ?? null,
+    }));
     const calls=webhookDeliveries(db,command.id).map(call=>{
-      const row=db.prepare("SELECT request_id FROM automation_executions WHERE source_id=? AND session_id=? ORDER BY accepted_at DESC LIMIT 1").get(command.id,call.sessionId);
-      return row ? {...call,attempts:turnAttempts(String(row.request_id))} : call;
+      const row=db.prepare("SELECT request_id FROM automation_executions WHERE source_id=? AND session_id=? ORDER BY accepted_at DESC LIMIT 1").get(command.id,call.sessionId) as { request_id: string } | undefined;
+      return row ? {...call, requestId: row.request_id, attempts: turnAttempts(String(row.request_id)), planState: planStates.get(String(row.request_id)) ?? null} : call;
     });
-    return {calls,runs:cronStore().history(command.id).map(run=>({...run,attempts:turnAttempts(run.id)}))};
+    return {
+      calls,
+      runs: cronStore().history(command.id).map(run=>({...run, attempts: turnAttempts(run.id), planState: planStates.get(run.id) ?? null})),
+      executions,
+    };
+  }
+  if (command.action === "execution-evaluate") {
+    const hook = getWebhook(db, command.id)!;
+    if (!hook.plan?.phases.length) throw new WebhookError(400, "This automation has no phase plan to evaluate");
+    const { ensureAutomationExecutionSchema } = await import("../../automation-executions.js");
+    ensureAutomationExecutionSchema(db);
+    const row = db.prepare("SELECT request_id requestId, project_id projectId, engine, session_id sessionId, status, error FROM automation_executions WHERE source_id=? AND request_id=?").get(hook.id, command.requestId) as {
+      requestId: string; projectId: string; engine: string | null; sessionId: string | null; status: string; error: string | null;
+    } | undefined;
+    if (!row) throw new WebhookError(404, "Execution not found");
+    const planState = await evaluateAutomationExecution({
+      requestId: row.requestId, automationId: hook.id, projectId: row.projectId, engine: row.engine, sessionId: row.sessionId, status: row.status, error: row.error, plan: hook.plan,
+    });
+    if (!planState) throw new WebhookError(503, "Decision model is unavailable for phase evaluation");
+    broadcastToProject(hook.target.projectId, { type: "automationsChanged" });
+    return { planState };
   }
   if (command.action === "run") {
     const hook = getWebhook(db, command.id)!;
@@ -579,7 +641,8 @@ export async function dispatchAutomationCommand(nodeId: string | undefined, comm
   if (!peer) throw new WebhookError(403, "Webhook owner is unavailable or does not share this project");
   if (projectId && !isTrustedTwin(await clusterV2Database(), local.id, nodeId) && !(await listRuntimePeers(projectId)).some(candidate => candidate.id === nodeId)) throw new WebhookError(403, "Webhook project is not shared with this machine");
   const timeout = timeoutMs ?? (isWebhookResourceCommand(command) || command.action === "transfer" || command.action === "install-transfer" ? 210_000
-    : command.action === "profiles" && command.models ? 30_000 : 10_000);
+    : command.action === "plan-draft" ? 60_000
+    : command.action === "execution-evaluate" || (command.action === "profiles" && command.models) ? 30_000 : 10_000);
   return signedAutomationFetch(peer, command, timeout);
 }
 
@@ -616,6 +679,19 @@ app.get("/api/automations/projects", handle(async (request, response) => {
 }));
 app.get("/api/automations/projects/:projectId/sessions", handle(async (request, response) => {
   response.json(await route(request, response, commandSchema.parse({ action: "sessions", projectId: request.params.projectId })));
+}));
+app.post("/api/automations/plan/draft", handle(async (request, response) => {
+  const body = z.object({
+    name: z.string().trim().max(120).default(""),
+    instructions: z.string().trim().min(1).max(100_000),
+    trigger: z.enum(["webhook", "schedule"]).default("webhook"),
+    projectId: z.string().min(1).max(240),
+    currentVersion: z.number().int().min(0).optional(),
+  }).strict().parse(request.body);
+  response.json(await route(request, response, { action: "plan-draft", ...body }));
+}));
+app.post("/api/automations/:id/executions/:requestId/evaluate", handle(async (request, response) => {
+  response.json(await route(request, response, { action: "execution-evaluate", id: z.string().uuid().parse(request.params.id), requestId: z.string().min(1).max(200).parse(request.params.requestId) }));
 }));
 app.get("/api/automations", handle(async (request, response) => {
   response.json(await route(request, response, { action: "list" }));

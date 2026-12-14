@@ -3,6 +3,7 @@
 // Scheduled tasks and webhooks are automations with their own full editor (automation-editor.js); Bob reports keep a compact form here.
 import { api } from "./api.js";
 import { closeAutomationEditor, mountAutomationEditor, openAutomationEditor } from "./automation-editor.js";
+import { createAutomationFlowView, renderCharacterAvatar } from "./automation-flow.js";
 import { isControlCenterOpen, saveControlCenter, refreshControlCenter } from "./control-center.js";
 import { createControlViewElement, registerControlView, showControlView } from "./control-views.js";
 import { setMobileView } from "./layout.js";
@@ -22,6 +23,8 @@ let data = { rows: [], projects: [], errors: [], notices: [], conflicts: [], tim
 let loading = null;
 let filterKey = "";
 let liveFilterStale = false;
+const VIEW_STORAGE_KEY = "jb.automations.view";
+let viewMode = localStorage.getItem(VIEW_STORAGE_KEY) === "flow" ? "flow" : "table";
 
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const testid = (node, id) => { node.dataset.testid = id; return node; };
@@ -61,7 +64,19 @@ head.append(heading, headButtons);
 const bar = makeNode("div", "control-bar");
 const filters = testid(makeNode("div", "control-filters"), "control-automations-filters");
 filters.setAttribute("aria-label", "Filter by project");
-bar.append(filters);
+const viewSwitch = makeNode("div", "automations-view-switch");
+viewSwitch.setAttribute("role", "tablist");
+viewSwitch.setAttribute("aria-label", "Automations view");
+const tableViewBtn = makeNode("button", "control-chip", "Table");
+tableViewBtn.type = "button";
+tableViewBtn.dataset.testid = "automations-view-table";
+const flowViewBtn = makeNode("button", "control-chip", "Flow");
+flowViewBtn.type = "button";
+flowViewBtn.dataset.testid = "automations-view-flow";
+tableViewBtn.addEventListener("click", () => setViewMode("table"));
+flowViewBtn.addEventListener("click", () => setViewMode("flow"));
+viewSwitch.append(tableViewBtn, flowViewBtn);
+bar.append(filters, viewSwitch);
 
 // What could not be read: one line naming the machines or projects, the full messages under Details.
 const problems = testid(makeNode("details", "automations-problems"), "automations-problems");
@@ -117,7 +132,39 @@ table.append(columns, list, pager);
 
 const form = testid(makeNode("form", "automations-form"), "automation-form");
 form.hidden = true;
-root.append(head, bar, problems, notices, table, form);
+const flowView = createAutomationFlowView({
+  onEdit: (row) => editRow(row),
+  onRun: (row) => runNow(row),
+  onRefresh: () => load(),
+});
+root.append(head, bar, problems, notices, table, flowView.element, form);
+
+function syncViewMode() {
+  tableViewBtn.classList.toggle("active", viewMode === "table");
+  flowViewBtn.classList.toggle("active", viewMode === "flow");
+  tableViewBtn.setAttribute("aria-selected", String(viewMode === "table"));
+  flowViewBtn.setAttribute("aria-selected", String(viewMode === "flow"));
+  if (!form.hidden) return;
+  table.hidden = viewMode !== "table";
+  flowView.element.hidden = viewMode !== "flow";
+}
+
+function setViewMode(next) {
+  viewMode = next;
+  localStorage.setItem(VIEW_STORAGE_KEY, next);
+  syncViewMode();
+  if (viewMode === "flow") flowView.render(visibleRows());
+  else fitted.reload();
+}
+
+async function runNow(row) {
+  try {
+    const query = row.nodeId && row.nodeId !== state.localNodeId ? `?nodeId=${encodeURIComponent(row.nodeId)}` : "";
+    await api(`/api/automations/${encodeURIComponent(row.id)}/run${query}`, { method: "POST", body: "{}" });
+    toast(`Started ${row.name}`);
+    await load();
+  } catch (error) { toast.error(error.message); }
+}
 
 // ── The table ─────────────────────────────────────────────────────────────────────────────────────────
 
@@ -157,7 +204,11 @@ function renderRow(row) {
   toggle.addEventListener("click", () => change(toggle, () => api(`${BASE}/${row.kind}/${row.id}/enabled`, { method: "PUT", body: JSON.stringify({ enabled: !row.enabled }) })));
 
   const name = makeNode("span", "automation-name");
-  name.append(testid(makeNode("strong", "", row.name), "automation-name"));
+  const nameLine = makeNode("span", "automation-name-line");
+  if (row.character) nameLine.append(renderCharacterAvatar(row.character, { size: 22, running: (row.activeRuns ?? 0) > 0 || row.last?.state === "running" }));
+  nameLine.append(testid(makeNode("strong", "", row.name), "automation-name"));
+  if (row.plan?.phases?.length) nameLine.append(makeNode("span", "aflow-plan-chip compact", `v${row.plan.version} · ${row.plan.phases.length}p`));
+  name.append(nameLine);
   if (row.detail) name.append(makeNode("small", "", row.detail));
 
   const project = makeNode("span", "automation-project");
@@ -232,7 +283,10 @@ function paint(page = "first") {
   renderFilters();
   renderProblems(data.errors);
   renderNotices(data.notices, data.conflicts);
-  handle.setBadge(visibleRows().length);
+  const rows = visibleRows();
+  handle.setBadge(rows.length);
+  syncViewMode();
+  if (viewMode === "flow") { flowView.render(rows); return; }
   return page === "first" ? fitted.first() : fitted.reload();
 }
 
@@ -272,7 +326,7 @@ function select(options, value) {
 
 function closeForm() {
   form.hidden = true;
-  table.hidden = false;
+  syncViewMode();
   form.replaceChildren();
 }
 
@@ -338,6 +392,7 @@ function openForm(row) {
     } catch (failure) { error.textContent = failure.message; } finally { save.disabled = false; }
   };
   table.hidden = true;
+  flowView.element.hidden = true;
   form.hidden = false;
   controls.name.focus();
 }
