@@ -2,7 +2,7 @@
 // board's project filter and pages instead of scrolling. Toggling and deleting go through /api/control-center/automations.
 // Scheduled tasks and webhooks are automations with their own full editor (automation-editor.js); Bob reports keep a compact form here.
 import { api } from "./api.js";
-import { closeAutomationEditor, mountAutomationEditor, openAutomationEditor } from "./automation-editor.js";
+import { closeAutomationEditor, mountAutomationEditor, openAutomationEditor, prefetchAutomationOptions } from "./automation-editor.js";
 import { createAutomationFilters, createAutomationFlowView, renderCharacterAvatar } from "./automation-flow.js";
 import { isControlCenterOpen, saveControlCenter, refreshControlCenter } from "./control-center.js";
 import { createControlViewElement, registerControlView, showControlView } from "./control-views.js";
@@ -342,11 +342,10 @@ function closeForm() {
   form.replaceChildren();
 }
 
-/** Scheduled tasks and webhooks open in the full editor; the table row only knows the id, so the automation is read from its machine. */
-async function openAutomation(row) {
+/** Scheduled tasks and webhooks open in the full editor at once; it reads the automation from its machine behind a spinner. */
+function openAutomation(row) {
   const nodeId = row.nodeId && row.nodeId !== state.localNodeId ? row.nodeId : "";
-  const { automations } = await api(`/api/automations${nodeId ? `?nodeId=${encodeURIComponent(nodeId)}` : ""}`);
-  await openAutomationEditor({ item: automations.find((automation) => automation.id === row.id), nodeId });
+  return openAutomationEditor({ id: row.id, name: row.name, nodeId });
 }
 
 function editRow(row) {
@@ -427,6 +426,7 @@ const handle = registerControlView({
   id: "automations", title: "Automations", order: 10, element: root,
   onShow() {
     if (root.classList.contains("editing")) return;
+    prefetchAutomationOptions();
     closeForm();
     load().catch((error) => toast.error(error.message));
   },
@@ -435,6 +435,7 @@ const handle = registerControlView({
 mountAutomationEditor({
   host: root,
   onClose: () => {
+    prefetchAutomationOptions();
     window.dispatchEvent(new CustomEvent("automation-editor-closed"));
     load().catch((error) => toast.error(error.message));
   },
