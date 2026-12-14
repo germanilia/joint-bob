@@ -19,7 +19,7 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
   const r=JSON.parse(line);
   if(r.method==='initialize')return process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:r.id,result:{protocolVersion:1}})+'\\n');
   if(!fs.existsSync(path.join(process.env.HOME,'signed-in')))return process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:r.id,error:{code:-32000,message:'Authentication required'}})+'\\n');
-  const model={id:'model',name:'Model',type:'select',currentValue:'account-model',options:[{value:'account-model',name:'Account model'}]};
+  const model={id:'model',name:'Model',type:'select',currentValue:'gemini-account',options:[{value:'gemini-account',name:'Account model'}]};
   const level={id:'thought_level',name:'Thinking Level',type:'select',currentValue:'high',options:['low','medium','high','xhigh'].map(value=>({value,name:value}))};
   process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:r.id,result:{sessionId:'s',configOptions:[model,level]}})+'\\n');
 }).on('close',()=>process.exit(0));
@@ -43,7 +43,7 @@ test("A node that signs in to Antigravity only through a profile still lists the
       await mkdir(antigravityProfileHome(profile), { recursive: true });
       await writeFile(path.join(antigravityProfileHome(profile), "signed-in"), "x");
       const signedIn = await antigravityModels();
-      assert.deepEqual(signedIn.map((model) => model.id), ["default", "account-model"], "the failed lookup was not pinned");
+      assert.deepEqual(signedIn.map((model) => model.id), ["default", "gemini-account"], "the failed lookup was not pinned");
       assert.deepEqual(signedIn[1].thinkingLevels, ["low", "medium", "high"]);
     });
   } finally {

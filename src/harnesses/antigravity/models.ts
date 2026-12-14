@@ -1,3 +1,4 @@
+import { isAntigravityGoogleModel } from "./model-policy.js";
 import os from "node:os";
 import { currentRuntime, runtimeHome } from "../../account-runtime.js";
 import { actingAccount } from "../../account-context.js";
@@ -40,7 +41,8 @@ export function antigravityConfigOptions(value: unknown): SelectOption[] {
 function modelOption(options: SelectOption[]): SelectOption {
   const model = options.find((option) => option.id === "model");
   if (!model) throw new Error("Antigravity ACP did not advertise model selection");
-  return model;
+  const choices = model.options.filter(choice => isAntigravityGoogleModel(choice.value));
+  return { ...model, options: choices };
 }
 
 function effortOption(options: SelectOption[]): SelectOption | undefined {
@@ -49,6 +51,7 @@ function effortOption(options: SelectOption[]): SelectOption | undefined {
 
 export function antigravityModelsFromOptions(raw: unknown): HarnessModel[] {
   const options = antigravityConfigOptions(raw), models = modelOption(options), effort = effortOption(options);
+  if (!models.options.length) return [];
   const discovered = effort ? effort.options.map((choice) => choice.value.toLowerCase()).filter((item) => antigravityThinkingLevels.includes(item)) : [];
   const thinkingLevels = discovered.length ? discovered : ["medium"];
   return [
@@ -66,12 +69,14 @@ function nativeLevel(selected: string, option: SelectOption): string {
 export async function applyAntigravitySettings(connection: Rpc, sessionId: string, raw: unknown, settings: HarnessModelSettings): Promise<SelectOption[]> {
   let options = antigravityConfigOptions(raw);
   const model = modelOption(options);
-  if (settings.modelId !== "default") {
-    if (!model.options.some((choice) => choice.value === settings.modelId)) throw new Error(`Antigravity does not offer model ${settings.modelId}`);
-    if (model.currentValue !== settings.modelId) {
-      const updated = object(await connection.request("session/set_config_option", { sessionId, configId: model.id, value: settings.modelId }), "model selection response");
-      options = antigravityConfigOptions(updated.configOptions);
-    }
+  if (!model.options.length) throw new Error("Antigravity offers no Google models");
+  const selectedModel = settings.modelId === "default"
+    ? model.options.find(choice => choice.value === model.currentValue) ?? model.options[0]
+    : model.options.find(choice => choice.value === settings.modelId);
+  if (!selectedModel) throw new Error(`Antigravity does not offer model ${settings.modelId}`);
+  if (model.currentValue !== selectedModel.value) {
+    const updated = object(await connection.request("session/set_config_option", { sessionId, configId: model.id, value: selectedModel.value }), "model selection response");
+    options = antigravityConfigOptions(updated.configOptions);
   }
   const effort = effortOption(options);
   if (effort) {
@@ -83,6 +88,7 @@ export async function applyAntigravitySettings(connection: Rpc, sessionId: strin
   } else if (settings.reasoning !== "medium") {
     throw new Error("This Antigravity model does not expose a separate thinking-level option");
   }
+  if (modelOption(options).currentValue !== selectedModel.value) throw new Error(`Antigravity did not select ${selectedModel.value}`);
   return options;
 }
 

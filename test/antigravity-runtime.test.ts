@@ -32,10 +32,10 @@ if(args[0]==='acp'&&args[1]==='--help'){process.stdout.write('agy acp\\n');proce
 assert.ok(args[0]==='acp');
 const send=value=>process.stdout.write(JSON.stringify(value)+'\\n');
 const config=()=>[
-{id:'model',name:'Model',type:'select',currentValue:model,options:[{value:'model-a',name:'Model A'},{value:'model-b',name:'Model B'}]},
+{id:'model',name:'Model',type:'select',currentValue:model,options:[{value:'gemini-a',name:'Model A'},{value:'gemini-b',name:'Model B'}]},
 {id:'thought_level',name:'Thinking Level',type:'select',currentValue:effort,options:[{value:'low',name:'Low'},{value:'medium',name:'Medium'},{value:'high',name:'High'}]},
 ];
-let model='model-a',effort='medium',sessionId=path.basename(process.env.HOME)==='antigravity-home'?'native-'+path.basename(path.dirname(process.env.HOME)):'native-antigravity-1',promptId;
+let model='gemini-a',effort='medium',sessionId=path.basename(process.env.HOME)==='antigravity-home'?'native-'+path.basename(path.dirname(process.env.HOME)):'native-antigravity-1',promptId;
 require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
 const request=JSON.parse(line),reply=result=>send({jsonrpc:'2.0',id:request.id,result});
 if(request.id==='permission'){
@@ -130,14 +130,14 @@ test("Google Antigravity ACP readiness, model selection, native session and tran
     assert.deepEqual(await runtime.readiness(root), []);
     assert.deepEqual(await runtime.signInProblems(), []);
     session = await runtime.open({ projectId: project.id, cwd: root, sessionId: "antigravity-test" });
-    await assert.rejects(session.configure({ provider: "antigravity", modelId: "model-b", reasoning: "xhigh" }), /thinking level is not supported/);
-    await session.configure({ provider: "antigravity", modelId: "model-b", reasoning: "high" });
+    await assert.rejects(session.configure({ provider: "antigravity", modelId: "gemini-b", reasoning: "xhigh" }), /thinking level is not supported/);
+    await session.configure({ provider: "antigravity", modelId: "gemini-b", reasoning: "high" });
     const deltas: string[] = [];
     session.subscribe((event) => { if (event.type === "textDelta") deltas.push(String(event.text)); });
     await session.prompt({ text: "hello", images: [{ data: "Zml4dHVyZQ==", mimeType: "image/png" }] });
 
     assert.deepEqual(deltas, ["Antigravity reply"]);
-    assert.deepEqual(session.status().model, { provider: "antigravity", id: "model-b", label: "Model B" });
+    assert.deepEqual(session.status().model, { provider: "antigravity", id: "gemini-b", label: "Model B" });
     assert.equal(session.status().thinkingLevel, "high");
     const stored = await readAntigravitySession(session.file!.replace(/^antigravity:/, ""));
     assert.equal(stored.nativeSessionId, "native-antigravity-1");
