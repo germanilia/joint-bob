@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.377.2 — 2026-12-14
+
+- **Pages load faster over a slow connection:** Lists, settings and other answers the app reads are now sent compressed. On relay.dev.contigos.ai the board was 3.1 MB and a project's conversation list 2 MB, sent uncompressed. At the 100–200 KB/s a laptop got to that machine, the board took a minute to arrive, and Settings, the automation editor and every other request of the page waited behind it for 4–10 s. The same three answers that took 5.2 MB now take about 0.9 MB.
+
 ## 2.377.1 — 2026-12-14
 
 - **Opening an automation shows a spinner at once and is faster:** clicking an automation in the list used to wait for the whole list to load again with nothing on screen, then showed a small "Loading" line and a half-empty form for a moment. The editor now opens right away with the automation's name and a spinner, and shows the form only once it is filled. The list also reads the machine's harnesses and models while it is on screen, so opening an automation within a minute no longer waits about two seconds for those checks.
