@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.376.4 — 2026-12-14
+
+- Fixed a team chief losing its team tools when a subscription pool moved its turn to another agent (for example from Pi to Antigravity after a usage limit). The chief answered that its tools were not loaded and could not delegate to another team; it now keeps every team tool on the agent that runs the turn.
+
 ## 2.376.3 — 2026-12-14
 
 - Workspaces can reopen while a peer is offline. Cleanup still waits for every peer.

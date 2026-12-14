@@ -62,10 +62,11 @@ async function context(identity:McpAgentIdentity,live:boolean):Promise<TeamAssig
  if(!conversation)throw new TeamError('Live team member context required',403);
  const db=await assignmentDatabase(),team=await getTeam(conversation.teamId);
  // Listing happens while the runtime opens the session, before promptStarted. A running durable turn already exists then.
+ // The turn keeps the topic of the engine the conversation started on; a pool may run it on another harness, whose token names that one.
  const requestId=runningPromptRequestId(identity.projectId,identity.conversationId);
  const rows=db.prepare(`SELECT a.record FROM assistant_team_assignments a JOIN personal_assistant_turns t ON t.request_id=a.request_id
  JOIN assistant_team_agents g ON g.assistant_id=t.assistant_id AND g.team_id=a.team_id
- WHERE a.team_id=? AND g.role=? AND t.status='running' AND t.topic_id=?`).all(team.id,conversation.role,`${identity.engine}:${identity.conversationId}`);
+ WHERE a.team_id=? AND g.role=? AND t.status='running' AND t.topic_id=?`).all(team.id,conversation.role,`${conversation.engine}:${identity.conversationId}`);
  const a=rows.map(r=>JSON.parse(r.record as string) as TeamAssignment).find(a=>requestId?a.requestId===requestId:!live&&teamDispatchActive(a.id));
  if(!a||(!requestId&&!teamDispatchActive(a.id))||!['queued','running'].includes(a.state)||![a.requestedBy,await memberOwner(team.id,a.role)].includes(identity.account.accountId))throw new TeamError('Live team member context required',403);
  await requireTeamExecution(a.teamId,a.requestedBy);return a;
