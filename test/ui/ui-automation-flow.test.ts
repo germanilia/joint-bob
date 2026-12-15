@@ -115,6 +115,15 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
       latestPlanState: { verdicts: { test: { choice: ["uncertain", "missed", "met"][index], confidence: .66 } } },
       activeRuns: index === 2 ? 3 : 0,
     }));
+    const builtIn = { automatic: true, draftedAt: null, phases: ["accepted", "started", "completed"].map(id => ({ id, name: id })) };
+    view.render([
+      { ...rows[0], plan: builtIn },
+      { ...rows[1], plan: builtIn, latestExecution: { status: "failed", startedAt: "2026-12-15", finishedAt: "2026-12-15" } },
+      { ...rows[0], kind: "webhook", plan: builtIn },
+      { ...rows[0], plan: builtIn, activeRuns: 1, last: { state: "running" }, latestExecution: { status: "running", startedAt: "2026-12-15" } },
+    ]);
+    const stages = Array.from(view.element.querySelectorAll(".aflow-lane"), lane =>
+      Array.from(lane.querySelectorAll(".aflow-phase .cluster-badge"), badge => badge.textContent));
     view.render(rows);
     const filters = createAutomationFilters(() => {});
     filters.render(rows);
@@ -138,13 +147,19 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
     }
     view.element.remove();
     return {
-      widths,
+      stages, widths,
       matches,
       stats: Array.from(filters.element.querySelectorAll(".aflow-stat"), (n: Element) => n.textContent),
       checks: Array.from(view.element.querySelectorAll(".aflow-verdict"), (n: Element) => n.textContent),
       outcomes: Array.from(view.element.querySelectorAll(".aflow-outcome .cluster-badge"), (n: Element) => n.textContent),
     };
   });
+  assert.deepEqual(example.stages, [
+    ["Completed", "Completed", "Completed"],
+    ["Completed", "Completed", "Failed"],
+    [],
+    ["Completed", "Running", "Pending"],
+  ]);
   for (const row of example.widths.flat()) {
     assert.ok(row.overflow <= 1 && row.nameHeight <= 60, JSON.stringify(row));
   }

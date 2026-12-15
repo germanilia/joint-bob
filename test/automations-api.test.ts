@@ -200,6 +200,11 @@ test("command automations execute shell commands on schedule and webhook trigger
     }
     assert.equal(schedRun?.status, "succeeded", JSON.stringify(schedRun));
     assert.equal(schedRun?.sessionId, null);
+    const flow = await api<{ rows: Array<{ id: string; latestExecution?: { status: string; startedAt: string; finishedAt: string } }> }>(
+      node, session, "GET", "/control-center/automations");
+    const execution = flow.body.rows.find(row => row.id === sched.body.automation.id)?.latestExecution;
+    assert.equal(execution?.status, "succeeded");
+    assert.ok(execution.startedAt && execution.finishedAt);
     assert.equal(await readFile(schedOut, "utf8"), `schedule:${projectId}`);
 
     // 2. Webhook command automation (success + payload via stdin)

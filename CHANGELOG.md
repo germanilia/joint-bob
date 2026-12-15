@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.14 — 2026-12-15
+
+- Automation Flow shows execution stage labels directly on each worker row. Successful scheduled commands show all three stages as completed.
+
 ## 2.378.13 — 2026-12-15
 
 - When the model Bob Auto chose runs out of usage, such as Z.ai's weekly or monthly limit, the turn moves to the next model Bob Auto can use in the same pool instead of stopping with the 429 error.

@@ -253,7 +253,10 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     // 3. Phase pipeline
     const pipeline = makeNode("div", "aflow-pipeline");
     const phases = row.plan?.phases ?? [];
-    const latest = usesExecutionStages(row) ? null : row.latestPlanState;
+    const builtIn = usesExecutionStages(row);
+    // Older owners report the schedule outcome only. Webhook delivery never proves execution.
+    const latest = builtIn ? row.latestExecution ??
+      (row.kind === "schedule" && row.last?.state === "ok" ? { status: "succeeded" } : null) : row.latestPlanState;
     if (phases.length) {
       phases.forEach((phase, index) => {
         if (index > 0) pipeline.append(makeNode("span", "aflow-arrow small", "→"));
@@ -265,7 +268,8 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
         step.dataset.phaseId = phase.id;
         step.title = verdict ? phaseReason(verdict) : phase.question;
         step.append(makeNode("span", "aflow-phase-name", `${index + 1}. ${phase.name}`));
-        if (activeHere) step.append(makeBadge("here now", "ok"));
+        if (builtIn && latest) step.append(stageBadge(latest, phase.id));
+        else if (activeHere) step.append(makeBadge("here now", "ok"));
         else if (verdict) step.append(verdictPill(verdict));
         step.addEventListener("click", (event) => { event.stopPropagation(); selectRow(row, latest?.requestId); });
         pipeline.append(step);
@@ -365,13 +369,15 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     }
   }
 
-  function executionStages(exec) {
-    if (!exec) return null;
-    const met = { choice: "met", confidence: 1 };
-    const verdicts = { accepted: met };
-    if (exec.startedAt) verdicts.started = met;
-    if (exec.finishedAt) verdicts.completed = exec.status === "succeeded" ? met : { choice: "missed", confidence: 1 };
-    return { currentPhaseId: exec.status === "running" ? "started" : null, currentConfidence: 1, verdicts };
+  function stageBadge(exec, id) {
+    if (id === "accepted" || exec.status === "succeeded") return makeBadge("Completed", "ok");
+    if (id === "started") {
+      if (exec.status === "running") return makeBadge("Running", "ok");
+      if (exec.startedAt) return makeBadge("Completed", "ok");
+      return makeBadge(exec.status === "queued" ? "Queued" : "Not started", "");
+    }
+    if (!exec.finishedAt) return makeBadge("Pending", "");
+    return makeBadge(exec.status[0].toUpperCase() + exec.status.slice(1), exec.status === "failed" ? "error" : "");
   }
 
   function renderDrawer(row) {
@@ -400,7 +406,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     const executions = drawerHistory?.executions ?? [];
     const activeExec = executions.find(e => e.requestId === selectedExecId) ?? null;
     const builtIn = usesExecutionStages(row);
-    const planState = builtIn ? executionStages(activeExec) : activeExec ? activeExec.planState : row.latestPlanState;
+    const planState = builtIn ? null : activeExec ? activeExec.planState : row.latestPlanState;
 
     // Phases checklist
     const phaseSection = makeNode("section", "aflow-drawer-section");
@@ -421,8 +427,8 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
         const here = (activeExec ? (activeExec.status === "running" || activeExec.status === "queued") : running) && planState?.currentPhaseId === phase.id;
         const top = makeNode("div", "aflow-drawer-phase-top");
         top.append(makeNode("strong", "", phase.name));
-        if (here) top.append(makeBadge("Active", "ok"));
-        else if (builtIn && verdict) top.append(verdict.choice === "met" ? makeBadge("Completed", "ok") : makeBadge(activeExec.status, activeExec.status === "failed" ? "error" : ""));
+        if (builtIn && activeExec) top.append(stageBadge(activeExec, phase.id));
+        else if (here) top.append(makeBadge("Active", "ok"));
         else if (verdict) top.append(verdictPill(verdict));
         else top.append(makeBadge("not evaluated", ""));
         li.append(top, makeNode("small", "", phase.question));
