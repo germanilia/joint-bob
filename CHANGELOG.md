@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.378.19 — 2026-12-15
+
+- Isolated conversations have up to two minutes to open. Startup errors now distinguish a slow connection from a missing queue acknowledgement.
+- Automation Flow shows a startup failure once and marks the affected phases as not started.
+
 ## 2.378.18 — 2026-12-15
 
 - Automations now show in-app alerts for failed or interrupted runs and separate warnings for possible gaps. Use Review to open the run or Step alerts to mute them on this browser.

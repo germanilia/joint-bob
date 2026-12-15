@@ -122,7 +122,7 @@ test("a timed-out automation waits for chat setup before deleting its worktree",
   const realTimeout = setTimeout;
   let expireStartup: (() => void) | undefined;
   context.mock.method(globalThis, "setTimeout", (callback, delay, ...args) => {
-    if (delay === 30_000) expireStartup ??= () => callback(...args);
+    if (delay === 120_000) expireStartup ??= () => callback(...args);
     return realTimeout(callback, delay, ...args);
   });
   const connection = once(webSocketServer, "connection");
@@ -132,7 +132,7 @@ test("a timed-out automation waits for chat setup before deleting its worktree",
     folder = worktree!.path;
     return queueConversationPrompt({ projectId: project.id, engine: "pi", sessionId, worktreeId: worktree!.id,
       message: "Do not start", requestId: randomUUID(), label: "Webhook", until: "completed" }).finally(() => { promptSettled = true; });
-  }), /Webhook conversation did not start within 30 seconds/);
+  }), /Webhook conversation did not become ready within 120 seconds/);
   try {
     const [socket] = await Promise.race([connection, done.then(() => assert.fail("automation failed before connecting"))]);
     await Promise.race([enteringMarker.promise, done.then(() => assert.fail("automation failed before writing its marker"))]);

@@ -195,7 +195,7 @@ export function webhookRow(hook: AutomationItem, context: RowContext & { nodeId:
     characterAssigned: hook.character ?? null,
     plan: flowPlan(hook),
     activeRuns: hook.activeRuns ?? 0,
-    latestExecution: last.state === "ok" ? hook.latestExecution : undefined,
+    latestExecution: last.state === "ok" || last.state === "failed" && hook.latestExecution?.status === "failed" ? hook.latestExecution : undefined,
     recentIssues: hook.recentIssues,
     latestPlanState: hook.latestPlanState ?? null,
     edit: { kind: "webhook", context: hook.context },

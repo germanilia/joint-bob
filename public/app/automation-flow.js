@@ -139,6 +139,7 @@ function verdictPill(verdict) {
   return pill;
 }
 
+const failedBeforeStart = exec => exec?.status === "failed" && exec.startedAt === null;
 const usesExecutionStages = row => row.plan?.automatic && !row.plan.draftedAt;
 const isRunning = (row) => (row.activeRuns ?? 0) > 0 || row.last?.state === "running";
 
@@ -161,12 +162,12 @@ export function createAutomationFilters(onChange) {
   const element = makeNode("div", "aflow-summary");
   element.setAttribute("role", "group");
   element.setAttribute("aria-label", "Filter automations by status");
-  const hasCheck = choice => row => !usesExecutionStages(row)
+  const hasCheck = choice => row => !usesExecutionStages(row) && !failedBeforeStart(row.latestExecution)
     && row.plan?.phases.some(phase => row.latestPlanState?.verdicts?.[phase.id]?.choice === choice);
   const options = [
     ["Workers", () => true, ""],
     ["Running now", isRunning, "live"],
-    ["Failures", row => row.last?.state === "failed", "error"],
+    ["Failures", row => row.last?.state === "failed" || row.latestExecution?.status === "failed", "error"],
     ["Possible gaps", hasCheck("missed"), "warn"],
     ["Unverified", hasCheck("uncertain"), ""],
   ];
@@ -274,7 +275,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     const phases = row.plan?.phases ?? [];
     const builtIn = usesExecutionStages(row);
     // Older owners report the schedule outcome only. Webhook delivery never proves execution.
-    const latest = builtIn ? row.latestExecution ??
+    const latest = builtIn || failedBeforeStart(row.latestExecution) ? row.latestExecution ??
       (row.kind === "schedule" && row.last?.state === "ok" ? { status: "succeeded" } : null) : row.latestPlanState;
     if (phases.length) {
       phases.forEach((phase, index) => {
@@ -288,6 +289,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
         step.title = verdict ? phaseReason(verdict) : phase.question;
         step.append(makeNode("span", "aflow-phase-name", `${index + 1}. ${phase.name}`));
         if (builtIn && latest) step.append(stageBadge(latest, phase.id));
+        else if (failedBeforeStart(latest)) step.append(makeBadge("Not started", ""));
         else if (activeHere) step.append(makeBadge("here now", "ok"));
         else if (verdict) step.append(verdictPill(verdict));
         step.addEventListener("click", (event) => { event.stopPropagation(); selectRow(row, latest?.requestId); });
@@ -425,7 +427,8 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     const executions = drawerHistory?.executions ?? [];
     const activeExec = executions.find(e => e.requestId === selectedExecId) ?? null;
     const builtIn = usesExecutionStages(row);
-    const planState = builtIn ? null : activeExec ? activeExec.planState : row.latestPlanState;
+    const startupFailed = !builtIn && failedBeforeStart(activeExec);
+    const planState = builtIn || startupFailed ? null : activeExec ? activeExec.planState : row.latestPlanState;
 
     // Phases checklist
     const phaseSection = makeNode("section", "aflow-drawer-section");
@@ -435,7 +438,10 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
     if (activeExec) {
       phaseSection.append(makeBadge("Run " + activeExec.status + " · " + formatWhen(activeExec.acceptedAt), activeExec.status === "failed" ? "error" : activeExec.status === "succeeded" ? "ok" : ""));
     }
-    if (!builtIn && row.plan?.phases?.length) {
+    if (startupFailed) {
+      phaseSection.append(makeNode("p", "aflow-exec-error", activeExec.error || "No start was recorded for this run."));
+      phaseSection.append(makeNode("p", "aflow-drawer-empty", "No phase results are available. Check for a later successful run before retrying."));
+    } else if (!builtIn && row.plan?.phases?.length) {
       phaseSection.append(makeNode("p", "aflow-drawer-empty", "Select a run below to see why each step received its label. Evaluate checks the transcript again without rerunning the automation."));
     }
     if (row.plan?.phases?.length) {
@@ -447,6 +453,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
         const top = makeNode("div", "aflow-drawer-phase-top");
         top.append(makeNode("strong", "", phase.name));
         if (builtIn && activeExec) top.append(stageBadge(activeExec, phase.id));
+        else if (startupFailed) top.append(makeBadge("Not started", ""));
         else if (here) top.append(makeBadge("Active", "ok"));
         else if (verdict) top.append(verdictPill(verdict));
         else top.append(makeBadge("not evaluated", ""));
@@ -485,13 +492,13 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
           if (exec.sessionId) {
             btns.append(makeButton("Open chat", "aflow-exec-open", (event) => { event.stopPropagation(); openConversation(row.projectId, exec.sessionId); }, "compact"));
           }
-          if (!builtIn && row.plan?.phases?.length) {
+          if (!builtIn && !failedBeforeStart(exec) && row.plan?.phases?.length) {
             const label = exec.status === "running" || exec.status === "queued" ? "Locate phase" : "Evaluate";
             btns.append(makeButton(label, "aflow-exec-eval", (event) => { event.stopPropagation(); evaluateExecution(row, exec.requestId, event.currentTarget); }, "compact"));
           }
           item.append(top);
           if (exec.error) item.append(makeNode("small", "aflow-exec-error", exec.error));
-          if (exec.planState?.verdicts && Object.keys(exec.planState.verdicts).length) {
+          if (!failedBeforeStart(exec) && exec.planState?.verdicts && Object.keys(exec.planState.verdicts).length) {
             const chips = makeNode("div", "aflow-exec-verdicts");
             for (const [pid, v] of Object.entries(exec.planState.verdicts)) {
               const pName = row.plan?.phases?.find(p => p.id === pid)?.name ?? pid;

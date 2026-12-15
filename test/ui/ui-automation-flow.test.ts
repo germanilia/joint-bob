@@ -189,6 +189,8 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
       run_tests: { choice: "uncertain", reason: "The log ended before tests finished." },
       post_summary: { choice: "not_applicable", reason: "Reports are only posted after tests pass." },
     } } },
+    { requestId: "timeout", status: "failed", startedAt: null, sessionId: null, error: "Webhook conversation did not start within 30 seconds",
+      acceptedAt: new Date().toISOString(), planState: { verdicts: { run_tests: { choice: "uncertain", reason: "No linked conversation" } } } },
     { requestId: "older", status: "succeeded", acceptedAt: new Date().toISOString(), planState: { verdicts: {
       run_tests: { choice: "missed", confidence: 0.75 },
     } } },
@@ -205,6 +207,11 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   assert.match(await phases.innerText(), /The log ended before tests finished/);
   assert.match(await phases.innerText(), /Not applicable/);
   assert.match(await phases.innerText(), /No action needed/);
+  const timeout = drawer.getByTestId("automation-flow-execution").nth(1);
+  await timeout.locator(".aflow-exec-top").click();
+  assert.match(await phases.innerText(), /Not started/);
+  assert.doesNotMatch(await phases.innerText(), /Unverified/);
+  assert.doesNotMatch(await timeout.innerText(), /Evaluate|Unverified/);
   const older = drawer.getByTestId("automation-flow-execution").last();
   await older.locator("summary").click();
   assert.match(await older.innerText(), /No reason was saved/);

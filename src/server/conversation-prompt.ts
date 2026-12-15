@@ -220,7 +220,11 @@ export async function queueConversationPrompt(options: ConversationPromptOptions
         reject(error);
       } else resolve();
     };
-    const timer = setTimeout(() => finish(new Error(`${label} conversation did not start within 30 seconds`)), 30000);
+    // Opening an isolated worktree can take longer than acknowledging a prompt.
+    // Once sent, wait for the original request only. Never replay on a lost acknowledgement.
+    const readySeconds = options.worktreeId ? 120 : 30;
+    let sent = false;
+    let timer = setTimeout(() => finish(new Error(`${label} conversation did not become ready within ${readySeconds} seconds`)), readySeconds * 1000);
     socket.on("error", finish);
     socket.on("close", (_code, reason) => finish(new Error(`${label} connection closed before completion: ${reason}`)));
     socket.on("message", raw => {
@@ -228,6 +232,10 @@ export async function queueConversationPrompt(options: ConversationPromptOptions
       const event = JSON.parse(raw.toString());
       if (event.type === "ready") {
         if (event.ownership || event.readOnly) { finish(new Error(`${label} conversation is not writable on this node`)); return; }
+        if (sent) return;
+        sent = true;
+        clearTimeout(timer);
+        timer = setTimeout(() => finish(new Error(`${label} prompt was sent but the queue did not acknowledge it within 30 seconds. Check the run before retrying.`)), 30_000);
         const queueSettings = options.queueSettings?.(event.status);
         socket.send(JSON.stringify({
           type: "prompt", message: options.message, requestId: options.requestId, ...(queueSettings ? { queueSettings } : {}),
