@@ -142,6 +142,37 @@ test("merge commits a verified task through the CLI, scopes status and retries a
   assert.equal((await cliRun(creator.environment, "status", "--operation", operationId)).result.commit, result.commit);
 });
 
+// fix: "Only this worktree's conversation or creator may integrate it" for a conversation switched from Antigravity to Codex (Mac, 2026-12-15).
+test("a segment a harness switch made may merge the worktree its record names, though only the first segment's marker is there", async () => {
+  const projectPath = path.join(root, "switched-project");
+  await mkdir(projectPath);
+  const git = (...args: string[]) => run("git", ["-C", projectPath, ...args]);
+  await git("init", "-b", "main"); await git("config", "user.name", "Fixture"); await git("config", "user.email", "fixture@example.test");
+  await writeFile(path.join(projectPath, "app.txt"), "base\n"); await git("add", "."); await git("commit", "-qm", "base");
+  const { addProject } = await import("../src/store.js");
+  const project = await addProject("Switched fixture", projectPath, { writeInstructions: false });
+  const { worktree } = await cliRun((await capability(randomUUID(), project.id)).environment, "create", "--name", "Switched task");
+  await writeFile(path.join(worktree.path, "app.txt"), "task\n");
+  // The conversation started on Antigravity in the worktree, then switched to Codex.
+  const conversation = randomUUID();
+  const segment = randomUUID();
+  const { markWorktreeConversation } = await import("../src/project-worktrees.js");
+  await markWorktreeConversation(project.id, worktree.id, "antigravity", conversation);
+  const { worktreeAgentEnvironment } = await import("../src/worktree-agent.js");
+  const token = worktreeAgentEnvironment(project.id, "codex", conversation, segment).JOINT_BOB_WORKTREE_TOKEN!;
+  const merge = () => post(token, { operation: "merge", worktreeId: worktree.id, operationId: randomUUID(), title: "feat: switched", check: "node -e 'process.exit(0)'" });
+  assert.equal((await merge()).status, 403, "a session with no record naming the worktree is not its conversation");
+
+  const { ensureConversationRecord, setConversationWorktree } = await import("../src/conversation-records.js");
+  await ensureConversationRecord(project.id, "codex", segment, "fixture-node", undefined, { conversationId: conversation, segmentIndex: 1 });
+  await setConversationWorktree(project.id, "codex", segment, { id: worktree.id, name: worktree.name, color: worktree.color }, "fixture-node");
+  assert.equal((await post(token, { operation: "list" })).body.worktrees.find((candidate: { id: string }) => candidate.id === worktree.id).current, true);
+  const merged = await merge();
+  assert.equal(merged.status, 200, JSON.stringify(merged.body));
+  assert.equal(merged.body.status, "committed");
+  assert.equal((await git("show", "HEAD:app.txt")).stdout, "task\n");
+});
+
 test("merge refuses with 409 when uncommitted project edits overlap the task, leaving them untouched", async () => {
   const projectPath = path.join(root, "dirty-merge-project");
   await mkdir(projectPath);

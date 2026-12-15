@@ -1,5 +1,6 @@
 import { guardTeamSocket } from './team-socket-access.js';
 import { newConversationWorktree, WorktreeNotSynchronizedError } from "./new-conversation-worktree.js";
+import { savedConversationWorktree } from "./conversation-worktree.js";
 import { queuedAutomationProfileSchema } from "../prompt-queue.js";
 import { isTrustedTwin } from "../cluster-sharing-policy.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
@@ -483,7 +484,14 @@ async function handleBrowserConnection(socket: WebSocket, request: IncomingMessa
     socket.close(1008, "Worktree is not synchronized on this node");
     return;
   }
-  let worktree = known ?? requested;
+  // A segment a harness switch made before 2.378.9 has no marker of its own; its record still names the worktree,
+  // and the marker written below means it is found by the index from now on.
+  const saved = !known && !refreshSessionsAfterReady ? await savedConversationWorktree(project.id, sessionRequest.engine, ownershipSessionId).catch((error) => {
+    console.warn("Saved conversation worktree unavailable", error);
+    return undefined;
+  }) : undefined;
+  if (socket.readyState !== WebSocket.OPEN) return;
+  let worktree = known ?? requested ?? saved;
   if (!worktree && refreshSessionsAfterReady && !sessionReadOnly && !peerReadOnly && !foreignOwner) {
     try {
       worktree = await newConversationWorktree(project, sessionRequest.engine, ownershipSessionId, worktreeChoice);

@@ -24,6 +24,7 @@ import { rebaseWorktreeChanges, reconcileWorktreeMain, type MergedWorktreeBase }
 import { queueConversationPrompt } from "./conversation-prompt.js";
 import { inspectWorktreePullRequest, openWorktreePullRequest, type MergedPullRequestRef } from "./github-pull-request.js";
 import { findHarnessSession, harnessSessionBusy } from "./harness-sessions.js";
+import { savedConversationWorktree } from "./conversation-worktree.js";
 import { assertProjectEditable } from "./projects.js";
 import { broadcastToProject } from "./realtime.js";
 import { scheduleWorktreeRetirement } from "./worktree-retirement.js";
@@ -41,10 +42,11 @@ export const worktreeAgentRequestSchema = z.discriminatedUnion("operation", [
 ]);
 export type WorktreeAgentRequest = z.infer<typeof worktreeAgentRequestSchema>;
 
-/** Worktrees whose conversation marker names the caller, by harness session or logical conversation. */
+/** The worktree whose conversation marker names the caller, by harness session or logical conversation, or else the one its record saved. */
 async function callerWorktree(identity: WorktreeAgentIdentity, projectId: string): Promise<ProjectWorktree | undefined> {
   const index = await worktreeConversationIndex(projectId);
-  return index.get(`${identity.engine}:${identity.sessionId}`) ?? index.get(`${identity.engine}:${identity.conversationId}`);
+  return index.get(`${identity.engine}:${identity.sessionId}`) ?? index.get(`${identity.engine}:${identity.conversationId}`)
+    ?? await savedConversationWorktree(projectId, identity.engine, identity.sessionId);
 }
 
 /** Conversations started in the worktree whose turn or background work is still running, here or on a peer. */

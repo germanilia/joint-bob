@@ -32,6 +32,7 @@ import { classifyPoolAttemptFailure, memberModelLadder, PoolAttemptFailure, reso
 import { relayGaveNoAnswer, relayWaitsEndOn } from "../provider-profiles/relay-proxy.js";
 import type { ProfileProvider } from "../provider-profiles/store.js";
 import { getConversationRecord, ensureConversationRecord, listConversationSegments, setConversationWorktree } from "../conversation-records.js";
+import { markSwitchedSegmentWorktree } from "./conversation-worktree.js";
 import { beginTurnRecovery, completeUpdateRecovery, discardBudgetRefusedRecovery, failUpdateRecovery, trackRecoveryTools, updateRecoveryPending } from "../update-recovery.js";
 import { BudgetExceededError } from "../budgets.js";
 import { claudeSessionFilePath } from "../claude-service.js";
@@ -1842,6 +1843,8 @@ async function switchHarness(connection: HarnessChatConnection, engine: HarnessI
     // The new segment runs in the old one's folder; without a saved choice, opening it would start a new worktree.
     // fix: "Prompt queue failed … ENOENT … realpath '…/.joint-bob-attachments/…'" after a switch moved the queue into a new worktree (homeserver, 2026-12-08).
     await setConversationWorktree(connection.project.id, engine, id, oldRecord.worktree ?? null, local.id);
+    // fix: "Only this worktree's conversation or creator may integrate it" after a switch from Antigravity to Codex (Mac, 2026-12-15).
+    if (oldRecord.worktree) await markSwitchedSegmentWorktree(connection.project.id, oldRecord.worktree.id, engine, id);
   } catch (error) {
     if (internal) shared.turnInFlight -= 1;
     if (!shared.clients.size && !harnessSessionBusy(shared)) disposeHarnessSession(shared);
