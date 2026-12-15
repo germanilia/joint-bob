@@ -1,3 +1,4 @@
+import { flags } from '../server/state.js';
 import { conversationDatabase, recordTeamOutput } from './conversations.js';
 import { requireTeamExecution } from './access.js';
 import { teamTelegramConnection } from './telegram-store.js';
@@ -45,7 +46,14 @@ function save(db:DatabaseSync, row:TeamOutbox) {db.prepare('UPDATE assistant_tea
 export async function listTeamOutbox(teamId:string):Promise<TeamOutbox[]> {
  return (await deliveryDatabase()).prepare('SELECT state,record FROM assistant_team_outbox WHERE team_id=? ORDER BY rowid').all(teamId).map(r=>({...JSON.parse(r.record as string),state:r.state}));
 }
-const active=new Set<string>();
+const active=new Map<string,Promise<void>>();
+export async function drainTeamOutbox():Promise<void> {
+ if(!active.size)return;
+ let timer:NodeJS.Timeout|undefined;
+ try {
+  await Promise.race([Promise.all(active.values()),new Promise<void>(resolve=>{timer=setTimeout(resolve,2_000);})]);
+ }finally{clearTimeout(timer);}
+}
 const retryTimers=new Map<string,NodeJS.Timeout>();
 function scheduleDefiniteRetry(row:TeamOutbox) {
  if(row.state!=='rejected'||row.retryAt===null||retryTimers.has(row.id))return;
@@ -54,8 +62,10 @@ function scheduleDefiniteRetry(row:TeamOutbox) {
 }
 /** A send claim is durable BEFORE the external call. Unknown effects are never retried. */
 export async function deliverTeamOutbox(teamId:string):Promise<void> {
+ if(flags.updateStopping)return;
  const db=await deliveryDatabase();
  for(const row of await listTeamOutbox(teamId)) {
+  if(flags.updateStopping)return;
   if(active.has(row.id))continue;
   if(row.state==='sending'){row.state='uncertain';save(db,row);continue;}
   if(row.state==='sent') {await mapReceipt(row);continue;}
@@ -64,10 +74,14 @@ export async function deliverTeamOutbox(teamId:string):Promise<void> {
   if(part>0&&db.prepare('SELECT state FROM assistant_team_outbox WHERE id=?').get(`${row.id.slice(0,separator)}:${part-1}`)?.state!=='sent')continue;
   // Final output can never overtake a missing/uncertain acknowledgment.
   if(row.kind==='result' && !(await acknowledgmentConfirmed(teamId,row.rootId)))continue;
-  active.add(row.id);
+  if(flags.updateStopping)return;
+  if(active.has(row.id))continue;
+  let settled!:()=>void;
+  active.set(row.id,new Promise<void>(resolve=>{settled=resolve;}));
   try {
    try{await requireTeamExecution(teamId,row.requestedBy);}catch{row.state='cancelled';save(db,row);continue;}
    const connection=await teamTelegramConnection(teamId), token=connection&&secretAccountVariable([connection.token_account_id],TELEGRAM_TOKEN_VARIABLE);
+   if(flags.updateStopping)return;
    if(!token)continue; // No external effect; reconnecting the bot can wake pending output.
    const claimed=db.prepare("UPDATE assistant_team_outbox SET state='sending' WHERE id=? AND state IN ('pending','rejected')").run(row.id);
    if(!claimed.changes)continue;
@@ -83,14 +97,18 @@ export async function deliverTeamOutbox(teamId:string):Promise<void> {
     const post=(text:string,html:boolean)=>fetch(`${process.env.JOINT_BOB_TELEGRAM_API||'https://api.telegram.org'}/bot${token}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify({chat_id:row.chatId,text,...(html?{parse_mode:'HTML'}:{}),...replyMarkup,...(row.threadId===null?{}:{message_thread_id:row.threadId}),...(row.replyTo>0?{reply_parameters:{message_id:row.replyTo}}:{})})});
     let response=row.plain?await post(row.text,false):await post(row.kind==='inquiry'||row.kind==='proposal'?row.text:telegramHtml(row.text),row.kind!=='inquiry'&&row.kind!=='proposal');
     let answer=await response.json() as {ok?:boolean;description?:string;result?:{message_id?:number};parameters?:{retry_after?:number}};
-    if(answer.ok===false&&/parse entities/i.test(answer.description??'')){console.warn(`Telegram refused the formatted ${row.kind} in ${row.chatId}: ${answer.description??''}; sending plain text`);response=await post(telegramPlain(row.text),false);answer=await response.json() as typeof answer;}
+    if(answer.ok===false&&/parse entities/i.test(answer.description??'')){
+     if(flags.updateStopping){row.state='pending';row.retryAt=null;save(db,row);return;}
+     console.warn(`Telegram refused the formatted ${row.kind} in ${row.chatId}: ${answer.description??''}; sending plain text`);
+     response=await post(telegramPlain(row.text),false);answer=await response.json() as typeof answer;
+    }
     if(answer.ok===false){row.state='rejected';const delay=answer.parameters?.retry_after;row.retryAt=Number.isFinite(delay)&&delay!>0?Date.now()+delay!*1000:null;}
     else if(response.ok&&answer.ok===true&&Number.isSafeInteger(answer.result?.message_id)&&answer.result!.message_id!>0){row.state='sent';row.receiptId=answer.result!.message_id!;}
     else row.state='uncertain';
    }catch{row.state='uncertain';}
    save(db,row);scheduleDefiniteRetry(row);
    if(row.state==='sent')await mapReceipt(row);
-  }finally{active.delete(row.id);}
+  }finally{active.delete(row.id);settled();}
  }
 }
 /** A request is acknowledged with 👀 on the person's message, as seen, rather than a reply of its own. */

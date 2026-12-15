@@ -13,6 +13,7 @@ import { forwardAsyncRouteErrors } from "./error-capture.js";
 /** Node-wide mutable flags shared by several server modules. */
 export const flags = {
   updatePreparing: false,
+  updateStopping: false,
   updatePreparation: null as Promise<number> | null,
   replicationFlushInProgress: false,
   secretCredentialFlushInProgress: false,

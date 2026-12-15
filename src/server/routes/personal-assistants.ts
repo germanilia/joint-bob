@@ -20,7 +20,7 @@ import { isHarnessId } from "../../types.js";
 import { randomUUID } from "node:crypto";
 import { getConversationOwnership } from "../../conversation-ownership.js";
 import { sendError } from "../http-auth.js";
-import { app } from "../state.js";
+import { app, flags } from "../state.js";
 import { syncAssistantLoginGrants } from "./assistant-resources.js";
 import { announceAssistantChanges, registerTwinAssistantRoutes } from "../../assistant-collaboration/twin-sync.js";
 
@@ -249,7 +249,10 @@ async function executeAssistantTurn(accountId: string, entry: AssistantEntry, se
     if (!userMessage || (!responseMessage && !options?.team)) throw new Error("Assistant response could not be confirmed");
     await finishPersonalAssistantTurn(accountId, entry.id, input.requestId, responseMessage?.text ?? "", false, { userId: userMessage.id, responseId: responseMessage?.id ?? null });
   } catch (error) {
-    await finishPersonalAssistantTurn(accountId, entry.id, input.requestId, "This turn failed. Send a new message to continue.", true);
+    // Startup recovery needs the original running receipt to authorize the team turn.
+    if (!options?.team || !flags.updateStopping) {
+      await finishPersonalAssistantTurn(accountId, entry.id, input.requestId, "This turn failed. Send a new message to continue.", true);
+    }
     throw error;
   }
   return (await getPersonalAssistantTurn(accountId, entry.id, input.requestId))!;
