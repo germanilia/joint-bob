@@ -137,10 +137,16 @@ test("after a restart, a webhook call still waiting for a slot starts again inst
   const { webhook } = createAutomation(db, webhookInputSchema.parse({ name: "Waiting", executionMode: "command", target: { kind: "project", projectId: "test-project" }, context: "true", runInWorktree: false }));
   const waiting = randomUUID();
   const lost = randomUUID();
+  const duplicate = randomUUID();
+  const distinct = randomUUID();
   const earlier = new Date(Date.now() - 60_000).toISOString();
-  for (const id of [waiting, lost]) createAutomationExecution(db, { id, requestId: id, sourceKind: "webhook", sourceId: webhook.id, sourceName: "Waiting", ownerNodeId: owner, projectId: "test-project", workspaceId: null,
+  for (const id of [waiting, duplicate, distinct, lost]) createAutomationExecution(db, { id, requestId: id, sourceKind: "webhook", sourceId: webhook.id, sourceName: "Waiting", ownerNodeId: owner, projectId: "test-project", workspaceId: null,
     engine: "command", sessionId: null, tags: [], status: "queued", error: null, acceptedAt: earlier, startedAt: null, finishedAt: null });
-  automationQueue().add(waiting, "webhook", webhook.id, JSON.stringify({ method: "POST", headers: {}, query: "", body: "{}", requestId: waiting, attachments: [{ name: "a.txt", mimeType: "text/plain", data: Buffer.from("hi").toString("base64") }] }));
+  for (const requestId of [waiting, duplicate, distinct]) {
+    const headers = { "x-github-delivery": requestId === distinct ? "other" : "same" };
+    automationQueue().add(requestId, "webhook", webhook.id, JSON.stringify({ method: "POST", headers, query: "", body: "{}", requestId,
+      attachments: [{ name: "a.txt", mimeType: "text/plain", data: Buffer.from("hi").toString("base64") }] }));
+  }
   await recoverWebhookRuns();
   assert.equal(automationRunOf(db, lost)?.status, "interrupted", "a call that never made the line is settled as before");
   assert.equal(automationRunOf(db, waiting)?.status, "queued", "a call in line is not settled by recovery");
@@ -148,6 +154,10 @@ test("after a restart, a webhook call still waiting for a slot starts again inst
   for (let i = 0; i < 100 && ["queued", "running"].includes(automationRunOf(db, waiting)!.status); i++) await new Promise(resolve => setTimeout(resolve, 50));
   assert.ok(!["queued", "interrupted"].includes(automationRunOf(db, waiting)!.status), "it started: " + JSON.stringify(automationRunOf(db, waiting)));
   assert.equal(automationQueue().has(waiting), false);
+  assert.equal(automationRunOf(db, duplicate)?.status, "cancelled");
+  assert.match(automationRunOf(db, duplicate)?.error ?? "", /duplicate GitHub delivery/i);
+  assert.equal(automationQueue().has(duplicate), false);
+  assert.notEqual(automationRunOf(db, distinct)?.status, "cancelled");
 });
 
 test("a Telegram call waiting for a slot is rebuilt with its reply callbacks after a restart, and cancelled when its bot connection is gone", async () => {

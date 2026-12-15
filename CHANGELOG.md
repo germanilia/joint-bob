@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.4 — 2026-12-15
+
+- Skip a duplicate GitHub delivery while the same automation is waiting or working on it, including when the queue resumes after a restart.
+
 ## 2.378.3 — 2026-12-15
 
 - Keep automation runs attached to the right conversation and AgentCore executor when a model switch changes agents. Responders use the new agent's tools.

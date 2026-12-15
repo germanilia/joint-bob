@@ -1,6 +1,6 @@
 // Delivers a webhook call: a new conversation in the target project, or one more message in
 // the target conversation. Runs through this node's own chat socket, like a scheduled task.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { automationProfileContext, runWithAutomationProfile } from "./automation-profile.js";
 import { getSubscriptionPool, poolCandidates } from "../provider-profiles/pools.js";
@@ -288,6 +288,8 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
 }
 
 const pendingWebhookDeliveries = new Map<string, number>();
+// A redelivery can arrive while the original is still waiting for a slot. Allow a fresh attempt once it settles.
+const pendingGithubDeliveries = new Set<string>();
 /**
  * The reason a call is refused at the door when its automation's line is full, or null when it can be accepted.
  * A call accepted a moment ago may not have reached the gate yet, so the calls accepted and not finished are counted too.
@@ -342,6 +344,10 @@ export async function resumeQueuedWebhookRuns(): Promise<void> {
 /** `resumed` marks a call picked up again after a restart: its run is already recorded. */
 function startWebhookRun(webhook: Webhook, call: WebhookCall, resumed: boolean): void {
   const requestId = call.requestId!;
+  const delivery = call.headers["x-github-delivery"];
+  const key = delivery && JSON.stringify([webhook.id, delivery, createHash("sha256").update(call.body).digest("hex")]);
+  const duplicate = Boolean(key && pendingGithubDeliveries.has(key));
+  if (key && !duplicate) pendingGithubDeliveries.add(key);
   pendingWebhookDeliveries.set(webhook.id, (pendingWebhookDeliveries.get(webhook.id) ?? 0) + 1);
   void (async () => {
     const db = await clusterV2Database();
@@ -351,6 +357,11 @@ function startWebhookRun(webhook: Webhook, call: WebhookCall, resumed: boolean):
     const tags = workspace ? snapshotAutomationTags(db, workspace.workspaceId, webhook.tags, workspace.ownerNodeId) : [];
     const targetEngine = webhook.executionMode === "command" ? "command" : webhook.target.kind === "assistant" ? null : webhook.target.engine ?? null;
     if (!resumed) createAutomationExecution(db, { id: requestId, sourceKind: "webhook", sourceId: webhook.id, sourceName: webhook.name, workspaceId: workspace ? automationWorkspaceKey(workspace) : null, projectId: webhook.target.projectId, ownerNodeId: local.id, engine: targetEngine, requestId, sessionId: webhook.target.kind === "conversation" ? webhook.target.sessionId : null, tags, status: "queued", error: null, acceptedAt: new Date().toISOString(), startedAt: null, finishedAt: null });
+    if (duplicate) {
+      transitionAutomationExecution(db, requestId, "cancelled", "Duplicate GitHub delivery already queued or running.");
+      if (resumed) automationQueue().remove(requestId);
+      return;
+    }
     try {
       webhookForDelivery(db, webhook.id, call);
       // Over a limit, the call waits in line and is written down so a restart does not lose it.
@@ -383,6 +394,7 @@ function startWebhookRun(webhook: Webhook, call: WebhookCall, resumed: boolean):
       } catch { /* history is best effort */ }
     }
   })().catch(error => console.error(`Webhook ${webhook.id} execution setup failed`, error)).finally(() => {
+    if (key && !duplicate) pendingGithubDeliveries.delete(key);
     const remaining = pendingWebhookDeliveries.get(webhook.id)! - 1;
     if (remaining) pendingWebhookDeliveries.set(webhook.id, remaining);
     else pendingWebhookDeliveries.delete(webhook.id);
