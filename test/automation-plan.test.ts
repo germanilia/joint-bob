@@ -340,3 +340,22 @@ test("long assessments retain opening checks and final outcomes without leaking 
   assert.doesNotMatch(evidence, /private/);
   assert.ok(evidence.length <= 16_000);
 });
+
+test("webhook facts survive worktree, cleanup and title instructions without treating task examples as inputs", async () => {
+  const { automationWorktreeInstruction, automationCleanupInstruction } = await import("../src/server/automation-worktree.js");
+  const { automationTitleInstruction } = await import("../src/webhook-title.js");
+  const timestamp = "2026-12-15T10:00:01Z";
+  const trigger = webhookMessage({ name: "Review", context: 'Payload:\n```\n{"environment":"prod"}\n```' }, {
+    method: "POST", query: "", headers: {}, body: JSON.stringify({ environment: "dev", pull_request: { draft: false } }),
+  });
+  for (const prefix of [[], [automationTitleInstruction("Review [PR]")], [automationWorktreeInstruction, automationCleanupInstruction, automationTitleInstruction("Review [PR]")]]) {
+    const text = [...prefix, trigger].join("\n\n");
+    const evidence = runEvidence([
+      { id: "request", role: "user", text, timestamp },
+      { id: "outcome", role: "assistant", text: "Reviewed", timestamp },
+    ], timestamp, null);
+    assert.match(evidence, /"environment":"dev"/);
+    assert.match(evidence, /"draft":false/);
+    assert.doesNotMatch(evidence, /prod|instructions/);
+  }
+});

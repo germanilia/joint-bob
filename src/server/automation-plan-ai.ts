@@ -20,7 +20,7 @@ import { getSettings } from "../settings.js";
 import { getProject } from "../store.js";
 import { systemAiSettings } from "../system-ai-config.js";
 import { withSystemAiProfile } from "../system-ai.js";
-import { ensureWebhookSchema, getWebhook } from "../webhooks.js";
+import { ensureWebhookSchema, getWebhook, WEBHOOK_CALL_NOTICE } from "../webhooks.js";
 import { summaryPolicyNow, summaryRun } from "./conversation-digest-runner.js";
 import { loadConversationMessages } from "./conversation-turns.js";
 import { runGitReview } from "./git-review-run.js";
@@ -247,8 +247,13 @@ export async function evaluateRunPhases(
 // Only pass categorical facts from the original trigger. Exclude headers, instructions,
 // user-supplied prose and arbitrary payload fields from the models' context.
 function webhookFacts(text: string): string {
-  if (!text.startsWith("[Joint Bob webhook: ")) return "";
-  const payload = /\nPayload:\n(`{3,})\n([\s\S]*?)\n\1(?:\n|$)/.exec(text);
+  // Worktree, cleanup and title instructions can precede the webhook. Skip
+  // payload examples in its instructions by starting at the actual call notice.
+  const header = /(?:^|\n\n)\[Joint Bob webhook: /.exec(text);
+  if (!header) return "";
+  const call = text.indexOf(WEBHOOK_CALL_NOTICE, header.index);
+  if (call < 0) return "";
+  const payload = /\nPayload:\n(`{3,})\n([\s\S]*?)\n\1(?:\n|$)/.exec(text.slice(call));
   if (!payload) return "";
   let data;
   try { data = JSON.parse(payload[2]); }

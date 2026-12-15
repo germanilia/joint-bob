@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.8 — 2026-12-15
+
+- Phase reviews now read webhook environment and pull request status even when worktree, cleanup or title instructions come first. Examples in task instructions are excluded.
+
 ## 2.378.7 — 2026-12-15
 
 - Automation checks now retain opening checks and final results on long runs. They can use the webhook environment and pull request status without reading the entire payload.
