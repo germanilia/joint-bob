@@ -1,3 +1,4 @@
+import type { RemoteRun } from "../agentcore/runs.js";
 import { agentcoreGitFor, runOnAgentcore } from "../agentcore/automation.js";
 import { agentcoreGitInstruction, type AgentcoreGit } from "../agentcore/git.js";
 import { randomUUID } from "node:crypto";
@@ -74,7 +75,7 @@ async function prepareConversation(task: CronTask & { engine: string }): Promise
   return task.sessionId;
 }
 
-export async function queuedCronPrompt(task: CronTask & { engine: string }, run: CronRun, sessionId: string, worktreeId?: string, onTarget?: (destination: { engine: string; sessionId: string }) => void, agentcoreGit?: AgentcoreGit): Promise<void> {
+export async function queuedCronPrompt(task: CronTask & { engine: string }, run: CronRun, sessionId: string, worktreeId?: string, onTarget?: (destination: { engine: string; sessionId: string }) => void, agentcoreGit?: AgentcoreGit, remote?: RemoteRun): Promise<void> {
   const reasoning = task.reasoning ?? task.model?.reasoning;
   let titleInstruction = "";
   if (!task.sessionId) {
@@ -84,7 +85,7 @@ export async function queuedCronPrompt(task: CronTask & { engine: string }, run:
     titleInstruction = automationTitleInstruction(titleTemplate);
     if (titleInstruction) bindWebhookTitle(task.projectId, sessionId, titleTemplate);
   }
-  const resourceContext = await automationResourceContext(task.id);
+  const resourceContext = await automationResourceContext(task.id, undefined, remote);
   const db = await clusterV2Database();
   const trackDestination = (destination: { engine: string; sessionId: string }) => {
     cronStore().target(run.id, destination.sessionId, destination.engine);
@@ -200,7 +201,7 @@ export async function executeCronRun(task: CronTask, run: CronRun): Promise<void
       await attachAutomationSecrets(currentTask, currentTask.projectId, currentTask.engine, sessionId);
       await bindAutomationConversation(currentTask.id, currentTask.projectId, sessionId, !currentTask.sessionId);
       const agentcoreGit = currentTask.executionTarget === "agentcore" ? await agentcoreGitFor(currentTask.projectId, worktree!) : undefined;
-      const prompt = () => queuedCronPrompt(currentTask, run, sessionId, worktree?.id, started => { destination = started; }, agentcoreGit);
+      const prompt = (remote?: RemoteRun) => queuedCronPrompt(currentTask, run, sessionId, worktree?.id, started => { destination = started; }, agentcoreGit, remote);
       // On AgentCore the turns run in a microVM holding a git clone of this worktree; the conversation itself stays here.
       if (!agentcoreGit) { await prompt(); return; }
       await runOnAgentcore({ projectId: currentTask.projectId, sessionId, runId: run.id, worktree: worktree!, git: agentcoreGit }, prompt);

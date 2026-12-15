@@ -1,6 +1,8 @@
 // An automation run in an AgentCore microVM, seen from the machine that owns the automation (docs/AGENTCORE-AUTOMATIONS-PLAN.md).
 // The conversation, its queue, auto-respond, guardian, the model sign-in and the run record all stay here. Only the agent
 // process runs in the microVM, and it reaches this machine's loopback services through the executor link's tunnel.
+import { randomBytes } from "node:crypto";
+import type { ReportGrant } from "../server/automation-team-reports.js";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
@@ -11,7 +13,7 @@ import { resolveDataDirectory } from "../data-directory.js";
 import { claudeProjectDir } from "../harnesses/claude/paths.js";
 import { CODEX_VERSION } from "../codex-install.js";
 import { directProxyCredential, modelProxyPort } from "../provider-profiles/relay-proxy.js";
-import { awsAccountCredentials } from "../secrets.js";
+import { accountEnvironmentForAgent, accountsForAgent, awsAccountCredentials, type SecretConversation } from "../secrets.js";
 import { getSettings } from "../settings.js";
 import { ExecutorLink, RECONNECT_DELAYS_MS, type FileMapping } from "./executor-link.js";
 import { ATTACH_GIT_SCRIPT, type AgentcoreGit } from "./git.js";
@@ -30,7 +32,7 @@ export function agentcoreConfig(): AgentcoreConfig {
 const REMOTE_HOME = "/root";
 const APP_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const SERVER_PORT = Number(process.env.PORT || 8790);
-const SERVICE_ONLY = /^(CLAUDE_CODE_SHELL|KIRO_CHAT_SHELL|JOINT_BOB_TASK_[A-Z_]+|JOINT_BOB_SECRET_TOKEN|PATH|TMPDIR|SHELL|NODE_[A-Z_]+)$/;
+const SERVICE_ONLY = /^(CLAUDE_CODE_SHELL|KIRO_CHAT_SHELL|JOINT_BOB_TASK_[A-Z_]+|JOINT_BOB_REPORT_[A-Z_]+|JOINT_BOB_SECRET_TOKEN|JOINT_BOB_AGENTCORE_SECRETS_[A-Z_]+|PATH|TMPDIR|SHELL|NODE_[A-Z_]+)$/;
 export const REMOTE_ACCOUNT: RuntimeAccount = { key: "agentcore", name: "agentcore", home: REMOTE_HOME };
 
 const runs = new Map<string, RemoteRun>();
@@ -46,7 +48,59 @@ function transcriptRoot(): string {
   return settings.sessionPath || path.join(settings.configPath || path.join(os.homedir(), ".claude"), "projects");
 }
 
+/** Only a bound run can hand a report to the team selected by its owner. */
+export function activeReportGrant(token: string): ReportGrant | undefined {
+  for (const run of runs.values()) {
+    const grant = run.reportFor(token);
+    if (grant) return grant;
+  }
+}
+
+export function activeSecretRun(token: string): RemoteRun | undefined {
+  return [...runs.values()].find(run => run.hasSecretToken(token));
+}
+
 export class RemoteRun {
+  private secretCapability?: { token: string; projectId: string; conversation: SecretConversation };
+
+  allowSecrets(projectId: string, accountIds: string[]): void {
+    this.secretCapability = { token: randomBytes(32).toString("hex"), projectId, conversation: { engine: "command", accountIds } };
+  }
+
+  hasSecretToken(token: string): boolean {
+    return this.secretCapability?.token === token;
+  }
+
+  secretAccounts() {
+    const { projectId, conversation } = this.secretCapability!;
+    return accountsForAgent(projectId, conversation).filter(account => conversation.accountIds!.includes(account.id));
+  }
+
+  async selectSecretAccount(accountId: string) {
+    if (!this.secretAccounts().some(account => account.id === accountId)) throw new Error("Secret account is unavailable for this run");
+    const { projectId, conversation } = this.secretCapability!;
+    const selection = accountEnvironmentForAgent(projectId, conversation, accountId);
+    // These settings refer to the owner's Git helpers. The microVM has its own HTTPS credential helper.
+    for (const name of Object.keys(selection.values)) {
+      if (/^GIT_(?:CONFIG_|SSH_COMMAND$|ASKPASS$)/.test(name)) {
+        delete selection.values[name];
+        selection.removeNames.push(name);
+      }
+    }
+    await this.putFor([], selection.values);
+    return selection;
+  }
+
+  private reportCapability?: { token: string; grant: ReportGrant };
+
+  reportFor(token: string): ReportGrant | undefined {
+    return this.reportCapability?.token === token ? this.reportCapability.grant : undefined;
+  }
+
+  allowReports(grant: ReportGrant): void {
+    this.reportCapability = { token: randomBytes(32).toString("hex"), grant };
+  }
+
   private readonly sent = new Set<string>();
   /** Folders brought back with the worktree and transcript, such as Pi's session files. */
   readonly pulls: FileMapping[] = [];
@@ -78,6 +132,8 @@ export class RemoteRun {
 
   unbind(projectId: string, sessionId: string): void {
     if (this.identity !== JSON.stringify([projectId, sessionId])) throw new Error("Wrong AgentCore conversation");
+    this.reportCapability = undefined;
+    this.secretCapability = undefined;
     for (const [key, run] of runs) if (run === this) runs.delete(key);
   }
 
@@ -111,6 +167,16 @@ export class RemoteRun {
     const env = runtimeEnvironment(REMOTE_ACCOUNT, source);
     for (const name of Object.keys(env)) if (SERVICE_ONLY.test(name) || env[name] === undefined) delete env[name];
     delete env.HOME;
+    if (this.secretCapability && harness !== "setup") {
+      env.JOINT_BOB_SECRET_CLI = path.join(APP_ROOT, "bin/joint-bob-secret.mjs");
+      env.JOINT_BOB_AGENTCORE_SECRETS_URL = `http://127.0.0.1:${SERVER_PORT}/api/webhook-agent/secrets`;
+      env.JOINT_BOB_AGENTCORE_SECRETS_TOKEN = this.secretCapability.token;
+    }
+    if (this.reportCapability && harness !== "setup") {
+      env.JOINT_BOB_REPORT_CLI = path.join(APP_ROOT, "bin/joint-bob-report.mjs");
+      env.JOINT_BOB_REPORT_URL = `http://127.0.0.1:${SERVER_PORT}/api/webhook-agent/report`;
+      env.JOINT_BOB_REPORT_TOKEN = this.reportCapability.token;
+    }
     // Only Claude's sign-in can be lent as a placeholder; the other harnesses' sign-ins travel as files or keys named in their stage.
     if (harness !== "claude") return env as Record<string, string>;
     // A relay pool member already holds a placeholder and the relay proxy's address. A sign-in held here is swapped for one.

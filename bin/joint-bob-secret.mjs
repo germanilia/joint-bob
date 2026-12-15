@@ -8,19 +8,31 @@ import { secretAgentAccounts, secretAgentAccountEnvironment } from "../dist/secr
 
 const usage = "Usage: joint-bob-secret list | run ACCOUNT_ID -- COMMAND [ARGS...]";
 
+async function selectRemoteAccount(token, accountId) {
+  const response = await fetch(process.env.JOINT_BOB_AGENTCORE_SECRETS_URL, {
+    method: "POST", redirect: "error",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(accountId ? { accountId } : {}),
+  });
+  if (!response.ok) throw new Error(`Secret account request failed (${response.status})`);
+  return response.json();
+}
+
 async function main() {
-  const token = process.env.JOINT_BOB_SECRET_TOKEN;
+  const remote = process.env.JOINT_BOB_AGENTCORE_SECRETS_TOKEN;
+  const token = remote || process.env.JOINT_BOB_SECRET_TOKEN;
   if (!token) throw new Error("Secret account access is unavailable outside a Joint Bob conversation");
   const [verb, accountId, separator, command, ...args] = process.argv.slice(2);
   if (verb === "list" && !accountId) {
-    console.log(JSON.stringify(secretAgentAccounts(token)));
+    console.log(JSON.stringify(remote ? await selectRemoteAccount(token) : secretAgentAccounts(token)));
     return;
   }
   if (verb !== "run" || !/^[0-9a-f-]{36}$/i.test(accountId ?? "") || separator !== "--" || !command) throw new Error(usage);
-  const { values, removeNames } = secretAgentAccountEnvironment(token, accountId);
+  const { values, removeNames } = remote ? await selectRemoteAccount(token, accountId) : secretAgentAccountEnvironment(token, accountId);
   const env = { ...process.env };
   for (const name of removeNames) delete env[name];
   delete env.JOINT_BOB_SECRET_TOKEN;
+  delete env.JOINT_BOB_AGENTCORE_SECRETS_TOKEN;
   Object.assign(env, values);
   registerEnvironmentLogSecrets({ ...values, JOINT_BOB_SECRET_ENV_NAMES: JSON.stringify(Object.keys(values)) }, resolveDataDirectory());
   const child = spawn(command, args, { env, stdio: ["inherit", "pipe", "pipe"] });

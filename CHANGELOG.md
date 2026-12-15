@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.378.21 — 2026-12-15
+
+- AgentCore runs now receive the files, tools and skills attached to an automation. Queued webhooks keep the versions they accepted.
+- AgentCore automations can use the secret account selector for accounts attached in the automation editor.
+- An AgentCore automation can send a report to one linked Telegram group only when needed, then check the receipt using the same event key.
+
 ## 2.378.20 — 2026-12-15
 
 - The conversation list labels a conversation "Attention required" when Bob's check finds it waiting for you, such as for credentials or a decision, instead of "Needs review". Hovering the label shows Bob's reason. Automation runs Bob finds waiting go under "Automations need you".

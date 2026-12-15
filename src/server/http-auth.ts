@@ -202,6 +202,17 @@ export async function requireHttpAuth(request: Request, response: Response, next
     const identity = webhookTitleAgentIdentity(token);
     if (identity) { response.locals.webhookTitleAgent = identity; next(); return; }
   }
+  if (request.path === "/webhook-agent/secrets" && request.method === "POST" && token
+    && ["127.0.0.1", "::ffff:127.0.0.1", "::1"].includes(request.socket.remoteAddress ?? "")) {
+    const { activeSecretRun } = await import("../agentcore/runs.js");
+    const run = activeSecretRun(token);
+    if (run) { response.locals.secretRun = run; next(); return; }
+  }
+  if (request.path === "/webhook-agent/report" && request.method === "POST" && token) {
+    const { activeReportGrant } = await import("../agentcore/runs.js");
+    const grant = activeReportGrant(token);
+    if (grant) { response.locals.reportGrant = grant; next(); return; }
+  }
   if (request.path === "/webhook-agent/memory" && request.method === "POST" && token) {
     const db = await clusterV2Database();
     const owner = await getClusterNode();
@@ -248,7 +259,7 @@ export async function requireHttpAuth(request: Request, response: Response, next
 }
 
 export function requireCsrf(request: Request, response: Response, next: NextFunction): void {
-  if (["GET", "HEAD", "OPTIONS"].includes(request.method) || response.locals.machineAuth || response.locals.liveRelay || response.locals.browserAgent || response.locals.taskAgent || response.locals.ntfyAgent || response.locals.worktreeAgent || response.locals.webhookTitleAgent || response.locals.webhookMemoryAgent || response.locals.assistantMemoryAgent || response.locals.assistantSetupAgent || response.locals.guardianAgent || response.locals.mcpAgent) {
+  if (["GET", "HEAD", "OPTIONS"].includes(request.method) || response.locals.machineAuth || response.locals.liveRelay || response.locals.browserAgent || response.locals.taskAgent || response.locals.ntfyAgent || response.locals.worktreeAgent || response.locals.webhookTitleAgent || response.locals.webhookMemoryAgent || response.locals.reportGrant || response.locals.secretRun || response.locals.assistantMemoryAgent || response.locals.assistantSetupAgent || response.locals.guardianAgent || response.locals.mcpAgent) {
     next();
     return;
   }

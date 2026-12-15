@@ -138,6 +138,48 @@ test("files go to the executor and only the changes come back, never outside the
   } finally { link.close(); executor.stop(); rmSync(root, { recursive: true, force: true }); }
 });
 
+test("AgentCore runs an automation tool with the accepted file and skill outside the checkout", async () => {
+  const { getClusterNode } = await import("../src/cluster.js");
+  const { clusterV2Database } = await import("../src/cluster-v2-store.js");
+  const { createWebhook, webhookInputSchema } = await import("../src/webhooks.js");
+  const { saveWebhookResource, snapshotWebhookResources } = await import("../src/webhook-resources.js");
+  const { uploadWebhookSkill } = await import("../src/webhook-skills.js");
+  const { automationResourceContext } = await import("../src/server/automation-context.js");
+  const db = await clusterV2Database();
+  const { webhook } = createWebhook(db, webhookInputSchema.parse({ name: "Reports", target: { kind: "project", projectId: "p" } }));
+  const file = { kind: "file" as const, name: "note.txt", description: "Report", bytes: Buffer.from("accepted") };
+  const first = await saveWebhookResource(db, webhook.id, file);
+  await saveWebhookResource(db, webhook.id, { kind: "tool", name: "read.mjs", description: "Read report",
+    bytes: Buffer.from("import fs from 'node:fs'; console.log(process.argv.slice(2).map(f=>fs.readFileSync(f,'utf8')).join(':'))") });
+  await uploadWebhookSkill(db, webhook.id, [
+    { relativePath: "SKILL.md", data: Buffer.from("---\nname: reporting\ndescription: Reports\n---\nRead data/value") },
+    { relativePath: "data/value", data: Buffer.from("skill") },
+  ]);
+  const snapshot = snapshotWebhookResources(db, webhook.id, (await getClusterNode()).id);
+  const latest = await saveWebhookResource(db, webhook.id, { ...file, id: first.id, bytes: Buffer.from("latest") });
+  const executor = await startExecutor({ shared: false });
+  const link = new ExecutorLink("automation-files", directTarget(executor.url));
+  const root = mkdtempSync(path.join(os.tmpdir(), "jb-agentcore-resources-"));
+  try {
+    const cwd = path.join(root, "checkout");
+    mkdirSync(cwd);
+    await link.connect();
+    const { RemoteRun } = await import("../src/agentcore/runs.js");
+    const remote = new RemoteRun(link, cwd);
+    const context = await automationResourceContext(webhook.id, snapshot, remote);
+    assert.ok(!context.includes(path.dirname(first.path)));
+    const note = context.match(/note\.txt: Report Path: (.+)/)![1];
+    const tool = context.match(/read\.mjs: Read report Path: (.+)/)![1];
+    const skill = context.match(/reporting: (.+)\/SKILL\.md/)![1];
+    assert.ok(!note.startsWith(cwd + path.sep));
+    assert.ok(!existsSync(path.join(path.dirname(note), path.basename(latest.path))));
+    const child = link.spawn(process.execPath, [tool, note, path.join(skill, "data/value")], { cwd, prepare: noPrepare() });
+    assert.deepEqual(await collect(child), { code: 0, stdout: "accepted:skill\n", stderr: "" });
+    const scheduled = await automationResourceContext(webhook.id, undefined, remote);
+    assert.equal(readFileSync(scheduled.match(/note\.txt: Report Path: (.+)/)![1], "utf8"), "latest");
+  } finally { link.close(); executor.stop(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test("a file outside the run's folders is refused when it comes back", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "jb-agentcore-evil-"));
   const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });

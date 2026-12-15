@@ -1,5 +1,7 @@
 // "When a run ends, report it to a team": a scheduled task or webhook on this machine hands each finished run's answer to
 // a team hosted here, whose Chief posts a short note to the team's Telegram group (assistant-teams/reports.ts).
+import { createHash } from "node:crypto";
+import { WebhookError } from "../webhooks.js";
 import { onAutomationExecutionEnded, type EndedAutomationExecution } from "../automation-executions.js";
 import { getConversationRecord } from "../conversation-records.js";
 import { getProject } from "../store.js";
@@ -19,6 +21,7 @@ async function reportsDatabase() {
   // How the Chief should write the note, from the automation's settings.
   if (!columns.includes("instructions")) db.exec("ALTER TABLE automation_team_reports ADD COLUMN instructions TEXT");
   if (!columns.includes("direct")) db.exec("ALTER TABLE automation_team_reports ADD COLUMN direct INTEGER DEFAULT 0");
+  if (!columns.includes("on_request")) db.exec("ALTER TABLE automation_team_reports ADD COLUMN on_request INTEGER NOT NULL DEFAULT 0");
   if (!columns.includes("enabled_at")) {
     db.exec("ALTER TABLE automation_team_reports ADD COLUMN enabled_at TEXT");
     db.prepare("UPDATE automation_team_reports SET enabled_at=?").run(new Date().toISOString());
@@ -27,16 +30,16 @@ async function reportsDatabase() {
   return db;
 }
 
-export interface AutomationTeamReport { direct?: boolean; teamId: string; chatId: string | null; instructions: string | null }
+export interface AutomationTeamReport { onRequest?: boolean; direct?: boolean; teamId: string; chatId: string | null; instructions: string | null }
 
 export async function automationTeamReport(kind: ReportedKind, automationId: string): Promise<AutomationTeamReport | null> {
-  const row = (await reportsDatabase()).prepare("SELECT team_id teamId, chat_id chatId, instructions,direct FROM automation_team_reports WHERE source_kind=? AND source_id=?").get(kind, automationId) as AutomationTeamReport | undefined;
-  return row ? {teamId:row.teamId,chatId:row.chatId,instructions:row.instructions,...(row.direct ? {direct:true} : {})} : null;
+  const row = (await reportsDatabase()).prepare("SELECT team_id teamId, chat_id chatId, instructions,direct,on_request onRequest FROM automation_team_reports WHERE source_kind=? AND source_id=?").get(kind, automationId) as AutomationTeamReport | undefined;
+  return row ? {teamId:row.teamId,chatId:row.chatId,instructions:row.instructions,...(row.onRequest ? {onRequest:true} : {}),...(row.direct ? {direct:true} : {})} : null;
 }
 
-export async function setAutomationTeamReport(kind: ReportedKind, automationId: string, teamId: string | null, chatId: string | null = null, instructions: string | null = null, direct=false): Promise<void> {
+export async function setAutomationTeamReport(kind: ReportedKind, automationId: string, teamId: string | null, chatId: string | null = null, instructions: string | null = null, direct=false, onRequest=false): Promise<void> {
   const db = await reportsDatabase();
-  if (teamId) db.prepare("INSERT OR REPLACE INTO automation_team_reports (source_kind, source_id, team_id, chat_id, instructions,direct,enabled_at) VALUES(?,?,?,?,?,?,?)").run(kind, automationId, teamId, chatId, instructions,Number(direct),new Date().toISOString());
+  if (teamId) db.prepare("INSERT OR REPLACE INTO automation_team_reports (source_kind, source_id, team_id, chat_id, instructions,direct,on_request,enabled_at) VALUES(?,?,?,?,?,?,?,?)").run(kind, automationId, teamId, chatId, instructions,Number(direct),Number(onRequest),new Date().toISOString());
   else db.prepare("DELETE FROM automation_team_reports WHERE source_kind=? AND source_id=?").run(kind, automationId);
 }
 
@@ -60,7 +63,7 @@ async function runAnswer(ended: EndedAutomationExecution): Promise<string> {
 
 export async function reportEndedRun(ended: EndedAutomationExecution): Promise<void> {
   const choice = await automationTeamReport(ended.sourceKind, ended.sourceId);
-  if (!choice) return;
+  if (!choice || choice.onRequest) return;
   const db = await reportsDatabase();
   db.prepare("INSERT OR IGNORE INTO report_ledger VALUES(?,?,?,NULL,NULL,'run finished',?,?,?)")
     .run(ended.requestId,ended.sourceName,choice.teamId,Date.now(),choice.chatId,Number(Boolean(choice.direct)));
@@ -75,7 +78,42 @@ export async function reportEndedRun(ended: EndedAutomationExecution): Promise<v
   db.prepare("UPDATE report_ledger SET root=?,step='handed to assistant' WHERE request=? AND step='run finished'").run(view.id,ended.requestId);
 }
 
-export async function sendRunAnswer(request:string) {
+export interface ReportGrant { kind: ReportedKind; sourceId: string; name: string; teamId: string; chatId: string }
+type ReportCommand = { action: "send"; key: string; text: string } | { action: "status"; key: string };
+
+/** The event key survives a fresh conversation. A retry cannot change the original report or its destination. */
+export async function requestedReport(grant: ReportGrant, command: ReportCommand) {
+  const { kind, sourceId, name, teamId, chatId } = grant;
+  const db = await reportsDatabase();
+  const choice = await automationTeamReport(kind, sourceId);
+  if (!choice?.onRequest || choice.teamId !== teamId || choice.chatId !== chatId)
+    throw new WebhookError(403, "Reporting to this group is no longer enabled");
+  const request = "event-" + createHash("sha256").update(JSON.stringify([kind, sourceId, teamId, chatId, command.key])).digest("hex");
+  const root = "report-" + request;
+  const { deliveryDatabase } = await import("../assistant-teams/delivery.js");
+  const outbox = await deliveryDatabase();
+  if (command.action === "send") {
+    const linked = db.prepare("SELECT 1 FROM assistant_team_telegram_groups WHERE team_id=? AND chat_id=?").get(teamId, chatId);
+    if (!linked) throw new WebhookError(409, "The Telegram group is no longer linked");
+    db.prepare("INSERT OR IGNORE INTO report_ledger VALUES(?,?,?,?,?,'run finished',?,?,1)")
+      .run(request, name, teamId, root, command.text, Date.now(), chatId);
+    const original = db.prepare("SELECT answer FROM report_ledger WHERE request=?").get(request)!;
+    if (original.answer !== command.text) throw new WebhookError(409, "This event already has a different report. Check its status.");
+    // The outbox keeps any previously accepted parts, including those with uncertain delivery.
+    await sendRunAnswer(request, false);
+  }
+  const parts = outbox.prepare("SELECT state,json_extract(record,'$.receiptId') receipt FROM assistant_team_outbox WHERE team_id=? AND root_id=? ORDER BY rowid").all(teamId, root);
+  const receipts = parts.flatMap(part => typeof part.receipt === "number" && part.state === "sent" ? [part.receipt] : []);
+  if (!parts.length) {
+    const saved = db.prepare("SELECT 1 FROM report_ledger WHERE request=?").get(request);
+    return { state: saved ? "pending" : "absent", receipts };
+  }
+  const firstMissing = parts.find(part => part.state !== "sent" || !part.receipt);
+  if (!firstMissing) return { state: "confirmed", receipts };
+  return { state: firstMissing.state === "sent" ? "uncertain" : String(firstMissing.state), receipts };
+}
+
+export async function sendRunAnswer(request: string, plain = true) {
   const db = await reportsDatabase();
   const row = db.prepare("SELECT * FROM report_ledger WHERE request=?").get(request);
   if (!row?.answer) return;
@@ -95,7 +133,7 @@ export async function sendRunAnswer(request:string) {
   for (const group of groups) {
     if (selected && selected !== group.chat_id) continue;
     const chatId = String(group.chat_id), id = rootId+":direct:"+chatId;
-    enqueueTeamOutput(out,{id,rootId,teamId,chatId,text,kind:"notice",plain:true,role,requestedBy:team.executorAccountId,
+    enqueueTeamOutput(out,{id,rootId,teamId,chatId,text,kind:"notice",plain,role,requestedBy:team.executorAccountId,
       assignmentId:null,subjectId:noticeSubject(out,teamId,id,chatId,text),threadId:null,replyTo:0});
   }
   await deliverTeamOutbox(teamId);
@@ -118,7 +156,7 @@ export async function recoverReportHandoffs(){
     e.request_id requestId,e.session_id sessionId,e.engine,e.status,e.error,e.finished_at finishedAt
     FROM automation_executions e JOIN automation_team_reports r ON e.source_kind=r.source_kind AND e.source_id=r.source_id
     LEFT JOIN report_ledger l ON l.request=e.request_id
-    WHERE e.finished_at>=r.enabled_at AND (l.request IS NULL OR l.step='run finished')`).all() as unknown as (EndedAutomationExecution & {finishedAt:string})[];
+    WHERE r.on_request=0 AND e.finished_at>=r.enabled_at AND (l.request IS NULL OR l.step='run finished')`).all() as unknown as (EndedAutomationExecution & {finishedAt:string})[];
   for(const ended of rows) {
     try{await reportEndedRun(ended);}
     catch(error){console.error("Report handoff failed",ended.requestId,error);}

@@ -178,6 +178,28 @@ app.post("/api/webhook-agent/memory", handle(async (request, response) => {
   response.json(await runWebhookMemoryAgentCommand(db, identity, command));
 }));
 
+app.post("/api/webhook-agent/secrets", handle(async (request, response) => {
+  const run = response.locals.secretRun as import("../../agentcore/runs.js").RemoteRun | undefined;
+  if (!run) throw new WebhookError(403, "Active AgentCore secret account access required");
+  const { accountId } = z.object({ accountId: z.string().uuid().optional() }).strict().parse(request.body);
+  response.set("Cache-Control", "no-store");
+  if (!accountId) { response.json(run.secretAccounts()); return; }
+  if (!run.secretAccounts().some(account => account.id === accountId)) throw new WebhookError(403, "Secret account is unavailable for this run");
+  response.json(await run.selectSecretAccount(accountId));
+}));
+
+const reportKey = z.string().trim().min(1).max(256);
+const reportCommand = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("status"), key: reportKey }).strict(),
+  z.object({ action: z.literal("send"), key: reportKey, text: z.string().trim().min(1).max(16_000) }).strict(),
+]);
+
+app.post("/api/webhook-agent/report", handle(async (request, response) => {
+  if (!response.locals.reportGrant) throw new WebhookError(403, "Active automation report capability required");
+  const { requestedReport } = await import("../automation-team-reports.js");
+  response.json(await requestedReport(response.locals.reportGrant, reportCommand.parse(request.body)));
+}));
+
 const titleCommandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("status") }).strict(),
   z.object({ action: z.literal("fill"), replacements: z.record(z.string(), z.string().max(200)) }).strict(),

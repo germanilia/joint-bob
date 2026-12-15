@@ -39,6 +39,7 @@ import { runPersonalAssistantAutomationTurn } from "./routes/personal-assistants
 import { telegramChatId, telegramText } from "../webhook-telegram.js";
 import { announceWebhookCall } from "../control-center/triggers-observe.js";
 import type { ProjectWorktree } from "../project-worktrees.js";
+import type { RemoteRun } from "../agentcore/runs.js";
 import { agentcoreGitFor, runOnAgentcore } from "../agentcore/automation.js";
 import { agentcoreGitInstruction } from "../agentcore/git.js";
 import { automationCleanupInstruction, automationWorktreeInstruction, withAutomationWorktree } from "./automation-worktree.js";
@@ -177,7 +178,6 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
   const lock = await getProjectLock(project.id);
   if (lock && lock.nodeId !== local.id) throw new WebhookError(409, `Project is locked by ${lock.nodeName}`);
   const db = await clusterV2Database();
-  const resourceContext = await automationResourceContext(webhook.id, call.resourceSnapshot);
   const attachments = [...(call.attachments ?? [])];
   if (call.body.trim().length > MAX_PAYLOAD_CHARS) attachments.push({ name: PAYLOAD_FILE_NAME, mimeType: "text/plain", data: Buffer.from(call.body) });
   // Without isolation, assistant turns keep using the assistant's project.
@@ -185,9 +185,13 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
   const placed = await placeAttachments(workspacePath, attachments);
   const titleTemplate = webhook.target.kind === "project" ? webhook.titleTemplate || webhook.name : "";
   const titleInstruction = automationTitleInstruction(titleTemplate);
-  const message = [worktree ? automationWorktreeInstruction : "", webhook.cleanupAfterRun ? automationCleanupInstruction : "", ...(call.telegram ? [call.telegram.message, placed.listed] : [titleInstruction, webhookMessage(webhook, call), resourceContext, placed.listed])].filter(Boolean).join("\n\n");
+  const buildMessage = async (remote?: RemoteRun) => {
+    const resourceContext = await automationResourceContext(webhook.id, call.resourceSnapshot, remote);
+    return [worktree ? automationWorktreeInstruction : "", webhook.cleanupAfterRun ? automationCleanupInstruction : "", ...(call.telegram ? [call.telegram.message, placed.listed] : [titleInstruction, webhookMessage(webhook, call), resourceContext, placed.listed])].filter(Boolean).join("\n\n");
+  };
   if (webhook.target.kind === "assistant") {
     if (!webhook.creatorAccountId) throw new WebhookError(409, "Assistant webhook has no creator account");
+    const message = await buildMessage();
     const assistantId = webhook.target.assistantId;
     let activeSessionId: string | null = null;
     webhookForDelivery(db, webhook.id, call);
@@ -233,7 +237,7 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
     automationProfile: automationProfileContext(webhook), worktreeId: worktree?.id,
     // A run that opens its own conversation and has no responder is still pushed until it is done.
     scheduledAutoRespond: webhook.autoRespond ?? (webhook.target.kind === "project" && !call.telegram ? completionCheckConfig(engine) : undefined),
-    message, images: placed.images, files: placed.files, requestId: call.requestId!, label: "Webhook", until: "completed" as const,
+    images: placed.images, files: placed.files, requestId: call.requestId!, label: "Webhook", until: "completed" as const,
     onStarted: (destination: { engine: string; sessionId: string }) => {
       call.started = true;
       trackDestination(destination);
@@ -258,7 +262,7 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
     bindWebhookConversation(db, webhook.id, project.id, sessionId, local.id);
     await attachAutomationSecrets(webhook, webhook.target.projectId, engine, sessionId);
     webhookForDelivery(db, webhook.id, call);
-    await queueConversationPrompt({ projectId: project.id, engine, sessionId, ...prompt });
+    await queueConversationPrompt({ projectId: project.id, engine, sessionId, ...prompt, message: await buildMessage() });
     return activeSessionId;
   }
   if (!isHarnessId(engine) || !listDiscoveredHarnesses().some((adapter) => adapter.id === engine && adapter.runtime)) throw new WebhookError(409, "The webhook's agent is not available on this machine");
@@ -276,8 +280,8 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
     // On AgentCore the agent runs in a microVM holding a git clone of the worktree; the conversation itself stays here.
     if (webhook.executionTarget === "agentcore" && worktree) {
       const git = await agentcoreGitFor(project.id, worktree);
-      await runOnAgentcore({ projectId: project.id, sessionId, runId: call.requestId!, worktree, git }, () => queueConversationPrompt({ projectId: project.id, engine, sessionId, ...prompt, message: `${prompt.message}\n\n${agentcoreGitInstruction(git)}` }));
-    } else await queueConversationPrompt({ projectId: project.id, engine, sessionId, ...prompt });
+      await runOnAgentcore({ projectId: project.id, sessionId, runId: call.requestId!, worktree, git }, async remote => queueConversationPrompt({ projectId: project.id, engine, sessionId, ...prompt, message: `${await buildMessage(remote)}\n\n${agentcoreGitInstruction(git)}` }));
+    } else await queueConversationPrompt({ projectId: project.id, engine, sessionId, ...prompt, message: await buildMessage() });
   } catch (error) {
     // The conversation is already listed. It says why it is empty, instead of opening blank.
     recordTurnFailure(activeEngine, activeSessionId, `Webhook "${webhook.name}" could not start this conversation: ${error instanceof Error ? error.message : String(error)}`);

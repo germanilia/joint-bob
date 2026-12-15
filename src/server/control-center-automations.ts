@@ -127,7 +127,7 @@ export async function setAutomationEnabled(session: AuthSession, kind: Automatio
  * The team a scheduled task or webhook reports each finished run to, and the teams it may choose: those hosted on the
  * machine that runs it, which is where the run ends and the report is made. Set where the automation runs.
  */
-export async function automationTeamReportChoice(session: AuthSession, kind: AutomationKind, id: string): Promise<{ direct?:boolean; teamId: string | null; chatId: string | null; instructions: string | null; teams: Array<{ id: string; name: string; groups: Array<{ chatId: string; title: string | null }> }>; here: boolean }> {
+export async function automationTeamReportChoice(session: AuthSession, kind: AutomationKind, id: string): Promise<{ onRequest?: boolean; direct?:boolean; teamId: string | null; chatId: string | null; instructions: string | null; teams: Array<{ id: string; name: string; groups: Array<{ chatId: string; title: string | null }> }>; here: boolean }> {
   const { entry } = await find(session, kind, id);
   if (kind === "bob") throw new AutomationError(400, "Bob's reports are not run by a team");
   const here = entry.row.nodeId === (await getClusterNode()).id;
@@ -140,10 +140,10 @@ export async function automationTeamReportChoice(session: AuthSession, kind: Aut
   const teams = await Promise.all(local.map(async team => ({ id: team.id, name: team.name, groups: await teamTelegramConnection(team.id) ? await listTeamTelegramGroups(team.id) : [] })));
   const { automationTeamReport } = await import("./automation-team-reports.js");
   const saved = await automationTeamReport(kind === "schedule" ? "scheduled" : "webhook", id);
-  return { direct: saved?.direct ?? false, teamId: saved?.teamId ?? null, chatId: saved?.chatId ?? null, instructions: saved?.instructions ?? null, teams, here };
+  return { onRequest: saved?.onRequest ?? false, direct: saved?.direct ?? false, teamId: saved?.teamId ?? null, chatId: saved?.chatId ?? null, instructions: saved?.instructions ?? null, teams, here };
 }
 
-export async function setAutomationTeamReportChoice(session: AuthSession, kind: AutomationKind, id: string, teamId: string | null, chatId: string | null = null, instructions: string | null = null, direct=false): Promise<void> {
+export async function setAutomationTeamReportChoice(session: AuthSession, kind: AutomationKind, id: string, teamId: string | null, chatId: string | null = null, instructions: string | null = null, direct=false, onRequest=false): Promise<void> {
   const { entry } = await find(session, kind, id);
   mustBeEditable(entry);
   const choice = await automationTeamReportChoice(session, kind, id);
@@ -151,8 +151,10 @@ export async function setAutomationTeamReportChoice(session: AuthSession, kind: 
   const team = teamId ? choice.teams.find(candidate => candidate.id === teamId) : undefined;
   if (teamId && !team) throw new AutomationError(404, "That team is not hosted on this machine");
   if (chatId && !team?.groups.some(group => group.chatId === chatId)) throw new AutomationError(404, "That Telegram group is not linked to the team");
+  if (onRequest && (entry.automation?.executionTarget !== "agentcore" || !chatId || direct))
+    throw new AutomationError(400, "On-demand reports require AgentCore and one linked Telegram group. Turn off automatic posting.");
   const { setAutomationTeamReport } = await import("./automation-team-reports.js");
-  await setAutomationTeamReport(kind === "schedule" ? "scheduled" : "webhook", id, teamId, teamId ? chatId : null, teamId ? instructions : null,direct);
+  await setAutomationTeamReport(kind === "schedule" ? "scheduled" : "webhook", id, teamId, teamId ? chatId : null, teamId ? instructions : null, direct, onRequest);
 }
 
 /** Deletes one automation. Whoever sees an automation's project may delete it; a Bob schedule is its owner's. */

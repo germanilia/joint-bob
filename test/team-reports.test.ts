@@ -139,3 +139,40 @@ test("direct reports use exact text without invoking the Chief and deduplicate r
     assert.equal((await listTeamRequests(f.member)).length,0);
   } finally {restore();}
 });
+
+test("AgentCore reports only on request, once per event, and returns the Telegram receipt", async () => {
+  const f = await fixture(), sent: Record<string, unknown>[] = [], restore = fakeTelegram(sent);
+  try {
+    const { reportEndedRun, requestedReport } = await import("../src/server/automation-team-reports.js");
+    const sourceId = randomUUID();
+    const grant = { kind: "scheduled" as const, sourceId, name: "Review", teamId: f.team.id, chatId: "-1" };
+    await setAutomationTeamReport("scheduled", sourceId, f.team.id, "-1", null, false, true);
+    await reportEndedRun({ sourceKind: "scheduled", sourceId, sourceName: "Review", projectId: "p",
+      requestId: randomUUID(), sessionId: null, engine: "pi", status: "failed", error: "do not post failures" });
+    assert.equal(sent.length, 0);
+    const query = { action: "status" as const, key: "review-today" };
+    assert.equal((await requestedReport(grant, query)).state, "absent");
+    const send = { action: "send" as const, key: query.key, text: "Needs attention" };
+    const receipt = await requestedReport(grant, send);
+    assert.equal(receipt.state, "confirmed");
+    assert.equal(receipt.receipts.length, 1);
+    assert.deepEqual(await requestedReport(grant, query), receipt);
+    assert.deepEqual(await requestedReport(grant, send), receipt);
+    await assert.rejects(requestedReport(grant, { ...send, text: "Different message" }), /different report/);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].chat_id, "-1");
+    assert.equal(sent[0].parse_mode, "HTML");
+    const telegram = globalThis.fetch;
+    let attempts = 0;
+    globalThis.fetch = async () => { attempts++; throw new Error("lost the Telegram response"); };
+    try {
+      const uncertain = { ...send, key: "missing-receipt" };
+      assert.equal((await requestedReport(grant, uncertain)).state, "uncertain");
+      assert.equal((await requestedReport(grant, uncertain)).state, "uncertain");
+      assert.equal(attempts, 1);
+    } finally { globalThis.fetch = telegram; }
+    await setAutomationTeamReport("scheduled", sourceId, null);
+    await assert.rejects(requestedReport(grant, { ...send, key: "tomorrow" }), /no longer enabled/);
+    assert.equal(sent.length, 1);
+  } finally { restore(); }
+});

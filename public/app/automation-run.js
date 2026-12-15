@@ -56,7 +56,7 @@ export function createRunTab(ctx) {
   const bypass = switchRow("Bypass Guardian for this automation's turns", "Enforced rules, relay rules and team safeguards still apply.", "automation-bypass-guardian");
   // Shown for a saved automation on the machine that hosts a team: the team's Chief posts a note about each finished run.
   const reportTeam = select();
-  const reportField = field("When a run ends, report it to", reportTeam, "automation-team-report", "The team's Chief gets the run's answer and posts a short note about it to the team's Telegram group.");
+  const reportField = field("Report to", reportTeam, "automation-team-report", "By default, the Chief summarizes each finished run for Telegram.");
   reportField.hidden = true;
   // Which of the team's linked Telegram groups gets the note: by default the team chat group, or every group without one.
   const reportGroup = select();
@@ -64,6 +64,7 @@ export function createRunTab(ctx) {
   groupField.hidden = true;
   // Told to the Chief with every report from this automation: what to include, when to stay quiet, whom to call.
   const direct = switchRow("Post the run’s answer as written", "Skip the Chief. Empty Chief replies also fall back to the original answer, without redaction.", "automation-report-direct", false);
+  const onRequest = switchRow("Send only when the agent requests it", "AgentCore can post directly to the selected group during a run. No automatic summary is sent.", "automation-report-on-request", false);
   const reportHow = textarea(3);
   reportHow.maxLength = 2000;
   reportHow.placeholder = "For example: post only when there are new errors, as a short list with counts, and call /devops if one is critical.";
@@ -71,14 +72,21 @@ export function createRunTab(ctx) {
   howField.hidden = true;
   let reportTeams = [];
   let reportSaved = null;
-  const reportChoice = () => JSON.stringify([reportTeam.value || null, reportTeam.value && reportGroup.value || null, reportTeam.value && reportHow.value.trim() || null,direct.input.checked]);
+  const reportChoice = () => JSON.stringify([reportTeam.value || null, reportTeam.value && reportGroup.value || null, reportTeam.value && reportHow.value.trim() || null, !onRequest.input.checked && direct.input.checked, Boolean(reportTeam.value && onRequest.input.checked)]);
+  function showReportOptions() {
+    const requested = onRequest.input.checked;
+    onRequest.row.hidden = !reportTeam.value || (executionTarget.value !== "agentcore" && !requested);
+    direct.row.hidden = !reportTeam.value || requested;
+    howField.hidden = !reportTeam.value || requested || direct.input.checked;
+  }
+  for (const control of [executionTarget, onRequest.input, direct.input]) control.addEventListener("change", showReportOptions);
   function showGroups(chatId) {
     const groups = reportTeams.find((team) => team.id === reportTeam.value)?.groups ?? [];
     reportGroup.replaceChildren(new Option("The team chat group, or every group", ""), ...groups.map((group) => new Option(group.title ?? `Group ${group.chatId}`, group.chatId)));
     reportGroup.value = groups.some((group) => group.chatId === chatId) ? chatId : "";
     groupField.hidden = !groups.length;
   }
-  reportTeam.addEventListener("change", () => { showGroups(null); howField.hidden = !reportTeam.value; });
+  reportTeam.addEventListener("change", () => { showGroups(null); showReportOptions(); });
   // A run over the limit waits in line; a run that finds the line full is refused. The box shows the default, and saving the default stores 0, so a later change of the default reaches this automation.
   const RUNS_AT_ONCE = 4;
   const RUNS_WAITING = 15;
@@ -92,20 +100,21 @@ export function createRunTab(ctx) {
     return chosen === fallback ? 0 : chosen;
   };
   const after = card("After the run", "", cleanup.row, pauseOnFailure.row, markForReview.row, hideFromHistory.row, bypass.row);
-  const reporting = card("Report each run", "A team's Chief gets each finished run's answer and posts a note about it to Telegram.", reportField, groupField, howField,direct.row);
+  const reporting = card("Telegram reports", "", reportField, groupField, onRequest.row, direct.row, howField);
   reporting.dataset.testid = "automation-reporting";
   reporting.hidden = true;
   const reportUrl = (item) => `/api/control-center/automations/${item.trigger}/${encodeURIComponent(item.id)}/team-report`;
   async function loadTeamReport(item) {
-    const { teamId, chatId, instructions, teams, here, direct:asWritten } = await ctx.api(reportUrl(item));
+    const { teamId, chatId, instructions, teams, here, onRequest:requested, direct:asWritten } = await ctx.api(reportUrl(item));
     if (ctx.state.item?.id !== item.id || !here || !teams.length) return;
+    onRequest.input.checked = Boolean(requested);
     direct.input.checked = Boolean(asWritten);
     reportTeams = teams;
     reportTeam.replaceChildren(new Option("No team", ""), ...teams.map((team) => new Option(team.name, team.id)));
     reportTeam.value = teamId ?? "";
     showGroups(chatId);
     reportHow.value = instructions ?? "";
-    howField.hidden = !reportTeam.value;
+    showReportOptions();
     reportSaved = reportChoice();
     reportField.hidden = false;
     reporting.hidden = false;
@@ -384,6 +393,11 @@ export function createRunTab(ctx) {
     },
     read(shared) {
       const projectId = shared.projectId;
+      if (reportSaved !== null && reportTeam.value && onRequest.input.checked) {
+        if (ctx.state.executionMode === "command" || executionTarget.value !== "agentcore" || kind.value() === "assistant")
+          throw new Error("Choose AgentCore or turn off on-demand Telegram reports");
+        if (!reportGroup.value) throw new Error("Choose one Telegram group for on-demand reports");
+      }
       if (ctx.state.executionMode === "command") {
         return {
           target: { kind: "project", projectId },
@@ -428,8 +442,8 @@ export function createRunTab(ctx) {
     /** Saved on its own after the automation itself: it lives on the machine that runs it. */
     async saveTeamReport(item) {
       if (reportSaved === null || reportChoice() === reportSaved) return;
-      const [teamId, chatId, instructions, direct] = JSON.parse(reportChoice());
-      await ctx.api(reportUrl(item), { method: "PUT", body: JSON.stringify({ teamId, chatId, instructions, direct }) });
+      const [teamId, chatId, instructions, direct, onRequest] = JSON.parse(reportChoice());
+      await ctx.api(reportUrl(item), { method: "PUT", body: JSON.stringify({ teamId, chatId, instructions, direct, onRequest }) });
       reportSaved = reportChoice();
     },
     onShow: syncKind,
