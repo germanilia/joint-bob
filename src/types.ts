@@ -137,6 +137,8 @@ export interface SessionSummary {
   waitActive?: boolean;
   /** Guardian is holding the turn for a decision. */
   guardianPending?: boolean;
+  /** Bob's review check found the finished turn waiting for the person to act (an answer, access, a decision), not for a review. */
+  waitsForYou?: { reason: string };
   /** True while child or external work continues independently of the model turn. */
   backgroundRunning?: boolean;
   /** Compatibility aggregate: either a model turn or background work is active. */

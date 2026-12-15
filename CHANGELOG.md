@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.20 — 2026-12-15
+
+- The conversation list labels a conversation "Attention required" when Bob's check finds it waiting for you, such as for credentials or a decision, instead of "Needs review". Hovering the label shows Bob's reason. Automation runs Bob finds waiting go under "Automations need you".
+
 ## 2.378.19 — 2026-12-15
 
 - Isolated conversations have up to two minutes to open. Startup errors now distinguish a slow connection from a missing queue acknowledgement.

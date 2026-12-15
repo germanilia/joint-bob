@@ -121,6 +121,10 @@ test("a conversation that stops before its task is done is told to go on, one th
     // The card says what exactly it waits for without opening the conversation: Bob's reason on the board, the agent's last words from the detail.
     const loginCard = (await api<{ cards: Array<{ title: string; column: string; projectId: string; conversationId: string }> }>(node, auth, "GET", "/control-center/board")).body.cards.find((entry) => entry.title === "fix the login page in Joint Bob");
     assert.equal(loginCard?.column, "needs-you");
+    // Its project's conversation list labels it the same way, with Bob's reason: it needs the person to act, not a review.
+    const listedLogin = (await api<{ sessions: Array<{ title: string; waitsForYou?: { reason: string } }> }>(node, auth, "GET", `/projects/${project.id}/sessions`)).body.sessions
+      .find((session) => session.title === "fix the login page in Joint Bob");
+    assert.equal(typeof listedLogin?.waitsForYou?.reason, "string", JSON.stringify(listedLogin));
     const detail = await api<{ request: string; answer: string; steps: unknown[]; unavailable?: boolean }>(node, auth, "GET", `/control-center/cards/detail?projectId=${encodeURIComponent(loginCard!.projectId)}&conversationId=${encodeURIComponent(loginCard!.conversationId)}`);
     assert.equal(detail.status, 200, JSON.stringify(detail.body));
     assert.match(detail.body.request, /fix the login page in Joint Bob/);
@@ -133,8 +137,9 @@ test("a conversation that stops before its task is done is told to go on, one th
     assert.equal(abandoned.status, 200, JSON.stringify(abandoned.body));
     assert.deepEqual(abandoned.body.messages, []);
     assert.equal(abandoned.body.pressed.resolution, "You chose “Abandon”.");
-    const sessions = (await api<{ sessions: Array<{ title: string; doneAt?: string }> }>(node, auth, "GET", `/projects/${project.id}/sessions`)).body.sessions;
+    const sessions = (await api<{ sessions: Array<{ title: string; doneAt?: string; waitsForYou?: unknown }> }>(node, auth, "GET", `/projects/${project.id}/sessions`)).body.sessions;
     assert.ok(sessions.find((session) => session.title === "fix the login page in Joint Bob")?.doneAt, "the conversation is marked done");
+    assert.equal(sessions.find((session) => session.title === "fix the login page in Joint Bob")?.waitsForYou, undefined, "closed, it no longer waits for the person");
     const board = (await api<{ cards: Array<{ title: string }> }>(node, auth, "GET", "/control-center/board")).body.cards;
     assert.equal(board.some((entry) => entry.title === "fix the login page in Joint Bob"), false, "it left the board");
     assert.deepEqual((await timeline()).find((message) => message.id === waits.id)?.actions, [], "the buttons ran once");

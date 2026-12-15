@@ -4,6 +4,7 @@ import type { SystemOneQuestion } from "../classifiers/typesafe.js";
 import { classifyGoalResponse } from "../conversation-goals.js";
 import { isWaitResultPrompt } from "../background-task-messages.js";
 import { stripScheduledPromptMarker } from "../scheduled-prompt.js";
+import { sessionListingChanged } from "../session-listing-revisions.js";
 
 /**
  * When a conversation's turn ends and it waits for review, Bob checks whether the task is really done. Not done with work the
@@ -127,6 +128,15 @@ export function storeReviewCheck(db: DatabaseSync, check: ReviewCheck): void {
     decided_by = excluded.decided_by, answer_hash = excluded.answer_hash, pushes = excluded.pushes, push_pending = excluded.push_pending,
     needs_you = excluded.needs_you, checked_at = excluded.checked_at`)
     .run(check.projectId, check.conversationId, check.accountId, check.verdict, check.reason, check.by, check.answerHash, check.pushes, check.pushPending ? 1 : 0, check.needsYou ? 1 : 0, check.checkedAt);
+  // The project's conversation list labels a conversation that waits for the person.
+  sessionListingChanged(check.projectId);
+}
+
+/** The project's conversations whose latest check found them waiting for the person, by conversation id. */
+export function reviewChecksNeedingYou(db: DatabaseSync, projectId: string): Map<string, ReviewCheck> {
+  ensureReviewCheckSchema(db);
+  const rows = db.prepare("SELECT * FROM control_center_review_checks WHERE project_id = ? AND needs_you = 1").all(projectId) as unknown as Row[];
+  return new Map(rows.map((row) => [row.conversation_id, fromRow(row)]));
 }
 
 export const answerHash = (answer: string): string => createHash("sha256").update(answer).digest("hex");

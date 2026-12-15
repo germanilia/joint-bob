@@ -194,7 +194,7 @@ function automationSessionStatus(session) {
   if (session.guardianPending) return "needs-you";
   if (session.doneAt) return "history";
   if (session.turnRunning || session.waitActive) return "running";
-  if (session.pendingPromptCount || (session.reviewState === "needs_review" && session.autoRespond?.status === "stopped")) return "needs-you";
+  if (session.waitsForYou || session.pendingPromptCount || (session.reviewState === "needs_review" && session.autoRespond?.status === "stopped")) return "needs-you";
   const status = sessionDisplayState(session);
   if (status === "active" || status === "background") return "running";
   return status === "review" ? "review" : "history";
@@ -303,6 +303,7 @@ function sessionCard(session, sessionActive, sessionPinned) {
   const statusLabel = document.createElement("b");
   statusLabel.textContent = displayState === "attention" ? "Attention required" : displayState === "active" ? "Running" : displayState === "background" ? "Background tasks" : displayState === "review" ? "Needs review" : session.draft ? "Ready" : "Reviewed";
   badge.append(dot, statusLabel);
+  if (displayState === "attention" && session.waitsForYou?.reason) badge.title = `Bob's check: ${session.waitsForYou.reason}`;
   meta.append(" ", badge);
   if (session.doneAt) {
     const doneBadge = document.createElement("em");

@@ -29,6 +29,8 @@ import { findHarnessSession, harnessTurnBusy, harnessTurnWorking } from "./harne
 import { listProjectAutomations } from "./automation-peers.js";
 import { measureOperation } from "./performance-diagnostics.js";
 import { accountListingRevision, conversationsChanged, sessionListingChanged, sharedProjectListing, sharedProjectListingUse } from "../session-listing-revisions.js";
+import { bobDatabase } from "../control-center/bob-store.js";
+import { reviewChecksNeedingYou, type ReviewCheck } from "../control-center/review-check.js";
 
 /**
  * Shared by the per-project conversation list and the cross-project review inbox, so both
@@ -130,6 +132,11 @@ export async function listProjectSessionsWithReviewState(project: ProjectRecord,
     if (!runtime.externalRunning) return;
     externalRunning.set(adapter.id, new Set((await runtime.externalRunning()).map((run) => run.sessionId)));
   })));
+  // Bob checked these finished turns and found them waiting for the person: the list says so instead of asking for a review.
+  const checksForYou = userId ? await measureOperation("sessions.review_checks", async () => reviewChecksNeedingYou(await bobDatabase(), project.id)).catch((error) => {
+    console.warn("Bob's review checks unavailable for the conversation list", error);
+    return new Map<string, ReviewCheck>();
+  }) : new Map<string, ReviewCheck>();
   const { listedSessions, reviewDetails } = await measureOperation("sessions.decoration_review", () => {
     const waitingForGuardian = new Set(allPendingGuardianReviews().filter((review) => review.projectId === project.id).map((review) => review.conversationId));
     // Several queries per conversation on every listing: only the conversations that can have queued prompts are asked.
@@ -209,8 +216,13 @@ export async function listProjectSessionsWithReviewState(project: ProjectRecord,
     const named = keys.map((key) => worktrees.get(key)).find(Boolean) ?? keys.map((key) => recorded.get(key)).find(Boolean);
     const worktree = named && (localWorktreesById.get(named.id) ?? { ...named, syncing: true as const });
     const review = reviewDetails.get(session.path)?.state;
+    const check = checksForYou.get(session.conversationId ?? session.id);
+    // As on the board: the turn Bob checked is still the last one, and it neither runs again nor was closed.
+    const waitsForYou = check && !session.doneAt && !session.turnRunning && !session.waitActive
+      && !(session.updatedAt && Date.parse(session.updatedAt) > Date.parse(check.checkedAt));
     return {
       ...summary,
+      ...(waitsForYou ? { waitsForYou: { reason: check.reason } } : {}),
       ...(worktree ? { worktree: { id: worktree.id, name: worktree.name, color: worktree.color, ...("syncing" in worktree ? { syncing: true as const } : {}) } } : {}),
       // Marking it done is the review: nothing that happened up to then waits for the person. What it does after that does.
       reviewState: review === "needs_review" && doneCoversActivity(session.doneAt, session.updatedAt) ? "reviewed" : review,
