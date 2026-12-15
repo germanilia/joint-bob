@@ -20,7 +20,7 @@ test('Projects shows the team name on both the host and a cluster member', { tim
     { node: host, environment: hostEnv, auth: hostAuth, label: 'Hub fixture team' },
     { node: member, environment: memberEnv, auth: memberAuth, label: `Hub fixture team · ${host.name}` },
   ];
-  const labels = await Promise.all(cases.map(async ({ node, environment, auth }) => {
+  const labels = await Promise.all(cases.map(async ({ node, environment, auth, label }) => {
     const project = await waitForAssertion(async () => {
       const projects = await api<{ projects: { id: string; type: string }[] }>(node, auth, 'GET', '/projects?syncStatus=false');
       assert.equal(projects.status, 200);
@@ -38,7 +38,7 @@ test('Projects shows the team name on both the host and a cluster member', { tim
       await page.getByTestId('login-submit-button').click();
       await page.getByTestId('project-cluster-filter').waitFor({ state: 'visible' });
       const summary = page.locator(`[data-project-type="${project.type}"]`).getByTestId('project-group-toggle');
-      await summary.waitFor();
+      await summary.getByText(label, { exact: true }).waitFor();
       assert.equal(await page.locator('[data-project-type="personal"] summary > span').first().innerText(), 'Personal');
       if (node === host) {
         const legacyLabel = page.locator(`[data-project-type="${legacy.body.workspace.id}"] summary > span`).first();

@@ -166,13 +166,21 @@ test("New creates empty workspaces and shows them in the Projects sidebar", { ti
     else await dialog.getByRole("button", { name: "Create workspace", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
     if (newButton === "phone-new-button") await page.getByTestId("phone-tab-projects").click();
-    const workspace = sidebar.getByTestId("project-group").filter({ hasText: label });
-    await workspace.getByText("No projects yet.", { exact: true }).waitFor();
-    assert.equal(await workspace.getByTestId("workspace-dashboard-button").count(), 0);
+    const emptyWorkspaces = sidebar.getByTestId("empty-workspaces");
+    const name = emptyWorkspaces.getByText(label, { exact: true });
+    await emptyWorkspaces.waitFor();
+    assert.equal(await emptyWorkspaces.getAttribute("open"), null, "empty workspaces start collapsed");
+    await emptyWorkspaces.locator("summary").press("Enter");
+    await name.waitFor();
+    assert.equal(await sidebar.getByTestId("project-group").filter({ hasText: label }).count(), 0);
+    await emptyWorkspaces.locator("summary").press("Enter");
+    await name.waitFor({ state: "hidden" });
   }
 
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByTestId("phone-tab-projects").click();
-  await sidebar.getByTestId("project-group").filter({ hasText: "Desktop workspace" }).waitFor();
-  await sidebar.getByTestId("project-group").filter({ hasText: "Phone workspace" }).waitFor();
+  const emptyWorkspaces = sidebar.getByTestId("empty-workspaces");
+  await emptyWorkspaces.locator("summary").press("Enter");
+  await emptyWorkspaces.getByText("Desktop workspace", { exact: true }).waitFor();
+  await emptyWorkspaces.getByText("Phone workspace", { exact: true }).waitFor();
 });

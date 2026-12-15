@@ -1,5 +1,6 @@
 import { api, savePreferencesInBackground } from "./api.js";
 import { openAutomationsFor } from "./control-automations.js";
+import { teamNameForProject } from "./control-team.js";
 import { elements } from "./elements.js";
 import { filteredProjects, normalizedQuery } from "./layout.js";
 import { loadProjects, refreshProjectsQuietly, selectProject } from "./project-selection.js";
@@ -29,6 +30,7 @@ import { chosenProjects, createProjectPicker, onProjectFilterChange } from "./pr
 const projectsPicker = createProjectPicker("projectListProjects", "project-list-projects", () => state.projects.map(({ id, name }) => [id, name]));
 document.querySelector("#projectFilterRow").prepend(projectsPicker.root);
 onProjectFilterChange(renderProjects);
+window.addEventListener("team-project-names-changed", renderProjects);
 
 export function renderProjects() {
   projectsPicker.update();
@@ -51,8 +53,9 @@ export function renderProjects() {
     offline.textContent = `Your projects at ${state.liveHome.name || "your home node"} are offline. They show again when it's back.`;
     elements.projectList.append(offline);
   }
-  const groups = groupedProjects(projects);
-  if (!groups.length) {
+  const query = normalizedQuery(elements.projectSearchInput.value);
+  const groups = groupedProjects(projects, query);
+  if (!groups.length || !state.projects.length) {
     const empty = document.createElement("p");
     empty.className = "muted";
     empty.textContent = state.projects.length ? "No matching projects." : "No projects yet.";
@@ -62,12 +65,29 @@ export function renderProjects() {
   // One continuous list that scrolls (long-scroll.js): each group is there, its rows are drawn as the person scrolls to them.
   const entries = [];
   let activeAt = -1;
+  const emptyWorkspaces = [];
   for (const group of groups) {
+    if (!group.projects.length) {
+      emptyWorkspaces.push(group.label);
+      continue;
+    }
     const details = projectGroupElement(group);
     elements.projectList.append(details);
     for (const project of group.projects) {
       if (project.id === state.activeProjectId && activeAt < 0) activeAt = entries.length;
       entries.push({ make: () => projectRow(project), into: details });
+    }
+  }
+  if (emptyWorkspaces.length) {
+    const section = emptyWorkspacesSection(emptyWorkspaces.length, Boolean(query) || !state.projects.length);
+    elements.projectList.append(section);
+    for (const name of emptyWorkspaces) {
+      entries.push({
+        make: () => Object.assign(document.createElement("div"), {
+          className: "empty-workspace-name", textContent: name, title: name,
+        }),
+        into: section,
+      });
     }
   }
   drawChunked(elements.projectList, entries, { key: JSON.stringify([elements.projectSearchInput.value || "", [...state.projectClusterFilters], [...chosenProjects]]), ensure: activeAt });
@@ -76,6 +96,27 @@ export function renderProjects() {
 
 /** Remembered for this page view only — preferences live on the server and Web Storage is banned here. */
 const collapsedProjectGroups = new Set();
+let emptyWorkspacesOpen = false;
+
+function emptyWorkspacesSection(count, showMatches) {
+  const section = document.createElement("details");
+  section.className = "project-group empty-workspaces";
+  section.dataset.testid = "empty-workspaces";
+  section.open = showMatches || emptyWorkspacesOpen;
+  section.addEventListener("toggle", () => {
+    if (section.isConnected && !showMatches) emptyWorkspacesOpen = section.open;
+  });
+  const summary = document.createElement("summary");
+  summary.className = "project-group-summary";
+  const label = document.createElement("span");
+  label.textContent = "Empty workspaces";
+  const total = document.createElement("span");
+  total.className = "project-group-count";
+  total.textContent = String(count);
+  summary.append(label, total);
+  section.append(summary);
+  return section;
+}
 
 /** A shared workspace names its source node, as in the workspace picker. */
 function groupLabel(workspace, typeId) {
@@ -83,22 +124,23 @@ function groupLabel(workspace, typeId) {
   let label = workspace.label;
   // Team workspaces are created with a generated label and shared with their team's cluster.
   if (/^Team [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{6}$/.test(label)) {
-    const clusterIds = new Set(state.projects.filter((project) => project.type === typeId).flatMap((project) => project.clusterIds || []));
+    const projects = state.projects.filter((project) => project.type === typeId);
+    const teamName = projects.map((project) => teamNameForProject(project.id)).find(Boolean);
+    const clusterIds = new Set(projects.flatMap((project) => project.clusterIds || []));
     const cluster = clusterIds.size === 1 && state.clusters.find((entry) => clusterIds.has(entry.id));
-    label = cluster ? (/\bteam$/i.test(cluster.name) ? cluster.name : `${cluster.name} team`) : "Assistant team";
+    label = teamName || (cluster ? (/\bteam$/i.test(cluster.name) ? cluster.name : `${cluster.name} team`) : "Assistant team");
   }
   return workspace.source ? `${label} · ${workspace.source.name}` : label;
 }
 
 /** Groups follow the order types are configured in Settings; anything unknown sorts last. */
-function groupedProjects(projects) {
+function groupedProjects(projects, query) {
   const byType = new Map();
   for (const project of projects) {
     const typeId = project.type || "personal";
     if (!byType.has(typeId)) byType.set(typeId, []);
     byType.get(typeId).push(project);
   }
-  const query = normalizedQuery(elements.projectSearchInput.value);
   const occupied = new Set(state.projects.map((project) => project.type || "personal"));
   const configured = new Map(shared.workspaces.map((workspace) => [workspace.id, workspace]));
   const unknown = [...byType.keys()].filter((typeId) => !configured.has(typeId)).sort();
@@ -172,14 +214,8 @@ function projectGroupElement(group) {
     reviewBadge.setAttribute("aria-label", `${groupReviewCount} conversations need review in ${group.label}`);
     summary.append(reviewBadge);
   }
-  if (group.projects.length) summary.append(workspaceDashboardButton(group));
+  summary.append(workspaceDashboardButton(group));
   details.append(summary);
-  if (!group.projects.length) {
-    const empty = document.createElement("p");
-    empty.className = "project-group-empty";
-    empty.textContent = "No projects yet.";
-    details.append(empty);
-  }
   return details;
 }
 

@@ -486,6 +486,12 @@ async function startNewTeam(clusterId = null) {
   } finally { creatingTeam = false; showTeamCreating(false); }
 }
 
+let teamNamesByProject = new Map();
+
+export function teamNameForProject(projectId) {
+  return teamNamesByProject.get(projectId);
+}
+
 async function loadTeams(force = false, { fresh = force } = {}) {
   if (!force && teamsLoaded) return;
   if (!force && teamsLoadPromise) return teamsLoadPromise;
@@ -497,6 +503,11 @@ async function loadTeams(force = false, { fresh = force } = {}) {
     ]);
     knownClusters = clusters ?? [];
     hubTeams = new Map((teams ?? []).map(item => [item.id, item]));
+    const names = new Map(teams.map(team => [team.projectId, team.name || team.clusterName]));
+    if (names.size !== teamNamesByProject.size || [...names].some(([id, name]) => teamNamesByProject.get(id) !== name)) {
+      teamNamesByProject = names;
+      window.dispatchEvent(new Event("team-project-names-changed"));
+    }
     teamsLoaded = true;
     const options = [new Option('Select a team', '')];
     for (const item of teams) {
