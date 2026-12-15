@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { autoCharacter, characterOf, formatPlanGuidance, parsePlan, parseVerdict, slugifyPhaseId, type AutomationPlan } from "../src/automation-plan.js";
 import { getAutomationRunPlanState, listAutomationRunPlanStates, mapAutomationRunPlanStates, saveAutomationRunPlanState } from "../src/automation-plan-runs.js";
 import { createAutomationExecution } from "../src/automation-executions.js";
-import { createAutomation, getWebhook, updateAutomation, webhookInputSchema } from "../src/webhooks.js";
+import { createAutomation, getWebhook, updateAutomation, webhookInputSchema, webhookMessage } from "../src/webhooks.js";
 import { scheduleRow, webhookRow } from "../src/control-center/automations.js";
 import { draftAutomationPlan, fillMissingPlans, evaluateRunPhases, locateActivePhase, runEvidence } from "../src/server/automation-plan-ai.js";
 import { openNodeDatabase } from "../src/node-database.js";
@@ -304,4 +304,39 @@ test("run evidence includes tools, excludes earlier runs and ignores trailing re
   assert.match(evidence, /Tool checks failed: test job failed/);
   assert.match(evidence, /Requested changes/);
   assert.doesNotMatch(evidence, /old approval|next request/);
+});
+
+test("a completed eligibility check and a valid no-work exit are compatible when cited", async () => {
+  const plan = { version: 1, draftedAt: null, phases: [{ id: "check", name: "Check", question: "Were open PRs checked?" }] };
+  const input = { projectId: "p", plan, transcript: "Tool list: no open PRs", status: "succeeded" };
+  for (const [choice, other] of [["met", "not_applicable"], ["not_applicable", "met"]]) {
+    const ask = async () => ({ check: { choice: other, confidence: .88 } });
+    const runLlm = async () => JSON.stringify([{ id: "check", choice, evidence: "no open PRs", reason: "The query returned no open PRs." }]);
+    const result = await evaluateRunPhases(input, { ask, runLlm });
+    assert.equal(result?.verdicts.check.choice, choice);
+    assert.match(result!.verdicts.check.reason!, /no open PRs/);
+    const unsupported = await evaluateRunPhases({ ...input, transcript: "Planning to check" }, { ask, runLlm });
+    assert.equal(unsupported?.verdicts.check.choice, "uncertain");
+  }
+});
+
+test("long assessments retain opening checks and final outcomes without leaking raw webhook content", () => {
+  const timestamp = "2026-12-15T10:00:01Z";
+  const text = webhookMessage({ name: "Release", context: "private instructions" }, {
+    method: "POST", query: "", headers: {},
+    body: JSON.stringify({ environment: "dev", pull_request: { draft: false, title: "private title" }, notes: "private notes" }),
+  });
+  assert.equal(runEvidence([{ id: "start", role: "user", text, timestamp }], timestamp, null), "");
+  const evidence = runEvidence([
+    { id: "start", role: "user", text, timestamp },
+    { id: "check", role: "toolResult", text: "Eligibility checked", timestamp },
+    ...Array.from({ length: 20 }, (_, i) => ({ id: String(i), role: "tool", text: "x".repeat(3000), timestamp })),
+    { id: "end", role: "assistant", text: "Report delivered", timestamp },
+  ], "2026-12-15T10:00:00Z", null);
+  assert.match(evidence, /Eligibility checked/);
+  assert.match(evidence, /Report delivered/);
+  assert.match(evidence, /"environment":"dev"/);
+  assert.match(evidence, /"draft":false/);
+  assert.doesNotMatch(evidence, /private/);
+  assert.ok(evidence.length <= 16_000);
 });

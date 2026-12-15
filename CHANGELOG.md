@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.378.7 — 2026-12-15
+
+- Automation checks now retain opening checks and final results on long runs. They can use the webhook environment and pull request status without reading the entire payload.
+- When one model finds a completed step and the other finds it unnecessary, the phase shows the assessment backed by a transcript quote. Conflicting reports of missed work still require verification.
+
 ## 2.378.6 — 2026-12-15
 
 - After a restart, find the scheduled run's responder on the agent it switched to. This prevents false interruptions and unnecessary schedule pauses.
