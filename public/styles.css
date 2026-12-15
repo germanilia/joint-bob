@@ -889,7 +889,7 @@ body.shortcuts-revealed .shortcut-hint { display: grid; }
 .quick-note-mobile, .projects-quick-note-mobile { display: none; }
 .new-chat-harness-button { display: inline-grid; place-items: center; padding: 0; }
 .new-chat-harness-icon { width: 19px; height: 19px; }
-.new-chat-harness-icon.pi, .new-chat-harness-icon.antigravity { color: var(--accent); }
+.new-chat-harness-icon:is(.pi, .antigravity, .codex) { color: var(--accent); }
 .new-chat-harness-icon.claude { color: var(--claude); }
 .new-chat-harness-icon.kiro { color: var(--kiro); }
 .new-chat-mobile { display: none; width: 100%; }
@@ -1156,7 +1156,7 @@ textarea:focus, input:focus, select:focus { border-color: var(--line-strong); bo
 .project-sync-status-unavailable, .session-agent-label { color: var(--muted); }
 /* The mark carries the agent's own colour; the label beside it stays quiet. */
 .session-agent-icon { width: 11px; height: 11px; margin-right: 3px; vertical-align: -1.5px; }
-.session-agent-icon.pi { color: var(--accent); }
+.session-agent-icon:is(.pi, .codex) { color: var(--accent); }
 .session-agent-icon.claude { color: var(--claude); }
 .session-agent-icon.kiro { color: var(--kiro); }
 .chat-status-dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
@@ -1281,6 +1281,7 @@ textarea:focus, input:focus, select:focus { border-color: var(--line-strong); bo
 .project-group > .list-row + .list-row { border-top: 1px solid var(--line); }
 /* Each node's group is set off from the one above it. */
 .project-group + .project-group { border-top: 1px solid var(--line-strong); margin-top: 6px; padding-top: 4px; }
+.project-group-empty { margin: 2px 0 6px; padding-inline-start: 30px; color: var(--muted); font-size: .85rem; }
 .project-group-summary::-webkit-details-marker { display: none; }
 .project-group-summary::before {
   content: "▸";

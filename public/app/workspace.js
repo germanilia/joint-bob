@@ -22,6 +22,7 @@ import { automationName, deleteConversations, folderOf, forThePerson, isBackgrou
 import { endDrag, openMoveMenu, startDrag } from "./inbox-folders.js";
 import { byUrgency, drawByFolder, drawByProject, kidCount, kidDepth, kidsFolded, modeSignature, nestRows, toggleKids } from "./inbox-modes.js";
 import { openProjectMenu } from "./project-list.js";
+import { openNewWorkspace } from "./workspaces.js";
 import { openWorktreeDialog } from "./worktrees.js";
 import { openContextReferencesDialog } from "./context-references.js";
 import { showQuickNotes } from "./quick-notes.js";
@@ -443,6 +444,7 @@ const run = (action) => () => Promise.resolve().then(action).catch((error) => to
 byId("workspaceNewConversation").addEventListener("click", run(() => startGlobalConversation()));
 byId("workspaceNewNote").addEventListener("click", run(() => openQuickNote(null, { chooseProject: true })));
 byId("workspaceNewProject").addEventListener("click", () => elements.newProjectButton.click());
+byId("workspaceNewWorkspace").addEventListener("click", openNewWorkspace);
 byId("workspaceIssuesButton").addEventListener("click", () => document.querySelector("#allProjectIssuesButton").click());
 
 /** The project's own New buttons (one per agent) are offered in the New menu too, as they stand in its list. */
@@ -465,13 +467,22 @@ function renderNewHarnesses() {
     const name = (source.getAttribute("aria-label") || "").replace(/^New /, "").replace(/ conversation$/, "");
     label.textContent = name;
     const where = document.createElement("small");
-    where.textContent = project ? `in ${project.name}` : anyProject ? "Any project" : state.projects?.length ? "Not signed in on this machine" : "Create a project first";
-    label.append(where);
+    if (!project) {
+      where.textContent = anyProject ? "Any project" : state.projects.length ? "Not signed in on this machine" : "Create a project first";
+      label.append(where);
+    }
     if (icon) item.append(icon);
     item.append(label);
     item.addEventListener("click", anyProject ? run(() => startGlobalConversation(source.dataset.harnessId)) : () => source.click());
     return item;
   }));
+  if (project && sources.length) {
+    const caption = document.createElement("div");
+    caption.className = "ws-menu-caption";
+    caption.textContent = `In ${project.name}`;
+    caption.title = project.name;
+    host.prepend(caption);
+  }
   host.hidden = !sources.length;
 }
 byId("workspaceNewMenu").addEventListener("toggle", (event) => { if (event.newState === "open") renderNewHarnesses(); });

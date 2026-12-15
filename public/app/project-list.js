@@ -1,7 +1,7 @@
 import { api, savePreferencesInBackground } from "./api.js";
 import { openAutomationsFor } from "./control-automations.js";
 import { elements } from "./elements.js";
-import { filteredProjects } from "./layout.js";
+import { filteredProjects, normalizedQuery } from "./layout.js";
 import { loadProjects, refreshProjectsQuietly, selectProject } from "./project-selection.js";
 import { pendingReviewCountForProject, renderPendingReviews } from "./reviews.js";
 import { runningCountForProject } from "./running.js";
@@ -51,25 +51,18 @@ export function renderProjects() {
     offline.textContent = `Your projects at ${state.liveHome.name || "your home node"} are offline. They show again when it's back.`;
     elements.projectList.append(offline);
   }
-  if (state.projects.length === 0) {
+  const groups = groupedProjects(projects);
+  if (!groups.length) {
     const empty = document.createElement("p");
     empty.className = "muted";
-    empty.textContent = "No projects yet.";
+    empty.textContent = state.projects.length ? "No matching projects." : "No projects yet.";
     elements.projectList.append(empty);
-    return;
-  }
-  if (projects.length === 0) {
-    const empty = document.createElement("p");
-    empty.className = "muted";
-    empty.textContent = "No matching projects.";
-    elements.projectList.append(empty);
-    return;
   }
 
   // One continuous list that scrolls (long-scroll.js): each group is there, its rows are drawn as the person scrolls to them.
   const entries = [];
   let activeAt = -1;
-  for (const group of groupedProjects(projects)) {
+  for (const group of groups) {
     const details = projectGroupElement(group);
     elements.projectList.append(details);
     for (const project of group.projects) {
@@ -105,14 +98,16 @@ function groupedProjects(projects) {
     if (!byType.has(typeId)) byType.set(typeId, []);
     byType.get(typeId).push(project);
   }
-  const configured = shared.workspaces.map((workspace) => workspace.id).filter((typeId) => byType.has(typeId));
-  const unknown = [...byType.keys()].filter((typeId) => !configured.includes(typeId)).sort();
-  return [...configured, ...unknown].map((typeId, index) => ({
+  const query = normalizedQuery(elements.projectSearchInput.value);
+  const occupied = new Set(state.projects.map((project) => project.type || "personal"));
+  const configured = new Map(shared.workspaces.map((workspace) => [workspace.id, workspace]));
+  const unknown = [...byType.keys()].filter((typeId) => !configured.has(typeId)).sort();
+  return [...configured.keys(), ...unknown].map((typeId, index) => ({
     id: typeId,
     index,
-    label: groupLabel(shared.workspaces.find((workspace) => workspace.id === typeId), typeId),
-    projects: sortPinnedFirst(byType.get(typeId), (project) => isProjectPinned(project.id)),
-  }));
+    label: groupLabel(configured.get(typeId), typeId),
+    projects: sortPinnedFirst(byType.get(typeId) || [], (project) => isProjectPinned(project.id)),
+  })).filter((group) => group.projects.length || (!occupied.has(group.id) && group.label.toLowerCase().includes(query)));
 }
 
 /** Each workspace has an accent colour of its own, among the project colours: its place in the list (Settings order), so neighbours differ. */
@@ -179,7 +174,12 @@ function projectGroupElement(group) {
   }
   if (group.projects.length) summary.append(workspaceDashboardButton(group));
   details.append(summary);
-
+  if (!group.projects.length) {
+    const empty = document.createElement("p");
+    empty.className = "project-group-empty";
+    empty.textContent = "No projects yet.";
+    details.append(empty);
+  }
   return details;
 }
 

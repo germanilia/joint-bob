@@ -132,3 +132,47 @@ test("the collapsed sidebar on Bob's page is an icon rail with nothing spilling 
   if (process.env.SIDEBAR_SHOT) await page.screenshot({ path: process.env.SIDEBAR_SHOT });
   assert.deepEqual(spills, [], "every rail item is an icon inside the rail");
 });
+
+test("New creates empty workspaces and shows them in the Projects sidebar", { timeout: 120_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await page.route("**/api/harnesses", (route) => route.fulfill({ json: { harnesses: [
+    { id: "pi", label: "Pi", newSessionPath: "/new", runtimeConfigured: true, ready: true },
+    { id: "codex", label: "OpenAI Codex", newSessionPath: "/codex/new", runtimeConfigured: true, ready: true },
+  ] } }));
+  await page.goto(node.url, { waitUntil: "domcontentloaded" });
+  await page.getByTestId("login-username-input").fill(environment.username);
+  await page.getByTestId("login-password-input").fill(environment.password);
+  await page.getByTestId("login-submit-button").click();
+
+  await page.getByTestId("workspace-projects-button").click();
+  const sidebar = page.locator("#projectList");
+  await sidebar.getByText("Joint Bob", { exact: true }).waitFor();
+  const iconColor = (selector: string) => page.locator(selector).evaluate((icon) => getComputedStyle(icon).fill);
+  const toolbarPi = await iconColor("#newSessionHarnesses .pi");
+  assert.equal(await iconColor("#newSessionHarnesses .codex"), toolbarPi);
+
+  for (const [newButton, label] of [
+    ["workspace-new-button", "Desktop workspace"],
+    ["phone-new-button", "Phone workspace"],
+  ]) {
+    if (newButton === "phone-new-button") await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByTestId(newButton).click();
+    const menuPi = await iconColor("#workspaceNewHarnesses .pi");
+    assert.equal(await iconColor("#workspaceNewHarnesses .codex"), menuPi);
+    await page.getByRole("menuitem", { name: "Workspace", exact: true }).click({ timeout: 5_000 });
+    const dialog = page.getByRole("dialog", { name: "New workspace", exact: true });
+    await dialog.getByLabel("Workspace name").fill(label);
+    if (newButton === "workspace-new-button") await dialog.getByLabel("Workspace name").press("Enter");
+    else await dialog.getByRole("button", { name: "Create workspace", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    if (newButton === "phone-new-button") await page.getByTestId("phone-tab-projects").click();
+    const workspace = sidebar.getByTestId("project-group").filter({ hasText: label });
+    await workspace.getByText("No projects yet.", { exact: true }).waitFor();
+    assert.equal(await workspace.getByTestId("workspace-dashboard-button").count(), 0);
+  }
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.getByTestId("phone-tab-projects").click();
+  await sidebar.getByTestId("project-group").filter({ hasText: "Desktop workspace" }).waitFor();
+  await sidebar.getByTestId("project-group").filter({ hasText: "Phone workspace" }).waitFor();
+});
