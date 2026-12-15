@@ -47,7 +47,8 @@ import { activeRoutingConfig, defaultRoutingConfig, DEFAULT_ROUTING_CONFIG_ID, r
 import { applySystemControlDefault, enableSystemControl, type ConversationModel } from "./system-control.js";
 import { blockConversationGoal, cancelConversationGoal, getConversationGoal, goalPrompt, goalStatusMessage, parseBobGoalCommand, recordConversationGoalResponse, startConversationGoal, type ConversationGoal } from "../conversation-goals.js";
 import { attachAutoReplies, autoReplyOf, recordAutoReply, DEFAULT_AUTO_RESPOND_INSTRUCTIONS, DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, autoRespondInput, autoRespondConfigSchema, autoRespondMessage, disableAutoRespond, enableAutoRespond, getAutoRespond, parseAutoRespondDecision, recordAutoResponse, resetAutoRespondCount, responderPrompt, retryAutoRespond, stopAutoRespond, type AutoRespondConfig, type AutoRespondState, type AutoRespondStopKind, type AutoRespondTurn } from "../conversation-auto-respond.js";
-import { automationRunInstruction, completionDecision, COMPLETION_CHECK_RETRIES } from "../automation-completion.js";
+import { remoteRunFor } from "../agentcore/runs.js";
+import { automationRunInstruction, completionDecision, automationRetryExhausted } from "../automation-completion.js";
 import { AutoResponderStartupTimeoutError, runAutoResponder } from "./auto-respond-run.js";
 import { ConversationOwnershipError } from "../conversation-ownership.js";
 import { buildHandoffContext } from "../handoff-context.js";
@@ -203,7 +204,9 @@ async function retryAutoResponse(connection: HarnessChatConnection, error: unkno
   if (state?.status !== "active") return;
   // An automation run must end: a spent budget, which no retry lifts, or a failure that outlasts the retries fails it.
   const reason = chatErrorMessage(error);
-  if (state.completionCheck && (state.retry!.attempts > COMPLETION_CHECK_RETRIES || reason.includes("Budget reached:"))) return stopAutoRespondFor(connection, "turn-failed", reason);
+  if (automationRetryExhausted(state, state.retry!.attempts, reason)) {
+    return stopAutoRespondFor(connection, state.completionCheck ? "turn-failed" : "responder-failed", reason);
+  }
   publishAutoRespond(connection, state);
   broadcastToProject(connection.project.id, { type: "sessionsChanged" });
   armAutoRetry(connection, state);
@@ -1343,7 +1346,7 @@ async function dispatchWithProfile(connection: HarnessChatConnection, queued: Qu
       else await retryDelivery(request,Boolean(queued.automationProfile && !teamTurn),Boolean(teamTurn),run,()=>flags.updatePreparing || promptQueuePaused(queueKey(connection)) || pausedDrains.has(queueKey(connection)));
 
       if (!claimed) throw new Error("Harness did not start the queued prompt");
-      if (finishSilentReview) await finishSilentReview();
+      if (finishSilentReview) await finishSilentReview(connection.engine, connection.shared.session.id);
       outcome = "completed";
       completed = true;
       if (!queued.systemEventId) nameAfterTurn(connection);
@@ -1824,6 +1827,7 @@ async function switchHarness(connection: HarnessChatConnection, engine: HarnessI
   const privacy = conversationPrivacy(connection.conversationId);
   if (privacy) keepConversationPrivate({ ...privacy, sessionId: id });
   const { accountIds } = await getScopeSecretAccounts("conversation", conversationScopeId(connection.engine, old.session.id));
+  remoteRunFor(connection.project.id, old.session.id)?.bindSegment(connection.project.id, id);
   const shared = await openHarnessSession(engine, { projectId: connection.project.id, cwd: connection.cwd, sessionId: id, conversationId: connection.conversationId, accountIds });
   if (internal) {
     shared.turnInFlight += 1;

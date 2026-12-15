@@ -43,6 +43,54 @@ test("the observer stays attached while the conversation's auto reply is active,
   }
 });
 
+test("restart follows active webhook responders through a lost review or missing receipt without resending", { timeout: 10_000 }, async () => {
+  const { clusterV2Database } = await import("../src/cluster-v2-store.js");
+  const { createAutomationExecution, automationRunOf } = await import("../src/automation-executions.js");
+  const { recoverWebhookRuns } = await import("../src/server/automation-recovery.js");
+  const { automationGate } = await import("../src/server/automation-gate.js");
+  const { beginTurnRecovery, failUpdateRecovery } = await import("../src/update-recovery.js");
+  const db = await clusterV2Database();
+  const owner = (await getClusterNode()).id;
+  const projectId = randomUUID();
+  const earlier = new Date(Date.now() - 60_000).toISOString();
+  const ids = [randomUUID(), randomUUID()];
+  for (const id of ids) {
+    await ensureConversationRecord(projectId, "antigravity", id, owner);
+    await enableAutoRespond(projectId, id, {
+      harnessId: "pi", provider: "zai", modelId: "fixture", thinkingLevel: "low",
+      instructions: "Check the work.", stopInstructions: "Stop when verified.", maxResponses: 2, useTools: true,
+    }, null, "creator", id, id);
+    createAutomationExecution(db, { id, requestId: id, sourceKind: "webhook", sourceId: "issues", sourceName: "Issues", ownerNodeId: owner,
+      projectId, workspaceId: null, engine: "pi", sessionId: null, tags: [], status: "queued", error: null, acceptedAt: earlier, startedAt: null, finishedAt: null });
+  }
+  const id = ids[0];
+  await beginTurnRecovery({ id, kind: "chat", engine: "antigravity", projectId, cwd: "/tmp", sessionId: id, sessionPath: "", queuedPrompts: [],
+    model: null, effort: null, checkpoint: { conversationId: id, requestId: id }, createdAt: earlier });
+  await failUpdateRecovery(id, "Scheduled conversation activity not found");
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  let prompts = 0;
+  const connected = (socket: import("ws").WebSocket) => {
+    socket.on("message", () => { prompts++; });
+    socket.send(JSON.stringify({ type: "ready", messages: [] }));
+  };
+  ws.on("connection", connected);
+  try {
+    await recoverWebhookRuns();
+    for (let i = 0; i < 50 && ws.clients.size < 2; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(automationGate.counts().running, 2);
+    assert.equal(ws.clients.size, 2);
+    assert.equal(prompts, 0);
+  } finally {
+    for (const run of ids) await stopAutoRespond(projectId, run, "responder-failed", "fixture failure");
+    for (const socket of ws.clients) socket.terminate();
+    ws.off("connection", connected);
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+  for (let i = 0; i < 50 && automationGate.counts().running; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(automationGate.counts().running, 0);
+  for (const run of ids) assert.equal(automationRunOf(db, run)?.status, "failed");
+});
+
 test("a timed out recovery socket cannot invalidate a decision already running on another connection", { timeout: 16_000 }, async context => {
   const projectId = randomUUID();
   const conversationId = randomUUID();

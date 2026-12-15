@@ -166,7 +166,9 @@ export async function runOrderedPool(session: HarnessSession, pool: TurnSubscrip
               }
               const checkpoint = await session.checkpointPoolAttempt?.();
               if (session.restorePoolAttempt && session.checkpointPoolAttempt) restore = () => session.restorePoolAttempt!(checkpoint);
-              await session.configure({...initial,enabledTools:options.request ? session.settings().enabledTools : initial.enabledTools,provider:model.provider,modelId:model.id,reasoning:nearestReasoning(model.thinkingLevels,entry.reasoning ?? initial.reasoning)});
+              // Tool names belong to a harness. The responder applies its tools-off policy when opening the new session.
+              const enabledTools = options.request || engine !== pool.harnessId ? session.settings().enabledTools : initial.enabledTools;
+              await session.configure({...initial,enabledTools,provider:model.provider,modelId:model.id,reasoning:nearestReasoning(model.thinkingLevels,entry.reasoning ?? initial.reasoning)});
               await session.preflight();
               options.signal?.throwIfAborted();
               options.announce(member);

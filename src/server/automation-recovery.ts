@@ -1,6 +1,6 @@
 // After a restart nothing waits on an automation run any more. Its responder is durable, so the run is picked up from it.
 import { automationRunError } from "../automation-completion.js";
-import { ensureAutomationExecutionSchema, isOpenWebhookRun, transitionAutomationExecution } from "../automation-executions.js";
+import { ensureAutomationExecutionSchema, transitionAutomationExecution } from "../automation-executions.js";
 import { getClusterNode } from "../cluster.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
 import { getAutoRespond, listActiveAutoResponders, stopAutoRespond, type AutoRespondState } from "../conversation-auto-respond.js";
@@ -39,7 +39,11 @@ interface RecoveredRun { status: "succeeded" | "failed" | "interrupted"; error: 
 export async function recoverAgentRun(projectId: string, requestId: string, target: NonNullable<Awaited<ReturnType<typeof requestRecoveryTarget>>>): Promise<RecoveredRun> {
   const receipt = await waitForTurnRecovery(projectId, target.conversationId, requestId);
   const responder = await getAutoRespond(projectId, target.conversationId);
-  if (receipt?.status !== "completed") {
+  // Older nodes failed the review lookup after the harness had already returned. Let the existing
+  // responder inspect that answer. A missing responder or any other failed receipt stays interrupted.
+  const lostReview = receipt?.status === "failed" && receipt.error === "Scheduled conversation activity not found"
+    && responder?.sourceRequestId === requestId && responder.status === "active";
+  if (receipt?.status !== "completed" && !lostReview) {
     const error = receipt?.error ?? "The restart interrupted the run and its result could not be confirmed.";
     if (responder?.sourceRequestId === requestId && responder.status === "active") await stopAutoRespond(projectId, target.conversationId, "turn-failed", error);
     return { status: "interrupted", error };
@@ -95,9 +99,12 @@ export async function recoverWebhookRuns(): Promise<void> {
   }
   for (const state of await listActiveAutoResponders()) {
     const requestId = state.sourceRequestId;
-    if (!requestId || attached.has(requestId) || !isOpenWebhookRun(db, requestId)) continue;
+    if (!requestId || attached.has(requestId)) continue;
+    const run = stranded.find(entry => entry.request_id === requestId && entry.project_id === state.projectId);
+    if (!run) continue;
     attached.add(requestId);
-    void followRecoveredRun(state)
+    // A responder can outlive its first turn's receipt. It still holds a slot until it stops.
+    void automationGate.adopt({ requestId, automationId: run.source_id }, followRecoveredRun(state))
       .then((error) => transitionAutomationExecution(db, requestId, error ? "failed" : "succeeded", error?.message ?? null))
       .catch((error) => console.error("Webhook run recovery failed", error));
   }

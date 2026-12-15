@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.378.3 — 2026-12-15
+
+- Keep automation runs attached to the right conversation and AgentCore executor when a model switch changes agents. Responders use the new agent's tools.
+- Count recovered responders against the run limit and release their slots after repeated failures so queued work can proceed.
+- Keep AgentCore connected while the executor prepares the worktree and starts Antigravity.
+
 ## 2.378.2 — 2026-12-15
 
 - The Notes list no longer carries screenshot bytes: with 27 screenshot notes it was 8 MB, read every 5 seconds, and Safari reloaded the page for using too much memory. A note reads its images when it opens.

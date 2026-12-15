@@ -8,6 +8,11 @@ export const BLOCKER_PUSHES = 3;
 /** Failures in a row (preflight, sign-in, locks) the completion check retries before the run fails. */
 export const COMPLETION_CHECK_RETRIES = 6;
 
+/** A custom responder holds the same automation slot as a completion check. Interactive responders can keep retrying. */
+export function automationRetryExhausted(state: Pick<AutoRespondState, "completionCheck" | "sourceRequestId">, attempts: number, reason: string): boolean {
+  return Boolean(state.completionCheck || state.sourceRequestId) && (attempts > COMPLETION_CHECK_RETRIES || reason.includes("Budget reached:"));
+}
+
 const UNATTENDED_RULES = [
   "This is an unattended automation run. Do not end your turn before the task is done.",
   "- Work another run or a person already did counts as done, for example when several automations were started for one bug and another one fixed it: verify that and say so.",
@@ -55,7 +60,9 @@ export class AutomationIncompleteError extends Error {}
 
 /** How a completion-checked run went wrong, or null. A run with a responder of its own ends as that responder says. */
 export function automationRunError(state: Pick<AutoRespondState, "status" | "stopKind" | "stopReason" | "completionCheck">): Error | null {
-  if (!state.completionCheck || state.status !== "stopped") return null;
+  if (state.status !== "stopped") return null;
+  if (state.stopKind === "responder-failed") return new AutomationIncompleteError(`Responder failed: ${state.stopReason}`);
+  if (!state.completionCheck) return null;
   if (state.stopKind === "turn-failed") return new Error(`${state.stopReason}`);
   return new AutomationIncompleteError(`Not completed: ${state.stopReason}`);
 }

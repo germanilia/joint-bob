@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
-import { AutomationIncompleteError, automationRunError, automationRunInstruction, completionCheckConfig, completionDecision } from "../src/automation-completion.js";
+import { automationRetryExhausted, COMPLETION_CHECK_RETRIES, AutomationIncompleteError, automationRunError, automationRunInstruction, completionCheckConfig, completionDecision } from "../src/automation-completion.js";
 import { autoRespondConfigSchema, responderPrompt, type AutoRespondTurn } from "../src/conversation-auto-respond.js";
 import { openNodeDatabase } from "../src/node-database.js";
 import { retryWhileSignInBusy } from "../src/server/update-recovery-runs.js";
@@ -193,4 +193,24 @@ test("webhook and scheduled responders finish after restart; a stranded webhook 
     if (server) await stopDevNode(server);
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("an unattended responder gives up on repeated failures and releases the next run", async () => {
+  const { AutomationGate } = await import("../src/automation-concurrency.js");
+  const gate = new AutomationGate({ global: () => 1, perAutomation: () => 1, waiting: () => 1 });
+  const state = { sourceRequestId: "webhook", completionCheck: undefined };
+  const reason = "Unknown Google Antigravity tool category";
+  const first = gate.run({ automationId: "issues", requestId: "webhook" }, async () => {
+    assert.equal(automationRetryExhausted(state, COMPLETION_CHECK_RETRIES, reason), false);
+    assert.equal(automationRetryExhausted(state, COMPLETION_CHECK_RETRIES + 1, reason), true);
+    const failure = automationRunError({ status: "stopped", stopKind: "responder-failed", stopReason: reason });
+    assert.ok(failure instanceof AutomationIncompleteError);
+    throw failure;
+  });
+  const second = gate.run({ automationId: "issues", requestId: "next" }, async () => "processed");
+  assert.deepEqual(gate.counts(), { running: 1, waiting: 1 });
+  await assert.rejects(first, /Unknown Google Antigravity tool category/);
+  assert.equal(await second, "processed");
+  assert.deepEqual(gate.counts(), { running: 0, waiting: 0 });
+  assert.equal(automationRetryExhausted({ sourceRequestId: null }, 100, reason), false);
 });

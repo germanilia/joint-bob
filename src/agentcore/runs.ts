@@ -61,8 +61,13 @@ export class RemoteRun {
   private taskEnvironment: Promise<Record<string, string>> | undefined;
 
   bind(projectId: string, sessionId: string): void {
-    runs.set(keyOf(projectId, sessionId), this);
+    this.bindSegment(projectId, sessionId);
     this.identity = JSON.stringify([projectId, sessionId]);
+  }
+
+  /** A harness switch keeps the original task supervisor identity. */
+  bindSegment(projectId: string, sessionId: string): void {
+    runs.set(keyOf(projectId, sessionId), this);
   }
 
   /** The variables that make the agent's shell and task commands use the supervisor in the microVM. */
@@ -70,7 +75,11 @@ export class RemoteRun {
     if (!this.identity) throw new Error("The run is not bound to a conversation");
     return this.taskEnvironment ??= this.link.rpc("task-env", { identity: this.identity }) as Promise<Record<string, string>>;
   }
-  unbind(projectId: string, sessionId: string): void { runs.delete(keyOf(projectId, sessionId)); }
+
+  unbind(projectId: string, sessionId: string): void {
+    if (this.identity !== JSON.stringify([projectId, sessionId])) throw new Error("Wrong AgentCore conversation");
+    for (const [key, run] of runs) if (run === this) runs.delete(key);
+  }
 
   /** Brings the run's files and transcript back to this machine. */
   async syncBack(): Promise<void> {

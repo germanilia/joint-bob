@@ -280,3 +280,19 @@ test("the VM GitHub helper survives owner-only credential overrides", async () =
     assert.doesNotMatch(result.stdout, /credential.*helper/);
   } finally { link.close(); executor.stop(); }
 });
+
+test("a run keeps the same executor across harness switches and releases every segment", async () => {
+  const { RemoteRun, remoteRunFor } = await import("../src/agentcore/runs.js");
+  const run = new RemoteRun({} as ExecutorLink, os.tmpdir());
+  run.bind("project", "original");
+  try {
+    run.bindSegment("project", "next");
+    assert.equal(remoteRunFor("project", "next"), run);
+    assert.equal(remoteRunFor("project", "original"), run);
+    assert.equal(remoteRunFor("other", "next"), undefined);
+  } finally {
+    run.unbind("project", "original");
+  }
+  assert.equal(remoteRunFor("project", "original"), undefined);
+  assert.equal(remoteRunFor("project", "next"), undefined);
+});

@@ -162,3 +162,25 @@ test("retry budgets survive a new dispatch of the same delivery",async()=>{
     assert.equal(attempts,automation?4:3);
   }
 });
+
+test("a background responder switching from Pi uses the destination harness's tool categories", async () => {
+  for (const tools of [["terminal"], []]) {
+    let emit: (event: HarnessEvent) => void;
+    const destination = {
+      messages: [], settings: () => ({ enabledTools: tools }),
+      subscribe(fn: typeof emit) { emit = fn; return () => {}; },
+      configure(value: { enabledTools: string[] }) { assert.deepEqual(value.enabledTools, tools); },
+      preflight() {},
+      prompt() { emit({ type: "assistantFinal", text: "ok" }); },
+    } as unknown as HarnessSession;
+    const member = { provider: "antigravity" as const, profileId: "responder", label: "AG", poolId: "auto" };
+    await runOrderedPool({} as HarnessSession, {
+      id: "auto", name: "Auto", candidates: [member], harnessId: "pi", fallbackModels: {}, sameProviderOnly: false,
+      preferredModels: [{ provider: "antigravity", modelId: "gemini" }],
+    }, { provider: "zai", modelId: "glm", reasoning: "medium", enabledTools: tools.length ? ["bash"] : [] }, { text: "Check" }, {
+      continuation: "continue", announce: () => {}, piModels: async () => undefined,
+      catalog: async () => [{ provider: "antigravity", id: "gemini", thinkingLevels: ["medium"] }],
+      change: async () => ({ session: destination, context: "" }),
+    });
+  }
+});

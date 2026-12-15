@@ -17,24 +17,25 @@ export function isSilentWebhookRequest(requestId: string): boolean {
 }
 
 /** Capture the activity on either side of this exact queued turn, not its socket's lifetime. */
-export async function silentScheduledReview(project: ProjectRecord, engine: string, sessionId: string, requestId: string): Promise<(() => Promise<void>) | undefined> {
+export async function silentScheduledReview(project: ProjectRecord, engine: string, sessionId: string, requestId: string): Promise<((engine: string, sessionId: string) => Promise<void>) | undefined> {
   const task = cronStore().taskForRun(requestId, sessionId);
   const silentWebhook = silentWebhookRequests.delete(requestId);
   if (task ? task.markForReview || task.projectId !== project.id || task.engine !== engine : !silentWebhook) return;
   const ownerNodeId = task ? task.ownerNodeId : (await getClusterNode()).id;
-  const activity = async () => {
+  const activity = async (engine: string, sessionId: string) => {
     const session = (await listHarnessSessions({ ...project, additionalPaths: await projectAdditionalPaths(project.id) }, [], [`${engine}:${sessionId}`])).find(candidate => candidate.id === sessionId);
     if (!session?.updatedAt) throw new Error("Scheduled conversation activity not found");
     return session;
   };
-  const before = await activity();
+  const before = await activity(engine, sessionId);
   // No manual activity exists in a new draft. Consecutive silent runs keep the
   // same preceding activity, including unread work on nodes that were offline.
   const from = before.draft ? new Date(0).toISOString()
     : before.silentReviewFrom && before.silentReviewUntil && before.updatedAt! <= before.silentReviewUntil
       ? before.silentReviewFrom : before.updatedAt!;
-  return async () => {
-    const after = await activity();
+  // Pool failover may have opened another segment during this turn.
+  return async (engine, sessionId) => {
+    const after = await activity(engine, sessionId);
     await markSilentScheduledRun(project.id, engine, sessionId, from, after.updatedAt!, ownerNodeId);
   };
 }
