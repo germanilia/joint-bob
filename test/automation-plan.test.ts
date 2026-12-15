@@ -427,3 +427,22 @@ test("the phase reviewer sees the same final answer as the person reading it", (
   ], timestamp, null);
   assert.equal(evidence, "Assistant: Release link");
 });
+
+test("release reviews include plain titles from matching deployment headers and commit trailers", () => {
+  const sha = "a".repeat(40), baseline = "b".repeat(40);
+  const notes = [
+    "dev release " + sha, "Baseline: " + baseline, "https://example.org/build", "",
+    "Reload open tabs onto a new client release", "", "Private description", "",
+    "Co-Authored-By: Person <private@example.org>", "Claude-Session: https://example.org/private", "",
+    "Let the assistant work with handovers", "", "More private text", "",
+    "# Conflicts:", "#\tprivate/path", "", "Add board tasks", "", "More private text", "",
+    "Merge pull request #123 from owner/topic", "", "Reload open tabs onto a new client release", "",
+  ].join("\n");
+  const event = { environment: "dev", sha, baseline, notes };
+  const evidence = triggerEvidence(JSON.stringify(event));
+  assert.match(evidence, /Let the assistant work with handovers/);
+  assert.match(evidence, /Add board tasks/);
+  assert.equal(evidence.match(/Reload open tabs/g)?.length, 1);
+  assert.doesNotMatch(evidence, /private|example.org|Merge pull request/i);
+  assert.doesNotMatch(triggerEvidence(JSON.stringify({ ...event, baseline: sha })), /Reload|handovers/);
+});

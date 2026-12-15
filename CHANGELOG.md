@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.16 — 2026-12-15
+
+- Release summary checks now recognize plain-English commit titles in deployment notes and account for incomplete evidence.
+
 ## 2.378.15 — 2026-12-15
 
 - A worktree conversation that switches agents hands the new agent the whole conversation. When the agent before it had not answered, as when Bob Auto moves past a model that hit its usage limit, the switch found only transcripts in the project folder, so Claude's part of the conversation was left out and the new agent got only the last prompt. A shortened handoff also says which transcript holds the rest.
