@@ -73,7 +73,7 @@ async function prepareConversation(task: CronTask & { engine: string }): Promise
   return task.sessionId;
 }
 
-export async function queuedCronPrompt(task: CronTask & { engine: string }, run: CronRun, sessionId: string, worktreeId?: string, onStarted?: (destination: { engine: string; sessionId: string }) => void, agentcoreGit?: AgentcoreGit): Promise<void> {
+export async function queuedCronPrompt(task: CronTask & { engine: string }, run: CronRun, sessionId: string, worktreeId?: string, onTarget?: (destination: { engine: string; sessionId: string }) => void, agentcoreGit?: AgentcoreGit): Promise<void> {
   const reasoning = task.reasoning ?? task.model?.reasoning;
   let titleInstruction = "";
   if (!task.sessionId) {
@@ -84,6 +84,11 @@ export async function queuedCronPrompt(task: CronTask & { engine: string }, run:
     if (titleInstruction) bindWebhookTitle(task.projectId, sessionId, titleTemplate);
   }
   const resourceContext = await automationResourceContext(task.id);
+  const db = await clusterV2Database();
+  const trackDestination = (destination: { engine: string; sessionId: string }) => {
+    cronStore().target(run.id, destination.sessionId, destination.engine);
+    onTarget?.(destination);
+  };
   await queueConversationPrompt({
     bypassGuardian: task.bypassGuardian,
     automationProfile: automationProfileContext(task),
@@ -100,11 +105,11 @@ export async function queuedCronPrompt(task: CronTask & { engine: string }, run:
       modelId: task.model?.modelId ?? status.model.id,
       reasoning: reasoning ?? status.thinkingLevel,
     } : undefined,
+    onDestinationChanged: trackDestination,
     onStarted: destination => {
-      cronStore().target(run.id, destination.sessionId, destination.engine);
+      trackDestination(destination);
       cronStore().started(run.id, destination.sessionId);
-      void clusterV2Database().then(db => transitionAutomationExecution(db, run.id, "running", null, destination.sessionId, destination.engine));
-      onStarted?.(destination);
+      transitionAutomationExecution(db, run.id, "running", null, destination.sessionId, destination.engine);
     },
   });
 }

@@ -42,6 +42,7 @@ export interface ConversationPromptOptions {
   /** The conversation accepted the prompt into its queue; a busy one starts it after the current turn. */
   onQueued?: () => void;
   onStarted?: (destination: { engine: string; sessionId: string }) => void;
+  onDestinationChanged?: (destination: { engine: string; sessionId: string }) => void;
   onCompleted?: () => void;
 }
 
@@ -209,6 +210,7 @@ export async function queueConversationPrompt(options: ConversationPromptOptions
     // A responder owns the run once it is on: turns end and fail while it carries on. A completion check
     // counts from when it is seen on, so a prompt that fails before that still fails the run.
     let checking = false;
+    let started = false;
     const responding = () => Boolean(queueId && options.scheduledAutoRespond && (checking || !options.scheduledAutoRespond.completionCheck));
     const finish = (error?: Error) => {
       if (settled) return;
@@ -238,8 +240,13 @@ export async function queueConversationPrompt(options: ConversationPromptOptions
         clearTimeout(timer);
         options.onQueued?.();
       }
-      if (event.type === "engineChanged") destination = { engine: event.engine, sessionId: event.sessionId };
+      if (event.type === "engineChanged") {
+        destination = { engine: event.engine, sessionId: event.sessionId };
+        // Before start the switch belongs to onStarted. Later switches must not announce a second delivery.
+        if (started) options.onDestinationChanged?.(destination);
+      }
       if (event.type === "promptStarted" && event.queueId === queueId) {
+        started = true;
         options.onStarted?.(destination);
         if (options.until === "started") finish();
       }

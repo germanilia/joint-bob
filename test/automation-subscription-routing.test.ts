@@ -26,6 +26,8 @@ for (const source of ["schedule-new", "schedule-existing", "webhook-new", "webho
       const endpoint = new WebSocketServer({ host: "127.0.0.1", port: 0 });
       await once(endpoint, "listening");
       t.mock.method(server, "address", () => endpoint.address());
+      const switched = randomUUID();
+      let requestId = "";
       const received: Array<{ assignment: unknown; sessionId: string; nodeSession: string | null }> = [];
       let resolveClosed!: () => void;
       const closed = new Promise<void>(resolve => { resolveClosed = resolve; });
@@ -36,8 +38,10 @@ for (const source of ["schedule-new", "schedule-existing", "webhook-new", "webho
         socket.send(JSON.stringify({ type: "ready", status: { model: { provider: "claude", id: "opus" }, thinkingLevel: "high" } }));
         socket.on("message", bytes => {
           const prompt = JSON.parse(bytes.toString());
+          requestId = prompt.requestId;
           socket.send(JSON.stringify({ type: "userMessage", queued: true, requestId: prompt.requestId, queueId: "queued" }));
           socket.send(JSON.stringify({ type: "promptStarted", queueId: "queued" }));
+          socket.send(JSON.stringify({ type: "engineChanged", engine: "antigravity", sessionId: switched }));
           socket.send(JSON.stringify({ type: "promptCompleted", queueId: "queued" }));
         });
       });
@@ -62,6 +66,10 @@ for (const source of ["schedule-new", "schedule-existing", "webhook-new", "webho
         }
         await closed;
         assert.equal(received.length, 1);
+        const db = await clusterV2Database();
+        const run = db.prepare("SELECT engine, session_id FROM automation_executions WHERE request_id=?").get(requestId);
+        assert.equal(run?.engine, "antigravity", "track a model switch after the prompt started");
+        assert.equal(run?.session_id, switched);
         assert.deepEqual(received[0].assignment, { accountId: creatorAccountId, profileId: providerProfileId, ...(providerPoolId ? { poolId: providerPoolId, routingScope } : {}) });
         assert.equal(received[0].nodeSession, "1");
         if (existing || source.startsWith("schedule")) assert.equal(received[0].sessionId, sessionId);

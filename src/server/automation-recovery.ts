@@ -49,6 +49,7 @@ export async function recoverAgentRun(projectId: string, requestId: string, targ
     return { status: "interrupted", error };
   }
   if (responder?.sourceRequestId === requestId) {
+    transitionAutomationExecution(await clusterV2Database(), requestId, "running", null, target.sessionId, target.engine);
     const error = await followRecoveredRun(responder);
     return { status: error ? "failed" : "succeeded", error: error?.message ?? null };
   }
@@ -103,6 +104,8 @@ export async function recoverWebhookRuns(): Promise<void> {
     const run = stranded.find(entry => entry.request_id === requestId && entry.project_id === state.projectId);
     if (!run) continue;
     attached.add(requestId);
+    const segment = (await listConversationSegments(state.projectId, state.conversationId)).at(-1);
+    if (segment) transitionAutomationExecution(db, requestId, "running", null, segment.sessionId, segment.engine);
     // A responder can outlive its first turn's receipt. It still holds a slot until it stops.
     void automationGate.adopt({ requestId, automationId: run.source_id }, followRecoveredRun(state))
       .then((error) => transitionAutomationExecution(db, requestId, error ? "failed" : "succeeded", error?.message ?? null))

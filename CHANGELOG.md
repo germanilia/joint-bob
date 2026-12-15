@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.5 — 2026-12-15
+
+- Show recovered automation runs as running and keep their history linked to the current session when the agent changes mid-turn.
+
 ## 2.378.4 — 2026-12-15
 
 - Skip a duplicate GitHub delivery while the same automation is waiting or working on it, including when the queue resumes after a restart.

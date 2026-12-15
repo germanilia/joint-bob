@@ -221,8 +221,14 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
   }
   const engine = await scheduleEngine(webhook);
   let activeEngine = engine;
-  let activeSessionId = webhook.target.kind === "conversation" ? webhook.target.sessionId : null;
+  let activeSessionId = webhook.target.kind === "conversation" ? webhook.target.sessionId : randomUUID();
+  const trackDestination = (destination: { engine: string; sessionId: string }) => {
+    activeSessionId = destination.sessionId;
+    activeEngine = destination.engine;
+    transitionAutomationExecution(db, call.requestId!, "running", null, destination.sessionId, destination.engine);
+  };
   const prompt = {
+    onDestinationChanged: trackDestination,
     bypassGuardian: webhook.bypassGuardian,
     automationProfile: automationProfileContext(webhook), worktreeId: worktree?.id,
     // A run that opens its own conversation and has no responder is still pushed until it is done.
@@ -230,16 +236,10 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
     message, images: placed.images, files: placed.files, requestId: call.requestId!, label: "Webhook", until: "completed" as const,
     onStarted: (destination: { engine: string; sessionId: string }) => {
       call.started = true;
-      activeSessionId = destination.sessionId;
-      activeEngine = destination.engine;
+      trackDestination(destination);
       const files = call.attachments?.length ? ` with ${call.attachments.length} file${call.attachments.length === 1 ? "" : "s"}` : "";
       const detail = webhook.target.kind === "project" ? `Started conversation ${activeSessionId}${files}` : `Added to the conversation${files}`;
-      const sessionId = activeSessionId;
-      void clusterV2Database().then(db => {
-        // The agent too: a run whose webhook names none would otherwise be recorded without one, and its report could not read the answer.
-        transitionAutomationExecution(db, call.requestId!, "running", null, sessionId, destination.engine);
-        recordWebhookDelivery(db, webhook.id, "delivered", detail, null, sessionId);
-      });
+      recordWebhookDelivery(db, webhook.id, "delivered", detail, null, destination.sessionId);
     },
     // Apply settings when this turn starts, not while an existing conversation is busy.
     queueSettings: (status: { model: { provider: string; id: string }; thinkingLevel: string }): PromptQueueSettings | undefined => webhook.model || webhook.reasoning ? {
@@ -259,11 +259,10 @@ async function deliverWithProfile(webhook: Webhook, call: WebhookCall, worktree?
     await attachAutomationSecrets(webhook, webhook.target.projectId, engine, sessionId);
     webhookForDelivery(db, webhook.id, call);
     await queueConversationPrompt({ projectId: project.id, engine, sessionId, ...prompt });
-    return sessionId;
+    return activeSessionId;
   }
   if (!isHarnessId(engine) || !listDiscoveredHarnesses().some((adapter) => adapter.id === engine && adapter.runtime)) throw new WebhookError(409, "The webhook's agent is not available on this machine");
-  const sessionId = randomUUID();
-  activeSessionId = sessionId;
+  const sessionId = activeSessionId;
   const current = webhookForDelivery(db, webhook.id, call);
   await ensureConversationRecord(project.id, engine, sessionId, local.id);
   if (!worktree) setWebhookConversationWorkspace(db, project.id, engine, sessionId, webhook.id, workspacePath);

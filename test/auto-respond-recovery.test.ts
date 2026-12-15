@@ -79,6 +79,10 @@ test("restart follows active webhook responders through a lost review or missing
     for (let i = 0; i < 50 && ws.clients.size < 2; i++) await new Promise(resolve => setTimeout(resolve, 20));
     assert.equal(automationGate.counts().running, 2);
     assert.equal(ws.clients.size, 2);
+    for (const run of ids) {
+      assert.equal(automationRunOf(db, run)?.status, "running");
+      assert.equal(automationRunOf(db, run)?.sessionId, run);
+    }
     assert.equal(prompts, 0);
   } finally {
     for (const run of ids) await stopAutoRespond(projectId, run, "responder-failed", "fixture failure");
