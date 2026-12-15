@@ -292,3 +292,34 @@ test("runAutomationCommandProcess runs shell commands, passes webhook payload/en
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("scheduled recovery finds the responder after a Pi turn moved to Antigravity", async () => {
+  const { getClusterNode } = await import("../src/cluster.js");
+  const { cronStore } = await import("../src/cron.js");
+  const { startCronScheduler } = await import("../src/server/cron.js");
+  const { clusterV2Database } = await import("../src/cluster-v2-store.js");
+  const { automationRunOf } = await import("../src/automation-executions.js");
+  const { ensureConversationRecord } = await import("../src/conversation-records.js");
+  const { enableAutoRespond, disableAutoRespond } = await import("../src/conversation-auto-respond.js");
+  const { completionCheckConfig } = await import("../src/automation-completion.js");
+  const db = await clusterV2Database();
+  const ownerNodeId = (await getClusterNode()).id;
+  const projectId = randomUUID(), conversationId = randomUUID(), sessionId = randomUUID();
+  const store = cronStore();
+  const task = store.create({ name: "Review", projectId, ownerNodeId, engine: "pi", sessionId: null,
+    prompt: "Review", enabled: true, schedule, pauseOnFailure: true });
+  const run = store.claim(task.id, ownerNodeId, task.nextRun)!;
+  await ensureConversationRecord(projectId, "pi", conversationId, ownerNodeId);
+  await ensureConversationRecord(projectId, "antigravity", sessionId, ownerNodeId, undefined, { conversationId, segmentIndex: 1 });
+  store.target(run.id, sessionId, "antigravity");
+  store.started(run.id, sessionId);
+  await enableAutoRespond(projectId, conversationId, completionCheckConfig("pi"), null, null, randomUUID(), run.id);
+  await disableAutoRespond(projectId, conversationId);
+
+  await startCronScheduler();
+  for (let i = 0; i < 50 && store.activeRuns(task.id).length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(automationRunOf(db, run.id)?.status, "succeeded");
+  assert.equal(automationRunOf(db, run.id)?.sessionId, sessionId);
+  assert.equal(store.get(task.id)?.enabled, true);
+  assert.equal(store.get(task.id)?.lastRun?.status, "succeeded");
+});

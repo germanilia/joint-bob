@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.6 — 2026-12-15
+
+- After a restart, find the scheduled run's responder on the agent it switched to. This prevents false interruptions and unnecessary schedule pauses.
+
 ## 2.378.5 — 2026-12-15
 
 - Show recovered automation runs as running and keep their history linked to the current session when the agent changes mid-turn.

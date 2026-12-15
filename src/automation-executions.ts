@@ -30,9 +30,9 @@ export function createAutomationExecution(db: DatabaseSync, raw: AutomationExecu
 }
 
 /** Where the run a call or a schedule started stands, and the conversation it runs in once it started. */
-export function automationRunOf(db: DatabaseSync, requestId: string): Pick<AutomationExecution, "status" | "sessionId" | "error"> | undefined {
+export function automationRunOf(db: DatabaseSync, requestId: string): Pick<AutomationExecution, "status" | "engine" | "sessionId" | "error"> | undefined {
   ensureAutomationExecutionSchema(db);
-  return db.prepare("SELECT status, session_id sessionId, error FROM automation_executions WHERE request_id=?").get(requestId) as Pick<AutomationExecution, "status" | "sessionId" | "error"> | undefined;
+  return db.prepare("SELECT status, engine, session_id sessionId, error FROM automation_executions WHERE request_id=?").get(requestId) as Pick<AutomationExecution, "status" | "engine" | "sessionId" | "error"> | undefined;
 }
 
 /** True while a webhook's run has not been recorded as ended. With a source, only when that webhook's. */

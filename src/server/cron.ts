@@ -16,7 +16,8 @@ import { ensureConversationRecord, getConversationRecord, markCronConversation }
 import { cronStore, type CronTask, type CronRun } from "../cron.js";
 import { clusterV2Database } from "../cluster-v2-store.js";
 import { automationWorkspaceIdentity, automationWorkspaceKey, snapshotAutomationTags } from "../automation-tags.js";
-import { transitionAutomationExecution } from "../automation-executions.js";
+import { automationRunOf, transitionAutomationExecution } from "../automation-executions.js";
+import { isHarnessId } from "../types.js";
 import { ensureSessionTitle } from "../names.js";
 import { automationTitleInstruction, bindWebhookTitle } from "../webhook-title.js";
 import { getProjectLock } from "../project-locks.js";
@@ -298,8 +299,11 @@ export async function startCronScheduler(): Promise<void> {
         }).catch(error => console.error("Scheduled run recovery failed", error));
         continue;
       }
-      if (!run.sessionId || !task.engine) continue;
-      const record = await getConversationRecord(task.projectId, task.engine, run.sessionId);
+      if (!run.sessionId) continue;
+      // A switch changes the run's session and engine together. The schedule still names its starting engine.
+      const engine = automationRunOf(await clusterV2Database(), runId)?.engine ?? task.engine;
+      if (!isHarnessId(engine)) continue;
+      const record = await getConversationRecord(task.projectId, engine, run.sessionId);
       const conversationId = record?.conversationId ?? run.sessionId;
       const responder = await getAutoRespond(task.projectId, conversationId);
       if (responder?.sourceRequestId === runId) {
