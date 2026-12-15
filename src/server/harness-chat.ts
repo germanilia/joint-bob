@@ -75,6 +75,7 @@ import { isSilentWebhookRequest, silentScheduledReview } from "./scheduled-revie
 import { nearestReasoning } from "./git-review-run.js";
 import { socketMessageSchema } from "./schemas.js";
 import { claimConversationLocally, describeConversationOwner, type ForeignConversationOwner, requireLocalConversationOwner } from "./sessions-helpers.js";
+import { projectAdditionalPaths } from "./session-scope.js";
 import { flags } from "./state.js";
 import { measureOperation } from "./performance-diagnostics.js";
 import { broadcastToProject, chatErrorMessage, send } from "./realtime.js";
@@ -1846,7 +1847,12 @@ async function switchHarness(connection: HarnessChatConnection, engine: HarnessI
   const local = await getClusterNode();
   const oldRecord = await getConversationRecord(connection.project.id, connection.engine, old.session.id)
     ?? await ensureConversationRecord(connection.project.id, connection.engine, old.session.id, local.id, undefined, { conversationId: connection.conversationId, segmentIndex: 0 });
-  const transcript = await conversationTranscriptPayload(connection.project.id, connection.engine, old.session.id, await listHarnessSessions(connection.project), old.session.messages);
+  // The earlier segments' transcripts are found through a listing that searches the worktrees' folders, as the
+  // conversation list does, and names each segment so no history limit leaves one out.
+  // fix: Codex got only a failed Pi prompt, not the Claude conversation before it, after Bob Auto switched agents in a worktree (Mac, 2026-12-15).
+  const segmentKeys = (await listConversationSegments(connection.project.id, connection.conversationId)).map((segment) => `${segment.engine}:${segment.sessionId}`);
+  const listed = await listHarnessSessions({ ...connection.project, additionalPaths: await projectAdditionalPaths(connection.project.id) }, [], segmentKeys, undefined, { usage: false });
+  const transcript = await conversationTranscriptPayload(connection.project.id, connection.engine, old.session.id, listed, old.session.messages);
   const id = randomUUID();
   const privacy = conversationPrivacy(connection.conversationId);
   if (privacy) keepConversationPrivate({ ...privacy, sessionId: id });
@@ -1880,7 +1886,11 @@ async function switchHarness(connection: HarnessChatConnection, engine: HarnessI
   }
   connection.engine = engine; connection.shared = shared;
   detachHarnessClient(old, connection.socket); attachHarnessClient(shared, connection.socket);
-  const handoff = buildHandoffContext(transcript.messages, old.session.file);
+  // A segment that never ran a turn has no transcript to point at for the messages the handoff leaves out; the newest
+  // earlier segment's transcript has them, and its own handoff points further back.
+  const earlierTranscript = listed.find((session) => (session.conversationId ?? session.id) === connection.conversationId)?.segments
+    ?.filter((segment) => !segment.draft && !(segment.engine === old.engine && segment.sessionId === old.session.id)).at(-1)?.path;
+  const handoff = buildHandoffContext(transcript.messages, old.session.file ?? earlierTranscript);
   connection.handoffContext = handoff;
   const segments = await listConversationSegments(connection.project.id, connection.conversationId);
   send(connection.socket, { type: "engineChanged", engine, sessionId: id, conversationId: connection.conversationId, sessionFile: shared.session.file, segments });
