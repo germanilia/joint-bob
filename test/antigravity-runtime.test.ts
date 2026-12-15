@@ -4,6 +4,10 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { spawn } from "node:child_process";
+import { ExecutorLink, type FileMapping } from "../src/agentcore/executor-link.js";
+import { RemoteRun } from "../src/agentcore/runs.js";
+import { directTarget } from "../src/agentcore/target.js";
 import { getSettings, updateSettings } from "../src/settings.js";
 import { addProject } from "../src/store.js";
 import { runAsAccount } from "../src/account-context.js";
@@ -418,6 +422,39 @@ test("an Antigravity turn that only says its quota ran out fails and keeps no an
   } finally {
     session?.dispose();
     updateSettings({ runtimes: previous.runtimes });
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Antigravity stages oversized instructions before starting the AgentCore prompt", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "antigravity-remote-"));
+  const project = await addProject("Antigravity remote instructions", root, { writeInstructions: false });
+  const sessionId = randomUUID();
+  const link = new ExecutorLink("test", directTarget("ws://127.0.0.1:1"));
+  const remote = new RemoteRun(link, root);
+  const staged: string[] = [];
+  t.mock.method(link, "spawn", (_cmd: string, args: string[]) =>
+    spawn(process.execPath, [path.join(root, "fixture.cjs"), ...args], {
+      cwd: root, env: { PATH: process.env.PATH, HOME: root, SSH_CONNECTION: "test" }
+    }));
+  t.mock.method(link, "put", async (files: FileMapping[]) => {
+    for (const file of files) {
+      assert.equal(file.remote, file.local);
+      assert.match(await readFile(file.local, "utf8"), /Verify the instruction tail/);
+      staged.push(file.remote);
+    }
+  });
+  remote.bind(project.id, sessionId);
+  let session: Awaited<ReturnType<typeof runtime.open>> | undefined;
+  try {
+    await writeFile(path.join(root, "fixture.cjs"), fixture);
+    await writeFile(path.join(root, "AGENTS.md"), "x".repeat(200_000) + "Verify the instruction tail.");
+    session = await runtime.open({ projectId: project.id, cwd: root, sessionId });
+    await session.prompt({ text: "check the instruction tail", beforeStart: async () => { assert.equal(staged.length, 1); } });
+    assert.equal(staged[0], await readFile(path.join(root, "observed-instructions-path"), "utf8"));
+  } finally {
+    remote.unbind(project.id, sessionId);
+    session?.dispose();
     await rm(root, { recursive: true, force: true });
   }
 });

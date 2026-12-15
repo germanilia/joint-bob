@@ -33,6 +33,7 @@ class PacedSocket {
   private sent = 0;
   private windowStart = 0;
   private timer: NodeJS.Timeout | undefined;
+  disconnect(): void { this.queue.length = 0; }
   send(ws: WebSocket, text: string): void { this.queue.push({ ws, text }); this.drain(); }
   private drain(): void {
     const now = Date.now();
@@ -169,6 +170,8 @@ export class ExecutorLink {
   private onClose(ws: WebSocket): void {
     if (ws !== this.ws || this.closed) return;
     this.ws = undefined;
+    // Only the numbered outbox is replayed. Old socket writes must not consume the next send window.
+    this.paced.disconnect();
     for (const { socket } of this.tunnels.values()) socket.destroy();
     this.tunnels.clear();
     void this.reconnect();

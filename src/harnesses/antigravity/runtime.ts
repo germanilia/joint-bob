@@ -1,3 +1,4 @@
+import { remoteRunFor } from "../../agentcore/runs.js";
 import { isAntigravityGoogleModel } from "./model-policy.js";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { isInternalSession } from "../../internal-sessions.js";
@@ -277,6 +278,7 @@ class AntigravitySession implements HarnessSession {
         instructionDir = await mkdtemp(path.join(os.tmpdir(), "joint-bob-agy-"));
         const file = path.join(instructionDir, "instructions.md");
         await writeFile(file, instructions, { mode: 0o600 });
+        await remoteRunFor(this.options.projectId, this.id)?.putMapped([{ local: file, remote: file }]);
         instructions = `Read the complete Joint Bob instructions from ${JSON.stringify(file)} before acting on the request below. Read in ranges if needed. If you cannot read the entire file, stop and report why.\n\n`;
         if (bytes + Buffer.byteLength(instructions) > promptTextBudget) throw tooLarge();
       }

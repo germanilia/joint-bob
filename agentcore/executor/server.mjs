@@ -10,12 +10,14 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync, createReadStream, lstatSync, rmSync, writeSync } from "node:fs";
 import { WebSocketServer } from "ws";
 
+const runFile = promisify(execFile);
 const PORT = Number(process.env.PORT || 8080);
 // Tests: the owner and this process share one disk and one network, so files, aliases and tunnels are left alone.
 const SHARED_FS = process.env.AGENTCORE_EXECUTOR_SHARED_FS === "1";
@@ -56,7 +58,7 @@ const SKIPPED_DIRECTORIES = new Set(["node_modules", ".venv", "__pycache__", ".j
 const run = {
   id: null, ws: null, seq: 0, outbox: [], recv: 0, unacked: 0, grace: null,
   version: null, codexVersion: null, app: null, harnesses: new Map(),
-  lastSync: 0, children: new Map(), listeners: new Map(), tunnels: new Map(), nextTunnel: 1, transfers: new Map(),
+  lastSync: 0, children: new Map(), starting: new Map(), listeners: new Map(), tunnels: new Map(), nextTunnel: 1, transfers: new Map(),
 };
 
 process.stdout.on("error", () => {});
@@ -79,6 +81,9 @@ function send(frame) {
 function control(frame) { if (run.ws) transmit(run.ws, JSON.stringify(frame)); }
 function trimOutbox(peerRecv) { while (run.outbox.length && run.outbox[0].n <= peerRecv) run.outbox.shift(); }
 
+// AgentCore closes a quiet link after a minute, even while a model is working.
+setInterval(() => control({ t: "ack", recv: run.recv }), 25_000).unref();
+
 function attach(ws, hello) {
   if (run.id && run.id !== hello.run) { ws.close(4409, "This microVM belongs to another run"); return false; }
   run.id = hello.run;
@@ -86,6 +91,7 @@ function attach(ws, hello) {
   run.codexVersion = typeof hello.codexVersion === "string" ? hello.codexVersion : null;
   clearTimeout(run.grace); run.grace = null;
   if (run.ws && run.ws !== ws) run.ws.terminate();
+  paced.queue.length = 0; // Replay only unacknowledged frames on the new connection.
   run.ws = ws;
   if (run.version || SHARED_FS) ensureApp();
   trimOutbox(hello.recv);
@@ -151,8 +157,8 @@ function ensureApp() {
     mkdirSync(stage, { recursive: true });
     const archivePath = path.join(stage, "joint-bob.tar.gz");
     writeFileSync(archivePath, archive);
-    const tar = spawnSync("tar", ["-xzf", archivePath, "-C", stage]);
-    if (tar.status !== 0) throw new Error(`Could not extract the release archive: ${tar.stderr?.toString().trim()}`);
+    // Keep receiving worktree files and answering /ping throughout startup.
+    await runFile("tar", ["-xzf", archivePath, "-C", stage]);
     rmSync(archivePath, { force: true });
     const entries = readdirSync(stage, { withFileTypes: true });
     const root = entries.length === 1 && entries[0].isDirectory() ? path.join(stage, entries[0].name) : stage;
@@ -162,10 +168,8 @@ function ensureApp() {
     // The same install scripts/install-service.sh performs on a machine: dependencies from the shipped lockfile, then
     // the compile (the archive carries no dist). The compiler's heap matches the installer's on a small machine.
     const npmEnv = { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, "--max-old-space-size=3072"].filter(Boolean).join(" ") };
-    const npm = spawnSync("npm", ["ci", "--no-audit", "--no-fund", "--registry=https://registry.npmjs.org"], { cwd: root, env: npmEnv });
-    if (npm.status !== 0) throw new Error(`npm ci failed in the release archive: ${npm.stderr?.toString().slice(-400).trim()}`);
-    const build = spawnSync("npm", ["run", "build"], { cwd: root, env: npmEnv });
-    if (build.status !== 0) throw new Error(`The release build failed: ${build.stderr?.toString().slice(-400).trim()}`);
+    await runFile("npm", ["ci", "--no-audit", "--no-fund", "--registry=https://registry.npmjs.org"], { cwd: root, env: npmEnv });
+    await runFile("npm", ["run", "build"], { cwd: root, env: npmEnv });
     rmSync(APP_DIR, { recursive: true, force: true });
     renameSync(root, APP_DIR);
     rmSync(stage, { recursive: true, force: true });
@@ -292,6 +296,24 @@ function ensureTrust(env, cwd) {
   writeFileSync(file, JSON.stringify(config));
 }
 
+// The owner clears GitHub helpers and may install a local script. Here the clone uses gh instead.
+function removeOwnerGitHelpers(env) {
+  delete env.JOINT_BOB_GITHUB_TOKENS;
+  if (!env.GIT_CONFIG_COUNT) return;
+  let kept = 0;
+  for (let i = 0; i < Number(env.GIT_CONFIG_COUNT); i++) {
+    const key = env[`GIT_CONFIG_KEY_${i}`];
+    const value = env[`GIT_CONFIG_VALUE_${i}`];
+    delete env[`GIT_CONFIG_KEY_${i}`];
+    delete env[`GIT_CONFIG_VALUE_${i}`];
+    if (key === "credential.https://github.com.helper") continue;
+    env[`GIT_CONFIG_KEY_${kept}`] = key;
+    env[`GIT_CONFIG_VALUE_${kept}`] = value;
+    kept++;
+  }
+  env.GIT_CONFIG_COUNT = String(kept);
+}
+
 async function startChild(frame) {
   const base = path.basename(frame.cmd);
   const harness = HARNESS_BY_CMD[base];
@@ -304,6 +326,7 @@ async function startChild(frame) {
   const command = base === "claude" ? findOnPath("claude") : frame.cmd;
   // Claude refuses bypassPermissions as root unless it is told it runs in a sandbox, which a microVM is.
   const env = { PATH: process.env.PATH, HOME: os.homedir(), IS_SANDBOX: "1", ...frame.env };
+  removeOwnerGitHelpers(env);
   // The owner's per-turn config folder does not exist here. One stable folder keeps the transcript between turns.
   if (!SHARED_FS) { env.CLAUDE_CONFIG_DIR = path.join(os.homedir(), ".claude"); ensureTrust(env, frame.cwd); }
   const child = spawn(command, frame.args, { cwd: frame.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
@@ -372,6 +395,8 @@ function makeAliases(links) {
 
 // ---- frames from the owner -------------------------------------------------------------------------------------
 async function handle(frame) {
+  // The CLI can still be installing when its first stdin or kill frame arrives.
+  if (frame.cid && run.starting.has(frame.cid)) await run.starting.get(frame.cid);
   switch (frame.t) {
     case "file": receiveFile(frame); break;
     case "xfer-end": run.transfers.delete(frame.id); run.lastSync = Date.now(); send({ t: "xfer-done", id: frame.id }); break;
@@ -384,7 +409,12 @@ async function handle(frame) {
     }
     case "harness": ensureHarness(frame.name); break;
     case "install": install(frame); break;
-    case "spawn": await startChild(frame); break;
+    case "spawn": {
+      const started = startChild(frame);
+      run.starting.set(frame.cid, started);
+      try { await started; } finally { run.starting.delete(frame.cid); }
+      break;
+    }
     case "rpc": void rpc(frame); break;
     case "stdin": run.children.get(frame.cid)?.stdin.write(Buffer.from(frame.d, "base64")); break;
     case "stdin-end": run.children.get(frame.cid)?.stdin.end(); break;

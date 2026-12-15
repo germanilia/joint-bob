@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -191,4 +191,92 @@ test("AgentCore's limits hold in both directions: no frame over 64 KB, no more t
     assert.ok(Math.max(...seen.map((frame) => frame.bytes)) <= 64 * 1024, `largest frame ${Math.max(...seen.map((frame) => frame.bytes))} bytes`);
     for (const frame of seen) assert.ok(seen.filter((other) => other.at >= frame.at && other.at < frame.at + 1000).length <= 250, "more than 250 frames in one second");
   } finally { link.close(); tap.close(); executor.stop(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a reconnect sends the remaining frames without waiting behind the dead socket", async () => {
+  const executor = await startExecutor({ shared: true });
+  const link = new ExecutorLink("run-large-replay", directTarget(executor.url), [30]);
+  try {
+    await link.connect();
+    const socket = () => (link as unknown as { ws: { terminate(): void } }).ws;
+    const original = socket();
+    // More than one send window. The old queue must be discarded before replay.
+    const replies = Array.from({ length: 650 }, () => link.alias([]));
+    original.terminate();
+    for (let i = 0; i < 100 && (!socket() || socket() === original); i++) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.ok(socket() && socket() !== original);
+    const { paced } = link as unknown as { paced: { queue: { ws: unknown }[] } };
+    const stale = paced.queue.filter(frame => frame.ws === original).length;
+    await Promise.all(replies);
+    assert.equal(stale, 0);
+  } finally { link.close(); executor.stop(); }
+});
+
+test("the executor acknowledges worktree files while the release installs", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "agentcore-setup-"));
+  const port = await freePort();
+  writeFileSync(path.join(dir, "package.json"), JSON.stringify({ version: "1.0.0" }));
+  const archive = execFileSync("tar", ["-czf", "-", "-C", dir, "package.json"]);
+  const mock = path.join(dir, "mock.mjs");
+  writeFileSync(mock, `
+    import { createHash } from "node:crypto";
+    const archive = Buffer.from("${archive.toString("base64")}", "base64");
+    globalThis.fetch = async url => new Response(url.endsWith(".sha256")
+      ? createHash("sha256").update(archive).digest("hex") : archive);
+  `);
+  writeFileSync(path.join(dir, "npm"), '#!/bin/sh\nif [ "$1" = ci ]; then touch "$MARKER"; sleep 2; fi\n', { mode: 0o755 });
+  const marker = path.join(dir, "installing");
+  const child = spawn(process.execPath, ["--import", mock, path.resolve("agentcore/executor/server.mjs")], {
+    env: { ...process.env, PATH: dir + path.delimiter + process.env.PATH, PORT: String(port), MARKER: marker,
+      AGENTCORE_APP_DIR: path.join(dir, "app"), AGENTCORE_EXECUTOR_SHARED_FS: "" },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const link = new ExecutorLink("run-installing", directTarget(`ws://127.0.0.1:${port}/ws`), [], { version: "1.0.0" });
+  try {
+    await once(child.stdout!, "data");
+    await link.connect();
+    for (let i = 0; i < 150 && !existsSync(marker); i++) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.ok(existsSync(marker));
+    await link.put([{ local: marker, remote: path.join(dir, "received") }]);
+    assert.ok(existsSync(path.join(dir, "received")));
+    const manifest = path.join(dir, "app/package.json");
+    assert.equal(existsSync(manifest), false);
+    // The first ACP request travels immediately after spawn, even when setup is still running.
+    const worker = link.spawn(process.execPath, ["-e",
+      "process.stdin.pipe(process.stdout); setTimeout(() => process.exit(2), 1500).unref()", manifest],
+      { cwd: dir, prepare: noPrepare() });
+    worker.stdin.end("initialize");
+    const response = await collect(worker);
+    assert.ok(existsSync(manifest));
+    assert.equal(response.stdout, "initialize");
+    assert.equal(response.code, 0);
+  } finally {
+    link.close();
+    child.kill();
+    await once(child, "close");
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the VM GitHub helper survives owner-only credential overrides", async () => {
+  const executor = await startExecutor({ shared: true });
+  const link = new ExecutorLink("run-git", directTarget(executor.url));
+  try {
+    await link.connect();
+    const env = {
+      GIT_CONFIG_COUNT: "3",
+      GIT_CONFIG_KEY_0: "credential.https://github.com.helper", GIT_CONFIG_VALUE_0: "",
+      GIT_CONFIG_KEY_1: "credential.https://github.com.helper", GIT_CONFIG_VALUE_1: "!/owner/helper",
+      GIT_CONFIG_KEY_2: "fetch.prune", GIT_CONFIG_VALUE_2: "true",
+      JOINT_BOB_GITHUB_TOKENS: "/owner/tokens",
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+    };
+    const child = link.spawn("git", ["config", "--list"], { cwd: os.tmpdir(), prepare: noPrepare(env) });
+    const result = await collect(child);
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /fetch.prune=true/);
+    assert.doesNotMatch(result.stdout, /credential.*helper/);
+  } finally { link.close(); executor.stop(); }
 });
