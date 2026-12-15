@@ -372,7 +372,7 @@ function selectedHarness(settings: QueuedSettings): HarnessId { return settings.
 
 import { queuePauseReason } from "../prompt-queue.js";
 import { runOrderedPool, fixedPrompt, retryDelivery } from "./ordered-pool.js";
-import { alertEpisode, reliabilityDatabase, turnAttempts, latestPoolAttempts } from "../provider-profiles/pool-health.js";
+import { alertEpisode, reliabilityDatabase, turnAttempts, latestPoolAttempts, limitUntil } from "../provider-profiles/pool-health.js";
 import type { PreferredModel } from "../provider-profiles/preferred-models.js";
 export interface RoutedPoolModel extends PreferredModel {
   harnessId: HarnessId;
@@ -920,6 +920,12 @@ async function applyAutomaticModel(connection: HarnessChatConnection, models: Au
   const continuing = session.messages.length > 0 || Boolean(connection.handoffContext);
   const ranked = rankAutomaticModels(defaults, String(level), models, continuing ? { harness: connection.engine, ...current } : null);
   if (unclassified) ranked.sort((left, right) => Number(left.billing === "api") - Number(right.billing === "api"));
+  // A model every member of its pool has used up (its quota stamp in model_health) goes last. Picked first, it moved the
+  // conversation to its agent only for the pool to skip it as "limited" and move it again to the next model's agent.
+  // fix: GLM-5.4 hit Z.ai's weekly limit (429, code 1310) and Bob Auto kept choosing it (Contigos, 2026-12-15).
+  const spent = (model: AutomaticModel) => Boolean(model.pool?.candidates.length) && model.pool!.candidates
+    .every(member => limitUntil(member.profileId, { provider: model.provider, modelId: model.id }) > Date.now());
+  ranked.sort((left, right) => Number(spent(left)) - Number(spent(right)));
   for (const [index, pick] of ranked.entries()) {
     if (promptQueuePaused(queueKey(connection))) return null;
     const sameModel = pick.harness === connection.engine && pick.provider === current.provider && pick.id === current.modelId;

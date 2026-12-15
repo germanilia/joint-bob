@@ -1,4 +1,4 @@
-import { reliabilityDatabase, turnAttempts } from "../src/provider-profiles/pool-health.js";
+import { limitUntil, modelResult, reliabilityDatabase, turnAttempts } from "../src/provider-profiles/pool-health.js";
 import { retryDelivery, fixedPrompt, runOrderedPool } from "../src/server/ordered-pool.js";
 import { alertEpisode } from "../src/provider-profiles/pool-health.js";
 import assert from "node:assert/strict";
@@ -100,7 +100,7 @@ function fixture(selection: Selection, failure?: string) {
     nearestReasoning: (_levels: string[], reasoning: string) => reasoning,
     ownerAsActor: actor, resourceOwner: () => "project-owner",
     runWithAutomationProfile: (input: any, work: () => any) => withAutomationProfile({ accountId: input.creatorAccountId, profileId: input.providerProfileId }, work),
-    retryDelivery, fixedPrompt, reliabilityDatabase, turnAttempts, drainStops:new Map(), alertEpisode, poolMemberCompatible, getClusterNode: async () => ({ id: "node", name: "Execution Mac" }), clusterV2Database: async () => ({}), projectClusterIds: () => ["cluster"],
+    retryDelivery, fixedPrompt, reliabilityDatabase, turnAttempts, limitUntil, drainStops:new Map(), alertEpisode, poolMemberCompatible, getClusterNode: async () => ({ id: "node", name: "Execution Mac" }), clusterV2Database: async () => ({}), projectClusterIds: () => ["cluster"],
     getSharingCluster: () => ({ name: "Contigos" }),
     getMembershipSnapshot: () => ({ body: { members: [{ nodeId: "node", name: "Homeserver" }] } }),
     getProject: async () => connection.project,
@@ -536,6 +536,26 @@ test("Bob Auto hands a failed Pi prompt to Antigravity from the selected pool", 
   assert.deepEqual(JSON.parse(String(attempts[0].preferences)), [
     { provider: "zai", modelId: "glm-5.4" }, { provider: "antigravity", modelId: "gemini-4-neon" },
   ]);
+});
+
+test("Bob Auto passes over a model every member of its pool has used up", async () => {
+  // As on Contigos (2026-12-15): Z.ai's weekly limit stamped GLM-5.4 until the 20th, and routing still chose it first.
+  const f = fixture("pool");
+  const pool = { id: "auto-spent", name: "Auto", fallbackModels: {}, sameProviderOnly: false, harnessId: "pi" };
+  const zai = { profileId: "spent-zai", provider: "pi", label: "zai", poolId: pool.id };
+  const codex = { profileId: "ready-codex", provider: "pi", label: "codex", poolId: pool.id };
+  const glm = { provider: "zai", id: "glm-5.4", billing: "subscription", thinkingLevels: ["high"], harness: "pi", pool: { ...pool, candidates: [zai] } };
+  const astra = { provider: "openai-codex", id: "gpt-6-astra", billing: "subscription", thinkingLevels: ["high"], harness: "pi", pool: { ...pool, candidates: [codex] } };
+  modelResult(zai, { provider: "zai", modelId: "glm-5.4" }, "quota",
+    '429: {"code":"1310","message":"Weekly/Monthly Limit Exhausted. Your limit will reset at 2099-12-20 02:58:43"}');
+  f.connection.engine = "pi";
+  f.shared.session.settings = () => ({ provider: "zai", modelId: "glm-5.4", reasoning: "high" });
+  Object.assign(f.dependencies, { rankAutomaticModels: (_defaults: unknown, _level: string, models: unknown[]) => models });
+
+  const route = await f.exports.applyAutomaticModel(f.connection, [glm, astra], 8, {});
+  assert.equal(route.settings.modelId, "gpt-6-astra");
+  assert.deepEqual(route.pool.routedModels.map((model: { modelId: string }) => model.modelId), ["gpt-6-astra", "glm-5.4"],
+    "the spent model stays in the order, last, for when its limit resets");
 });
 
 test("only an automation's own pool marked for automations takes the place of its project's mandatory cluster pool", async () => {
