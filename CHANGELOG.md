@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.10 — 2026-12-15
+
+- Assistant teams resume interrupted delegated work after planned updates. Telegram notices queued during shutdown are delivered after restart.
+
 ## 2.378.9 — 2026-12-15
 
 - A conversation that switches to another agent inside a worktree stays in that worktree. Its later turns no longer run in the project folder after a reopen or restart, and it can merge its own worktree instead of being refused with "Only this worktree's conversation or creator may integrate it". Conversations switched earlier are repaired the next time they open.
