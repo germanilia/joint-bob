@@ -293,6 +293,9 @@ function webhookFacts(text: string): string {
   const workflow = data.workflow_run;
   if ([workflow, data.pull_request].some(item => item && Object.getPrototypeOf(item) !== Object.prototype)) return "";
   const facts = {
+    action: workflow && data.action === "completed" ? "completed" : undefined,
+    workflow: typeof workflow?.name === "string" && /^[A-Za-z0-9][A-Za-z0-9 ./_()-]{0,99}$/.test(workflow.name)
+      ? maskLogText(workflow.name) : undefined,
     conclusion: ["cancelled", "success", "failure", "skipped", "timed_out", "neutral", "action_required", "startup_failure", "stale"].includes(workflow?.conclusion) ? workflow.conclusion : undefined,
     status: workflow?.status === "completed" ? "completed" : undefined,
     environment: ["dev", "prod", "production", "staging", "development"].includes(data?.environment) ? data.environment : undefined,
@@ -322,7 +325,9 @@ export function runEvidence(messages: ChatMessage[], start: string, end: string 
     if (!["assistant", "toolResult", "tool"].includes(m.role) || !m.text.trim()) continue;
     if (m.role !== "assistant" && !m.isError && /^File .*\/joint-bob-agy-[^/]+\/instructions\.md$/.test(m.toolName ?? "")) continue;
     const role = m.role === "assistant" ? "Assistant" : `Tool ${m.toolName ?? ""}${m.isError ? " failed" : ""}`;
-    const text = maskLogText(m.text.trim());
+    const visible = m.role === "assistant" ? m.text.replace(/(?:^|\n)BOB_GOAL_COMPLETE\s*$/, "") : m.text;
+    if (!visible.trim()) continue;
+    const text = maskLogText(visible.trim());
     lines.push(role + ": " + (text.length > 2400 ? text.slice(0, 600) + " … " + text.slice(-1800) : text));
   }
   // Keep the first checks and the final outcome. Shorten long tool results

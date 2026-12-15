@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.378.12 — 2026-12-15
+
+- Automation reviews can distinguish cancelled GitHub workflows by name and check whether the event was complete.
+- Reviewers now see the visible final answer without the internal goal completion marker.
+
 ## 2.378.11 — 2026-12-15
 
 - Automation reviews retain completed fields from oversized GitHub events, recognize manual runs, and compare release summaries with selected commit subjects.

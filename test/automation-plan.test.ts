@@ -405,3 +405,25 @@ test("a bad quote gets one targeted citation correction and fabricated evidence 
     assert.equal(result?.verdicts.lookup.choice, corrected ? "met" : "uncertain");
   }
 });
+
+test("pipeline assessments can identify completed workflows without copying arbitrary payload text", () => {
+  const event = (name: string) => triggerEvidence(JSON.stringify({
+    action: "completed", workflow_run: { name, conclusion: "cancelled", display_title: "private title" },
+  }));
+  const evidence = event("PR quality gates");
+  assert.match(evidence, /"workflow":"PR quality gates"/);
+  assert.match(evidence, /"action":"completed"/);
+  assert.doesNotMatch(evidence, /private title/);
+  for (const name of ["private@example.org", "one\ntwo", "a".repeat(101)]) {
+    assert.doesNotMatch(event(name), /"workflow":/);
+  }
+});
+
+test("the phase reviewer sees the same final answer as the person reading it", () => {
+  const timestamp = "2026-12-15T11:00:00Z";
+  const evidence = runEvidence([
+    { id: "one", role: "assistant", text: "Release link\n\nBOB_GOAL_COMPLETE", timestamp },
+    { id: "two", role: "assistant", text: "BOB_GOAL_COMPLETE", timestamp },
+  ], timestamp, null);
+  assert.equal(evidence, "Assistant: Release link");
+});
