@@ -1,6 +1,6 @@
 {
   "name": "joint-bob",
-  "version": "2.378.10",
+  "version": "2.378.11",
   "description": "Private multi-node workspace for Pi and Claude coding agents",
   "private": false,
   "license": "MIT",
@@ -73,6 +73,7 @@
     "nanoid": "^6.0.2",
     "node-diff3": "^3.2.1",
     "node-pty": "^1.2.0-beta.15",
+    "partial-json": "0.1.7",
     "pg": "^8.23.1",
     "pi-experientiallabs": "0.3.0",
     "playwright-core": "^1.65.1",

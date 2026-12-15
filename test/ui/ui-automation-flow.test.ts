@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import path from "node:path";
 import type { Page } from "playwright-core";
 import { nativeUiFixture } from "./native-ui-fixture.js";
 import { backToList, editorReady } from "./automation-editor-driver.js";
@@ -12,7 +13,7 @@ function call<T = unknown>(page: Page, method: string, path: string, body?: unkn
 }
 
 test("Automations Flow view renders worker characters, phase pipelines, editor character/phase controls, and drill-down drawer", { timeout: 180_000 }, async (t) => {
-  const { page, environment, node } = await nativeUiFixture(t);
+  const { page, environment, node } = await nativeUiFixture(t, root => ({ JOINT_BOB_TEST_ENGINE_LOG: path.join(root, "engine.log") }));
   const [alpha] = node.projects;
 
   await page.goto(node.url);
@@ -64,7 +65,11 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   assert.equal(await badge.getAttribute("title"), "Phase plan v1");
 
   const avatar = page.getByTestId("automation-row").filter({ hasText: "Release Gate Worker" }).locator(".aflow-avatar");
-  const clearance = await avatar.evaluate(node => {
+  // Live updates can replace the row between resolving a locator and measuring it.
+  await avatar.waitFor({ state: "visible" });
+  const clearance = await page.evaluate(() => {
+    const row = Array.from(document.querySelectorAll('[data-testid="automation-row"]')).find(item => item.textContent?.includes("Release Gate Worker"))!;
+    const node = row.querySelector(".aflow-avatar")!;
     node.classList.add("running");
     const ring = getComputedStyle(node, "::after");
     const bounds = node.getBoundingClientRect();
@@ -75,7 +80,7 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
     return Math.min(bounds.left - cell.left, bounds.top - cell.top, cell.bottom - bounds.bottom,
       cell.right - bounds.right) + bounds.width / 2 - radius;
   });
-  assert.ok(clearance >= 0, "Running avatar ring fits inside the name cell throughout its pulse");
+  assert.ok(clearance >= 0, `Running avatar ring fits inside the name cell throughout its pulse (clearance ${clearance}px)`);
 
   // Switch to Flow view.
   await page.getByTestId("automations-view-flow").click();

@@ -359,3 +359,49 @@ test("webhook facts survive worktree, cleanup and title instructions without tre
     assert.doesNotMatch(evidence, /prod|instructions/);
   }
 });
+
+function triggerEvidence(body: string, manual = false) {
+  const timestamp = "2026-12-15T10:00:01Z";
+  const text = webhookMessage({ name: "Checks", context: "" }, { method: "POST", query: "", headers: {}, body, manual });
+  return runEvidence([
+    { id: "start", role: "user", text, timestamp },
+    { id: "result", role: "assistant", text: "Nothing to report", timestamp },
+  ], timestamp, null);
+}
+
+test("only complete trigger facts survive oversized GitHub events", () => {
+  const evidence = triggerEvidence(JSON.stringify({
+    pull_request: { draft: false, state: "open" },
+    workflow_run: { conclusion: "cancelled", status: "completed" },
+    extra: "private".repeat(4000),
+  }));
+  assert.match(evidence, /"draft":false/);
+  assert.match(evidence, /"conclusion":"cancelled"/);
+  assert.doesNotMatch(evidence, /private/);
+  assert.doesNotMatch(triggerEvidence('{"environment":"dev",'), /"environment"/);
+  assert.doesNotMatch(triggerEvidence('{"environment":"dev' + 'x'.repeat(30000)), /"environment"/);
+  assert.match(triggerEvidence("", true), /manual.*no payload/i);
+});
+
+test("release evidence uses bounded commit subjects without raw descriptions and contact lines", () => {
+  const evidence = triggerEvidence(JSON.stringify({
+    environment: "prod", sha: "a".repeat(40), baseline: "b".repeat(40),
+    notes: "fix(queue): keep pending jobs\nPrivate body\nCo-authored-by: person@example.org",
+  }));
+  assert.match(evidence, /keep pending jobs/);
+  assert.doesNotMatch(evidence, /Private body|person@/);
+});
+
+test("a bad quote gets one targeted citation correction and fabricated evidence stays unverified", async () => {
+  const plan = { version: 1, draftedAt: null, phases: [{ id: "lookup", name: "Lookup", question: "Was the PR list checked?" }] };
+  const input = { projectId: "p", plan, transcript: "Tool result: []", status: "succeeded" };
+  for (const corrected of [true, false]) {
+    let calls = 0;
+    const result = await evaluateRunPhases(input, {
+      ask: async () => ({ lookup: { choice: "met", confidence: .9 } }),
+      runLlm: async () => JSON.stringify([{ id: "lookup", choice: "met", reason: "No open PRs.", evidence: ++calls === 2 && corrected ? "Tool result: []" : "No open PRs" }]),
+    });
+    assert.equal(calls, 2);
+    assert.equal(result?.verdicts.lookup.choice, corrected ? "met" : "uncertain");
+  }
+});

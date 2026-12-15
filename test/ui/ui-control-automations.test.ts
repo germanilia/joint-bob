@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import path from "node:path";
 import type { Page } from "playwright-core";
 import { nativeUiFixture } from "./native-ui-fixture.js";
 import { backToList, dismissAddress, editorReady, editorTab, signInToApp } from "./automation-editor-driver.js";
@@ -40,7 +41,7 @@ type Stored = { id: string; name: string; trigger: string; enabled: boolean; con
 const stored = async (page: Page) => (await call<{ automations: Stored[] }>(page, "GET", "/api/automations")).automations;
 
 test("the Automations tab lists every scheduled task, webhook and Bob report, filters by project, pages, and opens the full editor to edit or add one", { timeout: 180_000 }, async (t) => {
-  const { page, environment, node } = await nativeUiFixture(t);
+  const { page, environment, node } = await nativeUiFixture(t, root => ({ JOINT_BOB_TEST_ENGINE_LOG: path.join(root, "engine.log") }));
   const [alpha, beta] = node.projects;
   await page.goto(node.url);
   await page.locator("#loginDialog[open]").waitFor();

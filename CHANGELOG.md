@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.378.11 — 2026-12-15
+
+- Automation reviews retain completed fields from oversized GitHub events, recognize manual runs, and compare release summaries with selected commit subjects.
+- Reviews skip routine agent instruction reads and request a corrected citation once when a quote cannot be found.
+
 ## 2.378.10 — 2026-12-15
 
 - Assistant teams resume interrupted delegated work after planned updates. Telegram notices queued during shutdown are delivered after restart.
