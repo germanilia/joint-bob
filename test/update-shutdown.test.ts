@@ -145,6 +145,7 @@ test("pending recovery refuses preparation without discarding records", async ()
     assert.deepEqual(await listPendingUpdateRecoveries(), [record]);
   } finally {
     for (const pending of await listPendingUpdateRecoveries()) await completeUpdateRecovery(pending.id);
+    flags.updateStopping = false;
     flags.updatePreparing = false;
     flags.updatePreparation = null;
   }
@@ -173,6 +174,7 @@ test("failed Pi stop preserves recovery and forces a bounded service restart", a
     await assert.rejects(prepareForUpdate(), /Pi.*did not stop/);
   } finally {
     harnessSessions.clear();
+    flags.updateStopping = false;
     flags.updatePreparing = false;
     flags.updatePreparation = null;
     for (const record of await listPendingUpdateRecoveries()) await completeUpdateRecovery(record.id);

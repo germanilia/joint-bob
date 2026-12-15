@@ -1,3 +1,4 @@
+import { flags } from '../server/state.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { asNode } from '../account-context.js';
@@ -61,7 +62,7 @@ function saveWork(db:DatabaseSync,w:TeamWork){db.prepare('INSERT INTO assistant_
 function work(db:DatabaseSync,id:string):TeamWork|undefined {const row=db.prepare('SELECT phase,record FROM assistant_team_work WHERE assignment_id=?').get(id);return row?{...JSON.parse(row.record as string),phase:row.phase}:undefined;}
 function root(db:DatabaseSync,id:string):Root {const row=db.prepare('SELECT record FROM assistant_team_roots WHERE id=?').get(id);if(!row)throw new TeamError('Unknown assignment root',404);return JSON.parse(row.record as string);}
 function assignments(db:DatabaseSync,teamId:string):TeamAssignment[] {return db.prepare('SELECT record FROM assistant_team_assignments WHERE team_id=? ORDER BY rowid').all(teamId).map(r=>JSON.parse(r.record as string));}
-/** Team turns and member assignments running on this machine now. The automatic updater waits for them, because a restart aborts a team turn and team turns are never resumed. */
+/** Team turns and member assignments running on this machine now. The automatic updater waits for them. */
 export async function runningTeamWorkCount():Promise<number> {
  await personalAssistantDatabase();const db=await assignmentDatabase(),local=(await getClusterNode()).id;
  const row=db.prepare(`SELECT (SELECT count(*) FROM assistant_team_assignments a JOIN assistant_teams t ON t.id=a.team_id WHERE t.host_node_id=? AND json_extract(a.record,'$.state')='running')
@@ -444,7 +445,7 @@ async function requeueRetry(assignmentId:string):Promise<void> {
 /** False when nothing was started, because the conversation is taken or the member is at its limit: only a turn that ran wakes the queue again. */
 async function dispatch(a:TeamAssignment):Promise<boolean> {
  // Work handed to a sub-team is run by that team; here it only waits for the answer.
- if(a.subteamId)return false;
+ if(a.subteamId||flags.updateStopping)return false;
  const member=`${a.teamId}:${a.role}`,turns=memberTurns.get(member)??new Set<string>(),conversation=a.subjectId??a.id;
  if(executing.has(a.id)||turns.has(conversation)||turns.size>=MEMBER_TURN_LIMIT)return false;
  executing.add(a.id);memberTurns.set(member,turns.add(conversation));
@@ -454,11 +455,14 @@ async function dispatch(a:TeamAssignment):Promise<boolean> {
   const resolved=await teamAssignmentDestination(a),problems=await asNode(()=>teamAgentReadiness(resolved.profile,resolved.team.projectId));
   if(problems.length){w.reason=problems.join('\n');saveWork(db,w);throw new TeamError(w.reason,503);}
   if(!a.parentId){w.originalMaterial??=w.message;w.message=await teamExecutionEvidence(a,w.originalMaterial);}
+  if(flags.updateStopping)return false;
   const startedAt=new Date().toISOString();
   a.state='running';w.phase='dispatched';w.reason=null;w.startedAt=startedAt;delete w.finishedAt;
   transaction(db,()=>{saveAssignment(db,a);saveWork(db,w);});
   try{const result=await runTeamTurn({assignment:a,message:w.message});await complete(a,result.text,result.conversationId);}
   catch(error){
+   // Keep the dispatched assignment available for startup to reconcile with its checkpoint.
+   if(flags.updateStopping)return false;
    // Cancelling while the turn waits in its conversation's queue makes the queue refuse it: an expected stop, not a fault.
    if((await getTeamAssignment(a.id))?.state==='cancelled')console.warn(`Team ${a.role} turn stopped: its request was cancelled`);
    // A used-up plan, a harness signed out on the host or an update stop is reported to the person by holdFailedTurn; it is not a fault.
@@ -469,7 +473,7 @@ async function dispatch(a:TeamAssignment):Promise<boolean> {
  }catch(error){
   const db=await assignmentDatabase(),w=work(db,a.id);
   // Only pre-dispatch failures are known not to have run. Never reset uncertain runtime effects.
-  if(w?.phase==='queued'){
+  if(w?.phase==='queued'&&!flags.updateStopping){
    transaction(db,()=>{a.state='failed';w.phase='held';w.reason='runtime_unavailable';saveAssignment(db,a);saveWork(db,w);
     output(db,root(db,a.rootId),`${a.id}:runtime-failed`,'clarify',say(db,a.teamId,'the selected host runtime is unavailable. No alternative host or model was used. Check team readiness before submitting a new request.'),a.id);
     if(!a.parentId)settleSubteamRoot(db,root(db,a.rootId),`could not start: its ${a.role} is not ready on this machine.`);
@@ -646,10 +650,12 @@ export async function recoverTeamWork(teamId:string):Promise<void> {
  }
 }
 async function recoverTeamWorkOnce(teamId:string):Promise<void> {
+ if(flags.updateStopping)return;
  const db=await assignmentDatabase();
  await processInbox(teamId);
  await deliverTeamOutbox(teamId);
  for(let a of assignments(db,teamId)) {
+  if(flags.updateStopping)return;
   if(executing.has(a.id))continue;const w=work(db,a.id);if(!w)continue;
   if(a.subteamId){if(w.phase==='queued'&&a.state==='queued')await startSubteamWork(a);continue;}
   // Also how a waiting retry survives a restart.
@@ -659,9 +665,15 @@ async function recoverTeamWorkOnce(teamId:string):Promise<void> {
    try{await requireTeamExecution(teamId,a.requestedBy);}catch{a.state='cancelled';w.phase='held';w.reason='membership_removed_before_dispatch';transaction(db,()=>{saveAssignment(db,a);saveWork(db,w);});continue;}
   }
   if(w.phase==='dispatched'||(w.phase==='held'&&w.reason==='dispatch_outcome_unknown')) {
-   const agent=(await listTeamAgents(teamId)).find(t=>t.role===a.role),owner=agent&&await getPersonalAssistantById(agent.assistantId),receipt=owner&&await getPersonalAssistantTurn(owner.accountId,owner.id,a.requestId);
+   const agent=(await listTeamAgents(teamId)).find(t=>t.role===a.role),owner=agent&&await getPersonalAssistantById(agent.assistantId);
+   let receipt=owner&&await getPersonalAssistantTurn(owner.accountId,owner.id,a.requestId);
+   if(owner&&receipt?.status==='running'&&w.phase==='dispatched'){
+    if(await teamTurnRecovering(await getTeam(teamId),a.requestId))continue;
+    // Recovery may have committed the receipt while we checked the checkpoint.
+    receipt=await getPersonalAssistantTurn(owner.accountId,owner.id,a.requestId);
+   }
+   if(flags.updateStopping)return;
    if(receipt?.status==='completed')await complete(a,receipt.response??'',receipt.topicId.slice(receipt.topicId.indexOf(':')+1));
-   else if(receipt?.status==='running'&&w.phase==='dispatched'&&await teamTurnRecovering(await getTeam(teamId),a.requestId))continue;
    else{a.state='uncertain';w.phase='held';w.reason='dispatch_outcome_unknown';transaction(db,()=>{saveAssignment(db,a);saveWork(db,w);reportStopped(db,a);});await deliverTeamOutbox(teamId);continue;}
   }
   a=(await getTeamAssignment(a.id))!;

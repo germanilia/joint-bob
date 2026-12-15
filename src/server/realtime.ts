@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { drainTeamOutbox } from "../assistant-teams/delivery.js";
 import { conversationPrivacy, privateConversationVisible } from "../conversation-privacy.js";
 import { visibleTaskMessages } from "../background-task-messages.js";
 import WebSocket from "ws";
@@ -350,6 +351,8 @@ async function performUpdatePreparation(): Promise<number> {
     if (announced) for (const client of webSocketServer.clients) client.close(1012, "Update preparation failed; reconnecting");
     throw error;
   }
+  // Recovery records are durable and preparation can no longer be refused before stopping work.
+  flags.updateStopping = true;
   const busySessions = [...harnessSessions.values()].filter(harnessSessionBusy);
   // Start the recovery deadline before stopping sessions. A hung stop must not
   // leave the node permanently fenced; the service manager restarts it and the
@@ -359,6 +362,6 @@ async function performUpdatePreparation(): Promise<number> {
     process.exit(1);
   }, 180_000);
   updateRestartTimer.unref();
-  await Promise.all(busySessions.map(({ session }) => session.stopForUpdate()));
+  await Promise.all([drainTeamOutbox(), ...busySessions.map(({ session }) => session.stopForUpdate())]);
   return active.length;
 }

@@ -28,6 +28,7 @@ before(async () => {
 afterEach(async () => {
   for (const record of await listPendingUpdateRecoveries()) await completeUpdateRecovery(record.id);
   harnessSessions.clear();
+  flags.updateStopping = false;
   flags.updatePreparing = false;
   flags.updatePreparation = null;
   server.emit("close");
