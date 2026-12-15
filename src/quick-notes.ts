@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { keepConversationPrivate, type PrivateConversation } from "./conversation-privacy.js";
 import { adminAccountId, newResourceOwner, personalAccount } from "./ownership.js";
-import { mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { openNodeDatabase } from "./node-database.js";
@@ -206,12 +206,25 @@ function storeImages(noteId: string, inputs: QuickNoteImageInput[]): QuickNoteIm
   return decoded.map((image) => ({ id: image.id, kind: "image" as const, name: image.name, mimeType: image.mimeType, data: image.bytes.toString("base64") }));
 }
 
-function fromRow(row: QuickNoteRow, tolerateMissing = false): QuickNote {
+/** A note's image as a list names it: its bytes stay on disk until the note itself is read. */
+export type QuickNoteImageSummary = Omit<QuickNoteImage, "data">;
+
+/**
+ * A note without its images' bytes. The page lists a project's notes whenever a project is chosen and every 5 s while
+ * Notes is open, and only the note editor shows the images. On 2026-12-14 one person's 27 notes with screenshots made
+ * an 8 MB list, read from disk and base64-encoded on the node and parsed by the page each time.
+ */
+export function withoutImageData<T extends { images: QuickNoteImageSummary[] }>(note: T): Omit<T, "images"> & { images: QuickNoteImageSummary[] } {
+  return { ...note, images: note.images.map(({ id, kind, name, mimeType }) => ({ id, kind, name, mimeType })) };
+}
+
+function fromRow(row: QuickNoteRow, tolerateMissing = false, imageData = true): QuickNote {
   let missingImage: string | null = null;
   const images = (db().prepare("SELECT id, note_id, name, mime_type FROM quick_note_images WHERE note_id = ? ORDER BY id").all(row.id) as unknown as QuickNoteImageRow[])
     .map((image) => {
       let data = "";
-      try { data = readFileSync(imageFile(row.id, image.id)).toString("base64"); }
+      // A list leaves the bytes out, but still reports a missing file as a failed note.
+      try { if (imageData) data = readFileSync(imageFile(row.id, image.id)).toString("base64"); else statSync(imageFile(row.id, image.id)); }
       catch {
         missingImage = `Quick note image file is missing: ${image.name}`;
         if (!tolerateMissing) throw new Error(missingImage);
@@ -250,6 +263,11 @@ function noteRow(id: string): QuickNoteRow | undefined {
 /** Visible notes for one project: drafts, launch failures, and consumed failed runs. */
 export function listQuickNotes(projectId: string): QuickNote[] {
   return (db().prepare("SELECT * FROM quick_notes WHERE project_id = ? AND status IN ('pending', 'failed') ORDER BY position, created_at, id").all(projectId) as unknown as QuickNoteRow[]).map(row => fromRow(row, true));
+}
+
+/** The same notes without their images' bytes (see withoutImageData). */
+export function listQuickNoteSummaries(projectId: string) {
+  return (db().prepare("SELECT * FROM quick_notes WHERE project_id = ? AND status IN ('pending', 'failed') ORDER BY position, created_at, id").all(projectId) as unknown as QuickNoteRow[]).map(row => withoutImageData(fromRow(row, true, false)));
 }
 
 /** One value per project that changes whenever the notes this node shows for it change. */

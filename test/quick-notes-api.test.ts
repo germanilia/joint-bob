@@ -140,6 +140,9 @@ test("quick notes store launch metadata and images against each paused draft", a
   const fetched = await api<{ note: QuickNote }>(node, session, "GET", `/quick-notes/${note.id}`);
   assert.equal(fetched.status, 200);
   assert.deepEqual(fetched.body.note.images, [image], "a single note keeps returning its images base64");
+  const { data: _bytes, ...named } = image;
+  const listed = await api<{ notes: QuickNote[] }>(node, session, "GET", `/projects/${project.id}/quick-notes`);
+  assert.deepEqual(listed.body.notes.find((candidate) => candidate.id === note.id)?.images, [named], "the project list names images without their bytes");
 
   const everyProject = await api<{ notes: QuickNote[] }>(node, session, "GET", "/quick-notes");
   assert.ok(everyProject.body.notes.some((candidate) => candidate.id === note.id), "the backlog spans projects");

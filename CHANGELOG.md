@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.2 — 2026-12-15
+
+- The Notes list no longer carries screenshot bytes: with 27 screenshot notes it was 8 MB, read every 5 seconds, and Safari reloaded the page for using too much memory. A note reads its images when it opens.
+
 ## 2.378.1 — 2026-12-15
 
 - Restored scheduled Pi tasks that use ChatGPT and the OpenAI icon for native Codex.

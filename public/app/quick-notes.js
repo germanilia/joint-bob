@@ -643,6 +643,14 @@ export async function openQuickNote(note = null, { chooseProject = false, startN
   startingNow = startNow && !note;
   const defaultProjectId = projectId || state.activeProjectId || (chooseProject ? state.projects[0]?.id : null);
   if (!defaultProjectId && !note) { toast("Select a project first"); return; }
+  // The list names a note's images without their bytes (27 notes with screenshots made an 8 MB list, read every 5 s,
+  // on 2026-12-14). The editor shows and saves them, so it reads the note whole; a newer open wins.
+  if (note?.images?.some((image) => !image.data)) {
+    const reading = ++dialogGeneration;
+    try { note = (await api(`/api/quick-notes/${encodeURIComponent(note.id)}`)).note; }
+    catch (error) { toast.error(error.message); return; }
+    if (reading !== dialogGeneration) return;
+  }
   preserveView = chooseProject;
   editingId = note?.id || null;
   const generation = ++dialogGeneration;

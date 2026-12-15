@@ -9,7 +9,7 @@ import { secretHiddenFromActor } from "../../secrets.js";
 import { getProject, projectVisible } from "../../store.js";
 import { NotFoundError } from "../../not-found.js";
 import { getClusterNode } from "../../cluster.js";
-import { createQuickNote, deleteQuickNote, getQuickNote, getQuickNoteQueue, listAllQuickNotes, listQuickNotes, moveQuickNote, setQuickNoteQueue, updateQuickNote } from "../../quick-notes.js";
+import { createQuickNote, deleteQuickNote, getQuickNote, getQuickNoteQueue, listAllQuickNotes, listQuickNoteSummaries, moveQuickNote, setQuickNoteQueue, updateQuickNote, withoutImageData } from "../../quick-notes.js";
 import { launchQuickNote, prepareQuickNoteConversation, QuickNoteLaunchError } from "../quick-note-dispatch.js";
 import { sendError } from "../http-auth.js";
 import { quickNotePrepareSchema, quickNoteQueueSchema, quickNoteSchema } from "../schemas.js";
@@ -52,7 +52,8 @@ app.get("/api/projects/:projectId/quick-notes", async (request, response, next) 
   try {
     const project = await getProject(request.params.projectId);
     if (!project) { sendError(response, 404, "Project not found"); return; }
-    response.json({ notes: [...listQuickNotes(project.id).filter(note => privateConversationVisible(note.id)), ...await listSharedQuickNotes(project.id)].sort(noteOrder) });
+    // Without image bytes: the note editor reads one note whole from GET /api/quick-notes/:noteId.
+    response.json({ notes: [...listQuickNoteSummaries(project.id).filter(note => privateConversationVisible(note.id)), ...(await listSharedQuickNotes(project.id)).map(withoutImageData)].sort(noteOrder) });
   } catch (error) {
     next(error);
   }

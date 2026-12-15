@@ -281,7 +281,7 @@ test("a note keeps its node, secrets, schedule, and images across save and reope
   await page.waitForFunction(() => document.querySelectorAll("#quickNoteImageList .attachment-chip").length === 1);
   await page.getByTestId("quick-note-save-button").click();
 
-  const listed = await api<{ notes: Array<{ id: string; title: string; nodeId: string | null; secretAccountIds: string[]; scheduledAt: string | null; images: Array<{ kind: string; name: string; mimeType: string; data: string }> }> }>(
+  const listed = await api<{ notes: Array<{ id: string; title: string; nodeId: string | null; secretAccountIds: string[]; scheduledAt: string | null; images: Array<{ kind: string; name: string; mimeType: string; data?: string }> }> }>(
     node, authSession, "GET", `/projects/${projectId}/quick-notes`);
   const saved = listed.body.notes.find((note) => note.title === "Pin launch context");
   assert.ok(saved, "the note saved");
@@ -292,7 +292,9 @@ test("a note keeps its node, secrets, schedule, and images across save and reope
   assert.equal(saved.images[0].kind, "image");
   assert.equal(saved.images[0].name, "pin.png");
   assert.equal(saved.images[0].mimeType, "image/png");
-  assert.ok(saved.images[0].data.length > 0, "the image bytes persist as base64");
+  assert.equal(saved.images[0].data, undefined, "the list names the image without its bytes");
+  const one = await api<{ note: { images: Array<{ data: string }> } }>(node, authSession, "GET", `/quick-notes/${saved.id}`);
+  assert.ok(one.body.note.images[0].data.length > 0, "the image bytes persist as base64");
 
   const row = page.getByTestId("quick-note-row").filter({ hasText: "Pin launch context" });
   await row.click();
@@ -304,6 +306,7 @@ test("a note keeps its node, secrets, schedule, and images across save and reope
   const reopenedChip = page.getByTestId("quick-note-image-list").locator(".attachment-chip");
   await reopenedChip.waitFor();
   assert.match(await reopenedChip.innerText(), /pin\.png/, "the saved image reopens with the note");
+  assert.equal(await reopenedChip.getByTestId("attachment-thumbnail").count(), 1, "the editor reads the note whole, so the image shows its bytes");
 
   await reopenedChip.getByTestId("attachment-remove-button").click();
   assert.equal(await page.getByTestId("quick-note-image-list").locator(".attachment-chip").count(), 0, "removing the image clears the preview");
