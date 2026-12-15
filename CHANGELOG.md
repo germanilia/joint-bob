@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.17 — 2026-12-15
+
+- The Projects sidebar keeps empty workspaces in one expandable section and shows the names of assistant teams when available.
+
 ## 2.378.16 — 2026-12-15
 
 - Release summary checks now recognize plain-English commit titles in deployment notes and account for incomplete evidence.

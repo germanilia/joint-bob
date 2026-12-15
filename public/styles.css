@@ -1281,7 +1281,14 @@ textarea:focus, input:focus, select:focus { border-color: var(--line-strong); bo
 .project-group > .list-row + .list-row { border-top: 1px solid var(--line); }
 /* Each node's group is set off from the one above it. */
 .project-group + .project-group { border-top: 1px solid var(--line-strong); margin-top: 6px; padding-top: 4px; }
-.project-group-empty { margin: 2px 0 6px; padding-inline-start: 30px; color: var(--muted); font-size: .85rem; }
+.empty-workspace-name {
+  padding: 4px 8px 4px 30px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: .85rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .project-group-summary::-webkit-details-marker { display: none; }
 .project-group-summary::before {
   content: "▸";
