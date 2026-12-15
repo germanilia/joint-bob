@@ -252,6 +252,9 @@ test("command automations execute shell commands on schedule and webhook trigger
     }
     assert.equal(failedCall?.status, "failed", JSON.stringify(failedCall));
     assert.match(failedCall?.detail ?? "", /exited with code 7.*boom/i);
+    const alerts = await api<{ rows: Array<{ id: string; recentIssues: Array<{ status: string }> }> }>(node, session, "GET", "/control-center/automations");
+    assert.deepEqual(alerts.body.rows.find(row => row.id === failing.body.automation.id)?.recentIssues.map(issue => issue.status), ["failed"]);
+    assert.deepEqual(alerts.body.rows.find(row => row.id === sched.body.automation.id)?.recentIssues, []);
   } finally {
     if (child) await stopDevNode(child);
     await rm(root, { recursive: true, force: true });

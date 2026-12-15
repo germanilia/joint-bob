@@ -3,7 +3,8 @@
 // Scheduled tasks and webhooks are automations with their own full editor (automation-editor.js); Bob reports keep a compact form here.
 import { api } from "./api.js";
 import { closeAutomationEditor, mountAutomationEditor, openAutomationEditor, prefetchAutomationOptions } from "./automation-editor.js";
-import { createAutomationFilters, createAutomationFlowView, renderCharacterAvatar } from "./automation-flow.js";
+import { onPageWake, pageActive } from "./paced.js";
+import { automationAlerts, createAutomationFilters, createAutomationFlowView, renderCharacterAvatar } from "./automation-flow.js";
 import { isControlCenterOpen, saveControlCenter, refreshControlCenter } from "./control-center.js";
 import { createControlViewElement, registerControlView, showControlView } from "./control-views.js";
 import { setMobileView } from "./layout.js";
@@ -58,7 +59,18 @@ const headButtons = makeNode("div", "automations-head-buttons");
 const newAutomation = makeButton("+ Automation", "automations-new-automation", () => openAutomationEditor({ projectId: state.controlCenter.filter[0] ?? null }), "primary compact");
 const newBob = makeButton("+ Bob report", "automations-new-bob", () => openForm(null));
 const refresh = makeButton("Refresh", "automations-refresh", () => load().catch((error) => toast.error(error.message)));
-headButtons.append(refresh, newBob, newAutomation);
+const alertsKey = () => "jb.automationAlerts." + state.accountId;
+const alertsButton = makeButton("Step alerts", "automations-step-alerts", () => {
+  localStorage.setItem(alertsKey(), alertsEnabled() ? "off" : String(Date.now()));
+  paintAlertsButton();
+}, "ghost compact");
+alertsButton.title = "In-app alerts for failed or interrupted runs and possible gaps in the selected projects on this browser";
+const alertsEnabled = () => localStorage.getItem(alertsKey()) !== "off";
+function paintAlertsButton() {
+  alertsButton.textContent = alertsEnabled() ? "Step alerts on" : "Step alerts off";
+  alertsButton.setAttribute("aria-pressed", String(alertsEnabled()));
+}
+headButtons.append(alertsButton, refresh, newBob, newAutomation);
 head.append(heading, headButtons);
 
 const bar = makeNode("div", "control-bar");
@@ -290,6 +302,7 @@ function setFilter(next) {
 
 /** Draws the table for the current filter. The filter belongs to the whole control center, so the live board catches up when it is shown. */
 function paint(page = "first") {
+  paintAlertsButton();
   filterKey = JSON.stringify(state.controlCenter.filter);
   renderFilters();
   renderProblems(data.errors);
@@ -306,11 +319,54 @@ function paint(page = "first") {
 export function load() {
   if (loading) return loading;
   loading = (async () => {
-    data = await api(BASE);
+    const account = state.accountId;
+    const result = await api(BASE);
+    if (!state.authenticated || state.accountId !== account) return;
+    data = result;
+    notifySteps();
     await paint("same");
   })().finally(() => { loading = null; });
   return loading;
 }
+
+function notifySteps() {
+  if (!alertsEnabled() || !pageActive()) return;
+  const key = alertsKey();
+  // Start at first use rather than alerting on historical results.
+  if (!localStorage.getItem(key)) localStorage.setItem(key, String(Date.now()));
+  const since = Number(localStorage.getItem(key));
+  for (const row of visibleRows()) {
+    const seen = key + "." + row.id;
+    const previous = JSON.parse(localStorage.getItem(seen) || "[]");
+    const alerts = automationAlerts(row).filter(alert => Date.parse(alert.at) >= since);
+    if (!alerts.length) continue;
+    const ids = alerts.map(alert => alert.requestId || alert.at);
+    const fresh = alerts.filter((_, i) => !previous.includes(ids[i]));
+    if (!fresh.length) continue;
+    localStorage.setItem(seen, JSON.stringify([...new Set([...ids, ...previous])].slice(0, 50)));
+    const alert = fresh.find(item => item.severity === "error") ?? fresh[0];
+    const id = alert.requestId || alert.at;
+    const more = fresh.length > 1 ? " (+" + (fresh.length - 1) + " other runs)" : "";
+    toast(alert.message + more, 30_000, alert.severity, {
+      key: seen + id, label: "Review", run() {
+        if (alertsKey() !== key) return;
+        openAutomationsFor(row.projectId);
+        statusFilters.reset();
+        setViewMode("flow");
+        void flowView.selectRow(row, alert.requestId);
+      },
+    });
+  }
+}
+
+// Remote workers may finish without a socket notice on this machine.
+function refreshStepAlerts() {
+  if (state.authenticated && pageActive() && Number(localStorage.getItem(alertsKey())) > 0) {
+    load().catch(error => console.warn("Could not check automation steps", error));
+  }
+}
+onPageWake(refreshStepAlerts);
+setInterval(refreshStepAlerts, 60_000);
 
 // ── Create and edit ───────────────────────────────────────────────────────────────────────────────────
 

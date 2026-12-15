@@ -175,6 +175,14 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   assert.ok(await lanes.locator(".aflow-pipeline").evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth + 1)),
     "Long instructions stay inside the pipeline");
 
+  const alerts = await page.evaluate(async () => {
+    const { automationAlerts } = await import("/app/automation-flow.js");
+    const recentIssues = ["missed", "failed", "interrupted"].map(status => ({ status, steps: ["Run tests"] }));
+    const at = new Date().toISOString();
+    return automationAlerts({ name: "Build", kind: "webhook", last: { state: "failed", at },
+      recentIssues: recentIssues.map(issue => ({ ...issue, at })) }).map(alert => alert.message);
+  });
+  assert.deepEqual(alerts, ["Build · Possible gap in Run tests", "Build · Run failed", "Build · Run interrupted"]);
   const historyPattern = "**/api/automations/*/history*";
   await page.route(historyPattern, route => route.fulfill({ json: { executions: [
     { requestId: "latest", status: "succeeded", acceptedAt: new Date().toISOString(), planState: { verdicts: {
@@ -196,12 +204,14 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   const phases = drawer.locator(".aflow-drawer-phases");
   assert.match(await phases.innerText(), /The log ended before tests finished/);
   assert.match(await phases.innerText(), /Not applicable/);
+  assert.match(await phases.innerText(), /No action needed/);
   const older = drawer.getByTestId("automation-flow-execution").last();
   await older.locator("summary").click();
   assert.match(await older.innerText(), /No reason was saved/);
   await older.locator(".aflow-exec-top").click();
   assert.match(await phases.innerText(), /No reason was saved/);
   assert.doesNotMatch(await phases.innerText(), /log ended/);
+  assert.match(await phases.innerText(), /Check the run record/);
   const checkPattern = "**/executions/older/evaluate*";
   await page.route(checkPattern, route => route.fulfill({ json: {
     planState: { verdicts: { run_tests: { choice: "met", reason: "All release checks passed." } } },
@@ -234,4 +244,28 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
   await page.getByTestId("automations-view-table").click();
   await page.getByTestId("automation-row").filter({ hasText: "Checks release readiness before tagging" }).waitFor();
   assert.equal(await updatedCard.getByTestId("automation-flow-phase").count(), 3, "All 3 phases render in Flow view");
+
+  const toggle = page.getByTestId("automations-step-alerts");
+  assert.equal(await toggle.getAttribute("aria-pressed"), "true");
+  let requestId = "issue-a";
+  const result = await call<{ rows: Array<{ name: string; recentIssues?: unknown }> }>(page, "GET", "/api/control-center/automations");
+  await page.route("**/api/control-center/automations", async route => {
+    const row = result.rows.find(item => item.name === "Release Gate Worker")!;
+    row.recentIssues = [{ requestId, status: "failed", at: new Date().toISOString(), steps: [] }];
+    await route.fulfill({ json: result });
+  });
+  const refreshAlerts = () => page.evaluate(async () => (await import("/app/control-automations.js")).load());
+  await refreshAlerts();
+  const notice = page.locator(".toast").filter({ hasText: "Release Gate Worker · Run failed" });
+  await notice.waitFor({ timeout: 5000 });
+  await notice.getByText("Review", { exact: true }).click();
+  await drawer.waitFor({ state: "visible" });
+  await notice.waitFor({ state: "detached" });
+  await refreshAlerts();
+  assert.equal(await notice.count(), 0);
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+  requestId = "issue-b";
+  await refreshAlerts();
+  assert.equal(await notice.count(), 0);
 });

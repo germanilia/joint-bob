@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.378.18 — 2026-12-15
+
+- Automations now show in-app alerts for failed or interrupted runs and separate warnings for possible gaps. Use Review to open the run or Step alerts to mute them on this browser.
+- Flow explains when a step required no action and how to check a suspected omission without repeating the work.
+
 ## 2.378.17 — 2026-12-15
 
 - The Projects sidebar keeps empty workspaces in one expandable section and shows the names of assistant teams when available.

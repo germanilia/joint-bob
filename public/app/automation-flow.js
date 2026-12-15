@@ -114,7 +114,10 @@ function nodeQuery(nodeId, sep = "?") {
 }
 
 export function phaseReason(verdict) {
-  return verdict.reason || "No reason was saved for this older assessment. Choose Evaluate in Flow to check it again.";
+  const reason = verdict.reason || "No reason was saved for this older assessment. Choose Evaluate in Flow to check it again.";
+  if (verdict.choice === "not_applicable") return "No action needed. This run did not require the step. " + reason;
+  if (verdict.choice === "missed") return "Check the run record before retrying. The reviewer suspects a required step was skipped or incomplete. " + reason;
+  return reason;
 }
 
 export function phaseHistoryChip(name, verdict) {
@@ -138,6 +141,21 @@ function verdictPill(verdict) {
 
 const usesExecutionStages = row => row.plan?.automatic && !row.plan.draftedAt;
 const isRunning = (row) => (row.activeRuns ?? 0) > 0 || row.last?.state === "running";
+
+export function automationAlerts(row) {
+  const alerts = (row.recentIssues ?? []).map(issue => {
+    const gap = issue.status === "missed";
+    const detail = gap ? "Possible gap in " + issue.steps.join(", ") : "Run " + issue.status;
+    return { ...issue, severity: gap ? "warning" : "error", message: row.name + " · " + detail };
+  });
+  // A failing webhook command also records a failed delivery. Prefer its execution ID.
+  if (row.last?.state === "failed" && row.last.at && !alerts.some(issue => issue.status === "failed" &&
+      Math.abs(Date.parse(issue.at) - Date.parse(row.last.at)) < 5000)) {
+    const label = row.kind === "webhook" ? "Webhook delivery failed" : "Run failed";
+    alerts.push({ at: row.last.at, severity: "error", message: row.name + " · " + label });
+  }
+  return alerts;
+}
 
 export function createAutomationFilters(onChange) {
   const element = makeNode("div", "aflow-summary");
@@ -170,9 +188,9 @@ export function createAutomationFilters(onChange) {
   for (const [label, meaning, tone] of [
     ["Failed", "The latest run or webhook delivery failed.", "error"],
     ["Verified", "The AI found evidence that the step was completed.", "ok"],
-    ["Possibly missed", "The step appears skipped or incomplete. See Possible gaps.", "warn"],
-    ["Unverified", "The evidence or model checks were inconclusive. Open the step for the reason.", ""],
-    ["Not applicable", "A condition made this step unnecessary for this run.", ""],
+    ["Possibly missed", "Review the evidence in Open chat. Evaluate checks again without repeating the work.", "warn"],
+    ["Unverified", "The reviewer could not tell. Open the step for the reason.", ""],
+    ["Not applicable", "This run did not require the step. No action needed.", ""],
   ]) {
     const line = makeNode("div");
     line.append(makeBadge(label, tone), makeNode("span", "", meaning));
@@ -182,6 +200,7 @@ export function createAutomationFilters(onChange) {
   element.append(...buttons, legend);
   return {
     element,
+    reset() { if (selected) buttons[0].click(); },
     apply: rows => rows.filter(options[selected][1]),
     render(rows) {
       options.forEach(([, matches, tone], i) => {
@@ -500,6 +519,7 @@ export function createAutomationFlowView({ onEdit, onRun, onRefresh }) {
 
   return {
     element: root,
+    selectRow,
     render(rows) {
       currentRows = rows;
       renderLanes();

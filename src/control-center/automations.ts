@@ -19,6 +19,8 @@ export interface AutomationLast {
 
 export type ExecutionSummary = Pick<AutomationExecution, "requestId" | "status" | "startedAt" | "finishedAt">;
 
+export type AutomationIssue = { requestId: string; at: string; status: "failed" | "interrupted" | "missed"; steps: string[] };
+
 export interface AutomationRow {
   kind: AutomationKind;
   id: string;
@@ -47,6 +49,7 @@ export interface AutomationRow {
   /** Count of currently queued or running executions. */
   activeRuns: number;
   latestExecution?: ExecutionSummary;
+  recentIssues?: AutomationIssue[];
   /** Most recent run's live phase or evaluated phase verdicts. */
   latestPlanState: AutomationRunPlanState | null;
   /** What the compact editor starts from. */
@@ -111,6 +114,7 @@ export type AutomationItem = Webhook & {
   lastRun: CronRun | null;
   activeRuns?: number;
   latestExecution?: ExecutionSummary;
+  recentIssues?: AutomationIssue[];
   latestPlanState?: AutomationRunPlanState | null;
 };
 
@@ -160,6 +164,7 @@ export function scheduleRow(task: AutomationItem, context: RowContext & { nodeId
     plan: flowPlan(task),
     activeRuns: task.activeRuns ?? 0,
     latestExecution: task.latestExecution,
+    recentIssues: task.recentIssues,
     latestPlanState: task.latestPlanState ?? null,
     edit: {
       kind: "schedule", prompt: task.context, frequency: schedule.frequency === "minutely" ? "daily" : schedule.frequency,
@@ -191,6 +196,7 @@ export function webhookRow(hook: AutomationItem, context: RowContext & { nodeId:
     plan: flowPlan(hook),
     activeRuns: hook.activeRuns ?? 0,
     latestExecution: last.state === "ok" ? hook.latestExecution : undefined,
+    recentIssues: hook.recentIssues,
     latestPlanState: hook.latestPlanState ?? null,
     edit: { kind: "webhook", context: hook.context },
   };

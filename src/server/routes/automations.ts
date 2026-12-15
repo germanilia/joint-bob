@@ -41,7 +41,7 @@ import { acceptWebhookCall, defaultAutomationEngine, scheduleEngine, webhookDeli
 import { cronConversationReady } from "../cron.js";
 import { broadcastToProject } from "../realtime.js";
 import { exportWebhookTransfer, installWebhookTransfer, removeTransferredWebhook, webhookTransferSchema } from "../../webhook-transfer.js";
-import type { ExecutionSummary } from "../../control-center/automations.js";
+import type { AutomationIssue, ExecutionSummary } from "../../control-center/automations.js";
 import { isOpenWebhookRun } from "../../automation-executions.js";
 import { ensureAutomationRunPlanSchema, listAutomationRunPlanStates, mapAutomationRunPlanStates, type AutomationRunPlanState } from "../../automation-plan-runs.js";
 import { draftAutomationPlan, evaluateAutomationExecution, fillMissingPlans } from "../automation-plan-ai.js";
@@ -263,6 +263,7 @@ export type AutomationItem = Webhook & {
   lastRun: CronRun | null;
   activeRuns: number;
   latestExecution?: ExecutionSummary;
+  recentIssues: AutomationIssue[];
   latestPlanState: AutomationRunPlanState | null;
 };
 export const automationItem = (db: Awaited<ReturnType<typeof clusterV2Database>>, hook: Webhook): AutomationItem => {
@@ -271,18 +272,33 @@ export const automationItem = (db: Awaited<ReturnType<typeof clusterV2Database>>
   const activeRuns = hasExecutions
     ? Number((db.prepare("SELECT COUNT(*) count FROM automation_executions WHERE source_id=? AND status IN ('queued','running')").get(hook.id) as { count: number } | undefined)?.count ?? 0)
     : 0;
-  const latestExecution = hasExecutions && !hook.plan?.phases.length
+  const recent = hasExecutions
     ? db.prepare(`SELECT request_id requestId, status, started_at startedAt, finished_at finishedAt
-        FROM automation_executions WHERE source_kind=? AND source_id=? ORDER BY accepted_at DESC LIMIT 1`)
-      .get(hook.trigger === "schedule" ? "scheduled" : "webhook", hook.id) as ExecutionSummary | undefined
-    : undefined;
+        FROM automation_executions WHERE source_kind=? AND source_id=? ORDER BY accepted_at DESC LIMIT 25`)
+      .all(hook.trigger === "schedule" ? "scheduled" : "webhook", hook.id) as ExecutionSummary[]
+    : [];
+  // A later success must not hide a failure between two refreshes. Match the drawer's history window.
+  const recentIssues: AutomationIssue[] = [];
+  const reviews = mapAutomationRunPlanStates(db, hook.plan ? recent.map(run => run.requestId) : []);
+  for (const { requestId, status, finishedAt } of recent) {
+    if (!finishedAt) continue;
+    if (status === "failed" || status === "interrupted") {
+      recentIssues.push({ requestId, status, at: finishedAt, steps: [] });
+      continue;
+    }
+    const review = reviews.get(requestId);
+    if (status !== "succeeded" || !review?.evaluatedAt || !hook.plan || review.planVersion !== hook.plan.version) continue;
+    const steps = hook.plan.phases.filter(p => review.verdicts[p.id]?.choice === "missed").map(p => p.name);
+    if (steps.length) recentIssues.push({ requestId, status: "missed", at: review.evaluatedAt, steps });
+  }
   const latestPlanState = listAutomationRunPlanStates(db, hook.id, 1)[0] ?? null;
   return {
     ...hook,
     lastDelivery: webhookDeliveries(db, hook.id)[0] ?? null,
     lastRun: hook.trigger === "schedule" ? cronStore().history(hook.id, 1)[0] ?? null : null,
     activeRuns,
-    latestExecution,
+    latestExecution: recent[0],
+    recentIssues,
     latestPlanState,
   };
 };
