@@ -4,6 +4,7 @@ import { isNodeAdmin } from "./node-admin.js";
 import { elements } from "./elements.js";
 import { rowActions } from "./list-pager.js";
 import { createChunkedList } from "./long-scroll.js";
+import { renderProjects } from "./project-list.js";
 import { fillProjectBases } from "./project-forms.js";
 import { openSecretScope } from "./secrets.js";
 import { confirmAction, toast } from "./shell.js";
@@ -14,6 +15,7 @@ export async function loadWorkspaces() {
   shared.workspaces = (await api("/api/workspaces")).workspaces;
   renderWorkspaces();
   fillWorkspaceSelect();
+  renderProjects();
 }
 
 /** A shared workspace names the node it comes from: two nodes can both have "Contigos". */
@@ -117,17 +119,58 @@ async function addWorkspace() {
   if (!label) return;
   if (elements.workspaceAddButton.disabled) return;
   elements.workspaceAddButton.disabled = true;
-  let created;
   try {
-    created = await api("/api/workspaces", { method: "PUT", body: JSON.stringify({ label, sharing: workspaceCreationSharing() }) });
+    await createWorkspace(label, workspaceCreationSharing());
+    elements.workspaceNameInput.value = "";
+    resetWorkspaceCreationSharing();
+    await loadWorkspaces();
+    toast(`Added ${label}`);
   } finally { elements.workspaceAddButton.disabled = false; }
-  elements.workspaceNameInput.value = "";
-  resetWorkspaceCreationSharing();
-  // The new workspace's page shows, wherever the list was.
-  revealWorkspaceId = created?.workspace?.id ?? null;
-  await loadWorkspaces();
-  toast(`Added ${label}`);
 }
+
+async function createWorkspace(label, sharing) {
+  const { workspace } = await api("/api/workspaces", { method: "PUT", body: JSON.stringify({ label, sharing }) });
+  revealWorkspaceId = workspace.id;
+}
+
+const newWorkspaceDialog = document.querySelector("#newWorkspaceDialog");
+const newWorkspaceForm = newWorkspaceDialog.querySelector("form");
+const workspaceLabel = newWorkspaceForm.elements.namedItem("label");
+const workspaceCancel = newWorkspaceForm.querySelector('[value="cancel"]');
+const workspaceSubmit = newWorkspaceForm.querySelector('[value="create"]');
+
+export function openNewWorkspace() {
+  newWorkspaceForm.reset();
+  workspaceLabel.setCustomValidity("");
+  newWorkspaceDialog.showModal();
+}
+
+workspaceCancel.addEventListener("click", () => newWorkspaceDialog.close());
+workspaceLabel.addEventListener("input", () => workspaceLabel.setCustomValidity(""));
+newWorkspaceDialog.addEventListener("cancel", (event) => {
+  if (workspaceSubmit.disabled) event.preventDefault();
+});
+newWorkspaceForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (workspaceSubmit.disabled) return;
+  const label = workspaceLabel.value.trim();
+  if (!label) {
+    workspaceLabel.setCustomValidity("Enter a workspace name.");
+    workspaceLabel.reportValidity();
+    return;
+  }
+  workspaceCancel.disabled = workspaceSubmit.disabled = true;
+  try {
+    await createWorkspace(label);
+    newWorkspaceDialog.close();
+    await loadWorkspaces();
+    toast(`Added ${label}`);
+  } catch (error) {
+    toast.error(error.message);
+  } finally {
+    workspaceCancel.disabled = workspaceSubmit.disabled = false;
+  }
+});
 
 export function openProjectPathMapping(project) {
   state.mappingProjectId = project.id;
