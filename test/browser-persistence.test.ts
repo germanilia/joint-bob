@@ -111,7 +111,7 @@ test("idle sessions release Chrome while keeping their profile available for an 
   } finally { await runtime.close(); }
 });
 
-test("startup removes 48-hour-old browser sessions and downloads without reopening them or deleting their profiles", async t => {
+test("startup removes 25-hour-old browser sessions and downloads without reopening them or deleting their profiles", async t => {
   const launches = mockChrome(t);
   const start = identity();
   let runtime = new BrowserRuntime({ capability });
@@ -123,8 +123,8 @@ test("startup removes 48-hour-old browser sessions and downloads without reopeni
     await runtime.execute(recent.id, { action: "close" }, agent);
     await runtime.close();
 
-    const old = new Date(Date.now() - 49 * 60 * 60 * 1000).toISOString();
-    const recentUse = new Date(Date.now() - 47 * 60 * 60 * 1000).toISOString();
+    const old = new Date(Date.now() - 26 * 60 * 60 * 1000).toISOString();
+    const recentUse = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const downloads = path.join(resolveDataDirectory(), "browser", archived.id, "downloads");
     const downloadId = randomUUID();
     await mkdir(downloads, { recursive: true });
@@ -152,6 +152,66 @@ test("startup removes 48-hour-old browser sessions and downloads without reopeni
   } finally { await runtime.close(); }
 });
 
+test("daily cleanup deletes old localhost and disposable profiles using available evidence", async t => {
+  mockChrome(t);
+  const { projectId } = identity();
+  const store = new BrowserStore();
+  const local = store.createProfile(projectId, "Local");
+  const recent = store.createProfile(projectId, "Recent localhost");
+  const mixed = store.createProfile(projectId, "Real account");
+  const debug = store.createProfile(projectId, "Disposable staging");
+  const unknown = store.createProfile(projectId, "Unknown");
+  const reshared = store.createProfile(projectId, "Shared while being evaluated");
+  store.recordSites(local.id, ["http://127.0.0.2:3000"]);
+  store.recordSites(recent.id, ["http://localhost:3000"]);
+  store.recordSites(mixed.id, ["http://[::1]:3000", "https://example.test"]);
+  store.close();
+  const db = openNodeDatabase(path.join(resolveDataDirectory(), "node.db"));
+  const old = new Date(Date.now() - 26 * 60 * 60 * 1000).toISOString();
+  for (const profile of [local, mixed, debug, unknown, reshared]) {
+    db.prepare("UPDATE browser_profiles SET createdAt = ?, updatedAt = ? WHERE id = ?").run(old, old, profile.id);
+  }
+  db.close();
+  const localDirectory = path.join(resolveDataDirectory(), "browser", "profiles", local.id);
+  await mkdir(localDirectory, { recursive: true });
+
+  const checked: string[] = [];
+  const runtime = new BrowserRuntime({ capability, profileCleanupDecider: async () => async profile => {
+    checked.push(profile.label);
+    if (profile.id === reshared.id) {
+      runtime.grantProfileAccess(profile.id, { scope: "project", projectId });
+      return true;
+    }
+    return profile.id === debug.id;
+  } });
+  try {
+    await runtime.ready();
+    for (let attempt = 0; attempt < 50 && (checked.length < 4 || runtime.profileOrNull(debug.id)); attempt++) await delay(10);
+    assert.deepEqual((await runtime.profiles(projectId)).map(({ label }) => label).sort(), [mixed.label, recent.label, unknown.label, reshared.label].sort());
+    assert.deepEqual(checked.sort(), [mixed.label, debug.label, unknown.label, reshared.label].sort());
+    await assert.rejects(access(localDirectory), { code: "ENOENT" });
+  } finally { await runtime.close(); }
+
+  const restarted = new BrowserRuntime({ capability, profileCleanupDecider: async () => {
+    checked.push("ran again");
+    return null;
+  } });
+  try {
+    await restarted.ready();
+    await delay(30);
+    assert.equal(checked.includes("ran again"), false);
+  } finally { await restarted.close(); }
+
+  const nextCycle = Date.now() + 26 * 60 * 60 * 1000;
+  t.mock.method(Date, "now", () => nextCycle);
+  const withoutModel = new BrowserRuntime({ capability });
+  try {
+    await withoutModel.ready();
+    for (let attempt = 0; attempt < 50 && withoutModel.profileOrNull(recent.id); attempt++) await delay(10);
+    assert.deepEqual((await withoutModel.profiles(projectId)).map(({ label }) => label).sort(), [mixed.label, unknown.label, reshared.label].sort());
+  } finally { await withoutModel.close(); }
+});
+
 test("the local idle sweep removes unused browsers but preserves one a person is watching", async t => {
   const launches = mockChrome(t);
   const start = identity();
@@ -163,7 +223,7 @@ test("the local idle sweep removes unused browsers but preserves one a person is
     const watched = await runtime.create({ ...start, profileName: "Watched session" });
     const viewer = Object.assign(new EventEmitter(), { readyState: 1, bufferedAmount: 0, send() {}, close() {} });
     await runtime.attachViewer(watched.id, viewer as unknown as WebSocket, { kind: "human", id: "viewer" });
-    now += 49 * 60 * 60 * 1000;
+    now += 26 * 60 * 60 * 1000;
     for (let attempt = 0; attempt < 50 && (await runtime.list(start)).some(row => row.id === session.id); attempt++) await delay(10);
     assert.deepEqual((await runtime.list(start)).map(row => row.id), [watched.id]);
     assert.equal(launches[0].context.pages().length, 0, "Chrome was closed before removing the session");

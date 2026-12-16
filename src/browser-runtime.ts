@@ -24,6 +24,7 @@ import { agentSignInCodesAllowed } from "./agent-sign-in-codes.js";
 import { readBrowserLoginForm } from "./browser-login-form.js";
 import { readLoginStep, submitLoginStep } from "./browser-login-step.js";
 import type { LoginStepChooser } from "./browser-login-ai.js";
+import { browserRetentionMs, profileCleanupAction, profileCleanupIntervalMs, type ProfileCleanupDecider, type ProfileCleanupRecord } from "./browser-profile-cleanup.js";
 import { describeImage } from "./attachment-digest.js";
 import { getSettings } from "./settings.js";
 
@@ -149,6 +150,7 @@ interface LiveSession {
   stopping?: Promise<void>;
 }
 const profileLeases = new Set<string>();
+const removingProfiles = new Set<string>();
 // Every page starts desktop-sized; a sign-in handoff on a phone may shrink one page
 // so the site serves its mobile layout, and the override ends with the handoff.
 type BrowserFrame = { type: "browserFrame"; pageId: string; width: number; height: number; data: string; frameId: number };
@@ -181,7 +183,6 @@ function hasMacDesktop(): boolean {
 const readOnly = new Set(["snapshot", "screenshot", "wait", "loginForm"]);
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const defaultIdleTimeoutMs = 2 * 60 * 60 * 1000;
-const unusedSessionRetentionMs = 48 * 60 * 60 * 1000;
 
 /** The account a profile's browser runs as: its home project's own, like that project's
     agents. A profile kept for a project this machine doesn't hold is the admin's. */
@@ -235,19 +236,25 @@ export class BrowserRuntime {
   private closing?: Promise<void>;
   private readonly idleTimeoutMs: number;
   private readonly idleTimer: NodeJS.Timeout;
+  private profileCleanup?: Promise<void>;
 
-  constructor(private readonly options: { capability?: () => Promise<BrowserCapability>; idleTimeoutMs?: number; chooseLoginStep?: LoginStepChooser } = {}) {
+  constructor(private readonly options: { capability?: () => Promise<BrowserCapability>; idleTimeoutMs?: number; chooseLoginStep?: LoginStepChooser; profileCleanupDecider?: () => Promise<ProfileCleanupDecider | null> } = {}) {
     this.idleTimeoutMs = options.idleTimeoutMs ?? defaultIdleTimeoutMs;
     if (!Number.isFinite(this.idleTimeoutMs) || this.idleTimeoutMs <= 0) throw new Error("Browser idle timeout must be positive");
     this.idleTimer = setInterval(() => {
       this.expireIdleSessions();
       void this.pruneUnusedSessions();
+      if (this.initialization) this.runProfileCleanup();
     }, Math.min(this.idleTimeoutMs, 60_000));
     this.idleTimer.unref();
   }
 
   ready(): Promise<void> {
-    return this.initialization ??= this.restore();
+    if (!this.initialization) {
+      this.initialization = this.restore();
+      this.runProfileCleanup();
+    }
+    return this.initialization;
   }
 
   private async restore(): Promise<void> {
@@ -399,6 +406,7 @@ export class BrowserRuntime {
   private async launchSession(start: BrowserStart, restoreId?: string, recovery?: RecoveryState, credentialOrigins: string[] = recovery?.credentialOrigins ?? [], accessNodeId?: string): Promise<BrowserSessionView> {
     const profile = this.store.profile(start.profileId!);
     const lease = profileDirectory(profile.id);
+    if (removingProfiles.has(profile.id)) throw new Error("Browser profile is being deleted");
     if (profileLeases.has(lease)) throw new Error("Browser profile already in use");
     profileLeases.add(lease);
     let context: BrowserContext | undefined;
@@ -532,12 +540,20 @@ export class BrowserRuntime {
   sessionAccess(record: BrowserSessionRecord): BrowserAccess { return this.store.sessionAccess(record); }
   allProfiles(): BrowserProfile[] { void this.ready(); return this.store.allProfiles().map(profile => ({ ...profile, grants: this.store.profileGrants(profile.id) })); }
   profileHolder(profileId: string): BrowserSessionRecord | null { void this.ready(); return this.store.profileHolder(profileId); }
-  renameProfile(profileId: string, label: string): BrowserProfile { void this.ready(); return this.store.renameProfile(profileId, label); }
+  renameProfile(profileId: string, label: string): BrowserProfile {
+    void this.ready();
+    if (removingProfiles.has(profileId)) throw new Error("Browser profile is being deleted");
+    return this.store.renameProfile(profileId, label);
+  }
   profile(profileId: string): BrowserProfile { void this.ready(); return this.store.profile(profileId); }
   profileOrNull(profileId: string | undefined): BrowserProfile | null { if (!profileId) return null; try { return this.profile(profileId); } catch { return null; } }
   usableProfiles(access: BrowserAccess): Promise<BrowserProfile[]> { void this.ready(); return Promise.resolve(this.store.usableProfiles(access)); }
   profileGrants(profileId: string) { void this.ready(); return this.store.profileGrants(profileId); }
-  grantProfileAccess(profileId: string, grant: Omit<BrowserProfileGrant, "createdAt" | "originNodeId">, originNodeId?: string) { void this.ready(); return this.store.grantProfileAccess(profileId, grant, originNodeId); }
+  grantProfileAccess(profileId: string, grant: Omit<BrowserProfileGrant, "createdAt" | "originNodeId">, originNodeId?: string) {
+    void this.ready();
+    if (removingProfiles.has(profileId)) throw new Error("Browser profile is being deleted");
+    return this.store.grantProfileAccess(profileId, grant, originNodeId);
+  }
   /** Narrowing a share also ends the remote eyes: viewers attached through the cluster
       relay — tracked by their transport, never a caller-supplied id — reconnect and are
       authorized again against the remaining grants. */
@@ -575,14 +591,22 @@ export class BrowserRuntime {
   profiles(projectId: string): Promise<BrowserProfile[]> { void this.ready(); return Promise.resolve(this.store.profiles(projectId)); }
   async deleteProfile(id: string, projectId: string): Promise<void> {
     void this.ready();
-    const job = this.creates.then(async () => {
-      // Validate scope before touching the filesystem: the native login directory
-      // must survive a delete request the store is about to refuse.
-      this.store.assertProfileDeletable(id, projectId);
-      const serviceRoot = path.resolve(resolveDataDirectory(), "browser", "profiles");
-      const serviceProfile = path.resolve(profileDirectory(id));
-      if (!serviceProfile.startsWith(`${serviceRoot}${path.sep}`)) throw new Error("Invalid browser profile ID");
-      if (profileLeases.has(serviceProfile)) throw new Error("Browser profile in use");
+    const job = this.creates.then(() => this.removeProfile(id, projectId));
+    this.creates = job.catch(() => {});
+    return job;
+  }
+
+  private async removeProfile(id: string, projectId: string): Promise<void> {
+    // Validate scope before touching the filesystem: the native login directory
+    // must survive a delete request the store is about to refuse.
+    this.store.assertProfileDeletable(id, projectId);
+    const serviceRoot = path.resolve(resolveDataDirectory(), "browser", "profiles");
+    const serviceProfile = path.resolve(profileDirectory(id));
+    if (!serviceProfile.startsWith(`${serviceRoot}${path.sep}`)) throw new Error("Invalid browser profile ID");
+    if (profileLeases.has(serviceProfile)) throw new Error("Browser profile in use");
+    if (removingProfiles.has(id)) throw new Error("Browser profile is being deleted");
+    removingProfiles.add(id);
+    try {
       const runtime = await profileRuntime(this.store.profile(id).projectId);
       const locationRoot = runtime.name ? path.resolve(runtime.home, ".joint-bob-browser", "profiles") : serviceRoot;
       const location = path.resolve(await profileLocation(id, runtime));
@@ -590,9 +614,7 @@ export class BrowserRuntime {
       await rm(location, { recursive: true, force: true });
       await rm(serviceProfile, { recursive: true, force: true });
       this.store.deleteProfile(id, projectId);
-    });
-    this.creates = job.catch(() => {});
-    return job;
+    } finally { removingProfiles.delete(id); }
   }
 
   // Drops a stopped session's record, downloads and staging directory. A live or
@@ -910,6 +932,7 @@ export class BrowserRuntime {
       if (!ready || !documentReady) return fail("Wait for the website to finish loading and show the signed-in page, then choose Done.");
     }
     if (!valid()) return fail();
+    this.store.recordHumanLogin(session.profileId);
     this.store.setLoginRequest(session.id, null);
     session.cancelViewerDrag?.();
     session.loginVerificationEpoch++;
@@ -994,7 +1017,16 @@ export class BrowserRuntime {
     page.on("response", response => { if (response.status() >= 400) report(`HTTP ${response.status()}: ${response.url()}`); });
     page.on("filechooser", chooser => { session.chooser = { id: randomUUID(), pageId: id, page, chooser }; this.broadcastState(session); });
     page.on("dialog", dialog => { session.dialog = { id: randomUUID(), pageId: id, page, dialog }; session.dialogSignal?.(); this.broadcastState(session); });
-    page.on("framenavigated", frame => { if (frame === page.mainFrame()) { if (session.activePageId === id) session.cancelViewerDrag?.(); session.loginVerificationEpoch++; if (session.chooser?.page === page) session.chooser = null; this.detectGmailLogin(session, page); this.broadcastState(session); } });
+    page.on("framenavigated", frame => {
+      if (frame !== page.mainFrame()) return;
+      const url = new URL(page.url());
+      if (url.protocol === "http:" || url.protocol === "https:") this.store.recordSites(session.profileId, [url.origin]);
+      if (session.activePageId === id) session.cancelViewerDrag?.();
+      session.loginVerificationEpoch++;
+      if (session.chooser?.page === page) session.chooser = null;
+      this.detectGmailLogin(session, page);
+      this.broadcastState(session);
+    });
     page.on("domcontentloaded", () => { this.scheduleLoginDetection(session); this.broadcastState(session); });
     page.on("download", download => {
       const item = { id: randomUUID(), name: path.basename(download.suggestedFilename()).replace(/[\x00-\x1f]/g, "_") || "download", ready: false, error: undefined as string | undefined };
@@ -1293,7 +1325,7 @@ export class BrowserRuntime {
 
   private async pruneUnusedSessions(): Promise<void> {
     try {
-      const rows = this.store.unusedBefore(Date.now() - unusedSessionRetentionMs);
+      const rows = this.store.unusedBefore(Date.now() - browserRetentionMs);
       await Promise.all(rows.map(async row => {
         // The two-hour idle sweep closes live contexts, including ones that just
         // crossed the retention cutoff. Never erase a context still in use or launching.
@@ -1307,6 +1339,47 @@ export class BrowserRuntime {
     } catch (error) {
       console.error("Failed to remove unused browser sessions", message(error));
     }
+  }
+
+  private runProfileCleanup(): void {
+    if (this.closed || this.profileCleanup) return;
+    this.profileCleanup = this.pruneProfiles()
+      .catch(error => console.error("Failed to clean up browser profiles", message(error)))
+      .finally(() => { this.profileCleanup = undefined; });
+  }
+
+  private async pruneProfiles(): Promise<void> {
+    const now = Date.now();
+    if (!this.store.claimProfileCleanup(now, profileCleanupIntervalMs)) return;
+    const cutoff = now - browserRetentionMs;
+    const candidates = this.store.cleanupProfiles().map(profile => ({ profile, action: profileCleanupAction(profile, cutoff) }));
+    // The local rule works independently of decision-model availability.
+    for (const { profile, action } of candidates) {
+      if (this.closed) return;
+      if (action === "delete") await this.removeCleanupCandidate(profile);
+    }
+    const ambiguous = candidates.filter(({ action }) => action === "evaluate");
+    if (!ambiguous.length || this.closed) return;
+    const decide = await this.options.profileCleanupDecider?.();
+    if (!decide) return;
+    for (const { profile } of ambiguous) {
+      if (this.closed) return;
+      if (await decide(profile)) await this.removeCleanupCandidate(profile);
+    }
+  }
+
+  private async removeCleanupCandidate(profile: ProfileCleanupRecord): Promise<void> {
+    const job = this.creates.then(async () => {
+      if (this.closed || profileLeases.has(profileDirectory(profile.id))) return;
+      const [current] = this.store.cleanupProfiles(profile.id);
+      // A browser may have opened, signed in, or been shared while the model was answering.
+      if (!current || JSON.stringify(current) !== JSON.stringify(profile)) return;
+      await this.removeProfile(profile.id, profile.projectId);
+    });
+    this.creates = job.catch(error => {
+      console.error("Failed to remove a browser profile during cleanup", { profileId: profile.id, error: message(error) });
+    });
+    await this.creates;
   }
 
   private stop(session: LiveSession, state: "closed" | "interrupted", error?: string, restoreOnRestart = false): Promise<void> {
@@ -1351,6 +1424,7 @@ export class BrowserRuntime {
       for (const session of this.sessions.values()) if (!session.stopped) this.saveUse(session);
       const stopping = Promise.allSettled([...this.sessions.values()].map(session => this.stop(session, "interrupted", "Browser runtime stopped; profile will restore on restart.", true)));
       await this.initialization;
+      await this.profileCleanup;
       await this.creates;
       const stopped = await stopping;
       for (const session of this.sessions.values()) for (const ws of session.viewers) ws.close(1001, "Browser runtime on this node stopped");
