@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { openNodeDatabase } from "./node-database.js";
 import { resolveDataDirectory } from "./data-directory.js";
 import { encryptSecretValue, decryptSecretValue } from "./secrets.js";
+import { isLoopbackOrigin, type ProfileCleanupRecord } from "./browser-profile-cleanup.js";
 import { ensureOwnershipSchema } from "./ownership.js";
 import { browserLoginRequestSchema, type BrowserAccess, type BrowserLoginRequest, type BrowserProfile, type BrowserProfileGrant, type BrowserSessionRecord, type BrowserSessionView, type BrowserStart } from "./browser-types.js";
 
@@ -86,10 +87,14 @@ export class BrowserStore {
       CREATE TABLE IF NOT EXISTS browser_migrations (
         id TEXT PRIMARY KEY, appliedAt TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS browser_profile_cleanup (
+        id INTEGER PRIMARY KEY CHECK (id = 1), startedAt INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS browser_downloads (
         id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, name TEXT NOT NULL, ready INTEGER NOT NULL, error TEXT
       );
       CREATE INDEX IF NOT EXISTS browser_downloads_session ON browser_downloads(sessionId);
+      CREATE INDEX IF NOT EXISTS browser_sessions_profile ON browser_sessions(profileId);
       CREATE INDEX IF NOT EXISTS browser_sessions_conversation ON browser_sessions(projectId, conversationId, createdAt DESC);`);
     this.migrateProfiles();
   }
@@ -101,6 +106,9 @@ export class BrowserStore {
       this.addColumn("browser_profiles", "crossNodeAccess", "INTEGER NOT NULL DEFAULT 0");
       for (const column of ["workspaceId", "nodeId", "clusterId", "originNodeId"]) this.addColumn("browser_profile_grants", column, "TEXT");
       this.addColumn("browser_profiles", "sites", "TEXT NOT NULL DEFAULT '[]'");
+      this.addColumn("browser_profiles", "lastUsedAt", "TEXT");
+      this.addColumn("browser_profiles", "humanLoginAt", "TEXT");
+      this.addColumn("browser_profiles", "hasNonLoopbackSite", "INTEGER");
       this.addColumn("browser_sessions", "workspaceId", "TEXT");
       this.addColumn("browser_sessions", "accessNodeId", "TEXT");
       this.addColumn("browser_sessions", "activeAt", "TEXT");
@@ -272,7 +280,15 @@ export class BrowserStore {
   }
 
   markUsed(id: string, at: number): void {
-    this.db.prepare("UPDATE browser_sessions SET activeAt = ? WHERE id = ?").run(new Date(at).toISOString(), id);
+    const usedAt = new Date(at).toISOString();
+    this.db.prepare("UPDATE browser_sessions SET activeAt = ? WHERE id = ?").run(usedAt, id);
+    this.recordProfileUse(id, usedAt);
+  }
+
+  private recordProfileUse(sessionId: string, usedAt: string): void {
+    this.db.prepare(`UPDATE browser_profiles SET lastUsedAt = ?
+      WHERE id = (SELECT profileId FROM browser_sessions WHERE id = ?)
+        AND (lastUsedAt IS NULL OR lastUsedAt < ?)`).run(usedAt, sessionId, usedAt);
   }
 
   resume(id: string): void {
@@ -316,6 +332,7 @@ export class BrowserStore {
     if (row.state === "running" || row.restoreOnRestart) throw new Error("Close the browser before removing its session");
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      this.recordProfileUse(id, new Date(this.lastUsed(id)).toISOString());
       this.db.prepare("DELETE FROM browser_downloads WHERE sessionId = ?").run(id);
       this.db.prepare("DELETE FROM browser_sessions WHERE id = ?").run(id);
       this.db.exec("COMMIT");
@@ -328,6 +345,38 @@ export class BrowserStore {
 
   allProfiles(): BrowserProfile[] {
     return (this.db.prepare(`SELECT ${profileColumns} FROM browser_profiles ORDER BY createdAt DESC`).all() as unknown as ProfileRow[]).map(profileFromRow);
+  }
+
+  claimProfileCleanup(now: number, interval: number): boolean {
+    return this.db.prepare(`INSERT INTO browser_profile_cleanup (id, startedAt) VALUES (1, ?)
+      ON CONFLICT(id) DO UPDATE SET startedAt = excluded.startedAt
+      WHERE startedAt <= ?`).run(now, now - interval).changes !== 0;
+  }
+
+  cleanupProfiles(id?: string): ProfileCleanupRecord[] {
+    const rows = this.db.prepare(`SELECT ${profileColumns.split(", ").map(column => `p.${column}`).join(", ")},
+      p.humanLoginAt, p.hasNonLoopbackSite,
+      MAX(COALESCE(p.lastUsedAt, p.createdAt), p.updatedAt, COALESCE(
+        (SELECT MAX(COALESCE(s.activeAt, s.updatedAt)) FROM browser_sessions s WHERE s.profileId = p.id), p.createdAt
+      )) AS cleanupLastUsedAt,
+      (SELECT COUNT(*) > 1 OR COALESCE(MAX(scope <> 'conversation'), 0)
+        FROM browser_profile_grants WHERE profileId = p.id) AS shared
+      FROM browser_profiles p
+      WHERE NOT EXISTS (SELECT 1 FROM browser_sessions s
+        WHERE s.profileId = p.id AND (s.state = 'running' OR s.restoreOnRestart = 1))
+      ${id === undefined ? "" : "AND p.id = ?"}`).all(...(id === undefined ? [] : [id])) as unknown as Array<ProfileRow & {
+      cleanupLastUsedAt: string; humanLoginAt: string | null; hasNonLoopbackSite: number | null; shared: number;
+    }>;
+    return rows.map(row => {
+      const profile = profileFromRow(row);
+      // An older, full list may already have dropped a non-loopback origin.
+      const hasNonLoopbackSite = row.hasNonLoopbackSite === null ? profile.sites?.length === maxSites : Boolean(row.hasNonLoopbackSite);
+      return { ...profile, lastUsedAt: row.cleanupLastUsedAt, humanLoginAt: row.humanLoginAt, hasNonLoopbackSite, shared: Boolean(row.shared) };
+    });
+  }
+
+  recordHumanLogin(profileId: string): void {
+    this.db.prepare("UPDATE browser_profiles SET humanLoginAt = ? WHERE id = ?").run(new Date().toISOString(), profileId);
   }
 
   profile(id: string): BrowserProfile {
@@ -344,7 +393,9 @@ export class BrowserStore {
     if (!known) return;
     const sites = [...new Set([...fresh, ...known])].slice(0, maxSites);
     if (sites.length === known.length && sites.every((site, index) => site === known[index])) return;
-    this.db.prepare("UPDATE browser_profiles SET sites = ? WHERE id = ?").run(JSON.stringify(sites), id);
+    const hasNonLoopbackSite = [...fresh, ...known].some(origin => !isLoopbackOrigin(origin));
+    this.db.prepare("UPDATE browser_profiles SET sites = ?, hasNonLoopbackSite = MAX(COALESCE(hasNonLoopbackSite, ?), ?) WHERE id = ?")
+      .run(JSON.stringify(sites), Number(known.length === maxSites), Number(hasNonLoopbackSite), id);
   }
 
   /** The session that holds the profile's single live lease, if any. */
@@ -508,7 +559,7 @@ export class BrowserStore {
   createProfile(projectId: string, label: string): BrowserProfile {
     const now = new Date().toISOString();
     const profile = { id: randomUUID(), projectId, label: this.validateLabel(projectId, label), createdAt: now, updatedAt: now, persistent: true, sites: [] };
-    this.db.prepare("INSERT INTO browser_profiles (id, projectId, label, createdAt, updatedAt, stateEncrypted, persistent) VALUES (?,?,?,?,?,'',1)")
+    this.db.prepare("INSERT INTO browser_profiles (id, projectId, label, createdAt, updatedAt, stateEncrypted, persistent, hasNonLoopbackSite) VALUES (?,?,?,?,?,'',1,0)")
       .run(profile.id, profile.projectId, profile.label, now, now);
     return profile;
   }
