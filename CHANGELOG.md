@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.22 — 2026-12-16
+
+- Clean up unused browser profiles daily and remove old localhost and disposable profiles.
+
 ## 2.378.21 — 2026-12-15
 
 - AgentCore runs now receive the files, tools and skills attached to an automation. Queued webhooks keep the versions they accepted.
