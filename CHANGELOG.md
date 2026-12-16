@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.23 — 2026-12-16
+
+- Expose a project-scoped API for automation status, execution history and audited edits.
+
 ## 2.378.22 — 2026-12-16
 
 - Clean up unused browser profiles daily and remove old localhost and disposable profiles.
