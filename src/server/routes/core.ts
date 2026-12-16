@@ -1,3 +1,4 @@
+import { externalOperations } from "./external-operations.js";
 import { readFile } from "node:fs/promises";
 import { adminGate } from "../admin.js";
 import { relayLiveRequests } from "../live-link.js";
@@ -232,6 +233,7 @@ app.post("/api/auth/login/mfa", apiRateLimiter, async (request, response, next) 
 
 // Older nodes still send their one home user here until they upgrade.
 app.post("/api/cluster/v2/user-replication", receiveUserReplication);
+app.use("/api/external/v1", apiRateLimiter, externalOperations);
 app.use("/api", apiRateLimiter, requireHttpAuth, requireCsrf, adminGate);
 // A visitor's own projects at home travel live: requests about them go home (live-link.ts).
 app.use("/api", relayLiveRequests);

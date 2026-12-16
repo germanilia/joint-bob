@@ -355,7 +355,13 @@ export function startAutomaticPlans(): void {
   void refresh();
 }
 
-async function manage(command: Command, scope?: AutomationPeerScope): Promise<unknown> {
+type GuardAutomationSave = (persist: () => Webhook) => Webhook | undefined;
+
+export async function updateAutomationFromExternal(id: string, input: z.infer<typeof webhookInputSchema>, guard: GuardAutomationSave): Promise<void> {
+  await manage({ action: "update", id, input }, undefined, guard);
+}
+
+async function manage(command: Command, scope?: AutomationPeerScope, guard?: GuardAutomationSave): Promise<unknown> {
   const db = await clusterV2Database();
   if (scope) assertAutomationPeerScope(db, command, scope);
   if (command.action === "profiles") {
@@ -477,11 +483,16 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
     const saved = getWebhook(db, command.id);
     // What it runs in may be done or gone, or its model or secrets removed: none of that may keep it running.
     if (saved && onlyTurnsOff(saved, command.input)) {
-      disableAutomation(db, command.id);
+      const persist = () => {
+        disableAutomation(db, command.id);
+        return getWebhook(db, command.id)!;
+      };
+      const disabled = guard ? guard(persist) : persist();
+      if (!disabled) return;
       if (command.edit) recordWaitingEdit(db, command.edit);
       broadcastToProject(saved.target.projectId, { type: "automationsChanged" });
       pushToTwins(db);
-      return { automation: automationItem(db, getWebhook(db, command.id)!), secret: null, bases: [] };
+      return { automation: automationItem(db, disabled), secret: null, bases: [] };
     }
   }
   if (command.action === "create" || command.action === "update") {
@@ -505,7 +516,17 @@ async function manage(command: Command, scope?: AutomationPeerScope): Promise<un
     const scheduled = command.input.trigger === "schedule" ? await checkSchedule(command.input, local.id) : undefined;
     const options = { ownerNodeId: local.id, engine: scheduled?.engine ?? undefined };
     ensureWebhookAgentSchema(db);
-    const saved = command.action === "create" ? createAutomation(db, command.input, options) : updateAutomation(db, command.id, command.input, options);
+    let saved: ReturnType<typeof updateAutomation>;
+    if (command.action === "create") {
+      saved = createAutomation(db, command.input, options);
+    } else if (guard) {
+      if (transferring.has(command.id)) throw new WebhookError(409, "Webhook transfer is in progress; wait before changing it");
+      const webhook = guard(() => updateAutomation(db, command.id, command.input, options).webhook);
+      if (!webhook) return;
+      saved = { webhook, secret: null };
+    } else {
+      saved = updateAutomation(db, command.id, command.input, options);
+    }
     if (command.action === "update") await updateWebhookHistory(saved.webhook);
     if (command.action === "update") automationGate.pump();
     if (command.action === "update" && command.edit) recordWaitingEdit(db, command.edit);
