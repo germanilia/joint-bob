@@ -36,4 +36,5 @@ try {
   const architectures = execFileSync("/usr/bin/lipo", ["-archs", binary], { encoding: "utf8" }).trim().split(/\s+/);
   assert.deepEqual(architectures.sort(), ["arm64", "x86_64"]);
   execFileSync(binary, ["--self-test"], { stdio: "inherit" });
+  execFileSync(binary, ["--panel-test"], { stdio: "inherit", timeout: 20_000 });
 } finally { rmSync(temporary, { recursive: true, force: true }); }

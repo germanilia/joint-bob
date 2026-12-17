@@ -4,16 +4,39 @@ import ApplicationServices
 struct Step: Codable {
     let kind, target: String
     let control, value, ifMissing: String?
-    enum Browser: String, Codable { case safari }
+    enum Browser: String, Codable {
+        case safari, chrome, firefox, edge, brave
+
+        var bundleID: String {
+            switch self {
+            case .safari: return "com.apple.Safari"
+            case .chrome: return "com.google.Chrome"
+            case .firefox: return "org.mozilla.firefox"
+            case .edge: return "com.microsoft.edgemac"
+            case .brave: return "com.brave.Browser"
+            }
+        }
+    }
+    var unread: Bool? = nil
     var browser: Browser? = nil
+
+    var approvalQuestion: String {
+        if kind == "shortcut" { return "Run Apple shortcut “\(target)”?" }
+        if kind == "inbox" {
+            return "Read senders and subjects across all \(target == "outlook" ? "Outlook" : "Apple Mail") inboxes?"
+        }
+        return "Allow this action in \(target)?"
+    }
 
     var progress: String {
         if kind == "open" { return "Opening \(target)…" }
         if kind == "bob" { return "Opening Joint Bob…" }
+        if kind == "shortcut" { return "Running shortcut “\(target)”…" }
+        if kind == "inbox" { return "Checking \(target == "outlook" ? "Outlook" : "Apple Mail")…" }
         if kind == "browser" {
-            if target == "default" { return browser == .safari ? "Opening Safari…" : "Opening the browser…" }
+            if target == "default" { return "Opening \(browser?.rawValue.capitalized ?? "the browser")…" }
             let host = URL(string: target)?.host ?? target
-            return browser == .safari ? "Opening \(host) in Safari…" : "Opening \(host)…"
+            return browser.map { "Opening \(host) in \($0.rawValue.capitalized)…" } ?? "Opening \(host)…"
         }
         return "Running action in \(target)…"
     }
@@ -22,6 +45,7 @@ struct Step: Codable {
 @MainActor struct Desktop {
     let bobURL: URL
     let allowedApps: [String]
+    var readInbox = false
 
     func execute(_ step: Step, approve: @MainActor (Step) async -> Bool) async throws -> String {
         try Task.checkCancellation()
@@ -30,6 +54,15 @@ struct Step: Codable {
             return try await open(step.target)
         case "browser":
             return try await openBrowser(step.target, browser: step.browser)
+        case "shortcut":
+            guard await approve(step) else { throw CancellationError() }
+            return try await MacActions.shortcut(step.target)
+        case "inbox":
+            let id = step.target == "outlook" ? "com.microsoft.Outlook" : "com.apple.mail"
+            if !readInbox {
+                guard await approve(step) else { throw CancellationError() }
+            }
+            return try await MacActions.inbox(id, unread: step.unread == true)
         case "bob":
             guard ["home", "control-center", "new-conversation", "running-conversations", "bob-master-settings"].contains(step.target),
                   ["http", "https"].contains(bobURL.scheme ?? ""), bobURL.host != nil,
@@ -58,8 +91,8 @@ struct Step: Codable {
         let workspace = NSWorkspace.shared
         if target == "default" {
             let app: URL
-            if browser == .safari {
-                app = try safariApplication()
+            if let browser {
+                app = try browserApplication(browser)
             } else {
                 guard let address = URL(string: "https://example.com"), let handler = workspace.urlForApplication(toOpen: address) else {
                     throw MasterError("macOS has no default web browser.")
@@ -75,26 +108,26 @@ struct Step: Codable {
             throw MasterError("Choose a valid web address.")
         }
         try Task.checkCancellation()
-        if browser == .safari {
-            let safari = try safariApplication()
+        if let browser {
+            let app = try browserApplication(browser)
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = true
-            let opened = try await workspace.open([url], withApplicationAt: safari, configuration: configuration)
+            let opened = try await workspace.open([url], withApplicationAt: app, configuration: configuration)
             try Task.checkCancellation()
-            guard opened.bundleIdentifier == "com.apple.Safari", !opened.isTerminated else {
-                throw MasterError("Could not verify that Safari opened.")
+            guard opened.bundleIdentifier == browser.bundleID, !opened.isTerminated else {
+                throw MasterError("Could not verify that \(browser.rawValue.capitalized) opened.")
             }
-            return "Opened \(host) in Safari."
+            return "Opened \(host) in \(browser.rawValue.capitalized)."
         }
         guard workspace.open(url) else { throw MasterError("Could not open \(host).") }
         return "Opened \(host)."
     }
 
-    private func safariApplication() throws -> URL {
-        guard let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari") else {
-            throw MasterError("Could not find Safari on this Mac.")
+    private func browserApplication(_ browser: Step.Browser) throws -> URL {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.bundleID) else {
+            throw MasterError("Could not find \(browser.rawValue.capitalized) on this Mac.")
         }
-        return safari
+        return app
     }
 
     private func findApp(_ query: String) throws -> URL {

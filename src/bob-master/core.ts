@@ -6,9 +6,12 @@ const appName = z.string().trim().min(1).max(120).regex(/^[\p{L}\p{N}][\p{L}\p{N
 const bundleId = z.string().max(150).regex(/^[a-z\d-]+(?:\.[a-z\d-]+)+$/i);
 const label = z.string().trim().min(1).max(160);
 const fieldValue = z.string().max(4000);
+const browserName = z.enum(["safari", "chrome", "firefox", "edge", "brave"]);
 const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("open"), target: appName }),
-  z.strictObject({ kind: z.literal("browser"), browser: z.literal("safari").optional(), target: z.union([
+  z.strictObject({ kind: z.literal("inbox"), target: z.enum(["outlook", "mail"]), unread: z.boolean() }),
+  z.strictObject({ kind: z.literal("shortcut"), target: label }),
+  z.strictObject({ kind: z.literal("browser"), browser: browserName.optional(), target: z.union([
     z.literal("default"), z.url({ protocol: /^https?$/ }).max(1000).refine(value => {
       const url = new URL(value);
       return !url.username && !url.password;
@@ -64,6 +67,7 @@ export const masterSettingsSchema = z.strictObject({
   voice: z.enum(["off", "on-device", "system"]).default("on-device"),
   language: z.string().regex(/^[a-z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/).default("en-US"),
   speak: z.boolean().default(false),
+  readInbox: z.boolean().default(false),
   shortcuts: z.strictObject({
     show: shortcut.default(shortcutsDefault.show),
     mute: shortcut.default(shortcutsDefault.mute),
@@ -124,22 +128,67 @@ function workflowPlan(workflow: Workflow, input?: string): z.infer<typeof replyS
   return replySchema.parse({ steps });
 }
 
-const namedSites = new Map([["youtube", "https://www.youtube.com/"], ["google", "https://www.google.com/"]]);
+const namedSites = new Map([
+  ["youtube", "https://www.youtube.com/"], ["google", "https://www.google.com/"],
+  ["github", "https://github.com/"], ["gmail", "https://mail.google.com/"],
+  ["google maps", "https://maps.google.com/"], ["google drive", "https://drive.google.com/"],
+  ["google calendar", "https://calendar.google.com/"], ["google docs", "https://docs.google.com/"],
+  ["wikipedia", "https://www.wikipedia.org/"], ["reddit", "https://www.reddit.com/"],
+  ["amazon", "https://www.amazon.com/"], ["netflix", "https://www.netflix.com/"],
+  ["linkedin", "https://www.linkedin.com/"], ["chatgpt", "https://chatgpt.com/"],
+]);
 
-function browserAction(command: string): Step | undefined {
-  const phrase = command.replace(/^(?:(?:can|could|would) you )?(?:please )?/i, "").replace(/,? please$/i, "");
-  const launch = /^(?:open|launch|start) (?:(?:a|the|my|default|my default|the default|web) )?(browser|safari)(?:,? (?:and |and then |then )?|$)/i.exec(phrase);
-  if (launch && launch[0] === phrase) {
-    return launch[1].toLowerCase() === "safari" ? { kind: "browser", target: "default", browser: "safari" } : { kind: "browser", target: "default" };
-  }
-  const prefix = launch ?? /^(?:in|on|using) (?:my )?(safari),? /i.exec(phrase);
+function spokenCommand(text: string): string {
+  return text.trim().replace(/[.!?]+$/, "").replace(/\s+/g, " ")
+    .replace(/^(?:hey )?(?:bob master|master bob|bob)[, ]+/i, "")
+    .replace(/^(?:(?:can|could|would|will) you|i (?:want|need|would like) you to|i['’]d like you to)[, ]+/i, "")
+    .replace(/^please[, ]+|,? please$/gi, "");
+}
+
+const browserPattern = /(?:(?:my|the|a) )?(?:(?:google |microsoft |mozilla )?(safari|chrome|firefox|edge|brave)(?: (?:web )?browser)?|(?:default |web )?browser)/i;
+const launchBrowser = new RegExp("^(?:open|launch|start) " + browserPattern.source + "(?:,? (?:and then |and |then )?|$)", "i");
+const inBrowser = new RegExp("^(?:in|on|using) " + browserPattern.source + ",? ", "i");
+const usingBrowser = new RegExp(",? (?:in|on|using|with) " + browserPattern.source + "$", "i");
+
+function browserStep(target: string, name?: string): Step {
+  return name ? { kind: "browser", target, browser: browserName.parse(name.toLowerCase()) } : { kind: "browser", target };
+}
+
+function browserAction(phrase: string): Step | undefined {
+  const prefix = launchBrowser.exec(phrase) ?? inBrowser.exec(phrase);
+  if (prefix?.[0] === phrase) return browserStep("default", prefix[1]);
   const navigation = phrase.slice(prefix?.[0].length ?? 0);
-  const match = /^(?:go to|navigate to|open|visit|take me to) (.+?)(?:,? (?:in|on|using|with) (?:my |the )?(safari)(?: browser)?)?$/i.exec(navigation);
-  if (!match) return;
-  const safari = match[2] || prefix?.[1].toLowerCase() === "safari";
-  const target = webAddress(match[1]);
-  if (!target) return;
-  return safari ? { kind: "browser", target, browser: "safari" } : { kind: "browser", target };
+  const suffix = usingBrowser.exec(navigation);
+  const action = navigation.slice(0, suffix?.index);
+  const browser = suffix?.[1] ?? prefix?.[1];
+  const search = /^(?:search (youtube|you tube|google|the web) for|google|search for) (.+)$/i.exec(action);
+  if (search) {
+    const youtube = /^you ?tube$/i.test(search[1]);
+    const url = new URL(youtube ? "https://www.youtube.com/results" : "https://www.google.com/search");
+    url.searchParams.set(youtube ? "search_query" : "q", search[2]);
+    if (url.href.length <= 1000) return browserStep(url.href, browser);
+    return;
+  }
+  const address = /^(?:go to|navigate to|open|visit|take me to|load|show me|launch|start) (.+)$/i.exec(action)?.[1];
+  const target = address && webAddress(address);
+  if (target) return browserStep(target, browser);
+}
+
+// The planner can only select a destination supplied by this turn, never a generated URL.
+function requestedWebsites(text: string): Step[] {
+  const browser = new RegExp("\\b" + browserPattern.source + "\\b", "i").exec(text)?.[1];
+  const phrase = normalize(text).replace(/\byou tube\b/g, "youtube");
+  const destinations = new Set<string>();
+  for (const token of phrase.split(" ")) {
+    const known = namedSites.get(token.replace(/,$/, ""));
+    if (known) destinations.add(known);
+  }
+  for (const token of text.split(/\s+/)) {
+    if (!token.includes(".") && !token.includes("://")) continue;
+    const url = webAddress(token.replace(/,$/, ""));
+    if (url) destinations.add(url);
+  }
+  return Array.from(destinations, target => browserStep(target, browser));
 }
 
 function webAddress(address: string): string | undefined {
@@ -154,21 +203,46 @@ function webAddress(address: string): string | undefined {
 
 function directAction(text: string): Step | undefined {
   const command = normalize(text);
-  const browser = browserAction(text.trim().replace(/[.!?]+$/, "").replace(/\s+/g, " "));
+  const mail = command.replace(/^open (?:my )?(?:(?:microsoft )?outlook|apple mail),? (?:and |then )?/, "")
+    .replace(/ (?:in|on|from|for|across) (?:both|all)(?: of)?(?: my)?(?: outlook)? accounts?$/, "")
+    .replace(/ (?:in|on|from) (?:my )?(?:(?:microsoft )?outlook|apple mail)$/, "");
+  const checkInbox = /^(?:read|check|show|list)(?: me)? (?:my |the )?(?:(?:latest|recent|new|unread|pending|depending|outlook|microsoft outlook|apple mail) )*(?:e-?mails?|mail|inbox(?:es)?|messages)$/;
+  if (checkInbox.test(mail) && /mail|outlook|inbox/.test(command)) {
+    return { kind: "inbox", target: command.includes("apple mail") ? "mail" : "outlook",
+      unread: /\b(?:new|unread|pending|depending)\b/.test(command) };
+  }
+  const browser = browserAction(text);
   if (browser) return browser;
   if (/^open (?:joint )?bob(?: master)?$/.test(command)) return { kind: "bob", target: "home" };
   if (/^(?:open|show) (?:(?:bob|the) )?control center$/.test(command)) return { kind: "bob", target: "control-center" };
   if (/^(?:start|open) (?:a )?new (?:bob )?conversation$/.test(command)) return { kind: "bob", target: "new-conversation" };
   if (/^show (?:(?:my|bob) )?running (?:tasks|conversations)$/.test(command)) return { kind: "bob", target: "running-conversations" };
   if (command === "open bob master settings") return { kind: "bob", target: "bob-master-settings" };
-  const match = /^open (.+?)[.!?]?$/iu.exec(text);
+  const shortcut = /^run (?:my |the )?(?:apple |mac )?shortcut (.+)$/i.exec(text)?.[1];
+  if (shortcut && label.safeParse(shortcut).success) return { kind: "shortcut", target: shortcut };
+  const match = /^(?:open|launch|start) (.+?)[.!?]?$/iu.exec(text);
   if (!match || /\b(?:and|then|again|in|with)\b|^(?:it|my|the)\b/i.test(match[1])) return;
   const parsed = appName.safeParse(match[1].replace(/\.app$/i, ""));
   if (parsed.success) return { kind: "open", target: parsed.data };
 }
 
+function directSteps(text: string): Step[] | undefined {
+  const parts = text.split(/,? (?:and then|then|and) (?=(?:open|launch|start|show|search|visit|run) )/i);
+  // A single browser launch with a destination should open just one window.
+  const single = browserAction(text);
+  if (single && (parts.length === 1 || launchBrowser.test(text))) return [single];
+  if (parts.length > 16) return;
+  const steps: Step[] = [];
+  for (const part of parts) {
+    const step = directAction(part);
+    if (!step) return;
+    steps.push(step);
+  }
+  return steps;
+}
+
 async function findWorkflow(text: string, workflows: Workflow[], config: ProviderConfig, rank: typeof rankCandidates | undefined, signal?: AbortSignal) {
-  const run = /^run (.+?)(?: with (.+))?$/is.exec(text);
+  const run = /^(?:run|start) (.+?)(?: with (.+))?$/is.exec(text);
   const name = normalize(run?.[1] ?? text);
   const exact = workflows.find(workflow => [workflow.name, ...workflow.aliases].some(alias => normalize(alias) === name));
   if (exact) return workflowPlan(exact, run?.[2]?.trim());
@@ -182,6 +256,7 @@ async function findWorkflow(text: string, workflows: Workflow[], config: Provide
 
 const plannerRules = `Respond with one JSON object containing reply and/or ordered steps.
 Use only these actions: {"kind":"open","target":"installed app name"}, {"kind":"bob","target":"home"} (or control-center, new-conversation, running-conversations, bob-master-settings).
+For browser navigation, copy the matching complete object from browserActions. It opens the requested site directly. Do not invent destinations or use app launch as a substitute.
 You may propose {"kind":"press","target":"allowed bundle ID","control":"exact control label"},
 {"kind":"set","target":"allowed bundle ID","control":"exact field label","value":"literal text"}, and
 {"kind":"expect","target":"allowed bundle ID","control":"exact control label","value":"optional expected text"}.
@@ -193,24 +268,39 @@ export async function resolveMasterRequest(
   request: string, config: MasterSettings, history: z.infer<typeof historySchema> = [],
   services?: { plan: typeof askPlanner; rank: typeof rankCandidates }, signal?: AbortSignal,
 ): Promise<z.infer<typeof replySchema>> {
-  const text = request.trim().replace(/^(?:hey\s+)?(?:bob master|master bob|bob)[, ]+\s*/i, "");
+  const withValue = /^(.+?) with (.+)$/is.exec(request.trim());
+  const text = withValue && /^(?:run|start) /i.test(spokenCommand(withValue[1]))
+    ? spokenCommand(withValue[1]) + " with " + withValue[2] : spokenCommand(request);
   // Named workflows can intentionally override a built-in phrase.
-  const matches = config.workflows.some(workflow => [workflow.name, ...workflow.aliases].some(alias => normalize(alias) === normalize(text)));
-  if (!matches) {
-    const previous = /^open it again[.!?]?$/i.test(text) ? [...history].reverse().find(message => message.role === "user") : undefined;
-    const direct = directAction(previous?.text.replace(/^(?:hey\s+)?(?:bob master|master bob|bob)[, ]+\s*/i, "") ?? text);
-    if (direct && (!previous || direct.kind === "open" || direct.kind === "browser")) return { steps: [direct] };
+  const names = [normalize(request), normalize(text), normalize(text.replace(/^(?:run|start) /i, ""))];
+  const exact = config.workflows.find(workflow => [workflow.name, ...workflow.aliases].some(alias => names.includes(normalize(alias))));
+  if (exact) return workflowPlan(exact);
+  const correction = /^(?:(?:actually|no),? )?(?:open it in|in|use) (?:my )?(?:google )?(safari|chrome|firefox|edge|brave)(?: instead)?$/i.exec(text);
+  if (correction) {
+    for (const message of [...history].reverse()) {
+      if (message.role !== "user") continue;
+      const site = browserAction(spokenCommand(message.text));
+      if (site) return { steps: [browserStep(site.target, correction[1])] };
+    }
   }
+  const previous = /^open it again$/i.test(text) ? [...history].reverse().find(message => message.role === "user") : undefined;
+  const steps = /^run .+ with /i.test(text) ? undefined : directSteps(previous ? spokenCommand(previous.text) : text);
+  if (steps && (!previous || steps.every(step => step.kind === "open" || step.kind === "browser"))) return { steps };
   const saved = await findWorkflow(text, config.workflows, config.decision, services?.rank, signal);
   if (saved) return saved;
   if (config.planner.provider === "local") {
     return { reply: 'Try "Open Spotify", "Open Bob", or "Run" followed by a saved workflow name. Choose a planning model in Settings → Bob Master for other requests.' };
   }
   const plan = services?.plan ?? (await import("./providers.js")).askPlanner;
-  const result = await plan(config.planner, `${plannerRules}\n${JSON.stringify({ request: text, history, allowedApps: config.allowedApps })}`, signal);
+  const browserActions = requestedWebsites(text);
+  const result = await plan(config.planner, `${plannerRules}\n${JSON.stringify({ request: text, history, browserActions, allowedApps: config.allowedApps })}`, signal);
   const parsed = replySchema.safeParse(result);
-  if (!parsed.success || parsed.data.steps?.some(step => step.kind === "browser")) throw new Error("The model could not turn that request into a supported action. Try a shorter command.");
+  const unsupported = "The model could not turn that request into a supported action. Try a shorter command.";
+  if (!parsed.success) throw new Error(unsupported);
   for (const step of parsed.data.steps ?? []) {
+    if (step.kind === "shortcut" || step.kind === "inbox") throw new Error(unsupported);
+    if (step.kind === "browser" && !browserActions.some(option =>
+      option.kind === "browser" && option.target === step.target && option.browser === step.browser)) throw new Error(unsupported);
     if (["press", "set", "expect"].includes(step.kind) && !config.allowedApps.includes(step.target)) {
       throw new Error(`Access to ${step.target} must be enabled in Settings → Bob Master.`);
     }
@@ -223,7 +313,7 @@ export async function verifyMasterModels(config: MasterSettings, kind: "planner"
   const { askPlanner, checkCandidate } = await import("./providers.js");
   if (kind === "planner") {
     const result = await askPlanner(config.planner, 'Reply with exactly this JSON object: {"reply":"Bob Master ready"}');
-    if (!replySchema.safeParse(result).success) throw new Error("The planner did not return the expected JSON.");
+    if (!z.strictObject({ reply: z.literal("Bob Master ready") }).safeParse(result).success) throw new Error("The planner did not return the expected JSON.");
   } else {
     const result = await checkCandidate(config.decision, "Does the supplied fact say the application is Calendar?", "The application is Calendar.");
     if (result !== true) throw new Error("The decision model did not verify the test input.");

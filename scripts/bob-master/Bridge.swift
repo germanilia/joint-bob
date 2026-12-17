@@ -6,7 +6,7 @@ struct MasterConfig: Decodable {
     let voice, language: String
     let shortcuts: Shortcuts
     let allowedApps: [String]
-    let speak: Bool
+    let speak, readInbox: Bool
 }
 
 struct MasterResponse: Decodable {

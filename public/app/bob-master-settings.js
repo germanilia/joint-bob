@@ -206,6 +206,7 @@ export async function loadBobMasterSettings() {
   decision.load(settings.decision);
   for (const id of ["voice", "language"]) field(id).value = settings[id];
   field("speak").checked = settings.speak;
+  field("read-inbox").checked = settings.readInbox;
   for (const id of ["show", "mute", "kill"]) field(id).value = settings.shortcuts[id];
   field("allowed-apps").value = settings.allowedApps.join("\n");
   field("workflows").value = JSON.stringify(settings.workflows, null, 2);
@@ -227,7 +228,7 @@ field("open").addEventListener("click", async () => {
 function requestBody() {
   return {
     planner: planner.get(), decision: decision.get(),
-    voice: field("voice").value, language: field("language").value.trim(), speak: field("speak").checked,
+    voice: field("voice").value, language: field("language").value.trim(), speak: field("speak").checked, readInbox: field("read-inbox").checked,
     shortcuts: Object.fromEntries(["show", "mute", "kill"].map(id => [id, field(id).value.trim().toLowerCase()])),
     allowedApps: field("allowed-apps").value.split(/[\n,]/).map(id => id.trim()).filter(Boolean),
     workflows: JSON.parse(field("workflows").value || "[]"),
@@ -245,13 +246,24 @@ save.addEventListener("click", async () => {
 
 for (const kind of ["planner", "decision"]) {
   const button = field(`test-${kind}`);
+  const feedback = field(`${kind}-test-result`);
+  button.closest("fieldset").addEventListener("input", () => { feedback.textContent = ""; });
   button.addEventListener("click", async () => {
     button.disabled = true;
-    status.textContent = "Checking the saved model…";
+    feedback.dataset.state = "pending";
+    feedback.textContent = "Testing saved model…";
     try {
-      const result = await api("/api/bob-master/test-model", { method: "POST", body: JSON.stringify({ kind }) });
-      status.textContent = result.message;
-    } catch (error) { status.textContent = error.message; }
+      const result = await api("/api/bob-master/test-model", {
+        method: "POST", body: JSON.stringify({ kind }), signal: AbortSignal.timeout(45000),
+      });
+      if (!feedback.textContent) return;
+      feedback.dataset.state = "passed";
+      feedback.textContent = `✓ ${result.message}`;
+    } catch (error) {
+      if (!feedback.textContent) return;
+      feedback.dataset.state = "failed";
+      feedback.textContent = `Test failed. ${error.cause?.message || error.message}`;
+    }
     finally { button.disabled = false; }
   });
 }

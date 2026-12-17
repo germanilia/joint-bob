@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.378.31 — 2026-12-17
+
+- Turn on Conversation in Bob Master to keep listening during replies and actions. Say “stop” to interrupt or “hang up” to end. Drag the panel by its handle or close it with ×.
+- Open sites in named browsers, search Google and YouTube, run Apple Shortcuts with approval, and teach Bob a completed sequence by saying “Remember that as…” followed by its name.
+- Check senders and subjects across scriptable Outlook and Apple Mail inboxes. Inbox results stay out of model history.
+- Model tests show progress and results beside each button in Settings.
+
 ## 2.378.30 — 2026-12-17
 
 - Bob Master opens YouTube and explicit web addresses in Safari by voice without waiting for a model. The overlay keeps your words visible as each action runs.
