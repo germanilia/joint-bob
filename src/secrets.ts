@@ -19,7 +19,7 @@ import { applyGithubAccounts, assertGithubAccountsDistinct, clearMachineGithubHe
 import { SecretAccountInputError } from "./secret-account-input-error.js";
 
 /** Every provider a secret account can have. Anything that checks a provider (saving, replication, scoped sharing) uses this list, so a new provider cannot be missing from one of them. */
-export const SECRET_PROVIDERS = ["aws", "azure", "google", "github", "stripe", "cloudflare", "openai", "typesafe", "tavily", "elevenlabs", "zai", "grafana", "datadog", "jira", "gitlab", "postgres", "mssql", "mongodb", "custom", "website", "ssh", "certificate"] as const;
+export const SECRET_PROVIDERS = ["aws", "azure", "google", "github", "stripe", "cloudflare", "openai", "openai-realtime", "typesafe", "tavily", "elevenlabs", "zai", "grafana", "datadog", "jira", "gitlab", "postgres", "mssql", "mongodb", "custom", "website", "ssh", "certificate"] as const;
 export type SecretProvider = typeof SECRET_PROVIDERS[number];
 export type SecretKind = "value" | "file";
 /** Attachment tiers, broadest first. Resolution merges them in this order. */
@@ -163,8 +163,8 @@ function assertInput(input: SecretAccountInput): void {
   if (input.provider === "certificate") {
     if (input.variables.length !== 2 || input.variables.some((variable) => !["TLS_CERTIFICATE", "TLS_PRIVATE_KEY"].includes(variable.name) || variable.kind !== "file")) throw new SecretAccountInputError("Certificate accounts need TLS_CERTIFICATE and TLS_PRIVATE_KEY files");
   }
-  if ((input.provider === "typesafe" || input.provider === "tavily" || input.provider === "elevenlabs")
-    && (input.variables.length !== 1 || input.variables[0].name !== ({ typesafe: "TYPESAFE_AI_API_KEY", tavily: "TAVILY_API_KEY", elevenlabs: "ELEVENLABS_API_KEY" } as const)[input.provider] || input.variables[0].kind !== "value")) {
+  if ((input.provider === "openai-realtime" || input.provider === "typesafe" || input.provider === "tavily" || input.provider === "elevenlabs")
+    && (input.variables.length !== 1 || input.variables[0].name !== ({ "openai-realtime": "OPENAI_REALTIME_API_KEY", typesafe: "TYPESAFE_AI_API_KEY", tavily: "TAVILY_API_KEY", elevenlabs: "ELEVENLABS_API_KEY" } as const)[input.provider] || input.variables[0].kind !== "value")) {
     throw new SecretAccountInputError(`${input.provider} secret accounts need their matching API key value`);
   }
   // The GitHub provider owns its variable names, so a typo cannot silently disable git push.
@@ -225,6 +225,21 @@ function systemAccountAllowed(row: AccountRow): boolean {
   if (!row.origin_node_id) return true;
   const local = hasTable("cluster_node") ? (db().prepare("SELECT id FROM cluster_node LIMIT 1").get() as { id: string } | undefined)?.id : undefined;
   return Boolean(local && (row.origin_node_id === local || isTrustedTwin(db(), local, row.origin_node_id)));
+}
+
+export function realtimeAccounts() {
+  const rows = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE provider = 'openai-realtime' ORDER BY label, id").all() as AccountRow[];
+  return rows.filter(systemAccountAllowed).map(publicAccount)
+    .filter(account => account.variables.some(v => v.name === "OPENAI_REALTIME_API_KEY" && v.kind === "value" && v.configured))
+    .map(({ id, label }) => ({ id, label }));
+}
+
+export function realtimeCredential(accountId: string): string {
+  const row = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE id = ? AND provider = 'openai-realtime'").get(accountId) as AccountRow | undefined;
+  if (!row || !systemAccountAllowed(row)) throw new Error("Realtime secret unavailable on this machine. Choose another in Bob Master.");
+  const variable = storedVariables(row).find(item => item.name === "OPENAI_REALTIME_API_KEY" && item.kind === "value");
+  if (!variable?.value) throw new Error("Realtime key unavailable. Check Settings → Secrets.");
+  return variable.value;
 }
 
 export function systemSecretAccounts(): SecretAccount[] {
@@ -896,6 +911,7 @@ const providerHints: Record<SecretProvider, string> = {
   github: "the gh CLI, the GitHub API and git push all read these automatically",
   stripe: "use STRIPE_API_KEY to configure the Stripe CLI or SDK",
   cloudflare: "use configured Cloudflare API or Stream credentials (CLOUDFLARE_STREAM_*)",
+  "openai-realtime": "use OPENAI_REALTIME_API_KEY with OpenAI Realtime",
   openai: "use OPENAI_API_KEY with OpenAI tools and SDKs",
   typesafe: "use TYPESAFE_AI_API_KEY for TypeSafe AI's Jev decision model",
   tavily: "use TAVILY_API_KEY with Tavily search",

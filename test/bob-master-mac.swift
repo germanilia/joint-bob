@@ -152,7 +152,22 @@ extension Desktop {
         precondition(reply == "Verified" && profile.title == "Active profile")
     }
 
+    func verifyStreaming() async throws {
+        var issued: [Step] = []
+        let request = MasterRequest(op: "plan", text: "Bring up Notes followed by Calendar")
+        let response = try await bridge.request(request, onStep: { [self] step, _ in
+            issued.append(step)
+            if issued.count == 1 {
+                let marker = URL(fileURLWithPath: bridge.dataDirectory).appendingPathComponent("early.txt")
+                try step.target.write(to: marker, atomically: true, encoding: .utf8)
+            }
+        })
+        precondition(issued.map { $0.target } == ["Notes", "Calendar"])
+        precondition(response.steps == issued)
+    }
+
     func verify() async throws {
+        try await verifyStreaming()
         try await show()
         let learned = try await run("In \(appName), save draft Blue")
         let first = try String(contentsOf: draft, encoding: .utf8)

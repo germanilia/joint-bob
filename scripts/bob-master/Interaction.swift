@@ -83,7 +83,7 @@ struct AppControl: Encodable, Equatable {
     }
 }
 
-struct RouteAction: Codable {
+struct RouteAction: Codable, Equatable {
     let kind, role, label: String
     let state: String?
 

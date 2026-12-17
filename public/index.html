@@ -1991,6 +1991,14 @@
               <legend>Planning</legend>
               <p>Built-in commands open apps and run saved workflows. Pick a model for new requests.</p>
               <label>Use <select id="master-planner-provider"></select></label>
+              <label hidden>Realtime model <select id="master-realtime-model">
+                <option value="gpt-realtime-2.1">GPT Realtime 2.1</option>
+                <option value="gpt-realtime-2">GPT Realtime 2</option>
+                <option value="gpt-realtime">GPT Realtime</option>
+                <option value="gpt-realtime-mini">GPT Realtime Mini</option>
+              </select></label>
+              <label hidden>OpenAI Realtime secret <select id="master-planner-secret"></select></label>
+              <p id="master-realtime-hint" hidden>Add an OpenAI Realtime key in Settings → Secrets. API usage is billed separately. This planner receives text. Voice settings stay the same.</p>
               <label hidden>Connection or pool <select id="master-planner-source"></select></label>
               <label hidden>Model <select id="master-planner-choice"></select></label>
               <label hidden>Reasoning effort <select id="master-planner-reasoning"></select></label>

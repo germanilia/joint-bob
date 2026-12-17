@@ -58,7 +58,9 @@ async function run() {
   }
   if (input.op === "interact") return { decision: await decideInteraction(settings, input.interaction, undefined, signal) };
   if (streamId) frame({ progress: "Matching command…" });
-  return { ...await resolveMasterRequest(input.text, settings, input.history, undefined, signal, input.lastBrowser, input.apps, input.lastApp, progress => { if (streamId) frame({ progress }); }), config };
+  return { ...await resolveMasterRequest(input.text, settings, input.history, undefined, signal, input.lastBrowser, input.apps, input.lastApp,
+    progress => { if (streamId) frame({ progress }); },
+    streamId && process.argv.includes("--steps") ? step => frame({ earlyStep: step, config }) : undefined), config };
 }
 
 try {

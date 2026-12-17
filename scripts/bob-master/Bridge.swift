@@ -17,6 +17,7 @@ struct MasterResponse: Decodable {
     let decision: AppDecision?
     let progress: String?
     let reply: String?
+    let earlyStep: Step?
     let steps: [Step]?
     let error: String?
     let config: MasterConfig?
@@ -76,7 +77,7 @@ struct MasterError: LocalizedError {
         process.executableURL = URL(fileURLWithPath: node)
         let streamId = UUID().uuidString.lowercased()
         let prefix = "BOB_MASTER \(streamId) "
-        process.arguments = [script, "--stream", streamId]
+        process.arguments = [script, "--stream", streamId, "--steps"]
         var environment = ProcessInfo.processInfo.environment
         environment["JOINT_BOB_DATA_DIR"] = dataDirectory
         environment["PATH"] = (environment["PATH"] ?? "/usr/bin:/bin") + ":/opt/homebrew/bin:/usr/local/bin"
@@ -88,7 +89,9 @@ struct MasterError: LocalizedError {
         return Worker(process: process, input: input, output: output, prefix: prefix)
     }
 
-    func request(_ value: MasterRequest, onProgress: (String) -> Void = { _ in }) async throws -> MasterResponse {
+    func request(_ value: MasterRequest,
+                 onStep: (@MainActor (Step, MasterConfig) async throws -> Void)? = nil,
+                 onProgress: (String) -> Void = { _ in }) async throws -> MasterResponse {
         try Task.checkCancellation()
         let worker: Worker
         if ["plan", "interact", "config"].contains(value.op), let ready = prepared, ready.process.isRunning {
@@ -139,6 +142,21 @@ struct MasterError: LocalizedError {
                     catch { throw MasterError("Joint Bob sent a reply this companion couldn't read. Reopen Bob Master from Settings.") }
                     if let error = response.error { throw MasterError(error) }
                     if let progress = response.progress { onProgress(progress); continue }
+                    if let step = response.earlyStep {
+                        guard value.op == "plan", let config = response.config, let onStep,
+                              ["open", "browser", "bob"].contains(step.kind), step.goal == nil else {
+                            await Self.stop(process)
+                            throw MasterError("Unexpected early action from Joint Bob.")
+                        }
+                        do {
+                            try Task.checkCancellation()
+                            try await onStep(step, config)
+                        } catch {
+                            await Self.stop(process)
+                            throw error
+                        }
+                        continue
+                    }
                     return response
                 }
                 if pending.count > 1_048_576 {

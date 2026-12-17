@@ -10,7 +10,7 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
   const pool = "ed8083bd-9546-4570-9e40-2ff1f1282598";
   const secret = "3fc256ea-3794-4ba7-9d7d-3790cb7a0ed8";
   const model = { harnessId: "pi", provider: "ollama", id: "qwen", label: "Qwen", thinkingLevels: ["low", "high"] };
-  await page.route("**/api/bob-master/sources", route => route.fulfill({ json: { sources: [
+  await page.route("**/api/bob-master/sources", async route => route.fulfill({ json: { ...await (await route.fetch()).json(), sources: [
     { type: "connection", id: connection, label: "My connection" },
     { type: "pool", id: pool, label: "My pool" },
   ], jevAccounts: [{ id: secret, label: "Saved Jev account" }] } }));
@@ -35,6 +35,20 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
   await page.getByTestId("login-submit-button").click();
   await waitInPage(page, async () => (await import("/app/state.js")).state.preferencesLoaded);
   await page.getByTestId("settings-open-button").click();
+  await page.getByTestId("settings-tab-secrets").click();
+  await page.getByTestId("secret-type-select").click();
+  await page.getByTestId("secret-type-select-search").fill("Realtime");
+  await page.getByTestId("secret-type-select-option").filter({ hasText: "OpenAI Realtime" }).click();
+  await page.getByTestId("secret-account-add-button").click();
+  assert.equal(await page.getByTestId("secret-variable-name-input").inputValue(), "OPENAI_REALTIME_API_KEY");
+  await page.getByTestId("secret-account-label-input").fill("Saved Realtime account");
+  await page.getByTestId("secret-variable-value-input").fill("synthetic-test-value");
+  const created = page.waitForResponse(r => r.url().endsWith("/api/secrets/accounts") && r.request().method() === "POST");
+  await page.getByTestId("secret-account-save-button").click();
+  const { account } = await (await created).json();
+  assert.equal(account.provider, "openai-realtime");
+  assert.deepEqual(account.variables, [{ name: "OPENAI_REALTIME_API_KEY", kind: "value", configured: true }]);
+  await page.getByTestId("secret-account-dialog").waitFor({ state: "hidden" });
   await page.getByTestId("settings-tab-bob-master").click();
   const panel = page.getByTestId("settings-panel-bob-master");
   await panel.locator("#master-save:enabled").waitFor();
@@ -105,4 +119,18 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
   await page.getByTestId("settings-tab-bob-master").click();
   await panel.locator("#master-save:enabled").waitFor();
   assert.equal(await panel.locator("#master-decision-secret").inputValue(), secret);
+  await panel.locator("#master-planner-provider").selectOption("openai-realtime");
+  await panel.locator("#master-planner-secret").selectOption({ label: "Saved Realtime account" });
+  await panel.locator("#master-realtime-model").selectOption("gpt-realtime");
+  assert.equal(await panel.locator("#master-planner-keyEnv").isVisible(), false);
+  const live = page.waitForResponse(r => r.url().endsWith("/api/bob-master/settings") && r.request().method() === "PUT");
+  await panel.getByRole("button", { name: "Save settings" }).click();
+  assert.deepEqual((await (await live).json()).settings.planner, { provider: "openai-realtime", model: "gpt-realtime", secretAccountId: account.id });
+  await page.getByTestId("settings-tab-voice").click();
+  await page.getByTestId("settings-tab-bob-master").click();
+  await panel.locator("#master-save:enabled").waitFor();
+  assert.equal(await panel.locator("#master-planner-secret").inputValue(), account.id);
+  assert.equal(await panel.locator("#master-realtime-model").inputValue(), "gpt-realtime");
+  await panel.locator("#master-planner-provider").selectOption("joint-bob");
+  assert.equal(await panel.locator("#master-planner-secret").isVisible(), false);
 });

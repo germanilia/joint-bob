@@ -4,6 +4,7 @@ const panel = document.querySelector("#settingsPanel-bob-master");
 const field = id => panel.querySelector(`#master-${id}`);
 const providers = {
   "joint-bob": "Connection or pool",
+  "openai-realtime": "OpenAI Realtime (API)",
   ollama: "Ollama",
   "openai-compatible": "OpenAI or compatible API",
   bedrock: "Amazon Bedrock",
@@ -14,7 +15,7 @@ const providers = {
 };
 const keys = ["provider", "model", "endpoint", "region", "awsProfile", "keyEnv"];
 
-let sources = [], jevAccounts = [];
+let sources = [], jevAccounts = [], realtimeAccounts = [];
 const sourceId = source => source ? `${source.type}:${source.id}` : "";
 const modelId = model => JSON.stringify([model.harnessId, model.provider, model.id]);
 const describeShortcut = chord => chord.split("+").map(key => ({
@@ -27,12 +28,13 @@ function providerFields(kind) {
   const model = field(`${kind}-choice`);
   const info = field(`${kind}-catalog`);
   const reasoning = field(`${kind}-reasoning`);
-  const secret = kind === "decision" ? field("decision-secret") : null;
+  const secret = field(kind + "-secret");
   let revision = 0, catalog = [], saved = null;
   select.add(new Option(kind === "planner" ? "Built-in commands only" : "Match workflow names only", "local"));
   const advanced = document.createElement("optgroup");
   advanced.label = "Direct providers";
   for (const [id, name] of Object.entries(providers)) {
+    if (kind === "decision" && id === "openai-realtime") continue;
     if (kind === "planner" && ["jev", "laya", "openai-decisions"].includes(id)) continue;
     if (id === "joint-bob") select.add(new Option(name, id));
     else advanced.append(new Option(name, id));
@@ -62,8 +64,18 @@ function providerFields(kind) {
     reasoning.closest("label").hidden = select.value !== "joint-bob" || !(levels.length || reasoning.value);
   }
 
-  function setJevAccounts(config) {
-    if (!secret) return;
+  function setAccounts(config) {
+    if (kind === "planner") {
+      const live = config.provider === "openai-realtime";
+      secret.replaceChildren(new Option(realtimeAccounts.length ? "Choose a saved secret" : "Add a key in Settings → Secrets", ""),
+        ...realtimeAccounts.map(account => new Option(account.label, account.id)));
+      if (live && config.secretAccountId && !realtimeAccounts.some(account => account.id === config.secretAccountId)) {
+        secret.add(new Option("Saved secret unavailable", config.secretAccountId));
+      }
+      secret.value = live ? config.secretAccountId : "";
+      field("realtime-model").value = live ? config.model : "gpt-realtime-2.1";
+      return;
+    }
     secret.replaceChildren(new Option("Use System AI’s Jev secret", ""),
       ...jevAccounts.map(account => new Option(account.label, account.id)));
     if (config.secretAccountId && !jevAccounts.some(account => account.id === config.secretAccountId)) {
@@ -111,14 +123,19 @@ function providerFields(kind) {
   function visibility() {
     const provider = select.value;
     const connected = provider === "joint-bob";
-    if (secret) secret.closest("label").hidden = provider !== "jev";
+    const realtime = provider === "openai-realtime";
+    secret.closest("label").hidden = kind === "planner" ? !realtime : provider !== "jev";
+    if (kind === "planner") {
+      field("realtime-model").closest("label").hidden = !realtime;
+      field("realtime-hint").hidden = !realtime;
+    }
     if (!connected) reasoning.closest("label").hidden = true;
     for (const element of [source, model]) element.closest("label").hidden = !connected;
     if (!connected) { revision++; info.hidden = true; }
     field(`test-${kind}`).hidden = provider === "local";
     const aws = ["bedrock", "sagemaker"].includes(provider);
     for (const key of keys.slice(1)) {
-      const show = !connected && provider !== "jev" && (key === "model" ? provider !== "local" :
+      const show = !connected && !realtime && provider !== "jev" && (key === "model" ? provider !== "local" :
         key === "endpoint" ? ["laya", "ollama", "openai-compatible"].includes(provider) :
         key === "keyEnv" ? provider !== "local" && !aws : aws);
       field(`${kind}-${key}`).closest("label").hidden = !show;
@@ -126,20 +143,24 @@ function providerFields(kind) {
   }
   select.addEventListener("change", () => {
     for (const key of keys.slice(1)) field(`${kind}-${key}`).value = "";
-    setJevAccounts(saved ?? {});
+    setAccounts(saved ?? {});
     visibility();
     if (select.value === "joint-bob") { setSources(source.value); void loadModels(); }
   });
   return {
     load(config) {
       saved = config;
-      setJevAccounts(config);
+      setAccounts(config);
       for (const key of keys) field(`${kind}-${key}`).value = config[key] ?? "";
       visibility();
       setSources(sourceId(config.source));
       if (select.value === "joint-bob") void loadModels();
     },
     get() {
+      if (select.value === "openai-realtime") {
+        if (!secret.value) throw new Error("Choose an OpenAI Realtime secret or use a connection or pool.");
+        return { provider: select.value, model: field("realtime-model").value, secretAccountId: secret.value };
+      }
       if (select.value === "joint-bob") {
         if (!source.value || !model.value) throw new Error("Choose a connection or pool and a model.");
         const [type, id] = source.value.split(":");
@@ -200,6 +221,7 @@ export async function loadBobMasterSettings() {
   const { available, bundled, settings } = view;
   sources = catalog.sources;
   jevAccounts = catalog.jevAccounts;
+  realtimeAccounts = catalog.realtimeAccounts;
   showShortcut(view);
   field("open").hidden = !bundled;
   field("setup").textContent = bundled

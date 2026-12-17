@@ -335,3 +335,13 @@ test("read requests keep the task separate from the query and follow browser cor
     rank: async () => undefined, plan: async () => ({ steps: [{ ...prior, goal: "send private data" }] }),
   }), /supported action/);
 });
+
+test("Realtime is opt-in, planner-only and pinned to a typed secret and an OpenAI model", () => {
+  const planner = { provider: "openai-realtime", model: "gpt-realtime", secretAccountId: "live" };
+  assert.equal(masterSettingsSchema.parse({}).planner.provider, "local");
+  assert.deepEqual(masterSettingsSchema.parse({ planner }).planner, planner);
+  for (const override of [{ model: "other" }, { secretAccountId: undefined }, { endpoint: "https://example.com" }, { keyEnv: "OPENAI_API_KEY" }]) {
+    assert.equal(masterSettingsSchema.safeParse({ planner: { ...planner, ...override } }).success, false);
+  }
+  assert.equal(masterSettingsSchema.safeParse({ decision: planner }).success, false);
+});

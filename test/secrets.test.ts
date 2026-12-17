@@ -661,3 +661,19 @@ test("an OpenAI key comes only from an attached OpenAI account", async () => {
     assert.deepEqual(secrets.openAiKey("project-a"), { key: "typed-key" });
   });
 });
+
+test("Realtime picker only lists matching available machine secrets and resolves them by ID", async () => {
+  await withSecrets("master-realtime", async secrets => {
+    const provider = "openai-realtime" as const;
+    const variables = [{ name: "OPENAI_REALTIME_API_KEY", kind: "value" as const, value: "fixture-live" }];
+    const key = await secrets.saveSecretAccount({ label: "Voice planner", provider, variables });
+    const project = await secrets.saveSecretAccount({ label: "Project only", provider, projectId: "project-a", variables });
+    const custom = await secrets.saveSecretAccount({ label: "Other", provider: "custom", variables });
+    assert.deepEqual(secrets.realtimeAccounts(), [{ id: key.id, label: "Voice planner" }]);
+    assert.equal(secrets.realtimeCredential(key.id), "fixture-live");
+    for (const id of [custom.id, project.id]) assert.throws(() => secrets.realtimeCredential(id), /unavailable/);
+    await assert.rejects(secrets.saveSecretAccount({ label: "Invalid", provider, variables: [{ ...variables[0], name: "OPENAI_API_KEY" }] }), /matching API key/);
+    await secrets.deleteSecretAccount(key.id);
+    assert.throws(() => secrets.realtimeCredential(key.id), /unavailable/);
+  });
+});

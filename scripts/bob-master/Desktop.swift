@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 import CryptoKit
 
-struct Step: Codable {
+struct Step: Codable, Equatable {
     let kind, target: String
     let control, value, ifMissing: String?
     enum Browser: String, Codable, CaseIterable {

@@ -107,3 +107,119 @@ test("connection and pool output completes on the first whole object and cancels
   assert.deepEqual(result, { steps: [{ kind: "open", target: "Notes" }] });
   await assert.rejects(streamMasterAnswer(() => new Promise<never>(() => {}), AbortSignal.timeout(100)), /timeout/i);
 });
+
+test("streamed plan runs the first complete step while a second step is still arriving", async () => {
+  const { resolveMasterRequest, masterSettingsSchema } = await import("../src/bob-master/core.js");
+  const early: unknown[] = [];
+  let release!: () => void;
+  const first = new Promise<void>(resolve => { release = resolve; });
+  const server = createServer(async (req, res) => {
+    const body = await input(req);
+    assert.equal(body.stream, true);
+    assert.equal(body.format, undefined);
+    res.setHeader("Content-Type", "application/x-ndjson");
+    function send(content: string) { res.write(JSON.stringify({ message: { content } }) + "\n"); }
+    send('{"step":{"kind":"open","target":"No');
+    send('tes"}}\n{"step":{"kind":"open","target":"Cal');
+    await first;
+    send('endar"}}\n{"done":true}');
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  try {
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    const planner = { provider: "ollama", model: "test", endpoint: "http://127.0.0.1:" + address.port };
+    const result = await resolveMasterRequest("Bring up Notes followed by Calendar", masterSettingsSchema.parse({ planner }),
+      [], undefined, AbortSignal.timeout(3000), undefined, [], undefined, undefined, step => {
+        early.push(step);
+        if (early.length === 1) release();
+      });
+    assert.deepEqual(early, [{ kind: "open", target: "Notes" }, { kind: "open", target: "Calendar" }]);
+    assert.deepEqual(result.steps, early);
+  } finally { release(); server.closeAllConnections(); server.close(); await once(server, "close"); }
+});
+
+test("a subscription streams individual objects and cannot revise an already issued step", async () => {
+  const { streamMasterAnswer } = await import("../src/bob-master/connections.js");
+  const { ModelOutput } = await import("../src/bob-master/output.js");
+  const seen: unknown[] = [];
+  const first = '{"step":{"kind":"open","target":"Notes"}}';
+  const result = await streamMasterAnswer(async onText => {
+    onText(first);
+    assert.equal(seen.length, 1);
+    onText(first + '\n{"step":{"kind":"open","target":"Books"}}\n{"done":true}');
+    return new Promise<never>(() => {});
+  }, AbortSignal.timeout(2000), new ModelOutput(step => seen.push(step)));
+  assert.equal(seen.length, 2);
+  assert.deepEqual(result, { steps: seen });
+  const output = new ModelOutput(() => {});
+  output.read(first);
+  assert.throws(() => output.read(first.replace("Notes", "Books")), /changed/);
+});
+
+test("Realtime WebSocket uses text only, accepts split deltas and stops on cancellation", async () => {
+  const { WebSocket, WebSocketServer } = await import("ws");
+  const { realtimeAnswer } = await import("../src/bob-master/realtime.js");
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const url = "ws://127.0.0.1:" + address.port;
+  server.on("connection", client => {
+    client.send(JSON.stringify({ type: "session.created" }));
+    client.once("message", data => {
+      const event = JSON.parse(data.toString());
+      assert.equal(event.type, "response.create");
+      assert.deepEqual(event.response.output_modalities, ["text"]);
+      assert.deepEqual(event.response.input, []);
+      if (event.response.instructions === "cancel") return;
+      for (const delta of ['{"reply":"re', 'ady"}']) client.send(JSON.stringify({ type: "response.output_text.delta", delta }));
+    });
+  });
+  try {
+    assert.deepEqual(await realtimeAnswer(new WebSocket(url), "hello", AbortSignal.timeout(2000)), { reply: "ready" });
+    await assert.rejects(realtimeAnswer(new WebSocket(url), "cancel", AbortSignal.timeout(100)), /timeout/i);
+  } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
+});
+
+test("early actions reject invented targets, duplicates and commands requiring observations", async () => {
+  const { resolveMasterRequest, masterSettingsSchema } = await import("../src/bob-master/core.js");
+  const config = masterSettingsSchema.parse({ planner: { provider: "ollama", model: "test" } });
+  const open = { kind: "open", target: "Notes" };
+  for (const invalid of [
+    { kind: "shortcut", target: "Save" }, { kind: "open", target: "Note" }, open,
+    { kind: "browser", target: "https://example.org/" },
+    { kind: "operate", target: "com.test.Notes", goal: "save" },
+  ]) {
+    const early: unknown[] = [];
+    await assert.rejects(resolveMasterRequest("Bring up Notes followed by Calendar", config, [], {
+      rank: rankCandidates,
+      plan: async (_, prompt, __, ___, onStep) => {
+        assert.match(prompt, /one JSON object per line/);
+        onStep!(open);
+        onStep!(invalid);
+        return { steps: [open, invalid] };
+      },
+    }, undefined, undefined, [], undefined, undefined, step => early.push(step)), /supported action/);
+    assert.deepEqual(early, [open]);
+  }
+});
+
+test("interruption or truncated streams never replay an issued step or run a partial one", async () => {
+  const { streamMasterAnswer } = await import("../src/bob-master/connections.js");
+  const { ModelOutput } = await import("../src/bob-master/output.js");
+  const stop = new AbortController();
+  const issued: unknown[] = [];
+  const first = '{"step":{"kind":"open","target":"Notes"}}';
+  const partial = first + '\n{"step":{"kind":"open","target":"B';
+  await assert.rejects(streamMasterAnswer(async onText => {
+    onText(partial);
+    stop.abort();
+    onText(partial + 'ooks"}}\n{"done":true}');
+    return { answer: first };
+  }, stop.signal, new ModelOutput(step => issued.push(step))), { name: "AbortError" });
+  assert.deepEqual(issued, [{ kind: "open", target: "Notes" }]);
+  const output = new ModelOutput(() => {});
+  assert.throws(() => output.finish(partial), /complete action/);
+  assert.throws(() => output.read(first + '\n{"steps":[]}'), /mixed/);
+});

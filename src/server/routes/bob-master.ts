@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { realtimeAccounts } from "../../secrets.js";
 import { masterJevAccounts } from "../../bob-master/providers.js";
 import { masterSources, masterSourceModels } from "../../bob-master/connections.js";
 import { fileURLToPath } from "node:url";
@@ -32,7 +33,7 @@ app.get("/api/bob-master/settings", requireAdmin, (_request, response) => {
 });
 
 app.get("/api/bob-master/sources", requireAdmin, (_request, response) => {
-  response.json({ sources: masterSources(), jevAccounts: masterJevAccounts() });
+  response.json({ sources: masterSources(), jevAccounts: masterJevAccounts(), realtimeAccounts: realtimeAccounts() });
 });
 
 app.get("/api/bob-master/models", requireAdmin, async (request, response) => {

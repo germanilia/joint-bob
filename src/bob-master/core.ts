@@ -48,7 +48,7 @@ const workflowSchema = z.strictObject({
 });
 const keyNames = z.enum(["OPENAI_API_KEY", "TYPESAFE_API_KEY", "TYPESAFE_AI_API_KEY", "BOB_MASTER_API_KEY", "BOB_MASTER_DECISION_API_KEY"]);
 const providerSchema = z.strictObject({
-  provider: z.enum(["joint-bob", "local", "ollama", "openai-compatible", "bedrock", "sagemaker", "jev", "laya", "openai-decisions"]),
+  provider: z.enum(["joint-bob", "openai-realtime", "local", "ollama", "openai-compatible", "bedrock", "sagemaker", "jev", "laya", "openai-decisions"]),
   source: z.strictObject({ type: z.enum(["connection", "pool"]), id: z.uuid() }).optional(),
   harnessId: z.enum(["pi", "claude", "codex", "kiro", "antigravity"]).optional(),
   modelProvider: label.optional(),
@@ -62,7 +62,11 @@ const providerSchema = z.strictObject({
 }).superRefine((config, context) => {
   const fail = (path: string, message: string) => context.addIssue({ code: "custom", path: [path], message });
   if (config.thinkingLevel && config.provider !== "joint-bob") fail("thinkingLevel", "Choose reasoning effort on a saved connection or pool");
-  if (config.secretAccountId && (config.provider !== "jev" || config.keyEnv)) fail("secretAccountId", "Choose one Jev credential source");
+  if (config.provider === "openai-realtime") {
+    if (!config.secretAccountId) fail("secretAccountId", "Choose an OpenAI Realtime secret");
+    if (!config.model || !["gpt-realtime-2.1", "gpt-realtime-2", "gpt-realtime", "gpt-realtime-mini"].includes(config.model)) fail("model", "Choose a Realtime model");
+    if (config.keyEnv || config.endpoint || config.source) fail("provider", "Realtime uses the selected secret and the OpenAI endpoint");
+  } else if (config.secretAccountId && (config.provider !== "jev" || config.keyEnv)) fail("secretAccountId", "Choose one Jev credential source");
   if (config.provider === "joint-bob" && !(config.source && config.harnessId && config.modelProvider && config.model)) fail("model", "Choose a connection or pool and a model");
   if (["ollama", "openai-compatible", "bedrock", "sagemaker"].includes(config.provider) && !config.model) fail("model", "Enter a model ID or SageMaker endpoint name");
   if (["bedrock", "sagemaker"].includes(config.provider) && !config.region) fail("region", "Enter an AWS region");
@@ -103,6 +107,7 @@ export const masterSettingsSchema = z.strictObject({
   if (new Set(Object.values(config.shortcuts)).size !== 3) {
     context.addIssue({ code: "custom", path: ["shortcuts"], message: "Use a different shortcut for each action" });
   }
+  if (config.decision.provider === "openai-realtime") context.addIssue({ code: "custom", path: ["decision"], message: "Realtime is a planning provider" });
   if (["jev", "laya", "openai-decisions"].includes(config.planner.provider)) {
     context.addIssue({ code: "custom", path: ["planner"], message: "Choose a model that can generate a plan" });
   }
@@ -348,8 +353,15 @@ function desktopTarget(text: string, apps: z.infer<typeof desktopAppsSchema>, la
   if (/^(search for|look for|find|press|click|select) /.test(command) && !/\b(in|on|using|with) (?!there\b)/.test(command)) return lastApp;
 }
 
-const plannerRules = `Respond with one JSON object containing reply and/or ordered steps.
-Use only these actions: {"kind":"open","target":"installed app name"}, {"kind":"bob","target":"home"} (or control-center, new-conversation, running-conversations, bob-master-settings).
+const streamRules = `For independent app launches, supplied browser destinations and Bob views, emit one JSON object per line without Markdown.
+Example for a request to open Notes and Calendar:
+{"step":{"kind":"open","target":"Notes"}}
+{"step":{"kind":"open","target":"Calendar"}}
+{"done":true}
+Each step executes immediately. Only emit distinct steps explicitly requested in the current request.
+For work inside an app, instead return a single {"steps":[{"kind":"operate","target":"allowed bundle ID","goal":"user request"}]}.
+For a question or clarification, return a single {"reply":"answer"}. Never mix formats.`;
+const plannerRules = `Use only these actions: {"kind":"open","target":"installed app name"}, {"kind":"bob","target":"home"} (or control-center, new-conversation, running-conversations, bob-master-settings).
 For browser navigation, copy the matching complete object from browserActions. It opens the requested site directly. Do not invent destinations or use app launch as a substitute.
 For any task inside a native app, return one {"kind":"operate","target":"allowed bundle ID","goal":"user request"}.
 The executor can inspect the current controls, read labels and text, act and verify. Do not guess labels or ask the user to list them.
@@ -361,6 +373,7 @@ export async function resolveMasterRequest(
   request: string, config: MasterSettings, history: z.infer<typeof historySchema> = [],
   services?: { plan: typeof askPlanner; rank: typeof rankCandidates }, signal?: AbortSignal, lastBrowser?: BrowserStep,
   apps: z.infer<typeof desktopAppsSchema> = [], lastApp?: string, progress?: (message: string) => void,
+  onStep?: (step: Step) => void,
 ): Promise<z.infer<typeof replySchema>> {
   const withValue = /^(.+?) with (.+)$/is.exec(request.trim());
   const text = withValue && /^(?:run|start) /i.test(spokenCommand(withValue[1]))
@@ -410,11 +423,8 @@ export async function resolveMasterRequest(
   const plan = services?.plan ?? (await import("./providers.js")).askPlanner;
   const browserActions = requestedWebsites(text);
   progress?.("Waiting for " + (config.planner.model || config.planner.provider) + "…");
-  const result = await plan(config.planner, `${plannerRules}\n${JSON.stringify({ request: text, history, browserActions, desktopApps, allowedApps })}`, signal, true);
-  const parsed = replySchema.safeParse(result);
   const unsupported = "The model could not turn that request into a supported action. Try a shorter command.";
-  if (!parsed.success) throw new Error(unsupported);
-  for (const step of parsed.data.steps ?? []) {
+  function validate(step: Step) {
     if (step.kind === "exportLinks" || step.kind === "shortcut" || step.kind === "inbox" || step.kind === "readWindow") throw new Error(unsupported);
     if (step.kind === "browser" && !browserActions.some(option =>
       option.kind === "browser" && option.target === step.target && option.browser === step.browser && option.goal === step.goal)) throw new Error(unsupported);
@@ -424,6 +434,29 @@ export async function resolveMasterRequest(
       throw new Error(`Access to ${step.target} must be enabled in Settings → Bob Master.`);
     }
   }
+  const streaming = onStep && ["joint-bob", "openai-compatible", "ollama", "openai-realtime"].includes(config.planner.provider);
+  const issued = new Set<string>();
+  function send(raw: unknown) {
+    signal?.throwIfAborted();
+    const checked = stepSchema.safeParse(raw);
+    if (!checked.success) throw new Error(unsupported);
+    const step = checked.data;
+    const words = " " + command.replace(/[,!?]/g, " ") + " ";
+    const explicit = step.kind === "open" && words.includes(" " + normalize(step.target) + " ")
+      || step.kind === "browser" && !step.goal
+      || step.kind === "bob" && /\bbob\b/.test(command);
+    const key = JSON.stringify(step).toLowerCase();
+    if (!explicit || issued.has(key)) throw new Error(unsupported);
+    validate(step);
+    issued.add(key);
+    onStep!(step);
+  }
+  const format = streaming ? streamRules : "Respond with one JSON object containing reply and/or ordered steps.";
+  const context = JSON.stringify({ request: text, history, browserActions, desktopApps, allowedApps });
+  const result = await plan(config.planner, `${format}\n${plannerRules}\n${context}`, signal, true, streaming ? send : undefined);
+  const parsed = replySchema.safeParse(result);
+  if (!parsed.success) throw new Error(unsupported);
+  for (const step of parsed.data.steps ?? []) validate(step);
   const task = parsed.data.steps?.find(step => step.kind === "operate");
   if (task) {
     if (parsed.data.steps?.length !== 1) throw new Error("Ask for one app at a time or save a workflow.");

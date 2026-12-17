@@ -1,3 +1,5 @@
+import { ModelOutput } from "./output.js";
+import { askRealtime } from "./realtime.js";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,7 +13,7 @@ import { systemAiSettings } from "../system-ai-config.js";
 import { systemDecisionKey } from "../system-ai.js";
 
 export interface ProviderConfig {
-  provider: "joint-bob" | "local" | "ollama" | "openai-compatible" | "bedrock" | "sagemaker" | "jev" | "laya" | "openai-decisions";
+  provider: "joint-bob" | "openai-realtime" | "local" | "ollama" | "openai-compatible" | "bedrock" | "sagemaker" | "jev" | "laya" | "openai-decisions";
   source?: MasterSource;
   harnessId?: HarnessId;
   modelProvider?: string;
@@ -70,8 +72,7 @@ function credential(config: ProviderConfig): string | undefined {
   return required ? key : undefined;
 }
 
-// One action per model turn. Only hand a complete JSON object to the schema validator.
-async function streamedAction(reader: ReadableStreamDefaultReader<Uint8Array>, ollama: boolean) {
+async function streamedAction(reader: ReadableStreamDefaultReader<Uint8Array>, ollama: boolean, output: ModelOutput) {
   const decoder = new TextDecoder();
   let pending = "", content = "", bytes = 0;
   try {
@@ -91,16 +92,15 @@ async function streamedAction(reader: ReadableStreamDefaultReader<Uint8Array>, o
         const part = ollama ? event.message?.content : event.choices?.[0]?.delta?.content;
         if (!part) continue;
         content += part;
-        if (!content.trimEnd().endsWith("}")) continue;
-        try { return JSON.parse(content); }
-        catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+        const value = output.read(content);
+        if (value !== undefined) return value;
       }
     }
     throw new Error("The model did not stream a complete action.");
   } finally { await reader.cancel(); }
 }
 
-async function post(config: ProviderConfig, url: string, body: object, signal?: AbortSignal, streamAction = false): Promise<unknown> {
+async function post(config: ProviderConfig, url: string, body: object, signal?: AbortSignal, streamAction = false, output?: ModelOutput): Promise<unknown> {
   const apiKey = credential(config);
   const deadline = AbortSignal.timeout(timeout);
   const response = await fetch(url, {
@@ -115,10 +115,8 @@ async function post(config: ProviderConfig, url: string, body: object, signal?: 
   if (!response.body) throw new Error("The model provider returned an empty response.");
   const reader = response.body.getReader(), chunks: Uint8Array[] = [];
   const mime = response.headers.get("content-type") ?? "";
-  if (streamAction && /event-stream|ndjson/.test(mime)) {
-    const value = await streamedAction(reader, config.provider === "ollama");
-    const message = { content: JSON.stringify(value) };
-    return config.provider === "ollama" ? { message } : { choices: [{ message }] };
+  if (streamAction && output && /event-stream|ndjson/.test(mime)) {
+    return streamedAction(reader, config.provider === "ollama", output);
   }
   let length = 0;
   for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
@@ -129,7 +127,12 @@ async function post(config: ProviderConfig, url: string, body: object, signal?: 
     }
     chunks.push(chunk.value);
   }
-  return parsedJson(Buffer.concat(chunks).toString("utf8"));
+  const result = parsedJson(Buffer.concat(chunks).toString("utf8"));
+  if (!output) return result;
+  const content = config.provider === "ollama"
+    ? z.object({ message: z.object({ content: z.string() }) }).parse(result).message.content
+    : chatResponse.parse(result).choices[0].message.content;
+  return output.finish(content);
 }
 
 async function askAws(config: ProviderConfig, prompt: string, signal?: AbortSignal): Promise<unknown> {
@@ -159,22 +162,24 @@ async function askAws(config: ProviderConfig, prompt: string, signal?: AbortSign
   }
 }
 
-export async function askPlanner(config: ProviderConfig, prompt: string, signal?: AbortSignal, streamAction = false): Promise<unknown> {
-  const text = `${prompt}\nReturn one valid JSON value, without Markdown.`;
+export async function askPlanner(config: ProviderConfig, prompt: string, signal?: AbortSignal, streamAction = false, onStep?: (step: unknown) => void): Promise<unknown> {
+  const output = new ModelOutput(onStep);
+  const text = onStep ? prompt : `${prompt}\nReturn one valid JSON value, without Markdown.`;
   if (config.provider === "joint-bob") {
     if (!config.source || !config.harnessId || !config.modelProvider || !config.model) throw new Error("Choose a connection or pool and a model.");
     const { runMasterModel } = await import("./connections.js");
-    return runMasterModel(config.source, { harnessId: config.harnessId, provider: config.modelProvider, id: config.model }, text, signal, config.thinkingLevel);
+    return runMasterModel(config.source, { harnessId: config.harnessId, provider: config.modelProvider, id: config.model }, text, signal, config.thinkingLevel, output);
+  }
+  if (config.provider === "openai-realtime" && config.model && config.secretAccountId) {
+    return askRealtime(config.model, config.secretAccountId, text, output, signal);
   }
   const messages = [{ role: "user", content: text }];
   if (config.provider === "bedrock" || config.provider === "sagemaker") return askAws(config, text, signal);
   if (config.provider === "ollama" && config.model) {
-    const result = await post(config, urlFor(config.endpoint ?? "http://127.0.0.1:11434", "/api/chat"), { model: config.model, messages, format: "json", stream: streamAction }, signal, streamAction);
-    return parsedJson(z.object({ message: z.object({ content: z.string() }) }).parse(result).message.content);
+    return post(config, urlFor(config.endpoint ?? "http://127.0.0.1:11434", "/api/chat"), { model: config.model, messages, format: onStep ? undefined : "json", stream: streamAction }, signal, streamAction, output);
   }
   if (config.provider === "openai-compatible" && config.model) {
-    const result = await post(config, urlFor(config.endpoint ?? "https://api.openai.com/v1", "/chat/completions"), { model: config.model, messages, stream: streamAction }, signal, streamAction);
-    return parsedJson(chatResponse.parse(result).choices[0].message.content);
+    return post(config, urlFor(config.endpoint ?? "https://api.openai.com/v1", "/chat/completions"), { model: config.model, messages, stream: streamAction }, signal, streamAction, output);
   }
   throw new Error("Configure a planning provider and its model.");
 }

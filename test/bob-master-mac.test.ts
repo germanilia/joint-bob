@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
@@ -53,6 +54,15 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
     const calls: Snapshot[] = [];
     const server = createServer(async (req, res) => {
       const body = JSON.parse(await text(req));
+      if (body.messages[0].content.includes("Bring up Notes followed by Calendar")) {
+        res.setHeader("Content-Type", "application/x-ndjson");
+        res.write(JSON.stringify({ message: { content: '{"step":{"kind":"open","target":"Notes"}}\n' } }) + "\n");
+        const marker = join(resolveDataDirectory(), "early.txt");
+        for (let i = 0; i < 200 && !existsSync(marker); i++) await new Promise(resolve => setTimeout(resolve, 10));
+        assert.ok(existsSync(marker), "The Mac must receive the first action before the model finishes");
+        res.end(JSON.stringify({ message: { content: '{"step":{"kind":"open","target":"Calendar"}}\n{"done":true}' } }) + "\n");
+        return;
+      }
       const snapshot = JSON.parse(body.messages[0].content.split("\n")[1]);
       if (snapshot.page) {
         assert.deepEqual(snapshot.linkTitles, ["Orchid guide"]);

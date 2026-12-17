@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.378.40 — 2026-12-17
+
+- Bob Master can open apps, websites and Bob views as each complete action arrives from a streaming planner. Subscription connections and pools work without a Realtime key.
+- Added an optional OpenAI Realtime text planner with a saved model and secret picker. Add the new OpenAI Realtime secret in Settings → Secrets. API billing is separate.
+
 ## 2.378.39 — 2026-12-17
 
 - Bob Master routes more spoken app commands locally. Supported planners can return a complete plan before the stream closes. The panel shows which stage is waiting.

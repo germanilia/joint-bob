@@ -122,20 +122,36 @@ import UniformTypeIdentifiers
         turn = Task { await handle(text) }
     }
 
+    private func desktop(_ config: MasterConfig?) -> Desktop {
+        Desktop(bobURL: bobURL, allowedApps: config?.allowedApps ?? [], allowAllApps: config?.allowAllApps == true,
+                readInbox: config?.readInbox == true, useVisibleOutlook: approvals.contains(.visibleOutlook))
+    }
+
     private func handle(_ text: String) async {
         defer { if !Task.isCancelled { turn = nil; busy = false } }
         do {
             let apps = await DesktopApp.available(config, text: text, lastApp: lastApp)
             try Task.checkCancellation()
             let request = MasterRequest(op: "plan", text: text, history: history, apps: apps, lastApp: lastApp, lastBrowser: lastBrowser)
-            let response = try await bridge.request(request) { if !Task.isCancelled { status = $0 } }
+            var issued: [Step] = []
+            var lines: [String] = []
+            let response = try await bridge.request(request, onStep: { [self] step, config in
+                status = step.progress
+                let line = try await self.desktop(config).execute(step, approve: approve)
+                try Task.checkCancellation()
+                issued.append(step)
+                lines.append(line)
+                result = lines.joined(separator: "\n")
+                lastBrowser = step.kind == "browser" ? step : nil
+                lastApp = nil
+                pageLinks.removeAll()
+            }, onProgress: { if !Task.isCancelled { status = $0 } })
             try Task.checkCancellation()
-            let desktop = Desktop(bobURL: bobURL, allowedApps: response.config?.allowedApps ?? [],
-                                  allowAllApps: response.config?.allowAllApps == true, readInbox: response.config?.readInbox == true,
-                                  useVisibleOutlook: approvals.contains(.visibleOutlook))
-            var lines = [response.reply].compactMap { $0 }
+            let desktop = self.desktop(response.config)
+            if let reply = response.reply { lines.append(reply) }
             var steps = response.steps ?? []
-            for (index, step) in steps.enumerated() {
+            guard steps.starts(with: issued) else { throw MasterError("The plan changed after an action ran. Stopped.") }
+            for (index, step) in steps.enumerated().dropFirst(issued.count) {
                 try Task.checkCancellation()
                 status = steps.count > 1 ? "\(index + 1) of \(steps.count) · \(step.progress)" : step.progress
                 if step.kind == "exportLinks" {
@@ -1078,7 +1094,7 @@ import UniformTypeIdentifiers
             try bridge.prepare()
             try await Task.sleep(for: .milliseconds(150))
             var progress: [String] = []
-            let reply = try await bridge.request(.init(op: "plan", text: "Open a browser")) { progress.append($0) }
+            let reply = try await bridge.request(.init(op: "plan", text: "Open a browser"), onProgress: { progress.append($0) })
             precondition(reply.reply == "Ready" && progress == ["Planning…"])
             try "cat >/dev/null; sleep 10 & wait".write(to: script, atomically: true, encoding: .utf8)
             let started = ContinuousClock.now
