@@ -864,7 +864,7 @@ async function automaticCatalogue(connection: HarnessChatConnection, id: Harness
 
 async function automaticPoolCatalogue(connection: HarnessChatConnection, pool: TurnSubscriptionPool, provider: string, localId: string, entirePiProfile: boolean) {
   const { harnessId: id } = pool;
-  const members = pool.candidates.filter(member => (!member.poolOwnerNodeId || member.poolOwnerNodeId === localId)
+  const members = pool.candidates.filter(member => (!member.poolOwnerNodeId || member.poolOwnerNodeId === localId || id === "claude" && member.provider === "claude")
     && (entirePiProfile ? member.provider === "pi"
       : member.provider === profileProviderForRuntime(provider, id) || id === "pi" && member.provider === "pi"));
   const catalogues = await Promise.allSettled(members.map(member => withPoolProfile(member, () =>

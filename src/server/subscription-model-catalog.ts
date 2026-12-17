@@ -5,6 +5,7 @@ import { claudeSubscriptionModels } from "../harnesses/claude/models.js";
 import { kiroSubscriptionModels } from "../harnesses/kiro/models.js";
 import { antigravityModelsFromOptions, probeAntigravity } from "../harnesses/antigravity/models.js";
 import { prepareAntigravityProfile } from "../antigravity-profiles/native.js";
+import { poolProfileContext } from "../provider-profiles/context.js";
 import { withClaudeProfile } from "../provider-profiles/execution.js";
 import { profileLoginState, projectProviderProfile } from "../provider-profiles/service.js";
 import { detectHarnessSubscription } from "../subscription-detection.js";
@@ -24,7 +25,11 @@ export async function nativeSubscriptionModels(engine: "claude" | "kiro" | "anti
     const home = profile ? await prepareAntigravityProfile(profile) : undefined;
     return antigravityModelsFromOptions(await probeAntigravity(os.tmpdir(), process.env, home)).map(model => ({ ...model, billing: "subscription" as const }));
   }
-  const signedIn = profile ? (await profileLoginState(profile)).signedIn
-    : (await detectHarnessSubscription(getHarness(engine))).status === "detected";
-  return signedIn ? (await withClaudeProfile(projectId, conversationId, claudeSubscriptionModels)).map(model => ({ ...model, billing: "subscription" as const })) : [];
+  // The cluster pool broker checks the grant and sign-in on the credential host.
+  if (!poolProfileContext()?.clusterId) {
+    const signedIn = profile ? (await profileLoginState(profile)).signedIn
+      : (await detectHarnessSubscription(getHarness(engine))).status === "detected";
+    if (!signedIn) return [];
+  }
+  return (await withClaudeProfile(projectId, conversationId, claudeSubscriptionModels)).map(model => ({ ...model, billing: "subscription" as const }));
 }
