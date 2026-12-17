@@ -716,18 +716,27 @@ app.post(["/api/cluster/sessions/force-prepare", "/api/cluster/v2/runtime/sessio
 
 async function forceLocalSessionOwnership(project: ProjectRecord, session: SessionSummary, localId: string, peers: ClusterPeer[], title: string, signal: AbortSignal) {
   const unavailable = new Set<string>();
+  const refused = new Map<string, string>();
   // Read every peer, including when this node is already the recorded owner.
   // The live runner can be a different machine from the recorded owner.
   await Promise.all(peers.map(async peer => {
     try {
       const query = new URLSearchParams({ engine: session.harnessId, sessionId: session.id });
       const reply = await runtimeFetch(`${peer.url}/api/cluster/sessions/ownership?${query}`, { signal: AbortSignal.timeout(TAKEOVER_PEER_TIMEOUT_MS) });
+      if (reply.status === 403) {
+        refused.set(peer.id, `Cannot check ownership on ${peer.name} (${reply.status})`);
+        return;
+      }
       if (!reply.ok) throw new Error(`Cannot check ownership on ${peer.name} (${reply.status})`);
       const remote = z.object({ ownership: ownershipSchema.nullable() }).parse(await reply.json()).ownership;
       if (remote) await receiveReplicationBatch({ events: [ownershipEvent(remote, peer.id)] });
     } catch (error) { if (!peerIsUnreachable(error)) throw error; unavailable.add(peer.id); }
   }));
   const expected = await getConversationOwnership(session.harnessId, session.id);
+  // An access refusal from the owner cannot stand in for its chance to veto.
+  const ownerRefusal = expected && refused.get(expected.ownerNodeId);
+  if (ownerRefusal) throw new ConversationTransferError(ownerRefusal);
+  for (const peerId of refused.keys()) unavailable.add(peerId);
   if (expected && expected.ownerNodeId !== localId) {
     const owner = peers.find(peer => peer.id === expected.ownerNodeId);
     if (!owner) throw new ConversationTransferError("The controlling node is no longer a project peer");
