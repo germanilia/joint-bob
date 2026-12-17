@@ -10,6 +10,7 @@ const browserName = z.enum(["safari", "chrome", "firefox", "edge", "brave"]);
 export const browserStepSchema = z.strictObject({
   kind: z.literal("browser"),
   browser: browserName.optional(),
+  goal: z.string().trim().min(1).max(6000).optional(),
   target: z.union([
     z.literal("default"), z.url({ protocol: /^https?$/ }).max(1000).refine(value => {
       const url = new URL(value);
@@ -168,12 +169,13 @@ function spokenCommand(text: string): string {
   return text.trim().replace(/[.!?]+$/, "").replace(/\s+/g, " ")
     .replace(/^(?:hey )?(?:bob master|master bob|bob)[, ]+/i, "")
     .replace(/^(?:no|actually|instead)[, ]+/i, "")
-    .replace(/^(?:(?:can|could|would|will) you|i (?:want|need|would like) you to|i['’]d like you to)[, ]+/i, "")
+    .replace(/^(?:(?:can|could|would|will) you|you (?:need to|have to|should)|i (?:want|need|would like) you to|i['’]d like you to)[, ]+/i, "")
     .replace(/^please[, ]+|,? please$/gi, "");
 }
 
 const browserPattern = /(?:(?:my|the|a) )?(?:(?:google |microsoft |mozilla )?(safari|chrome|firefox|edge|brave)(?: (?:web )?browser)?|(?:default |web )?browser)/i;
 const launchBrowser = new RegExp("^(?:open|launch|start) " + browserPattern.source + "(?:,? (?:and then |and |then )?|$)", "i");
+const changeBrowser = new RegExp("^(?:open (?:it|that) in|in|use|switch to) " + browserPattern.source + "(?: instead)?$", "i");
 const inBrowser = new RegExp("^(?:in|on|using) " + browserPattern.source + ",? ", "i");
 const usingBrowser = new RegExp(",? (?:in|on|using|with) " + browserPattern.source + "$", "i");
 
@@ -204,8 +206,27 @@ function searchAction(action: string, browser: string | undefined, prior?: Brows
 }
 
 function browserAction(phrase: string, prior?: BrowserStep): BrowserStep | undefined {
-  const correction = /^(?:open it in|in|use) (?:my )?(?:google )?(safari|chrome|firefox|edge|brave)(?: instead)?$/i.exec(phrase);
-  if (prior && correction) return browserStep(prior.target, correction[1]);
+  const correction = changeBrowser.exec(phrase);
+  if (correction) {
+    const step = browserStep(prior?.target ?? "default", correction[1]);
+    return prior?.goal ? { ...step, goal: prior.goal } : step;
+  }
+  if (prior && prior.target !== "default" && /^(?:read|show|list|summarize|compare) .*\b(?:this page|the page|the results|these results|those results)$/i.test(phrase)) {
+    return { ...prior, goal: phrase };
+  }
+  const read = /,? (?:and then|then|and) (?:show|list|summarize|read|compare|tell me|give me|report|get|find)\b/i.exec(phrase);
+  if (read && !/\bshow (?:(?:my|bob|the) )?(?:running (?:tasks|conversations)|control center)$/i.test(phrase)) {
+    const before = directSteps(phrase.slice(0, read.index), prior);
+    const step = before?.length === 1 ? before[0] : undefined;
+    if (step?.kind === "browser" && step.target !== "default") {
+      const suffix = usingBrowser.exec(phrase);
+      return { ...(suffix?.[1] ? browserStep(step.target, suffix[1]) : step), goal: phrase };
+    }
+  }
+  return navigationAction(phrase, prior);
+}
+
+function navigationAction(phrase: string, prior?: BrowserStep): BrowserStep | undefined {
   const prefix = launchBrowser.exec(phrase) ?? inBrowser.exec(phrase);
   if (prefix?.[0] === phrase) return browserStep("default", prefix[1]);
   const navigation = phrase.slice(prefix?.[0].length ?? 0);
@@ -233,6 +254,7 @@ function requestedWebsites(text: string): Step[] {
     const url = webAddress(token.replace(/,$/, ""));
     if (url) destinations.add(url);
   }
+  if (browser && !destinations.size) destinations.add("default");
   return Array.from(destinations, target => browserStep(target, browser));
 }
 
@@ -275,7 +297,7 @@ function directSteps(text: string, prior?: BrowserStep): Step[] | undefined {
   const parts = text.split(/,? (?:and then|then|and) (?=(?:open|launch|start|show|search|visit|run) )/i);
   // A single browser launch with a destination should open just one window.
   const single = browserAction(text, prior);
-  if (single && (parts.length === 1 || launchBrowser.test(text))) return [single];
+  if (single && (single.goal || parts.length === 1 || launchBrowser.test(text))) return [single];
   if (parts.length > 16) return;
   const steps: Step[] = [];
   for (const part of parts) {
@@ -320,7 +342,7 @@ function desktopTarget(text: string, apps: z.infer<typeof desktopAppsSchema>, la
   if (!named.length) named = apps.filter(({ name }) => appNames(name).some(matches));
   if (named.length === 1) return named[0].id;
   if (named.length || !lastApp || !apps.some(app => app.active && app.id === lastApp)) return;
-  if (/^(search for|look for|find) /.test(command) && !/\b(in|on|using|with) (?!there\b)/.test(command)) return lastApp;
+  if (/^(search for|look for|find|press|click|select) /.test(command) && !/\b(in|on|using|with) (?!there\b)/.test(command)) return lastApp;
 }
 
 const plannerRules = `Respond with one JSON object containing reply and/or ordered steps.
@@ -383,7 +405,7 @@ export async function resolveMasterRequest(
   for (const step of parsed.data.steps ?? []) {
     if (step.kind === "shortcut" || step.kind === "inbox" || step.kind === "readWindow") throw new Error(unsupported);
     if (step.kind === "browser" && !browserActions.some(option =>
-      option.kind === "browser" && option.target === step.target && option.browser === step.browser)) throw new Error(unsupported);
+      option.kind === "browser" && option.target === step.target && option.browser === step.browser && option.goal === step.goal)) throw new Error(unsupported);
     if (["press", "set", "expect"].includes(step.kind)) throw new Error(unsupported);
     if (step.kind === "operate" && !allowedApps.includes(step.target)) {
       if (config.allowAllApps) throw new Error("Access requires an installed, supported app. Say its name or bring its window forward.");

@@ -26,6 +26,7 @@ struct Step: Codable {
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
 
     var approvalQuestion: String {
+        if kind == "readPage" { return "Share page text from \(target) with this model? It may include private content." }
         if kind == "readWindow" { return "Read visible text in \(target) on this Mac? This may include private content. Nothing goes to a model." }
         if kind == "inspect" { return "Share labels and visible text from \(target) with these models for this task?" }
         if kind == "look" { return "Read \(target)’s window on this Mac and share recognized text with these models? Images stay on this Mac." }
@@ -238,22 +239,6 @@ struct SavedApprovals {
                 .contains(where: { $0.caseInsensitiveCompare(bundleID) == .orderedSame }) else {
             throw MasterError("This app is outside Bob Master's desktop controls.")
         }
-    }
-
-    func window(for bundleID: String) throws -> AXUIElement {
-        guard permits(bundleID) else { throw MasterError("Allow \(bundleID) in Settings → Bob Master first.") }
-        guard AXIsProcessTrusted() else { throw MasterError("Grant Bob Master Accessibility access in System Settings.") }
-        let applications = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-        guard applications.count == 1, let application = applications.first else {
-            throw MasterError("Open exactly one instance of \(bundleID) first.")
-        }
-        try Self.checkApp(bundleID, url: application.bundleURL)
-        let app = AXUIElementCreateApplication(application.processIdentifier)
-        AXUIElementSetMessagingTimeout(app, 0.15)
-        guard let window = try attribute(app, kAXFocusedWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID() else {
-            throw MasterError("No focused window found in \(bundleID).")
-        }
-        return unsafeBitCast(window, to: AXUIElement.self)
     }
 
     func attribute(_ element: AXUIElement, _ name: String) throws -> CFTypeRef? {

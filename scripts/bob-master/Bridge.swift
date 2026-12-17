@@ -31,6 +31,8 @@ struct MasterRequest: Encodable {
     var interaction: Interaction? = nil
     var lastApp: String? = nil
     var lastBrowser: Step? = nil
+    var page: [String]? = nil
+    var plannerKey: String? = nil
 }
 
 struct MasterError: LocalizedError {
@@ -104,7 +106,7 @@ struct MasterError: LocalizedError {
                 else { stream.continuation.yield(chunk) }
             }
             let deadline = Task {
-                do { try await Task.sleep(for: .seconds(["plan", "interact"].contains(value.op) ? 30 : 8)) }
+                do { try await Task.sleep(for: .seconds(["plan", "interact", "readPage"].contains(value.op) ? 30 : 8)) }
                 catch { return }
                 stream.continuation.finish(throwing: MasterError("Bob Master stopped waiting for Joint Bob. Try again."))
                 await Self.stop(process)

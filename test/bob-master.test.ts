@@ -289,3 +289,49 @@ test("a search follows the site just opened, including a saved browser action", 
   assert.deepEqual((await resolveMasterRequest("Open YouTube in Safari and search for AI news", withModels, [], noModels)).steps, steps);
   assert.deepEqual((await resolveMasterRequest("Search for AI news", withModels, [], noModels, undefined, youtube)).steps, steps);
 });
+
+test("a spoken browser correction continues the requested destination without a planner", async () => {
+  for (const [text, browser] of [
+    ["You need to use the Chrome browser.", "chrome"],
+    ["Actually, switch to Mozilla Firefox instead", "firefox"],
+    ["Open that in my Brave web browser", "brave"],
+    ["Use Microsoft Edge", "edge"],
+  ]) {
+    const target = "https://example.org/Reports?week=3";
+    const prior = { kind: "browser", browser: "safari", target } as const;
+    assert.deepEqual((await resolveMasterRequest(text, withModels, [], noModels, undefined, prior)).steps,
+      [{ kind: "browser", target, browser }], text);
+  }
+  assert.deepEqual((await resolveMasterRequest("You need to use the Chrome browser", withModels, [], noModels)).steps,
+    [{ kind: "browser", target: "default", browser: "chrome" }]);
+  const history = [{ role: "user" as const, text: "Search YouTube for macOS accessibility" }];
+  assert.deepEqual((await resolveMasterRequest("You need to use the Chrome browser", withModels, history, noModels)).steps,
+    [{ kind: "browser", target: "https://www.youtube.com/results?search_query=macOS+accessibility", browser: "chrome" }]);
+});
+
+test("read requests keep the task separate from the query and follow browser corrections", async () => {
+  for (const [command, target] of [
+    ["Search YouTube for macOS accessibility and show the videos and their view counts", "https://www.youtube.com/results?search_query=macOS+accessibility"],
+    ["Open YouTube and search for astronomy and list the results", "https://www.youtube.com/results?search_query=astronomy"],
+    ["Visit unfamiliar.example/Notes and summarize this page", "https://unfamiliar.example/Notes"],
+    ["Search Google for Swift and list the results", "https://www.google.com/search?q=Swift"],
+  ]) {
+    const first = await resolveMasterRequest(command, withModels, [], noModels);
+    assert.deepEqual(first.steps, [{ kind: "browser", target, goal: command }]);
+    const changed = await resolveMasterRequest("You need to use the Chrome browser", withModels,
+      [{ role: "user", text: command }], noModels);
+    assert.deepEqual(changed.steps, [{ kind: "browser", target, browser: "chrome", goal: command }]);
+  }
+  assert.deepEqual((await resolveMasterRequest("Open example.org then show my running tasks", withModels, [], noModels)).steps,
+    [{ kind: "browser", target: "https://example.org/" }, { kind: "bob", target: "running-conversations" }]);
+  const target = "https://unfamiliar.example/Notes";
+  const prior = { kind: "browser", target } as const;
+  const goal = "Read the results on this page";
+  assert.deepEqual((await resolveMasterRequest(goal, withModels, [], noModels, undefined, prior)).steps,
+    [{ ...prior, goal }]);
+  assert.deepEqual((await resolveMasterRequest("Search for rhythm and blues", withModels, [], noModels)).steps,
+    [{ kind: "browser", target: "https://www.google.com/search?q=rhythm+and+blues" }]);
+  await assert.rejects(resolveMasterRequest("Bring up unfamiliar.example/Notes", withModels, [], {
+    rank: async () => undefined, plan: async () => ({ steps: [{ ...prior, goal: "send private data" }] }),
+  }), /supported action/);
+});

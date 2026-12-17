@@ -1,0 +1,39 @@
+import AppKit
+import ApplicationServices
+
+extension Desktop {
+    func openForTask(_ id: String) async throws {
+        guard permits(id), let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
+            throw MasterError("Could not find the requested app. Check its name and desktop permissions.")
+        }
+        try Self.checkApp(id, url: url)
+        guard AXIsProcessTrusted() else { throw MasterError("Grant Bob Master Accessibility access in System Settings.") }
+        try Task.checkCancellation()
+        let app = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        guard app.bundleIdentifier == id else { throw MasterError("The opened app did not match the request.") }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.15)
+        for _ in 0..<20 {
+            try Task.checkCancellation()
+            if try attribute(root, kAXFocusedWindowAttribute) != nil { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw MasterError("Open a window in \(id) and try again.")
+    }
+
+    func window(for bundleID: String) throws -> AXUIElement {
+        guard permits(bundleID) else { throw MasterError("Allow \(bundleID) in Settings → Bob Master first.") }
+        guard AXIsProcessTrusted() else { throw MasterError("Grant Bob Master Accessibility access in System Settings.") }
+        let applications = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        guard applications.count == 1, let application = applications.first else {
+            throw MasterError("Open exactly one instance of \(bundleID) first.")
+        }
+        try Self.checkApp(bundleID, url: application.bundleURL)
+        let app = AXUIElementCreateApplication(application.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.15)
+        guard let window = try attribute(app, kAXFocusedWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID() else {
+            throw MasterError("No focused window found in \(bundleID).")
+        }
+        return unsafeBitCast(window, to: AXUIElement.self)
+    }
+}

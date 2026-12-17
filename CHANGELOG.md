@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.378.37 — 2026-12-17
+
+- Bob Master keeps the search and reading request when you switch browsers mid-conversation. With approval, it can answer from accessible text on the requested page. It stops if the address does not match.
+- Mac controls can use a separate Accessibility label for a text field. Bob uses section names to distinguish identical buttons and waits for delayed changes without repeating the click. Follow-up requests like “Press Export” stay in the active app.
+
 ## 2.378.36 — 2026-12-17
 
 - Bob Master waits for microphone input before showing Live, reconnects a stalled microphone once and gives speech recognition time to finish the transcript.

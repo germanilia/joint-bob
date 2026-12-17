@@ -131,13 +131,24 @@ extension Desktop {
         return AXUIElementIsAttributeSettable(item, name as CFString, &flag) == .success && flag.boolValue
     }
 
-    private func describe(_ item: AXUIElement, role: String) throws -> AppControl? {
+    private func describe(_ item: AXUIElement, role: String, section: String? = nil) throws -> AppControl? {
         var labels = try [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXIdentifierAttribute]
             .compactMap { try attribute(item, $0) as? String }.filter { !$0.isEmpty }
+        if ["AXTextField", "AXTextArea", "AXComboBox"].contains(role),
+           let title = try attribute(item, kAXTitleUIElementAttribute), CFGetTypeID(title) == AXUIElementGetTypeID() {
+            let linked = unsafeBitCast(title, to: AXUIElement.self)
+            // AppKit may expose a linked title cell as AXUnknown instead of AXStaticText.
+            if let role = try attribute(linked, kAXRoleAttribute) as? String,
+               ["AXStaticText", "AXUnknown"].contains(role), !writable(linked, kAXValueAttribute),
+               try attribute(linked, kAXSubroleAttribute) as? String != "AXSecureTextField",
+               let text = try attribute(linked, kAXValueAttribute) as? String, !text.isEmpty {
+                labels.insert(text, at: 0)
+            }
+        }
         if role == "AXStaticText", let text = try attribute(item, kAXValueAttribute) as? String, !text.isEmpty {
             labels.insert(text, at: 0)
         }
-        guard let label = labels.first, !AppControl.sensitive(labels) else { return nil }
+        guard var label = labels.first, !AppControl.sensitive(labels) else { return nil }
         var actions: [String] = []
         var state: String?
         if try attribute(item, kAXEnabledAttribute) as? Bool != false {
@@ -160,6 +171,7 @@ extension Desktop {
         if ["AXCheckBox", "AXRadioButton", "AXSlider"].contains(role),
            let number = try attribute(item, kAXValueAttribute) as? NSNumber { state = number.stringValue }
         guard !actions.isEmpty || state != nil || role == "AXStaticText" || role == "AXWindow" else { return nil }
+        if let section, !actions.isEmpty, section != label { label = "\(section) → \(label)" }
         if label.utf16.count > 320 {
             guard actions.isEmpty else { return nil }
             return AppControl(role: role, label: String(decoding: label.utf16.prefix(319), as: UTF16.self) + "…", actions: [], state: state)
@@ -200,16 +212,25 @@ extension Desktop {
         if selected != nil, snapshot.menu == nil { throw MasterError("The app menu changed.") }
     }
 
+    private func sectionName(_ item: AXUIElement, role: String, parent: String?) throws -> String? {
+        guard ["AXGroup", "AXSheet", "AXDialog", "AXPopover", "AXToolbar", "AXRow"].contains(role) else { return parent }
+        for key in [kAXTitleAttribute, kAXDescriptionAttribute] {
+            if let name = try attribute(item, key) as? String, !name.isEmpty,
+               name.utf16.count <= 120, !AppControl.sensitive([name]) { return name }
+        }
+        return parent
+    }
+
     private func observe(_ target: String, menu: AXUIElement? = nil, visual: Bool = false) async throws -> AppWindow {
         let window = try window(for: target)
         var result = AppWindow(window: window, menu: nil)
         let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(2))
         try menus(in: &result, selected: menu)
-        var queue = [window], index = 0
+        var queue: [(AXUIElement, String?)] = [(window, nil)], index = 0
         while index < queue.count, index < 400, visual || result.controls.count < 80 {
             try Task.checkCancellation()
             guard clock.now < deadline else { throw MasterError("The app took too long to expose its controls.") }
-            let item = queue[index]
+            let (item, section) = queue[index]
             index += 1
             if index.isMultiple(of: 8) { await Task.yield() }
             guard let role = try attribute(item, kAXRoleAttribute) as? String,
@@ -226,14 +247,15 @@ extension Desktop {
             if visual && ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) {
                 result.excluded.append(try bounds(item))
             }
-            if result.controls.count < 80, let control = try describe(item, role: role) {
+            if result.controls.count < 80, let control = try describe(item, role: role, section: section) {
                 result.controls.append(control)
                 result.elements.append(item)
             }
             if queue.count < 400, let children = try attribute(item, kAXVisibleChildrenAttribute) as? [AXUIElement]
                 ?? attribute(item, kAXChildrenAttribute) as? [AXUIElement] {
                 if children.count + queue.count >= 400 { result.visualAllowed = false }
-                queue.append(contentsOf: children.prefix(400 - queue.count))
+                let name = try sectionName(item, role: role, parent: section)
+                queue.append(contentsOf: children.prefix(400 - queue.count).map { ($0, name) })
             }
         }
         if visual { try await addVisualText(to: &result, target: target) }
@@ -310,34 +332,15 @@ extension Desktop {
             try perform(decision, on: element)
         }
         let verified = ["select", "set"].contains(decision.kind)
-        for delay in [80, 170, 350] {
+        for delay in [80, 170, 350, 600, 900] {
             try await Task.sleep(for: .milliseconds(delay))
             let next = try await observe(target, visual: visual)
             let changed = verified || !CFEqual(current.window, next.window) || next.controls != (before ?? current).controls
-            if changed || delay == 350 {
+            if changed || delay == 900 {
                 return (next, .init(kind: decision.kind, label: control.label, changed: changed))
             }
         }
         throw MasterError("Could not verify this action.")
-    }
-
-    private func openForTask(_ id: String) async throws {
-        guard permits(id), let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
-            throw MasterError("Could not find the requested app. Check its name and desktop permissions.")
-        }
-        try Self.checkApp(id, url: url)
-        guard AXIsProcessTrusted() else { throw MasterError("Grant Bob Master Accessibility access in System Settings.") }
-        try Task.checkCancellation()
-        let app = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
-        guard app.bundleIdentifier == id else { throw MasterError("The opened app did not match the request.") }
-        let root = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(root, 0.15)
-        for _ in 0..<20 {
-            try Task.checkCancellation()
-            if try attribute(root, kAXFocusedWindowAttribute) != nil { return }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        throw MasterError("Open a window in \(id) and try again.")
     }
 
     func readWindow(_ target: String, approve: @MainActor (Step) async -> Bool) async throws -> String {

@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { text } from "node:stream/consumers";
+import { test } from "node:test";
+import { promisify } from "node:util";
+import { masterSettings, masterSettingsSchema, saveMasterSettings } from "../src/bob-master/core.js";
+import { resolveDataDirectory } from "../src/data-directory.js";
+
+type Snapshot = {
+  goal: string;
+  controls: { index: number; label: string; actions: string[]; state?: string }[];
+  completed: { kind: string }[];
+};
+
+// Only the model is scripted. It must find each target in the latest real AX snapshot.
+function choose({ goal, controls, completed }: Snapshot) {
+  if (goal.includes("refresh")) {
+    if (controls.some(c => c.label === "Work updated")) return { kind: "done", reply: "Verified" };
+    const target = controls.find(c => c.label.includes("Work") && c.label.includes("Refresh"));
+    if (target && !completed.length) return { kind: "press", index: target.index };
+    return { kind: "blocked", reply: "No matching refresh target or result" };
+  }
+  const toggle = goal.includes("enable");
+  const filter = goal.includes("filter");
+  const done = controls.some(c => toggle ? c.label.startsWith("Compact") && c.state === "1"
+    : c.label === (filter ? "Iris" : "Saved"));
+  if (done) return { kind: "done", reply: "Verified" };
+  const set = !toggle && !completed.length;
+  const kind = set ? "set" : "press";
+  const item = controls.find(c => c.actions.includes(kind) && (toggle ? c.label.startsWith("Compact")
+    : c.label === (set ? filter ? "Prefix" : "Draft" : filter ? "Filter" : "Save draft")));
+  if (!item) return { kind: "blocked", reply: JSON.stringify(controls).slice(0, 1500) };
+  return { kind, index: item.index, value: set ? goal.split(" ").at(-1) : undefined };
+}
+
+test("Mac AX workflows on a newly named app with the real CLI, saved route and revalidation",
+  { skip: process.platform !== "darwin" }, async () => {
+    const dir = await mkdtemp(join(tmpdir(), "master-app-"));
+    const binary = join(dir, "Workflow");
+    const original = masterSettings();
+    const calls: Snapshot[] = [];
+    const server = createServer(async (req, res) => {
+      const body = JSON.parse(await text(req));
+      const snapshot = JSON.parse(body.messages[0].content.split("\n")[1]);
+      if (snapshot.page) {
+        res.end(JSON.stringify({ message: { content: JSON.stringify({ reply: snapshot.page.join(", ") }) } }));
+        return;
+      }
+      calls.push(snapshot);
+      res.end(JSON.stringify({ message: { content: JSON.stringify(choose(snapshot)) } }));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      assert(address && typeof address !== "string");
+      const planner = { provider: "ollama", model: "fixture", endpoint: "http://127.0.0.1:" + address.port };
+      saveMasterSettings(masterSettingsSchema.parse({ planner }));
+      const files = ["Desktop", "BrowserPage", "Bridge", "Interaction", "Visual", "MacActions", "Voice"];
+      await promisify(execFile)("xcrun", ["swiftc", "-swift-version", "5", "-parse-as-library", "-o", binary,
+        ...files.map(f => "scripts/bob-master/" + f + ".swift"), "test/bob-master-mac.swift"]);
+      const { stdout } = await promisify(execFile)(binary,
+        [process.execPath, resolve("src/bob-master/cli.ts"), resolveDataDirectory()],
+        { timeout: 45000, env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import tsx"].filter(Boolean).join(" ") } })
+        .catch(error => { throw new Error(error.stdout + error.message); });
+      assert.match(stdout, /Verified save, replay, filter, denial and changed control/);
+      assert.deepEqual(calls.filter(c => c.goal.endsWith("Green")).map(c => c.completed.length), [2]);
+    } finally {
+      saveMasterSettings(original);
+      server.close();
+      await once(server, "close");
+      await rm(dir, { recursive: true });
+    }
+  });

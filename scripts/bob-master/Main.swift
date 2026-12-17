@@ -144,21 +144,30 @@ import UniformTypeIdentifiers
                     lines.append(reply)
                 } else {
                     lines.append(try await desktop.execute(step, approve: approve))
+                    if step.kind == "browser", step.goal != nil {
+                        try Task.checkCancellation()
+                        lastBrowser = step
+                        lastApp = nil
+                        status = "Reading page text…"
+                        lines.append(try await desktop.readPage(step, config: response.config, bridge: bridge, approve: approve))
+                    }
                 }
                 try Task.checkCancellation()
                 result = lines.joined(separator: "\n")
             }
             try Task.checkCancellation()
             result = lines.joined(separator: "\n")
-            if !steps.isEmpty { lastRun = steps }
-            lastApp = steps.last?.kind == "operate" ? steps.last?.target : nil
-            lastBrowser = steps.last?.kind == "browser" ? steps.last : nil
+            if let last = steps.last {
+                lastRun = steps
+                lastApp = last.kind == "operate" ? last.target : nil
+                lastBrowser = last.kind == "browser" ? last : nil
+            }
             if let task = steps.last(where: { $0.kind == "operate" }) {
                 // Preserve follow-up context without putting observations into other requests.
                 history += [.init(role: "user", text: String(text.prefix(1_000))),
                             .init(role: "assistant", text: "Worked in \(task.target).")]
                 history = Array(history.suffix(8))
-            } else if !steps.contains(where: { $0.kind == "inbox" || $0.kind == "readWindow" }) {
+            } else if !steps.contains(where: { $0.kind == "inbox" || $0.kind == "readWindow" || ($0.kind == "browser" && $0.goal != nil) }) {
                 history += [.init(role: "user", text: String(text.prefix(1_000))), .init(role: "assistant", text: String(result.prefix(1_000)))]
                 history = Array(history.suffix(8))
             }

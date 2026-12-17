@@ -46,7 +46,10 @@ function directControl({ completed, appName, goal, controls }: z.infer<typeof in
   }
   const match = /^(click|press|select) (.+)$/.exec(command);
   if (!match) return;
-  const indices = controls.flatMap((control, index) => control.label.toLowerCase() === match[2] ? [index] : []);
+  const indices = controls.flatMap((control, index) => {
+    const label = control.label.toLowerCase();
+    return label === match[2] || label.endsWith(" → " + match[2]) ? [index] : [];
+  });
   if (indices.length !== 1) return;
   const index = indices[0];
   const actions = controls[index].actions;

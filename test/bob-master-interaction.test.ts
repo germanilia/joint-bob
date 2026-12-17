@@ -122,6 +122,7 @@ test("a follow-up search stays in the last active app until a destination is spe
   const run = (text: string) => resolveMasterRequest(text, settings, history, noModels, undefined, undefined, apps, target);
   assert.deepEqual((await run("search for trains instead")).steps, [{ ...step, goal: "search for trains instead" }]);
   assert.equal((await run("search for trains on YouTube")).steps?.[0].kind, "browser");
+  assert.deepEqual((await run("press Export")).steps, [{ ...step, goal: "press Export" }]);
   assert.equal((await run("open Safari")).steps?.[0].kind, "browser");
 });
 
@@ -181,6 +182,9 @@ test("explicit control commands skip the planner only for an exact unique suppor
   const request = interactionSchema.parse({ ...state, appName: "Sketch Book", goal: "Click New Layer in Sketch Book", controls: [control] });
   assert.deepEqual(await decideInteraction(settings, request, noModels.plan), { kind: "press", index: 0 });
   const blocked = { kind: "blocked", reply: "Which layer?" };
+  const grouped = { ...control, label: "Artboard → New Layer" };
+  assert.deepEqual(await decideInteraction(settings, { ...request, controls: [grouped] }, noModels.plan), { kind: "press", index: 0 });
+  assert.deepEqual(await decideInteraction(settings, { ...request, controls: [grouped, control] }, async () => blocked), blocked);
   const twice = interactionSchema.parse({ ...request, controls: [control, control] });
   assert.deepEqual(await decideInteraction(settings, twice, async () => blocked), blocked);
   assert.deepEqual(await decideInteraction(settings, { ...request, goal: "Click New Layer in Another App" }, async () => blocked), blocked);

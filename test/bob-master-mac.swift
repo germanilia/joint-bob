@@ -1,0 +1,180 @@
+import AppKit
+import ApplicationServices
+
+// Link the same interaction loop to our own process instead of launching or inspecting other apps.
+extension Desktop {
+    func openForTask(_ id: String) async throws {
+        _ = try window(for: id)
+    }
+
+    func window(for id: String) throws -> AXUIElement {
+        guard id == Fixture.target, permits(id) else { throw MasterError("Unexpected app") }
+        let app = AXUIElementCreateApplication(getpid())
+        guard let focused = try attribute(app, kAXFocusedWindowAttribute) else { throw MasterError("No fixture window") }
+        return focused as! AXUIElement
+    }
+}
+
+@MainActor final class Fixture: NSObject {
+    static let target = "org.fixture." + UUID().uuidString
+    let appName = "Desk" + UUID().uuidString.prefix(6)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 250),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    let field = NSTextField(string: "")
+    let status = NSTextField(labelWithString: "Ready")
+    let toggle = NSButton(checkboxWithTitle: "Compact layout", target: nil, action: nil)
+    let submit = NSButton(title: "Save draft", target: nil, action: nil)
+    let bridge = MasterBridge(node: CommandLine.arguments[1], script: CommandLine.arguments[2],
+                              dataDirectory: CommandLine.arguments[3])
+    let desktop = Desktop(bobURL: URL(string: "http://localhost")!, allowedApps: [], allowAllApps: true)
+    var writes = 0
+    var draft: URL { URL(fileURLWithPath: bridge.dataDirectory).appendingPathComponent("draft.txt") }
+
+    @objc func apply() {
+        if submit.title == "Filter" {
+            status.stringValue = ["Orchid", "Iris", "Fern"].filter { $0.hasPrefix(field.stringValue) }.joined()
+        } else {
+            try! field.stringValue.write(to: draft, atomically: true, encoding: .utf8)
+            writes += 1
+            status.stringValue = "Saved"
+        }
+    }
+
+    func show() async throws {
+        window.alphaValue = 0
+        window.title = appName
+        field.placeholderString = "Draft"
+        submit.target = self
+        submit.action = #selector(apply)
+        for (index, view) in ([field, status, toggle, submit] as [NSView]).enumerated() {
+            view.frame = NSRect(x: 20, y: 20 + index * 50, width: 300, height: 32)
+            window.contentView!.addSubview(view)
+        }
+        window.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(300))
+    }
+
+    func run(_ text: String, approve: @MainActor (Step) async -> Bool = { _ in true }) async throws -> Step {
+        let apps = [DesktopApp(id: Self.target, name: appName, active: true)]
+        let plan = try await bridge.request(.init(op: "plan", text: text, apps: apps))
+        guard let step = plan.steps?.first, step.kind == "operate" else { throw MasterError(plan.reply ?? "Missing plan") }
+        let (reply, learned) = try await desktop.operate(step, config: plan.config, history: [], bridge: bridge,
+                                                         approve: approve, progress: { print($0) })
+        guard reply == "Verified" else { throw MasterError(reply) }
+        return learned
+    }
+
+    func verifyPage() async throws {
+        let url = URL(string: "https://unfamiliar.example/search?q=plants")!
+        let page = NSView(frame: window.contentView!.bounds)
+        page.setAccessibilityElement(true)
+        page.setAccessibilityRole(.init(rawValue: "AXWebArea"))
+        page.setAccessibilityURL(url)
+        let title = NSTextField(labelWithString: "Orchids")
+        let count = NSTextField(labelWithString: "42 results")
+        let privateField = NSTextField(string: "private field")
+        let nested = NSView()
+        nested.setAccessibilityElement(true)
+        nested.setAccessibilityRole(.init(rawValue: "AXWebArea"))
+        nested.setAccessibilityChildren([NSTextField(labelWithString: "Embedded text")])
+        for view in [title, count, privateField, nested] as [NSView] { page.addSubview(view) }
+        page.setAccessibilityChildren([title, count, privateField, nested])
+        window.contentView!.addSubview(page)
+        let root = AXUIElementCreateApplication(getpid())
+        let snapshot = try await desktop.pageText(root, destination: url)
+        precondition(snapshot == ["Orchids", "42 results"], "Wrong text \(String(describing: snapshot))")
+        let wrong = try await desktop.pageText(root, destination: URL(string: "https://unfamiliar.example/search?q=other")!)
+        precondition(wrong == nil)
+        let config = try await bridge.request(.init(op: "config")).config!
+        do {
+            _ = try await bridge.request(.init(op: "readPage", text: "List the results",
+                                               page: snapshot, plannerKey: String(repeating: "0", count: 64)))
+            throw MasterError("Shared text with a changed planner")
+        } catch let error as MasterError where error.message.contains("Planner changed") {}
+        let answer = try await bridge.request(.init(op: "readPage", text: "List the results",
+                                                    page: snapshot, plannerKey: config.plannerKey))
+        precondition(answer.reply == "Orchids, 42 results")
+    }
+
+    var refreshes = [Int]()
+
+    @objc func refresh(_ button: NSButton) {
+        refreshes.append(button.tag)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+            self.status.stringValue = button.tag == 1 ? "Work updated" : "Personal updated"
+        }
+    }
+
+    func verifySections() async throws {
+        for (index, name) in ["Personal", "Work"].enumerated() {
+            let group = NSView(frame: NSRect(x: 330, y: 70 + index * 60, width: 150, height: 55))
+            group.setAccessibilityElement(true)
+            group.setAccessibilityRole(.group)
+            group.setAccessibilityLabel(name)
+            let button = NSButton(title: "Refresh", target: self, action: #selector(refresh(_:)))
+            button.tag = index
+            button.frame = group.bounds
+            group.addSubview(button)
+            group.setAccessibilityChildren([button])
+            window.contentView!.addSubview(group)
+        }
+        _ = try await run("In \(appName), refresh the Work section") { step in
+            step.kind != "press" || step.control?.contains("Work") == true
+        }
+        precondition(refreshes == [1] && status.stringValue == "Work updated")
+    }
+
+    func verify() async throws {
+        try await show()
+        let learned = try await run("In \(appName), save draft Blue")
+        let first = try String(contentsOf: draft, encoding: .utf8)
+        precondition(first == "Blue" && writes == 1 && learned.route?.count == 2)
+        _ = try await bridge.request(.init(op: "remember", text: "Draft", steps: [learned]))
+        field.stringValue = ""
+        status.stringValue = "Ready"
+        field.removeFromSuperview()
+        window.contentView!.addSubview(field)
+        _ = try await run("Run Draft with Green")
+        let second = try String(contentsOf: draft, encoding: .utf8)
+        precondition(second == "Green" && writes == 2)
+
+        field.placeholderString = nil
+        let label = NSTextField(labelWithString: "Prefix")
+        label.frame = NSRect(x: 330, y: 20, width: 130, height: 30)
+        window.contentView!.addSubview(label)
+        field.setAccessibilityTitleUIElement(label)
+        field.stringValue = ""
+        submit.title = "Filter"
+        _ = try await run("In \(appName), filter by Ir")
+        precondition(status.stringValue == "Iris" && writes == 2)
+        do {
+            _ = try await run("In \(appName), enable compact layout") { $0.kind != "press" }
+            throw MasterError("Cancelled command succeeded")
+        } catch is CancellationError {}
+        precondition(toggle.state == .off)
+        var approvals = 0
+        _ = try await run("In \(appName), enable compact layout") { step in
+            if step.kind == "press" {
+                approvals += 1
+                if approvals == 1 { self.toggle.title = "Compact view" }
+            }
+            return true
+        }
+        precondition(approvals == 2 && toggle.state == .on && writes == 2)
+        try await verifySections()
+        try await verifyPage()
+        print("Verified save, replay, filter, denial and changed control")
+    }
+}
+
+@main struct TestMac {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in
+            do { try await Fixture().verify(); exit(0) }
+            catch { print(error.localizedDescription); exit(1) }
+        }
+        app.run()
+    }
+}
