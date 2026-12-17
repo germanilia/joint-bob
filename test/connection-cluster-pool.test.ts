@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode } from "./dev-nodes.js";
 import { signedNodeRequest } from "./signed-node-request.js";
 import WebSocket from "ws";
+import { openChat, waitFor } from "./queued-prompt-harness.js";
 
 test("Connections cluster pool assignments publish a shared rule, not a personal exception", { timeout: 120_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "jb-connection-cluster-pool-"));
@@ -87,6 +88,52 @@ test("Connections cluster pool assignments publish a shared rule, not a personal
     const probe = await signedNodeRequest(environment, member, manager, "POST", "/api/cluster/v2/subscription-pools/proxy", { clusterId, poolId: pool.body.pool.id, profileId: profile.body.profile.id });
     assert.equal(probe.status, 409, "a granted pool authorizes even a shared profile; the synthetic profile has no login, not a permission denial");
     await probe.arrayBuffer();
+
+    const credentials = path.join(manager.dataDir, "provider-profile-auth", claudeProfile.body.profile.id);
+    await mkdir(credentials, { recursive: true });
+    await writeFile(path.join(credentials, "auth.json"), JSON.stringify({
+      anthropic: { type: "oauth", access: "fixture-host-access", refresh: "fixture-host-refresh", expires: Date.now() + 86_400_000 },
+    }));
+    const claude = path.join(root, "claude-fixture");
+    await writeFile(claude, `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === "--version") { console.log("2.1.1"); process.exit(0); }
+const usingPool = process.env.ANTHROPIC_BASE_URL?.startsWith("http://127.0.0.1:") &&
+  Boolean(process.env.CLAUDE_CODE_OAUTH_TOKEN) && process.env.CLAUDE_CODE_OAUTH_TOKEN !== "fixture-host-access";
+if (args[0] === "auth") { console.log(JSON.stringify({ loggedIn: Boolean(usingPool) })); process.exit(usingPool ? 0 : 1); }
+if (!usingPool) process.exit(1);
+let input = "";
+process.stdin.on("data", chunk => input += chunk);
+process.stdin.on("end", () => {
+  const send = value => console.log(JSON.stringify(value));
+  if (input.includes('"request_id":"models"')) {
+    send({ type: "control_response", response: { request_id: "models", response: {
+      models: [{ value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Fixture Opus" }]
+    } } });
+    return;
+  }
+  const session_id = args[args.indexOf(args.includes("--resume") ? "--resume" : "--session-id") + 1];
+  send({ type: "system", subtype: "init", session_id });
+  send({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Cluster Claude answered." }] } });
+  send({ type: "result", subtype: "success", session_id, result: "Cluster Claude answered.", is_error: false });
+});
+`);
+    await chmod(claude, 0o700);
+    assert.equal((await api(member, memberSession, "PUT", "/settings", { runtimes: { ...memberSettings.runtimes,
+      claude: { ...memberSettings.runtimes.claude, executable: claude }, kiro: { ...memberSettings.runtimes.kiro, executable: signedOut } } })).status, 200);
+    const policy = await api(manager, managerSession, "PUT", `/clusters/${clusterId}/agent-policy`, {
+      expectedEpoch: 1, sourceRelayNodeId: null, policy: { guardian: null },
+    });
+    assert.equal(policy.status, 200, JSON.stringify(policy.body));
+    const chat = openChat(member.url, memberSession.cookie, project.id, "claude:new", { routingScope: "harness" });
+    try {
+      await waitFor(chat.messages, () => chat.messages.some(message => message.type === "ready"));
+      chat.socket.send(JSON.stringify({ type: "prompt", message: "Use the cluster's Claude subscription", requestId: randomUUID() }));
+      await waitFor(chat.messages, () => chat.messages.some(message => ["promptCompleted", "promptFailed", "error"].includes(String(message.type))));
+      assert.ok(chat.messages.some(message => message.type === "promptCompleted"), JSON.stringify(chat.messages.filter(message => message.type === "error" || message.type === "promptFailed")));
+      assert.equal(chat.messages.find(message => message.type === "promptRouted" && message.mapped)?.modelId, "opus");
+      assert.equal((chat.messages.find(message => message.type === "turnConnection")?.pool as { nodeName?: string } | undefined)?.nodeName, manager.name);
+    } finally { chat.socket.terminate(); }
     assert.equal((await api(member, memberSession, "PUT", "/provider-profiles/pool-selection", { ...choice, poolId: null })).status, 403, "a member cannot clear the shared cluster assignment");
     const removed = await api(manager, managerSession, "PUT", "/provider-profiles/pool-selection", { ...choice, poolId: null });
     assert.equal(removed.status, 200, JSON.stringify(removed.body));
