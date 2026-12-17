@@ -209,7 +209,7 @@ test("a conversation opened on Home goes back to Home, and its details sheet hol
   await page.locator('[data-testid="workspace-group-review"] [data-testid="workspace-group-row"]').first().tap();
   await page.locator("body.view-chat").waitFor();
   await page.waitForFunction(() => !document.querySelector<HTMLTextAreaElement>("#messageInput")!.disabled);
-  assert.equal(await page.getByTestId("phone-tabs").isVisible(), false, "a conversation has no tabs");
+  assert.equal(await page.getByTestId("phone-tabs").isVisible(), true, "a conversation keeps the tabs");
   for (const id of ["phone-chip-harness", "phone-chip-model", "phone-chip-node"]) assert.equal(await page.getByTestId(id).isVisible(), true, `${id} is under the title`);
   await page.getByTestId("phone-chip-harness").tap();
   // A tap acts once the double-tap window has passed, so wait for the list.
@@ -254,8 +254,8 @@ test("the menu reaches Bob, and the tabs reach Projects and Settings", async () 
   await page.waitForFunction(() => document.querySelector("#phoneTabs")!.parentElement!.id === "settingsDialog");
   assert.equal(await page.getByTestId("phone-tab-settings").isVisible(), true, "the section list carries the tabs");
   await page.getByTestId("settings-tab-account").tap();
-  // A section has its own way back instead of the tabs.
-  await page.getByTestId("phone-tabs").waitFor({ state: "hidden" });
+  await page.locator('#settingsForm[data-mobile-view="panel"]').waitFor();
+  assert.equal(await page.getByTestId("phone-tabs").isVisible(), true, "a Settings section also shows the tabs");
   await page.getByTestId("settings-back-button").tap();
   await page.getByTestId("phone-tab-inbox").tap();
   await page.locator("#settingsDialog[open]").waitFor({ state: "detached" });

@@ -77,6 +77,7 @@ function activeTab() {
     return currentControlView() === "automations" ? "automations" : "";
   }
   if (view === "sessions") return "projects";
+  if (view === "chat") return state.chatFromProject ? "projects" : "inbox";
   if (view === "projects") return body.classList.contains("ws-column-inbox") ? "inbox" : "projects";
   return "";
 }
@@ -108,7 +109,7 @@ function go(tab) {
 
 for (const button of tabs.querySelectorAll("[data-tab]")) button.addEventListener("click", () => go(button.dataset.tab));
 
-/** Settings is a page over the app, so on the phone its section list carries the tabs too. */
+/** Settings is a page over the app, so on the phone it carries the tabs too. */
 function syncSettingsTabs() {
   const inside = settingsDialog.open && mobileFocusViewport.matches;
   if (inside && tabs.parentElement !== settingsDialog) {
@@ -133,6 +134,25 @@ window.addEventListener("workspace-column-changed", syncTabs);
 window.addEventListener("team-context-changed", syncTabs);
 window.addEventListener("control-view-changed", syncTabs);
 
+function trackPhoneKeyboard() {
+  const viewport = window.visualViewport;
+  let fullWidth = innerWidth;
+  let fullHeight = viewport?.height ?? innerHeight;
+
+  (viewport ?? window).addEventListener("resize", () => {
+    if (viewport && viewport.scale !== 1) return;
+    const height = viewport?.height ?? innerHeight;
+    const editing = document.activeElement.matches(":read-write");
+    if (!editing || innerWidth !== fullWidth || height > fullHeight) {
+      fullWidth = innerWidth;
+      fullHeight = height;
+    }
+    // Android can dismiss the keyboard without blurring the field. Use the
+    // viewport height, allowing for the smaller changes from browser chrome.
+    body.classList.toggle("phone-keyboard-open", fullHeight - height > 100);
+  });
+}
+
 /* ---------- start ---------- */
 
 export function initializePhoneUi({ openSettings }) {
@@ -141,6 +161,7 @@ export function initializePhoneUi({ openSettings }) {
   byId("phoneThemeButton").addEventListener("click", () => openAppearance());
   byId("phoneAvatar").addEventListener("click", () => openSettings("account").catch((error) => toast.error(error.message)));
   mobileFocusViewport.addEventListener("change", syncSettingsTabs);
+  trackPhoneKeyboard();
   syncGreeting();
   syncTabs();
 }
