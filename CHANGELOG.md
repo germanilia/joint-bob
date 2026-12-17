@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.378.38 — 2026-12-17
+
+- Stopped-turn errors show the reason first, with command output available in expandable details.
+- Git commands in agent-run tests avoid recursively invoking the Git guard.
+
 ## 2.378.37 — 2026-12-17
 
 - Bob Master keeps the search and reading request when you switch browsers mid-conversation. With approval, it can answer from accessible text on the requested page. It stops if the address does not match.
