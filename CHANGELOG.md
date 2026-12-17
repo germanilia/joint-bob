@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.378.34 — 2026-12-17
+
+- Bob Master can work inside allowed Mac apps by inspecting their controls and menus, choosing one action at a time and checking the result. Saved tasks inspect the app again each time.
+- Choose **Bob → Allow an app…** to add an app. Approve sharing its window text with your planning model separately from allowing an action.
+
 ## 2.378.33 — 2026-12-17
 
 - Force ownership transfer can proceed when another machine refuses the ownership check. The controlling machine can still block the transfer.

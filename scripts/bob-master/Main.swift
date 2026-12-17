@@ -3,6 +3,7 @@ import ApplicationServices
 import AVFoundation
 import Speech
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor final class MasterModel: ObservableObject {
     @Published var draft = ""
@@ -23,6 +24,7 @@ import SwiftUI
     @Published var lastRun: [Step] = []
     private var config: MasterConfig?
     private var history: [MasterRequest.Message] = []
+    private var lastApp: String?
     private var lastBrowser: Step?
     private var turn: Task<Void, Never>?
     private var loading: Task<Void, Never>?
@@ -47,6 +49,15 @@ import SwiftUI
         self.bridge = bridge
         approvals = SavedApprovals(defaults: .standard, directory: bridge.dataDirectory)
         self.bobURL = bobURL
+    }
+
+    func allowApp(_ url: URL) async {
+        do {
+            guard let id = Bundle(url: url)?.bundleIdentifier else { throw MasterError("Select a Mac application.") }
+            try Desktop.checkApp(id, url: url)
+            config = try await bridge.request(.init(op: "allowApp", text: id)).config
+            status = "Allowed \(url.deletingPathExtension().lastPathComponent). Remove it in Settings → Bob Master."
+        } catch { status = error.localizedDescription }
     }
 
     func refresh() {
@@ -104,7 +115,9 @@ import SwiftUI
     private func handle(_ text: String) async {
         defer { if !Task.isCancelled { turn = nil; busy = false } }
         do {
-            let response = try await bridge.request(.init(op: "plan", text: text, history: history, lastBrowser: lastBrowser)) { if !Task.isCancelled { status = $0 } }
+            let request = MasterRequest(op: "plan", text: text, history: history,
+                                        apps: DesktopApp.available(config?.allowedApps ?? []), lastApp: lastApp, lastBrowser: lastBrowser)
+            let response = try await bridge.request(request) { if !Task.isCancelled { status = $0 } }
             try Task.checkCancellation()
             let desktop = Desktop(bobURL: bobURL, allowedApps: response.config?.allowedApps ?? [], readInbox: response.config?.readInbox == true,
                                   useVisibleOutlook: approvals.contains(.visibleOutlook))
@@ -113,15 +126,27 @@ import SwiftUI
             for (index, step) in steps.enumerated() {
                 try Task.checkCancellation()
                 status = steps.count > 1 ? "\(index + 1) of \(steps.count) · \(step.progress)" : step.progress
-                lines.append(try await desktop.execute(step, approve: approve))
+                if step.kind == "operate" {
+                    let reply = try await desktop.operate(step, config: response.config, history: history,
+                                                          bridge: bridge, approve: approve) { status = $0 }
+                    lines.append(reply)
+                } else {
+                    lines.append(try await desktop.execute(step, approve: approve))
+                }
                 try Task.checkCancellation()
                 result = lines.joined(separator: "\n")
             }
             try Task.checkCancellation()
             result = lines.joined(separator: "\n")
             if !steps.isEmpty { lastRun = steps }
+            lastApp = steps.last?.kind == "operate" ? steps.last?.target : nil
             lastBrowser = steps.last?.kind == "browser" ? steps.last : nil
-            if !steps.contains(where: { $0.kind == "inbox" }) {
+            if let task = steps.last(where: { $0.kind == "operate" }) {
+                // Preserve follow-up context without putting observations into other requests.
+                history += [.init(role: "user", text: String(text.prefix(1_000))),
+                            .init(role: "assistant", text: "Worked in \(task.target).")]
+                history = Array(history.suffix(8))
+            } else if !steps.contains(where: { $0.kind == "inbox" }) {
                 history += [.init(role: "user", text: String(text.prefix(1_000))), .init(role: "assistant", text: String(result.prefix(1_000)))]
                 history = Array(history.suffix(8))
             }
@@ -192,6 +217,7 @@ import SwiftUI
     func kill() {
         history.removeAll()
         lastBrowser = nil
+        lastApp = nil
         conversation = false
         interrupt()
         stopVoice()
@@ -435,8 +461,11 @@ import SwiftUI
                 VStack(spacing: 6) {
                     Text(pending.approvalQuestion)
                         .fontWeight(.semibold)
-                    Text([pending.control, pending.value].compactMap { $0 }.map { String(reflecting: $0) }.joined(separator: " · "))
-                        .textSelection(.enabled).lineLimit(5)
+                    let details = [pending.control, pending.value].compactMap { $0 }.map { String(reflecting: $0) }.joined(separator: " · ")
+                    ViewThatFits(in: .vertical) {
+                        Text(details).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        ScrollView { Text(details).textSelection(.enabled) }.frame(height: 100)
+                    }.frame(maxHeight: 100)
                     HStack {
                         Button("Cancel") { model.resolveApproval(false) }
                         Button("Allow once") { model.resolveApproval(true) }
@@ -544,7 +573,7 @@ import SwiftUI
         let menu = NSMenu()
         menu.addItem(withTitle: "Bob Master v\(release)", action: nil, keyEquivalent: "")
         menu.addItem(.separator())
-        for (title, action) in [("Open Bob Master", #selector(show)), ("Listen", #selector(listen)), ("Permissions", #selector(permissions)), ("Reset saved approvals", #selector(resetApprovals)), ("Mute or unmute microphone", #selector(mute)),
+        for (title, action) in [("Open Bob Master", #selector(show)), ("Listen", #selector(listen)), ("Permissions", #selector(permissions)), ("Allow an app…", #selector(allowApp)), ("Reset saved approvals", #selector(resetApprovals)), ("Mute or unmute microphone", #selector(mute)),
                                 ("Stop Bob Master", #selector(stop)), ("Hide Bob Master", #selector(hide)), ("Quit Bob Master", #selector(quit))] {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
             entry.target = self
@@ -582,6 +611,21 @@ import SwiftUI
     @objc private func resetApprovals() {
         present()
         model.resetApprovals()
+    }
+
+    @objc private func allowApp() {
+        model.kill()
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.application]
+        picker.directoryURL = URL(fileURLWithPath: "/Applications")
+        picker.prompt = "Allow app"
+        picker.message = "Allow Bob Master to work in this app. You decide when to share window text and allow actions."
+        NSApp.activate(ignoringOtherApps: true)
+        picker.begin { [weak self] result in
+            guard let self, result == .OK, let url = picker.url else { return }
+            self.present()
+            Task { await self.model.allowApp(url) }
+        }
     }
 
     @objc private func permissions() {
@@ -674,6 +718,9 @@ import SwiftUI
         let fixture = #"""
         read -r input || :
         case "$input" in
+          *sketch*)
+            printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"operate","goal":"find boats","target":"com.test.Sketch"}],"config":{"planner":"fixture","plannerKey":"test","voice":"off","language":"en-US","allowedApps":["com.test.Sketch"],"speak":false,"readInbox":false,"shortcuts":{"show":"ctrl+option+b","mute":"ctrl+option+m","kill":"ctrl+option+escape"}}}'
+            exit ;;
           *slow*) sleep 0.5; reply=Late ;;
           *) reply=Fresh ;;
         esac
@@ -691,7 +738,12 @@ import SwiftUI
         call.send()
         try! await Task.sleep(for: .milliseconds(700))
         precondition(call.result == "Fresh" && !call.busy && call.conversation)
+        call.acceptSpeech("sketch")
+        call.send()
+        try! await Task.sleep(for: .milliseconds(350))
+        precondition(call.pending?.kind == "inspect" && call.pending?.control == "fixture")
         call.kill()
+        precondition(call.pending == nil && !call.busy && call.lastRun.isEmpty)
         window.cancelOperation(nil)
         precondition(closed)
         window.orderOut(nil)
@@ -731,6 +783,11 @@ import SwiftUI
         let original = Step(kind: "set", target: "com.test", control: "note", value: "one", ifMissing: nil)
         approvals.allow(original)
         precondition(!approvals.contains(Step(kind: "set", target: "com.test", control: "note", value: "two", ifMissing: nil)))
+        let inspection = Step(kind: "inspect", target: "com.example.App", control: "model", value: nil, ifMissing: nil, goal: "source-A")
+        approvals.allow(inspection)
+        var otherSource = inspection
+        otherSource.goal = "source-B"
+        precondition(approvals.contains(inspection) && !approvals.contains(otherSource))
         approvals.reset()
         precondition(!approvals.contains(outlook) && !approvals.contains(original))
         var voice = SpeechBoundary()
@@ -776,6 +833,10 @@ import SwiftUI
             _ = try await desktop.execute(inbox) { _ in false }
             preconditionFailure("Declined mail request ran")
         } catch is CancellationError {} catch { preconditionFailure("Inbox did not ask for approval") }
+        precondition(AppControl.sensitive(["Password", "Sign in"]))
+        precondition(AppControl.sensitive(["API_KEY"]))
+        precondition(!AppControl.sensitive(["Search", "Find"]))
+        precondition(AppControl.commands["shell"] == nil)
         await testBridge()
         let received = await MasterHotKeys().testEventDelivery()
         precondition(received, "The application must receive its registered shortcut event")

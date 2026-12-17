@@ -3,6 +3,7 @@ import Carbon
 
 struct MasterConfig: Decodable {
     struct Shortcuts: Decodable { let show, mute, kill: String }
+    let planner, plannerKey: String?
     let voice, language: String
     let shortcuts: Shortcuts
     let allowedApps: [String]
@@ -10,6 +11,7 @@ struct MasterConfig: Decodable {
 }
 
 struct MasterResponse: Decodable {
+    let decision: AppDecision?
     let progress: String?
     let reply: String?
     let steps: [Step]?
@@ -23,6 +25,9 @@ struct MasterRequest: Encodable {
     var text: String? = nil
     var history: [Message]? = nil
     var steps: [Step]? = nil
+    var apps: [DesktopApp]? = nil
+    var interaction: Interaction? = nil
+    var lastApp: String? = nil
     var lastBrowser: Step? = nil
 }
 
@@ -97,7 +102,7 @@ struct MasterError: LocalizedError {
                 else { stream.continuation.yield(chunk) }
             }
             let deadline = Task {
-                do { try await Task.sleep(for: .seconds(value.op == "plan" ? 30 : 8)) }
+                do { try await Task.sleep(for: .seconds(["plan", "interact"].contains(value.op) ? 30 : 8)) }
                 catch { return }
                 stream.continuation.finish(throwing: MasterError("Bob Master stopped waiting for Joint Bob. Try again."))
                 await Self.stop(process)

@@ -18,12 +18,15 @@ struct Step: Codable {
             }
         }
     }
+    var goal: String? = nil
     var unread: Bool? = nil
     var browser: Browser? = nil
 
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
 
     var approvalQuestion: String {
+        if kind == "inspect" { return "Share control labels and visible text in \(target) with this planner throughout this task?" }
+        if goal != nil { return "Allow \(kind) in \(target)?" }
         if kind == "visibleInbox" {
             return "Outlook did not expose its inboxes. Read the visible Outlook message list with Accessibility? Rows may include previews."
         }
@@ -217,21 +220,27 @@ struct SavedApprovals {
         return "Opened \(name)."
     }
 
-    private func window(for bundleID: String) throws -> AXUIElement {
+    static func checkApp(_ bundleID: String, url: URL?) throws {
+        guard let url, let bundle = Bundle(url: url), bundle.bundleIdentifier == bundleID else {
+            throw MasterError("Could not verify the installed app.")
+        }
+        let types = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
+        let schemes = types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
+        guard !schemes.contains(where: { ["http", "https"].contains($0.lowercased()) }),
+              !["com.joint-bob.master", "com.apple.Safari", "com.google.Chrome", "org.mozilla.firefox", "com.apple.Terminal", "com.googlecode.iterm2", "com.apple.systempreferences"]
+                .contains(where: { $0.caseInsensitiveCompare(bundleID) == .orderedSame }) else {
+            throw MasterError("This app is outside Bob Master's desktop controls.")
+        }
+    }
+
+    func window(for bundleID: String) throws -> AXUIElement {
         guard allowedApps.contains(bundleID) else { throw MasterError("Allow \(bundleID) in Settings → Bob Master first.") }
         guard AXIsProcessTrusted() else { throw MasterError("Grant Bob Master Accessibility access in System Settings.") }
         let applications = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
         guard applications.count == 1, let application = applications.first else {
             throw MasterError("Open exactly one instance of \(bundleID) first.")
         }
-        let bundle = application.bundleURL.flatMap { Bundle(url: $0) }
-        let types = bundle?.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
-        let schemes = types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
-        guard !schemes.contains(where: { ["http", "https"].contains($0.lowercased()) }),
-              !["com.apple.Safari", "com.google.Chrome", "org.mozilla.firefox", "com.apple.Terminal", "com.googlecode.iterm2", "com.apple.systempreferences"]
-                .contains(where: { $0.caseInsensitiveCompare(bundleID) == .orderedSame }) else {
-            throw MasterError("This app is outside Bob Master's desktop controls.")
-        }
+        try Self.checkApp(bundleID, url: application.bundleURL)
         let app = AXUIElementCreateApplication(application.processIdentifier)
         AXUIElementSetMessagingTimeout(app, 0.15)
         guard let window = try attribute(app, kAXFocusedWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID() else {
@@ -240,7 +249,7 @@ struct SavedApprovals {
         return unsafeBitCast(window, to: AXUIElement.self)
     }
 
-    private func attribute(_ element: AXUIElement, _ name: String) throws -> CFTypeRef? {
+    func attribute(_ element: AXUIElement, _ name: String) throws -> CFTypeRef? {
         var value: CFTypeRef?
         switch AXUIElementCopyAttributeValue(element, name as CFString, &value) {
         case .success: return value
