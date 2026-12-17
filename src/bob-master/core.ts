@@ -20,7 +20,10 @@ const workflowSchema = z.strictObject({
 });
 const keyNames = z.enum(["OPENAI_API_KEY", "TYPESAFE_API_KEY", "TYPESAFE_AI_API_KEY", "BOB_MASTER_API_KEY", "BOB_MASTER_DECISION_API_KEY"]);
 const providerSchema = z.strictObject({
-  provider: z.enum(["local", "ollama", "openai-compatible", "bedrock", "sagemaker", "jev", "laya", "openai-decisions"]),
+  provider: z.enum(["joint-bob", "local", "ollama", "openai-compatible", "bedrock", "sagemaker", "jev", "laya", "openai-decisions"]),
+  source: z.strictObject({ type: z.enum(["connection", "pool"]), id: z.uuid() }).optional(),
+  harnessId: z.enum(["pi", "claude", "codex", "kiro", "antigravity"]).optional(),
+  modelProvider: label.optional(),
   model: label.optional(),
   endpoint: z.url({ protocol: /^https?$/ }).max(350).optional(),
   region: z.string().regex(/^[a-z0-9-]{3,35}$/).optional(),
@@ -28,6 +31,7 @@ const providerSchema = z.strictObject({
   keyEnv: keyNames.optional(),
 }).superRefine((config, context) => {
   const fail = (path: string, message: string) => context.addIssue({ code: "custom", path: [path], message });
+  if (config.provider === "joint-bob" && !(config.source && config.harnessId && config.modelProvider && config.model)) fail("model", "Choose a connection or pool and a model");
   if (["ollama", "openai-compatible", "bedrock", "sagemaker"].includes(config.provider) && !config.model) fail("model", "Enter a model ID or SageMaker endpoint name");
   if (["bedrock", "sagemaker"].includes(config.provider) && !config.region) fail("region", "Enter an AWS region");
   if (config.provider === "laya" && !config.endpoint) fail("endpoint", "Enter the Laya server URL");
@@ -40,7 +44,7 @@ const providerSchema = z.strictObject({
   }
 });
 const shortcutsDefault = { show: "ctrl+option+b", mute: "ctrl+option+m", kill: "ctrl+option+escape" };
-const shortcut = z.string().regex(/^ctrl\+option\+(?:[a-z0-9]|space|escape)$/);
+const shortcut = z.string().regex(/^(?:ctrl\+option(?:\+shift)?|ctrl\+shift)\+(?:[a-z0-9]|space|escape)$/);
 const settingsKey = "bobMaster.settings";
 const normalize = (text: string) => text.trim().toLowerCase().replace(/[.!?]+$/, "").replace(/\s+/g, " ");
 
@@ -173,7 +177,7 @@ export async function resolveMasterRequest(
 }
 
 export async function verifyMasterModels(config: MasterSettings, kind: "planner" | "decision"): Promise<string> {
-  if (config[kind].provider === "local") return "Local rules are ready.";
+  if (config[kind].provider === "local") return "Built-in commands are ready.";
   if (kind === "planner") {
     const result = await askPlanner(config.planner, 'Reply with exactly this JSON object: {"reply":"Bob Master ready"}');
     if (!replySchema.safeParse(result).success) throw new Error("The planner did not return the expected JSON.");

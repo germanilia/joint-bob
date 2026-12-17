@@ -7,7 +7,7 @@ import { readOnlyChatTools } from "../read-only-tools.js";
 import { getProject } from "../store.js";
 import type { HarnessEvent, HarnessModelSettings, HarnessPrompt, HarnessSession } from "../harnesses/runtime.js";
 import type { GitReviewSelection } from "../git-review-threads.js";
-import type { HarnessId } from "../types.js";
+import { isHarnessId, type HarnessId } from "../types.js";
 
 export class GitReviewRunError extends Error {
   constructor(readonly status: number, message: string) {
@@ -46,6 +46,8 @@ export interface RunGitReviewInput {
   instructions?: string;
   /** Called with the whole answer so far each time the model writes more. */
   onText?: (soFar: string) => void;
+  signal?: AbortSignal;
+  switchPoolHarness?: boolean;
 }
 
 export interface RunGitReviewResult {
@@ -150,18 +152,22 @@ export function nearestReasoning(levels: string[], wanted: string): string {
 }
 
 export async function runGitReview(input: RunGitReviewInput): Promise<RunGitReviewResult> {
+  input.signal?.throwIfAborted();
   if (input.useTools && input.readOnlyTools) throw new Error("useTools and readOnlyTools are exclusive");
   const adapter = getHarness(input.harnessId);
   if (!adapter.runtime) throw new GitReviewRunError(400, `${adapter.label} cannot run reviews`);
   const runtime = await getHarnessRuntime(input.harnessId);
   const accountIds = input.useTools && input.conversationId
     ? await reviewAccountIds(input.projectId, input.conversationId) : undefined;
-  const session = await runtime.open({ projectId: input.projectId, cwd: input.cwd, sessionId: internalSessionId(),
+  let session = await runtime.open({ projectId: input.projectId, cwd: input.cwd, sessionId: internalSessionId(),
     conversationId: input.conversationId, ...(input.useTools ? { accountIds } : {}),
   });
   const events: HarnessEvent[] = [];
   let soFar = "";
-  const unsubscribe = session.subscribe((event) => {
+  let turnTimer: NodeJS.Timeout | undefined;
+  const watchText = (current: HarnessSession) => current.subscribe((event) => {
+    const output = event.type === "textDelta" || event.type === "thinkingDelta" || event.type === "toolUpdate";
+    if ((output && typeof event.text === "string" && event.text.length > 0) || event.type === "toolStart" || event.type === "toolEnd") turnTimer?.refresh();
     if (event.type === "agent_start") { events.length = 0; soFar = ""; }
     if (event.type === "textDelta" && typeof event.text === "string") {
       events.push(event);
@@ -169,7 +175,9 @@ export async function runGitReview(input: RunGitReviewInput): Promise<RunGitRevi
       input.onText?.(soFar);
     }
   });
-  let turnTimer: NodeJS.Timeout | undefined;
+  let unsubscribe = watchText(session);
+  const cancel = () => { void session.cancel().catch(() => {}); };
+  input.signal?.addEventListener("abort", cancel, { once: true });
   let timeoutError: GitReviewRunError | undefined;
   let stopProgress: (() => void) | undefined;
   try {
@@ -183,7 +191,24 @@ export async function runGitReview(input: RunGitReviewInput): Promise<RunGitRevi
     // Keep restrictions in the settings reapplied to every pool member.
     if (input.readOnlyTools) settings.enabledTools = readOnlyChatTools(input.harnessId);
     else if (!input.useTools) settings.enabledTools = [];
-    const turn = await prepareBackgroundTurn({ ...input, runtime, session, settings });
+    const turn = await prepareBackgroundTurn({
+      ...input, runtime, session, settings,
+      ...(input.switchPoolHarness && !input.useTools && !input.readOnlyTools ? {
+        change: async (engine: string) => {
+          if (!isHarnessId(engine)) throw new Error("Unknown pool agent");
+          input.signal?.throwIfAborted();
+          const nextRuntime = await getHarnessRuntime(engine);
+          const nextSession = await nextRuntime.open({ projectId: input.projectId, cwd: input.cwd, sessionId: internalSessionId() });
+          try { await restrictToReadOnly(nextSession); input.signal?.throwIfAborted(); }
+          catch (error) { nextSession.dispose(); throw error; }
+          unsubscribe();
+          session.dispose();
+          session = nextSession;
+          unsubscribe = watchText(session);
+          return { session, context: "" };
+        },
+      } : {}),
+    });
     // Tool-enabled Ask AI follows read-only instructions, not an OS-level sandbox. The read-only list is applied by `configure`,
     // here or by the pool for each member: a fresh Claude session refuses `setTools` with names until it has reported its tools.
     if (!input.useTools && !input.readOnlyTools) await restrictToReadOnly(session);
@@ -191,16 +216,14 @@ export async function runGitReview(input: RunGitReviewInput): Promise<RunGitRevi
     const done = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         timeoutError = new GitReviewRunError(504, "Review timed out after five minutes without model progress");
-        stopProgress!();
+        stopProgress?.();
         reject(timeoutError);
         void session.cancel(timeoutError.message).catch(() => {});
       }, REVIEW_IDLE_TIMEOUT_MS);
       timer.unref();
       turnTimer = timer;
+      if (turn.pooled) return;
       stopProgress = session.subscribe((event) => {
-        const output = event.type === "textDelta" || event.type === "thinkingDelta" || event.type === "toolUpdate";
-        if ((output && typeof event.text === "string" && event.text.length > 0) || event.type === "toolStart" || event.type === "toolEnd") timer.refresh();
-        if (turn.pooled) return; // A failed member ending is not the end of the pool run.
         if (event.type === "agent_end") {
           clearTimeout(timer);
           stopProgress!();
@@ -216,8 +239,10 @@ export async function runGitReview(input: RunGitReviewInput): Promise<RunGitRevi
     // A prompt that fails before the turn ends leaves `done` unawaited; its later outcome is moot.
     done.catch(() => undefined);
     const prompt = { text: reviewPrompt(input), ...(input.images?.length ? { images: input.images } : {}) };
+    input.signal?.throwIfAborted();
     if (turn.pooled) await Promise.race([turn.prompt(prompt), done]);
     else await Promise.all([turn.prompt(prompt), done]);
+    input.signal?.throwIfAborted();
     const answer = collectAnswer(events);
     if (!answer) throw new GitReviewRunError(502, "Review produced no explanation");
     const status = session.status();
@@ -233,6 +258,7 @@ export async function runGitReview(input: RunGitReviewInput): Promise<RunGitRevi
     if (error instanceof GitReviewRunError) throw error;
     throw new GitReviewRunError(502, error instanceof Error ? error.message : "Review failed");
   } finally {
+    input.signal?.removeEventListener("abort", cancel);
     clearTimeout(turnTimer);
     stopProgress?.();
     unsubscribe();

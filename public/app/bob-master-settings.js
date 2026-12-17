@@ -3,7 +3,7 @@ import { api } from "./api.js";
 const panel = document.querySelector("#settingsPanel-bob-master");
 const field = id => panel.querySelector(`#master-${id}`);
 const providers = {
-  local: "Local rules",
+  "joint-bob": "Connection or pool",
   ollama: "Ollama",
   "openai-compatible": "OpenAI or compatible API",
   bedrock: "Amazon Bedrock",
@@ -14,32 +14,106 @@ const providers = {
 };
 const keys = ["provider", "model", "endpoint", "region", "awsProfile", "keyEnv"];
 
+let sources = [];
+const sourceId = source => source ? `${source.type}:${source.id}` : "";
+const modelId = model => JSON.stringify([model.harnessId, model.provider, model.id]);
+const describeShortcut = chord => chord.split("+").map(key => ({
+  ctrl: "⌃", option: "⌥", shift: "⇧", escape: "Esc", space: "Space",
+})[key] ?? key.toUpperCase()).join(" ");
+
 function providerFields(kind) {
   const select = field(`${kind}-provider`);
+  const source = field(`${kind}-source`);
+  const model = field(`${kind}-choice`);
+  const info = field(`${kind}-catalog`);
+  let revision = 0, catalog = [], saved = null;
+  select.add(new Option(kind === "planner" ? "Built-in commands only" : "Match workflow names only", "local"));
+  const advanced = document.createElement("optgroup");
+  advanced.label = "Direct providers";
   for (const [id, name] of Object.entries(providers)) {
     if (kind === "planner" && ["jev", "laya", "openai-decisions"].includes(id)) continue;
-    select.add(new Option(name, id));
+    if (id === "joint-bob") select.add(new Option(name, id));
+    else advanced.append(new Option(name, id));
   }
+  select.append(advanced);
+  function setSources(current) {
+    source.replaceChildren(new Option("Choose a connection or pool", ""));
+    for (const [type, label] of [["connection", "Connections"], ["pool", "Pools"]]) {
+      const group = document.createElement("optgroup");
+      group.label = label;
+      for (const item of sources.filter(entry => entry.type === type)) group.append(new Option(item.label, sourceId(item)));
+      if (group.childElementCount) source.append(group);
+    }
+    if (current && ![...source.options].some(item => item.value === current)) source.add(new Option("Saved source unavailable", current));
+    source.value = current;
+  }
+
+  async function loadModels() {
+    const current = ++revision, target = source.value;
+    catalog = [];
+    model.replaceChildren(new Option(target ? "Loading models…" : "Choose a source first", ""));
+    model.disabled = true;
+    info.hidden = true;
+    if (!target) {
+      info.textContent = sources.length ? "" : "Add a connection or enable a pool for automations in Settings → Connections.";
+      info.hidden = Boolean(sources.length);
+      return;
+    }
+    const [type, id] = target.split(":");
+    try {
+      const result = await api(`/api/bob-master/models?${new URLSearchParams({ type, id })}`);
+      if (current !== revision) return;
+      catalog = result.models;
+      info.textContent = catalog.length ? "" : "This source has no signed-in models on this Mac.";
+      info.hidden = Boolean(catalog.length);
+    } catch (error) {
+      if (current !== revision) return;
+      info.textContent = error.message;
+      info.hidden = false;
+    }
+    const selected = saved?.source && sourceId(saved.source) === target
+      ? modelId({ harnessId: saved.harnessId, provider: saved.modelProvider, id: saved.model }) : "";
+    model.replaceChildren(new Option("Choose a model", ""), ...catalog.map(item => new Option(item.label, modelId(item))));
+    if (selected && !catalog.some(item => modelId(item) === selected)) model.add(new Option(`${saved.model} (unavailable)`, selected));
+    model.value = selected;
+    model.disabled = !catalog.length;
+  }
+  source.addEventListener("change", () => { saved = null; void loadModels(); });
+
   function visibility() {
     const provider = select.value;
+    const connected = provider === "joint-bob";
+    for (const element of [source, model]) element.closest("label").hidden = !connected;
+    if (!connected) { revision++; info.hidden = true; }
+    field(`test-${kind}`).hidden = provider === "local";
     const aws = ["bedrock", "sagemaker"].includes(provider);
     for (const key of keys.slice(1)) {
-      const show = key === "model" ? provider !== "local" :
+      const show = !connected && (key === "model" ? provider !== "local" :
         key === "endpoint" ? ["laya", "ollama", "openai-compatible"].includes(provider) :
-        key === "keyEnv" ? provider !== "local" && !aws : aws;
+        key === "keyEnv" ? provider !== "local" && !aws : aws);
       field(`${kind}-${key}`).closest("label").hidden = !show;
     }
   }
   select.addEventListener("change", () => {
     for (const key of keys.slice(1)) field(`${kind}-${key}`).value = "";
     visibility();
+    if (select.value === "joint-bob") { setSources(source.value); void loadModels(); }
   });
   return {
     load(config) {
+      saved = config;
       for (const key of keys) field(`${kind}-${key}`).value = config[key] ?? "";
       visibility();
+      setSources(sourceId(config.source));
+      if (select.value === "joint-bob") void loadModels();
     },
     get() {
+      if (select.value === "joint-bob") {
+        if (!source.value || !model.value) throw new Error("Choose a connection or pool and a model.");
+        const [type, id] = source.value.split(":");
+        const [harnessId, modelProvider, selected] = JSON.parse(model.value);
+        return { provider: "joint-bob", source: { type, id }, harnessId, modelProvider, model: selected };
+      }
       return Object.fromEntries(keys.flatMap(key => {
         const input = field(`${kind}-${key}`);
         return !input.closest("label").hidden && input.value.trim() ? [[key, input.value.trim()]] : [];
@@ -52,13 +126,35 @@ const planner = providerFields("planner");
 const decision = providerFields("decision");
 const status = field("status");
 const save = field("save");
+const shortcuts = ["show", "mute", "kill"];
+for (const id of shortcuts) {
+  for (const mods of ["ctrl+option", "ctrl+option+shift", "ctrl+shift"]) {
+    const group = document.createElement("optgroup");
+    group.label = describeShortcut(mods);
+    for (const key of [..."abcdefghijklmnopqrstuvwxyz0123456789", "space", "escape"]) {
+      const chord = `${mods}+${key}`;
+      group.append(new Option(describeShortcut(chord), chord));
+    }
+    field(id).append(group);
+  }
+}
+function showShortcut(result) {
+  field("shortcut-status").textContent = result.shortcut
+    ? result.shortcut.failed.length
+      ? `Unavailable shortcuts: ${result.shortcut.failed.map(describeShortcut).join(", ")}. Choose another below.`
+      : `Open from any app with ${describeShortcut(result.shortcut.show)}.`
+    : "";
+}
 
 export async function loadBobMasterSettings() {
   save.disabled = true;
-  const { available, bundled, settings } = await api("/api/bob-master/settings");
+  const [view, catalog] = await Promise.all([api("/api/bob-master/settings"), api("/api/bob-master/sources")]);
+  const { available, bundled, settings } = view;
+  sources = catalog.sources;
+  showShortcut(view);
   field("open").hidden = !bundled;
   field("setup").textContent = bundled
-    ? "Open the companion on this Mac. Use the Bob menu to check permissions."
+    ? "Open the Mac companion to use voice and desktop commands."
     : available
       ? "Install the latest Joint Bob release from Settings → Updates to get the Mac companion."
       : "Open these settings on the Mac where you want to use Bob Master.";
@@ -79,6 +175,7 @@ field("open").addEventListener("click", async () => {
   try {
     const result = await api("/api/bob-master/open", { method: "POST" });
     status.textContent = result.message;
+    showShortcut(await api("/api/bob-master/settings"));
   } catch (error) { status.textContent = error.message; }
   finally { button.disabled = false; }
 });

@@ -93,8 +93,15 @@ struct HotKeyChord {
             "6": kVK_ANSI_6, "7": kVK_ANSI_7, "8": kVK_ANSI_8, "9": kVK_ANSI_9,
             "space": kVK_Space, "escape": kVK_Escape
         ]
-        guard parts.count == 3, parts[0] == "ctrl", parts[1] == "option", let key = keys[String(parts[2])] else { return nil }
-        return HotKeyChord(key: UInt32(key), modifiers: UInt32(controlKey | optionKey))
+        guard let last = parts.last, let key = keys[String(last)] else { return nil }
+        let modifiers: Int
+        switch parts.dropLast().joined(separator: "+") {
+        case "ctrl+option": modifiers = controlKey | optionKey
+        case "ctrl+option+shift": modifiers = controlKey | optionKey | shiftKey
+        case "ctrl+shift": modifiers = controlKey | shiftKey
+        default: return nil
+        }
+        return HotKeyChord(key: UInt32(key), modifiers: UInt32(modifiers))
     }
 }
 
@@ -115,10 +122,31 @@ struct HotKeyChord {
             guard let chord = HotKeyChord.parse(text) else { return text }
             let id = EventHotKeyID(signature: 0x4a424d53, id: UInt32(index + 1))
             var ref: EventHotKeyRef?
-            guard RegisterEventHotKey(chord.key, chord.modifiers, id, GetApplicationEventTarget(), 0, &ref) == noErr,
+            guard RegisterEventHotKey(chord.key, chord.modifiers, id, GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &ref) == noErr,
                   let ref else { return text }
             refs.append(ref)
             return nil
+        }
+    }
+
+    // Exercise the registered event handler without posting a global keystroke.
+    func testEventDelivery() async -> Bool {
+        install()
+        guard handler != nil else { return false }
+        var event: EventRef?
+        guard CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed),
+                          GetCurrentEventTime(), EventAttributes(kEventAttributeNone), &event) == noErr,
+              let event else { return false }
+        defer { ReleaseEvent(event) }
+        var key = EventHotKeyID(signature: 0x4a424d53, id: 1)
+        guard SetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                MemoryLayout<EventHotKeyID>.size, &key) == noErr else { return false }
+        return await withCheckedContinuation { continuation in
+            onPress = { id in continuation.resume(returning: id == 1) }
+            if SendEventToEventTarget(event, GetApplicationEventTarget()) != noErr {
+                onPress = nil
+                continuation.resume(returning: false)
+            }
         }
     }
 
@@ -133,7 +161,7 @@ struct HotKeyChord {
             guard status == noErr, key.signature == 0x4a424d53 else { return OSStatus(eventNotHandledErr) }
             let owner = Unmanaged<MasterHotKeys>.fromOpaque(data).takeUnretainedValue()
             let id = key.id
-            Task { @MainActor in owner.onPress?(id) }
+            DispatchQueue.main.async { owner.onPress?(id) }
             return noErr
         }, 1, &spec, context, &handler)
     }

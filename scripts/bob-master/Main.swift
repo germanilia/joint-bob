@@ -293,13 +293,18 @@ import SwiftUI
     private var panel: NSPanel?
     private var statusItem: NSStatusItem?
 
-    init(model: MasterModel) { self.model = model }
+    private let statusFile: URL
+
+    init(model: MasterModel, dataDirectory: String) {
+        self.model = model
+        self.statusFile = URL(fileURLWithPath: dataDirectory).appendingPathComponent("bob-master-shortcuts.json")
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = "Bob"
         let menu = NSMenu()
-        for (title, action) in [("Open Bob Master", #selector(toggle)), ("Mute or unmute microphone", #selector(mute)),
+        for (title, action) in [("Open Bob Master", #selector(show)), ("Mute or unmute microphone", #selector(mute)),
                                 ("Stop Bob Master", #selector(stop)), ("Quit Bob Master", #selector(quit))] {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
             entry.target = self
@@ -317,16 +322,24 @@ import SwiftUI
         }
         model.onConfig = { [weak self] config in self?.register([config.shortcuts.show, config.shortcuts.mute, config.shortcuts.kill]) }
         register(["ctrl+option+b", "ctrl+option+m", "ctrl+option+escape"])
-        toggle()
+        show()
     }
 
     private func register(_ chords: [String]) {
         let failed = hotKeys.configure(chords)
-        model.hotKeyWarning = failed.isEmpty ? "" : "Hotkeys unavailable: \(failed.joined(separator: ", ")). Use the Bob menu."
+        model.hotKeyWarning = failed.isEmpty ? "" : "Shortcuts unavailable: \(failed.joined(separator: ", ")). Use the Bob menu."
+        do {
+            let status = try JSONSerialization.data(withJSONObject: ["pid": ProcessInfo.processInfo.processIdentifier, "failed": failed, "show": chords[0]])
+            try status.write(to: statusFile, options: .atomic)
+        } catch { NSLog("Could not save Bob Master shortcut status: %@", error.localizedDescription) }
     }
 
     @objc private func toggle() {
-        if let panel, panel.isVisible { panel.orderOut(nil); model.kill(); return }
+        if let panel, panel.isKeyWindow, NSApp.isActive { panel.orderOut(nil); model.kill(); return }
+        show()
+    }
+
+    @objc private func show() {
         if panel == nil {
             let controller = NSHostingController(rootView: MasterView(model: model))
             let window = NSPanel(contentViewController: controller)
@@ -342,11 +355,12 @@ import SwiftUI
         }
         model.refresh()
         NSApplication.shared.activate(ignoringOtherApps: true)
+        panel?.orderFrontRegardless()
         panel?.makeKeyAndOrderFront(nil)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { toggle() }
+        show()
         return true
     }
 
@@ -357,24 +371,35 @@ import SwiftUI
 }
 
 @main struct BobMaster {
-    @MainActor static func main() async throws {
+    @MainActor static func main() {
         let args = CommandLine.arguments
         if args == [args[0], "--self-test"] {
-            precondition(HotKeyChord.parse("ctrl+option+b") != nil)
-            precondition(HotKeyChord.parse("ctrl+option+8") != nil)
-            precondition(HotKeyChord.parse("ctrl+ctrl+b") == nil)
-            let fixture = URL(fileURLWithPath: "/Applications/Test Player.app")
-            precondition(Desktop.matches("test player", app: fixture))
-            precondition(!Desktop.matches("test", app: fixture))
-            let desktop = Desktop(bobURL: URL(string: "file:///Applications")!, allowedApps: [])
-            let restricted = Step(kind: "expect", target: "com.example.fixture", control: "Apply", value: nil, ifMissing: nil)
-            do {
-                _ = try await desktop.execute(restricted) { _ in preconditionFailure("Invalid request reached approval") }
-                preconditionFailure("Expected desktop request to fail")
-            } catch { precondition(error.localizedDescription.contains("Settings → Bob Master")) }
-            print("Bob Master native checks passed")
-            return
+            Task { @MainActor in await selfTest(); exit(0) }
+            dispatchMain()
         }
+        start(args)
+    }
+
+    @MainActor private static func selfTest() async {
+        precondition(HotKeyChord.parse("ctrl+option+b") != nil)
+        precondition(HotKeyChord.parse("ctrl+option+8") != nil)
+        precondition(HotKeyChord.parse("ctrl+option+shift+b") != nil)
+        precondition(HotKeyChord.parse("ctrl+ctrl+b") == nil)
+        let fixture = URL(fileURLWithPath: "/Applications/Test Player.app")
+        precondition(Desktop.matches("test player", app: fixture))
+        precondition(!Desktop.matches("test", app: fixture))
+        let desktop = Desktop(bobURL: URL(string: "file:///Applications")!, allowedApps: [])
+        let restricted = Step(kind: "expect", target: "com.example.fixture", control: "Apply", value: nil, ifMissing: nil)
+        do {
+            _ = try await desktop.execute(restricted) { _ in preconditionFailure("Invalid request reached approval") }
+            preconditionFailure("Expected desktop request to fail")
+        } catch { precondition(error.localizedDescription.contains("Settings → Bob Master")) }
+        let received = await MasterHotKeys().testEventDelivery()
+        precondition(received, "The application must receive its registered shortcut event")
+        print("Bob Master native checks passed")
+    }
+
+    @MainActor private static func start(_ args: [String]) {
         let defaults = UserDefaults.standard
         let launch = args.count == 5 ? Array(args.dropFirst()) : defaults.stringArray(forKey: "launchConfiguration")
         guard let launch, launch.count == 4, let bobURL = URL(string: launch[2]),
@@ -382,14 +407,14 @@ import SwiftUI
               bobURL.user == nil, bobURL.password == nil,
               FileManager.default.isExecutableFile(atPath: launch[0]), FileManager.default.isReadableFile(atPath: launch[1]) else {
             let alert = NSAlert()
-            alert.messageText = "Start Bob Master from Terminal"
-            alert.informativeText = "Run joint-bob master to connect the companion to your installed Joint Bob."
+            alert.messageText = "Open Bob Master from Joint Bob"
+            alert.informativeText = "Choose Settings → Bob Master → Open Bob Master to reconnect the companion."
             alert.runModal()
             return
         }
         if args.count == 5 { defaults.set(launch, forKey: "launchConfiguration") }
         let bridge = MasterBridge(node: launch[0], script: launch[1], dataDirectory: launch[3])
-        let delegate = MasterApp(model: MasterModel(bridge: bridge, bobURL: bobURL))
+        let delegate = MasterApp(model: MasterModel(bridge: bridge, bobURL: bobURL), dataDirectory: launch[3])
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.delegate = delegate

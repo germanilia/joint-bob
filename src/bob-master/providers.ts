@@ -4,9 +4,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import type { HarnessId } from "../types.js";
+import type { MasterSource } from "./connections.js";
 
 export interface ProviderConfig {
-  provider: "local" | "ollama" | "openai-compatible" | "bedrock" | "sagemaker" | "jev" | "laya" | "openai-decisions";
+  provider: "joint-bob" | "local" | "ollama" | "openai-compatible" | "bedrock" | "sagemaker" | "jev" | "laya" | "openai-decisions";
+  source?: MasterSource;
+  harnessId?: HarnessId;
+  modelProvider?: string;
   model?: string;
   endpoint?: string;
   region?: string;
@@ -102,6 +107,11 @@ async function askAws(config: ProviderConfig, prompt: string, signal?: AbortSign
 
 export async function askPlanner(config: ProviderConfig, prompt: string, signal?: AbortSignal): Promise<unknown> {
   const text = `${prompt}\nReturn one valid JSON value, without Markdown.`;
+  if (config.provider === "joint-bob") {
+    if (!config.source || !config.harnessId || !config.modelProvider || !config.model) throw new Error("Choose a connection or pool and a model.");
+    const { runMasterModel } = await import("./connections.js");
+    return runMasterModel(config.source, { harnessId: config.harnessId, provider: config.modelProvider, id: config.model }, text, signal);
+  }
   const messages = [{ role: "user", content: text }];
   if (config.provider === "bedrock" || config.provider === "sagemaker") return askAws(config, text, signal);
   if (config.provider === "ollama" && config.model) {

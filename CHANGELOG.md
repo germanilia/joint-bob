@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.378.27 — 2026-12-17
+
+- Bob Master now picks models from saved connections and pools, explains its built-in commands, and offers a more compact Settings page.
+- Fixed how Bob Master handles global shortcuts, and show registration conflicts in Settings.
+
 ## 2.378.26 — 2026-12-17
 
 - Fixed an error when the Control Center project filter redraws the Automations Flow view.
