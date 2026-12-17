@@ -424,7 +424,7 @@ Automations and their run history stay in the owner's SQLite database. They are 
 
 ## Bob Master on Mac
 
-Bob Master is a preview. On a Mac with Joint Bob installed, install Apple's Xcode Command Line Tools if prompted and run `joint-bob master`. The first launch builds a signed local companion in `~/Applications`. If Joint Bob uses a different address, pass it as an argument, for example `joint-bob master https://bob.example.com`. Use the Bob menu or press **Control–Option–B** to open the panel. Type **Open Spotify**, **Open Bob**, or **Show my running tasks**. Installed app names work without a separate shortcut for each app.
+On the Mac running Joint Bob, update to the latest release and choose **Settings → Bob Master → Open Bob Master**. The release includes the companion for Apple Silicon and Intel Macs running macOS 13 or later. First open places Bob Master in `~/Applications`. If the earlier preview is running, quit it from the Bob menu before opening the bundled version. Use the Bob menu or press **Control–Option–B** to open the panel. Type **Open Spotify**, **Open Bob**, or **Show my running tasks**. Installed app names work without a separate shortcut for each app.
 
 Choose **Dictate** to transcribe speech into the input. Review it, then press **Send**. **Control–Option–M** mutes the microphone. **Control–Option–Escape** cancels pending actions, recording and speech immediately. Actions the Mac already received can take effect after cancellation. The panel's **Permissions** button checks macOS access. Dictation requests Microphone and Speech Recognition access. Request Accessibility from the panel only to control supported desktop apps.
 

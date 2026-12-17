@@ -64,9 +64,28 @@ jobs:
         if: needs.version.outputs.publish != 'true'
       - run: npm run test:ci
 
+  mac_companion:
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+      - run: node scripts/bob-master/package.mjs scripts/bob-master/BobMaster.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bob-master-macos
+          path: scripts/bob-master/BobMaster.zip
+          if-no-files-found: error
+
   release:
-    needs: [version, test]
-    if: github.event_name != 'pull_request'
+    needs: [version, test, mac_companion]
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' && needs.version.result == 'success' &&
+      needs.test.result == 'success' && (needs.version.outputs.publish != 'true' || needs.mac_companion.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -89,6 +108,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           node scripts/prepare-release.mjs
+      - uses: actions/download-artifact@v4
+        if: steps.release.outputs.publish == 'true'
+        with:
+          name: bob-master-macos
+          path: scripts/bob-master
       - name: Reject private dependency URLs before packing
         if: steps.release.outputs.publish == 'true'
         run: node scripts/check-public-dependencies.mjs npm-shrinkwrap.json
@@ -106,6 +130,7 @@ jobs:
           package=$(npm pack --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s)[0].filename))')
           mv "$package" joint-bob.tar.gz
           tar -tzf joint-bob.tar.gz | grep -Fx 'package/bin/joint-bob.mjs'
+          tar -tzf joint-bob.tar.gz | grep -Fx 'package/scripts/bob-master/BobMaster.zip'
           tar -xOf joint-bob.tar.gz package/.joint-bob-release | grep -qx "commit=$GITHUB_SHA"
           sha256sum joint-bob.tar.gz > joint-bob.tar.gz.sha256
           # Verify the actual shipped lockfile, then install with no credentials or warm cache.
