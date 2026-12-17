@@ -11,8 +11,9 @@
   body.focus-ui { --ph-tabs-h: calc(64px + env(safe-area-inset-bottom, 0px)); }
 
   /* ---------- the tabs ---------- */
-  body.focus-ui:is(.view-projects, .view-sessions, .view-control) .ph-tabs, #settingsDialog[open] > .ph-tabs { display: grid; }
-  #settingsDialog:has(#settingsForm[data-mobile-view="panel"]) > .ph-tabs { display: none; }
+  body.focus-ui .ph-tabs { display: grid; }
+  body.focus-ui.phone-keyboard-open { --ph-tabs-h: 0px; }
+  body.focus-ui.phone-keyboard-open .ph-tabs { display: none; }
   .ph-tabs {
     position: fixed; z-index: 50; left: 0; right: 0; bottom: 0; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: var(--ph-tabs-h);
     padding: 4px max(8px, env(safe-area-inset-right, 0px)) max(4px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
@@ -28,9 +29,12 @@
   .ph-tabs button:focus-visible { outline: none; background: var(--field); }
   .ph-tab-badge { position: absolute; top: 3px; left: calc(50% + 6px); min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--ws-need-fill); color: #2a1700; font: 700 13px/20px var(--sans); text-align: center; }
   .ph-tab-badge[hidden] { display: none; }
-  /* Room for the tabs under the screens that show them. */
-  body.focus-ui:is(.view-projects, .view-sessions, .view-control) .shell { padding-bottom: var(--ph-tabs-h); }
-  #settingsDialog:has(> .ph-tabs) #settingsForm[data-mobile-view="menu"] .settings-sidebar { padding-bottom: calc(var(--ph-tabs-h) + 8px); }
+  /* Keep the screen and Settings content above the tabs. */
+  body.focus-ui:is(.view-projects, .view-sessions, .view-chat, .view-control) .shell { padding-bottom: var(--ph-tabs-h); }
+  #settingsDialog:has(> .ph-tabs) > #settingsForm.settings-card { padding-bottom: max(var(--ph-tabs-h), env(safe-area-inset-bottom, 0px)); }
+
+  /* The screen-top action bar already shows that work is pending. */
+  body.focus-ui:has(> .action-progress:is(:popover-open, :not([popover], [hidden]))) .list-loading { display: none; }
 
   /* ---------- Home: the greeting, quiet counts and the hairline groups ---------- */
   body.focus-ui.view-projects.ws-column-inbox .shell { display: flex; flex-direction: column; }
