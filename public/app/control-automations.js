@@ -515,8 +515,10 @@ window.addEventListener("automations-changed", () => { load().catch((error) => c
 // The badge shows as soon as the control center opens, not only after the tab is visited.
 window.addEventListener("control-center-activated", () => { load().catch((error) => console.warn("Could not load the automations", error)); });
 // The filter is shared: the board's chips or the project list may have changed it while this tab was hidden.
-window.addEventListener("control-center-rendered", () => {
-  if (JSON.stringify(state.controlCenter.filter) !== filterKey) paint().catch((error) => console.warn("Could not redraw the automations", error));
+window.addEventListener("control-center-rendered", async () => {
+  if (JSON.stringify(state.controlCenter.filter) === filterKey) return;
+  try { await paint(); }
+  catch (error) { console.warn("Could not redraw the automations", error); }
 });
 window.addEventListener("control-view-changed", (event) => {
   if (event.detail.id === "live" && liveFilterStale) { liveFilterStale = false; refreshControlCenter().catch(() => undefined); }
