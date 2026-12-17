@@ -1,64 +1,123 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 const sources = fileURLToPath(new URL(".", import.meta.url));
 const swift = ["Bridge.swift", "Desktop.swift", "Main.swift"];
+const archive = path.join(sources, "BobMaster.zip");
+const execute = promisify(execFile);
 
-function run(command, args, help) {
-  const result = spawnSync(command, args, { stdio: "inherit" });
-  if (result.status !== 0) throw new Error(result.error?.message ?? help ?? `${command} failed`);
+export function bundledMasterAvailable() {
+  return process.platform === "darwin" && existsSync(archive);
 }
 
-export function buildMasterApp(bundle, identity) {
+function run(command, args, message) {
+  const result = spawnSync(command, args, { encoding: "utf8", timeout: 120_000 });
+  if (result.status !== 0) {
+    const detail = result.stderr?.trim();
+    throw new Error([message, detail || result.error?.message].filter(Boolean).join(" "));
+  }
+}
+
+export function buildMasterApp(bundle, identity, universal = false) {
   const contents = path.join(bundle, "Contents");
   const binary = path.join(contents, "MacOS", "BobMaster");
   mkdirSync(path.dirname(binary), { recursive: true });
   copyFileSync(path.join(sources, "Info.plist"), path.join(contents, "Info.plist"));
-  const arch = process.arch === "arm64" ? "arm64" : "x86_64";
-  run("/usr/bin/xcrun", ["swiftc", "-swift-version", "5", "-target", `${arch}-apple-macos13.0`, "-parse-as-library",
-    "-o", binary, ...swift.map(name => path.join(sources, name))], "Could not build Bob Master. Check Xcode Command Line Tools and the compiler output.");
-  run("/usr/bin/codesign", ["--force", "--sign", identity, bundle]);
+  const architectures = universal ? ["arm64", "x86_64"] : [process.arch === "arm64" ? "arm64" : "x86_64"];
+  const temporary = mkdtempSync(path.join(os.tmpdir(), "bob-master-swift-"));
+  try {
+    const binaries = architectures.map(arch => {
+      const output = universal ? path.join(temporary, arch) : binary;
+      run("/usr/bin/xcrun", ["swiftc", "-swift-version", "5", "-target", `${arch}-apple-macos13.0`, "-parse-as-library",
+        "-o", output, ...swift.map(name => path.join(sources, name))], "Could not build Bob Master.");
+      return output;
+    });
+    if (universal) run("/usr/bin/lipo", ["-create", ...binaries, "-output", binary], "Could not combine the Mac binaries.");
+  } finally { rmSync(temporary, { recursive: true, force: true }); }
+  run("/usr/bin/codesign", ["--force", "--sign", identity, bundle], "Could not sign Bob Master.");
 }
 
-function installMasterApp(bundle, identity) {
-  const hash = createHash("sha256").update(identity).update(process.arch);
-  for (const name of [...swift, "Info.plist"]) hash.update(readFileSync(path.join(sources, name)));
-  const build = hash.digest("hex"), marker = path.join(bundle, "Contents", "Resources", "build");
-  if (existsSync(marker) && readFileSync(marker, "utf8") === build) return;
-  if (existsSync(bundle) && !existsSync(marker)) throw new Error("Another Bob Master.app occupies the installation path.");
-  const temporary = mkdtempSync(path.join(path.dirname(bundle), ".bob-master-"));
+function installMasterApp(bundle, build, prepare) {
+  const directory = path.dirname(bundle);
+  const marker = path.join(directory, ".joint-bob-master-build");
+  const legacyMarker = path.join(bundle, "Contents", "Resources", "build");
+  if (existsSync(bundle) && existsSync(marker) && readFileSync(marker, "utf8") === build && validBundle(bundle)) return;
+  if (existsSync(bundle) && !existsSync(marker) && !existsSync(legacyMarker)) throw new Error("Another Bob Master.app occupies the installation path.");
+  const temporary = mkdtempSync(path.join(directory, ".bob-master-"));
   const app = path.join(temporary, path.basename(bundle)), backup = path.join(temporary, "previous.app");
   try {
-    const resources = path.join(app, "Contents", "Resources");
-    mkdirSync(resources, { recursive: true });
-    writeFileSync(path.join(resources, "build"), build);
-    buildMasterApp(app, identity);
+    prepare(app, temporary);
+    if (!validBundle(app)) throw new Error("Could not verify the Bob Master application.");
+    const nextMarker = path.join(temporary, "build");
+    writeFileSync(nextMarker, build, { mode: 0o600 });
     if (existsSync(bundle)) renameSync(bundle, backup);
-    try { renameSync(app, bundle); }
-    catch (error) {
+    try {
+      renameSync(app, bundle);
+      renameSync(nextMarker, marker);
+    } catch (error) {
+      if (existsSync(bundle)) renameSync(bundle, app);
       if (existsSync(backup)) renameSync(backup, bundle);
       throw error;
     }
   } finally { rmSync(temporary, { recursive: true, force: true }); }
 }
 
-export function launchMaster(packageRoot, args) {
-  if (process.platform !== "darwin") throw new Error("Bob Master requires macOS.");
-  if (args.length > 1) throw new Error("Usage: joint-bob master [Joint Bob URL]");
-  const url = new URL(args[0] ?? "http://127.0.0.1:8787");
+function validBundle(app) {
+  const result = spawnSync("/usr/bin/codesign", ["--verify", "--strict", '-R=identifier "com.joint-bob.master"', app], {
+    stdio: "ignore", timeout: 10_000,
+  });
+  return result.status === 0;
+}
+
+export function installBundledMaster(bundle, sourceArchive = archive) {
+  const fingerprint = createHash("sha256").update(readFileSync(sourceArchive)).digest("hex");
+  installMasterApp(bundle, fingerprint, (_app, temporary) => {
+    run("/usr/bin/ditto", ["-x", "-k", sourceArchive, temporary], "Could not unpack Bob Master.");
+  });
+}
+
+function launchArguments(packageRoot, rawUrl, dataDirectory) {
+  const url = new URL(rawUrl);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
     throw new Error("Enter a Joint Bob HTTP or HTTPS URL without credentials or query parameters.");
   }
   const script = path.join(packageRoot, "dist", "bob-master", "cli.js");
   if (!existsSync(script)) throw new Error("Build Joint Bob before starting Bob Master.");
-  const dataDirectory = path.resolve(process.env.JOINT_BOB_DATA_DIR ?? process.env.PI_WEB_DATA_DIR ?? path.join(os.homedir(), ".joint-bob"));
+  return ["--args", process.execPath, script, url.href, dataDirectory];
+}
+
+function userBundle() {
   const directory = path.join(os.homedir(), "Applications");
   mkdirSync(directory, { recursive: true });
-  const bundle = path.join(directory, "Bob Master.app");
-  installMasterApp(bundle, process.env.JOINT_BOB_MASTER_SIGN_IDENTITY || "-");
-  run("/usr/bin/open", ["-a", bundle, "--args", process.execPath, script, url.href, dataDirectory]);
+  return path.join(directory, "Bob Master.app");
+}
+
+export async function openBundledMaster(packageRoot, url, dataDirectory) {
+  if (!bundledMasterAvailable()) throw new Error("Bob Master is unavailable in this installation.");
+  const args = launchArguments(packageRoot, url, dataDirectory);
+  const bundle = userBundle();
+  installBundledMaster(bundle);
+  await execute("/usr/bin/open", ["-a", bundle, ...args], { timeout: 10_000 }).catch(() => {
+    throw new Error("macOS could not open Bob Master. Check that you are signed in on the Mac.");
+  });
+}
+
+export async function launchMaster(packageRoot, args) {
+  if (process.platform !== "darwin") throw new Error("Bob Master requires macOS.");
+  if (args.length > 1) throw new Error("Usage: joint-bob master [Joint Bob URL]");
+  const url = args[0] ?? "http://127.0.0.1:8787";
+  const dataDirectory = path.resolve(process.env.JOINT_BOB_DATA_DIR ?? process.env.PI_WEB_DATA_DIR ?? path.join(os.homedir(), ".joint-bob"));
+  if (bundledMasterAvailable()) return openBundledMaster(packageRoot, url, dataDirectory);
+  const launch = launchArguments(packageRoot, url, dataDirectory);
+  const identity = process.env.JOINT_BOB_MASTER_SIGN_IDENTITY || "-";
+  const hash = createHash("sha256").update(identity).update(process.arch);
+  for (const name of [...swift, "Info.plist"]) hash.update(readFileSync(path.join(sources, name)));
+  const bundle = userBundle();
+  installMasterApp(bundle, hash.digest("hex"), app => buildMasterApp(app, identity));
+  run("/usr/bin/open", ["-a", bundle, ...launch], "Could not open Bob Master.");
 }
