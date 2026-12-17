@@ -427,6 +427,9 @@ test("a saved search and export asks for a fresh topic and encodes it only as qu
 test("export wording and quantities stay out of the search query", async () => {
   const app = { id: "org.example.Tables", name: "Studio Tables", active: false };
   for (const [text, query, limit] of [
+    ["Search YouTube for paragliding videos and create a list of five videos in Tables", "paragliding+videos", 5],
+    ["Search YouTube for מתכונים לחלה and make a list of 5 videos in Tables", "%D7%9E%D7%AA%D7%9B%D7%95%D7%A0%D7%99%D7%9D+%D7%9C%D7%97%D7%9C%D7%94", 5],
+    ["Search YouTube for art and create a list in a Tables spreadsheet", "art", undefined],
     ["Find ten videos about origami on YouTube and create a Tables spreadsheet", "origami", 10],
     ["Search YouTube for apple pie and make a Tables list of the first five videos", "apple+pie", 5],
     ["Search YouTube for jazz, put the results in Tables, one per row", "jazz", undefined],

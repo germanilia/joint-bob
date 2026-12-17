@@ -427,7 +427,11 @@ function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, pre
   // Resolve the destination first so the export instructions never become search terms.
   const phrasing = text.replace(/,? one (?:link |result )?per row$/i, "")
     .replace(/\b(create|make|write|save) (?:an? |the )?([^,]+?) (spreadsheet|sheet|workbook|list|table)( of .+)?$/i,
-      (_, verb, app, _format, content) => verb + " list" + (content || "") + " in " + app);
+      (match, verb, app, _format, content) => {
+        const name = normalize(app);
+        if (!apps.some(candidate => appNames(candidate.name).includes(name))) return match;
+        return verb + " list" + (content || "") + " in " + app;
+      });
   const destination = /^(.+) (?:in|into|inside|to|with|using) (?:(?:a|an|the|my) )?([^,]+)$/i.exec(phrasing);
   if (!destination) return;
   const clause = /(?:^|,? (?:and then |then |and )?)(put|export|save|copy|take|add|make|create|write|send|paste) (.+)$/i.exec(destination[1]);

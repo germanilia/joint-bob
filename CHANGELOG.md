@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.44 — 2026-12-17
+
+- Bob Master keeps the destination and count when you ask for a list of videos in a spreadsheet app.
+
 ## 2.378.43 — 2026-12-17
 
 - Paste a command into Bob Master with Command-V or the Paste button.
