@@ -24,6 +24,8 @@ const providerSchema = z.strictObject({
   source: z.strictObject({ type: z.enum(["connection", "pool"]), id: z.uuid() }).optional(),
   harnessId: z.enum(["pi", "claude", "codex", "kiro", "antigravity"]).optional(),
   modelProvider: label.optional(),
+  thinkingLevel: z.string().trim().min(1).max(32).optional(),
+  secretAccountId: z.string().trim().min(1).max(160).optional(),
   model: label.optional(),
   endpoint: z.url({ protocol: /^https?$/ }).max(350).optional(),
   region: z.string().regex(/^[a-z0-9-]{3,35}$/).optional(),
@@ -31,6 +33,8 @@ const providerSchema = z.strictObject({
   keyEnv: keyNames.optional(),
 }).superRefine((config, context) => {
   const fail = (path: string, message: string) => context.addIssue({ code: "custom", path: [path], message });
+  if (config.thinkingLevel && config.provider !== "joint-bob") fail("thinkingLevel", "Choose reasoning effort on a saved connection or pool");
+  if (config.secretAccountId && (config.provider !== "jev" || config.keyEnv)) fail("secretAccountId", "Choose one Jev credential source");
   if (config.provider === "joint-bob" && !(config.source && config.harnessId && config.modelProvider && config.model)) fail("model", "Choose a connection or pool and a model");
   if (["ollama", "openai-compatible", "bedrock", "sagemaker"].includes(config.provider) && !config.model) fail("model", "Enter a model ID or SageMaker endpoint name");
   if (["bedrock", "sagemaker"].includes(config.provider) && !config.region) fail("region", "Enter an AWS region");

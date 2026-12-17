@@ -13,6 +13,7 @@ import { setResourceOwner } from '../src/ownership.js';
 import { save, settingsDatabase } from '../src/settings-store.js';
 import { systemAiDefaults } from '../src/system-ai-config.js';
 import { systemDecisionKey, withSystemAiProfile } from '../src/system-ai.js';
+import { checkCandidate, masterJevAccounts } from '../src/bob-master/providers.js';
 import { mayReplicateEvent, replicationDeliveryBatches, sendReplicationV2 } from '../src/server/replication-v2.js';
 import { DatabaseSync } from 'node:sqlite';
 import type { ReplicationEvent } from '../src/replication.js';
@@ -27,6 +28,26 @@ test('system keys resolve a selected account only, survive no project grants, an
   assert.throws(() => systemDecisionKey('typesafe'), /Several TypeSafe accounts/);
   config.decision.typesafeAccountId = first.id; persist();
   assert.equal(systemDecisionKey('typesafe'), 'synthetic-first');
+  assert.deepEqual(masterJevAccounts().map(({ label }) => label), ['first', 'second']);
+  const received: Array<string | undefined> = [];
+  const jev = createServer((request, response) => {
+    received.push(request.headers.authorization);
+    request.resume();
+    request.once('end', () => response.end(JSON.stringify({ answers: { check: { noul: 0.99 } } })));
+  });
+  jev.listen(0, '127.0.0.1'); await once(jev, 'listening');
+  const previousEndpoint = process.env.JOINT_BOB_TYPESAFE_ENDPOINT;
+  process.env.JOINT_BOB_TYPESAFE_ENDPOINT = `http://127.0.0.1:${(jev.address() as { port: number }).port}/v1/systemone`;
+  try {
+    assert.equal(await checkCandidate({ provider: 'jev' }, 'Test?', 'Yes'), true);
+    assert.equal(await checkCandidate({ provider: 'jev', secretAccountId: second.id }, 'Test?', 'Yes'), true);
+    assert.ok(received[0] === 'Bearer synthetic-first' && received[1] === 'Bearer synthetic-second',
+      'Bob Master uses the System AI selection or the explicitly selected stored account');
+  } finally {
+    if (previousEndpoint === undefined) delete process.env.JOINT_BOB_TYPESAFE_ENDPOINT;
+    else process.env.JOINT_BOB_TYPESAFE_ENDPOINT = previousEndpoint;
+    jev.closeAllConnections(); jev.close(); await once(jev, 'close');
+  }
   const project = await addProject('Unattached fixture', path.join(process.env.HOME!, 'project'));
   assert.deepEqual(genericSecretEnvironment(project.id), {});
   setResourceOwner('secret', second.id, 'other-member', settingsDatabase());

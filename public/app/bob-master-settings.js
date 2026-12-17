@@ -14,7 +14,7 @@ const providers = {
 };
 const keys = ["provider", "model", "endpoint", "region", "awsProfile", "keyEnv"];
 
-let sources = [];
+let sources = [], jevAccounts = [];
 const sourceId = source => source ? `${source.type}:${source.id}` : "";
 const modelId = model => JSON.stringify([model.harnessId, model.provider, model.id]);
 const describeShortcut = chord => chord.split("+").map(key => ({
@@ -26,6 +26,8 @@ function providerFields(kind) {
   const source = field(`${kind}-source`);
   const model = field(`${kind}-choice`);
   const info = field(`${kind}-catalog`);
+  const reasoning = field(`${kind}-reasoning`);
+  const secret = kind === "decision" ? field("decision-secret") : null;
   let revision = 0, catalog = [], saved = null;
   select.add(new Option(kind === "planner" ? "Built-in commands only" : "Match workflow names only", "local"));
   const advanced = document.createElement("optgroup");
@@ -48,11 +50,35 @@ function providerFields(kind) {
     source.value = current;
   }
 
+  function setReasoning(current = "") {
+    const offered = catalog.find(item => modelId(item) === model.value)?.thinkingLevels ?? [];
+    const levels = [...new Set(offered)].filter(level => level !== "default");
+    reasoning.replaceChildren(new Option("Model default", ""),
+      ...levels.map(level => new Option(level[0].toUpperCase() + level.slice(1), level)));
+    if (current && current !== "default" && !levels.includes(current)) {
+      reasoning.add(new Option(`${current} (unavailable)`, current));
+    }
+    reasoning.value = current === "default" ? "" : current;
+    reasoning.closest("label").hidden = select.value !== "joint-bob" || !(levels.length || reasoning.value);
+  }
+
+  function setJevAccounts(config) {
+    if (!secret) return;
+    secret.replaceChildren(new Option("Use System AI’s Jev secret", ""),
+      ...jevAccounts.map(account => new Option(account.label, account.id)));
+    if (config.secretAccountId && !jevAccounts.some(account => account.id === config.secretAccountId)) {
+      secret.add(new Option("Saved secret unavailable", config.secretAccountId));
+    }
+    if (config.provider === "jev" && config.keyEnv) secret.add(new Option("Existing environment key", "environment"));
+    secret.value = config.secretAccountId ?? (config.provider === "jev" && config.keyEnv ? "environment" : "");
+  }
+
   async function loadModels() {
     const current = ++revision, target = source.value;
     catalog = [];
     model.replaceChildren(new Option(target ? "Loading models…" : "Choose a source first", ""));
     model.disabled = true;
+    setReasoning();
     info.hidden = true;
     if (!target) {
       info.textContent = sources.length ? "" : "Add a connection or enable a pool for automations in Settings → Connections.";
@@ -77,18 +103,22 @@ function providerFields(kind) {
     if (selected && !catalog.some(item => modelId(item) === selected)) model.add(new Option(`${saved.model} (unavailable)`, selected));
     model.value = selected;
     model.disabled = !catalog.length;
+    setReasoning(selected ? saved.thinkingLevel : "");
   }
+  model.addEventListener("change", () => setReasoning());
   source.addEventListener("change", () => { saved = null; void loadModels(); });
 
   function visibility() {
     const provider = select.value;
     const connected = provider === "joint-bob";
+    if (secret) secret.closest("label").hidden = provider !== "jev";
+    if (!connected) reasoning.closest("label").hidden = true;
     for (const element of [source, model]) element.closest("label").hidden = !connected;
     if (!connected) { revision++; info.hidden = true; }
     field(`test-${kind}`).hidden = provider === "local";
     const aws = ["bedrock", "sagemaker"].includes(provider);
     for (const key of keys.slice(1)) {
-      const show = !connected && (key === "model" ? provider !== "local" :
+      const show = !connected && provider !== "jev" && (key === "model" ? provider !== "local" :
         key === "endpoint" ? ["laya", "ollama", "openai-compatible"].includes(provider) :
         key === "keyEnv" ? provider !== "local" && !aws : aws);
       field(`${kind}-${key}`).closest("label").hidden = !show;
@@ -96,12 +126,14 @@ function providerFields(kind) {
   }
   select.addEventListener("change", () => {
     for (const key of keys.slice(1)) field(`${kind}-${key}`).value = "";
+    setJevAccounts(saved ?? {});
     visibility();
     if (select.value === "joint-bob") { setSources(source.value); void loadModels(); }
   });
   return {
     load(config) {
       saved = config;
+      setJevAccounts(config);
       for (const key of keys) field(`${kind}-${key}`).value = config[key] ?? "";
       visibility();
       setSources(sourceId(config.source));
@@ -112,7 +144,16 @@ function providerFields(kind) {
         if (!source.value || !model.value) throw new Error("Choose a connection or pool and a model.");
         const [type, id] = source.value.split(":");
         const [harnessId, modelProvider, selected] = JSON.parse(model.value);
-        return { provider: "joint-bob", source: { type, id }, harnessId, modelProvider, model: selected };
+        return { provider: "joint-bob", source: { type, id }, harnessId, modelProvider, model: selected,
+          ...(reasoning.value ? { thinkingLevel: reasoning.value } : {}) };
+      }
+      if (select.value === "jev") {
+        return {
+          provider: "jev",
+          ...(saved?.provider === "jev" && saved.model ? { model: saved.model } : {}),
+          ...(secret.value === "environment" ? { keyEnv: saved.keyEnv } :
+            secret.value ? { secretAccountId: secret.value } : {}),
+        };
       }
       return Object.fromEntries(keys.flatMap(key => {
         const input = field(`${kind}-${key}`);
@@ -151,6 +192,7 @@ export async function loadBobMasterSettings() {
   const [view, catalog] = await Promise.all([api("/api/bob-master/settings"), api("/api/bob-master/sources")]);
   const { available, bundled, settings } = view;
   sources = catalog.sources;
+  jevAccounts = catalog.jevAccounts;
   showShortcut(view);
   field("open").hidden = !bundled;
   field("setup").textContent = bundled

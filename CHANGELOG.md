@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.28 — 2026-12-17
+
+- Bob Master lets you set reasoning effort for the selected model and use a saved Jev secret or the System AI selection.
+
 ## 2.378.27 — 2026-12-17
 
 - Bob Master now picks models from saved connections and pools, explains its built-in commands, and offers a more compact Settings page.
