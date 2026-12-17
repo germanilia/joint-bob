@@ -9,7 +9,7 @@ import { getSettings } from "../settings.js";
 import type { HarnessId } from "../types.js";
 
 export type MasterSource = { type: "connection" | "pool"; id: string };
-export type MasterModelChoice = { harnessId: HarnessId; provider: string; id: string; label: string };
+export type MasterModelChoice = { harnessId: HarnessId; provider: string; id: string; label: string; thinkingLevels: string[] };
 
 function account() {
   const id = adminAccountId();
@@ -39,18 +39,21 @@ export async function masterSourceModels(source: MasterSource): Promise<MasterMo
       models.set(JSON.stringify([harness.id, model.provider, model.id]), {
         harnessId: harness.id, provider: model.provider, id: model.id,
         label: model.providerLabel ? `${model.label} · ${model.providerLabel}` : model.label,
+        thinkingLevels: model.thinkingLevels,
       });
     }
   }
   return [...models.values()];
 }
 
-export async function runMasterModel(source: MasterSource, selected: Pick<MasterModelChoice, "harnessId" | "provider" | "id">, prompt: string, signal?: AbortSignal) {
+export async function runMasterModel(source: MasterSource, selected: Pick<MasterModelChoice, "harnessId" | "provider" | "id">, prompt: string, signal?: AbortSignal, thinkingLevel?: string) {
   const id = account();
   const offered = await masterSourceModels(source);
-  if (!offered.some(model => model.id === selected.id && model.provider === selected.provider && model.harnessId === selected.harnessId)) {
+  const match = offered.find(model => model.id === selected.id && model.provider === selected.provider && model.harnessId === selected.harnessId);
+  if (!match) {
     throw new Error("The selected model is unavailable on this connection or pool.");
   }
+  if (thinkingLevel && !match.thinkingLevels.includes(thinkingLevel)) throw new Error("Choose a reasoning effort supported by this model.");
   signal?.throwIfAborted();
   const pool = source.type === "pool" ? getSubscriptionPool(id, source.id) : undefined;
   const result = await withAutomationProfile({
@@ -66,7 +69,7 @@ export async function runMasterModel(source: MasterSource, selected: Pick<Master
     } : {}),
   }, () => runGitReview({
     projectId: LEARNING_AGENT_SCOPE, cwd: getSettings().projects.homePath, harnessId: selected.harnessId,
-    provider: selected.provider, modelId: selected.id, thinkingLevel: "",
+    provider: selected.provider, modelId: selected.id, thinkingLevel: thinkingLevel ?? "",
     selection: { scope: "context", label: "Bob Master" }, diff: "", question: "", instructions: prompt, signal, switchPoolHarness: Boolean(pool?.preferredModels?.length),
   }));
   return JSON.parse(result.answer.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));

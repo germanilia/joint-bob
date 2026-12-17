@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { masterJevAccounts } from "../../bob-master/providers.js";
 import { masterSources, masterSourceModels } from "../../bob-master/connections.js";
 import { fileURLToPath } from "node:url";
 import { bundledMasterAvailable, openBundledMaster } from "../../../scripts/bob-master/launch.mjs";
@@ -31,7 +32,7 @@ app.get("/api/bob-master/settings", requireAdmin, (_request, response) => {
 });
 
 app.get("/api/bob-master/sources", requireAdmin, (_request, response) => {
-  response.json({ sources: masterSources() });
+  response.json({ sources: masterSources(), jevAccounts: masterJevAccounts() });
 });
 
 app.get("/api/bob-master/models", requireAdmin, async (request, response) => {

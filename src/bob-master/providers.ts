@@ -6,12 +6,17 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import type { HarnessId } from "../types.js";
 import type { MasterSource } from "./connections.js";
+import { systemSecretAccounts, systemSecretVariable } from "../secrets.js";
+import { systemAiSettings } from "../system-ai-config.js";
+import { systemDecisionKey } from "../system-ai.js";
 
 export interface ProviderConfig {
   provider: "joint-bob" | "local" | "ollama" | "openai-compatible" | "bedrock" | "sagemaker" | "jev" | "laya" | "openai-decisions";
   source?: MasterSource;
   harnessId?: HarnessId;
   modelProvider?: string;
+  thinkingLevel?: string;
+  secretAccountId?: string;
   model?: string;
   endpoint?: string;
   region?: string;
@@ -40,7 +45,20 @@ function urlFor(base: string, suffix: string): string {
   return url.href.replace(/\/+$/, "") + suffix;
 }
 
+export function masterJevAccounts() {
+  return systemSecretAccounts()
+    .filter(account => account.variables.some(variable => variable.name === "TYPESAFE_AI_API_KEY" && variable.kind === "value" && variable.configured))
+    .map(({ id, label }) => ({ id, label }));
+}
+
 function credential(config: ProviderConfig): string | undefined {
+  if (config.provider === "jev" && !config.keyEnv) {
+    if (config.secretAccountId) return systemSecretVariable(config.secretAccountId, "TYPESAFE_AI_API_KEY");
+    if (systemAiSettings().decision.typesafeAccountId || masterJevAccounts().length ||
+        !(process.env.TYPESAFE_API_KEY || process.env.TYPESAFE_AI_API_KEY)) {
+      return systemDecisionKey("typesafe");
+    }
+  }
   const names = config.provider === "jev" ? ["TYPESAFE_API_KEY", "TYPESAFE_AI_API_KEY"] :
     config.provider === "openai-decisions" || (config.provider === "openai-compatible" && !config.endpoint)
       ? ["OPENAI_API_KEY"] : ["BOB_MASTER_API_KEY", "BOB_MASTER_DECISION_API_KEY"];
@@ -110,7 +128,7 @@ export async function askPlanner(config: ProviderConfig, prompt: string, signal?
   if (config.provider === "joint-bob") {
     if (!config.source || !config.harnessId || !config.modelProvider || !config.model) throw new Error("Choose a connection or pool and a model.");
     const { runMasterModel } = await import("./connections.js");
-    return runMasterModel(config.source, { harnessId: config.harnessId, provider: config.modelProvider, id: config.model }, text, signal);
+    return runMasterModel(config.source, { harnessId: config.harnessId, provider: config.modelProvider, id: config.model }, text, signal, config.thinkingLevel);
   }
   const messages = [{ role: "user", content: text }];
   if (config.provider === "bedrock" || config.provider === "sagemaker") return askAws(config, text, signal);

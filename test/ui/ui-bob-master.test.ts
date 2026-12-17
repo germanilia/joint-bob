@@ -8,11 +8,12 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
   let opened = false;
   const connection = "8fab2586-3ad7-4b30-832c-26158ef67cb7";
   const pool = "ed8083bd-9546-4570-9e40-2ff1f1282598";
-  const model = { harnessId: "pi", provider: "ollama", id: "qwen", label: "Qwen" };
+  const secret = "3fc256ea-3794-4ba7-9d7d-3790cb7a0ed8";
+  const model = { harnessId: "pi", provider: "ollama", id: "qwen", label: "Qwen", thinkingLevels: ["low", "high"] };
   await page.route("**/api/bob-master/sources", route => route.fulfill({ json: { sources: [
     { type: "connection", id: connection, label: "My connection" },
     { type: "pool", id: pool, label: "My pool" },
-  ] } }));
+  ], jevAccounts: [{ id: secret, label: "Saved Jev account" }] } }));
   await page.route("**/api/bob-master/models?*", async route => {
     const id = new URL(route.request().url()).searchParams.get("id");
     assert.ok(id === connection || id === pool);
@@ -45,6 +46,7 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
     await panel.locator(`#master-${role}-provider`).selectOption("joint-bob");
     await panel.locator(`#master-${role}-source`).selectOption(source);
     await panel.locator(`#master-${role}-choice`).selectOption({ label: "Qwen" });
+    await panel.locator(`#master-${role}-reasoning`).selectOption("high");
   }
   await panel.locator("#master-show").selectOption("ctrl+shift+b");
   await panel.locator("#master-voice").selectOption("off");
@@ -62,5 +64,16 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
   for (const kind of ["planner", "decision"]) {
     await panel.locator(`#master-${kind}-choice:not([disabled])`).waitFor();
     assert.equal(await panel.locator(`#master-${kind}-choice`).inputValue(), JSON.stringify(["pi", "ollama", "qwen"]));
+    assert.equal(await panel.locator(`#master-${kind}-reasoning`).inputValue(), "high");
   }
+  await panel.locator("#master-decision-provider").selectOption("jev");
+  await panel.locator("#master-decision-secret").selectOption({ label: "Saved Jev account" });
+  assert.equal(await panel.locator("#master-decision-keyEnv").isVisible(), false);
+  const saved = page.waitForResponse(response => response.url().endsWith("/api/bob-master/settings") && response.request().method() === "PUT");
+  await panel.getByRole("button", { name: "Save settings" }).click();
+  assert.deepEqual((await (await saved).json()).settings.decision, { provider: "jev", secretAccountId: secret });
+  await page.getByTestId("settings-tab-voice").click();
+  await page.getByTestId("settings-tab-bob-master").click();
+  await panel.locator("#master-save:enabled").waitFor();
+  assert.equal(await panel.locator("#master-decision-secret").inputValue(), secret);
 });
