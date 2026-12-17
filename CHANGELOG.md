@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.25 — 2026-12-17
+
+- Bundled the Bob Master companion for Apple Silicon and Intel Macs. Open it from Settings without Terminal or Xcode Command Line Tools.
+
 ## 2.378.24 — 2026-12-17
 
 - Added Bob Master preview for macOS with a global voice and text panel, quick mute and stop, desktop app commands, saved workflows, and independently configured planning and decision models.

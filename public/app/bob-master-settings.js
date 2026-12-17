@@ -55,10 +55,13 @@ const save = field("save");
 
 export async function loadBobMasterSettings() {
   save.disabled = true;
-  const { available, settings } = await api("/api/bob-master/settings");
-  field("setup").textContent = available
-    ? "On this Mac, run joint-bob master in Terminal. Use the Bob menu to check permissions."
-    : "The companion runs on macOS. Open these settings on the Mac that will run it.";
+  const { available, bundled, settings } = await api("/api/bob-master/settings");
+  field("open").hidden = !bundled;
+  field("setup").textContent = bundled
+    ? "Open the companion on this Mac. Use the Bob menu to check permissions."
+    : available
+      ? "Install the latest Joint Bob release from Settings → Updates to get the Mac companion."
+      : "Open these settings on the Mac where you want to use Bob Master.";
   planner.load(settings.planner);
   decision.load(settings.decision);
   for (const id of ["voice", "language"]) field(id).value = settings[id];
@@ -68,6 +71,17 @@ export async function loadBobMasterSettings() {
   field("workflows").value = JSON.stringify(settings.workflows, null, 2);
   save.disabled = false;
 }
+
+field("open").addEventListener("click", async () => {
+  const button = field("open");
+  button.disabled = true;
+  status.textContent = "Opening Bob Master on this Mac…";
+  try {
+    const result = await api("/api/bob-master/open", { method: "POST" });
+    status.textContent = result.message;
+  } catch (error) { status.textContent = error.message; }
+  finally { button.disabled = false; }
+});
 
 function requestBody() {
   return {
