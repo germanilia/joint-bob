@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.33 — 2026-12-17
+
+- Force ownership transfer can proceed when another machine refuses the ownership check. The controlling machine can still block the transfer.
+
 ## 2.378.32 — 2026-12-17
 
 - Bob Master keeps the topic and browser across YouTube and Google search corrections and prepares the command handler while you speak.
