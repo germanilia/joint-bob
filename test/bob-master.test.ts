@@ -235,3 +235,57 @@ test("local inbox reader filters unread mail and orders each account without ope
   assert.equal(result, ["First", "Second"].map(name =>
     name + " · 4 unread\nAlice — Subject 4\nAlice — Subject 3\nAlice — Subject 2").join("\n\n"));
 });
+
+test("dictated YouTube searches and spoken corrections keep the topic and browser local", async () => {
+  const first = "I want you to search for AI content on YouTube";
+  const second = "No I want you to search in YouTube for AI related content";
+  const history: { role: "user" | "assistant"; text: string }[] = [{ role: "user", text: "Open YouTube in Safari" }];
+  for (const [text, query] of [
+    [first, "AI+content"], [second, "AI+related+content"], ["Search for cats & dogs", "cats+%26+dogs"],
+    ["No, look for AI news on You Tube instead", "AI+news"], ["Search there for Swift 6", "Swift+6"],
+  ]) {
+    const result = await resolveMasterRequest(text, withModels, history, noModels);
+    assert.deepEqual(result.steps, [{ kind: "browser", browser: "safari", target: "https://www.youtube.com/results?search_query=" + query }], text);
+    history.push({ role: "user", text }, { role: "assistant", text: "Opened www.youtube.com." });
+  }
+  for (const [text, query] of [[first, "AI+content"], [second, "AI+related+content"]]) {
+    assert.deepEqual((await resolveMasterRequest(text, withModels, [], noModels)).steps,
+      [{ kind: "browser", target: "https://www.youtube.com/results?search_query=" + query }]);
+  }
+});
+
+test("corrections reuse a search without turning unrelated history into a query", async () => {
+  const history = [{ role: "user" as const, text: "Search Google for ai & robots in Chrome" }];
+  for (const text of ["No, on YouTube", "YouTube instead", "Search for that on YouTube"]) {
+    assert.deepEqual((await resolveMasterRequest(text, withModels, history, noModels)).steps,
+      [{ kind: "browser", browser: "chrome", target: "https://www.youtube.com/results?search_query=ai+%26+robots" }]);
+  }
+  assert.deepEqual((await resolveMasterRequest("Search Google for AI", withModels,
+    [{ role: "user", text: "Open YouTube" }], noModels)).steps, [{ kind: "browser", target: "https://www.google.com/search?q=AI" }]);
+  assert.deepEqual((await resolveMasterRequest("Search for AI", withModels,
+    [{ role: "user", text: "Open YouTube" }, { role: "user", text: "Open Notes" }], noModels)).steps,
+    [{ kind: "browser", target: "https://www.google.com/search?q=AI" }]);
+});
+
+test("Outlook distinguishes macOS denial, missing scripting, and a single broken account", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { runInNewContext } = await import("node:vm");
+  const script = readFileSync("scripts/bob-master/MacActions.swift", "utf8").split('static let inboxScript = #"""')[1].split('"""#')[0];
+  const read = (Application: () => unknown) => runInNewContext(script + '\nrun(["com.microsoft.Outlook", "recent"])', { Application });
+  assert.equal(read(() => { throw { errorNumber: -1743 }; }), "BOB_MAIL_DENIED");
+  assert.equal(read(() => ({})), "BOB_MAIL_UNAVAILABLE");
+  assert.equal(read(() => ({ accounts: () => [{ name: () => "private", inbox: () => { throw { errorNumber: -1743 }; } }] })), "BOB_MAIL_DENIED");
+  const result = read(() => ({ accounts: () => [
+    { name: () => "Broken", inbox: () => { throw new Error("Mailbox unavailable"); } },
+    { name: () => "Other", inbox: () => ({ messages: { timeReceived: () => [] } }) },
+  ] }));
+  assert.match(result, /Broken .*Cannot access/);
+  assert.match(result, /Other .*Empty inbox/);
+});
+
+test("a search follows the site just opened, including a saved browser action", async () => {
+  const youtube = { kind: "browser" as const, target: "https://www.youtube.com/", browser: "safari" as const };
+  const steps = [{ ...youtube, target: "https://www.youtube.com/results?search_query=AI+news" }];
+  assert.deepEqual((await resolveMasterRequest("Open YouTube in Safari and search for AI news", withModels, [], noModels)).steps, steps);
+  assert.deepEqual((await resolveMasterRequest("Search for AI news", withModels, [], noModels, undefined, youtube)).steps, steps);
+});

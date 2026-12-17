@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CryptoKit
 
 struct Step: Codable {
     let kind, target: String
@@ -20,7 +21,12 @@ struct Step: Codable {
     var unread: Bool? = nil
     var browser: Browser? = nil
 
+    static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
+
     var approvalQuestion: String {
+        if kind == "visibleInbox" {
+            return "Outlook did not expose its inboxes. Read the visible Outlook message list with Accessibility? Rows may include previews."
+        }
         if kind == "shortcut" { return "Run Apple shortcut “\(target)”?" }
         if kind == "inbox" {
             return "Read senders and subjects across all \(target == "outlook" ? "Outlook" : "Apple Mail") inboxes?"
@@ -42,10 +48,38 @@ struct Step: Codable {
     }
 }
 
+struct SavedApprovals {
+    let defaults: UserDefaults
+    let directory: String
+
+    private var key: String { "approvedSteps." + directory }
+
+    // Match the exact step without persisting dictated values. Inbox access covers both recent and unread headers.
+    private func fingerprint(_ step: Step) -> String {
+        var scope = step
+        if scope.kind == "inbox" { scope.unread = nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return Data(SHA256.hash(data: try! encoder.encode(scope))).base64EncodedString()
+    }
+
+    func contains(_ step: Step) -> Bool {
+        defaults.stringArray(forKey: key)?.contains(fingerprint(step)) == true
+    }
+
+    func allow(_ step: Step) {
+        let saved = defaults.stringArray(forKey: key) ?? []
+        defaults.set(saved + [fingerprint(step)], forKey: key)
+    }
+
+    func reset() { defaults.removeObject(forKey: key) }
+}
+
 @MainActor struct Desktop {
     let bobURL: URL
     let allowedApps: [String]
     var readInbox = false
+    var useVisibleOutlook = false
 
     func execute(_ step: Step, approve: @MainActor (Step) async -> Bool) async throws -> String {
         try Task.checkCancellation()
@@ -58,11 +92,18 @@ struct Step: Codable {
             guard await approve(step) else { throw CancellationError() }
             return try await MacActions.shortcut(step.target)
         case "inbox":
-            let id = step.target == "outlook" ? "com.microsoft.Outlook" : "com.apple.mail"
+            let outlook = step.target == "outlook"
+            let unread = step.unread == true
+            if outlook && useVisibleOutlook { return try await visibleOutlook(unread: unread) }
             if !readInbox {
                 guard await approve(step) else { throw CancellationError() }
             }
-            return try await MacActions.inbox(id, unread: step.unread == true)
+            do { return try await MacActions.inbox(outlook ? "com.microsoft.Outlook" : "com.apple.mail", unread: unread) }
+            catch InboxUnavailable.scripting where outlook {
+                try Task.checkCancellation()
+                guard await approve(.visibleOutlook) else { throw CancellationError() }
+                return try await visibleOutlook(unread: unread)
+            }
         case "bob":
             guard ["home", "control-center", "new-conversation", "running-conversations", "bob-master-settings"].contains(step.target),
                   ["http", "https"].contains(bobURL.scheme ?? ""), bobURL.host != nil,
@@ -108,6 +149,14 @@ struct Step: Codable {
             throw MasterError("Choose a valid web address.")
         }
         try Task.checkCancellation()
+        let site = host == "www.youtube.com" && url.path == "/results" ? "YouTube" :
+            host == "www.google.com" && url.path == "/search" ? "Google" : nil
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQueryItems?
+            .first { $0.name == (site == "YouTube" ? "search_query" : "q") }?.value?
+            .replacingOccurrences(of: "+", with: " ").removingPercentEncoding
+        let action: String
+        if let site, let query { action = "Searched \(site) for “\(query)”" }
+        else { action = "Opened \(host)" }
         if let browser {
             let app = try browserApplication(browser)
             let configuration = NSWorkspace.OpenConfiguration()
@@ -117,10 +166,10 @@ struct Step: Codable {
             guard opened.bundleIdentifier == browser.bundleID, !opened.isTerminated else {
                 throw MasterError("Could not verify that \(browser.rawValue.capitalized) opened.")
             }
-            return "Opened \(host) in \(browser.rawValue.capitalized)."
+            return "\(action) in \(browser.rawValue.capitalized)."
         }
         guard workspace.open(url) else { throw MasterError("Could not open \(host).") }
-        return "Opened \(host)."
+        return "\(action)."
     }
 
     private func browserApplication(_ browser: Step.Browser) throws -> URL {
@@ -198,6 +247,89 @@ struct Step: Codable {
         case .noValue, .attributeUnsupported: return nil
         default: throw MasterError("Could not verify the app’s accessibility state. No further action was taken.")
         }
+    }
+
+    static func isMessageList(_ name: String) -> Bool {
+        let label = name.lowercased().filter(\.isLetter)
+        return ["messages", "inbox", "inboxmessages"].contains(label) ||
+            label.contains("messagelist") || label.contains("conversationlist") || label.contains("maillist")
+    }
+
+    static func visibleSummaries(_ rows: [String], unread: Bool) -> [String] {
+        Array(rows.filter { !unread || $0.range(of: #"\bunread\b"#, options: [.regularExpression, .caseInsensitive]) != nil }.prefix(3))
+    }
+
+    private func visibleOutlook(unread: Bool) async throws -> String {
+        try Task.checkCancellation()
+        guard AXIsProcessTrusted() else {
+            throw MasterError("Enable Bob Master in System Settings → Privacy & Security → Accessibility to read visible Outlook rows.")
+        }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.microsoft.Outlook") else {
+            throw MasterError("Outlook is not installed.")
+        }
+        let outlook = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        try Task.checkCancellation()
+        guard outlook.bundleIdentifier == "com.microsoft.Outlook" else { throw MasterError("Could not verify Outlook.") }
+        let app = AXUIElementCreateApplication(outlook.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.15)
+        let help = "Select Inbox or All Accounts in Outlook and show the message list. Only visible rows can be checked."
+        guard let window = try attribute(app, kAXFocusedWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID(),
+              let rows = try await messageRows(in: unsafeBitCast(window, to: AXUIElement.self)) else { throw MasterError(help) }
+        var summaries: [String] = []
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        for row in rows.prefix(20) {
+            if ContinuousClock.now >= deadline { break }
+            await Task.yield()
+            try Task.checkCancellation()
+            let labels = try await rowLabels(row, depth: 0, deadline: deadline)
+            if !labels.isEmpty { summaries.append(String(labels.joined(separator: " · ").prefix(240))) }
+            if Self.visibleSummaries(summaries, unread: unread).count == 3 { break }
+        }
+        let matching = Self.visibleSummaries(summaries, unread: unread)
+        guard !matching.isEmpty else {
+            throw MasterError(unread ? "No visible rows were labeled unread. I couldn't check other folders or accounts." : help)
+        }
+        return "Visible Outlook rows only\n" + matching.joined(separator: "\n")
+    }
+
+    private func messageRows(in window: AXUIElement) async throws -> [AXUIElement]? {
+        var queue = [window], index = 0
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while index < min(queue.count, 180) && ContinuousClock.now < deadline {
+            await Task.yield()
+            try Task.checkCancellation()
+            let item = queue[index]
+            index += 1
+            let role = try attribute(item, kAXRoleAttribute) as? String
+            if role == "AXWebArea" || role == "AXTextArea" || role == "AXTextField" { continue }
+            if role == "AXTable" || role == "AXList" || role == "AXOutline" {
+                let names = try [kAXIdentifierAttribute, kAXTitleAttribute, kAXDescriptionAttribute].compactMap { try attribute(item, $0) as? String }
+                if names.contains(where: Self.isMessageList) {
+                    return try attribute(item, kAXVisibleRowsAttribute) as? [AXUIElement]
+                        ?? attribute(item, kAXVisibleChildrenAttribute) as? [AXUIElement]
+                }
+                continue
+            }
+            if let children = try attribute(item, kAXChildrenAttribute) as? [AXUIElement] { queue += children.prefix(60) }
+        }
+        return nil
+    }
+
+    private func rowLabels(_ item: AXUIElement, depth: Int, deadline: ContinuousClock.Instant) async throws -> [String] {
+        await Task.yield()
+        try Task.checkCancellation()
+        if ContinuousClock.now >= deadline { return [] }
+        let role = try attribute(item, kAXRoleAttribute) as? String
+        guard ["AXRow", "AXCell", "AXGroup", "AXStaticText", "AXImage", "AXButton"].contains(role) else { return [] }
+        let attributes = role == "AXStaticText" ? [kAXValueAttribute] : [kAXDescriptionAttribute, kAXTitleAttribute]
+        var labels = try attributes.compactMap { try attribute(item, $0) as? String }.filter { !$0.isEmpty }
+        if depth < 3, let children = try attribute(item, kAXChildrenAttribute) as? [AXUIElement] {
+            for child in children.prefix(10) {
+                if ContinuousClock.now >= deadline { break }
+                for label in try await rowLabels(child, depth: depth + 1, deadline: deadline) where !labels.contains(label) { labels.append(label) }
+            }
+        }
+        return labels
     }
 
     private func controls(in window: AXUIElement, named names: [String]) throws -> [String: AXUIElement] {

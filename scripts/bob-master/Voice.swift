@@ -21,7 +21,7 @@ struct SpeechBoundary {
         if hasWords { unchanged += seconds; speechDuration += seconds }
         if level >= 0.016 { heardAudio = true }
         quiet = level >= 0.016 ? 0 : quiet + seconds
-        if hasWords && (quiet >= 0.65 || unchanged >= 1.9 || speechDuration >= 35) { return .finish }
+        if hasWords && (quiet >= 0.48 || unchanged >= 1.45 || speechDuration >= 35) { return .finish }
         if !hasWords && elapsed >= (continuous ? 45 : 9) { return .noSpeech }
         return .keepListening
     }

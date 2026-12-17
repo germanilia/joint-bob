@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.378.32 — 2026-12-17
+
+- Bob Master keeps the topic and browser across YouTube and Google search corrections and prepares the command handler while you speak.
+- Choose **Always allow** for a specific action or inbox app. Clear those choices from the Bob menu.
+- Outlook distinguishes denied Automation access from unavailable scripting. If inboxes are unavailable, Bob can ask to read visible Outlook rows through Accessibility.
+
 ## 2.378.31 — 2026-12-17
 
 - Turn on Conversation in Bob Master to keep listening during replies and actions. Say “stop” to interrupt or “hang up” to end. Drag the panel by its handle or close it with ×.

@@ -1,5 +1,10 @@
 import AppKit
 
+enum InboxUnavailable: LocalizedError {
+    case scripting
+    var errorDescription: String? { "This mail app did not expose its inboxes through macOS Automation." }
+}
+
 @MainActor enum MacActions {
     static func shortcut(_ name: String) async throws -> String {
         guard !name.hasPrefix("-"), !name.contains("\0") else { throw MasterError("Choose a valid shortcut name.") }
@@ -15,9 +20,15 @@ import AppKit
             throw MasterError("\(app) is not installed. You can also ask to check Apple Mail.")
         }
         _ = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
-        let message = "Could not read \(app). Check System Settings → Privacy & Security → Automation and whether this version supports scripting."
-        return try await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", inboxScript, id, unread ? "unread" : "recent"],
-                             capture: true, timeout: 18, failure: message)
+        let response = try await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", inboxScript, id, unread ? "unread" : "recent"],
+                                     capture: true, timeout: 12, failure: "The macOS Automation request for \(app) failed.")
+        switch response {
+        case "BOB_MAIL_DENIED":
+            throw MasterError("macOS denied access. In System Settings → Privacy & Security → Automation, enable \(app) under Bob Master.")
+        case "BOB_MAIL_UNAVAILABLE": throw InboxUnavailable.scripting
+        case "BOB_MAIL_TIMEOUT": throw MasterError("\(app) did not respond. Wait for it to finish opening and try again.")
+        default: return response
+        }
     }
 
     private static func run(_ path: String, _ args: [String], capture: Bool, timeout: Int, failure: String) async throws -> String {
@@ -48,22 +59,33 @@ import AppKit
     // Only the fixed script reaches Automation. No dictated text is evaluated.
     static let inboxScript = #"""
     function run(args) {
-        return summarize(Application(args[0]), args[0] === "com.microsoft.Outlook", args[1] === "unread");
+        try {
+            return summarize(Application(args[0]), args[0] === "com.microsoft.Outlook", args[1] === "unread");
+        } catch (error) {
+            if (error.errorNumber === -1743 || error.errorNumber === -1744) return "BOB_MAIL_DENIED";
+            if (error.errorNumber === -1712) return "BOB_MAIL_TIMEOUT";
+            return "BOB_MAIL_UNAVAILABLE";
+        }
     }
     function summarize(app, outlook, unread) {
         const accounts = outlook && typeof app.accounts !== "function"
             ? ["exchangeAccounts", "imapAccounts", "popAccounts"].reduce((all, key) =>
                 typeof app[key] === "function" ? all.concat(app[key]()) : all, [])
             : app.accounts();
-        if (!accounts.length) return "No accounts were accessible through Automation.";
+        if (!accounts.length) return "BOB_MAIL_UNAVAILABLE";
+        let accessible = 0;
         function readInbox(account) {
-            const name = account.name();
+            let name = "Account";
             try {
+                name = account.name();
                 const folders = outlook ? account.mailFolders : account.mailboxes;
                 const inbox = outlook && typeof account.inbox === "function" ? account.inbox() : folders.byName("Inbox");
                 const messages = unread ? inbox.messages.whose({ readStatus: false }) : inbox.messages;
                 const dates = outlook ? messages.timeReceived() : messages.dateReceived();
-                if (!dates.length) return name + (unread ? " · No unread mail" : " · Empty inbox");
+                if (!dates.length) {
+                    accessible++;
+                    return name + (unread ? " · No unread mail" : " · Empty inbox");
+                }
                 const recent = dates.map((date, i) => ({ date, i })).sort((a, b) => b.date - a.date).slice(0, 3);
                 const lines = recent.map(item => {
                     const message = messages[item.i];
@@ -71,12 +93,15 @@ import AppKit
                     const from = outlook && sender ? sender.name || sender.address : sender;
                     return String(from || "Unknown sender").slice(0, 60) + " — " + String(message.subject() || "No subject").slice(0, 110);
                 });
+                accessible++;
                 return name + (unread ? " · " + dates.length + " unread" : " · Latest mail") + "\n" + lines.join("\n");
             } catch (error) {
+                if ([-1743, -1744, -1712].includes(error.errorNumber)) throw error;
                 return name + " · Cannot access this inbox through Automation.";
             }
         }
-        return accounts.map(readInbox).join("\n\n").slice(0, 3000);
+        const report = accounts.map(readInbox).join("\n\n").slice(0, 3000);
+        return accessible ? report : "BOB_MAIL_UNAVAILABLE";
     }
     """#
 }
