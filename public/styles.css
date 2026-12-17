@@ -1675,7 +1675,10 @@ select.chat-toolbar-control {
 .queued-editor textarea { grid-column: 1 / -1; width: 100%; min-width: 0; min-height: 80px; resize: vertical; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--panel); color: var(--text); font: inherit; }
 .queued-editor button:first-of-type { grid-column: 2; }
 .message.error { align-self: flex-start; max-width: 100%; border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); background: color-mix(in srgb, var(--danger) 8%, var(--panel)); color: var(--danger); }
-.message.error .message-content { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.message.error .message-content { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 600; }
+.turn-error-details { color: var(--text); margin-top: 6px; }
+.turn-error-details > summary { cursor: pointer; font-size: 0.875em; }
+.turn-error-details > pre { margin: 6px 0 0; padding: 8px; max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.875em; }
 .turn-error-actions { display: flex; margin-top: 8px; }
 .error-publish-card { width: min(560px, calc(100vw - 24px)); }
 .error-publish-preview { display: grid; gap: 6px; padding: 14px 16px; border-radius: var(--radius-ctl); background: var(--field); border-inline-start: 3px solid var(--danger); overflow-wrap: anywhere; }

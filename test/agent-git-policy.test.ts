@@ -79,6 +79,12 @@ test("every agent environment puts the git guard first on PATH and explains the 
   assert.match(first, /runtime[\\/]git-guard$/);
   assert.ok(env.JOINT_BOB_REAL_GIT && !env.JOINT_BOB_REAL_GIT.startsWith(first));
   assert.equal(env.PATH?.split(path.delimiter).filter((entry) => entry === first).length, 1);
+  const git = spawnSync("git", ["--version"], {
+    env: { ...process.env, ...env }, encoding: "utf8", timeout: 3000, killSignal: "SIGKILL",
+  });
+  assert.ifError(git.error);
+  assert.equal(git.status, 0, git.stderr);
+  assert.match(git.stdout, /^git version /);
   const policy = agentCapabilityInstructionFiles().find((file) => file.path === "/virtual/JOINT_BOB_GIT.md");
   assert.match(policy?.content ?? "", /never create git branches or git worktrees/);
   assert.match(policy?.content ?? "", /Joint Bob worktree/);
