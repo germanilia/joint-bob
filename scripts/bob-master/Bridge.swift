@@ -23,6 +23,7 @@ struct MasterRequest: Encodable {
     var text: String? = nil
     var history: [Message]? = nil
     var steps: [Step]? = nil
+    var lastBrowser: Step? = nil
 }
 
 struct MasterError: LocalizedError {
@@ -31,11 +32,35 @@ struct MasterError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-@MainActor struct MasterBridge {
+@MainActor final class MasterBridge {
     let node, script, dataDirectory: String
 
-    func request(_ value: MasterRequest, onProgress: (String) -> Void = { _ in }) async throws -> MasterResponse {
-        try Task.checkCancellation()
+    private struct Worker {
+        let process: Process
+        let input: Pipe
+        let output: Pipe
+        let prefix: String
+    }
+    private var prepared: Worker?
+
+    init(node: String, script: String, dataDirectory: String) {
+        self.node = node
+        self.script = script
+        self.dataDirectory = dataDirectory
+    }
+
+    // Start loading the CLI on partial speech. No request or action is sent until the pause.
+    func prepare() throws {
+        if prepared == nil { prepared = try start() }
+    }
+
+    func discardPrepared() {
+        guard let worker = prepared else { return }
+        prepared = nil
+        worker.input.fileHandleForWriting.closeFile()
+    }
+
+    private func start() throws -> Worker {
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: node)
         let streamId = UUID().uuidString.lowercased()
@@ -48,9 +73,22 @@ struct MasterError: LocalizedError {
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
+        try process.run()
+        return Worker(process: process, input: input, output: output, prefix: prefix)
+    }
+
+    func request(_ value: MasterRequest, onProgress: (String) -> Void = { _ in }) async throws -> MasterResponse {
+        try Task.checkCancellation()
+        let worker: Worker
+        if value.op == "plan", let ready = prepared, ready.process.isRunning {
+            prepared = nil
+            worker = ready
+        } else {
+            worker = try start()
+        }
+        let process = worker.process, input = worker.input, output = worker.output, prefix = worker.prefix
         let encoded = try JSONEncoder().encode(value)
         return try await withTaskCancellationHandler {
-            try process.run()
             let stream = AsyncThrowingStream<Data, Error>.makeStream()
             let reader = output.fileHandleForReading
             reader.readabilityHandler = { handle in

@@ -23,6 +23,7 @@ import SwiftUI
     @Published var lastRun: [Step] = []
     private var config: MasterConfig?
     private var history: [MasterRequest.Message] = []
+    private var lastBrowser: Step?
     private var turn: Task<Void, Never>?
     private var loading: Task<Void, Never>?
     private var approval: CheckedContinuation<Bool, Never>?
@@ -38,11 +39,13 @@ import SwiftUI
     private let engine = AVAudioEngine()
     private let speaker = AVSpeechSynthesizer()
     private let bridge: MasterBridge
+    private let approvals: SavedApprovals
     private let bobURL: URL
     var onConfig: ((MasterConfig) -> Void)?
 
     init(bridge: MasterBridge, bobURL: URL) {
         self.bridge = bridge
+        approvals = SavedApprovals(defaults: .standard, directory: bridge.dataDirectory)
         self.bobURL = bobURL
     }
 
@@ -62,7 +65,7 @@ import SwiftUI
         config = settings
         voiceEnabled = settings.voice != "off"
         speakReplies = speechOverride ?? settings.speak
-        if !voiceEnabled { conversation = false; stopVoice() }
+        if !voiceEnabled { bridge.discardPrepared(); conversation = false; stopVoice() }
         onConfig?(settings)
     }
 
@@ -85,6 +88,7 @@ import SwiftUI
         speaker.stopSpeaking(at: .immediate)
         if typing { draft = "" }
         if let name = Self.nameToRemember(text) {
+            bridge.discardPrepared()
             guard !lastRun.isEmpty else { status = "Complete a command first, then ask me to remember it."; return }
             workflowName = name
             remember()
@@ -100,9 +104,10 @@ import SwiftUI
     private func handle(_ text: String) async {
         defer { if !Task.isCancelled { turn = nil; busy = false } }
         do {
-            let response = try await bridge.request(.init(op: "plan", text: text, history: history)) { if !Task.isCancelled { status = $0 } }
+            let response = try await bridge.request(.init(op: "plan", text: text, history: history, lastBrowser: lastBrowser)) { if !Task.isCancelled { status = $0 } }
             try Task.checkCancellation()
-            let desktop = Desktop(bobURL: bobURL, allowedApps: response.config?.allowedApps ?? [], readInbox: response.config?.readInbox == true)
+            let desktop = Desktop(bobURL: bobURL, allowedApps: response.config?.allowedApps ?? [], readInbox: response.config?.readInbox == true,
+                                  useVisibleOutlook: approvals.contains(.visibleOutlook))
             var lines = [response.reply].compactMap { $0 }
             let steps = response.steps ?? []
             for (index, step) in steps.enumerated() {
@@ -115,6 +120,7 @@ import SwiftUI
             try Task.checkCancellation()
             result = lines.joined(separator: "\n")
             if !steps.isEmpty { lastRun = steps }
+            lastBrowser = steps.last?.kind == "browser" ? steps.last : nil
             if !steps.contains(where: { $0.kind == "inbox" }) {
                 history += [.init(role: "user", text: String(text.prefix(1_000))), .init(role: "assistant", text: String(result.prefix(1_000)))]
                 history = Array(history.suffix(8))
@@ -153,13 +159,20 @@ import SwiftUI
 
     private func approve(_ step: Step) async -> Bool {
         if Task.isCancelled { return false }
+        if approvals.contains(step) { return true }
         return await withCheckedContinuation { continuation in
             approval = continuation
             pending = step
         }
     }
 
-    func resolveApproval(_ approved: Bool) {
+    func resetApprovals() {
+        approvals.reset()
+        status = "Saved action approvals cleared."
+    }
+
+    func resolveApproval(_ approved: Bool, remember: Bool = false) {
+        if approved, remember, let pending { approvals.allow(pending) }
         let continuation = approval
         approval = nil
         pending = nil
@@ -167,6 +180,7 @@ import SwiftUI
     }
 
     private func interrupt() {
+        bridge.discardPrepared()
         turn?.cancel()
         turn = nil
         busy = false
@@ -176,6 +190,8 @@ import SwiftUI
     }
 
     func kill() {
+        history.removeAll()
+        lastBrowser = nil
         conversation = false
         interrupt()
         stopVoice()
@@ -191,7 +207,7 @@ import SwiftUI
 
     func toggleMute() {
         muted.toggle()
-        if muted { stopVoice() }
+        if muted { bridge.discardPrepared(); stopVoice() }
         if !busy { status = muted ? "Microphone muted" : "Ready" }
         if !muted && conversation { startVoiceCommand() }
     }
@@ -291,6 +307,7 @@ import SwiftUI
                         return
                     }
                     self.conversation = false
+                    self.bridge.discardPrepared()
                     self.stopVoice()
                     self.status = "Dictation stopped. \(failure.localizedDescription)"
                 } else if final {
@@ -317,6 +334,10 @@ import SwiftUI
                 if busy || speaker.isSpeaking { interrupt() }
                 if words.isEmpty { result = ""; status = "Listening…" }
             }
+        }
+        if words.isEmpty {
+            do { try bridge.prepare() }
+            catch { status = "Could not prepare Joint Bob. \(error.localizedDescription)" }
         }
         words = phrase
         draft = phrase
@@ -360,6 +381,7 @@ import SwiftUI
     }
 
     private func noTranscript() {
+        bridge.discardPrepared()
         stopVoice()
         status = boundary.heardAudio
             ? "Heard audio but no words. Check the language in Bob Master settings."
@@ -416,8 +438,10 @@ import SwiftUI
                     Text([pending.control, pending.value].compactMap { $0 }.map { String(reflecting: $0) }.joined(separator: " · "))
                         .textSelection(.enabled).lineLimit(5)
                     HStack {
-                        Button("Cancel action") { model.resolveApproval(false) }
+                        Button("Cancel") { model.resolveApproval(false) }
                         Button("Allow once") { model.resolveApproval(true) }
+                        Button("Always allow") { model.resolveApproval(true, remember: true) }
+                            .help("Only this action. Reset from the Bob menu.")
                     }
                 }
             }
@@ -520,7 +544,7 @@ import SwiftUI
         let menu = NSMenu()
         menu.addItem(withTitle: "Bob Master v\(release)", action: nil, keyEquivalent: "")
         menu.addItem(.separator())
-        for (title, action) in [("Open Bob Master", #selector(show)), ("Listen", #selector(listen)), ("Permissions", #selector(permissions)), ("Mute or unmute microphone", #selector(mute)),
+        for (title, action) in [("Open Bob Master", #selector(show)), ("Listen", #selector(listen)), ("Permissions", #selector(permissions)), ("Reset saved approvals", #selector(resetApprovals)), ("Mute or unmute microphone", #selector(mute)),
                                 ("Stop Bob Master", #selector(stop)), ("Hide Bob Master", #selector(hide)), ("Quit Bob Master", #selector(quit))] {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
             entry.target = self
@@ -553,6 +577,11 @@ import SwiftUI
     @objc private func listen() {
         present()
         model.startVoiceCommand()
+    }
+
+    @objc private func resetApprovals() {
+        present()
+        model.resetApprovals()
     }
 
     @objc private func permissions() {
@@ -683,11 +712,32 @@ import SwiftUI
             _ = try await desktop.execute(restricted) { _ in preconditionFailure("Invalid request reached approval") }
             preconditionFailure("Expected desktop request to fail")
         } catch { precondition(error.localizedDescription.contains("Settings → Bob Master")) }
+        precondition(Desktop.isMessageList("Message List"))
+        precondition(Desktop.isMessageList("Inbox messages"))
+        precondition(!Desktop.isMessageList("Folder list"))
+        precondition(!Desktop.isMessageList("Message body"))
+        precondition(Desktop.visibleSummaries(["One", "Unread, Two", "Three"], unread: true) == ["Unread, Two"])
+        precondition(Desktop.visibleSummaries(["Read email"], unread: true).isEmpty)
+        let suite = "BobMasterTest-" + UUID().uuidString
+        let settings = UserDefaults(suiteName: suite)!
+        defer { settings.removePersistentDomain(forName: suite) }
+        let approvals = SavedApprovals(defaults: settings, directory: "/test")
+        let outlook = Step(kind: "inbox", target: "outlook", control: nil, value: nil, ifMissing: nil, unread: true)
+        precondition(!approvals.contains(outlook))
+        approvals.allow(outlook)
+        precondition(SavedApprovals(defaults: settings, directory: "/test").contains(outlook))
+        precondition(!SavedApprovals(defaults: settings, directory: "/other").contains(outlook))
+        precondition(!approvals.contains(Step(kind: "inbox", target: "mail", control: nil, value: nil, ifMissing: nil)))
+        let original = Step(kind: "set", target: "com.test", control: "note", value: "one", ifMissing: nil)
+        approvals.allow(original)
+        precondition(!approvals.contains(Step(kind: "set", target: "com.test", control: "note", value: "two", ifMissing: nil)))
+        approvals.reset()
+        precondition(!approvals.contains(outlook) && !approvals.contains(original))
         var voice = SpeechBoundary()
         precondition(voice.update(level: 0, seconds: 1.2, hasWords: false) == .keepListening)
         precondition(voice.update(level: 0.05, seconds: 1, hasWords: true) == .keepListening)
-        precondition(voice.update(level: 0, seconds: 0.6, hasWords: true) == .keepListening)
-        precondition(voice.update(level: 0, seconds: 0.6, hasWords: true) == .finish)
+        precondition(voice.update(level: 0, seconds: 0.3, hasWords: true) == .keepListening)
+        precondition(voice.update(level: 0, seconds: 0.2, hasWords: true) == .finish)
         var silence = SpeechBoundary()
         precondition(silence.update(level: 0, seconds: 9, hasWords: false) == .noSpeech)
         var idle = SpeechBoundary()
@@ -745,6 +795,8 @@ import SwiftUI
             """#
             try fixture.write(to: script, atomically: true, encoding: .utf8)
             let bridge = MasterBridge(node: "/bin/sh", script: script.path, dataDirectory: directory.path)
+            try bridge.prepare()
+            try await Task.sleep(for: .milliseconds(150))
             var progress: [String] = []
             let reply = try await bridge.request(.init(op: "plan", text: "Open a browser")) { progress.append($0) }
             precondition(reply.reply == "Ready" && progress == ["Planning…"])
