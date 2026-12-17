@@ -8,6 +8,9 @@ struct SpeechBoundary {
     private var speechDuration = 0.0
 
     private var unchanged = 0.0
+    private var audible = 0.0
+    private var awaitingWords = 0.0
+    var speechWithoutWords: Bool { audible >= 0.25 }
     private(set) var heardAudio = false
 
     mutating func wordsChanged() {
@@ -22,7 +25,9 @@ struct SpeechBoundary {
         if level >= 0.016 { heardAudio = true }
         quiet = level >= 0.016 ? 0 : quiet + seconds
         if hasWords && (quiet >= 0.48 || unchanged >= 1.45 || speechDuration >= 35) { return .finish }
-        if !hasWords && elapsed >= (continuous ? 45 : 9) { return .noSpeech }
+        if level >= 0.016 { audible += seconds }
+        if speechWithoutWords { awaitingWords += seconds }
+        if !hasWords && (awaitingWords >= 4 || (speechWithoutWords && quiet >= 1.2) || elapsed >= (continuous ? 45 : 9)) { return .noSpeech }
         return .keepListening
     }
 }
@@ -86,5 +91,67 @@ final class VoiceFeed {
         lock.lock()
         current?.append(buffer)
         lock.unlock()
+    }
+}
+
+// Wall time keeps advancing even when Core Audio stops delivering buffers.
+struct MicMonitor {
+    enum State { case waiting, healthy, restart, unavailable }
+    private var lastFrame: Double?
+    private var started = 0.0
+    private var retried = false
+
+    mutating func frame(now: Double) {
+        lastFrame = now
+        if now - started >= 10 { retried = false }
+    }
+
+    mutating func poll(now: Double) -> State {
+        if now - (lastFrame ?? started) < 3 { return lastFrame == nil ? .waiting : .healthy }
+        if retried { return .unavailable }
+        retried = true
+        lastFrame = nil
+        started = now
+        return .restart
+    }
+}
+
+// Keep hardware setup and teardown off the UI thread, including during device changes.
+final class Microphone {
+    private let queue = DispatchQueue(label: "com.joint-bob.master.microphone", qos: .userInitiated)
+    private var engine: AVAudioEngine?
+
+    func start(feed: VoiceFeed, sample: @escaping (Float, Double) -> Void, failed: @escaping (String) -> Void) {
+        queue.async {
+            let engine = AVAudioEngine()
+            let node = engine.inputNode
+            let format = node.outputFormat(forBus: 0)
+            guard format.channelCount > 0, format.sampleRate > 0 else {
+                failed("No microphone input. Check System Settings → Sound → Input.")
+                return
+            }
+            let meter = VoiceMeter()
+            node.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
+                if let reading = meter.read(buffer) { sample(reading.level, reading.seconds) }
+                feed.append(buffer)
+            }
+            do {
+                engine.prepare()
+                try engine.start()
+                self.engine = engine
+            } catch {
+                node.removeTap(onBus: 0)
+                failed("Could not start the microphone. \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func stop() {
+        queue.async {
+            guard let engine = self.engine else { return }
+            engine.stop()
+            engine.inputNode.removeTap(onBus: 0)
+            self.engine = nil
+        }
     }
 }

@@ -12,6 +12,7 @@ import UniformTypeIdentifiers
     @Published var hotKeyWarning = ""
     @Published var permissionStatus = ""
     @Published var recording = false
+    @Published var openingMic = false
     @Published var conversation = false
     @Published var audioLevel: Float = 0
     @Published var speakReplies = false
@@ -35,10 +36,16 @@ import UniformTypeIdentifiers
     private var speechOverride: Bool?
     private var speechRecognizer: SFSpeechRecognizer?
     private var recognition: SFSpeechRecognitionTask?
-    private let feed = VoiceFeed()
+    private var feed = VoiceFeed()
     private var words = ""
     private var spokenReply = ""
-    private let engine = AVAudioEngine()
+    private let microphone = Microphone()
+    private var micWatch: Task<Void, Never>?
+    private var micMonitor = MicMonitor()
+    private var micStart = ContinuousClock.now
+    private var micAttempt = UUID()
+    private var recognitionRetried = false
+    private var silentSeconds = 0.0
     private let speaker = AVSpeechSynthesizer()
     private let bridge: MasterBridge
     private let approvals: SavedApprovals
@@ -56,7 +63,9 @@ import UniformTypeIdentifiers
             guard let id = Bundle(url: url)?.bundleIdentifier else { throw MasterError("Select a Mac application.") }
             try Desktop.checkApp(id, url: url)
             config = try await bridge.request(.init(op: "allowApp", text: id)).config
-            status = "Allowed \(url.deletingPathExtension().lastPathComponent). Remove it in Settings → Bob Master."
+            status = config?.allowAllApps == true
+                ? "All supported apps are already enabled."
+                : "Allowed \(url.deletingPathExtension().lastPathComponent). Remove it in Settings → Bob Master."
         } catch { status = error.localizedDescription }
     }
 
@@ -115,11 +124,13 @@ import UniformTypeIdentifiers
     private func handle(_ text: String) async {
         defer { if !Task.isCancelled { turn = nil; busy = false } }
         do {
-            let request = MasterRequest(op: "plan", text: text, history: history,
-                                        apps: DesktopApp.available(config?.allowedApps ?? []), lastApp: lastApp, lastBrowser: lastBrowser)
+            let apps = await DesktopApp.available(config, text: text, lastApp: lastApp)
+            try Task.checkCancellation()
+            let request = MasterRequest(op: "plan", text: text, history: history, apps: apps, lastApp: lastApp, lastBrowser: lastBrowser)
             let response = try await bridge.request(request) { if !Task.isCancelled { status = $0 } }
             try Task.checkCancellation()
-            let desktop = Desktop(bobURL: bobURL, allowedApps: response.config?.allowedApps ?? [], readInbox: response.config?.readInbox == true,
+            let desktop = Desktop(bobURL: bobURL, allowedApps: response.config?.allowedApps ?? [],
+                                  allowAllApps: response.config?.allowAllApps == true, readInbox: response.config?.readInbox == true,
                                   useVisibleOutlook: approvals.contains(.visibleOutlook))
             var lines = [response.reply].compactMap { $0 }
             var steps = response.steps ?? []
@@ -195,7 +206,7 @@ import UniformTypeIdentifiers
         if step.kind == "readWindow" {
             do {
                 let latest = try await bridge.request(.init(op: "config"))
-                return latest.config?.allowedApps.contains(step.target) == true
+                return latest.config?.permits(step.target) == true
             } catch { status = error.localizedDescription; return false }
         }
         return !Task.isCancelled
@@ -255,6 +266,7 @@ import UniformTypeIdentifiers
     }
 
     func startVoiceCommand() {
+        if openingMic { kill(); return }
         if recording {
             if conversation { kill() } else { finishVoice(voiceSession) }
             return
@@ -266,55 +278,108 @@ import UniformTypeIdentifiers
         draft = ""
         result = ""
         typing = false
-        status = "Starting microphone…"
+        openingMic = true
+        status = "Checking microphone access…"
         let session = voiceSession
+        micWatch = Task {
+            do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            guard session == voiceSession else { return }
+            voiceFailure("Microphone setup timed out. Check Microphone and Speech Recognition in System Settings.")
+        }
         Task {
-            defer { if session == voiceSession && !recording { conversation = false } }
             do { try await refreshConfig() }
-            catch { if session == voiceSession { status = error.localizedDescription }; return }
-            if !voiceEnabled { status = "Voice is disabled in Settings → Bob Master."; return }
+            catch { if session == voiceSession { voiceFailure(error.localizedDescription) }; return }
+            guard voiceEnabled else { status = "Voice is disabled in Settings → Bob Master."; return }
             guard session == voiceSession else { return }
             await beginVoice(session)
         }
     }
 
+    private func voiceFailure(_ message: String) {
+        conversation = false
+        stopVoice()
+        bridge.discardPrepared()
+        status = message
+    }
+
     private func beginVoice(_ session: UUID) async {
         let permission = await AVCaptureDevice.requestAccess(for: .audio)
         guard session == voiceSession else { return }
+        guard permission else { voiceFailure("Allow Microphone in System Settings → Privacy & Security."); return }
+        status = "Checking speech recognition…"
         let authorized = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
         }
         guard session == voiceSession else { return }
-        guard permission, authorized else { status = "Allow Microphone and Speech Recognition in System Settings."; return }
+        guard authorized else { voiceFailure("Allow Speech Recognition in System Settings → Privacy & Security."); return }
         guard let settings = config, let recognizer = SFSpeechRecognizer(locale: Locale(identifier: settings.language)),
-              recognizer.isAvailable else { status = "Speech recognition is unavailable for this language."; return }
+              recognizer.isAvailable else { voiceFailure("Speech recognition is unavailable for this language."); return }
         if settings.voice == "on-device" && !recognizer.supportsOnDeviceRecognition {
-            status = "On-device speech recognition is unavailable for this language."
+            voiceFailure("On-device speech recognition is unavailable for this language. Check Bob Master voice settings.")
             return
         }
-        do { try startVoice(recognizer, session: session, local: settings.voice == "on-device") }
-        catch { conversation = false; stopVoice(); status = "Could not start the microphone. \(error.localizedDescription)" }
-    }
-
-    private func startVoice(_ recognizer: SFSpeechRecognizer, session: UUID, local: Bool) throws {
         speechRecognizer = recognizer
-        let input = engine.inputNode
-        if input.isVoiceProcessingEnabled != conversation {
-            try input.setVoiceProcessingEnabled(conversation)
-        }
-        let format = input.outputFormat(forBus: 0)
-        guard format.channelCount > 0, format.sampleRate > 0 else { throw MasterError("No microphone input.") }
-        let meter = VoiceMeter()
-        input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self, feed] buffer, _ in
-            feed.append(buffer)
-            if let sample = meter.read(buffer) {
-                Task { @MainActor in self?.trackSpeech(sample, session: session) }
+        recognitionRetried = false
+        micWatch?.cancel()
+        micMonitor = MicMonitor()
+        micStart = .now
+        startCapture(recognizer, retry: false)
+        micWatch = Task {
+            while session == voiceSession {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                guard session == voiceSession else { return }
+                switch micMonitor.poll(now: micSeconds) {
+                case .waiting, .healthy: continue
+                case .restart:
+                    if !words.isEmpty {
+                        voiceFailure("The microphone disconnected. Review the transcript and send it manually.")
+                        return
+                    }
+                    startCapture(recognizer, retry: true)
+                case .unavailable:
+                    voiceFailure("No audio from the microphone. Select an input in System Settings → Sound, then try again.")
+                    return
+                }
             }
         }
-        recording = true
-        nextUtterance(recognizer, local: local)
-        try engine.start()
-        status = "Listening…"
+    }
+
+    private var micSeconds: Double {
+        let elapsed = micStart.duration(to: .now).components
+        return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+    }
+
+    private func startCapture(_ recognizer: SFSpeechRecognizer, retry: Bool) {
+        let attempt = UUID()
+        micAttempt = attempt
+        recording = false
+        openingMic = true
+        audioLevel = 0
+        silentSeconds = 0
+        status = retry ? "Reconnecting microphone…" : "Starting microphone…"
+        if retry {
+            microphone.stop()
+            feed.replace(nil)
+        }
+        feed = VoiceFeed()
+        nextUtterance(recognizer, local: config?.voice == "on-device")
+        microphone.start(feed: feed) { [weak self] level, seconds in
+            Task { @MainActor in
+                guard let self, attempt == self.micAttempt else { return }
+                self.micMonitor.frame(now: self.micSeconds)
+                if self.openingMic {
+                    self.openingMic = false
+                    self.recording = true
+                    if !self.busy { self.status = "Listening…" }
+                }
+                self.trackSpeech((level, seconds), session: self.voiceSession)
+            }
+        } failed: { [weak self] message in
+            Task { @MainActor in
+                guard let self, attempt == self.micAttempt else { return }
+                self.voiceFailure(message)
+            }
+        }
     }
 
     private var utterance = UUID()
@@ -339,7 +404,7 @@ import UniformTypeIdentifiers
                 guard self.utterance == id else { return }
                 if let failure {
                     if self.conversation && failure.domain == "kAFAssistantErrorDomain" && failure.code == 1110 {
-                        self.nextUtterance(recognizer, local: local)
+                        self.submitVoice(self.voiceSession)
                         return
                     }
                     self.conversation = false
@@ -375,6 +440,7 @@ import UniformTypeIdentifiers
             do { try bridge.prepare() }
             catch { status = "Could not prepare Joint Bob. \(error.localizedDescription)" }
         }
+        recognitionRetried = false
         words = phrase
         draft = phrase
         boundary.wordsChanged()
@@ -383,18 +449,38 @@ import UniformTypeIdentifiers
     private func trackSpeech(_ sample: (level: Float, seconds: Double), session: UUID) {
         guard session == voiceSession, recording else { return }
         audioLevel = min(1, sample.level * 5)
+        if sample.level == 0 {
+            silentSeconds += sample.seconds
+            if silentSeconds >= 5 && !busy && words.isEmpty {
+                status = "The microphone is silent. Check System Settings → Sound → Input."
+            }
+        } else {
+            if silentSeconds >= 5 && !busy { status = "Listening…" }
+            silentSeconds = 0
+        }
+        guard finishing == nil else { return }
         switch boundary.update(level: sample.level, seconds: sample.seconds, hasWords: !words.isEmpty, continuous: conversation) {
         case .keepListening: break
         case .finish: finishVoice(session)
-        case .noSpeech: submitVoice(session)
+        case .noSpeech:
+            if boundary.speechWithoutWords {
+                // Some recognizers only deliver the first transcript after endAudio.
+                feed.replace(nil)
+                finishing = Task {
+                    do { try await Task.sleep(for: .milliseconds(700)) }
+                    catch { return }
+                    submitVoice(session)
+                }
+            } else {
+                submitVoice(session)
+            }
         }
     }
 
     private func finishVoice(_ session: UUID) {
-        guard session == voiceSession, recording else { return }
+        guard session == voiceSession, recording, finishing == nil else { return }
         if conversation { submitVoice(session); return }
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
+        stopCapture()
         recording = false
         audioLevel = 0
         feed.replace(nil)
@@ -408,8 +494,16 @@ import UniformTypeIdentifiers
 
     private func submitVoice(_ session: UUID) {
         guard session == voiceSession else { return }
+        finishing?.cancel()
+        finishing = nil
         let hasCommand = !words.isEmpty && !draft.isEmpty
         if conversation, let recognizer = speechRecognizer {
+            if words.isEmpty && boundary.speechWithoutWords && !busy && !speaker.isSpeaking {
+                status = recognitionRetried
+                    ? "Heard audio but no words. Check Sound → Input and Bob Master’s voice language."
+                    : "No words recognized. Listening again…"
+                recognitionRetried = true
+            }
             nextUtterance(recognizer, local: config?.voice == "on-device")
             if hasCommand { send() }
         } else if hasCommand { send() }
@@ -424,11 +518,19 @@ import UniformTypeIdentifiers
             : "No clear microphone signal. Check System Settings → Sound → Input."
     }
 
+    private func stopCapture() {
+        micWatch?.cancel()
+        micWatch = nil
+        micAttempt = UUID()
+        openingMic = false
+        microphone.stop()
+    }
+
     private func stopVoice() {
         voiceSession = UUID()
         finishing?.cancel()
         finishing = nil
-        if recording { engine.stop(); engine.inputNode.removeTap(onBus: 0) }
+        stopCapture()
         recording = false
         audioLevel = 0
         feed.replace(nil)
@@ -599,7 +701,10 @@ import UniformTypeIdentifiers
             default: break
             }
         }
-        model.onConfig = { [weak self] config in self?.register([config.shortcuts.show, config.shortcuts.mute, config.shortcuts.kill]) }
+        model.onConfig = { [weak self, weak menu] config in
+            menu?.item(withTitle: "Allow an app…")?.isHidden = config.allowAllApps
+            self?.register([config.shortcuts.show, config.shortcuts.mute, config.shortcuts.kill])
+        }
         register(["ctrl+option+b", "ctrl+option+m", "ctrl+option+escape"])
         show()
     }
@@ -729,7 +834,7 @@ import UniformTypeIdentifiers
         read -r input || :
         case "$input" in
           *sketch*)
-            printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"operate","goal":"find boats","target":"com.test.Sketch"}],"config":{"planner":"fixture","plannerKey":"test","voice":"off","language":"en-US","allowedApps":["com.test.Sketch"],"speak":false,"readInbox":false,"shortcuts":{"show":"ctrl+option+b","mute":"ctrl+option+m","kill":"ctrl+option+escape"}}}'
+            printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"operate","goal":"find boats","target":"com.test.Sketch"}],"config":{"planner":"fixture","plannerKey":"test","voice":"off","language":"en-US","allowAllApps":false,"allowedApps":["com.test.Sketch"],"speak":false,"readInbox":false,"shortcuts":{"show":"ctrl+option+b","mute":"ctrl+option+m","kill":"ctrl+option+escape"}}}'
             exit ;;
           *slow*) sleep 0.5; reply=Late ;;
           *) reply=Fresh ;;
@@ -814,6 +919,33 @@ import UniformTypeIdentifiers
         precondition(approvals.contains(inspection) && !approvals.contains(otherSource))
         approvals.reset()
         precondition(!approvals.contains(outlook) && !approvals.contains(original))
+        let discovered = await DesktopApp.available(nil, text: "Read the visible text in Calendar", lastApp: nil)
+        precondition(discovered.contains { $0.id == "com.apple.iCal" }, "Could not discover Calendar")
+        let audioFormat = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: 1024)!
+        buffer.frameLength = 1024
+        buffer.floatChannelData![0].update(repeating: 0.05, count: 1024)
+        let measured = VoiceMeter().read(buffer)!
+        precondition(measured.level > 0.04 && measured.seconds > 0.06)
+        precondition(DesktopApp.mentioned("Microsoft Excel", in: "Save these links in excel"))
+        precondition(!DesktopApp.mentioned("Microsoft Excel", in: "read my calendar"))
+        let allApps = Desktop(bobURL: desktop.bobURL, allowedApps: [], allowAllApps: true)
+        precondition(allApps.permits("com.microsoft.Excel") && !desktop.permits("com.microsoft.Excel"))
+        var monitor = MicMonitor()
+        precondition(monitor.poll(now: 2) == .waiting)
+        precondition(monitor.poll(now: 3) == .restart)
+        precondition(monitor.poll(now: 6) == .unavailable)
+        var live = MicMonitor()
+        for tick in 1...60 {
+            live.frame(now: Double(tick))
+            precondition(live.poll(now: Double(tick)) == .healthy)
+        }
+        precondition(live.poll(now: 63) == .restart)
+        live.frame(now: 64)
+        precondition(live.poll(now: 64) == .healthy)
+        var unrecognized = SpeechBoundary()
+        precondition(unrecognized.update(level: 0.08, seconds: 1, hasWords: false, continuous: true) == .keepListening)
+        precondition(unrecognized.update(level: 0, seconds: 4, hasWords: false, continuous: true) == .noSpeech)
         var voice = SpeechBoundary()
         precondition(voice.update(level: 0, seconds: 1.2, hasWords: false) == .keepListening)
         precondition(voice.update(level: 0.05, seconds: 1, hasWords: true) == .keepListening)

@@ -55,7 +55,7 @@ function directControl({ completed, appName, goal, controls }: z.infer<typeof in
 }
 
 export async function decideInteraction(settings: MasterSettings, input: z.infer<typeof interactionSchema>, plan?: typeof askPlanner, signal?: AbortSignal, verify?: typeof checkCandidate) {
-  if (!settings.allowedApps.includes(input.target)) throw new Error("App access was revoked. Stopping.");
+  if (!settings.allowAllApps && !settings.allowedApps.includes(input.target)) throw new Error("App access was revoked. Stopping.");
   if (settings.planner.provider === "local" || input.plannerKey !== plannerKey(settings)) {
     throw new Error("Planner unavailable or changed. Check Settings → Bob Master and ask again.");
   }

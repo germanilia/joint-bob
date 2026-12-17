@@ -32,8 +32,8 @@ async function run() {
     settings.allowedApps.push(input.text);
     saveMasterSettings(masterSettingsSchema.parse(settings));
   }
-  const { voice, language, speak, readInbox, shortcuts, allowedApps } = settings;
-  const config = { voice, language, speak, readInbox, shortcuts, allowedApps,
+  const { voice, language, speak, readInbox, shortcuts, allowAllApps, allowedApps } = settings;
+  const config = { voice, language, speak, readInbox, shortcuts, allowAllApps, allowedApps,
     planner: settings.planner.model ? settings.planner.provider + " · " + settings.planner.model : undefined,
     verifier: settings.decision.provider === "local" ? undefined : [settings.decision.provider, settings.decision.model].filter(Boolean).join(" · "),
     plannerKey: plannerKey(settings) };

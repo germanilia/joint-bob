@@ -189,6 +189,11 @@ function showShortcut({ shortcut }) {
   label.textContent = `${version} ${hint}`;
 }
 
+function showAppList() {
+  field("allowed-apps").closest("label").hidden = field("all-apps").checked;
+}
+field("all-apps").addEventListener("change", showAppList);
+
 export async function loadBobMasterSettings() {
   save.disabled = true;
   const [view, catalog] = await Promise.all([api("/api/bob-master/settings"), api("/api/bob-master/sources")]);
@@ -208,6 +213,8 @@ export async function loadBobMasterSettings() {
   field("speak").checked = settings.speak;
   field("read-inbox").checked = settings.readInbox;
   for (const id of ["show", "mute", "kill"]) field(id).value = settings.shortcuts[id];
+  field("all-apps").checked = settings.allowAllApps;
+  showAppList();
   field("allowed-apps").value = settings.allowedApps.join("\n");
   field("workflows").value = JSON.stringify(settings.workflows, null, 2);
   save.disabled = false;
@@ -230,6 +237,7 @@ function requestBody() {
     planner: planner.get(), decision: decision.get(),
     voice: field("voice").value, language: field("language").value.trim(), speak: field("speak").checked, readInbox: field("read-inbox").checked,
     shortcuts: Object.fromEntries(["show", "mute", "kill"].map(id => [id, field(id).value.trim().toLowerCase()])),
+    allowAllApps: field("all-apps").checked,
     allowedApps: field("allowed-apps").value.split(/[\n,]/).map(id => id.trim()).filter(Boolean),
     workflows: JSON.parse(field("workflows").value || "[]"),
   };

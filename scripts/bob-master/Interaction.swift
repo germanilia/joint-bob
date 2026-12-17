@@ -5,14 +5,51 @@ struct DesktopApp: Encodable {
     let id, name: String
     let active: Bool
 
-    @MainActor static func available(_ allowed: [String]) -> [DesktopApp] {
+    static func mentioned(_ name: String, in text: String) -> Bool {
+        if text.localizedCaseInsensitiveContains(name) { return true }
+        guard let short = name.split(separator: " ").last, short.count >= 3 else { return false }
+        return text.localizedCaseInsensitiveContains(String(short))
+    }
+
+    private static func installedApps(in text: String) -> [URL] {
+        var urls: [URL] = []
+        let files = FileManager.default
+        let roots = [files.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
+                     URL(fileURLWithPath: "/Applications"), URL(fileURLWithPath: "/System/Applications"),
+                     URL(fileURLWithPath: "/System/Library/CoreServices/Applications")]
+        for root in roots {
+            guard let entries = files.enumerator(at: root, includingPropertiesForKeys: nil,
+                                                options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
+            for case let url as URL in entries where url.pathExtension.lowercased() == "app" {
+                entries.skipDescendants()
+                if mentioned(url.deletingPathExtension().lastPathComponent, in: text) { urls.append(url) }
+            }
+        }
+        return urls
+    }
+
+    // Filter locally. A model never needs an inventory of installed software.
+    static func available(_ config: MasterConfig?, text: String, lastApp: String?) async -> [DesktopApp] {
         let workspace = NSWorkspace.shared
         let front = workspace.frontmostApplication?.bundleIdentifier
-        return allowed.compactMap { id in
-            guard let url = workspace.urlForApplication(withBundleIdentifier: id) else { return nil }
-            let name = url.deletingPathExtension().lastPathComponent
-            return DesktopApp(id: id, name: name, active: front == id)
+        let all = config?.allowAllApps ?? true
+        var urls = (config?.allowedApps ?? []).compactMap { workspace.urlForApplication(withBundleIdentifier: $0) }
+        if all {
+            urls += workspace.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.bundleURL)
+            if let lastApp, let url = workspace.urlForApplication(withBundleIdentifier: lastApp) { urls.append(url) }
+            urls += installedApps(in: text)
         }
+        var seen = Set<String>(), result: [DesktopApp] = []
+        for url in urls {
+            let name = url.deletingPathExtension().lastPathComponent
+            guard name.utf16.count <= 160, let id = Bundle(url: url)?.bundleIdentifier, id.utf16.count <= 150,
+                  id.wholeMatch(of: #/[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+/#) != nil,
+                  !all || id == front || id == lastApp || mentioned(name, in: text),
+                  seen.insert(id).inserted, (try? Desktop.checkApp(id, url: url)) != nil else { continue }
+            result.append(.init(id: id, name: name, active: id == front))
+            if result.count == 40 { break }
+        }
+        return result
     }
 }
 
@@ -285,8 +322,8 @@ extension Desktop {
     }
 
     private func openForTask(_ id: String) async throws {
-        guard allowedApps.contains(id), let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
-            throw MasterError("Choose Bob → Allow an app first.")
+        guard permits(id), let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
+            throw MasterError("Could not find the requested app. Check its name and desktop permissions.")
         }
         try Self.checkApp(id, url: url)
         guard AXIsProcessTrusted() else { throw MasterError("Grant Bob Master Accessibility access in System Settings.") }
@@ -304,7 +341,7 @@ extension Desktop {
     }
 
     func readWindow(_ target: String, approve: @MainActor (Step) async -> Bool) async throws -> String {
-        guard allowedApps.contains(target) else { throw MasterError("Choose Bob → Allow an app first.") }
+        guard permits(target) else { throw MasterError("Choose Bob → Allow an app first.") }
         let request = Step(kind: "readWindow", target: target, control: nil, value: nil, ifMissing: nil)
         guard await approve(request) else { throw CancellationError() }
         try Task.checkCancellation()
@@ -333,7 +370,7 @@ extension Desktop {
             throw MasterError("Choose a planning model in Settings → Bob Master.")
         }
         let target = task.target
-        guard allowedApps.contains(target) else { throw MasterError("Choose Bob → Allow an app first.") }
+        guard permits(target) else { throw MasterError("Choose Bob → Allow an app first.") }
         let models = [planner, config?.verifier].compactMap { $0 }.joined(separator: " + ")
         let consent = Step(kind: "inspect", target: target, control: models, value: nil, ifMissing: nil, goal: key)
         guard await approve(consent) else { throw CancellationError() }
@@ -391,7 +428,7 @@ extension Desktop {
                 (next, attempt) = try await apply(decision, in: snapshot, visual: visual, goal: goal, target: target) { action in
                     guard await approve(action) else { return false }
                     let latest = try await bridge.request(.init(op: "config")).config
-                    guard latest?.allowedApps.contains(target) == true, latest?.plannerKey == key else {
+                    guard latest?.permits(target) == true, latest?.plannerKey == key else {
                         throw MasterError("App access or planner changed. Stopped before acting.")
                     }
                     try bridge.prepare()

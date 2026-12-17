@@ -84,6 +84,8 @@ struct SavedApprovals {
 @MainActor struct Desktop {
     let bobURL: URL
     let allowedApps: [String]
+    var allowAllApps = false
+    func permits(_ id: String) -> Bool { allowAllApps || allowedApps.contains(id) }
     var readInbox = false
     var useVisibleOutlook = false
 
@@ -225,7 +227,7 @@ struct SavedApprovals {
         return "Opened \(name)."
     }
 
-    static func checkApp(_ bundleID: String, url: URL?) throws {
+    nonisolated static func checkApp(_ bundleID: String, url: URL?) throws {
         guard let url, let bundle = Bundle(url: url), bundle.bundleIdentifier == bundleID else {
             throw MasterError("Could not verify the installed app.")
         }
@@ -239,7 +241,7 @@ struct SavedApprovals {
     }
 
     func window(for bundleID: String) throws -> AXUIElement {
-        guard allowedApps.contains(bundleID) else { throw MasterError("Allow \(bundleID) in Settings → Bob Master first.") }
+        guard permits(bundleID) else { throw MasterError("Allow \(bundleID) in Settings → Bob Master first.") }
         guard AXIsProcessTrusted() else { throw MasterError("Grant Bob Master Accessibility access in System Settings.") }
         let applications = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
         guard applications.count == 1, let application = applications.first else {
@@ -289,7 +291,7 @@ struct SavedApprovals {
         let help = "Select Inbox or All Accounts in Outlook and show the message list. Only visible rows can be checked."
         guard let window = try attribute(app, kAXFocusedWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID(),
               let rows = try await messageRows(in: unsafeBitCast(window, to: AXUIElement.self)) else {
-            guard !unread, allowedApps.contains("com.microsoft.Outlook") else { throw MasterError(help) }
+            guard !unread, permits("com.microsoft.Outlook") else { throw MasterError(help) }
             return try await readWindow("com.microsoft.Outlook", approve: approve)
         }
         var summaries: [String] = []

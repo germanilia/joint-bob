@@ -52,6 +52,10 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
   }
   await panel.locator("#master-show").selectOption("ctrl+shift+b");
   await panel.locator("#master-voice").selectOption("off");
+  assert.equal(await panel.locator("#master-all-apps").isChecked(), true);
+  assert.equal(await panel.locator("#master-allowed-apps").isVisible(), false);
+  await panel.locator("#master-all-apps").uncheck();
+  await panel.locator("#master-allowed-apps").fill("com.example.test");
   await panel.locator("#master-read-inbox").check();
   await panel.getByRole("button", { name: "Add example" }).click();
   await panel.getByRole("button", { name: "Save settings" }).click();
@@ -79,6 +83,8 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
   await page.getByTestId("settings-tab-bob-master").click();
   await panel.locator("#master-save:enabled").waitFor();
   assert.equal(await panel.locator("#master-voice").inputValue(), "off");
+  assert.equal(await panel.locator("#master-all-apps").isChecked(), false);
+  assert.equal(await panel.locator("#master-allowed-apps").inputValue(), "com.example.test");
   assert.equal(await panel.locator("#master-read-inbox").isChecked(), true);
   assert.equal(JSON.parse(await panel.locator("#master-workflows").inputValue())[0].name, "Start my day");
   assert.equal(await panel.locator("#master-planner-source").inputValue(), `connection:${connection}`);

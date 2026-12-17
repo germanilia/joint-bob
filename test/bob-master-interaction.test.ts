@@ -10,7 +10,7 @@ import { decideInteraction, interactionSchema, plannerKey } from "../src/bob-mas
 
 const target = "com.example.sketchbook";
 const apps = [{ id: target, name: "Sketch Book", active: true }];
-const settings = masterSettingsSchema.parse({ planner: { provider: "ollama", model: "fixture" }, allowedApps: [target] });
+const settings = masterSettingsSchema.parse({ planner: { provider: "ollama", model: "fixture" }, allowAllApps: false, allowedApps: [target] });
 const noModels = { plan: async () => assert.fail("unexpected routing call"), rank: async () => assert.fail("unexpected ranking") };
 const goal = "Search for boats in Sketch Book";
 const step = { kind: "operate", target, goal };
@@ -100,14 +100,14 @@ test("companion CLI routes a new app through a loopback model and stops on revoc
     const address = server.address();
     assert(address && typeof address !== "string");
     const planner = { ...settings.planner, endpoint: "http://127.0.0.1:" + address.port };
-    saveMasterSettings(masterSettingsSchema.parse({ planner }));
+    saveMasterSettings(masterSettingsSchema.parse({ planner, allowAllApps: false }));
     const allowed = await send({ op: "allowApp", text: target });
     assert.deepEqual(allowed.config.allowedApps, [target]);
     const plan = await send({ op: "plan", text: goal, apps });
     assert.deepEqual(plan.steps, [step]);
     const request = { op: "interact", interaction: { ...state, plannerKey: plan.config.plannerKey } };
     assert.deepEqual((await send(request)).decision, { kind: "set", index: 0, value: "boats" });
-    saveMasterSettings(masterSettingsSchema.parse({ planner }));
+    saveMasterSettings(masterSettingsSchema.parse({ planner, allowAllApps: false }));
     assert.match((await send(request)).error, /revoked/);
     assert.equal(calls, 1);
   } finally {
@@ -194,4 +194,35 @@ test("reading window text in an allowed app stays on this Mac even with a cloud 
   await assert.rejects(resolveMasterRequest("find a boat", settings, [], {
     ...noModels, plan: async () => ({ steps: [{ kind: "readWindow", target }] }),
   }), /unsupported|supported action/);
+});
+
+test("existing settings default to every supported app, including Excel without a picker entry", async () => {
+  const config = masterSettingsSchema.parse({ planner: settings.planner, allowedApps: [target] });
+  assert.equal(config.allowAllApps, true);
+  const excel = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
+  const open = await resolveMasterRequest("Open Excel", config, [], noModels, undefined, undefined, [excel]);
+  assert.deepEqual(open.steps, [{ kind: "open", target: "Microsoft Excel" }]);
+  for (const text of ["Save the links in Excel", "In Microsoft Excel, add a sheet", "Use Excel to save the links"]) {
+    const result = await resolveMasterRequest(text, config, [], noModels, undefined, undefined, [excel]);
+    assert.deepEqual(result.steps, [{ kind: "operate", target: excel.id, goal: text }]);
+  }
+  const input = { ...state, target: excel.id, plannerKey: plannerKey(config) };
+  assert.deepEqual(await decideInteraction(config, input, async () => ({ kind: "look" })), { kind: "look" });
+  await assert.rejects(decideInteraction({ ...config, allowAllApps: false }, input, noModels.plan), /revoked/);
+  const restricted = { ...config, allowAllApps: false };
+  await assert.rejects(resolveMasterRequest("Sort it", restricted, [], {
+    ...noModels, plan: async () => ({ steps: [{ ...step, target: excel.id }] }),
+  }, undefined, undefined, [excel]), /Access/);
+});
+
+test("automatic discovery only shares relevant apps and rejects invented targets", async () => {
+  const config = masterSettingsSchema.parse({ planner: settings.planner });
+  const offered = [...apps, { id: "com.example.private", name: "Private Journal", active: false }];
+  await assert.rejects(resolveMasterRequest("Duplicate that layer", config, [], {
+    ...noModels, plan: async (_, prompt) => {
+      assert.match(prompt, /Sketch Book/);
+      assert.doesNotMatch(prompt, /Private Journal|Allow an app/);
+      return { steps: [{ ...step, target: "com.example.unknown" }] };
+    },
+  }, undefined, undefined, offered), /Access/);
 });

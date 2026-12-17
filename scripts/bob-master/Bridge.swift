@@ -6,7 +6,9 @@ struct MasterConfig: Decodable {
     let planner, plannerKey, verifier: String?
     let voice, language: String
     let shortcuts: Shortcuts
+    let allowAllApps: Bool
     let allowedApps: [String]
+    func permits(_ id: String) -> Bool { allowAllApps || allowedApps.contains(id) }
     let speak, readInbox: Bool
 }
 

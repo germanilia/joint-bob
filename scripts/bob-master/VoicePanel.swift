@@ -85,14 +85,14 @@ private struct WindowGrip: NSViewRepresentable {
     var body: some View {
         HStack(spacing: 10) {
             control(typing ? "keyboard.chevron.compact.down" : "square.and.pencil", "Type a command") {
-                if model.conversation || model.recording { model.kill() }
+                if model.conversation || model.recording || model.openingMic { model.kill() }
                 typing.toggle()
             }
             HStack(spacing: 7) {
                 control(model.muted ? "mic.slash" : "mic", model.muted ? "Unmute microphone" : "Mute microphone", model.toggleMute)
                 Divider().frame(height: 22)
                 Button {
-                    if model.busy || model.recording { model.kill() }
+                    if model.busy || model.recording || model.openingMic { model.kill() }
                     else { model.startVoiceCommand() }
                 } label: {
                     ZStack {
@@ -101,7 +101,7 @@ private struct WindowGrip: NSViewRepresentable {
                             center: .bottomLeading, startRadius: 1, endRadius: 46
                         ))
                         Circle().strokeBorder(.white.opacity(model.recording ? 0.5 : 0.18), lineWidth: 1)
-                        if model.busy { ProgressView().controlSize(.small).tint(.white) }
+                        if model.busy || model.openingMic { ProgressView().controlSize(.small).tint(.white) }
                         else if model.recording {
                             HStack(spacing: 2) {
                                 ForEach(0..<5) { index in
@@ -116,8 +116,8 @@ private struct WindowGrip: NSViewRepresentable {
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: model.audioLevel)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(model.recording || model.busy ? "Stop Bob Master" : "Start listening")
-                .help(model.recording || model.busy ? "Stop Bob Master" : "Start listening")
+                .accessibilityLabel(model.recording || model.openingMic || model.busy ? "Stop Bob Master" : "Start listening")
+                .help(model.recording || model.openingMic || model.busy ? "Stop Bob Master" : "Start listening")
                 Divider().frame(height: 22)
                 control(model.speakReplies ? "speaker.wave.2" : "speaker.slash", model.speakReplies ? "Turn spoken replies off" : "Read replies aloud", model.toggleSpeech)
             }

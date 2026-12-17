@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.378.36 — 2026-12-17
+
+- Bob Master waits for microphone input before showing Live, reconnects a stalled microphone once and gives speech recognition time to finish the transcript.
+- All supported Mac apps are enabled by default. You can say “Use Excel” without adding Microsoft Excel first. Turn off **Allow all supported Mac apps** to use a selected list. Approvals for sharing window contents and performing actions still apply.
+
 ## 2.378.35 — 2026-12-17
 
 - Bob Master can read visible text locally on macOS 14 or later. When an app lacks a native control, Bob can ask to find a unique label visually and check its position before clicking.
