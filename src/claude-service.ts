@@ -860,7 +860,8 @@ export function runClaudePrompt(options: ClaudeRunOptions): ClaudeRunHandle {
         const reported = state.apiError !== null;
         if (typeof record.api_error_status === "number") state.apiError = { status: record.api_error_status, code: state.apiError?.code ?? null };
         state.error = typeof record.result === "string" && record.result ? record.result
-          : typeof record.subtype === "string" && record.subtype ? `Claude run failed (${record.subtype})` : "Claude run failed";
+          : state.error || (Array.isArray(record.errors) && record.errors.find((value): value is string => typeof value === "string" && Boolean(value)))
+          || (typeof record.subtype === "string" && record.subtype ? `Claude run failed (${record.subtype})` : "Claude run failed");
         if (!state.sawOutput && !reported) options.onEvent({ type: "assistantError", error: state.error });
       }
     }
