@@ -12,6 +12,13 @@ const inputSchema = z.discriminatedUnion("op", [
 ]);
 
 const stop = new AbortController();
+const streamFlag = process.argv.indexOf("--stream");
+const streamId = streamFlag < 0 ? undefined : z.uuid().parse(process.argv[streamFlag + 1]);
+const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(25_000)]);
+function frame(data: object) {
+  const json = JSON.stringify(data);
+  process.stdout.write(streamId ? `BOB_MASTER ${streamId} ${json}\n` : json);
+}
 process.once("SIGTERM", () => stop.abort());
 
 async function run() {
@@ -26,11 +33,14 @@ async function run() {
   }
   try { loadEnvFile(path.join(resolveDataDirectory(), "env")); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-  return { ...await resolveMasterRequest(input.text, settings, input.history, undefined, stop.signal), config };
+  if (streamId) frame({ progress: "Planning…" });
+  return { ...await resolveMasterRequest(input.text, settings, input.history, undefined, signal), config };
 }
 
 try {
-  process.stdout.write(JSON.stringify(await run()));
+  frame(await run());
 } catch (error) {
-  process.stdout.write(JSON.stringify({ error: error instanceof Error ? error.message : "Bob Master could not process the request." }));
+  frame({ error: signal.aborted && !stop.signal.aborted
+    ? "The model took too long to answer. Try again or choose a different model."
+    : error instanceof Error ? error.message : "Bob Master could not process the request." });
 }

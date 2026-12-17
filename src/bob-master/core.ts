@@ -8,6 +8,12 @@ const label = z.string().trim().min(1).max(160);
 const fieldValue = z.string().max(4000);
 const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("open"), target: appName }),
+  z.strictObject({ kind: z.literal("browser"), target: z.union([
+    z.literal("default"), z.url({ protocol: /^https?$/ }).max(1000).refine(value => {
+      const url = new URL(value);
+      return !url.username && !url.password;
+    }),
+  ]) }),
   z.strictObject({ kind: z.literal("bob"), target: z.enum(["home", "control-center", "new-conversation", "running-conversations", "bob-master-settings"]) }),
   z.strictObject({ kind: z.literal("press"), target: bundleId, control: label, ifMissing: label.optional() }),
   z.strictObject({ kind: z.literal("set"), target: bundleId, control: label, value: fieldValue, ifMissing: label.optional() }),
@@ -118,8 +124,26 @@ function workflowPlan(workflow: Workflow, input?: string): z.infer<typeof replyS
   return replySchema.parse({ steps });
 }
 
+const namedSites = new Map([["youtube", "https://www.youtube.com/"], ["google", "https://www.google.com/"]]);
+
+function browserAction(command: string): Step | undefined {
+  const browser = /^(?:open|launch|start) (?:(?:a|the|my|my default|the default|default|web) )?browser$/i;
+  if (browser.test(command)) return { kind: "browser", target: "default" };
+  const address = /^(?:(?:open|launch|start) (?:(?:a|the|my|default|my default|the default|web) )?browser (?:and )?)?(?:go to|navigate to|open|visit) (.+)$/i.exec(command)?.[1];
+  if (!address) return;
+  const known = namedSites.get(address.toLowerCase());
+  if (known) return { kind: "browser", target: known };
+  if (!/^https?:\/\//i.test(address) && !/^(?:[a-z\d-]+\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#][^\s]*)?$/i.test(address)) return;
+  if (/\s/.test(address)) return;
+  const candidate = /^https?:\/\//i.test(address) ? address : `https://${address}`;
+  const url = URL.parse(candidate);
+  if (url && !url.username && !url.password && url.href.length <= 1000) return { kind: "browser", target: url.href };
+}
+
 function directAction(text: string): Step | undefined {
   const command = normalize(text);
+  const browser = browserAction(text.trim().replace(/[.!?]+$/, "").replace(/\s+/g, " "));
+  if (browser) return browser;
   if (/^open (?:joint )?bob(?: master)?$/.test(command)) return { kind: "bob", target: "home" };
   if (/^(?:open|show) (?:(?:bob|the) )?control center$/.test(command)) return { kind: "bob", target: "control-center" };
   if (/^(?:start|open) (?:a )?new (?:bob )?conversation$/.test(command)) return { kind: "bob", target: "new-conversation" };
@@ -171,7 +195,7 @@ export async function resolveMasterRequest(
   }
   const result = await services.plan(config.planner, `${plannerRules}\n${JSON.stringify({ request: text, history, allowedApps: config.allowedApps })}`, signal);
   const parsed = replySchema.safeParse(result);
-  if (!parsed.success) throw new Error("The model returned an invalid Bob Master plan.");
+  if (!parsed.success || parsed.data.steps?.some(step => step.kind === "browser")) throw new Error("The model could not turn that request into a supported action. Try a shorter command.");
   for (const step of parsed.data.steps ?? []) {
     if (["press", "set", "expect"].includes(step.kind) && !config.allowedApps.includes(step.target)) {
       throw new Error(`Access to ${step.target} must be enabled in Settings → Bob Master.`);

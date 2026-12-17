@@ -10,6 +10,7 @@ struct MasterConfig: Decodable {
 }
 
 struct MasterResponse: Decodable {
+    let progress: String?
     let reply: String?
     let steps: [Step]?
     let error: String?
@@ -33,11 +34,13 @@ struct MasterError: LocalizedError {
 @MainActor struct MasterBridge {
     let node, script, dataDirectory: String
 
-    func request(_ value: MasterRequest) async throws -> MasterResponse {
+    func request(_ value: MasterRequest, onProgress: (String) -> Void = { _ in }) async throws -> MasterResponse {
         try Task.checkCancellation()
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: node)
-        process.arguments = [script]
+        let streamId = UUID().uuidString.lowercased()
+        let prefix = "BOB_MASTER \(streamId) "
+        process.arguments = [script, "--stream", streamId]
         var environment = ProcessInfo.processInfo.environment
         environment["JOINT_BOB_DATA_DIR"] = dataDirectory
         environment["PATH"] = (environment["PATH"] ?? "/usr/bin:/bin") + ":/opt/homebrew/bin:/usr/local/bin"
@@ -47,33 +50,66 @@ struct MasterError: LocalizedError {
         process.standardError = FileHandle.nullDevice
         let encoded = try JSONEncoder().encode(value)
         return try await withTaskCancellationHandler {
-            let data: Data = try await withCheckedThrowingContinuation { continuation in
-                do {
-                    try process.run()
-                    try input.fileHandleForWriting.write(contentsOf: encoded)
-                    try input.fileHandleForWriting.close()
-                } catch {
-                    if process.isRunning { process.terminate() }
-                    continuation.resume(throwing: error)
-                    return
+            try process.run()
+            let stream = AsyncThrowingStream<Data, Error>.makeStream()
+            let reader = output.fileHandleForReading
+            reader.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                if chunk.isEmpty { stream.continuation.finish() }
+                else { stream.continuation.yield(chunk) }
+            }
+            let deadline = Task {
+                do { try await Task.sleep(for: .seconds(value.op == "plan" ? 30 : 8)) }
+                catch { return }
+                stream.continuation.finish(throwing: MasterError("Bob Master stopped waiting for Joint Bob. Try again."))
+                await Self.stop(process)
+            }
+            defer {
+                deadline.cancel()
+                reader.readabilityHandler = nil
+                try? reader.close()
+            }
+            do {
+                try input.fileHandleForWriting.write(contentsOf: encoded)
+                try input.fileHandleForWriting.close()
+            } catch {
+                await Self.stop(process)
+                throw MasterError("Couldn't send the request to Joint Bob. Reopen Bob Master from Settings.")
+            }
+            var pending = Data()
+            for try await chunk in stream.stream {
+                try Task.checkCancellation()
+                pending.append(chunk)
+                while let newline = pending.firstIndex(of: 10) {
+                    let line = String(decoding: pending[..<newline], as: UTF8.self)
+                    pending.removeSubrange(...newline)
+                    guard line.hasPrefix(prefix) else { continue }
+                    let frame = Data(line.dropFirst(prefix.count).utf8)
+                    let response: MasterResponse
+                    do { response = try JSONDecoder().decode(MasterResponse.self, from: frame) }
+                    catch { throw MasterError("Joint Bob sent a reply this companion couldn't read. Reopen Bob Master from Settings.") }
+                    if let error = response.error { throw MasterError(error) }
+                    if let progress = response.progress { onProgress(progress); continue }
+                    return response
                 }
-                DispatchQueue.global().async {
-                    let data = output.fileHandleForReading.readDataToEndOfFile()
-                    process.waitUntilExit()
-                    if process.terminationStatus != 0 && data.isEmpty {
-                        continuation.resume(throwing: MasterError("Joint Bob could not process this request."))
-                    } else {
-                        continuation.resume(returning: data)
-                    }
+                if pending.count > 1_048_576 {
+                    await Self.stop(process)
+                    throw MasterError("The reply from Joint Bob exceeded the size limit.")
                 }
             }
             try Task.checkCancellation()
-            let response = try JSONDecoder().decode(MasterResponse.self, from: data)
-            if let error = response.error { throw MasterError(error) }
-            return response
+            throw MasterError("Joint Bob didn't send a reply. Reopen Bob Master from Settings.")
         } onCancel: {
-            Task { @MainActor in if process.isRunning { process.terminate() } }
+            Task { @MainActor in await Self.stop(process) }
         }
+    }
+
+    private static func stop(_ process: Process) async {
+        guard process.isRunning else { return }
+        process.terminate()
+        // The CLI normally cancels its provider. Close a stuck local CLI after giving it time to stop.
+        try? await Task.sleep(for: .seconds(1))
+        if process.isRunning { Darwin.kill(process.processIdentifier, SIGKILL) }
     }
 }
 

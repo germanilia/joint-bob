@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.378.29 — 2026-12-17
+
+- Bob Master opens a compact voice control from its shortcut, shows live dictation, and sends the command after a pause.
+- Added the Bob Master icon in macOS and made browser launch commands, model timeouts, and companion errors clearer.
+
 ## 2.378.28 — 2026-12-17
 
 - Bob Master lets you set reasoning effort for the selected model and use a saved Jev secret or the System AI selection.

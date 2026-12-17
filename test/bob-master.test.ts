@@ -40,7 +40,7 @@ test("a decision model only chooses saved workflows and a planner cannot introdu
   await assert.rejects(resolveMasterRequest("help me", settings, [], {
     rank: async () => "unregistered",
     plan: async () => ({ steps: [{ kind: "shell", target: "anything" }] }),
-  }), /unavailable|invalid/i);
+  }), /could not turn that request into a supported action/i);
 });
 
 test("duplicate aliases, conflicting hotkeys and executable targets are rejected", () => {
@@ -71,4 +71,20 @@ test("saving a completed run keeps its steps and replaces a repeated field value
   assert.equal(workflow.workflows[0].steps[1].value, "{{input}}");
   assert.equal(workflow.workflows[0].steps[2].value, "{{input}}");
   assert.throws(() => rememberMasterWorkflow(workflow, "My entry", [{ kind: "open", target: "Calendar" }]), /distinct/);
+});
+
+test("opening the default browser or an explicitly named website bypasses the planner", async () => {
+  const config = masterSettingsSchema.parse({ planner: { provider: "ollama", model: "fixture" } });
+  const services = { plan: async () => assert.fail("a browser launch should not use the model"), rank: async () => undefined };
+  for (const text of ["Open a browser", "Open my browser", "Open the browser."]) {
+    assert.deepEqual((await resolveMasterRequest(text, config, [], services)).steps, [{ kind: "browser", target: "default" }]);
+  }
+  assert.deepEqual(
+    (await resolveMasterRequest("Open my browser and navigate to YouTube", config, [], services)).steps,
+    [{ kind: "browser", target: "https://www.youtube.com/" }],
+  );
+  assert.deepEqual(
+    (await resolveMasterRequest("Go to example.com", config, [], services)).steps,
+    [{ kind: "browser", target: "https://example.com/" }],
+  );
 });

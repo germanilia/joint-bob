@@ -11,6 +11,9 @@ import SwiftUI
     @Published var hotKeyWarning = ""
     @Published var permissionStatus = ""
     @Published var recording = false
+    @Published var audioLevel: Float = 0
+    @Published var speakReplies = false
+    @Published var typing = false
     @Published var muted = false
     @Published var busy = false
     @Published var pending: Step?
@@ -23,6 +26,9 @@ import SwiftUI
     private var loading: Task<Void, Never>?
     private var approval: CheckedContinuation<Bool, Never>?
     private var voiceSession = UUID()
+    private var boundary = SpeechBoundary()
+    private var finishing: Task<Void, Never>?
+    private var speechOverride: Bool?
     private var recognition: SFSpeechRecognitionTask?
     private var audioRequest: SFSpeechAudioBufferRecognitionRequest?
     private let engine = AVAudioEngine()
@@ -51,6 +57,7 @@ import SwiftUI
         }
         config = settings
         voiceEnabled = settings.voice != "off"
+        speakReplies = speechOverride ?? settings.speak
         if !voiceEnabled { stopVoice() }
         onConfig?(settings)
     }
@@ -71,11 +78,12 @@ import SwiftUI
     private func handle(_ text: String) async {
         defer { turn = nil; busy = false }
         do {
-            let response = try await bridge.request(.init(op: "plan", text: text, history: history))
+            let response = try await bridge.request(.init(op: "plan", text: text, history: history)) { status = $0 }
             let desktop = Desktop(bobURL: bobURL, allowedApps: response.config?.allowedApps ?? [])
             var lines = [response.reply].compactMap { $0 }
             for step in response.steps ?? [] {
                 try Task.checkCancellation()
+                status = step.kind == "open" || step.kind == "browser" ? "Opening…" : "Running action…"
                 lines.append(try await desktop.execute(step, approve: approve))
                 result = lines.joined(separator: "\n")
             }
@@ -85,7 +93,7 @@ import SwiftUI
             history += [.init(role: "user", text: String(text.prefix(1_000))), .init(role: "assistant", text: String(result.prefix(1_000)))]
             history = Array(history.suffix(8))
             status = "Ready"
-            if config?.speak == true, !result.isEmpty {
+            if speakReplies, !result.isEmpty {
                 let speech = AVSpeechUtterance(string: result)
                 speech.voice = config.flatMap { AVSpeechSynthesisVoice(language: $0.language) }
                 speaker.speak(speech)
@@ -142,13 +150,30 @@ import SwiftUI
         if !busy { status = muted ? "Microphone muted" : "Ready" }
     }
 
-    func toggleRecording() {
-        if recording { finishVoice(); return }
-        if muted || !voiceEnabled || busy { return }
+    func toggleSpeech() {
+        speakReplies.toggle()
+        speechOverride = speakReplies
+        if !speakReplies { speaker.stopSpeaking(at: .immediate) }
+    }
+
+    func startVoiceCommand() {
+        if recording { finishVoice(voiceSession); return }
+        if busy || finishing != nil { return }
+        if muted { status = "Microphone muted"; return }
         stopVoice()
         speaker.stopSpeaking(at: .immediate)
+        draft = ""
+        result = ""
+        typing = false
+        status = "Starting microphone…"
         let session = voiceSession
-        Task { await beginVoice(session) }
+        Task {
+            do { try await refreshConfig() }
+            catch { if session == voiceSession { status = error.localizedDescription }; return }
+            if !voiceEnabled { status = "Voice is disabled in Settings → Bob Master."; return }
+            guard session == voiceSession else { return }
+            await beginVoice(session)
+        }
     }
 
     private func beginVoice(_ session: UUID) async {
@@ -177,18 +202,27 @@ import SwiftUI
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0 else { throw MasterError("No microphone input.") }
-        let prefix = draft.isEmpty ? "" : draft + " "
-        input.installTap(onBus: 0, bufferSize: 1_024, format: format) { buffer, _ in request.append(buffer) }
+        let meter = VoiceMeter()
+        boundary = SpeechBoundary()
+        input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self] buffer, _ in
+            request.append(buffer)
+            if let sample = meter.read(buffer) {
+                Task { @MainActor in self?.trackSpeech(sample, session: session) }
+            }
+        }
         recording = true
         recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let transcript = result?.bestTranscription.formattedString
-            let finished = result?.isFinal == true || error != nil
+            let final = result?.isFinal == true
+            let failed = error != nil
             Task { @MainActor in
                 guard let self, self.voiceSession == session else { return }
-                if let transcript { self.draft = prefix + transcript }
-                if finished {
+                if let transcript { self.draft = transcript }
+                if final || failed && self.finishing != nil {
+                    self.submitVoice(session)
+                } else if failed {
                     self.stopVoice()
-                    self.status = "Review the transcript, then send."
+                    self.status = "Dictation stopped. Try the shortcut again."
                 }
             }
         }
@@ -196,17 +230,50 @@ import SwiftUI
         status = "Listening…"
     }
 
-    private func finishVoice() {
-        if recording { engine.stop(); engine.inputNode.removeTap(onBus: 0) }
+    private func trackSpeech(_ sample: (level: Float, seconds: Double), session: UUID) {
+        guard session == voiceSession, recording else { return }
+        audioLevel = min(1, sample.level * 5)
+        switch boundary.update(level: sample.level, seconds: sample.seconds, hasWords: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+        case .keepListening: break
+        case .finish: finishVoice(session)
+        case .noSpeech:
+            if draft.isEmpty {
+                stopVoice()
+                status = "No speech heard. Try the shortcut again."
+            }
+        }
+    }
+
+    private func finishVoice(_ session: UUID) {
+        guard session == voiceSession, recording else { return }
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
         recording = false
+        audioLevel = 0
         audioRequest?.endAudio()
-        status = "Review the transcript, then send."
+        status = "Finishing…"
+        finishing = Task {
+            do { try await Task.sleep(for: .milliseconds(650)) }
+            catch { return }
+            submitVoice(session)
+        }
+    }
+
+    private func submitVoice(_ session: UUID) {
+        guard session == voiceSession else { return }
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            stopVoice()
+            status = "No speech heard. Try the shortcut again."
+        } else { send() }
     }
 
     private func stopVoice() {
         voiceSession = UUID()
+        finishing?.cancel()
+        finishing = nil
         if recording { engine.stop(); engine.inputNode.removeTap(onBus: 0) }
         recording = false
+        audioLevel = 0
         audioRequest?.endAudio()
         audioRequest = nil
         recognition?.cancel()
@@ -231,59 +298,62 @@ import SwiftUI
     @FocusState private var focus: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Bob Master").font(.headline)
-                Spacer()
-                Text(model.status).foregroundStyle(.secondary)
+        VStack(spacing: 9) {
+            if !model.hotKeyWarning.isEmpty {
+                Text(model.hotKeyWarning).font(.caption).foregroundStyle(.orange)
             }
-            if !model.hotKeyWarning.isEmpty { Text(model.hotKeyWarning).foregroundStyle(.orange).font(.caption) }
-            if !model.result.isEmpty {
-                ScrollView { Text(model.result).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                    .frame(maxHeight: 120)
+            if !model.permissionStatus.isEmpty {
+                Text(model.permissionStatus).font(.caption).foregroundStyle(.secondary)
+                Button("Request Accessibility", action: model.requestAccessibility)
             }
             if let pending = model.pending {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Allow \(pending.kind) in \(pending.target)?").fontWeight(.semibold)
-                    ScrollView {
-                        Text([pending.control, pending.value].compactMap { $0 }.map { String(reflecting: $0) }.joined(separator: " · "))
-                            .textSelection(.enabled)
-                    }.frame(maxHeight: 130)
+                VStack(spacing: 6) {
+                    Text("Allow this action in \(pending.target)?").fontWeight(.semibold)
+                    Text([pending.control, pending.value].compactMap { $0 }.map { String(reflecting: $0) }.joined(separator: " · "))
+                        .textSelection(.enabled).lineLimit(5)
                     HStack {
                         Button("Cancel action") { model.resolveApproval(false) }
                         Button("Allow once") { model.resolveApproval(true) }
                     }
-                }.padding(8)
-            }
-            HStack {
-                TextField("Type a command", text: $model.draft).focused($focus).onSubmit(model.send)
-                Button("Send", action: model.send).disabled(model.busy || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            HStack {
-                Button(model.recording ? "Finish dictation" : "Dictate", action: model.toggleRecording)
-                    .disabled(model.muted || model.busy || !model.voiceEnabled)
-                Button(model.muted ? "Unmute" : "Mute", action: model.toggleMute)
-                Button("Stop", action: model.kill)
-                Spacer()
-                Button("Permissions", action: model.checkPermissions)
-            }
-            if !model.lastRun.isEmpty {
-                HStack {
-                    TextField("Name the last run", text: $model.workflowName)
-                    Button("Save as workflow", action: model.remember)
-                        .disabled(model.busy || model.workflowName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            if !model.permissionStatus.isEmpty {
+            if model.typing {
                 HStack {
-                    Text(model.permissionStatus).font(.caption)
-                    Button("Request accessibility", action: model.requestAccessibility)
+                    TextField("Type a command", text: $model.draft).focused($focus).onSubmit(model.send)
+                    Button("Send", action: model.send).disabled(model.busy || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+                if !model.lastRun.isEmpty {
+                    HStack {
+                        TextField("Name the last run", text: $model.workflowName)
+                        Button("Save workflow", action: model.remember)
+                            .disabled(model.busy || model.workflowName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            } else if !model.draft.isEmpty && !model.busy {
+                Text(model.draft).font(.callout).lineLimit(3).textSelection(.enabled)
+                    .accessibilityLabel("Transcript")
+            }
+            if !model.result.isEmpty && !model.recording {
+                Text(model.result).font(.callout).textSelection(.enabled).lineLimit(5)
+            }
+            if model.status != "Ready" || model.result.isEmpty {
+                Text(model.status).font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(3)
+            }
+            MasterVoicePanel(model: model, typing: $model.typing)
+        }
+        .multilineTextAlignment(.center)
+        .padding(12)
+        .frame(width: 370)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+        .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(.primary.opacity(0.1)) }
+        .onChange(of: model.typing) { enabled in
+            if enabled {
+                NSApp.activate(ignoringOtherApps: true)
+                NSApp.windows.first(where: { $0 is VoiceOverlayWindow })?.makeKey()
+                focus = true
             }
         }
-        .padding(16)
-        .frame(width: 540, alignment: .leading)
-        .onAppear { focus = true }
+        .onExitCommand { model.kill() }
     }
 }
 
@@ -304,8 +374,8 @@ import SwiftUI
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = "Bob"
         let menu = NSMenu()
-        for (title, action) in [("Open Bob Master", #selector(show)), ("Mute or unmute microphone", #selector(mute)),
-                                ("Stop Bob Master", #selector(stop)), ("Quit Bob Master", #selector(quit))] {
+        for (title, action) in [("Open Bob Master", #selector(show)), ("Listen", #selector(listen)), ("Permissions", #selector(permissions)), ("Mute or unmute microphone", #selector(mute)),
+                                ("Stop Bob Master", #selector(stop)), ("Hide Bob Master", #selector(hide)), ("Quit Bob Master", #selector(quit))] {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
             entry.target = self
             menu.addItem(entry)
@@ -314,7 +384,7 @@ import SwiftUI
         statusItem = item
         hotKeys.onPress = { [weak self] id in
             switch id {
-            case 1: self?.toggle()
+            case 1: self?.listen()
             case 2: self?.mute()
             case 3: self?.stop()
             default: break
@@ -334,29 +404,42 @@ import SwiftUI
         } catch { NSLog("Could not save Bob Master shortcut status: %@", error.localizedDescription) }
     }
 
-    @objc private func toggle() {
-        if let panel, panel.isKeyWindow, NSApp.isActive { panel.orderOut(nil); model.kill(); return }
+    @objc private func listen() {
+        present()
+        model.startVoiceCommand()
+    }
+
+    @objc private func permissions() {
         show()
+        model.checkPermissions()
     }
 
     @objc private func show() {
+        present()
+        model.refresh()
+    }
+
+    private func present() {
         if panel == nil {
             let controller = NSHostingController(rootView: MasterView(model: model))
-            let window = NSPanel(contentViewController: controller)
+            let window = VoiceOverlayWindow(contentViewController: controller)
             window.title = "Bob Master"
-            window.styleMask = [.titled, .closable, .utilityWindow]
+            window.styleMask = [.borderless]
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.hasShadow = true
             window.isReleasedWhenClosed = false
             window.isFloatingPanel = true
             window.hidesOnDeactivate = false
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             window.delegate = self
-            window.center()
+            if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
+                let frame = screen.visibleFrame
+                window.setFrameOrigin(NSPoint(x: frame.midX - window.frame.width / 2, y: frame.minY + 34))
+            }
             panel = window
         }
-        model.refresh()
-        NSApplication.shared.activate(ignoringOtherApps: true)
         panel?.orderFrontRegardless()
-        panel?.makeKeyAndOrderFront(nil)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -367,6 +450,7 @@ import SwiftUI
     func windowShouldClose(_ sender: NSWindow) -> Bool { sender.orderOut(nil); model.kill(); return false }
     @objc private func mute() { model.toggleMute() }
     @objc private func stop() { model.kill() }
+    @objc private func hide() { model.kill(); panel?.orderOut(nil) }
     @objc private func quit() { model.kill(); NSApplication.shared.terminate(nil) }
 }
 
@@ -394,9 +478,45 @@ import SwiftUI
             _ = try await desktop.execute(restricted) { _ in preconditionFailure("Invalid request reached approval") }
             preconditionFailure("Expected desktop request to fail")
         } catch { precondition(error.localizedDescription.contains("Settings → Bob Master")) }
+        var voice = SpeechBoundary()
+        precondition(voice.update(level: 0, seconds: 1.2, hasWords: false) == .keepListening)
+        precondition(voice.update(level: 0.05, seconds: 1, hasWords: true) == .keepListening)
+        precondition(voice.update(level: 0, seconds: 0.6, hasWords: true) == .keepListening)
+        precondition(voice.update(level: 0, seconds: 0.6, hasWords: true) == .finish)
+        var silence = SpeechBoundary()
+        precondition(silence.update(level: 0, seconds: 9, hasWords: false) == .noSpeech)
+        await testBridge()
         let received = await MasterHotKeys().testEventDelivery()
         precondition(received, "The application must receive its registered shortcut event")
         print("Bob Master native checks passed")
+    }
+
+    @MainActor private static func testBridge() async {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let script = directory.appendingPathComponent("fixture.sh")
+            let fixture = #"""
+            cat >/dev/null
+            printf '%s\n' 'harness diagnostics' 'BOB_MASTER {"reply":"diagnostic"}'
+            printf 'BOB_MASTER %s %s\n' "$2" '{"progress":"Planning…"}' "$2" '{"reply":"Ready"}'
+            """#
+            try fixture.write(to: script, atomically: true, encoding: .utf8)
+            let bridge = MasterBridge(node: "/bin/sh", script: script.path, dataDirectory: directory.path)
+            var progress: [String] = []
+            let reply = try await bridge.request(.init(op: "plan", text: "Open a browser")) { progress.append($0) }
+            precondition(reply.reply == "Ready" && progress == ["Planning…"])
+            try "cat >/dev/null; sleep 10 & wait".write(to: script, atomically: true, encoding: .utf8)
+            let started = ContinuousClock.now
+            do {
+                _ = try await bridge.request(.init(op: "config"))
+                preconditionFailure("Expected the companion watchdog to end a stalled request")
+            } catch {
+                precondition(error.localizedDescription.contains("stopped waiting"))
+                precondition(started.duration(to: .now) < .seconds(10))
+            }
+        } catch { preconditionFailure("Companion stream check failed: \(error.localizedDescription)") }
     }
 
     @MainActor private static func start(_ args: [String]) {

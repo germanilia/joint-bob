@@ -7,7 +7,8 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 const sources = fileURLToPath(new URL(".", import.meta.url));
-const swift = ["Bridge.swift", "Desktop.swift", "Main.swift"];
+const swift = ["Bridge.swift", "Desktop.swift", "Voice.swift", "VoicePanel.swift", "Main.swift"];
+const icon = path.resolve(sources, "../../public/icon.svg");
 const archive = path.join(sources, "BobMaster.zip");
 const execute = promisify(execFile);
 
@@ -23,6 +24,21 @@ function run(command, args, message) {
   }
 }
 
+function buildIcon(temporary, contents) {
+  const iconset = path.join(temporary, "BobMaster.iconset");
+  const resources = path.join(contents, "Resources");
+  mkdirSync(iconset);
+  mkdirSync(resources, { recursive: true });
+  for (const size of [16, 32, 128, 256, 512]) {
+    for (const scale of [1, 2]) {
+      const edge = String(size * scale);
+      const file = path.join(iconset, `icon_${size}x${size}${scale === 2 ? "@2x" : ""}.png`);
+      run("/usr/bin/sips", ["-s", "format", "png", "-z", edge, edge, icon, "--out", file], "Could not render the Bob Master icon.");
+    }
+  }
+  run("/usr/bin/iconutil", ["-c", "icns", iconset, "-o", path.join(resources, "BobMaster.icns")], "Could not make the Bob Master icon.");
+}
+
 export function buildMasterApp(bundle, identity, universal = false) {
   const contents = path.join(bundle, "Contents");
   const binary = path.join(contents, "MacOS", "BobMaster");
@@ -31,6 +47,7 @@ export function buildMasterApp(bundle, identity, universal = false) {
   const architectures = universal ? ["arm64", "x86_64"] : [process.arch === "arm64" ? "arm64" : "x86_64"];
   const temporary = mkdtempSync(path.join(os.tmpdir(), "bob-master-swift-"));
   try {
+    buildIcon(temporary, contents);
     const binaries = architectures.map(arch => {
       const output = universal ? path.join(temporary, arch) : binary;
       run("/usr/bin/xcrun", ["swiftc", "-swift-version", "5", "-target", `${arch}-apple-macos13.0`, "-parse-as-library",
@@ -117,6 +134,7 @@ export async function launchMaster(packageRoot, args) {
   const identity = process.env.JOINT_BOB_MASTER_SIGN_IDENTITY || "-";
   const hash = createHash("sha256").update(identity).update(process.arch);
   for (const name of [...swift, "Info.plist"]) hash.update(readFileSync(path.join(sources, name)));
+  hash.update(readFileSync(icon));
   const bundle = userBundle();
   installMasterApp(bundle, hash.digest("hex"), app => buildMasterApp(app, identity));
   run("/usr/bin/open", ["-a", bundle, ...launch], "Could not open Bob Master.");
