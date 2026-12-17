@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.378.46 — 2026-12-18
+
+- Bob Master asks for fresh confirmation before each desktop input, shortcut or spreadsheet export. Saved workflows and older approvals cannot skip this check. Bob rechecks visible controls before acting.
+- Spoken search requests can name the spreadsheet app before or after the results. Bob retains the type of content in web searches and recognizes spoken quantities after a browser launch.
+
 ## 2.378.45 — 2026-12-17
 
 - Bob Master pauses when you take the mouse or a secure field appears during inspection. Resume checks the screen again.

@@ -175,7 +175,8 @@ import UniformTypeIdentifiers
     }
 
     private func handle(_ text: String) async {
-        let mouse = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel]) { [weak self] event in
+        // An offscreen panel test drives takeover itself and must ignore the user's input.
+        let mouse = !(NSApp.delegate is MasterApp) ? nil : NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel]) { [weak self] event in
             if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) {
                 self?.mouseTakeover()
             }
@@ -749,16 +750,19 @@ import UniformTypeIdentifiers
                 VStack(spacing: 6) {
                     Text(pending.approvalQuestion)
                         .fontWeight(.semibold)
-                    let details = [pending.control, pending.value].compactMap { $0 }.map { String(reflecting: $0) }.joined(separator: " · ")
+                    let request = pending.canRememberApproval ? nil : pending.goal
+                    let details = [pending.control, pending.value, request].compactMap { $0 }.map { String(reflecting: $0) }.joined(separator: " · ")
                     ViewThatFits(in: .vertical) {
                         Text(details).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         ScrollView { Text(details).textSelection(.enabled) }.frame(height: 100)
                     }.frame(maxHeight: 100)
                     HStack {
                         Button("Cancel") { model.resolveApproval(false) }
-                        Button("Allow once") { model.resolveApproval(true) }
-                        Button("Always allow") { model.resolveApproval(true, remember: true) }
-                            .help("Only this action. Reset from the Bob menu.")
+                        Button(pending.canRememberApproval ? "Allow once" : "Confirm once") { model.resolveApproval(true) }
+                        if pending.canRememberApproval {
+                            Button("Always allow") { model.resolveApproval(true, remember: true) }
+                                .help("Remember this read permission. Reset from the Bob menu.")
+                        }
                     }
                 }
             }
@@ -809,7 +813,7 @@ import UniformTypeIdentifiers
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
         .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(.primary.opacity(0.1)) }
         .onChange(of: model.typing) { enabled in
-            if enabled {
+            if enabled && NSApp.delegate is MasterApp {
                 NSApp.activate(ignoringOtherApps: true)
                 NSApp.windows.first(where: { $0 is VoiceOverlayWindow })?.makeKey()
                 focus = true
@@ -1078,6 +1082,9 @@ import UniformTypeIdentifiers
         let fixture = #"""
         read -r input || :
         case "$input" in
+          *review*)
+            printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"shortcut","target":"Fixture only"}]}'
+            exit ;;
           *sketch*)
             printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"operate","goal":"find boats","target":"com.test.Sketch"}],"config":{"planner":"fixture","plannerKey":"test","voice":"off","language":"en-US","allowAllApps":false,"allowedApps":["com.test.Sketch"],"speak":false,"readInbox":false,"shortcuts":{"show":"ctrl+option+b","mute":"ctrl+option+m","kill":"ctrl+option+escape"}}}'
             exit ;;
@@ -1100,10 +1107,23 @@ import UniformTypeIdentifiers
         precondition(call.result == "Fresh" && !call.busy && call.conversation)
         call.acceptSpeech("sketch")
         call.send()
-        try! await Task.sleep(for: .milliseconds(350))
-        precondition(call.pending?.kind == "inspect" && call.pending?.control == "fixture")
+        for _ in 0..<100 where call.pending == nil && call.busy {
+            try! await Task.sleep(for: .milliseconds(20))
+        }
+        precondition(call.pending?.kind == "inspect" && call.pending?.control == "fixture", "Missing inspection confirmation: " + call.status)
         call.kill()
         precondition(call.pending == nil && !call.busy && call.lastRun.isEmpty)
+        for _ in 0..<2 {
+            call.draft = "review"
+            call.send()
+            for _ in 0..<100 where call.pending == nil && call.busy {
+                try! await Task.sleep(for: .milliseconds(20))
+            }
+            precondition(call.pending?.kind == "shortcut" && call.busy, "Missing one-time shortcut confirmation: " + call.status)
+            call.resolveApproval(false)
+            try! await Task.sleep(for: .milliseconds(100))
+            precondition(call.pending == nil && !call.busy && call.lastRun.isEmpty)
+        }
         window.cancelOperation(nil)
         precondition(closed)
         window.orderOut(nil)
@@ -1156,6 +1176,13 @@ import UniformTypeIdentifiers
         precondition(!approvals.contains(Step(kind: "inbox", target: "mail", control: nil, value: nil, ifMissing: nil)))
         let original = Step(kind: "set", target: "com.test", control: "note", value: "one", ifMissing: nil)
         approvals.allow(original)
+        precondition(!approvals.contains(original), "A field change must ask again")
+        for (kind, label) in [("press", "Send"), ("press", "Delete"), ("click", "Buy"),
+                              ("returnKey", "Message"), ("confirm", "Continue"), ("shortcut", "Daily routine")] {
+            let action = Step(kind: kind, target: "com.test", control: label, value: nil, ifMissing: nil)
+            approvals.allow(action)
+            precondition(!approvals.contains(action), "An action approval was reused")
+        }
         precondition(!approvals.contains(Step(kind: "set", target: "com.test", control: "note", value: "two", ifMissing: nil)))
         let inspection = Step(kind: "inspect", target: "com.example.App", control: "model", value: nil, ifMissing: nil, goal: "source-A")
         approvals.allow(inspection)

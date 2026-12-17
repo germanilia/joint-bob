@@ -209,6 +209,20 @@ extension Desktop {
             group.setAccessibilityChildren([button])
             window.contentView!.addSubview(group)
         }
+        // The same button and an unchanged sidebar can be present after changing the active record.
+        var reviews = 0
+        status.stringValue = "Selected: Work"
+        do {
+            _ = try await run("In \(appName), refresh the Work section") { step in
+                if step.kind != "press" { return true }
+                reviews += 1
+                if reviews == 1 { self.status.stringValue = "Selected: Personal" }
+                return reviews == 1
+            }
+            throw MasterError("Used approval after the active record changed")
+        } catch is CancellationError {}
+        precondition(reviews == 2 && refreshes.isEmpty)
+        status.stringValue = "Selected: Work"
         _ = try await run("In \(appName), refresh the Work section") { step in
             step.kind != "press" || step.control?.contains("Work") == true
         }
@@ -248,6 +262,23 @@ extension Desktop {
     func verify() async throws {
         try await verifyStreaming()
         try await show()
+        // A stored, exact button name is still unsafe when its subject changed.
+        for title in ["Send", "Delete", "Buy"] {
+            submit.title = title
+            let step = Step(kind: "press", target: Self.target, control: title, value: nil, ifMissing: nil)
+            var asked = false
+            do {
+                _ = try await desktop.execute(step) { action in
+                    asked = action.control == title
+                    self.status.stringValue = "Changed record for " + title
+                    return true
+                }
+                throw MasterError("Changed subject accepted for " + title)
+            } catch let error as MasterError where error.message.contains("target changed") {}
+            precondition(asked && writes == 0)
+        }
+        submit.title = "Save draft"
+        status.stringValue = "Ready"
         let learned = try await run("In \(appName), save draft Blue")
         let first = try String(contentsOf: draft, encoding: .utf8)
         precondition(first == "Blue" && writes == 1 && learned.route?.count == 2)

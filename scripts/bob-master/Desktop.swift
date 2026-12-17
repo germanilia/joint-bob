@@ -29,6 +29,11 @@ struct Step: Codable, Equatable {
 
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
 
+    // Even Return or an unnamed button can commit an irreversible action.
+    var canRememberApproval: Bool {
+        ["inspect", "look", "readPage", "readWindow", "visibleInbox", "inbox"].contains(kind)
+    }
+
     var approvalQuestion: String {
         if kind == "exportLinks" { return "Save these links as a new spreadsheet in Downloads and open it in the selected app?" }
         if kind == "readPage" { return "Share page text from \(target) with the listed models? It may include private content." }
@@ -36,7 +41,6 @@ struct Step: Codable, Equatable {
         if kind == "inspect", Step.Browser.supports(target) { return "Share native menu and button labels from \(target) with these models? Page contents are excluded." }
         if kind == "inspect" { return "Share labels and visible text from \(target) with these models for this task?" }
         if kind == "look" { return "Read \(target)’s window on this Mac and share recognized text with these models? Images stay on this Mac." }
-        if goal != nil { return "Allow \(kind) in \(target)?" }
         if kind == "visibleInbox" {
             return "Outlook did not expose its inboxes. Read the visible Outlook message list with Accessibility? Rows may include previews."
         }
@@ -44,7 +48,7 @@ struct Step: Codable, Equatable {
         if kind == "inbox" {
             return "Read senders and subjects across all \(target == "outlook" ? "Outlook" : "Apple Mail") inboxes?"
         }
-        return "Allow this action in \(target)?"
+        return "Confirm \(kind) in \(target)? Check the recipient, item or amount in the app first."
     }
 
     var progress: String {
@@ -78,10 +82,11 @@ struct SavedApprovals {
     }
 
     func contains(_ step: Step) -> Bool {
-        defaults.stringArray(forKey: key)?.contains(fingerprint(step)) == true
+        step.canRememberApproval && defaults.stringArray(forKey: key)?.contains(fingerprint(step)) == true
     }
 
     func allow(_ step: Step) {
+        guard step.canRememberApproval else { return }
         let saved = defaults.stringArray(forKey: key) ?? []
         defaults.set(saved + [fingerprint(step)], forKey: key)
     }
@@ -376,7 +381,8 @@ struct PasswordRequired: Error {}
         return labels
     }
 
-    private func controls(in window: AXUIElement, named names: [String]) throws -> [String: AXUIElement] {
+    private func controls(in window: AXUIElement, named names: [String]) throws -> (matches: [String: AXUIElement], context: [[String]]) {
+        var context: [[String]] = []
         var pending = [window], visited: [AXUIElement] = []
         var matches: [String: AXUIElement] = [:]
         let clock = ContinuousClock()
@@ -394,13 +400,17 @@ struct PasswordRequired: Error {}
             if subrole == "AXSecureTextField" || role == "AXSecureTextField" { throw PasswordRequired() }
             let labels = try [kAXTitleAttribute, kAXIdentifierAttribute, kAXDescriptionAttribute].compactMap { try attribute(element, $0) as? String }
             if labels.contains(where: { $0.localizedCaseInsensitiveContains("password") }) { continue }
+            var item = labels
+            if role == "AXStaticText", let text = try attribute(element, kAXValueAttribute) as? String { item.append(text) }
+            if let selected = try attribute(element, kAXSelectedAttribute) as? Bool { item.append(String(selected)) }
+            context.append(item)
             for name in names where labels.contains(name) {
                 guard matches[name] == nil else { throw MasterError("More than one control is named \(name).") }
                 matches[name] = element
             }
             if let children = try attribute(element, kAXChildrenAttribute) as? [AXUIElement] { pending.append(contentsOf: children) }
         }
-        return matches
+        return (matches, context)
     }
 
     private func accessibility(_ step: Step, approve: @MainActor (Step) async -> Bool) async throws -> String {
@@ -411,8 +421,8 @@ struct PasswordRequired: Error {}
             let window = try self.window(for: step.target)
             return (window, try controls(in: window, named: names))
         }
-        if let condition = step.ifMissing, found[condition] != nil { return "Skipped because \(condition) is already visible." }
-        guard let element = found[control] else { throw MasterError("Could not find \(control) in the focused window.") }
+        if let condition = step.ifMissing, found.matches[condition] != nil { return "Skipped because \(condition) is already visible." }
+        guard let element = found.matches[control] else { throw MasterError("Could not find \(control) in the focused window.") }
         if step.kind == "expect" {
             if let expected = step.value, try attribute(element, kAXValueAttribute) as? String != expected {
                 throw MasterError("\(control) did not contain the expected value.")
@@ -421,13 +431,13 @@ struct PasswordRequired: Error {}
         }
         guard await approve(step) else { throw CancellationError() }
         try Task.checkCancellation()
-        let (currentWindow, matches) = try await observeAfterSignIn {
+        let (currentWindow, updated) = try await observeAfterSignIn {
             let current = try self.window(for: step.target)
             return (current, try controls(in: current, named: names))
         }
         guard CFEqual(window, currentWindow) else { throw MasterError("The target changed after approval. Ask again.") }
-        if let condition = step.ifMissing, matches[condition] != nil { return "Skipped because \(condition) is already visible." }
-        guard let current = matches[control], CFEqual(element, current) else {
+        if let condition = step.ifMissing, updated.matches[condition] != nil { return "Skipped because \(condition) is already visible." }
+        guard updated.context == found.context, let current = updated.matches[control], CFEqual(element, current) else {
             throw MasterError("The target changed after approval. Ask again.")
         }
         try Task.checkCancellation()

@@ -364,15 +364,13 @@ extension Desktop {
         try Task.checkCancellation()
         let before = snapshot.menu != nil ? try await observe(target, visual: visual) : nil
         let current = try await observe(target, menu: snapshot.menu, visual: visual)
-        guard CFEqual(snapshot.window, current.window), current.match(control, element: element) else {
+        guard CFEqual(snapshot.window, current.window), current.controls == snapshot.controls,
+              current.match(control, element: element) else {
             throw ObservationError.stale
         }
-        if control.label.hasSuffix(AppControl.unlabeledArea) {
-            guard current.controls == snapshot.controls else { throw ObservationError.stale }
-            if decision.kind.hasSuffix("Key") {
-                guard let text = try attribute(element, kAXValueAttribute) as? String, !text.isEmpty, goal.contains(text) else {
-                    throw MasterError("Review the draft before sending. The text does not match your request.")
-                }
+        if control.label.hasSuffix(AppControl.unlabeledArea), decision.kind.hasSuffix("Key") {
+            guard let text = try attribute(element, kAXValueAttribute) as? String, !text.isEmpty, goal.contains(text) else {
+                throw MasterError("Review the draft before sending. The text does not match your request.")
             }
         }
         let label = snapshot.visualLabel(index)

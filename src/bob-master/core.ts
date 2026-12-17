@@ -143,8 +143,10 @@ export function rememberMasterWorkflow(settings: MasterSettings, name: string, s
     const url = new URL(page.target);
     const params = [...url.searchParams].filter(([key]) => key !== "sp" || url.origin !== "https://www.youtube.com");
     if (params.length === 1 && params[0][1] && output.goal.includes(params[0][1])) {
-      const [key, topic] = params[0];
-      url.searchParams.set(key, "{{input}}");
+      const [key, query] = params[0];
+      const prefix = query.match(mediaPrefix)?.[0] ?? "";
+      const topic = query.slice(prefix.length);
+      url.searchParams.set(key, prefix + "{{input}}");
       const at = output.goal.indexOf(" " + topic);
       if (at >= 0) {
         const goal = output.goal.slice(0, at + 1) + "{{input}}" + output.goal.slice(at + 1 + topic.length);
@@ -173,7 +175,7 @@ function workflowPlan(workflow: Workflow, input?: string): z.infer<typeof replyS
     if (input && step.kind === "browser" && step.target !== "default") {
       const url = new URL(step.target);
       for (const [key, value] of url.searchParams) {
-        if (value === "{{input}}") url.searchParams.set(key, input);
+        if (value.includes("{{input}}")) url.searchParams.set(key, value.replace("{{input}}", () => input));
       }
       return { ...step, target: url.href };
     }
@@ -216,6 +218,8 @@ function browserStep(target: string, name?: string): BrowserStep {
   return name ? { kind: "browser", target, browser: browserName.parse(name.toLowerCase()) } : { kind: "browser", target };
 }
 
+const mediaPrefix = /^videos? (?:that are )?(?:about|related to) /i;
+
 function searchAction(action: string, browser: string | undefined, prior?: BrowserStep): BrowserStep | undefined {
   const previous = prior && URL.parse(prior.target);
   const onYouTube = previous?.hostname === "www.youtube.com" || previous?.hostname === "youtube.com";
@@ -223,7 +227,7 @@ function searchAction(action: string, browser: string | undefined, prior?: Brows
     : previous?.hostname === "www.google.com" ? previous.searchParams.get("q") : undefined;
   const phrase = action.replace(/ instead$/i, "")
     .replace(/^(search for|find|look for) (?:videos?|results?|links?|articles?) (?:in|on) (you ?tube|google|the web) (?:that are )?(?:about|related to|on) /i, "search $2 for ")
-    .replace(/^(search(?: (?:you ?tube|google))? for|look for|find) (?:videos?|results?|links?|articles?) (?:that are )?(?:about|related to) /i, "$1 ");
+    .replace(/^(search(?: (?:you ?tube|google))? for|look for|find) (?:results?|links?|articles?) (?:that are )?(?:about|related to) /i, "$1 ");
   const changeSite = /^(?:(?:in|on|use) )?(you ?tube|google)$/i.exec(phrase);
   const search = /^(?:search (?:(?:in|on) )?(you ?tube|google|the web|there) for|google|search for|look for|find) (.+?)(?:,? (?:in|on) (you ?tube|google|the web|there))?$/i.exec(phrase);
   if (!search && !changeSite) return;
@@ -234,7 +238,7 @@ function searchAction(action: string, browser: string | undefined, prior?: Brows
   if (!words || (/^there$/i.test(site) && !previous)) return;
   const youtube = !site || /^there$/i.test(site) ? onYouTube : /^you ?tube$/i.test(site);
   const url = new URL(youtube ? "https://www.youtube.com/results" : "https://www.google.com/search");
-  url.searchParams.set(youtube ? "search_query" : "q", words);
+  url.searchParams.set(youtube ? "search_query" : "q", youtube ? words.replace(mediaPrefix, "") : words);
   if (url.href.length <= 1000) return browserStep(url.href, browser ?? prior?.browser);
 }
 
@@ -427,45 +431,60 @@ function linkCount(phrase: string) {
   if (candidates.length === 1) return smallNumbers.indexOf(candidates[0]);
 }
 
+// Resolve the app by its installed name in the output instruction. It can precede or follow the data.
+function namedDestinations(phrase: string, apps: z.infer<typeof desktopAppsSchema>) {
+  const words = (value: string) => " " + normalize(value).replace(/[^\p{L}\p{N}]+/gu, " ") + " ";
+  const request = words(phrase);
+  const candidates = apps.filter(app => !app.browser);
+  const exact = candidates.filter(app => appNames(app.name).some(name => request.includes(words(name))));
+  if (exact.length || compactLetters(request) === request) return exact;
+  return candidates.filter(app => appNames(app.name).some(name => {
+    const compact = compactLetters(name);
+    return compact.length >= 4 && compactLetters(request).includes(words(compact));
+  }));
+}
+
+const tableFormat = /\b(?:spreadsheet|sheet|workbook|table|list|csv)\b/i;
+
 function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, previous?: BrowserStep): z.infer<typeof replySchema> | undefined {
-  // Resolve the destination first so the export instructions never become search terms.
-  const columns = /,? (?:with|including) (?:the |their )?(?:links?|urls?|titles?|views?)\b(?:,? (?:to them|and|their|the|video|views?|counts?|counters?|links?|urls?|titles?))*$/i.exec(text);
-  const phrasing = text.slice(0, columns?.index).replace(/,? one (?:link |result )?per row$/i, "")
-    .replace(/\b(create|make|write|save) (?:an? |the )?([^,]+?) (spreadsheet|sheet|workbook|list|table)( of .+)?$/i,
-      (match, verb, app, _format, content) => {
-        const name = normalize(app);
-        if (!apps.some(candidate => appNames(candidate.name).includes(name))) return match;
-        return verb + " list" + (content || "") + " in " + app;
-      });
-  const destination = /^(.+) (?:in|into|inside|to|with|using) (?:(?:a|an|the|my) )?([^,]+)$/i.exec(phrasing);
-  if (!destination) return;
-  const clause = /(?:^|,? (?:and then |then |and )?)(put|export|save|copy|take|add|make|create|write|send|paste) (.+)$/i.exec(destination[1]);
-  if (!clause || !/\b(links?|results?|videos?|articles?|list|rows?|them|those|these|urls?)\b/i.test(clause[2])) return;
-  let source = phrasing.slice(0, clause.index).trim()
+  const action = /(?:^|,? (?:and then |then |and )?)(?:put|export|save|copy|take|add|make|create|write|send|paste) (.+)$/i.exec(text);
+  // Prefer a clause boundary over words inside a topic such as "how to make pottery".
+  const split = [...text.matchAll(/,? (?:and then|then|and) /gi)].reverse().find(part => {
+    const tail = text.slice(part.index + part[0].length);
+    return tableFormat.test(tail) && !tableFormat.test(text.slice(0, part.index)) && namedDestinations(tail, apps).length;
+  });
+  // Keep a quantity attached to an earlier instruction ("take ten and put them ...").
+  const counted = action && split && linkCount(text.slice(action.index, split.index)) !== undefined;
+  const boundary = counted ? action : split ?? action;
+  if (!boundary) return;
+  const requested = (action && boundary.index === action.index ? action[1] : text.slice(boundary.index))
+    .replace(/,? one (?:link |result )?per row$/i, "");
+  if (!tableFormat.test(requested) && !/\b(links?|results?|videos?|articles?|rows?|them|those|these|urls?)\b/i.test(requested)) return;
+  let source = text.slice(0, boundary.index).trim()
     .replace(/^go to (.+?),? (?:and |then )?search for /i, (match, site) => webAddress(site) ? "search " + site + " for " : match);
-  const requested = text.slice(clause.index);
-  const ranked = /\b(?:most (?:popular|viewed|watched)|highest (?:views?|view count)|top .+? by views?)\b/i.test(requested);
-  const views = ranked || /\bviews?\b/i.test(requested);
-  let limit = linkCount(clause[2]);
+  const matches = namedDestinations(requested, apps);
+  if (!matches.length && !/\b(in|into|inside|using|to|with)\b/i.test(requested)) return;
+  let limit = linkCount(requested);
   if (limit === undefined) {
-    source = source.replace(/^(search (?:.+? )?for|find|look for) (\d{1,2}|[a-z-]+) (?=(?:[^,]+ )?(?:videos?|results?|links?|articles?)\b)/i,
+    const prefix = launchBrowser.exec(source) ?? inBrowser.exec(source);
+    const offset = prefix?.[0].length ?? 0;
+    source = source.slice(0, offset) + source.slice(offset).replace(/^(search (?:.+? )?for|find|look for) (\d{1,2}|[a-z-]+) (?=(?:[^,]+ )?(?:videos?|results?|links?|articles?)\b)/i,
       (match, verb, quantity) => {
         limit = linkCount(quantity);
         return limit === undefined ? match : verb + " ";
       });
   }
-  if (!source && !/\b(them|those|these|results|this page)\b/i.test(clause[2])) return;
+  if (!source && !/\b(them|those|these|results|this page)\b/i.test(requested)) return;
   const steps = source ? directSteps(source, previous) : [];
   if (!steps || (source && (steps.length !== 1 || steps[0].kind !== "browser" || steps[0].target === "default"))) return;
-  const name = normalize(destination[2]).replace(/ (?:sheet|spreadsheet|workbook|file)$/, "");
-  const destinations = apps.filter(app => !app.browser);
-  let matches = destinations.filter(app => appNames(app.name).includes(name));
-  const compact = compactLetters(name);
-  if (!matches.length && name !== compact && compact.length >= 4) {
-    matches = destinations.filter(app => appNames(app.name).some(alias => compactLetters(alias) === compact));
-  }
   if (matches.length !== 1) return { reply: "Name one installed app with access in Bob Master settings to open the table." };
   if (!source && (!previous || previous.target === "default")) return { reply: "Open or search a page with Bob first so I can verify its links." };
+  return exportPlan(text, matches[0].id, steps, limit, requested);
+}
+
+function exportPlan(text: string, target: string, steps: Step[], limit: number | undefined, requested: string) {
+  const ranked = /\b(?:most (?:popular|viewed|watched)|highest (?:views?|view count)|top .+? by views?)\b/i.test(requested);
+  const views = ranked || /\bviews?\b/i.test(requested);
   if (typeof limit === "number" && (limit < 1 || limit > 50)) return { reply: "Choose between 1 and 50 links." };
   if (ranked && steps[0]?.kind === "browser") {
     const url = new URL(steps[0].target);
@@ -475,8 +494,31 @@ function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, pre
       steps[0].target = url.href;
     }
   }
-  return { steps: [...steps, { kind: "exportLinks", target: matches[0].id, goal: text, ...(limit ? { limit } : {}),
+  return { steps: [...steps, { kind: "exportLinks" as const, target, goal: text, ...(limit ? { limit } : {}),
     ...(views ? { includeViews: true } : {}), ...(ranked ? { rankByViews: true } : {}) }] };
+}
+
+// For less structured requests the planner may extract literal spans, never an app, URL or action.
+async function interpretExport(text: string, target: string, config: MasterSettings, plan: typeof askPlanner | undefined,
+  signal?: AbortSignal, previous?: BrowserStep) {
+  const clarify = { reply: "What should I search for, and how many results should go in the spreadsheet?" };
+  const ask = plan ?? (await import("./providers.js")).askPlanner;
+  const answer = await ask(config.planner,
+    'For a web search to a new spreadsheet, return {"query":"exact search phrase","quantity":"exact number phrase"}. ' +
+    'Copy both from the request verbatim. Include the type of content in a web search. Exclude app and website names. ' +
+    'Omit quantity if unspecified. For other tasks or ambiguity return {}. Do not return actions or URLs.\n' +
+    JSON.stringify({ request: text }), signal);
+  const parsed = z.strictObject({ query: z.string().trim().min(1).max(500), quantity: z.string().trim().min(1).max(40).optional() }).safeParse(answer);
+  if (!parsed.success) return clarify;
+  const { query, quantity } = parsed.data;
+  if (!text.includes(query) || (quantity && !text.includes(quantity))) return clarify;
+  const limit = quantity ? linkCount(quantity) : undefined;
+  if (quantity && limit === undefined) return clarify;
+  const site = /\byou ?tube\b/i.test(text) ? "YouTube" : /\bgoogle\b/i.test(text) ? "Google" : "";
+  const browser = new RegExp("\\b" + browserPattern.source + "\\b", "i").exec(text)?.[1];
+  const page = searchAction("search " + (site ? site + " " : "") + "for " + query, browser, previous);
+  if (!page) return clarify;
+  return exportPlan(text, target, [page], limit, text.replace(query, ""));
 }
 
 const streamRules = `For independent app launches, supplied browser destinations and Bob views, emit one JSON object per line without Markdown.
@@ -522,6 +564,21 @@ export async function resolveMasterRequest(
   const destinations = config.allowAllApps ? apps : desktopApps;
   const collection = resultExport(text, destinations, lastBrowser ?? prior);
   if (collection) return collection;
+  if (tableFormat.test(text) && /\b(?:you ?tube|google|web|online|videos?|articles?)\b/i.test(text)) {
+    const named = namedDestinations(text, destinations);
+    if (named.length > 1) return { reply: "Name one app to open the spreadsheet." };
+    if (named.length === 1) {
+      const about = /\b(?:videos?|articles?|links?|results?) (?:on|in) (you ?tube|google|the web) (?:about|related to) (.+)$/i.exec(text);
+      if (about && namedDestinations(text.slice(0, about.index), destinations).length === 1) {
+        const page = searchAction("search " + about[1] + " for " + about[2], undefined, lastBrowser ?? prior);
+        const output = text.slice(0, about.index);
+        if (page) return exportPlan(text, named[0].id, [page], linkCount(output), output);
+      }
+      if (config.planner.provider === "local") return { reply: "Name the search terms first, then the spreadsheet app." };
+      progress?.("Checking search terms…");
+      return interpretExport(text, named[0].id, config, services?.plan, signal, lastBrowser ?? prior);
+    }
+  }
   const target = desktopTarget(text, desktopApps, lastApp);
   const browser = desktopApps.find(app => app.id === target)?.browser;
   if (browser && steps?.some(step => step.kind === "browser")) return { steps };

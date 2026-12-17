@@ -459,3 +459,72 @@ test("spoken popularity exports keep the topic, count and columns separate", asy
     assert.equal(next.steps?.[0].target, "https://www.youtube.com/results?search_query=Glass+%26+steel" + (ranked ? "&sp=CAM%253D" : ""));
   }
 });
+
+test("an installed spreadsheet can be named anywhere in the output clause", async () => {
+  const excel = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
+  const tables = { id: "org.test.Tables", name: "Studio Tables", active: false };
+  const apps = [excel, tables];
+  const request = "So I need you to open the browser and search for videos about clowns and create an Excel list for me with those videos";
+  const plan = await resolveMasterRequest(request, withModels, [], noModels, undefined, undefined, apps);
+  assert.deepEqual(plan.steps, [
+    { kind: "browser", target: "https://www.google.com/search?q=videos+about+clowns" },
+    { kind: "exportLinks", target: excel.id, goal: request.slice("So I need you to ".length) },
+  ]);
+  const saved = rememberMasterWorkflow(withModels, "Research", plan.steps!);
+  const next = await resolveMasterRequest("Run Research with science & art", saved, [], noModels);
+  assert.equal(next.steps?.[0].target, "https://www.google.com/search?q=videos+about+science+%26+art");
+  for (const [command, app, count] of [
+    ["make a Studio Tables workbook for the first forty results", tables, 40],
+    ["put the first three links in Excel for me", excel, 3],
+    ["write a table using Tables with the first five videos", tables, 5],
+    ["create an Excel list containing the first 12 links, one per row", excel, 12],
+  ] as const) {
+    const text = "Search YouTube for Excel tutorials and " + command;
+    const result = await resolveMasterRequest(text, withModels, [], noModels, undefined, undefined, apps);
+    assert.deepEqual(result.steps, [
+      { kind: "browser", target: "https://www.youtube.com/results?search_query=Excel+tutorials" },
+      { kind: "exportLinks", target: app.id, goal: text, limit: count },
+    ], text);
+  }
+  const ambiguous = await resolveMasterRequest("Search Google for news and put links in Tables or Excel", withModels, [], noModels, undefined, undefined, apps);
+  assert.match(ambiguous.reply!, /one.*app/i);
+});
+
+test("free-form search exports accept only request text and locally selected destinations", async () => {
+  const app = { id: "org.example.Tables", name: "Studio Tables", active: false };
+  const text = "I'd love a Studio Tables workbook of forty YouTube links about street photography, please";
+  const run = (answer: unknown) => resolveMasterRequest(text, withModels, [], {
+    plan: async (_, prompt, _signal, _stream, onStep) => {
+      assert.equal(onStep, undefined);
+      assert.match(prompt, /query/);
+      return answer;
+    },
+    rank: noModels.rank,
+  }, undefined, undefined, [app]);
+  const result = await run({ query: "street photography", quantity: "forty" });
+  assert.deepEqual(result.steps, [
+    { kind: "browser", target: "https://www.youtube.com/results?search_query=street+photography" },
+    { kind: "exportLinks", target: app.id, goal: text.slice(0, -8), limit: 40 },
+  ]);
+  for (const invalid of [
+    { query: "unrelated" }, { query: "street photography", quantity: "ten" },
+    { query: "street photography", target: "com.other.App" }, { steps: [{ kind: "press", control: "Send" }] },
+  ]) assert.equal((await run(invalid)).steps, undefined);
+});
+
+test("search boundaries preserve the topic and keep quantities out of the URL", async () => {
+  const app = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
+  for (const [text, target, limit] of [
+    ["Open Safari and search for forty videos about penguins and make an Excel list for me with the links", "https://www.google.com/search?q=videos+about+penguins", 40],
+    ["Search YouTube for how to make paper birds and create an Excel list of five videos", "https://www.youtube.com/results?search_query=how+to+make+paper+birds", 5],
+    ["Get me a spreadsheet in Excel, with the first five videos on YouTube about indoor gardening", "https://www.youtube.com/results?search_query=indoor+gardening", 5],
+    ["Search YouTube for guitar lessons and pull together a spreadsheet of ten links in Excel", "https://www.youtube.com/results?search_query=guitar+lessons", 10],
+    ["Could you search the web for videos about sailing, then arrange the links in a tidy Excel table?", "https://www.google.com/search?q=videos+about+sailing", undefined],
+  ] as const) {
+    const result = await resolveMasterRequest(text, withModels, [], noModels, undefined, undefined, [app]);
+    assert.equal(result.steps?.[0].target, target, text);
+    const output = result.steps?.[1];
+    assert.ok(output?.kind === "exportLinks" && output.target === app.id, text);
+    assert.equal(output.limit, limit, text);
+  }
+});
