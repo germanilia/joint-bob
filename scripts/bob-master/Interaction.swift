@@ -43,10 +43,17 @@ struct DesktopApp: Encodable {
         let all = config?.allowAllApps ?? true
         var urls = (config?.allowedApps ?? []).compactMap { workspace.urlForApplication(withBundleIdentifier: $0) }
         if all {
+            for browser in Step.Browser.allCases where text.localizedCaseInsensitiveContains(browser.rawValue) {
+                if let app = workspace.urlForApplication(withBundleIdentifier: browser.bundleID) { urls.append(app) }
+            }
             urls += workspace.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.bundleURL)
             if let lastApp, let url = workspace.urlForApplication(withBundleIdentifier: lastApp) { urls.append(url) }
             urls += installedApps(in: text)
         }
+        return matching(urls, text: text, front: front, lastApp: lastApp, all: all)
+    }
+
+    static func matching(_ urls: [URL], text: String, front: String?, lastApp: String?, all: Bool) -> [DesktopApp] {
         var seen = Set<String>(), result: [DesktopApp] = []
         for url in urls {
             let name = url.deletingPathExtension().lastPathComponent

@@ -956,8 +956,6 @@ import UniformTypeIdentifiers
         precondition(!approvals.contains(outlook) && !approvals.contains(original))
         let discovered = await DesktopApp.available(nil, text: "Read the visible text in Calendar", lastApp: nil)
         precondition(discovered.contains { $0.id == "com.apple.iCal" }, "Could not discover Calendar")
-        let browsers = await DesktopApp.available(nil, text: "Inside the open Safari click Profiles", lastApp: nil)
-        precondition(browsers.contains { $0.id == "com.apple.Safari" && $0.browser }, "Safari toolbar unavailable")
         let audioFormat = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
         let buffer = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: 1024)!
         buffer.frameLength = 1024
@@ -1059,6 +1057,16 @@ import UniformTypeIdentifiers
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
             defer { try? FileManager.default.removeItem(at: directory) }
+            // Hosted runners may not have a registered browser. Test discovery against a local bundle.
+            let app = directory.appendingPathComponent("Google Chrome.app")
+            let contents = app.appendingPathComponent("Contents")
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            let info: [String: Any] = ["CFBundleIdentifier": Step.Browser.chrome.bundleID,
+                                       "CFBundleURLTypes": [["CFBundleURLSchemes": ["http", "https"]]]]
+            let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            try plist.write(to: contents.appendingPathComponent("Info.plist"))
+            let matches = DesktopApp.matching([app], text: "Inside the open Chrome click Profiles", front: nil, lastApp: nil, all: true)
+            precondition(matches.count == 1 && matches[0].browser, "Browser toolbar unavailable")
             let script = directory.appendingPathComponent("fixture.sh")
             let fixture = #"""
             cat >/dev/null
