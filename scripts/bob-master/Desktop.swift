@@ -19,13 +19,16 @@ struct Step: Codable {
         }
     }
     var goal: String? = nil
+    var route: [RouteAction]? = nil
     var unread: Bool? = nil
     var browser: Browser? = nil
 
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
 
     var approvalQuestion: String {
-        if kind == "inspect" { return "Share control labels and visible text in \(target) with this planner throughout this task?" }
+        if kind == "readWindow" { return "Read visible text in \(target) on this Mac? This may include private content. Nothing goes to a model." }
+        if kind == "inspect" { return "Share labels and visible text from \(target) with these models for this task?" }
+        if kind == "look" { return "Read \(target)’s window on this Mac and share recognized text with these models? Images stay on this Mac." }
         if goal != nil { return "Allow \(kind) in \(target)?" }
         if kind == "visibleInbox" {
             return "Outlook did not expose its inboxes. Read the visible Outlook message list with Accessibility? Rows may include previews."
@@ -94,10 +97,12 @@ struct SavedApprovals {
         case "shortcut":
             guard await approve(step) else { throw CancellationError() }
             return try await MacActions.shortcut(step.target)
+        case "readWindow":
+            return try await readWindow(step.target, approve: approve)
         case "inbox":
             let outlook = step.target == "outlook"
             let unread = step.unread == true
-            if outlook && useVisibleOutlook { return try await visibleOutlook(unread: unread) }
+            if outlook && useVisibleOutlook { return try await visibleOutlook(unread: unread, approve: approve) }
             if !readInbox {
                 guard await approve(step) else { throw CancellationError() }
             }
@@ -105,7 +110,7 @@ struct SavedApprovals {
             catch InboxUnavailable.scripting where outlook {
                 try Task.checkCancellation()
                 guard await approve(.visibleOutlook) else { throw CancellationError() }
-                return try await visibleOutlook(unread: unread)
+                return try await visibleOutlook(unread: unread, approve: approve)
             }
         case "bob":
             guard ["home", "control-center", "new-conversation", "running-conversations", "bob-master-settings"].contains(step.target),
@@ -268,7 +273,7 @@ struct SavedApprovals {
         Array(rows.filter { !unread || $0.range(of: #"\bunread\b"#, options: [.regularExpression, .caseInsensitive]) != nil }.prefix(3))
     }
 
-    private func visibleOutlook(unread: Bool) async throws -> String {
+    private func visibleOutlook(unread: Bool, approve: @MainActor (Step) async -> Bool) async throws -> String {
         try Task.checkCancellation()
         guard AXIsProcessTrusted() else {
             throw MasterError("Enable Bob Master in System Settings → Privacy & Security → Accessibility to read visible Outlook rows.")
@@ -283,7 +288,10 @@ struct SavedApprovals {
         AXUIElementSetMessagingTimeout(app, 0.15)
         let help = "Select Inbox or All Accounts in Outlook and show the message list. Only visible rows can be checked."
         guard let window = try attribute(app, kAXFocusedWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID(),
-              let rows = try await messageRows(in: unsafeBitCast(window, to: AXUIElement.self)) else { throw MasterError(help) }
+              let rows = try await messageRows(in: unsafeBitCast(window, to: AXUIElement.self)) else {
+            guard !unread, allowedApps.contains("com.microsoft.Outlook") else { throw MasterError(help) }
+            return try await readWindow("com.microsoft.Outlook", approve: approve)
+        }
         var summaries: [String] = []
         let deadline = ContinuousClock.now.advanced(by: .seconds(2))
         for row in rows.prefix(20) {

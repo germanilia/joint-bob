@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.378.35 — 2026-12-17
+
+- Bob Master can read visible text locally on macOS 14 or later. When an app lacks a native control, Bob can ask to find a unique label visually and check its position before clicking.
+- Saved workflows can reuse successful control sequences. Exact control requests can skip planning, and Ollama and OpenAI-compatible planners can stream desktop actions.
+- A configured decision model can check whether the app shows the requested result. Bob asks before sharing recognized text.
+
 ## 2.378.34 — 2026-12-17
 
 - Bob Master can work inside allowed Mac apps by inspecting their controls and menus, choosing one action at a time and checking the result. Saved tasks inspect the app again each time.

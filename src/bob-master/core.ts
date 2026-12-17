@@ -18,13 +18,22 @@ export const browserStepSchema = z.strictObject({
   ]),
 });
 export const desktopAppsSchema = z.array(z.strictObject({ id: bundleId, name: label, active: z.boolean() })).max(40);
-export const desktopTaskSchema = z.strictObject({ kind: z.literal("operate"), target: bundleId, goal: z.string().trim().min(1).max(6000) });
+export const desktopVerb = z.enum(["inspectMenu", "press", "set", "confirm", "showMenu", "increment", "decrement",
+  "select", "scrollDown", "scrollUp", "click", "returnKey", "tabKey", "downKey", "upKey"]);
+const routeAction = z.strictObject({
+  kind: desktopVerb, role: z.string().min(1).max(80), label: z.string().min(1).max(320), state: z.string().max(80).optional(),
+});
+export const desktopTaskSchema = z.strictObject({
+  kind: z.literal("operate"), target: bundleId, goal: z.string().trim().min(1).max(6000),
+  route: z.array(routeAction).min(1).max(8).optional(), value: fieldValue.optional(),
+});
 const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("open"), target: appName }),
   z.strictObject({ kind: z.literal("inbox"), target: z.enum(["outlook", "mail"]), unread: z.boolean() }),
   z.strictObject({ kind: z.literal("shortcut"), target: label }),
   browserStepSchema,
   desktopTaskSchema,
+  z.strictObject({ kind: z.literal("readWindow"), target: bundleId }),
   z.strictObject({ kind: z.literal("bob"), target: z.enum(["home", "control-center", "new-conversation", "running-conversations", "bob-master-settings"]) }),
   z.strictObject({ kind: z.literal("press"), target: bundleId, control: label, ifMissing: label.optional() }),
   z.strictObject({ kind: z.literal("set"), target: bundleId, control: label, value: fieldValue, ifMissing: label.optional() }),
@@ -120,7 +129,14 @@ export function saveMasterSettings(config: MasterSettings): void {
 export function rememberMasterWorkflow(settings: MasterSettings, name: string, steps: Step[]): MasterSettings {
   const values = new Set(steps.flatMap(step => "value" in step && step.value !== undefined ? [step.value] : []));
   if (values.size > 1) throw new Error("Set up a workflow with multiple field values in Bob Master settings.");
-  const template = steps.map(step => "value" in step && step.value !== undefined ? { ...step, value: "{{input}}" } : step);
+  const template = steps.map(step => {
+    if (!("value" in step) || step.value === undefined) return step;
+    if (step.kind === "operate") {
+      if (!step.value || !step.goal.includes(step.value)) throw new Error("Save a task with one literal input from your request.");
+      return { ...step, goal: step.goal.replaceAll(step.value, "{{input}}"), value: "{{input}}" };
+    }
+    return { ...step, value: "{{input}}" };
+  });
   const updated = masterSettingsSchema.safeParse({ ...settings, workflows: [...settings.workflows, { name, steps: template }] });
   if (!updated.success) throw new Error(updated.error.issues[0].message);
   return updated.data;
@@ -131,6 +147,7 @@ function workflowPlan(workflow: Workflow, input?: string): z.infer<typeof replyS
   if (needsInput && !input) return { reply: `Say or type "run ${workflow.name} with" followed by the value to enter.` };
   const steps = workflow.steps.map(step => {
     if (!("value" in step) || !step.value?.includes("{{input}}")) return step;
+    if (step.kind === "operate") return { ...step, goal: step.goal.replaceAll("{{input}}", () => input!), value: input };
     return { ...step, value: step.value.replaceAll("{{input}}", () => input!) };
   });
   return replySchema.parse({ steps });
@@ -329,6 +346,7 @@ export async function resolveMasterRequest(
   const steps = /^run .+ with /i.test(text) ? undefined : directSteps(previous ? spokenCommand(previous.text) : text, lastBrowser ?? prior);
   const desktopApps = apps.filter(app => config.allowedApps.includes(app.id));
   const target = desktopTarget(text, desktopApps, lastApp);
+  if (target && /^read (?:the )?visible text (?:in|on) /i.test(text)) return { steps: [{ kind: "readWindow", target }] };
   if (target && !steps?.some(step => step.kind === "inbox" || step.kind === "shortcut" || step.kind === "bob")) {
     if (config.planner.provider === "local") return { reply: "Choose a planning model in Settings → Bob Master to work inside apps." };
     return { steps: [{ kind: "operate", target, goal: text }] };
@@ -346,7 +364,7 @@ export async function resolveMasterRequest(
   const unsupported = "The model could not turn that request into a supported action. Try a shorter command.";
   if (!parsed.success) throw new Error(unsupported);
   for (const step of parsed.data.steps ?? []) {
-    if (step.kind === "shortcut" || step.kind === "inbox") throw new Error(unsupported);
+    if (step.kind === "shortcut" || step.kind === "inbox" || step.kind === "readWindow") throw new Error(unsupported);
     if (step.kind === "browser" && !browserActions.some(option =>
       option.kind === "browser" && option.target === step.target && option.browser === step.browser)) throw new Error(unsupported);
     if (["press", "set", "expect"].includes(step.kind)) throw new Error(unsupported);
@@ -357,7 +375,7 @@ export async function resolveMasterRequest(
   const task = parsed.data.steps?.find(step => step.kind === "operate");
   if (task) {
     if (parsed.data.steps?.length !== 1) throw new Error("Ask for one app at a time or save a workflow.");
-    return { steps: [{ ...task, goal: text }] };
+    return { steps: [{ kind: "operate", target: task.target, goal: text }] };
   }
   return parsed.data;
 }

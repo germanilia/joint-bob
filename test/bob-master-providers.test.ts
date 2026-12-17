@@ -51,3 +51,25 @@ test("a typed decision provider must identify a single workflow and can abstain"
     assert.equal(await checkCandidate(config, "Finished?", "Partial evidence"), undefined);
   } finally { server.closeAllConnections(); server.close(); await once(server, "close"); }
 });
+
+test("desktop decisions consume complete streamed JSON objects without waiting for the provider to close", async () => {
+  const server = createServer(async (request, response) => {
+    const body = await input(request);
+    if (!body.stream) { response.writeHead(400).end(); return; }
+    const ollama = request.url === "/api/chat";
+    response.setHeader("Content-Type", ollama ? "application/x-ndjson" : "text/event-stream");
+    for (const content of ['{"kind":"pr', 'ess","index":', '2}']) {
+      const line = ollama ? JSON.stringify({ message: { content } }) : "data: " + JSON.stringify({ choices: [{ delta: { content } }] }) + "\n";
+      response.write(line + "\n");
+    }
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  try {
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    for (const provider of ["ollama", "openai-compatible"] as const) {
+      const config = { provider, model: "test", endpoint: "http://127.0.0.1:" + address.port };
+      assert.deepEqual(await askPlanner(config, "action", AbortSignal.timeout(2000), true), { kind: "press", index: 2 });
+    }
+  } finally { server.closeAllConnections(); server.close(); await once(server, "close"); }
+});

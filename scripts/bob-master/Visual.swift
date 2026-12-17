@@ -1,0 +1,114 @@
+import AppKit
+import ApplicationServices
+import ScreenCaptureKit
+import Vision
+
+struct VisualLabel {
+    let text: String
+    let frame: CGRect
+
+    static func project(_ box: CGRect, into window: CGRect) -> CGRect {
+        CGRect(x: window.minX + box.minX * window.width, y: window.minY + (1 - box.maxY) * window.height,
+               width: box.width * window.width, height: box.height * window.height)
+    }
+
+    func matches(_ labels: [VisualLabel]) -> Bool {
+        let candidates = labels.filter { $0.text == text }
+        guard candidates.count == 1, let other = candidates.first else { return false }
+        return abs(other.frame.midX - frame.midX) <= 3 && abs(other.frame.midY - frame.midY) <= 3
+            && frame.contains(CGPoint(x: other.frame.midX, y: other.frame.midY))
+    }
+
+    static func recognize(_ image: CGImage, window: CGRect) throws -> [VisualLabel] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .fast
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { observation in
+            guard let match = observation.topCandidates(1).first, match.confidence >= 0.5 else { return nil }
+            let text = match.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.utf16.count <= 160, !AppControl.sensitive([text]) else { return nil }
+            return VisualLabel(text: text, frame: project(observation.boundingBox, into: window))
+        }
+    }
+
+    static func read(pid: pid_t, frame: CGRect) async throws -> [VisualLabel] {
+        guard #available(macOS 14, *) else { throw MasterError("Window text recognition needs macOS 14 or later.") }
+        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+            throw MasterError("Allow Bob Master in System Settings → Privacy & Security → Screen Recording, then reopen Bob Master.")
+        }
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        let matches = content.windows.filter { window in
+            let bounds = window.frame
+            return window.owningApplication?.processID == pid && window.windowLayer == 0
+                && abs(bounds.minX - frame.minX) <= 1 && abs(bounds.minY - frame.minY) <= 1
+                && abs(bounds.width - frame.width) <= 1 && abs(bounds.height - frame.height) <= 1
+        }
+        guard matches.count == 1, let selected = matches.first else {
+            throw MasterError("Could not identify a single visible window. Bring the app forward and try again.")
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: selected)
+        let config = SCStreamConfiguration()
+        let scale = min(2, 2400 / max(frame.width, frame.height))
+        config.width = Int(frame.width * scale)
+        config.height = Int(frame.height * scale)
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        try Task.checkCancellation()
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        try Task.checkCancellation()
+        return try recognize(image, window: frame)
+    }
+}
+
+extension Desktop {
+    func processID(_ window: AXUIElement) throws -> pid_t {
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(window, &pid) == .success, pid > 0 else { throw MasterError("The window closed.") }
+        return pid
+    }
+
+    func bounds(_ item: AXUIElement) throws -> CGRect {
+        guard let origin = try attribute(item, kAXPositionAttribute), let size = try attribute(item, kAXSizeAttribute),
+              CFGetTypeID(origin) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else {
+            throw MasterError("Cannot locate the window.")
+        }
+        var point = CGPoint.zero, extent = CGSize.zero
+        guard AXValueGetValue(origin as! AXValue, .cgPoint, &point), AXValueGetValue(size as! AXValue, .cgSize, &extent),
+              extent.width >= 2, extent.height >= 2 else { throw MasterError("Invalid window bounds.") }
+        return CGRect(origin: point, size: extent)
+    }
+
+    // Never post global events. Stop if the window, focus or the hit-tested app has changed.
+    func sendInput(_ kind: String, window: AXUIElement, element: AXUIElement, visual: VisualLabel?) throws {
+        let pid = try processID(window)
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            throw MasterError("Bring the target app forward before using mouse or keyboard input.")
+        }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.15)
+        let down, up: CGEvent?
+        if kind == "click", let visual {
+            let point = CGPoint(x: visual.frame.midX, y: visual.frame.midY)
+            var hit: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
+                  let hit, try processID(hit) == pid, let owner = try attribute(hit, kAXWindowAttribute), CFEqual(owner, window) else {
+                throw MasterError("The visible text is covered or moved. No click was sent.")
+            }
+            down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)
+            up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)
+        } else {
+            let codes: [String: CGKeyCode] = ["returnKey": 36, "tabKey": 48, "downKey": 125, "upKey": 126]
+            guard let code = codes[kind], let focused = try attribute(app, kAXFocusedUIElementAttribute),
+                  CFEqual(focused, element) else { throw MasterError("Keyboard focus changed. No key was sent.") }
+            down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)
+            up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
+        }
+        guard let down, let up else { throw MasterError("Could not create the requested input.") }
+        try Task.checkCancellation()
+        down.flags = []
+        up.flags = []
+        down.postToPid(pid)
+        up.postToPid(pid)
+    }
+}

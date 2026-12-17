@@ -3,7 +3,7 @@ import Carbon
 
 struct MasterConfig: Decodable {
     struct Shortcuts: Decodable { let show, mute, kill: String }
-    let planner, plannerKey: String?
+    let planner, plannerKey, verifier: String?
     let voice, language: String
     let shortcuts: Shortcuts
     let allowedApps: [String]
@@ -85,7 +85,7 @@ struct MasterError: LocalizedError {
     func request(_ value: MasterRequest, onProgress: (String) -> Void = { _ in }) async throws -> MasterResponse {
         try Task.checkCancellation()
         let worker: Worker
-        if value.op == "plan", let ready = prepared, ready.process.isRunning {
+        if ["plan", "interact", "config"].contains(value.op), let ready = prepared, ready.process.isRunning {
             prepared = nil
             worker = ready
         } else {

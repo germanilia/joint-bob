@@ -31,7 +31,21 @@ struct AppControl: Encodable, Equatable {
     }
 }
 
+struct RouteAction: Codable {
+    let kind, role, label: String
+    let state: String?
+
+    func resolve(_ controls: [AppControl], value: String?) -> AppDecision? {
+        let matches = controls.indices.filter { controls[$0].role == role && controls[$0].label == label }
+        guard matches.count == 1, let index = matches.first, controls[index].state == state,
+              controls[index].actions.contains(kind), kind != "set" || value != nil else { return nil }
+        return AppDecision(kind: kind, index: index, value: kind == "set" ? value : nil, reply: nil)
+    }
+}
+
 struct Interaction: Encodable {
+    let visual: Bool
+    let appName: String?
     struct Attempt: Encodable {
         let kind, label: String
         let changed: Bool
@@ -48,11 +62,24 @@ struct AppDecision: Decodable {
     let value, reply: String?
 }
 
+private enum ObservationError: LocalizedError {
+    case stale
+    var errorDescription: String? { "The target changed again. Stopped before acting." }
+}
+
 private struct AppWindow {
     let window: AXUIElement
     var controls: [AppControl] = []
     var elements: [AXUIElement] = []
     var menu: AXUIElement?
+    var labels: [VisualLabel] = []
+    var visualAllowed = true
+    var excluded: [CGRect] = []
+
+    func visualLabel(_ index: Int) -> VisualLabel? {
+        let offset = index - (controls.count - labels.count)
+        return labels.indices.contains(offset) ? labels[offset] : nil
+    }
 
     func match(_ control: AppControl, element: AXUIElement) -> Bool {
         let indices = controls.indices.filter { controls[$0].role == control.role && controls[$0].label == control.label }
@@ -83,6 +110,10 @@ extension Desktop {
             }
             if ["AXTextField", "AXTextArea", "AXComboBox"].contains(role), writable(item, kAXValueAttribute) {
                 actions.append("set")
+            }
+            if ["AXTextField", "AXTextArea", "AXComboBox", "AXList", "AXTable", "AXOutline"].contains(role),
+               try attribute(item, kAXFocusedAttribute) as? Bool == true {
+                actions += ["returnKey", "tabKey", "downKey", "upKey"]
             }
             if let selected = try attribute(item, kAXSelectedAttribute) as? Bool {
                 state = selected ? "selected" : "unselected"
@@ -132,32 +163,62 @@ extension Desktop {
         if selected != nil, snapshot.menu == nil { throw MasterError("The app menu changed.") }
     }
 
-    private func observe(_ target: String, menu: AXUIElement? = nil) async throws -> AppWindow {
+    private func observe(_ target: String, menu: AXUIElement? = nil, visual: Bool = false) async throws -> AppWindow {
         let window = try window(for: target)
         var result = AppWindow(window: window, menu: nil)
         let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(2))
         try menus(in: &result, selected: menu)
         var queue = [window], index = 0
-        while index < queue.count, index < 400, result.controls.count < 80 {
+        while index < queue.count, index < 400, visual || result.controls.count < 80 {
             try Task.checkCancellation()
             guard clock.now < deadline else { throw MasterError("The app took too long to expose its controls.") }
             let item = queue[index]
             index += 1
             if index.isMultiple(of: 8) { await Task.yield() }
-            guard let role = try attribute(item, kAXRoleAttribute) as? String, role != "AXWebArea",
-                  role != "AXSecureTextField", try attribute(item, kAXSubroleAttribute) as? String != "AXSecureTextField",
+            guard let role = try attribute(item, kAXRoleAttribute) as? String,
                   try attribute(item, "AXHidden") as? Bool != true else { continue }
-            if let control = try describe(item, role: role) {
+            if role == "AXWebArea" {
+                if visual { result.excluded.append(try bounds(item)) }
+                continue
+            }
+            if role == "AXSecureTextField" { result.visualAllowed = false; continue }
+            if try attribute(item, kAXSubroleAttribute) as? String == "AXSecureTextField" {
+                result.visualAllowed = false
+                continue
+            }
+            if visual && ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) {
+                result.excluded.append(try bounds(item))
+            }
+            if result.controls.count < 80, let control = try describe(item, role: role) {
                 result.controls.append(control)
                 result.elements.append(item)
             }
             if queue.count < 400, let children = try attribute(item, kAXVisibleChildrenAttribute) as? [AXUIElement]
                 ?? attribute(item, kAXChildrenAttribute) as? [AXUIElement] {
+                if children.count + queue.count >= 400 { result.visualAllowed = false }
                 queue.append(contentsOf: children.prefix(400 - queue.count))
             }
         }
-        guard !result.controls.isEmpty else { throw MasterError("No readable native controls in this window.") }
+        if visual { try await addVisualText(to: &result, target: target) }
         return result
+    }
+
+    private func addVisualText(to result: inout AppWindow, target: String) async throws {
+        guard result.visualAllowed else { throw MasterError("Window scanning stopped at protected or uninspected content.") }
+        let window = result.window, frame = try bounds(window)
+        let labels = try await VisualLabel.read(pid: processID(window), frame: frame)
+        try Task.checkCancellation()
+        guard CFEqual(window, try self.window(for: target)), try bounds(window) == frame else {
+            throw MasterError("The window moved during text recognition.")
+        }
+        let visible = labels.filter { item in !result.excluded.contains { $0.intersects(item.frame) } }
+        for item in visible.prefix(40) {
+            let unique = item.matches(labels)
+            let known = result.controls.contains { $0.label == item.text && !$0.actions.isEmpty }
+            result.controls.append(.init(role: "VisibleText", label: item.text, actions: unique && !known ? ["click"] : [], state: nil))
+            result.elements.append(window)
+            result.labels.append(item)
+        }
     }
 
     private func perform(_ decision: AppDecision, on element: AXUIElement) throws {
@@ -182,14 +243,14 @@ extension Desktop {
         }
     }
 
-    private func apply(_ decision: AppDecision, in snapshot: AppWindow, goal: String, target: String,
+    private func apply(_ decision: AppDecision, in snapshot: AppWindow, visual: Bool, goal: String, target: String,
                        approve: @MainActor (Step) async throws -> Bool) async throws -> (AppWindow, Interaction.Attempt) {
         guard let index = decision.index, snapshot.controls.indices.contains(index),
               snapshot.controls[index].actions.contains(decision.kind) else { throw MasterError("Invalid app action.") }
         let control = snapshot.controls[index], element = snapshot.elements[index]
         guard snapshot.match(control, element: element) else { throw MasterError("Multiple controls match \(control.label). Please narrow the request.") }
         if decision.kind == "inspectMenu" {
-            let next = try await observe(target, menu: element)
+            let next = try await observe(target, menu: element, visual: visual)
             guard next.menu != nil, CFEqual(snapshot.window, next.window) else { throw MasterError("The app menu changed.") }
             return (next, .init(kind: decision.kind, label: control.label, changed: true))
         }
@@ -197,16 +258,24 @@ extension Desktop {
                           value: decision.value, ifMissing: nil, goal: goal)
         guard try await approve(action) else { throw CancellationError() }
         try Task.checkCancellation()
-        let before = snapshot.menu != nil ? try await observe(target) : nil
-        let current = try await observe(target, menu: snapshot.menu)
+        let before = snapshot.menu != nil ? try await observe(target, visual: visual) : nil
+        let current = try await observe(target, menu: snapshot.menu, visual: visual)
         guard CFEqual(snapshot.window, current.window), current.match(control, element: element) else {
-            throw MasterError("The selected control changed. Stopped before acting.")
+            throw ObservationError.stale
         }
-        try perform(decision, on: element)
+        let label = snapshot.visualLabel(index)
+        if decision.kind == "click", label?.matches(current.labels) != true {
+            throw ObservationError.stale
+        }
+        if decision.kind == "click" || decision.kind.hasSuffix("Key") {
+            try sendInput(decision.kind, window: current.window, element: element, visual: label)
+        } else {
+            try perform(decision, on: element)
+        }
         let verified = ["select", "set"].contains(decision.kind)
         for delay in [80, 170, 350] {
             try await Task.sleep(for: .milliseconds(delay))
-            let next = try await observe(target)
+            let next = try await observe(target, visual: visual)
             let changed = verified || !CFEqual(current.window, next.window) || next.controls != (before ?? current).controls
             if changed || delay == 350 {
                 return (next, .init(kind: decision.kind, label: control.label, changed: changed))
@@ -234,38 +303,110 @@ extension Desktop {
         throw MasterError("Open a window in \(id) and try again.")
     }
 
+    func readWindow(_ target: String, approve: @MainActor (Step) async -> Bool) async throws -> String {
+        guard allowedApps.contains(target) else { throw MasterError("Choose Bob → Allow an app first.") }
+        let request = Step(kind: "readWindow", target: target, control: nil, value: nil, ifMissing: nil)
+        guard await approve(request) else { throw CancellationError() }
+        try Task.checkCancellation()
+        try await openForTask(target)
+        let snapshot = try await observe(target, visual: true)
+        let lines = snapshot.labels.map(\.text)
+        guard !lines.isEmpty else { throw MasterError("Could not read visible text in this window.") }
+        return "Visible window text only\n" + String(lines.joined(separator: "\n").prefix(2000))
+    }
+
+    private func learn(_ task: Step, route: [RouteAction], inputs: Set<String>) -> Step {
+        var learned = task
+        learned.route = nil
+        guard !route.isEmpty, inputs.count <= 1, !route.contains(where: { $0.role == "VisibleText" }) else { return learned }
+        if let value = inputs.first {
+            guard !value.isEmpty, task.goal?.contains(value) == true else { return learned }
+            learned = Step(kind: task.kind, target: task.target, control: nil, value: value, ifMissing: nil, goal: task.goal)
+        }
+        learned.route = route
+        return learned
+    }
+
     func operate(_ task: Step, config: MasterConfig?, history: [MasterRequest.Message], bridge: MasterBridge,
-                 approve: @MainActor (Step) async -> Bool, progress: (String) -> Void) async throws -> String {
+                 approve: @MainActor (Step) async -> Bool, progress: (String) -> Void) async throws -> (String, Step) {
         guard let goal = task.goal, let key = config?.plannerKey, let planner = config?.planner else {
             throw MasterError("Choose a planning model in Settings → Bob Master.")
         }
         let target = task.target
         guard allowedApps.contains(target) else { throw MasterError("Choose Bob → Allow an app first.") }
-        let consent = Step(kind: "inspect", target: target, control: planner, value: nil, ifMissing: nil, goal: key)
+        let models = [planner, config?.verifier].compactMap { $0 }.joined(separator: " + ")
+        let consent = Step(kind: "inspect", target: target, control: models, value: nil, ifMissing: nil, goal: key)
         guard await approve(consent) else { throw CancellationError() }
+        try Task.checkCancellation()
+        try bridge.prepare()
+        defer { if !Task.isCancelled { bridge.discardPrepared() } }
         try await openForTask(target)
         var snapshot = try await observe(target)
-        var completed: [Interaction.Attempt] = []
+        var completed: [Interaction.Attempt] = [], route: [RouteAction] = []
+        var inputs = Set<String>(), replay = task.route ?? []
+        let appName = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target)?.deletingPathExtension().lastPathComponent
+        var visual = false, refreshed = false
         while true {
             try Task.checkCancellation()
-            progress("Checking \(target) · \(snapshot.controls.count) controls…")
-            let interaction = Interaction(target: target, goal: goal, plannerKey: key, history: history,
-                                          controls: snapshot.controls, completed: completed)
-            let response = try await bridge.request(.init(op: "interact", interaction: interaction))
-            try Task.checkCancellation()
-            guard let decision = response.decision else { throw MasterError("No action returned.") }
-            if decision.kind == "done", let reply = decision.reply { return reply }
-            if decision.kind == "blocked", let reply = decision.reply { throw MasterError(reply) }
-            guard completed.count < 8 else { throw MasterError("Stopped after eight actions.") }
-            progress("\(decision.kind.capitalized) in \(target)…")
-            let (next, attempt) = try await apply(decision, in: snapshot, goal: goal, target: target) { action in
-                guard await approve(action) else { return false }
-                let latest = try await bridge.request(.init(op: "config")).config
-                guard latest?.allowedApps.contains(target) == true, latest?.plannerKey == key else {
-                    throw MasterError("App access or planner changed. Stopped before acting.")
-                }
-                return true
+            let decision: AppDecision
+            if let action = replay.first?.resolve(snapshot.controls, value: task.value) {
+                decision = action
+                replay.removeFirst()
+            } else if !visual && snapshot.controls.isEmpty {
+                decision = .init(kind: "look", index: nil, value: nil, reply: nil)
+            } else {
+                replay.removeAll()
+                progress("Checking \(target) · \(snapshot.controls.count) controls…")
+                let interaction = Interaction(visual: visual, appName: appName, target: target, goal: goal, plannerKey: key, history: history,
+                                              controls: snapshot.controls, completed: completed)
+                let response = try await bridge.request(.init(op: "interact", interaction: interaction))
+                try Task.checkCancellation()
+                guard let choice = response.decision else { throw MasterError("No action returned.") }
+                decision = choice
             }
+            if decision.kind == "done", let reply = decision.reply {
+                return (reply, learn(task, route: route, inputs: inputs))
+            }
+            if decision.kind == "look" {
+                guard !visual else { throw MasterError("Already checked the window visually.") }
+                let scan = Step(kind: "look", target: target, control: models, value: nil, ifMissing: nil, goal: key)
+                guard await approve(scan) else { throw CancellationError() }
+                try Task.checkCancellation()
+                progress("Reading this window on your Mac…")
+                try bridge.prepare()
+                snapshot = try await observe(target, visual: true)
+                guard !snapshot.controls.isEmpty else { throw MasterError("No readable window text.") }
+                visual = true
+                continue
+            }
+            if decision.kind == "blocked", let reply = decision.reply { throw MasterError(reply) }
+            guard completed.count < 8, let index = decision.index, snapshot.controls.indices.contains(index) else {
+                throw MasterError("Stopped before an invalid or excess action.")
+            }
+            let control = snapshot.controls[index]
+            progress("\(decision.kind.capitalized) · \(control.label)")
+            try bridge.prepare()
+            let next: AppWindow, attempt: Interaction.Attempt
+            do {
+                (next, attempt) = try await apply(decision, in: snapshot, visual: visual, goal: goal, target: target) { action in
+                    guard await approve(action) else { return false }
+                    let latest = try await bridge.request(.init(op: "config")).config
+                    guard latest?.allowedApps.contains(target) == true, latest?.plannerKey == key else {
+                        throw MasterError("App access or planner changed. Stopped before acting.")
+                    }
+                    try bridge.prepare()
+                    return true
+                }
+            } catch ObservationError.stale where !refreshed {
+                refreshed = true
+                replay.removeAll()
+                progress("The window changed. Checking again…")
+                snapshot = try await observe(target, visual: visual)
+                continue
+            }
+            guard attempt.changed else { throw MasterError("No change after \(control.label). Check the app before retrying.") }
+            route.append(.init(kind: decision.kind, role: control.role, label: control.label, state: control.state))
+            if let value = decision.value { inputs.insert(value) }
             completed.append(attempt)
             snapshot = next
         }

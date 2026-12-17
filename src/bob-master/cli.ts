@@ -35,6 +35,7 @@ async function run() {
   const { voice, language, speak, readInbox, shortcuts, allowedApps } = settings;
   const config = { voice, language, speak, readInbox, shortcuts, allowedApps,
     planner: settings.planner.model ? settings.planner.provider + " · " + settings.planner.model : undefined,
+    verifier: settings.decision.provider === "local" ? undefined : [settings.decision.provider, settings.decision.model].filter(Boolean).join(" · "),
     plannerKey: plannerKey(settings) };
   if (input.op === "config" || input.op === "allowApp") return { config };
   if (input.op === "remember") {

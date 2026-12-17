@@ -122,13 +122,14 @@ import UniformTypeIdentifiers
             let desktop = Desktop(bobURL: bobURL, allowedApps: response.config?.allowedApps ?? [], readInbox: response.config?.readInbox == true,
                                   useVisibleOutlook: approvals.contains(.visibleOutlook))
             var lines = [response.reply].compactMap { $0 }
-            let steps = response.steps ?? []
+            var steps = response.steps ?? []
             for (index, step) in steps.enumerated() {
                 try Task.checkCancellation()
                 status = steps.count > 1 ? "\(index + 1) of \(steps.count) · \(step.progress)" : step.progress
                 if step.kind == "operate" {
-                    let reply = try await desktop.operate(step, config: response.config, history: history,
+                    let (reply, learned) = try await desktop.operate(step, config: response.config, history: history,
                                                           bridge: bridge, approve: approve) { status = $0 }
+                    steps[index] = learned
                     lines.append(reply)
                 } else {
                     lines.append(try await desktop.execute(step, approve: approve))
@@ -146,7 +147,7 @@ import UniformTypeIdentifiers
                 history += [.init(role: "user", text: String(text.prefix(1_000))),
                             .init(role: "assistant", text: "Worked in \(task.target).")]
                 history = Array(history.suffix(8))
-            } else if !steps.contains(where: { $0.kind == "inbox" }) {
+            } else if !steps.contains(where: { $0.kind == "inbox" || $0.kind == "readWindow" }) {
                 history += [.init(role: "user", text: String(text.prefix(1_000))), .init(role: "assistant", text: String(result.prefix(1_000)))]
                 history = Array(history.suffix(8))
             }
@@ -184,11 +185,20 @@ import UniformTypeIdentifiers
 
     private func approve(_ step: Step) async -> Bool {
         if Task.isCancelled { return false }
-        if approvals.contains(step) { return true }
-        return await withCheckedContinuation { continuation in
-            approval = continuation
-            pending = step
+        if !approvals.contains(step) {
+            let allowed = await withCheckedContinuation { continuation in
+                approval = continuation
+                pending = step
+            }
+            if !allowed { return false }
         }
+        if step.kind == "readWindow" {
+            do {
+                let latest = try await bridge.request(.init(op: "config"))
+                return latest.config?.allowedApps.contains(step.target) == true
+            } catch { status = error.localizedDescription; return false }
+        }
+        return !Task.isCancelled
     }
 
     func resetApprovals() {
@@ -431,7 +441,7 @@ import UniformTypeIdentifiers
     func checkPermissions() {
         let microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         let speech = SFSpeechRecognizer.authorizationStatus() == .authorized
-        permissionStatus = "Microphone \(microphone ? "allowed" : "needed") · Speech \(speech ? "allowed" : "needed") · Accessibility \(AXIsProcessTrusted() ? "allowed" : "needed")"
+        permissionStatus = "Microphone \(microphone ? "allowed" : "needed") · Speech \(speech ? "allowed" : "needed") · Accessibility \(AXIsProcessTrusted() ? "allowed" : "needed") · Screen Recording \(CGPreflightScreenCaptureAccess() ? "allowed" : "optional")"
     }
 
     func requestAccessibility() {
@@ -747,6 +757,20 @@ import UniformTypeIdentifiers
         window.cancelOperation(nil)
         precondition(closed)
         window.orderOut(nil)
+        let fixtureImage = NSImage(size: NSSize(width: 840, height: 240))
+        fixtureImage.lockFocus()
+        NSColor.white.setFill()
+        NSRect(origin: .zero, size: fixtureImage.size).fill()
+        let font: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 52), .foregroundColor: NSColor.black]
+        ("Search projects" as NSString).draw(at: NSPoint(x: 40, y: 120), withAttributes: font)
+        ("Password" as NSString).draw(at: NSPoint(x: 40, y: 30), withAttributes: font)
+        fixtureImage.unlockFocus()
+        let sample = fixtureImage.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+        let labels = try! VisualLabel.recognize(sample, window: CGRect(origin: .zero, size: fixtureImage.size))
+        precondition(labels.contains { $0.text.localizedCaseInsensitiveContains("Search") && $0.frame.midY < 120 },
+                     "Did not locate the search label in the synthetic image")
+        precondition(!labels.contains { $0.text.localizedCaseInsensitiveContains("Password") })
+        print("On-device window text checks passed")
         print("Voice overlay checks passed")
     }
 
@@ -833,6 +857,19 @@ import UniformTypeIdentifiers
             _ = try await desktop.execute(inbox) { _ in false }
             preconditionFailure("Declined mail request ran")
         } catch is CancellationError {} catch { preconditionFailure("Inbox did not ask for approval") }
+        let a = AppControl(role: "AXButton", label: "Find", actions: ["press"], state: nil)
+        let b = AppControl(role: "AXButton", label: "Cancel", actions: ["press"], state: nil)
+        let route = RouteAction(kind: "press", role: a.role, label: a.label, state: a.state)
+        precondition(route.resolve([b, a], value: nil)?.index == 1)
+        precondition(route.resolve([a, a], value: nil) == nil)
+        precondition(route.resolve([b], value: nil) == nil)
+        precondition(route.resolve([.init(role: a.role, label: a.label, actions: [], state: "disabled")], value: nil) == nil)
+        let visual = VisualLabel(text: "Find", frame: CGRect(x: 50, y: 70, width: 40, height: 20))
+        precondition(visual.matches([visual]))
+        precondition(!visual.matches([visual, visual]))
+        precondition(!visual.matches([.init(text: "Find", frame: visual.frame.offsetBy(dx: 40, dy: 0))]))
+        precondition(VisualLabel.project(CGRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25),
+                                         into: CGRect(x: -200, y: 100, width: 400, height: 200)) == CGRect(x: -100, y: 150, width: 200, height: 50))
         precondition(AppControl.sensitive(["Password", "Sign in"]))
         precondition(AppControl.sensitive(["API_KEY"]))
         precondition(!AppControl.sensitive(["Search", "Find"]))

@@ -70,7 +70,37 @@ function credential(config: ProviderConfig): string | undefined {
   return required ? key : undefined;
 }
 
-async function post(config: ProviderConfig, url: string, body: object, signal?: AbortSignal): Promise<unknown> {
+// One action per model turn. Only hand a complete JSON object to the schema validator.
+async function streamedAction(reader: ReadableStreamDefaultReader<Uint8Array>, ollama: boolean) {
+  const decoder = new TextDecoder();
+  let pending = "", content = "", bytes = 0;
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      bytes += chunk.value.length;
+      if (bytes > maxResponse) throw new Error("The model response exceeded the size limit.");
+      pending += decoder.decode(chunk.value, { stream: true });
+      const lines = pending.split("\n");
+      pending = lines.pop()!;
+      for (const line of lines) {
+        const data = (ollama ? line : line.startsWith("data:") ? line.slice(5) : "").trim();
+        if (!data || data === "[DONE]") continue;
+        const event = parsedJson(data) as { error?: unknown; message?: { content?: string }; choices?: { delta?: { content?: string } }[] };
+        if (event.error) throw new Error("The model stopped streaming an action.");
+        const part = ollama ? event.message?.content : event.choices?.[0]?.delta?.content;
+        if (!part) continue;
+        content += part;
+        if (!content.trimEnd().endsWith("}")) continue;
+        try { return JSON.parse(content); }
+        catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+      }
+    }
+    throw new Error("The model did not stream a complete action.");
+  } finally { await reader.cancel(); }
+}
+
+async function post(config: ProviderConfig, url: string, body: object, signal?: AbortSignal, streamAction = false): Promise<unknown> {
   const apiKey = credential(config);
   const deadline = AbortSignal.timeout(timeout);
   const response = await fetch(url, {
@@ -84,6 +114,12 @@ async function post(config: ProviderConfig, url: string, body: object, signal?: 
   }
   if (!response.body) throw new Error("The model provider returned an empty response.");
   const reader = response.body.getReader(), chunks: Uint8Array[] = [];
+  const mime = response.headers.get("content-type") ?? "";
+  if (streamAction && /event-stream|ndjson/.test(mime)) {
+    const value = await streamedAction(reader, config.provider === "ollama");
+    const message = { content: JSON.stringify(value) };
+    return config.provider === "ollama" ? { message } : { choices: [{ message }] };
+  }
   let length = 0;
   for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
     length += chunk.value.length;
@@ -123,7 +159,7 @@ async function askAws(config: ProviderConfig, prompt: string, signal?: AbortSign
   }
 }
 
-export async function askPlanner(config: ProviderConfig, prompt: string, signal?: AbortSignal): Promise<unknown> {
+export async function askPlanner(config: ProviderConfig, prompt: string, signal?: AbortSignal, streamAction = false): Promise<unknown> {
   const text = `${prompt}\nReturn one valid JSON value, without Markdown.`;
   if (config.provider === "joint-bob") {
     if (!config.source || !config.harnessId || !config.modelProvider || !config.model) throw new Error("Choose a connection or pool and a model.");
@@ -133,11 +169,11 @@ export async function askPlanner(config: ProviderConfig, prompt: string, signal?
   const messages = [{ role: "user", content: text }];
   if (config.provider === "bedrock" || config.provider === "sagemaker") return askAws(config, text, signal);
   if (config.provider === "ollama" && config.model) {
-    const result = await post(config, urlFor(config.endpoint ?? "http://127.0.0.1:11434", "/api/chat"), { model: config.model, messages, format: "json", stream: false }, signal);
+    const result = await post(config, urlFor(config.endpoint ?? "http://127.0.0.1:11434", "/api/chat"), { model: config.model, messages, format: "json", stream: streamAction }, signal, streamAction);
     return parsedJson(z.object({ message: z.object({ content: z.string() }) }).parse(result).message.content);
   }
   if (config.provider === "openai-compatible" && config.model) {
-    const result = await post(config, urlFor(config.endpoint ?? "https://api.openai.com/v1", "/chat/completions"), { model: config.model, messages, stream: false }, signal);
+    const result = await post(config, urlFor(config.endpoint ?? "https://api.openai.com/v1", "/chat/completions"), { model: config.model, messages, stream: streamAction }, signal, streamAction);
     return parsedJson(chatResponse.parse(result).choices[0].message.content);
   }
   throw new Error("Configure a planning provider and its model.");

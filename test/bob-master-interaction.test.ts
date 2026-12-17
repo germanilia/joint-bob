@@ -133,3 +133,65 @@ test("menu discovery only offers exposed commands and stops at the action limit"
   menu.completed = Array(8).fill({ kind: "press", label: "Next", changed: true });
   await assert.rejects(decideInteraction(settings, menu, async () => inspect), /eight/);
 });
+
+test("visual lookup needs a new observation, and clicks can only target observed text", async () => {
+  const look = { kind: "look" };
+  assert.deepEqual(await decideInteraction(settings, state, async () => look), look);
+  const visual = interactionSchema.parse({ ...state, visual: true,
+    controls: [{ role: "VisibleText", label: "Layers", actions: ["click"] }] });
+  const click = { kind: "click", index: 0 };
+  assert.deepEqual(await decideInteraction(settings, visual, async () => click), click);
+  await assert.rejects(decideInteraction(settings, state, async () => click), /control/);
+  await assert.rejects(decideInteraction(settings, visual, async () => ({ ...click, x: 123 })), /action/);
+  await assert.rejects(decideInteraction(settings, visual, async () => look), /already/);
+});
+
+test("a configured verifier receives evidence only after a change and can veto a false success", async () => {
+  const config = masterSettingsSchema.parse({ ...settings, decision: { provider: "jev" } });
+  const completed = [{ kind: "press", label: "Find", changed: true }];
+  const input = interactionSchema.parse({ ...state, plannerKey: plannerKey(config), completed });
+  const done = async () => ({ kind: "done", reply: "Found boats" });
+  assert.notEqual(input.plannerKey, state.plannerKey);
+  for (const verdict of [false, undefined]) {
+    await assert.rejects(decideInteraction(config, input, done, undefined, async (provider, question, evidence) => {
+      assert.equal(provider.provider, "jev");
+      assert.match(question, /goal/);
+      assert.match(evidence, /Find/);
+      assert.doesNotMatch(evidence, /plannerKey/);
+      return verdict;
+    }), /verify/);
+  }
+  assert.deepEqual(await decideInteraction(config, input, done, undefined, async () => true), await done());
+});
+
+test("saved routes preserve exact controls and parameterize the learned field without storing its value", async () => {
+  const route = [{ kind: "set", role: "AXTextField", label: "Find" }, { kind: "confirm", role: "AXTextField", label: "Find" }];
+  const learned = { ...step, value: "boats", route };
+  const config = rememberMasterWorkflow(settings, "art search", [learned]);
+  assert.doesNotMatch(JSON.stringify(config.workflows), /boats/);
+  const again = await resolveMasterRequest("run art search with rivers", config, [], noModels);
+  assert.deepEqual(again.steps, [{ ...learned, goal: "Search for rivers in Sketch Book", value: "rivers" }]);
+  assert.throws(() => rememberMasterWorkflow(settings, "bad", [{ ...learned, route: [{ ...route[0], kind: "shell" }] }]));
+  const planned = await resolveMasterRequest("find a boat", settings, [], { ...noModels, plan: async () => ({ steps: [learned] }) });
+  assert.deepEqual(planned.steps, [{ ...step, goal: "find a boat" }]);
+});
+
+test("explicit control commands skip the planner only for an exact unique supported label", async () => {
+  const control = { role: "AXButton", label: "New Layer", actions: ["press"] };
+  const request = interactionSchema.parse({ ...state, appName: "Sketch Book", goal: "Click New Layer in Sketch Book", controls: [control] });
+  assert.deepEqual(await decideInteraction(settings, request, noModels.plan), { kind: "press", index: 0 });
+  const blocked = { kind: "blocked", reply: "Which layer?" };
+  const twice = interactionSchema.parse({ ...request, controls: [control, control] });
+  assert.deepEqual(await decideInteraction(settings, twice, async () => blocked), blocked);
+  assert.deepEqual(await decideInteraction(settings, { ...request, goal: "Click New Layer in Another App" }, async () => blocked), blocked);
+});
+
+test("reading window text in an allowed app stays on this Mac even with a cloud planner", async () => {
+  for (const config of [settings, masterSettingsSchema.parse({ allowedApps: [target] })]) {
+    const result = await resolveMasterRequest("Read the visible text in Sketch Book", config, [], noModels, undefined, undefined, apps);
+    assert.deepEqual(result.steps, [{ kind: "readWindow", target }]);
+  }
+  await assert.rejects(resolveMasterRequest("find a boat", settings, [], {
+    ...noModels, plan: async () => ({ steps: [{ kind: "readWindow", target }] }),
+  }), /unsupported|supported action/);
+});
