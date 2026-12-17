@@ -29,6 +29,7 @@ import SwiftUI
     private var boundary = SpeechBoundary()
     private var finishing: Task<Void, Never>?
     private var speechOverride: Bool?
+    private var speechRecognizer: SFSpeechRecognizer?
     private var recognition: SFSpeechRecognitionTask?
     private var audioRequest: SFSpeechAudioBufferRecognitionRequest?
     private let engine = AVAudioEngine()
@@ -68,7 +69,7 @@ import SwiftUI
         guard text.count <= 4_000 else { status = "Use 4,000 characters or fewer."; return }
         stopVoice()
         speaker.stopSpeaking(at: .immediate)
-        draft = ""
+        if typing { draft = "" }
         result = ""
         busy = true
         status = "Working…"
@@ -81,15 +82,16 @@ import SwiftUI
             let response = try await bridge.request(.init(op: "plan", text: text, history: history)) { status = $0 }
             let desktop = Desktop(bobURL: bobURL, allowedApps: response.config?.allowedApps ?? [])
             var lines = [response.reply].compactMap { $0 }
-            for step in response.steps ?? [] {
+            let steps = response.steps ?? []
+            for (index, step) in steps.enumerated() {
                 try Task.checkCancellation()
-                status = step.kind == "open" || step.kind == "browser" ? "Opening…" : "Running action…"
+                status = steps.count > 1 ? "\(index + 1) of \(steps.count) · \(step.progress)" : step.progress
                 lines.append(try await desktop.execute(step, approve: approve))
                 result = lines.joined(separator: "\n")
             }
             try Task.checkCancellation()
             result = lines.joined(separator: "\n")
-            if let steps = response.steps, !steps.isEmpty { lastRun = steps }
+            if !steps.isEmpty { lastRun = steps }
             history += [.init(role: "user", text: String(text.prefix(1_000))), .init(role: "assistant", text: String(result.prefix(1_000)))]
             history = Array(history.suffix(8))
             status = "Ready"
@@ -191,13 +193,14 @@ import SwiftUI
             return
         }
         do { try startVoice(recognizer, session: session, local: settings.voice == "on-device") }
-        catch { stopVoice(); status = "Could not start the microphone." }
+        catch { stopVoice(); status = "Could not start the microphone. \(error.localizedDescription)" }
     }
 
     private func startVoice(_ recognizer: SFSpeechRecognizer, session: UUID, local: Bool) throws {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = local
+        speechRecognizer = recognizer
         audioRequest = request
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -214,15 +217,18 @@ import SwiftUI
         recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let transcript = result?.bestTranscription.formattedString
             let final = result?.isFinal == true
-            let failed = error != nil
+            let failure = error?.localizedDescription
             Task { @MainActor in
                 guard let self, self.voiceSession == session else { return }
-                if let transcript { self.draft = transcript }
-                if final || failed && self.finishing != nil {
-                    self.submitVoice(session)
-                } else if failed {
+                if let transcript, !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, transcript != self.draft {
+                    self.draft = transcript
+                    self.boundary.wordsChanged()
+                }
+                if let failure {
                     self.stopVoice()
-                    self.status = "Dictation stopped. Try the shortcut again."
+                    self.status = "Dictation stopped. \(failure)"
+                } else if final {
+                    self.submitVoice(session)
                 }
             }
         }
@@ -236,11 +242,7 @@ import SwiftUI
         switch boundary.update(level: sample.level, seconds: sample.seconds, hasWords: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
         case .keepListening: break
         case .finish: finishVoice(session)
-        case .noSpeech:
-            if draft.isEmpty {
-                stopVoice()
-                status = "No speech heard. Try the shortcut again."
-            }
+        case .noSpeech: noTranscript()
         }
     }
 
@@ -262,9 +264,15 @@ import SwiftUI
     private func submitVoice(_ session: UUID) {
         guard session == voiceSession else { return }
         if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            stopVoice()
-            status = "No speech heard. Try the shortcut again."
+            noTranscript()
         } else { send() }
+    }
+
+    private func noTranscript() {
+        stopVoice()
+        status = boundary.heardAudio
+            ? "Heard audio but no words. Check the language in Bob Master settings."
+            : "No clear microphone signal. Check System Settings → Sound → Input."
     }
 
     private func stopVoice() {
@@ -278,6 +286,7 @@ import SwiftUI
         audioRequest = nil
         recognition?.cancel()
         recognition = nil
+        speechRecognizer = nil
     }
 
     func checkPermissions() {
@@ -329,7 +338,7 @@ import SwiftUI
                             .disabled(model.busy || model.workflowName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
-            } else if !model.draft.isEmpty && !model.busy {
+            } else if !model.draft.isEmpty {
                 Text(model.draft).font(.callout).lineLimit(3).textSelection(.enabled)
                     .accessibilityLabel("Transcript")
             }
@@ -364,16 +373,48 @@ import SwiftUI
     private var statusItem: NSStatusItem?
 
     private let statusFile: URL
+    private let script: String
+    private let release = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as! String
 
-    init(model: MasterModel, dataDirectory: String) {
+    init(model: MasterModel, bridge: MasterBridge) {
+        self.script = bridge.script
         self.model = model
-        self.statusFile = URL(fileURLWithPath: dataDirectory).appendingPathComponent("bob-master-shortcuts.json")
+        self.statusFile = URL(fileURLWithPath: bridge.dataDirectory).appendingPathComponent("bob-master-shortcuts.json")
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Task {
+            let current = NSRunningApplication.current
+            let others = NSRunningApplication.runningApplications(withBundleIdentifier: "com.joint-bob.master")
+                .filter { $0.processIdentifier != current.processIdentifier }
+            // Only the newest launch may take over the global shortcuts.
+            let started = current.launchDate ?? .distantPast
+            for other in others {
+                let date = other.launchDate ?? .distantPast
+                if date > started || (date == started && other.processIdentifier > current.processIdentifier) {
+                    quit()
+                    return
+                }
+            }
+            for other in others { other.terminate() }
+            for _ in 0..<30 {
+                if others.allSatisfy({ $0.isTerminated }) {
+                    setup()
+                    return
+                }
+                do { try await Task.sleep(for: .milliseconds(100)) }
+                catch { quit(); return }
+            }
+            quit()
+        }
+    }
+
+    private func setup() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = "Bob"
         let menu = NSMenu()
+        menu.addItem(withTitle: "Bob Master v\(release)", action: nil, keyEquivalent: "")
+        menu.addItem(.separator())
         for (title, action) in [("Open Bob Master", #selector(show)), ("Listen", #selector(listen)), ("Permissions", #selector(permissions)), ("Mute or unmute microphone", #selector(mute)),
                                 ("Stop Bob Master", #selector(stop)), ("Hide Bob Master", #selector(hide)), ("Quit Bob Master", #selector(quit))] {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -399,7 +440,7 @@ import SwiftUI
         let failed = hotKeys.configure(chords)
         model.hotKeyWarning = failed.isEmpty ? "" : "Shortcuts unavailable: \(failed.joined(separator: ", ")). Use the Bob menu."
         do {
-            let status = try JSONSerialization.data(withJSONObject: ["pid": ProcessInfo.processInfo.processIdentifier, "failed": failed, "show": chords[0]])
+            let status = try JSONSerialization.data(withJSONObject: ["release": release, "script": script, "pid": ProcessInfo.processInfo.processIdentifier, "failed": failed, "show": chords[0]])
             try status.write(to: statusFile, options: .atomic)
         } catch { NSLog("Could not save Bob Master shortcut status: %@", error.localizedDescription) }
     }
@@ -485,6 +526,19 @@ import SwiftUI
         precondition(voice.update(level: 0, seconds: 0.6, hasWords: true) == .finish)
         var silence = SpeechBoundary()
         precondition(silence.update(level: 0, seconds: 9, hasWords: false) == .noSpeech)
+        var room = SpeechBoundary()
+        precondition(room.update(level: 0.04, seconds: 2, hasWords: false) == .keepListening)
+        precondition(room.heardAudio && !silence.heardAudio)
+        room.wordsChanged()
+        precondition(room.update(level: 0.04, seconds: 1, hasWords: true) == .keepListening)
+        room.wordsChanged()
+        precondition(room.update(level: 0.04, seconds: 1, hasWords: true) == .keepListening)
+        precondition(room.update(level: 0.04, seconds: 1.5, hasWords: true) == .finish)
+        let safari = try! JSONDecoder().decode(Step.self, from: Data(#"{"kind":"browser","target":"https://www.youtube.com/","browser":"safari"}"#.utf8))
+        precondition(safari.browser == .safari)
+        precondition(safari.progress.contains("Safari") && safari.progress.contains("youtube.com"))
+        let restored = try! JSONDecoder().decode(Step.self, from: JSONEncoder().encode(safari))
+        precondition(restored.browser == .safari)
         await testBridge()
         let received = await MasterHotKeys().testEventDelivery()
         precondition(received, "The application must receive its registered shortcut event")
@@ -534,7 +588,7 @@ import SwiftUI
         }
         if args.count == 5 { defaults.set(launch, forKey: "launchConfiguration") }
         let bridge = MasterBridge(node: launch[0], script: launch[1], dataDirectory: launch[3])
-        let delegate = MasterApp(model: MasterModel(bridge: bridge, bobURL: bobURL), dataDirectory: launch[3])
+        let delegate = MasterApp(model: MasterModel(bridge: bridge, bobURL: bobURL), bridge: bridge)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.delegate = delegate

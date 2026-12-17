@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.378.30 — 2026-12-17
+
+- Bob Master opens YouTube and explicit web addresses in Safari by voice without waiting for a model. The overlay keeps your words visible as each action runs.
+- Improved pause detection in background noise and added guidance when dictation captures no words.
+- Opening Bob Master from Settings replaces an older running copy and confirms the companion version.
+
 ## 2.378.29 — 2026-12-17
 
 - Bob Master opens a compact voice control from its shortcut, shows live dictation, and sends the command after a pause.

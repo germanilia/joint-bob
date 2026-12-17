@@ -22,7 +22,7 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
   await page.route("**/api/bob-master/settings", async route => {
     if (route.request().method() !== "GET") { await route.continue(); return; }
     const response = await route.fetch({ headers: { ...route.request().headers(), "if-none-match": "" } });
-    await route.fulfill({ json: { ...await response.json(), bundled: true, available: true, shortcut: { show: "ctrl+option+b", failed: ["ctrl+option+b"] } } });
+    await route.fulfill({ json: { ...await response.json(), bundled: true, available: true, shortcut: { release: opened ? "2.378.30" : undefined, show: "ctrl+option+b", failed: ["ctrl+option+b"] } } });
   });
   await page.route("**/api/bob-master/open", async route => {
     assert.equal(route.request().method(), "POST");
@@ -38,9 +38,11 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
   await page.getByTestId("settings-tab-bob-master").click();
   const panel = page.getByTestId("settings-panel-bob-master");
   await panel.locator("#master-save:enabled").waitFor();
+  await panel.getByText(/Earlier version running/).waitFor();
   await panel.getByRole("button", { name: "Open Bob Master" }).click({ timeout: 3000 });
   await panel.getByRole("status").getByText("Bob Master opened on this Mac.").waitFor();
   assert.equal(opened, true);
+  await panel.getByText(/Running v2\.378\.30/).waitFor();
   await panel.getByText(/Unavailable shortcuts/).waitFor();
   for (const [role, source] of [["planner", `connection:${connection}`], ["decision", `pool:${pool}`]]) {
     await panel.locator(`#master-${role}-provider`).selectOption("joint-bob");

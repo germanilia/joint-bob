@@ -88,3 +88,39 @@ test("opening the default browser or an explicitly named website bypasses the pl
     [{ kind: "browser", target: "https://example.com/" }],
   );
 });
+
+test("spoken Safari navigation goes directly to the selected browser even with workflow matching enabled", async () => {
+  const config = masterSettingsSchema.parse({
+    planner: { provider: "ollama", model: "fixture" }, decision: { provider: "jev" },
+    workflows: [{ name: "Work", steps: [{ kind: "open", target: "Calendar" }] }],
+  });
+  const services = { plan: async () => assert.fail("asked the planner"), rank: async () => assert.fail("asked Jev") };
+  for (const text of [
+    "Navigate to YouTube on my Safari", "Hey Bob, could you open YouTube in Safari, please?",
+    "Open Safari, then navigate to YouTube.", "Open my Safari and go to You Tube",
+    "Navigate to YouTube, on my Safari.", "In Safari, go to YouTube", "Please open YouTube using Safari",
+  ]) {
+    const result = await resolveMasterRequest(text, config, [], services);
+    assert.deepEqual(result.steps, [{ kind: "browser", target: "https://www.youtube.com/", browser: "safari" }], text);
+    const saved = rememberMasterWorkflow(config, "My videos", result.steps!);
+    assert.deepEqual((await resolveMasterRequest("My videos", saved)).steps, result.steps);
+  }
+  assert.deepEqual((await resolveMasterRequest("Open my Safari", config, [], services)).steps,
+    [{ kind: "browser", target: "default", browser: "safari" }]);
+  assert.deepEqual((await resolveMasterRequest("Visit example.com/KeepCase in Safari", config, [], services)).steps,
+    [{ kind: "browser", target: "https://example.com/KeepCase", browser: "safari" }]);
+});
+
+test("Safari accepts explicit web destinations only", async () => {
+  const config = masterSettingsSchema.parse({});
+  for (const text of ["Go to file:///etc/hosts in Safari", "Navigate to https://user:pass@example.com on Safari",
+    "Navigate to YouTube in Safari and send a message", "Navigate to YouTube in Safari profile Work"]) {
+    assert.equal((await resolveMasterRequest(text, config)).steps, undefined);
+  }
+  await assert.rejects(resolveMasterRequest("Find something", masterSettingsSchema.parse({
+    planner: { provider: "ollama", model: "fixture" },
+  }), [], {
+    plan: async () => ({ steps: [{ kind: "browser", target: "https://example.com", browser: "safari" }] }),
+    rank: async () => undefined,
+  }), /supported action/i);
+});

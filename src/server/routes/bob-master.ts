@@ -12,7 +12,7 @@ import { sendError } from "../http-auth.js";
 import { app } from "../state.js";
 
 const shortcutStatusSchema = z.object({
-  pid: z.number().int().positive(), show: z.string(), failed: z.array(z.string()).max(3),
+  release: z.string().optional(), pid: z.number().int().positive(), show: z.string(), failed: z.array(z.string()).max(3),
 });
 
 function installedShortcutStatus() {
@@ -20,7 +20,7 @@ function installedShortcutStatus() {
   try {
     const status = shortcutStatusSchema.parse(JSON.parse(readFileSync(path.join(resolveDataDirectory(), "bob-master-shortcuts.json"), "utf8")));
     process.kill(status.pid, 0);
-    return { show: status.show, failed: status.failed };
+    return { release: status.release, show: status.show, failed: status.failed };
   } catch (error) {
     if (["ENOENT", "ESRCH", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) return;
     throw error;
@@ -71,8 +71,8 @@ app.post("/api/bob-master/open", requireAdmin, async (request, response) => {
   const port = request.socket.localPort;
   if (!port) { sendError(response, 503, "Could not determine the local Joint Bob port."); return; }
   try {
-    await openBundledMaster(packageRoot, `http://127.0.0.1:${port}`, resolveDataDirectory());
-    response.json({ message: "Bob Master opened on this Mac." });
+    const version = await openBundledMaster(packageRoot, `http://127.0.0.1:${port}`, resolveDataDirectory());
+    response.json({ message: `Bob Master v${version} opened on this Mac.` });
   } catch (error) {
     sendError(response, 502, error instanceof Error ? error.message : "Could not open Bob Master.");
   }

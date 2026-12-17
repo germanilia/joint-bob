@@ -179,12 +179,14 @@ for (const id of shortcuts) {
     field(id).append(group);
   }
 }
-function showShortcut(result) {
-  field("shortcut-status").textContent = result.shortcut
-    ? result.shortcut.failed.length
-      ? `Unavailable shortcuts: ${result.shortcut.failed.map(describeShortcut).join(", ")}. Choose another below.`
-      : `Open from any app with ${describeShortcut(result.shortcut.show)}.`
-    : "";
+function showShortcut({ shortcut }) {
+  const label = field("shortcut-status");
+  if (!shortcut) { label.textContent = ""; return; }
+  const version = shortcut.release ? `Running v${shortcut.release}.` : "Earlier version running. Choose Open Bob Master to update.";
+  const hint = shortcut.failed.length
+    ? `Unavailable shortcuts: ${shortcut.failed.map(describeShortcut).join(", ")}. Choose another below.`
+    : `Press ${describeShortcut(shortcut.show)} and speak. Pause to run the command.`;
+  label.textContent = `${version} ${hint}`;
 }
 
 export async function loadBobMasterSettings() {
