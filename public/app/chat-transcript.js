@@ -939,6 +939,14 @@ export function appendWorktreeWaitingMessage(prompt) {
   bubble.querySelector(".message-meta").append(status);
 }
 
+function turnErrorSummary(text) {
+  const message = text.trim();
+  // Supervised commands append their status after any captured output.
+  const status = message.match(/(?:^|\n)(This turn was stopped\.|Command exited \d+\.|Joint Bob could not complete the command\.)$/)?.[1];
+  const summary = status ?? message.split(/\r?\n/, 1)[0];
+  return summary.length > 240 ? `${summary.slice(0, 239)}…` : summary;
+}
+
 /** A failed harness turn stays in the conversation as its own bubble, live and on reload. */
 export function appendErrorMessage(text, timestamp = true, turnFailure) {
   elements.messages.querySelector(".empty-state")?.remove();
@@ -947,10 +955,20 @@ export function appendErrorMessage(text, timestamp = true, turnFailure) {
   bubble.dataset.role = "error";
   bubble.dataset.testid = "turn-error";
   bubble.setAttribute("role", "alert");
-  const content = document.createElement("pre");
+  const content = document.createElement("p");
   content.className = "message-content";
-  content.textContent = text;
+  content.textContent = turnErrorSummary(text);
   bubble.append(content);
+  if (content.textContent !== text.trim()) {
+    const details = document.createElement("details");
+    details.className = "turn-error-details";
+    const summary = document.createElement("summary");
+    summary.textContent = "Error details";
+    const output = document.createElement("pre");
+    output.textContent = text;
+    details.append(summary, output);
+    bubble.append(details);
+  }
   const at = timestamp === true ? new Date() : timestamp;
   if (at) {
     const meta = document.createElement("div");
@@ -1261,7 +1279,7 @@ export function markQueuedMessageFailed(queueId, error) {
     reason.setAttribute("role", "alert");
     bubble.querySelector(".queued-controls").after(reason);
   }
-  reason.textContent = error;
+  reason.textContent = turnErrorSummary(error);
 }
 
 export function removeQueuedMessage(queueId) {

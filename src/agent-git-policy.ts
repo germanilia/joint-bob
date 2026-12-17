@@ -20,7 +20,9 @@ if [ -z "$real" ] || [ ! -x "$real" ]; then
   saved_ifs=$IFS; IFS=:
   for dir in $PATH; do
     [ -n "$dir" ] && [ -x "$dir/git" ] && [ ! -d "$dir/git" ] || continue
-    [ "$(CDPATH= cd -- "$dir" 2>/dev/null && pwd -P)" = "$guard_dir" ] && continue
+    case "$(CDPATH= cd -- "$dir" 2>/dev/null && pwd -P)" in
+      "$guard_dir"|*/runtime/git-guard) continue ;;
+    esac
     real="$dir/git"; break
   done
   IFS=$saved_ifs
@@ -112,11 +114,13 @@ export function agentGitGuardDirectory(dataDirectory = resolveDataDirectory()): 
 }
 
 let realGit: string | null | undefined;
-function resolveRealGit(guard: string): string | undefined {
+function resolveRealGit(): string | undefined {
   if (realGit !== undefined) return realGit ?? undefined;
   realGit = null;
   for (const directory of (process.env.PATH ?? "").split(path.delimiter)) {
-    if (!directory || path.resolve(directory) === guard) continue;
+    // A test or child agent may inherit another guard on PATH. Selecting it
+    // as real Git makes that wrapper execute itself with the same environment.
+    if (!directory || path.resolve(directory).endsWith(path.join(path.sep, "runtime", "git-guard"))) continue;
     const candidate = path.join(directory, "git");
     try {
       execFileSync(candidate, ["--version"], { stdio: "ignore", timeout: 5000 });
@@ -130,5 +134,5 @@ function resolveRealGit(guard: string): string | undefined {
 export function agentGitPolicyEnvironment(basePath = process.env.PATH ?? ""): NodeJS.ProcessEnv {
   const guard = agentGitGuardDirectory();
   const entries = basePath.split(path.delimiter).filter((entry) => entry && path.resolve(entry) !== guard);
-  return { PATH: [guard, ...entries].join(path.delimiter), JOINT_BOB_REAL_GIT: resolveRealGit(guard) };
+  return { PATH: [guard, ...entries].join(path.delimiter), JOINT_BOB_REAL_GIT: resolveRealGit() };
 }

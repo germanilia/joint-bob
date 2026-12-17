@@ -119,3 +119,26 @@ test("the reason disappears once the prompt starts", async () => {
   await deliver({ type: "promptStarted", queueId: "q-1" });
   assert.equal(await page.getByTestId("queued-message-error").count(), 0);
 });
+
+test("a stopped turn leads with the reason and keeps command output in collapsed details", async () => {
+  await renderQueued();
+  const error = "\n> npm run test:file\n\nTAP version 13\nok 1 - test fixture\n\nThis turn was stopped.";
+  await deliver({ type: "promptFailed", queueId: "q-1", error });
+  const card = page.getByTestId("turn-error");
+  const diagnostics = card.locator("details");
+  const reason = page.getByTestId("queued-message-error");
+  assert.equal(await reason.innerText(), "This turn was stopped.");
+  assert.match(await card.innerText(), /^This turn was stopped\./);
+  assert.equal(await diagnostics.locator("pre").isVisible(), false);
+  await diagnostics.getByText("Error details", { exact: true }).click();
+  assert.equal(await diagnostics.locator("pre").isVisible(), true);
+  assert.equal(await diagnostics.locator("pre").textContent(), error);
+
+  await page.evaluate(async (text) => {
+    const transcript = await import("/app/chat-transcript.js");
+    transcript.rerenderChatTranscript([{ role: "error", text }]);
+  }, error);
+  assert.match(await card.innerText(), /^This turn was stopped\./);
+  assert.equal(await diagnostics.locator("pre").isVisible(), false);
+  assert.equal(await diagnostics.locator("pre").textContent(), error);
+});
