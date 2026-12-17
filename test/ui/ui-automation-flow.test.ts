@@ -14,7 +14,7 @@ function call<T = unknown>(page: Page, method: string, path: string, body?: unkn
 
 test("Automations Flow view renders worker characters, phase pipelines, editor character/phase controls, and drill-down drawer", { timeout: 180_000 }, async (t) => {
   const { page, environment, node } = await nativeUiFixture(t, root => ({ JOINT_BOB_TEST_ENGINE_LOG: path.join(root, "engine.log") }));
-  const [alpha] = node.projects;
+  const [alpha, beta] = node.projects;
 
   await page.goto(node.url);
   await page.locator("#loginDialog[open]").waitFor();
@@ -93,6 +93,21 @@ test("Automations Flow view renders worker characters, phase pipelines, editor c
 
   const lanes = page.getByTestId("automation-flow-card");
   assert.equal(await lanes.count(), 19);
+  const redrawErrors = await page.evaluate(async (projectId) => {
+    const { focusProject } = await import("/app/control-center.js");
+    const errors: string[] = [];
+    const { capture } = { capture(event: ErrorEvent) { errors.push(event.message); } };
+    window.addEventListener("error", capture);
+    try {
+      focusProject(projectId);
+      focusProject(null);
+      return errors;
+    } finally {
+      window.removeEventListener("error", capture);
+    }
+  }, beta.id);
+  assert.deepEqual(redrawErrors, [], "Flow redraws when the shared project filter changes");
+
   const summary = page.locator("button.aflow-stat");
   assert.equal(await summary.count(), 5);
   await summary.filter({ hasText: "Failures" }).click();

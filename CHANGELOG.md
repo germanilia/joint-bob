@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.26 — 2026-12-17
+
+- Fixed an error when the Control Center project filter redraws the Automations Flow view.
+
 ## 2.378.25 — 2026-12-17
 
 - Bundled the Bob Master companion for Apple Silicon and Intel Macs. Open it from Settings without Terminal or Xcode Command Line Tools.
