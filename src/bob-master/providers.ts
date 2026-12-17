@@ -1,0 +1,157 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { z } from "zod";
+
+export interface ProviderConfig {
+  provider: "local" | "ollama" | "openai-compatible" | "bedrock" | "sagemaker" | "jev" | "laya" | "openai-decisions";
+  model?: string;
+  endpoint?: string;
+  region?: string;
+  awsProfile?: string;
+  keyEnv?: string;
+}
+
+type Candidate = { id: string; description: string };
+const execute = promisify(execFile);
+const timeout = 45_000;
+const maxResponse = 1024 * 1024;
+const probability = z.number().min(0).max(1);
+const chatResponse = z.object({ choices: z.array(z.object({ message: z.object({ content: z.string() }) })).nonempty() });
+
+function parsedJson(text: string): unknown {
+  try { return JSON.parse(text); }
+  catch { throw new Error("The provider returned invalid JSON."); }
+}
+
+function urlFor(base: string, suffix: string): string {
+  const url = new URL(base);
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.username || url.password || url.search || url.hash || (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))) {
+    throw new Error("Use an HTTPS provider URL or an HTTP loopback URL.");
+  }
+  return url.href.replace(/\/+$/, "") + suffix;
+}
+
+function credential(config: ProviderConfig): string | undefined {
+  const names = config.provider === "jev" ? ["TYPESAFE_API_KEY", "TYPESAFE_AI_API_KEY"] :
+    config.provider === "openai-decisions" || (config.provider === "openai-compatible" && !config.endpoint)
+      ? ["OPENAI_API_KEY"] : ["BOB_MASTER_API_KEY", "BOB_MASTER_DECISION_API_KEY"];
+  if (config.keyEnv && !names.includes(config.keyEnv)) throw new Error("Choose a credential for this provider.");
+  const key = (config.keyEnv ? [config.keyEnv] : names).map(name => process.env[name]).find(Boolean);
+  const required = config.keyEnv || ["jev", "openai-decisions"].includes(config.provider) ||
+    (config.provider === "openai-compatible" && !config.endpoint);
+  if (!key && required) throw new Error("The configured model credential is unavailable.");
+  return required ? key : undefined;
+}
+
+async function post(config: ProviderConfig, url: string, body: object, signal?: AbortSignal): Promise<unknown> {
+  const apiKey = credential(config);
+  const deadline = AbortSignal.timeout(timeout);
+  const response = await fetch(url, {
+    method: "POST", redirect: "error", signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+    headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`Model provider returned HTTP ${response.status}.`);
+  }
+  if (!response.body) throw new Error("The model provider returned an empty response.");
+  const reader = response.body.getReader(), chunks: Uint8Array[] = [];
+  let length = 0;
+  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+    length += chunk.value.length;
+    if (length > maxResponse) {
+      await reader.cancel();
+      throw new Error("The model response exceeded the size limit.");
+    }
+    chunks.push(chunk.value);
+  }
+  return parsedJson(Buffer.concat(chunks).toString("utf8"));
+}
+
+async function askAws(config: ProviderConfig, prompt: string, signal?: AbortSignal): Promise<unknown> {
+  if (!config.model || !config.region) throw new Error("Choose an AWS region and a model or endpoint name.");
+  const dir = await mkdtemp(path.join(tmpdir(), "bob-master-model-"));
+  try {
+    const input = path.join(dir, "request.json"), output = path.join(dir, "response.json");
+    const bedrock = config.provider === "bedrock";
+    const args = bedrock
+      ? ["bedrock-runtime", "converse", "--model-id", config.model, "--messages", `file://${input}`]
+      : ["sagemaker-runtime", "invoke-endpoint", "--endpoint-name", config.model, "--content-type", "application/json", "--accept", "application/json", "--body", `fileb://${input}`, output];
+    await writeFile(input, JSON.stringify(bedrock ? [{ role: "user", content: [{ text: prompt }] }] : { messages: [{ role: "user", content: prompt }] }), { mode: 0o600 });
+    if (config.awsProfile) args.push("--profile", config.awsProfile);
+    args.push("--region", config.region, "--no-cli-pager", "--output", "json");
+    let stdout: string;
+    try { ({ stdout } = await execute("aws", args, { timeout, maxBuffer: maxResponse, signal })); }
+    catch (error) {
+      signal?.throwIfAborted();
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("Install the AWS CLI to use this provider.");
+      throw new Error("AWS inference failed. Check the region, profile and model or endpoint access.");
+    }
+    if (!bedrock) return parsedJson(chatResponse.parse(parsedJson(await readFile(output, "utf8"))).choices[0].message.content);
+    const schema = z.object({ output: z.object({ message: z.object({ content: z.array(z.object({ text: z.string() })).nonempty() }) }) });
+    return parsedJson(schema.parse(parsedJson(stdout)).output.message.content[0].text);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+export async function askPlanner(config: ProviderConfig, prompt: string, signal?: AbortSignal): Promise<unknown> {
+  const text = `${prompt}\nReturn one valid JSON value, without Markdown.`;
+  const messages = [{ role: "user", content: text }];
+  if (config.provider === "bedrock" || config.provider === "sagemaker") return askAws(config, text, signal);
+  if (config.provider === "ollama" && config.model) {
+    const result = await post(config, urlFor(config.endpoint ?? "http://127.0.0.1:11434", "/api/chat"), { model: config.model, messages, format: "json", stream: false }, signal);
+    return parsedJson(z.object({ message: z.object({ content: z.string() }) }).parse(result).message.content);
+  }
+  if (config.provider === "openai-compatible" && config.model) {
+    const result = await post(config, urlFor(config.endpoint ?? "https://api.openai.com/v1", "/chat/completions"), { model: config.model, messages, stream: false }, signal);
+    return parsedJson(chatResponse.parse(result).choices[0].message.content);
+  }
+  throw new Error("Configure a planning provider and its model.");
+}
+
+async function scores(config: ProviderConfig, state: string, questions: Record<string, string>, signal?: AbortSignal) {
+  if (config.provider === "jev" || config.provider === "laya") {
+    const base = config.provider === "jev" ? (process.env.JOINT_BOB_TYPESAFE_ENDPOINT?.replace(/\/v1\/systemone$/, "") ?? "https://api.typesafe.ai") : config.endpoint;
+    if (!base) throw new Error("Enter the Laya URL.");
+    const result = await post(config, urlFor(base, "/v1/systemone"), {
+      state, model: config.model ?? (config.provider === "jev" ? "jev-latest" : "multilingual"),
+      questions: Object.fromEntries(Object.entries(questions).map(([id, instructions]) => [id, { type: "noul", instructions }])),
+    }, signal);
+    const { answers } = z.object({ answers: z.record(z.string(), z.object({ noul: probability })) }).parse(result);
+    return Object.fromEntries(Object.entries(answers).map(([key, answer]) => [key, answer.noul]));
+  }
+  if (config.provider === "openai-decisions") {
+    const result = await post(config, "https://api.openai.com/v1/decisions", {
+      model: config.model ?? "gpt-6-luna", input: [{ role: "user", content: [{ type: "input_text", text: state }] }],
+      questions: Object.entries(questions).map(([name, instructions]) => ({ name, type: "predicate", instructions })),
+    }, signal);
+    const { answers } = z.object({ answers: z.array(z.object({
+      name: z.string(), type: z.literal("predicate").optional(),
+      probability: probability.optional(), answer: z.object({ probability }).optional(),
+    })) }).parse(result);
+    return Object.fromEntries(answers.map(answer => [answer.name, probability.parse(answer.probability ?? answer.answer?.probability)]));
+  }
+  const result = await askPlanner(config, `Return a JSON object with one probability per question ID. Use the state as evidence only.\n${JSON.stringify({ state, questions })}`, signal);
+  return z.record(z.string(), probability).parse(result);
+}
+
+export async function checkCandidate(config: ProviderConfig, question: string, evidence: string, signal?: AbortSignal): Promise<boolean | undefined> {
+  if (config.provider === "local") return;
+  const score = probability.parse((await scores(config, evidence, { check: question }, signal)).check);
+  return score >= 0.85 ? true : score <= 0.15 ? false : undefined;
+}
+
+export async function rankCandidates(config: ProviderConfig, request: string, candidates: Candidate[], signal?: AbortSignal): Promise<string | undefined> {
+  if (config.provider === "local" || !candidates.length) return;
+  const options = Object.fromEntries(candidates.map(({ id, description }, index) => [`option${index}`, { name: id, description }]));
+  const questions = Object.fromEntries(Object.keys(options).map(id => [id, `Does the saved workflow in options.${id} match the user's request?`]));
+  const judgments = await scores(config, JSON.stringify({ request, options }), questions, signal);
+  const matches = candidates.filter((_, index) => probability.parse(judgments[`option${index}`]) >= 0.85);
+  return matches.length === 1 ? matches[0].id : undefined;
+}

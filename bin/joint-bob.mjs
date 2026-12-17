@@ -127,6 +127,11 @@ if (command === "install") {
     const output = await runLearningCli(process.argv.slice(3));
     console.log(typeof output === "string" ? output : JSON.stringify(output, null, 2));
   } catch (error) { console.error(error.message); process.exitCode = 1; }
+} else if (command === "master") {
+  try {
+    const { launchMaster } = await import("../scripts/bob-master/launch.mjs");
+    launchMaster(packageRoot, process.argv.slice(3));
+  } catch (error) { console.error(error.message); process.exitCode = 1; }
 } else if (command === "doctor") run(path.join(packageRoot, "scripts", "check-prerequisites.sh"));
 else if (command === "claude-event") {
   let input = "";
@@ -134,7 +139,7 @@ else if (command === "claude-event") {
   const runtime = await import("../dist/claude-runtime.js");
   runtime.recordClaudeHookEvent(JSON.parse(input));
 } else if (["help", "--help", "-h"].includes(command)) {
-  console.log("Usage: joint-bob <install|doctor|update-token|learning>");
+  console.log("Usage: joint-bob <install|doctor|update-token|learning|master>");
 } else {
   console.error(`Unknown command: ${command}`);
   process.exit(2);

@@ -1,0 +1,36 @@
+import { readFileSync } from "node:fs";
+import { loadEnvFile } from "node:process";
+import path from "node:path";
+import { z } from "zod";
+import { resolveDataDirectory } from "../data-directory.js";
+import { historySchema, masterSettings, masterStepsSchema, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings } from "./core.js";
+
+const inputSchema = z.discriminatedUnion("op", [
+  z.strictObject({ op: z.literal("config") }),
+  z.strictObject({ op: z.literal("plan"), text: z.string().trim().min(1).max(6000), history: historySchema.optional() }),
+  z.strictObject({ op: z.literal("remember"), text: z.string().trim().min(1).max(160), steps: masterStepsSchema }),
+]);
+
+const stop = new AbortController();
+process.once("SIGTERM", () => stop.abort());
+
+async function run() {
+  const settings = masterSettings();
+  const input = inputSchema.parse(JSON.parse(readFileSync(0, "utf8")));
+  const { voice, language, speak, shortcuts, allowedApps } = settings;
+  const config = { voice, language, speak, shortcuts, allowedApps };
+  if (input.op === "config") return { config };
+  if (input.op === "remember") {
+    saveMasterSettings(rememberMasterWorkflow(settings, input.text, input.steps));
+    return { reply: `Saved workflow "${input.text}".` };
+  }
+  try { loadEnvFile(path.join(resolveDataDirectory(), "env")); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  return { ...await resolveMasterRequest(input.text, settings, input.history, undefined, stop.signal), config };
+}
+
+try {
+  process.stdout.write(JSON.stringify(await run()));
+} catch (error) {
+  process.stdout.write(JSON.stringify({ error: error instanceof Error ? error.message : "Bob Master could not process the request." }));
+}
