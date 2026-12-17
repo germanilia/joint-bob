@@ -393,3 +393,48 @@ test("one request binds a clean search, count and installed export app before an
   const blocked = masterSettingsSchema.parse({ ...withModels, allowAllApps: false, allowedApps: [] });
   assert.match((await resolveMasterRequest(goal, blocked, [], noModels, undefined, prior, [other])).reply!, /app|access/i);
 });
+
+test("typed export handles repeated letters and a unique dropped letter in a count", async () => {
+  const excel = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
+  const tables = { id: "org.example.Tables", name: "Tables", active: false };
+  for (const [text, app, limit] of [
+    ["search youtube for skydive realted videos and put tn of them in exccel", excel, 10],
+    ["Search Google for stargazing and save the first fve results to Tablles", tables, 5],
+  ] as const) {
+    const result = await resolveMasterRequest(text, withModels, [], noModels, undefined, undefined, [app]);
+    assert.deepEqual(result.steps?.[1], { kind: "exportLinks", target: app.id, goal: text, limit });
+  }
+  const ambiguous = "Search Google for flowers and put ten results in Tablles";
+  const other = { id: "org.other.Tables", name: "Other Tables", active: false };
+  assert.match((await resolveMasterRequest(ambiguous, withModels, [], noModels, undefined, undefined, [tables, other])).reply!, /app/);
+});
+
+test("a saved search and export asks for a fresh topic and encodes it only as query data", async () => {
+  const excel = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
+  const goal = "search youtube for skydive videos and create list in excel";
+  const plan = await resolveMasterRequest(goal, withModels, [], noModels, undefined, undefined, [excel]);
+  assert.equal(plan.steps?.[1].kind, "exportLinks");
+  const saved = rememberMasterWorkflow(masterSettingsSchema.parse({}), "Research", plan.steps!);
+  assert.doesNotMatch(JSON.stringify(saved.workflows), /skydive/);
+  assert.match((await resolveMasterRequest("Research", saved, [], noModels)).reply!, /with/);
+  const again = await resolveMasterRequest("Run Research with Wind & Water", saved, [], noModels);
+  assert.deepEqual(again.steps, [
+    { kind: "browser", target: "https://www.youtube.com/results?search_query=Wind+%26+Water" },
+    { kind: "exportLinks", target: excel.id, goal: "search youtube for Wind & Water and create list in excel" },
+  ]);
+});
+
+test("export wording and quantities stay out of the search query", async () => {
+  const app = { id: "org.example.Tables", name: "Studio Tables", active: false };
+  for (const [text, query, limit] of [
+    ["Find ten videos about origami on YouTube and create a Tables spreadsheet", "origami", 10],
+    ["Search YouTube for apple pie and make a Tables list of the first five videos", "apple+pie", 5],
+    ["Search YouTube for jazz, put the results in Tables, one per row", "jazz", undefined],
+    ["Search YouTube for 8 watercolor videos and put them in Tables", "watercolor+videos", 8],
+    ["Search YouTube for 2026 watercolor videos and put them in Tables", "2026+watercolor+videos", undefined],
+  ] as const) {
+    const result = await resolveMasterRequest(text, withModels, [], noModels, undefined, undefined, [app]);
+    assert.deepEqual(result.steps?.[0], { kind: "browser", target: "https://www.youtube.com/results?search_query=" + query }, text);
+    assert.deepEqual(result.steps?.[1], { kind: "exportLinks", target: app.id, goal: text, ...(limit ? { limit } : {}) }, text);
+  }
+});

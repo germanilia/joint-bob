@@ -29,7 +29,7 @@ struct Step: Codable, Equatable {
 
     var approvalQuestion: String {
         if kind == "exportLinks" { return "Save these links as a new spreadsheet in Downloads and open it in the selected app?" }
-        if kind == "readPage" { return "Share page text from \(target) with this model? It may include private content." }
+        if kind == "readPage" { return "Share page text from \(target) with the listed models? It may include private content." }
         if kind == "readWindow" { return "Read visible text in \(target) on this Mac? This may include private content. Nothing goes to a model." }
         if kind == "inspect", Step.Browser.supports(target) { return "Share native menu and button labels from \(target) with these models? Page contents are excluded." }
         if kind == "inspect" { return "Share labels and visible text from \(target) with these models for this task?" }
@@ -144,6 +144,12 @@ struct SavedApprovals {
         return names.contains { $0.compare(query, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
     }
 
+    static func searchSite(_ url: URL) -> String? {
+        if url.host == "www.youtube.com" && url.path == "/results" { return "YouTube" }
+        if url.host == "www.google.com" && url.path == "/search" { return "Google" }
+        return nil
+    }
+
     private func openBrowser(_ target: String, browser: Step.Browser?) async throws -> String {
         let workspace = NSWorkspace.shared
         if target == "default" {
@@ -165,8 +171,7 @@ struct SavedApprovals {
             throw MasterError("Choose a valid web address.")
         }
         try Task.checkCancellation()
-        let site = host == "www.youtube.com" && url.path == "/results" ? "YouTube" :
-            host == "www.google.com" && url.path == "/search" ? "Google" : nil
+        let site = Self.searchSite(url)
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQueryItems?
             .first { $0.name == (site == "YouTube" ? "search_query" : "q") }?.value?
             .replacingOccurrences(of: "+", with: " ").removingPercentEncoding

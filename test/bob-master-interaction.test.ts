@@ -254,3 +254,38 @@ test("spoken app commands skip workflow ranking and task planning, even with con
   assert.deepEqual(links.steps, [{ kind: "exportLinks", target: excel.id, goal }]);
   assert.match((await resolveMasterRequest(goal, config, [], noModels, undefined, undefined, all)).reply!, /page/i);
 });
+
+test("a repeated app request binds a new value only to one saved route in that app", async () => {
+  const route = [{ kind: "set", role: "AXTextField", label: "Find" }];
+  const learned = { ...step, value: "boats", route };
+  const saved = rememberMasterWorkflow(settings, "art search", [learned]);
+  const run = (config: typeof settings, text: string) => resolveMasterRequest(text, config, [], noModels, undefined, undefined, apps);
+  const request = "Search for Red Roses in Sketch Book";
+  assert.deepEqual((await run(saved, "Please " + request)).steps, [{ ...learned, goal: request, value: "Red Roses" }]);
+  const ambiguous = rememberMasterWorkflow(saved, "other search", [learned]);
+  assert.deepEqual((await run(ambiguous, request)).steps, [{ ...step, goal: request }]);
+  const extra = "Search for cats and then delete them in Sketch Book";
+  assert.deepEqual((await run(saved, extra)).steps, [{ ...step, goal: extra }]);
+});
+
+test("a full saved replay with a verified input and new text still requires positive verification", async () => {
+  const config = masterSettingsSchema.parse({ ...settings, decision: { provider: "jev" } });
+  const input = interactionSchema.parse({ ...state, plannerKey: plannerKey(config), replayed: true,
+    completed: [{ kind: "set", label: "Find", changed: true, verifiedInput: "boats" },
+      { kind: "press", label: "Search", changed: true }],
+    controls: [...state.controls, { role: "AXStaticText", label: "Five boats", actions: [] }],
+    newVisibleText: ["Five boats"] });
+  const result = await decideInteraction(config, input, noModels.plan, undefined, async (_, question, evidence) => {
+    assert.match(question, /goal/);
+    assert.deepEqual(JSON.parse(evidence).newVisibleText, ["Five boats"]);
+    assert.equal(JSON.parse(evidence).completed[0].verifiedInput, "boats");
+    return true;
+  });
+  assert.equal(result.kind, "done");
+  for (const verdict of [false, undefined]) {
+    await assert.rejects(decideInteraction(config, input, noModels.plan, undefined, async () => verdict), /verify/);
+  }
+  const blocked = async () => ({ kind: "blocked", reply: "No result" });
+  assert.deepEqual(await decideInteraction(config, { ...input, newVisibleText: [] }, blocked), await blocked());
+  assert.deepEqual(await decideInteraction(config, { ...input, replayed: false }, blocked), await blocked());
+});

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingMessage } from "node:http";
 import { once } from "node:events";
 import { test } from "node:test";
-import { askPlanner, checkCandidate, rankCandidates } from "../src/bob-master/providers.js";
+import { askPlanner, checkCandidate, rankCandidates, matchingLinks } from "../src/bob-master/providers.js";
 
 async function input(request: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks = [];
@@ -46,6 +46,8 @@ test("a typed decision provider must identify a single workflow and can abstain"
   const config = { provider: "laya", endpoint: `http://127.0.0.1:${address.port}` } as const;
   const workflows = [{ id: "calendar", description: "Start the day" }, { id: "music", description: "Play a song" }];
   try {
+    assert.deepEqual(await matchingLinks(config, "find birds", ["Bluebirds", "Home"], 2), [0]);
+    assert.deepEqual(await matchingLinks(config, "ambiguous", ["Birds", "Flowers"], 1), [0]);
     assert.equal(await rankCandidates(config, "start work", workflows), "calendar");
     assert.equal(await rankCandidates(config, "ambiguous", workflows), undefined);
     assert.equal(await checkCandidate(config, "Finished?", "Partial evidence"), undefined);

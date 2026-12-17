@@ -96,6 +96,18 @@ import UniformTypeIdentifiers
         onConfig?(settings)
     }
 
+    func pasteCommand(from board: NSPasteboard, editor: NSTextView?) {
+        guard let text = board.string(forType: .string) ?? board.string(forType: .URL), !text.isEmpty else {
+            status = "Copy some text or a URL first."
+            return
+        }
+        if let editor {
+            editor.insertText(text, replacementRange: editor.selectedRange())
+        } else {
+            draft += text
+        }
+    }
+
     static func nameToRemember(_ text: String) -> String? {
         let pattern = #/^(?:hey )?(?:bob[, ]+)?(?:please )?(?:remember|save) (?:that|this|it|the last run) as (.+?)[.!?]?$/#
         guard let match = text.wholeMatch(of: pattern.ignoresCase()) else { return nil }
@@ -189,7 +201,7 @@ import UniformTypeIdentifiers
                         status = "Finding links on the requested page…"
                         page.goal = step.goal
                         page.limit = step.limit
-                        let (_, links) = try await desktop.readPage(page, config: response.config, bridge: bridge, approve: approve)
+                        let (_, links) = try await desktop.readPage(page, exporting: true, config: response.config, bridge: bridge, approve: approve)
                         try Task.checkCancellation()
                         pageLinks = links
                     }
@@ -223,7 +235,7 @@ import UniformTypeIdentifiers
             try Task.checkCancellation()
             result = lines.joined(separator: "\n")
             if let last = steps.last {
-                lastRun = last.kind == "exportLinks" ? [] : steps
+                lastRun = last.kind == "exportLinks" && steps.first?.kind != "browser" ? [] : steps
                 lastApp = last.kind == "operate" ? last.target : nil
                 if last.kind != "exportLinks" { lastBrowser = last.kind == "browser" ? last : nil }
                 if lastBrowser == nil { pageLinks.removeAll() }
@@ -712,6 +724,13 @@ import UniformTypeIdentifiers
             if model.typing {
                 HStack {
                     TextField("Type a command", text: $model.draft).focused($focus).onSubmit(model.send)
+                    Button {
+                        let editor = focus ? NSApp.keyWindow?.firstResponder as? NSTextView : nil
+                        model.pasteCommand(from: .general, editor: editor)
+                        focus = true
+                    } label: {
+                        Image(systemName: "doc.on.clipboard")
+                    }.help("Paste").accessibilityLabel("Paste")
                     Button("Send", action: model.send).disabled(model.busy || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 if !model.lastRun.isEmpty {
@@ -915,6 +934,7 @@ import UniformTypeIdentifiers
             Task { @MainActor in await selfTest(); exit(0) }
             dispatchMain()
         }
+        installEditMenu()
         if args == [args[0], "--panel-test"] {
             let app = NSApplication.shared
             app.setActivationPolicy(.prohibited)
@@ -923,6 +943,19 @@ import UniformTypeIdentifiers
             return
         }
         start(args)
+    }
+
+    // This menu-bar app has no storyboard to install AppKit's text editing commands.
+    @MainActor private static func installEditMenu() {
+        let main = NSMenu()
+        main.addItem(withTitle: "Bob Master", action: nil, keyEquivalent: "").submenu = NSMenu()
+        let edit = NSMenu(title: "Edit")
+        main.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        NSApplication.shared.mainMenu = main
     }
 
     @MainActor private static func testOverlay() async {
@@ -944,6 +977,20 @@ import UniformTypeIdentifiers
         model.lastRun = [Step(kind: "open", target: "Notes", control: nil, value: nil, ifMissing: nil)]
         try! await Task.sleep(for: .milliseconds(350))
         precondition(window.frame.height >= window.contentView!.fittingSize.height - 1, "Typed controls overflowed")
+        precondition(NSApp.mainMenu?.item(withTitle: "Edit")?.submenu?.item(withTitle: "Paste")?.keyEquivalent == "v", "Missing Paste shortcut")
+        let originalDraft = model.draft
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("tulips & roses", forType: .string)
+        let editor = NSTextView()
+        editor.string = "Find flowers"
+        editor.setSelectedRange(NSRange(location: 5, length: 7))
+        model.pasteCommand(from: board, editor: editor)
+        precondition(editor.string == "Find tulips & roses")
+        model.draft = ""
+        model.pasteCommand(from: board, editor: nil)
+        precondition(model.draft == "tulips & roses")
+        model.draft = originalDraft
         model.conversation = true
         model.guardPlayback("Skydive is a new app. Stop motion is another example.")
         model.acceptSpeech("Sky dive is")
@@ -1064,6 +1111,8 @@ import UniformTypeIdentifiers
         let measured = VoiceMeter().read(buffer)!
         precondition(measured.level > 0.04 && measured.seconds > 0.06)
         precondition(DesktopApp.mentioned("Microsoft Excel", in: "Save these links in excel"))
+        precondition(DesktopApp.mentioned("Microsoft Excel", in: "put them in exccel"))
+        precondition(DesktopApp.mentioned("Tables", in: "save results to Tablles"))
         precondition(!DesktopApp.mentioned("Microsoft Excel", in: "read my calendar"))
         let allApps = Desktop(bobURL: desktop.bobURL, allowedApps: [], allowAllApps: true)
         precondition(allApps.permits("com.microsoft.Excel") && !desktop.permits("com.microsoft.Excel"))

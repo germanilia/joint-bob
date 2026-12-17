@@ -440,6 +440,8 @@ Review new voice and typed requests in **Inbox → Master Bob → Call history**
 
 Try **Open Chrome and open the YouTube website**, then **Search YouTube for sky dive and put the first ten results into Excel**. You can also combine search and export in one command. For a specified count, Bob checks the selected links against the page and stops if it cannot verify enough.
 
+Paste with **Command-V** or the clipboard button. After a search and export, name the run and choose **Save workflow**. For example, save it as **Research** and type **Run Research with watercolor painting**. Bob runs a new search with the saved destination and count. With Jev or Laya selected, the approval covers sharing result titles with that decision provider. Approve the proposed links before Bob writes the file.
+
 After reading results, try **Open Excel for me and put those links in a table with one row each**. Bob keeps the selected page links in memory for the follow-up. It offers a new XLSX workbook with titles and clickable URLs in Downloads if the selected app supports it, or a CSV otherwise. Review the proposed links before approving. It leaves existing workbooks alone. If the browser exposes no links, Bob cannot build the list from a summary.
 
 With Accessibility access, Bob can inspect native menus and buttons in Safari, Chrome, Firefox, Edge and Brave. For example, say **In Chrome, select Gilman from the Profiles menu**. Use a unique name because browser screenshots, address entry and controls inside web pages are excluded.

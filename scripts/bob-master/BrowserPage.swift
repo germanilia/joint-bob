@@ -7,6 +7,7 @@ struct PageExcerpt {
         let title: String
         let url: URL
     }
+    var resultHost: String?
     var lines: [String] = []
     var links: [Link] = []
 
@@ -14,6 +15,7 @@ struct PageExcerpt {
         if lines.count < 120 && text != lines.last { lines.append(text) }
         guard links.count < 120, let address, address.utf8.count <= 4096, let url = URL(string: address),
               ["https", "http"].contains(url.scheme), url.host != nil, url.user == nil, url.password == nil else { return }
+        if let resultHost, url.host != resultHost || url.path.hasPrefix("/@") { return }
         // A badge or thumbnail often precedes the title for the same destination.
         if let index = links.firstIndex(where: { $0.url == url }) {
             if text.count > links[index].title.count { links[index] = Link(title: text, url: url) }
@@ -33,8 +35,9 @@ struct PageExcerpt {
         return Array(matches.prefix(limit))
     }
 
-    @MainActor func selectLinks(goal: String, count: Int, key: String, bridge: MasterBridge) async throws -> [Link] {
-        guard links.count >= count else { throw MasterError("Only \(links.count) links available. Load more results or request fewer.") }
+    @MainActor func selectLinks(goal: String, count: Int?, key: String, bridge: MasterBridge) async throws -> [Link] {
+        guard !links.isEmpty else { throw MasterError("No links on this page yet.") }
+        if let count, links.count < count { throw MasterError("Only \(links.count) links available. Load more results or request fewer.") }
         let response = try await bridge.request(.init(op: "selectLinks", text: goal, plannerKey: key,
                                                       linkTitles: links.map(\.title), limit: count))
         return try selected(response.linkIndices, limit: count)
@@ -68,7 +71,9 @@ extension Desktop {
         let window = unsafeBitCast(focused, to: AXUIElement.self)
         let deadline = ContinuousClock.now.advanced(by: .seconds(2))
         var stack = [window], document: AXUIElement?
-        var excerpt = PageExcerpt()
+        // Site searches return items on that site. General web searches can link anywhere.
+        let host = Self.searchSite(destination) == "YouTube" ? destination.host : nil
+        var excerpt = PageExcerpt(resultHost: host)
         for index in 0..<2400 {
             try Task.checkCancellation()
             guard let node = stack.popLast(), excerpt.links.count < 120, ContinuousClock.now < deadline else { break }
@@ -100,7 +105,7 @@ extension Desktop {
         return excerpt
     }
 
-    func readPage(_ step: Step, config: MasterConfig?, bridge: MasterBridge,
+    func readPage(_ step: Step, exporting: Bool = false, config: MasterConfig?, bridge: MasterBridge,
                   approve: @MainActor (Step) async -> Bool) async throws -> (String, [PageExcerpt.Link]) {
         guard let goal = step.goal, let url = URL(string: step.target), let host = url.host,
               let handler = NSWorkspace.shared.urlForApplication(toOpen: url),
@@ -111,7 +116,8 @@ extension Desktop {
             throw MasterError("Choose a planning model in Settings → Bob Master to read page text.")
         }
         guard AXIsProcessTrusted() else { throw MasterError("Grant Bob Master Accessibility access to read page text.") }
-        let consent = Step(kind: "readPage", target: host, control: planner, value: step.target, ifMissing: nil, goal: key)
+        let models = [planner, exporting ? config?.verifier : nil].compactMap { $0 }.joined(separator: " + ")
+        let consent = Step(kind: "readPage", target: host, control: models, value: step.target, ifMissing: nil, goal: key)
         guard await approve(consent) else { throw CancellationError() }
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: id)
         guard running.count == 1, let browser = running.first else { throw MasterError("Open one instance of the requested browser.") }
@@ -121,9 +127,9 @@ extension Desktop {
         for delay in delays {
             try await Task.sleep(for: .milliseconds(delay))
             if let excerpt = try await pageText(app, destination: url) {
-                if let count = step.limit, excerpt.links.count < count, delay != delays.last { continue }
-                if let count = step.limit {
-                    return ("", try await excerpt.selectLinks(goal: goal, count: count, key: key, bridge: bridge))
+                if exporting {
+                    if excerpt.links.count < (step.limit ?? 1), delay != delays.last { continue }
+                    return ("", try await excerpt.selectLinks(goal: goal, count: step.limit, key: key, bridge: bridge))
                 }
                 let response = try await bridge.request(.init(op: "readPage", text: goal, page: excerpt.lines,
                                                                plannerKey: key, linkTitles: excerpt.links.map(\.title)))

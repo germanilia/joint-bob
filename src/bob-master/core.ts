@@ -137,6 +137,20 @@ export function saveMasterSettings(config: MasterSettings): void {
 export function rememberMasterWorkflow(settings: MasterSettings, name: string, steps: Step[]): MasterSettings {
   const values = new Set(steps.flatMap(step => "value" in step && step.value !== undefined ? [step.value] : []));
   if (values.size > 1) throw new Error("Set up a workflow with multiple field values in Bob Master settings.");
+  const [page, output] = steps;
+  if (steps.length === 2 && page.kind === "browser" && page.target !== "default" && output.kind === "exportLinks") {
+    const url = new URL(page.target);
+    const params = [...url.searchParams];
+    if (params.length === 1 && params[0][1] && output.goal.includes(params[0][1])) {
+      const [key, topic] = params[0];
+      url.searchParams.set(key, "{{input}}");
+      const at = output.goal.indexOf(" " + topic);
+      if (at >= 0) {
+        const goal = output.goal.slice(0, at + 1) + "{{input}}" + output.goal.slice(at + 1 + topic.length);
+        steps = [{ ...page, target: url.href }, { ...output, goal }];
+      }
+    }
+  }
   const template = steps.map(step => {
     if (!("value" in step) || step.value === undefined) return step;
     if (step.kind === "operate") {
@@ -151,9 +165,18 @@ export function rememberMasterWorkflow(settings: MasterSettings, name: string, s
 }
 
 function workflowPlan(workflow: Workflow, input?: string): z.infer<typeof replySchema> {
-  const needsInput = workflow.steps.some(step => "value" in step && step.value?.includes("{{input}}"));
+  const needsInput = workflow.steps.some(step => step.kind === "exportLinks" ? step.goal.includes("{{input}}")
+    : "value" in step && step.value?.includes("{{input}}"));
   if (needsInput && !input) return { reply: `Say or type "run ${workflow.name} with" followed by the value to enter.` };
   const steps = workflow.steps.map(step => {
+    if (input && step.kind === "browser" && step.target !== "default") {
+      const url = new URL(step.target);
+      for (const [key, value] of url.searchParams) {
+        if (value === "{{input}}") url.searchParams.set(key, input);
+      }
+      return { ...step, target: url.href };
+    }
+    if (input && step.kind === "exportLinks") return { ...step, goal: step.goal.replace("{{input}}", () => input) };
     if (!("value" in step) || !step.value?.includes("{{input}}")) return step;
     if (step.kind === "operate") return { ...step, goal: step.goal.replaceAll("{{input}}", () => input!), value: input };
     return { ...step, value: step.value.replaceAll("{{input}}", () => input!) };
@@ -343,6 +366,22 @@ function appNames(name: string) {
   return short.length >= 3 && short !== full ? [full, short] : [full];
 }
 
+function savedRoute(text: string, target: string, workflows: Workflow[]) {
+  const matches = workflows.flatMap(({ steps }) => {
+    const step = steps[0];
+    if (steps.length !== 1 || step.kind !== "operate" || step.target !== target || !step.route) return [];
+    if (step.value === undefined) return normalize(step.goal) === normalize(text) ? [{ ...step, goal: text }] : [];
+    const parts = step.goal.split("{{input}}");
+    if (parts.length !== 2 || step.value !== "{{input}}" || !step.route.some(action => action.kind === "set")) return [];
+    const [before, after] = parts;
+    if (!before.trim() || !text.toLowerCase().startsWith(before.toLowerCase()) || !text.toLowerCase().endsWith(after.toLowerCase())) return [];
+    const value = text.slice(before.length, text.length - after.length);
+    if (!value.trim() || value.length > 4000 || /[;\n]|\b(?:and then|then|afterwards)\b/i.test(value)) return [];
+    return [{ ...step, goal: text, value }];
+  });
+  if (matches.length === 1) return matches[0];
+}
+
 function desktopTarget(text: string, apps: z.infer<typeof desktopAppsSchema>, lastApp?: string) {
   const command = normalize(text).replace(/^(?:so|now|then)[, ]+/, "")
     .replace(/^(?:inside|within|in) (?:the |my )?(?:already )?(?:open |running )?/, "in ")
@@ -360,6 +399,10 @@ function desktopTarget(text: string, apps: z.infer<typeof desktopAppsSchema>, la
 const smallNumbers = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
 const tens = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
 
+function compactLetters(text: string) {
+  return text.replace(/(\p{L})\1+/gu, "$1");
+}
+
 function linkCount(phrase: string) {
   const words = phrase.toLowerCase().split(/[\s-]+/);
   for (const [i, word] of words.entries()) {
@@ -372,23 +415,44 @@ function linkCount(phrase: string) {
       return (tens.indexOf(word) + 2) * 10 + (units > 0 && units < 10 ? units : 0);
     }
   }
+  // Only infer a dropped letter in a count position, and only for a unique number.
+  const fragment = /^(?:(?:the )?first |(?:a )?list of )?([a-z]{2,}) (?:of them|links?|results?|videos?|rows?)\b/i.exec(phrase)?.[1].toLowerCase();
+  if (!fragment || ["my", "all", "the", "some", "those", "these"].includes(fragment)) return;
+  const candidates = smallNumbers.filter(number => number.length === fragment.length + 1 &&
+    [...number].some((_, i) => number.slice(0, i) + number.slice(i + 1) === fragment));
+  if (candidates.length === 1) return smallNumbers.indexOf(candidates[0]);
 }
 
 function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, previous?: BrowserStep): z.infer<typeof replySchema> | undefined {
   // Resolve the destination first so the export instructions never become search terms.
-  const destination = /^(.+) (?:in|into|inside|to|with|using) (?:(?:a|an|the|my) )?([^,]+)$/i.exec(text);
+  const phrasing = text.replace(/,? one (?:link |result )?per row$/i, "")
+    .replace(/\b(create|make|write|save) (?:an? |the )?([^,]+?) (spreadsheet|sheet|workbook|list|table)( of .+)?$/i,
+      (_, verb, app, _format, content) => verb + " list" + (content || "") + " in " + app);
+  const destination = /^(.+) (?:in|into|inside|to|with|using) (?:(?:a|an|the|my) )?([^,]+)$/i.exec(phrasing);
   if (!destination) return;
   const clause = /(?:^|,? (?:and then |then |and )?)(put|export|save|copy|take|add|make|create|write|send|paste) (.+)$/i.exec(destination[1]);
   if (!clause || !/\b(links?|results?|videos?|articles?|list|rows?|them|those|these|urls?)\b/i.test(clause[2])) return;
-  const source = text.slice(0, clause.index).trim();
+  let source = phrasing.slice(0, clause.index).trim();
+  let limit = linkCount(clause[2]);
+  if (limit === undefined) {
+    source = source.replace(/^(search (?:.+? )?for|find|look for) (\d{1,2}|[a-z-]+) (?=(?:[^,]+ )?(?:videos?|results?|links?|articles?)\b)/i,
+      (match, verb, quantity) => {
+        limit = linkCount(quantity);
+        return limit === undefined ? match : verb + " ";
+      });
+  }
   if (!source && !/\b(them|those|these|results|this page)\b/i.test(clause[2])) return;
   const steps = source ? directSteps(source, previous) : [];
   if (!steps || (source && (steps.length !== 1 || steps[0].kind !== "browser" || steps[0].target === "default"))) return;
   const name = normalize(destination[2]).replace(/ (?:sheet|spreadsheet|workbook|file)$/, "");
-  const matches = apps.filter(app => !app.browser && appNames(app.name).includes(name));
+  const destinations = apps.filter(app => !app.browser);
+  let matches = destinations.filter(app => appNames(app.name).includes(name));
+  const compact = compactLetters(name);
+  if (!matches.length && name !== compact && compact.length >= 4) {
+    matches = destinations.filter(app => appNames(app.name).some(alias => compactLetters(alias) === compact));
+  }
   if (matches.length !== 1) return { reply: "Name one installed app with access in Bob Master settings to open the table." };
   if (!source && (!previous || previous.target === "default")) return { reply: "Open or search a page with Bob first so I can verify its links." };
-  const limit = linkCount(clause[2]);
   if (typeof limit === "number" && (limit < 1 || limit > 50)) return { reply: "Choose between 1 and 50 links." };
   return { steps: [...steps, { kind: "exportLinks", target: matches[0].id, goal: text, ...(limit ? { limit } : {}) }] };
 }
@@ -433,7 +497,8 @@ export async function resolveMasterRequest(
     ? app.active || app.id === lastApp || appNames(app.name).some(name => command.includes(name))
     : config.allowedApps.includes(app.id));
   const allowedApps = config.allowAllApps ? desktopApps.map(app => app.id) : config.allowedApps;
-  const collection = resultExport(text, desktopApps, lastBrowser ?? prior);
+  const destinations = config.allowAllApps ? apps : desktopApps;
+  const collection = resultExport(text, destinations, lastBrowser ?? prior);
   if (collection) return collection;
   const target = desktopTarget(text, desktopApps, lastApp);
   const browser = desktopApps.find(app => app.id === target)?.browser;
@@ -446,7 +511,8 @@ export async function resolveMasterRequest(
   if (target && /^read (?:the )?visible text (?:in|on) /i.test(text)) return { steps: [{ kind: "readWindow", target }] };
   if (target && !steps?.some(step => step.kind === "inbox" || step.kind === "shortcut" || step.kind === "bob")) {
     if (config.planner.provider === "local") return { reply: "Choose a planning model in Settings → Bob Master to work inside apps." };
-    return { steps: [{ kind: "operate", target, goal: text }] };
+    const route = savedRoute(text, target, config.workflows);
+    return { steps: [route ?? { kind: "operate", target, goal: text }] };
   }
   if (steps && (!previous || steps.every(step => step.kind === "open" || step.kind === "browser"))) {
     for (const step of steps) {

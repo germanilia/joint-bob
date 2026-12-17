@@ -16,7 +16,12 @@ struct DesktopApp: Encodable {
     static func mentioned(_ name: String, in text: String) -> Bool {
         if text.localizedCaseInsensitiveContains(name) { return true }
         guard let short = name.split(separator: " ").last, short.count >= 3 else { return false }
-        return text.localizedCaseInsensitiveContains(String(short))
+        if text.localizedCaseInsensitiveContains(String(short)) { return true }
+        // Keep a candidate for export when typing doubled a letter in the app name.
+        let compact = text.replacingOccurrences(of: #"(?i)(\p{L})\1+"#, with: "$1", options: .regularExpression)
+        guard compact != text else { return false }
+        let alias = String(short).replacingOccurrences(of: #"(?i)(\p{L})\1+"#, with: "$1", options: .regularExpression)
+        return compact.localizedCaseInsensitiveContains(alias)
     }
 
     private static func installedApps(in text: String) -> [URL] {
@@ -102,11 +107,14 @@ struct Interaction: Encodable {
         let kind, label: String
         let changed: Bool
         var newLabel: String? = nil
+        var verifiedInput: String? = nil
     }
     let target, goal, plannerKey: String
     let history: [MasterRequest.Message]
     let controls: [AppControl]
     let completed: [Attempt]
+    let replayed: Bool
+    let newVisibleText: [String]
 }
 
 struct AppDecision: Decodable {
@@ -358,6 +366,9 @@ extension Desktop {
             let changed = verified || !CFEqual(current.window, next.window) || next.controls != (before ?? current).controls
             if changed || delay == 900 {
                 var attempt = Interaction.Attempt(kind: decision.kind, label: control.label, changed: changed)
+                if decision.kind == "set", let value = decision.value, goal.contains(value) {
+                    attempt.verifiedInput = value
+                }
                 if decision.kind == "press", let i = next.elements.firstIndex(where: { CFEqual($0, element) }),
                    next.controls[i].label != control.label {
                     attempt.newLabel = next.controls[i].label
@@ -408,6 +419,7 @@ extension Desktop {
         defer { if !Task.isCancelled { bridge.discardPrepared() } }
         try await openForTask(target)
         var snapshot = try await observe(target)
+        let initialLabels = Set(snapshot.controls.map(\.label))
         var completed: [Interaction.Attempt] = [], route: [RouteAction] = []
         var inputs = Set<String>(), replay = task.route ?? []
         let appName = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target)?.deletingPathExtension().lastPathComponent
@@ -424,7 +436,10 @@ extension Desktop {
                 replay.removeAll()
                 progress("Checking \(target) · \(snapshot.controls.count) controls…")
                 let interaction = Interaction(visual: visual, appName: appName, target: target, goal: goal, plannerKey: key, history: history,
-                                              controls: snapshot.controls, completed: completed)
+                                              controls: snapshot.controls, completed: completed, replayed: route == task.route,
+                                              newVisibleText: snapshot.controls.filter {
+                                                  $0.role == "AXStaticText" && !initialLabels.contains($0.label)
+                                              }.map(\.label))
                 let response = try await bridge.request(.init(op: "interact", interaction: interaction))
                 try Task.checkCancellation()
                 guard let choice = response.decision else { throw MasterError("No action returned.") }

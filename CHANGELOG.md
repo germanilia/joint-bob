@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.378.43 — 2026-12-17
+
+- Paste a command into Bob Master with Command-V or the Paste button.
+- Save a search and spreadsheet export as one workflow. Run it again with a new topic. Bob checks current links, filters off-site ads from YouTube results and can select matching titles in one decision request.
+- Reuse saved app controls for a repeated request with a different field value. Bob checks each control and requires evidence before confirming the result.
+
 ## 2.378.42 — 2026-12-17
 
 - Bob Master keeps descriptive titles when a badge and title share a link. For a requested number of rows it sends numbered titles to the planner and checks the returned choices against the page.
