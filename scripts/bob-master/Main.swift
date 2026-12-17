@@ -19,6 +19,7 @@ import UniformTypeIdentifiers
     @Published var typing = false
     @Published var muted = false
     @Published var busy = false
+    @Published private(set) var pauseReason: String?
     @Published var pending: Step?
     @Published var voiceEnabled = false
     @Published var workflowName = ""
@@ -142,7 +143,7 @@ import UniformTypeIdentifiers
 
     private func desktop(_ config: MasterConfig?) -> Desktop {
         Desktop(bobURL: bobURL, allowedApps: config?.allowedApps ?? [], allowAllApps: config?.allowAllApps == true,
-                readInbox: config?.readInbox == true, useVisibleOutlook: approvals.contains(.visibleOutlook))
+                readInbox: config?.readInbox == true, useVisibleOutlook: approvals.contains(.visibleOutlook), handoff: checkpoint)
     }
 
     private func saveTurn(_ entry: MasterTurn) {
@@ -154,7 +155,33 @@ import UniformTypeIdentifiers
         }
     }
 
+    func mouseTakeover() {
+        guard busy, pending == nil, pauseReason == nil else { return }
+        pauseReason = "Mouse control is yours. Resume when ready."
+    }
+
+    func resumeAutomation() { pauseReason = nil }
+
+    @discardableResult func checkpoint(_ signIn: Bool) async throws -> Bool {
+        try Task.checkCancellation()
+        if signIn {
+            if conversation || recording { muted = true; stopVoice() }
+            pauseReason = "Sign in directly in the app, then resume. Keep passwords out of Bob."
+        }
+        let paused = pauseReason != nil
+        while pauseReason != nil { try await Task.sleep(for: .milliseconds(80)) }
+        try Task.checkCancellation()
+        return paused
+    }
+
     private func handle(_ text: String) async {
+        let mouse = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel]) { [weak self] event in
+            if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) {
+                self?.mouseTakeover()
+            }
+        }
+        defer { if let mouse { NSEvent.removeMonitor(mouse) } }
+
         let started = Date()
         var entry = MasterTurn(sessionId: callId, request: text, planner: plannerLabel)
         var lines: [String] = []
@@ -163,7 +190,7 @@ import UniformTypeIdentifiers
             entry.durationMs = max(0, Int(Date().timeIntervalSince(started) * 1000))
             entry.result = privateOutput ? "Private window or inbox output omitted." : String(lines.joined(separator: "\n").prefix(6000))
             saveTurn(entry)
-            if !Task.isCancelled { turn = nil; busy = false }
+            if !Task.isCancelled { turn = nil; busy = false; pauseReason = nil }
         }
         do {
             let apps = await DesktopApp.available(config, text: text, lastApp: lastApp)
@@ -184,6 +211,7 @@ import UniformTypeIdentifiers
                 pageLinks.removeAll()
             }, onProgress: { if !Task.isCancelled { status = $0 } })
             try Task.checkCancellation()
+            try await checkpoint(false)
             plannerLabel = response.config?.planner ?? "Built-in commands"
             entry.planner = plannerLabel
             let desktop = self.desktop(response.config)
@@ -201,6 +229,8 @@ import UniformTypeIdentifiers
                         status = "Finding links on the requested page…"
                         page.goal = step.goal
                         page.limit = step.limit
+                        page.includeViews = step.includeViews
+                        page.rankByViews = step.rankByViews
                         let (_, links) = try await desktop.readPage(page, exporting: true, config: response.config, bridge: bridge, approve: approve)
                         try Task.checkCancellation()
                         pageLinks = links
@@ -229,7 +259,7 @@ import UniformTypeIdentifiers
                         lines.append(reply)
                     }
                 }
-                try Task.checkCancellation()
+                try await checkpoint(false)
                 result = lines.joined(separator: "\n")
             }
             try Task.checkCancellation()
@@ -287,7 +317,7 @@ import UniformTypeIdentifiers
     }
 
     private func approve(_ step: Step) async -> Bool {
-        if Task.isCancelled { return false }
+        do { try await checkpoint(false) } catch { return false }
         if !approvals.contains(step) {
             let allowed = await withCheckedContinuation { continuation in
                 approval = continuation
@@ -322,6 +352,7 @@ import UniformTypeIdentifiers
         turn?.cancel()
         turn = nil
         busy = false
+        pauseReason = nil
         resolveApproval(false)
         speaker.stopSpeaking(at: .immediate)
         status = "Stopped"
@@ -543,6 +574,10 @@ import UniformTypeIdentifiers
     }
 
     func acceptSpeech(_ text: String) {
+        if pauseReason != nil {
+            if VoiceCommand(text) == .end || VoiceCommand(text) == .interrupt { kill() }
+            return
+        }
         let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !phrase.isEmpty, phrase != words else { return }
         if guardingPlayback {
@@ -704,7 +739,13 @@ import UniformTypeIdentifiers
                 Text(model.permissionStatus).font(.caption).foregroundStyle(.secondary)
                 Button("Request Accessibility", action: model.requestAccessibility)
             }
-            if let pending = model.pending {
+            if let reason = model.pauseReason {
+                Text(reason).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Cancel", action: model.kill)
+                    Button("Resume", action: model.resumeAutomation)
+                }
+            } else if let pending = model.pending {
                 VStack(spacing: 6) {
                     Text(pending.approvalQuestion)
                         .fontWeight(.semibold)
@@ -824,6 +865,11 @@ import UniformTypeIdentifiers
     private func setup() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = "Bob"
+        let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+        icon.size = NSSize(width: 18, height: 18)
+        item.button?.image = icon
+        item.button?.imagePosition = .imageLeading
+        item.button?.toolTip = "Bob Master"
         let menu = NSMenu()
         menu.addItem(withTitle: "Bob Master v\(release)", action: nil, keyEquivalent: "")
         menu.addItem(.separator())
@@ -961,12 +1007,28 @@ import UniformTypeIdentifiers
     @MainActor private static func testOverlay() async {
         let bridge = MasterBridge(node: "/bin/false", script: "", dataDirectory: "")
         let model = MasterModel(bridge: bridge, bobURL: URL(string: "http://localhost")!)
+        model.busy = true
+        model.mouseTakeover()
+        var acted = false
+        let waiting = Task { @MainActor in try await model.checkpoint(false); acted = true }
+        try! await Task.sleep(for: .milliseconds(150))
+        precondition(!acted && model.pauseReason != nil)
+        model.resumeAutomation()
+        try! await waiting.value
+        precondition(acted)
+        let signIn = Task { @MainActor in try await model.checkpoint(true) }
+        try! await Task.sleep(for: .milliseconds(150))
+        precondition(model.pauseReason != nil)
+        signIn.cancel()
+        model.kill()
+        do { _ = try await signIn.value; preconditionFailure("Cancelled handoff continued") } catch {}
         var closed = false
         let window = VoiceOverlayWindow(model: model) { closed = true }
         window.alphaValue = 0
         window.orderFrontRegardless()
         try! await Task.sleep(for: .milliseconds(350))
         let initial = window.frame
+        precondition(window.styleMask.contains(.nonactivatingPanel))
         precondition(window.isMovableByWindowBackground && initial.height > 70)
         model.draft = "I want you to open my Safari browser and navigate to YouTube"
         model.result = String(repeating: "A longer reply needs to wrap above the voice controls. ", count: 4)

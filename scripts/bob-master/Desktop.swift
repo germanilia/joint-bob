@@ -21,6 +21,8 @@ struct Step: Codable, Equatable {
     }
     var goal: String? = nil
     var limit: Int? = nil
+    var includeViews: Bool? = nil
+    var rankByViews: Bool? = nil
     var route: [RouteAction]? = nil
     var unread: Bool? = nil
     var browser: Browser? = nil
@@ -87,6 +89,8 @@ struct SavedApprovals {
     func reset() { defaults.removeObject(forKey: key) }
 }
 
+struct PasswordRequired: Error {}
+
 @MainActor struct Desktop {
     let bobURL: URL
     let allowedApps: [String]
@@ -94,9 +98,32 @@ struct SavedApprovals {
     func permits(_ id: String) -> Bool { allowAllApps || allowedApps.contains(id) }
     var readInbox = false
     var useVisibleOutlook = false
+    var handoff: (@MainActor (Bool) async throws -> Bool)?
+
+    @discardableResult func checkpoint() async throws -> Bool {
+        try Task.checkCancellation()
+        let resumed = try await handoff?(false) ?? false
+        try Task.checkCancellation()
+        return resumed
+    }
+
+    // Retry only a read. Never replay a click, key or submission after a handoff.
+    func observeAfterSignIn<T>(_ read: () async throws -> T) async throws -> T {
+        while true {
+            try await checkpoint()
+            do {
+                let observation = try await read()
+                if try await checkpoint() { continue }
+                return observation
+            } catch is PasswordRequired {
+                guard let handoff else { throw MasterError("Sign in to the app before continuing.") }
+                _ = try await handoff(true)
+            }
+        }
+    }
 
     func execute(_ step: Step, approve: @MainActor (Step) async -> Bool) async throws -> String {
-        try Task.checkCancellation()
+        try await checkpoint()
         switch step.kind {
         case "open":
             return try await open(step.target)
@@ -252,11 +279,13 @@ struct SavedApprovals {
         }
     }
 
-    func attribute(_ element: AXUIElement, _ name: String) throws -> CFTypeRef? {
+    func attribute(_ element: AXUIElement, _ name: String, textAreaMetadata: Bool = false) throws -> CFTypeRef? {
         var value: CFTypeRef?
         switch AXUIElementCopyAttributeValue(element, name as CFString, &value) {
         case .success: return value
         case .noValue, .attributeUnsupported: return nil
+        // A plain NSTextView reports failure for its missing description and identifier.
+        case .failure where textAreaMetadata: return nil
         default: throw MasterError("Could not verify the app’s accessibility state. No further action was taken.")
         }
     }
@@ -362,7 +391,7 @@ struct SavedApprovals {
             let role = try attribute(element, kAXRoleAttribute) as? String
             guard role != "AXWebArea" else { throw MasterError("Use Joint Bob's managed browser for website actions.") }
             let subrole = try attribute(element, kAXSubroleAttribute) as? String
-            if subrole == "AXSecureTextField" || role == "AXSecureTextField" { continue }
+            if subrole == "AXSecureTextField" || role == "AXSecureTextField" { throw PasswordRequired() }
             let labels = try [kAXTitleAttribute, kAXIdentifierAttribute, kAXDescriptionAttribute].compactMap { try attribute(element, $0) as? String }
             if labels.contains(where: { $0.localizedCaseInsensitiveContains("password") }) { continue }
             for name in names where labels.contains(name) {
@@ -377,9 +406,11 @@ struct SavedApprovals {
     private func accessibility(_ step: Step, approve: @MainActor (Step) async -> Bool) async throws -> String {
         guard !Step.Browser.supports(step.target) else { throw MasterError("Use a native toolbar or menu command for this browser.") }
         guard let control = step.control, !control.isEmpty else { throw MasterError("An exact control name is required.") }
-        let window = try window(for: step.target)
         let names = Array(Set([control, step.ifMissing].compactMap { $0 }))
-        let found = try controls(in: window, named: names)
+        let (window, found) = try await observeAfterSignIn {
+            let window = try self.window(for: step.target)
+            return (window, try controls(in: window, named: names))
+        }
         if let condition = step.ifMissing, found[condition] != nil { return "Skipped because \(condition) is already visible." }
         guard let element = found[control] else { throw MasterError("Could not find \(control) in the focused window.") }
         if step.kind == "expect" {
@@ -390,9 +421,11 @@ struct SavedApprovals {
         }
         guard await approve(step) else { throw CancellationError() }
         try Task.checkCancellation()
-        let currentWindow = try self.window(for: step.target)
+        let (currentWindow, matches) = try await observeAfterSignIn {
+            let current = try self.window(for: step.target)
+            return (current, try controls(in: current, named: names))
+        }
         guard CFEqual(window, currentWindow) else { throw MasterError("The target changed after approval. Ask again.") }
-        let matches = try controls(in: currentWindow, named: names)
         if let condition = step.ifMissing, matches[condition] != nil { return "Skipped because \(condition) is already visible." }
         guard let current = matches[control], CFEqual(element, current) else {
             throw MasterError("The target changed after approval. Ask again.")

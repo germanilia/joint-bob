@@ -237,10 +237,14 @@ test("spoken app commands skip workflow ranking and task planning, even with con
   ] });
   const chrome = { id: "com.google.Chrome", name: "Google Chrome", active: true, browser: true };
   const excel = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
-  const all = [chrome, excel, ...apps];
+  const messenger = { id: "net.whatsapp.WhatsApp", name: "WhatsApp", active: false };
+  const all = [chrome, excel, messenger, ...apps];
   for (const [goal, app] of [
     ["So inside the open chrome click on my user area Gilman the one with the dog symbol on it", chrome],
     ["Open Excel for me and add a column", excel],
+    ["Use the WhatsApp app to read the messages in Work Notes", messenger],
+    ["Send a message to Work Notes using the WhatsApp app", messenger],
+    ["In WhatsApp, send Hello to Work Notes", messenger],
     ["Inside the open Sketch Book, press New Layer", apps[0]],
   ] as const) {
     const result = await resolveMasterRequest(goal, config, [], noModels, undefined, undefined, all);

@@ -6,7 +6,7 @@ final class VoiceOverlayWindow: NSPanel {
     private var dismiss: (() -> Void)?
 
     convenience init(model: MasterModel, dismiss: @escaping () -> Void) {
-        self.init(contentRect: NSRect(x: 0, y: 0, width: 392, height: 128), styleMask: .borderless,
+        self.init(contentRect: NSRect(x: 0, y: 0, width: 392, height: 128), styleMask: [.borderless, .nonactivatingPanel],
                   backing: .buffered, defer: false)
         self.dismiss = dismiss
         isMovableByWindowBackground = true

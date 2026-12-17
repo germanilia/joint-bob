@@ -86,7 +86,28 @@ extension Desktop {
         page.setAccessibilityChildren([title, count, privateField, nested, link])
         window.contentView!.addSubview(page)
         let root = AXUIElementCreateApplication(getpid())
-        let snapshot = try await desktop.pageText(root, destination: url)
+        let password = NSSecureTextField()
+        page.setAccessibilityURL(URL(string: "https://login.example/")!)
+        page.addSubview(password)
+        page.setAccessibilityChildren([title, password, link])
+        var signedIn = false
+        var gated = desktop
+        gated.handoff = { needsUser in
+            if needsUser {
+                signedIn = true
+                password.removeFromSuperview()
+                page.setAccessibilityURL(url)
+                page.setAccessibilityChildren([title, count, privateField, nested, link])
+            }
+            return needsUser
+        }
+        var checks = 0, observations = 0
+        var interrupted = desktop
+        interrupted.handoff = { _ in checks += 1; return checks == 2 }
+        let fresh = try await interrupted.observeAfterSignIn { observations += 1; return observations }
+        precondition(fresh == 2, "Reused the screen from before mouse takeover")
+        let snapshot = try await gated.pageText(root, destination: url)
+        precondition(signedIn, "Page read without a password handoff")
         precondition(snapshot?.lines == ["Orchids", "42 results", "Orchid guide"], "Wrong text \(String(describing: snapshot))")
         let wrong = try await desktop.pageText(root, destination: URL(string: "https://unfamiliar.example/search?q=other")!)
         precondition(wrong == nil)
@@ -118,6 +139,30 @@ extension Desktop {
         guard duplicate.links.count == 1, duplicate.links.first?.title == "Orchid care tutorial" else {
             throw MasterError("Lost the result title to a thumbnail")
         }
+        scoped.append("123M views", address: nil)
+        precondition(scoped.links.first?.views == nil)
+        var ranked = PageExcerpt(resultHost: "catalog.example", collectViews: true)
+        ranked.append("Forest", address: "https://catalog.example/forest")
+        ranked.append("5:34", address: nil)
+        ranked.append("810K", address: nil)
+        ranked.append("Sea", address: "https://catalog.example/sea")
+        ranked.append("1.2M views", address: nil)
+        ranked.append("Unknown 999M views", address: "https://catalog.example/unknown")
+        ranked.append("3 years ago", address: nil)
+        let ordered = ranked.withViews(ranked: true)
+        precondition(ordered.links.map(\.title) == ["Sea", "Forest"])
+        precondition(ordered.links.map(\.views) == ["1.2M", "810K"])
+        precondition((try? ordered.selected([0, 1], limit: 3)) == nil)
+        let counted = try LinkWorkbook.write(ordered.links, in: draft.deletingLastPathComponent())
+        print("Counts: \(counted.lastPathComponent)")
+        var videos = PageExcerpt(resultHost: "www.youtube.com", collectViews: true)
+        videos.append("Forest", address: "https://www.youtube.com/watch?v=abc&list=related")
+        videos.append("1,201 views", address: nil)
+        videos.append("Forest", address: "https://www.youtube.com/shorts/abc")
+        videos.append("Channel", address: "https://www.youtube.com/@abc")
+        videos.append("3M", address: nil)
+        let matching = try await videos.withViews(ranked: true).selectLinks(goal: "top video", count: 1, key: "", bridge: bridge)
+        precondition(matching.count == 1 && matching.first?.views == "1,201")
         var results = PageExcerpt()
         results.append("Home", address: "https://site.example/")
         for i in 1...12 {
@@ -238,6 +283,11 @@ extension Desktop {
             return true
         }
         precondition(approvals == 2 && toggle.state == .on && writes == 2)
+        let composer = NSTextView(frame: NSRect(x: 0, y: 0, width: 180, height: 20))
+        window.contentView!.addSubview(composer)
+        let draft = try await run("In \(appName), type a message Hello")
+        precondition(composer.string == "Hello" && draft.route == nil)
+        composer.removeFromSuperview()
         try await verifySections()
         try await verifyPage()
         try await verifyBrowser()

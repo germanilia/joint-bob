@@ -13,18 +13,20 @@ enum LinkWorkbook {
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
     }
 
-    private static func row(_ number: Int, _ title: String, _ address: String) -> String {
-        """
+    private static func row(_ number: Int, _ title: String, _ address: String, _ views: String?) -> String {
+        let extra = views.map { "<c r=\"C\(number)\" t=\"inlineStr\"><is><t>\(escape($0))</t></is></c>" } ?? ""
+        return """
         <row r="\(number)"><c r="A\(number)" t="inlineStr"><is><t>\(escape(title))</t></is></c>
-        <c r="B\(number)" t="inlineStr"><is><t>\(escape(address))</t></is></c></row>
+        <c r="B\(number)" t="inlineStr"><is><t>\(escape(address))</t></is></c>\(extra)</row>
         """
     }
 
     private static func parts(_ links: [PageExcerpt.Link]) -> [String: String] {
-        var rows = row(1, "Title", "URL"), cells = "", targets = ""
+        let counted = !links.isEmpty && links.allSatisfy { $0.views != nil }
+        var rows = row(1, "Title", "URL", counted ? "Views" : nil), cells = "", targets = ""
         for (i, link) in links.enumerated() {
             let address = link.url.absoluteString
-            rows += row(i + 2, link.title, address)
+            rows += row(i + 2, link.title, address, counted ? link.views : nil)
             cells += #"<hyperlink ref="B\#(i + 2)" r:id="link\#(i)"/>"#
             targets += #"<Relationship Id="link\#(i)" Type="\#(relNS)/hyperlink" Target="\#(escape(address))" TargetMode="External"/>"#
         }
@@ -46,7 +48,7 @@ enum LinkWorkbook {
             """,
             "xl/worksheets/sheet1.xml": """
             <worksheet xmlns="\(sheetNS)" xmlns:r="\(relNS)"><cols><col min="1" max="1" width="65" customWidth="1"/>
-            <col min="2" max="2" width="56" customWidth="1"/></cols><sheetData>\(rows)</sheetData><hyperlinks>\(cells)</hyperlinks></worksheet>
+            <col min="2" max="2" width="56" customWidth="1"/><col min="3" max="3" width="18" customWidth="1"/></cols><sheetData>\(rows)</sheetData><hyperlinks>\(cells)</hyperlinks></worksheet>
             """,
             "xl/worksheets/_rels/sheet1.xml.rels": """
             <Relationships xmlns="\(packageNS)/relationships">\(targets)</Relationships>

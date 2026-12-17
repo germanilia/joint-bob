@@ -6,21 +6,76 @@ struct PageExcerpt {
     struct Link {
         let title: String
         let url: URL
+        var views: String?
+        var viewCount: Double? {
+            guard let views else { return nil }
+            let units: [Character: Double] = ["K": 1e3, "M": 1e6, "B": 1e9]
+            let value = views.replacingOccurrences(of: ",", with: "")
+            if let suffix = value.last, let unit = units[suffix] {
+                return Double(value.dropLast()).map { $0 * unit }
+            }
+            return Double(value)
+        }
     }
-    var resultHost: String?
+    private var pendingVideo: Int?
+    private let resultHost: String?
+    private let collectViews: Bool
+    private var videoIndices: [String: Int] = [:]
+    init(resultHost: String? = nil, collectViews: Bool = false) {
+        self.resultHost = resultHost
+        self.collectViews = collectViews
+    }
+
+    // Count metadata is separate from the title, which can itself claim any number of views.
+    private static func views(in text: String) -> String? {
+        let explicit = #/(?i)([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?[KMB]?)\s+views?\b/#
+        if let count = text.prefixMatch(of: explicit)?.1 { return count.uppercased() }
+        return text.wholeMatch(of: #/([0-9]+(?:\.[0-9]+)?[KMB])/#).map { String($0.1) }
+    }
+
+    private func videoID(_ url: URL) -> String? {
+        if url.path == "/watch" {
+            return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "v" }?.value
+        }
+        return url.path.hasPrefix("/shorts/") ? url.lastPathComponent : nil
+    }
+
+    func withViews(ranked: Bool) -> PageExcerpt {
+        var result = self
+        result.pendingVideo = nil
+        result.links = links.filter { $0.viewCount != nil }
+        if ranked { result.links.sort { $0.viewCount! > $1.viewCount! } }
+        return result
+    }
+
     var lines: [String] = []
     var links: [Link] = []
 
     mutating func append(_ text: String, address: String?) {
         if lines.count < 120 && text != lines.last { lines.append(text) }
+        if address == nil, let index = pendingVideo, let count = Self.views(in: text) {
+            links[index].views = count
+            pendingVideo = nil
+        }
         guard links.count < 120, let address, address.utf8.count <= 4096, let url = URL(string: address),
               ["https", "http"].contains(url.scheme), url.host != nil, url.user == nil, url.password == nil else { return }
         if let resultHost, url.host != resultHost || url.path.hasPrefix("/@") { return }
+        pendingVideo = nil
+        var duplicate = links.firstIndex { $0.url == url }
+        if collectViews && resultHost == "www.youtube.com" {
+            guard let id = videoID(url), !id.isEmpty else { return }
+            duplicate = videoIndices[id]
+            if duplicate == nil { videoIndices[id] = links.count }
+        }
         // A badge or thumbnail often precedes the title for the same destination.
-        if let index = links.firstIndex(where: { $0.url == url }) {
-            if text.count > links[index].title.count { links[index] = Link(title: text, url: url) }
+        if let index = duplicate {
+            if text.count > links[index].title.count {
+                links[index] = Link(title: text, url: url, views: links[index].views)
+            }
+            if collectViews && links[index].views == nil { pendingVideo = index }
             return
         }
+        if collectViews { pendingVideo = links.count }
         links.append(Link(title: text, url: url))
     }
 
@@ -38,6 +93,10 @@ struct PageExcerpt {
     @MainActor func selectLinks(goal: String, count: Int?, key: String, bridge: MasterBridge) async throws -> [Link] {
         guard !links.isEmpty else { throw MasterError("No links on this page yet.") }
         if let count, links.count < count { throw MasterError("Only \(links.count) links available. Load more results or request fewer.") }
+        // YouTube already ranked the search. Titles alone cannot establish view counts.
+        if collectViews && resultHost == "www.youtube.com" {
+            return Array(links.prefix(count ?? 50))
+        }
         let response = try await bridge.request(.init(op: "selectLinks", text: goal, plannerKey: key,
                                                       linkTitles: links.map(\.title), limit: count))
         return try selected(response.linkIndices, limit: count)
@@ -50,9 +109,12 @@ struct PageExcerpt {
     }
 
     static func writeTable(_ links: [Link], in directory: URL) throws -> URL {
-        let rows = links.map { field($0.title) + "," + field($0.url.absoluteString) }
+        let counted = !links.isEmpty && links.allSatisfy { $0.views != nil }
+        let rows = links.map { link in
+            field(link.title) + "," + field(link.url.absoluteString) + (counted ? "," + field(link.views!) : "")
+        }
         let file = directory.appendingPathComponent("Bob Links \(UUID().uuidString.prefix(8)).csv")
-        let csv = "\u{feff}Title,URL\r\n" + rows.joined(separator: "\r\n") + "\r\n"
+        let csv = "\u{feff}Title,URL" + (counted ? ",Views" : "") + "\r\n" + rows.joined(separator: "\r\n") + "\r\n"
         try Data(csv.utf8).write(to: file, options: .withoutOverwriting)
         return file
     }
@@ -65,7 +127,13 @@ extension Desktop {
     }
 
     // Read one top-level document in tree order. Never inspect frames, field values or browser chrome.
-    func pageText(_ app: AXUIElement, destination: URL) async throws -> PageExcerpt? {
+    func pageText(_ app: AXUIElement, destination: URL, includeViews: Bool = false) async throws -> PageExcerpt? {
+        try await observeAfterSignIn {
+            try await readDocument(app, destination: destination, includeViews: includeViews)
+        }
+    }
+
+    private func readDocument(_ app: AXUIElement, destination: URL, includeViews: Bool) async throws -> PageExcerpt? {
         guard let focused = try attribute(app, kAXFocusedWindowAttribute),
               CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
         let window = unsafeBitCast(focused, to: AXUIElement.self)
@@ -73,7 +141,8 @@ extension Desktop {
         var stack = [window], document: AXUIElement?
         // Site searches return items on that site. General web searches can link anywhere.
         let host = Self.searchSite(destination) == "YouTube" ? destination.host : nil
-        var excerpt = PageExcerpt(resultHost: host)
+        var excerpt = PageExcerpt(resultHost: host, collectViews: includeViews)
+        var requested = false
         for index in 0..<2400 {
             try Task.checkCancellation()
             guard let node = stack.popLast(), excerpt.links.count < 120, ContinuousClock.now < deadline else { break }
@@ -82,25 +151,32 @@ extension Desktop {
                   try attribute(node, "AXHidden") as? Bool != true else { continue }
             if role == "AXWebArea" {
                 if document != nil { continue }
-                guard try pageAddress(node) == destination.absoluteString,
-                      try attribute(node, "AXLoaded") as? Bool != false else { return nil }
+                // On redirect, inspect roles for a password prompt only. Never read other page text.
+                requested = try pageAddress(node) == destination.absoluteString && attribute(node, "AXLoaded") as? Bool != false
                 document = node
                 stack.removeAll()
             }
-            if ["AXTextField", "AXTextArea", "AXComboBox", "AXSecureTextField", "AXSearchField"].contains(role) { continue }
-            if document != nil && ["AXStaticText", "AXHeading", "AXLink"].contains(role) {
+            if role == "AXSecureTextField" { throw PasswordRequired() }
+            if ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role) {
+                if try attribute(node, kAXSubroleAttribute) as? String == "AXSecureTextField" { throw PasswordRequired() }
+                continue
+            }
+            if requested && ["AXStaticText", "AXHeading", "AXLink"].contains(role) {
                 let value = role == "AXStaticText" ? try attribute(node, kAXValueAttribute) as? String : nil
                 let label = try value ?? attribute(node, kAXTitleAttribute) as? String ?? attribute(node, kAXDescriptionAttribute) as? String
                 if let text = label?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
                    text.utf16.count <= 500, !AppControl.sensitive([text]) {
-                    excerpt.append(text, address: role == "AXLink" ? try pageAddress(node) : nil)
+                    let address = role == "AXLink" ? try pageAddress(node) : nil
+                    if includeViews, let address, let url = URL(string: address), host != nil,
+                       url.path != "/watch" && !url.path.hasPrefix("/shorts/") { continue }
+                    excerpt.append(text, address: address)
                 }
             }
             if let children = try attribute(node, kAXChildrenAttribute) as? [AXUIElement] {
                 stack.append(contentsOf: children.prefix(2400 - stack.count).reversed())
             }
         }
-        guard let document, !excerpt.lines.isEmpty, let current = try attribute(app, kAXFocusedWindowAttribute),
+        guard requested, let document, !excerpt.lines.isEmpty, let current = try attribute(app, kAXFocusedWindowAttribute),
               CFEqual(current, window), try pageAddress(document) == destination.absoluteString else { return nil }
         return excerpt
     }
@@ -126,7 +202,13 @@ extension Desktop {
         let delays = [0, 200, 450, 800, 1200]
         for delay in delays {
             try await Task.sleep(for: .milliseconds(delay))
-            if let excerpt = try await pageText(app, destination: url) {
+            if var excerpt = try await pageText(app, destination: url, includeViews: step.includeViews == true) {
+                if step.includeViews == true {
+                    excerpt = excerpt.withViews(ranked: step.rankByViews == true)
+                    if excerpt.links.count < (step.limit ?? 1) && delay == delays.last {
+                        throw MasterError("Only \(excerpt.links.count) results have readable view counts. Load more results or ask for fewer.")
+                    }
+                }
                 if exporting {
                     if excerpt.links.count < (step.limit ?? 1), delay != delays.last { continue }
                     return ("", try await excerpt.selectLinks(goal: goal, count: step.limit, key: key, bridge: bridge))
@@ -151,15 +233,19 @@ extension Desktop {
             NSWorkspace.shared.urlsForApplications(toOpen: type).contains { Bundle(url: $0)?.bundleIdentifier == target }
         } ?? false
         let format = workbook ? "XLSX" : "CSV"
+        let preview = links.map { link in
+            link.title + (link.views.map { " · " + $0 + " views" } ?? "") + " · " + link.url.absoluteString
+        }.joined(separator: "\n")
         let consent = Step(kind: "exportLinks", target: target, control: "\(name) · \(format)",
-                           value: links.map { $0.title + " · " + $0.url.absoluteString }.joined(separator: "\n"), ifMissing: nil)
+                           value: preview, ifMissing: nil)
         guard await approve(consent) else { throw CancellationError() }
         let latest = try await bridge.request(.init(op: "config"))
         guard latest.config?.permits(target) == true else { throw MasterError("App access was revoked.") }
         try Task.checkCancellation()
+        try await checkpoint()
         let downloads = try FileManager.default.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         let file = try workbook ? LinkWorkbook.write(links, in: downloads) : PageExcerpt.writeTable(links, in: downloads)
-        try Task.checkCancellation()
+        try await checkpoint()
         do {
             let opened = try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: .init())
             guard opened.bundleIdentifier == target else { throw MasterError("Unexpected application.") }

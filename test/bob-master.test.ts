@@ -441,3 +441,21 @@ test("export wording and quantities stay out of the search query", async () => {
     assert.deepEqual(result.steps?.[1], { kind: "exportLinks", target: app.id, goal: text, ...(limit ? { limit } : {}) }, text);
   }
 });
+
+test("spoken popularity exports keep the topic, count and columns separate", async () => {
+  const app = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
+  for (const [text, query, count, ranked] of [
+    ["So I need you to go to YouTube and search for cat videos take the most popular 10 and put them inside an Excel sheet with links to them and view counter", "cat+videos", 10, true],
+    ["Please search YouTube for sailing, take the top five by views and put them in Excel with links and view counts", "sailing", 5, true],
+    ["Search YouTube for origami and save the first 3 videos to Excel with their view counts", "origami", 3, false],
+    ["Search YouTube for street food and export the ten most viewed videos to Excel", "street+food", 10, true],
+  ] as const) {
+    const plan = await resolveMasterRequest(text, withModels, [], noModels, undefined, undefined, [app]);
+    assert.equal(plan.steps?.[0].target, "https://www.youtube.com/results?search_query=" + query + (ranked ? "&sp=CAM%253D" : ""), text);
+    assert.deepEqual(plan.steps?.[1], { kind: "exportLinks", target: app.id, limit: count, goal: plan.steps?.[1].goal,
+      includeViews: true, ...(ranked ? { rankByViews: true } : {}) });
+    const saved = rememberMasterWorkflow(withModels, "video research", plan.steps!);
+    const next = await resolveMasterRequest("Run video research with Glass & steel", saved, [], noModels);
+    assert.equal(next.steps?.[0].target, "https://www.youtube.com/results?search_query=Glass+%26+steel" + (ranked ? "&sp=CAM%253D" : ""));
+  }
+});

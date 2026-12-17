@@ -78,6 +78,8 @@ struct AppControl: Encodable, Equatable {
     let actions: [String]
     let state: String?
 
+    static let unlabeledArea = "Unlabeled text area"
+
     static let commands = ["press": "AXPress", "confirm": "AXConfirm", "showMenu": "AXShowMenu",
                            "increment": "AXIncrement", "decrement": "AXDecrement",
                            "scrollDown": "AXScrollDownByPage", "scrollUp": "AXScrollUpByPage"]
@@ -157,7 +159,10 @@ extension Desktop {
 
     private func describe(_ item: AXUIElement, role: String, section: String? = nil) throws -> AppControl? {
         var labels = try [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXIdentifierAttribute]
-            .compactMap { try attribute(item, $0) as? String }.filter { !$0.isEmpty }
+            .compactMap { key -> String? in
+                let metadata = role == "AXTextArea" && [kAXDescriptionAttribute, kAXIdentifierAttribute].contains(key)
+                return try attribute(item, key, textAreaMetadata: metadata) as? String
+            }.filter { !$0.isEmpty }
         if ["AXTextField", "AXTextArea", "AXComboBox"].contains(role),
            let title = try attribute(item, kAXTitleUIElementAttribute), CFGetTypeID(title) == AXUIElementGetTypeID() {
             let linked = unsafeBitCast(title, to: AXUIElement.self)
@@ -172,6 +177,8 @@ extension Desktop {
         if role == "AXStaticText", let text = try attribute(item, kAXValueAttribute) as? String, !text.isEmpty {
             labels.insert(text, at: 0)
         }
+        let unlabeled = role == "AXTextArea" && labels.isEmpty
+        if unlabeled { labels.append(AppControl.unlabeledArea) }
         guard var label = labels.first, !AppControl.sensitive(labels) else { return nil }
         var actions: [String] = []
         var state: String?
@@ -181,7 +188,9 @@ extension Desktop {
                 actions = AppControl.commands.keys.filter { names.contains(AppControl.commands[$0]!) }.sorted()
             }
             if ["AXTextField", "AXTextArea", "AXComboBox"].contains(role), writable(item, kAXValueAttribute) {
-                actions.append("set")
+                if try !unlabeled || attribute(item, kAXValueAttribute) as? String == "" {
+                    actions.append("set")
+                }
             }
             if ["AXTextField", "AXTextArea", "AXComboBox", "AXList", "AXTable", "AXOutline"].contains(role),
                try attribute(item, kAXFocusedAttribute) as? Bool == true {
@@ -246,6 +255,10 @@ extension Desktop {
     }
 
     private func observe(_ target: String, menu: AXUIElement? = nil, visual: Bool = false) async throws -> AppWindow {
+        try await observeAfterSignIn { try await snapshot(target, menu: menu, visual: visual) }
+    }
+
+    private func snapshot(_ target: String, menu: AXUIElement?, visual: Bool) async throws -> AppWindow {
         let browser = Step.Browser.supports(target)
         if browser && visual { throw MasterError("Use a native browser menu or toolbar label. Page clicks and screenshots are disabled.") }
         let window = try window(for: target)
@@ -265,12 +278,11 @@ extension Desktop {
                 if visual { result.excluded.append(try bounds(item)) }
                 continue
             }
-            if browser && ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXLink"].contains(role) { continue }
-            if role == "AXSecureTextField" { result.visualAllowed = false; continue }
+            if role == "AXSecureTextField" { throw PasswordRequired() }
             if try attribute(item, kAXSubroleAttribute) as? String == "AXSecureTextField" {
-                result.visualAllowed = false
-                continue
+                throw PasswordRequired()
             }
+            if browser && ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXLink"].contains(role) { continue }
             if visual && ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) {
                 result.excluded.append(try bounds(item))
             }
@@ -312,6 +324,11 @@ extension Desktop {
         try Task.checkCancellation()
         switch decision.kind {
         case "set":
+            if try attribute(element, kAXRoleAttribute) as? String == "AXTextArea", writable(element, kAXFocusedAttribute) {
+                guard AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
+                    throw MasterError("Could not focus the text area.")
+                }
+            }
             guard let value = decision.value,
                   AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFString) == .success,
                   try attribute(element, kAXValueAttribute) as? String == value else {
@@ -349,6 +366,14 @@ extension Desktop {
         let current = try await observe(target, menu: snapshot.menu, visual: visual)
         guard CFEqual(snapshot.window, current.window), current.match(control, element: element) else {
             throw ObservationError.stale
+        }
+        if control.label.hasSuffix(AppControl.unlabeledArea) {
+            guard current.controls == snapshot.controls else { throw ObservationError.stale }
+            if decision.kind.hasSuffix("Key") {
+                guard let text = try attribute(element, kAXValueAttribute) as? String, !text.isEmpty, goal.contains(text) else {
+                    throw MasterError("Review the draft before sending. The text does not match your request.")
+                }
+            }
         }
         let label = snapshot.visualLabel(index)
         if decision.kind == "click", label?.matches(current.labels) != true {
@@ -395,7 +420,9 @@ extension Desktop {
     private func learn(_ task: Step, route: [RouteAction], inputs: Set<String>) -> Step {
         var learned = task
         learned.route = nil
-        guard !route.isEmpty, inputs.count <= 1, !route.contains(where: { $0.role == "VisibleText" }) else { return learned }
+        guard !route.isEmpty, inputs.count <= 1, !route.contains(where: {
+            $0.role == "VisibleText" || $0.label.hasSuffix(AppControl.unlabeledArea)
+        }) else { return learned }
         if let value = inputs.first {
             guard !value.isEmpty, task.goal?.contains(value) == true else { return learned }
             learned = Step(kind: task.kind, target: task.target, control: nil, value: value, ifMissing: nil, goal: task.goal)
@@ -425,7 +452,10 @@ extension Desktop {
         let appName = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target)?.deletingPathExtension().lastPathComponent
         var visual = false, refreshed = false
         while true {
-            try Task.checkCancellation()
+            if try await checkpoint() {
+                snapshot = try await observe(target, visual: visual)
+                replay.removeAll()
+            }
             let decision: AppDecision
             if let action = replay.first?.resolve(snapshot.controls, value: task.value) {
                 decision = action
@@ -441,7 +471,10 @@ extension Desktop {
                                                   $0.role == "AXStaticText" && !initialLabels.contains($0.label)
                                               }.map(\.label))
                 let response = try await bridge.request(.init(op: "interact", interaction: interaction))
-                try Task.checkCancellation()
+                if try await checkpoint() {
+                    snapshot = try await observe(target, visual: visual)
+                    continue
+                }
                 guard let choice = response.decision else { throw MasterError("No action returned.") }
                 decision = choice
             }

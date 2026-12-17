@@ -21,6 +21,14 @@ type Snapshot = {
 
 // Only the model is scripted. It must find each target in the latest real AX snapshot.
 function choose({ goal, controls, completed }: Snapshot) {
+  if (goal.includes("type a message")) {
+    const field = controls.find(c => c.label === "Unlabeled text area");
+    if (!field) return { kind: "blocked", reply: "Missing composer" };
+    if (!completed.length) return { kind: "set", index: field.index, value: "Hello" };
+    assert(!field.actions.includes("set"));
+    assert(field.actions.includes("returnKey"));
+    return { kind: "done", reply: "Verified" };
+  }
   if (goal.includes("Gilman")) {
     assert(!controls.some(c => c.actions.includes("set") || /Orchids|42 results|private field/.test(c.label)));
     const profile = controls.find(c => c.label === "Gilman");
@@ -105,6 +113,10 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
       assert.ok(filename);
       const workbook = join(resolveDataDirectory(), filename);
       const unzip = promisify(execFile);
+      const counted = /^Counts: (Bob Links [A-F0-9]+\.xlsx)$/m.exec(stdout)?.[1];
+      assert.ok(counted);
+      const result = await unzip("/usr/bin/unzip", ["-p", join(resolveDataDirectory(), counted), "xl/worksheets/sheet1.xml"]);
+      assert.match(result.stdout, /Views.*Sea.*1\.2M.*Forest.*810K/s);
       await unzip("/usr/bin/unzip", ["-t", workbook]);
       const { stdout: sheet } = await unzip("/usr/bin/unzip", ["-p", workbook, "xl/worksheets/sheet1.xml"]);
       const { stdout: urls } = await unzip("/usr/bin/unzip", ["-p", workbook, "xl/worksheets/_rels/sheet1.xml.rels"]);

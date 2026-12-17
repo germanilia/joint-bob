@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.378.45 — 2026-12-17
+
+- Bob Master pauses when you take the mouse or a secure field appears during inspection. Resume checks the screen again.
+- Export YouTube results to Excel with links and displayed view counts. Saved searches keep the sort order and columns when you change topics.
+- Identify Bob Master by its menu bar icon and name. Native app commands can now fill an empty, unlabeled text area after approval.
+
 ## 2.378.44 — 2026-12-17
 
 - Bob Master keeps the destination and count when you ask for a list of videos in a spreadsheet app.

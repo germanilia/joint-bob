@@ -34,7 +34,8 @@ const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("shortcut"), target: label }),
   browserStepSchema,
   desktopTaskSchema,
-  z.strictObject({ kind: z.literal("exportLinks"), target: bundleId, limit: z.int().min(1).max(50).optional(), goal: z.string().trim().min(1).max(6000) }),
+  z.strictObject({ kind: z.literal("exportLinks"), target: bundleId, includeViews: z.boolean().optional(), rankByViews: z.boolean().optional(),
+    limit: z.int().min(1).max(50).optional(), goal: z.string().trim().min(1).max(6000) }),
   z.strictObject({ kind: z.literal("readWindow"), target: bundleId }),
   z.strictObject({ kind: z.literal("bob"), target: z.enum(["home", "control-center", "new-conversation", "running-conversations", "bob-master-settings"]) }),
   z.strictObject({ kind: z.literal("press"), target: bundleId, control: label, ifMissing: label.optional() }),
@@ -140,7 +141,7 @@ export function rememberMasterWorkflow(settings: MasterSettings, name: string, s
   const [page, output] = steps;
   if (steps.length === 2 && page.kind === "browser" && page.target !== "default" && output.kind === "exportLinks") {
     const url = new URL(page.target);
-    const params = [...url.searchParams];
+    const params = [...url.searchParams].filter(([key]) => key !== "sp" || url.origin !== "https://www.youtube.com");
     if (params.length === 1 && params[0][1] && output.goal.includes(params[0][1])) {
       const [key, topic] = params[0];
       url.searchParams.set(key, "{{input}}");
@@ -197,6 +198,7 @@ const namedSites = new Map([
 function spokenCommand(text: string): string {
   return text.trim().replace(/[.!?]+$/, "").replace(/\s+/g, " ")
     .replace(/^(?:hey )?(?:bob master|master bob|bob)[, ]+/i, "")
+    .replace(/^so[, ]+(?=i (?:want|need|would like) you to )/i, "")
     .replace(/^(?:no|actually|instead|i said)[, ]+/i, "")
     .replace(/^(?:(?:can|could|would|will) you|you (?:need to|have to|should)|i (?:want|need|would like) you to|i['’]d like you to)[, ]+/i, "")
     .replace(/^please[, ]+|,? please$/gi, "");
@@ -385,8 +387,10 @@ function savedRoute(text: string, target: string, workflows: Workflow[]) {
 function desktopTarget(text: string, apps: z.infer<typeof desktopAppsSchema>, lastApp?: string) {
   const command = normalize(text).replace(/^(?:so|now|then)[, ]+/, "")
     .replace(/^(?:inside|within|in) (?:the |my )?(?:already )?(?:open |running )?/, "in ")
+    .replace(/^use (?:the |my )?(.+?) app to /, "use $1 to ")
+    .replace(/ (?:using|in|on) (?:the |my )?([^,]+?) app$/, " in $1")
     .replace(/^(open|launch|start) (.+?) for me (?:and|then) /, "open $2 and ");
-  const matches = (app: string) => command.endsWith(" in " + app) || command.endsWith(" on " + app)
+  const matches = (app: string) => command.endsWith(" in " + app) || command.endsWith(" on " + app) || command.endsWith(" using " + app)
     || command.startsWith("in " + app + ",") || command.startsWith("in " + app + " ")
     || command.startsWith("use " + app + " to ") || command.startsWith("open " + app + " and ");
   let named = apps.filter(({ name }) => matches(normalize(name)));
@@ -425,7 +429,8 @@ function linkCount(phrase: string) {
 
 function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, previous?: BrowserStep): z.infer<typeof replySchema> | undefined {
   // Resolve the destination first so the export instructions never become search terms.
-  const phrasing = text.replace(/,? one (?:link |result )?per row$/i, "")
+  const columns = /,? (?:with|including) (?:the |their )?(?:links?|urls?|titles?|views?)\b(?:,? (?:to them|and|their|the|video|views?|counts?|counters?|links?|urls?|titles?))*$/i.exec(text);
+  const phrasing = text.slice(0, columns?.index).replace(/,? one (?:link |result )?per row$/i, "")
     .replace(/\b(create|make|write|save) (?:an? |the )?([^,]+?) (spreadsheet|sheet|workbook|list|table)( of .+)?$/i,
       (match, verb, app, _format, content) => {
         const name = normalize(app);
@@ -436,7 +441,11 @@ function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, pre
   if (!destination) return;
   const clause = /(?:^|,? (?:and then |then |and )?)(put|export|save|copy|take|add|make|create|write|send|paste) (.+)$/i.exec(destination[1]);
   if (!clause || !/\b(links?|results?|videos?|articles?|list|rows?|them|those|these|urls?)\b/i.test(clause[2])) return;
-  let source = phrasing.slice(0, clause.index).trim();
+  let source = phrasing.slice(0, clause.index).trim()
+    .replace(/^go to (.+?),? (?:and |then )?search for /i, (match, site) => webAddress(site) ? "search " + site + " for " : match);
+  const requested = text.slice(clause.index);
+  const ranked = /\b(?:most (?:popular|viewed|watched)|highest (?:views?|view count)|top .+? by views?)\b/i.test(requested);
+  const views = ranked || /\bviews?\b/i.test(requested);
   let limit = linkCount(clause[2]);
   if (limit === undefined) {
     source = source.replace(/^(search (?:.+? )?for|find|look for) (\d{1,2}|[a-z-]+) (?=(?:[^,]+ )?(?:videos?|results?|links?|articles?)\b)/i,
@@ -458,7 +467,16 @@ function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, pre
   if (matches.length !== 1) return { reply: "Name one installed app with access in Bob Master settings to open the table." };
   if (!source && (!previous || previous.target === "default")) return { reply: "Open or search a page with Bob first so I can verify its links." };
   if (typeof limit === "number" && (limit < 1 || limit > 50)) return { reply: "Choose between 1 and 50 links." };
-  return { steps: [...steps, { kind: "exportLinks", target: matches[0].id, goal: text, ...(limit ? { limit } : {}) }] };
+  if (ranked && steps[0]?.kind === "browser") {
+    const url = new URL(steps[0].target);
+    // YouTube canonicalizes the view-count filter with a second level of URL encoding.
+    if (url.origin === "https://www.youtube.com" && url.pathname === "/results") {
+      url.searchParams.set("sp", "CAM%3D");
+      steps[0].target = url.href;
+    }
+  }
+  return { steps: [...steps, { kind: "exportLinks", target: matches[0].id, goal: text, ...(limit ? { limit } : {}),
+    ...(views ? { includeViews: true } : {}), ...(ranked ? { rankByViews: true } : {}) }] };
 }
 
 const streamRules = `For independent app launches, supplied browser destinations and Bob views, emit one JSON object per line without Markdown.
