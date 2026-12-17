@@ -145,7 +145,7 @@ function fixture(selection: Selection, failure?: string) {
     recordConversationGoalResponse: async () => { completed = true; return { status: "completed" }; },
     blockConversationGoal: async (_project: string, _conversation: string, _at: string, error: string) => { blocked = error; return { status: "blocked" }; },
   };
-  const exports = load("server/harness-chat.ts", dependencies, "exports.dispatch = dispatch; exports.runGoalTurn = runGoalTurn; exports.drainLoop = drainLoop; exports.announceTurnConnection = announceTurnConnection; exports.automaticPoolCatalogue = automaticPoolCatalogue; exports.applyAutomaticModel = applyAutomaticModel;");
+  const exports = load("server/harness-chat.ts", dependencies, "exports.dispatch = dispatch; exports.runGoalTurn = runGoalTurn; exports.drainLoop = drainLoop; exports.announceTurnConnection = announceTurnConnection; exports.automaticPoolCatalogue = automaticPoolCatalogue; exports.applyAutomaticModel = (connection, models, level, defaults) => applyAutomaticModel(connection, rankPromptModels(connection, models, level, defaults, false));");
   Object.assign(dependencies, { resolveSubscriptionPool: exports.resolveSubscriptionPool, promptOnSubscriptionPool: exports.promptOnSubscriptionPool });
   Object.assign(dependencies, load("server/background-turn.ts", dependencies));
   exports.harnessChatConnections.add(connection);

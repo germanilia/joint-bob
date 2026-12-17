@@ -2,7 +2,7 @@ import type { HarnessModel, HarnessModelSettings } from "../harnesses/runtime.js
 import type { HarnessId } from "../types.js";
 import type { ProfileProvider } from "./store.js";
 
-export type PoolFailureReason = "quota" | "rate" | "empty" | "auth" | "unavailable" | "other";
+export type PoolFailureReason = "quota" | "rate" | "empty" | "auth" | "model" | "unavailable" | "other";
 
 export class PoolAttemptFailure extends Error {
   constructor(readonly reason: PoolFailureReason, readonly started: boolean, message: string, options?: ErrorOptions) {
@@ -79,6 +79,7 @@ export function classifyPoolAttemptFailure(error: unknown, started: boolean): Po
   // Claude reports a subscription limit as "You've hit your 5-hour limit" with the code rate_limit.
   const reason: PoolFailureReason | undefined = SUBSCRIPTION_USAGE_LIMIT.test(message) || /\b1308\b|insufficient balance|billing_error/.test(message)
     ? "quota"
+    : /\b(?:model[_ -]not[_ -]found|model unavailable|model (?:is )?not available|problem with the selected model)\b/.test(message) ? "model"
     : status === 401 || status === 403 || /invalid_grant|authentication[_ -]?(?:error|failed)|unauthorized|token (?:expired|revoked)|authentication token has expired|sign[- ]in required|sign in to .* (?:again|on this node)|sign in on this node|sign in to native codex/.test(message)
       ? "auth"
       : /\bauth\b/.test(message) ? "auth"
@@ -86,6 +87,10 @@ export function classifyPoolAttemptFailure(error: unknown, started: boolean): Po
     : /econnreset|econnrefused|etimedout|enotfound|fetch failed|network error|profile .*deleted|profile not found|not authorized this profile|removed this profile|service unavailable|not signed in|configure .* in pi profile/.test(message) ? "unavailable"
     : undefined;
   return reason ? new PoolAttemptFailure(reason, started, error.message, { cause: error }) : undefined;
+}
+
+export function canTryAnotherModel(failure: PoolAttemptFailure | undefined): boolean {
+  return Boolean(failure && !failure.started && (failure.reason === "model" || failure.reason === "rate" || failure.reason === "quota"));
 }
 
 /** Whether an account ran out of its plan's usage (not a per-model rate limit): the person is told, it is not a fault. */
@@ -96,7 +101,7 @@ export function usageLimitReached(error: unknown): boolean {
 
 /** A failure the next pool member can take over from: quota or sign-in at any point, an unusable member before it starts. */
 function handsOver(failure: PoolAttemptFailure): boolean {
-  return failure.started ? failure.reason === "quota" || failure.reason === "rate" || failure.reason === "auth" : ["quota", "auth", "unavailable", "rate", "empty"].includes(failure.reason);
+  return failure.started ? failure.reason === "quota" || failure.reason === "rate" || failure.reason === "auth" : ["quota", "auth", "model", "unavailable", "rate", "empty"].includes(failure.reason);
 }
 
 /**
@@ -191,7 +196,7 @@ function modelRateLimited(failure: PoolAttemptFailure): boolean {
 }
 
 /**
- * Runs one member's attempt on each model of its ladder until one answers. Only a model's rate limit before anything was said moves to
+ * Runs one member's attempt on each model of its ladder until one answers. A model rejection or per-model rate limit before output moves to
  * the next model (the state is rolled back first); anything else, or a limit on the last model, goes on as the member's failure.
  */
 export async function runOnModels<T>(models: readonly string[], attempt: (modelId: string) => Promise<T>, restore: () => Promise<void>): Promise<T> {
@@ -199,8 +204,8 @@ export async function runOnModels<T>(models: readonly string[], attempt: (modelI
     try { return await attempt(modelId); }
     catch (error) {
       const failure = classifyPoolAttemptFailure(error, false);
-      if (!failure || !modelRateLimited(failure) || failure.started || index === models.length - 1) throw error;
-      console.warn(`Pool model ${modelId} is rate-limited; trying ${models[index + 1]}`);
+      if (!failure || !(failure.reason === "model" || modelRateLimited(failure)) || failure.started || index === models.length - 1) throw error;
+      console.warn(`Pool model ${modelId} was rejected; trying ${models[index + 1]}`);
       await restore();
     }
   }

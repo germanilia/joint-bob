@@ -162,7 +162,7 @@ test("provider error classification recognizes quota and auth responses only bef
   const { classifyPoolAttemptFailure } = await import("../src/provider-profiles/pool-execution.js");
   assert.equal(classifyPoolAttemptFailure(Object.assign(new Error("429 rate limit exceeded"), { status: 429 }), false)?.reason, "rate");
   assert.equal(classifyPoolAttemptFailure(Object.assign(new Error("unauthorized"), { status: 401 }), false)?.reason, "auth");
-  assert.equal(classifyPoolAttemptFailure(new Error("model not found"), false), undefined);
+  assert.equal(classifyPoolAttemptFailure(new Error("model not found"), false)?.reason, "model");
   assert.equal(classifyPoolAttemptFailure(new Error("Your authentication token has expired. Please try refreshing it."), true)?.reason, "auth");
   assert.equal(classifyPoolAttemptFailure(new Error("A tool's cache token has expired"), false), undefined);
   assert.equal(classifyPoolAttemptFailure(new Error("429 rate limit exceeded"), true)?.started, true);
@@ -170,6 +170,22 @@ test("provider error classification recognizes quota and auth responses only bef
   assert.equal(classifyPoolAttemptFailure(new Error("You've hit your 5-hour limit · resets 3:10am (Asia/Jerusalem)"), true)?.reason, "quota");
   assert.equal(classifyPoolAttemptFailure(Object.assign(new Error("Credit balance is too low"), { code: "billing_error" }), false)?.reason, "quota");
   assert.equal(classifyPoolAttemptFailure(Object.assign(new Error("Invalid API key"), { code: "authentication_failed" }), false)?.reason, "auth");
+});
+
+test("automatic model rejection does not claim an early harness acceptance", async () => {
+  const { checkedPrompt } = await import("../src/server/ordered-pool.js");
+  let claims = 0;
+  const session = {
+    messages: [],
+    subscribe: () => () => {},
+    prompt: async (input: import("../src/harnesses/runtime.js").HarnessPrompt) => {
+      input.onStarted?.();
+      throw new Error("Model not found: unavailable");
+    },
+  } as unknown as import("../src/harnesses/runtime.js").HarnessSession;
+  await assert.rejects(checkedPrompt(session, { text: "Try an available model", onStarted: () => { claims += 1; } }, "auto-rejection", true),
+    { reason: "model", started: false });
+  assert.equal(claims, 0);
 });
 
 test("a Claude member tries its other models when one is rate-limited; other providers have one model", async () => {

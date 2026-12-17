@@ -6,7 +6,7 @@ import { listHarnessModels } from "../harnesses.js";
 import { nearestReasoning } from "./git-review-run.js";
 import { withPoolProfile, type PoolProfileContext } from "../provider-profiles/context.js";
 import { alertEpisode, limitUntil, modelResult, recordAttempt, reliabilityDatabase } from "../provider-profiles/pool-health.js";
-import { classifyPoolAttemptFailure, PoolAttemptFailure } from "../provider-profiles/pool-execution.js";
+import { canTryAnotherModel, classifyPoolAttemptFailure, PoolAttemptFailure } from "../provider-profiles/pool-execution.js";
 import type { PreferredModel } from "../provider-profiles/preferred-models.js";
 import type { RoutedPoolModel, TurnSubscriptionPool } from "./harness-chat.js";
 
@@ -22,10 +22,20 @@ export function markTool(request: string, tool: unknown) {
   reliabilityDatabase().prepare("INSERT INTO delivery_safety(request,effects) VALUES(?,1) ON CONFLICT(request) DO UPDATE SET effects=1").run(request);
 }
 
-export async function checkedPrompt(session: HarnessSession, input: HarnessPrompt, request: string) {
+export async function checkedPrompt(session: HarnessSession, input: HarnessPrompt, request: string, deferAcknowledgement = false) {
   const offset = session.messages.length;
   let text = "", tool = false, terminal: Error | undefined;
+  let accepted = false, acknowledged = false, outputSeen = false;
+  const acknowledge = () => {
+    if (!accepted || acknowledged) return;
+    acknowledged = true;
+    input.onStarted?.();
+  };
   const unsubscribe = session.subscribe(event => {
+    if (deferAcknowledgement && (event.type === "thinkingDelta" || event.type === "textDelta" || event.type === "toolStart" || event.type === "assistantFinal")) {
+      outputSeen = true;
+      acknowledge();
+    }
     if (event.type === "toolStart") { tool = true; markTool(request,event.toolName); }
     if (event.type === "textDelta") text += String(event.text ?? "");
     if (event.type === "assistantFinal" && typeof event.text === "string" && event.text.trim()) text = event.text;
@@ -36,7 +46,12 @@ export async function checkedPrompt(session: HarnessSession, input: HarnessPromp
     }
   });
   try {
-    await session.prompt(input);
+    // Some harnesses accept the prompt before its model is called. Commit that acknowledgement
+    // on output, success, or an uncertain failure. A definite pre-output refusal can be retried.
+    await session.prompt(deferAcknowledgement ? { ...input, onStarted: () => {
+      accepted = true;
+      if (outputSeen) acknowledge();
+    } } : input);
     const errorMessage=session.messages.slice(offset).find(m=>m.isError && m.role==="assistant" && classifyPoolAttemptFailure(new Error(m.text),false));
     if(errorMessage) throw new Error(errorMessage.text);
     if (terminal) throw terminal;
@@ -52,14 +67,17 @@ export async function checkedPrompt(session: HarnessSession, input: HarnessPromp
     }
     if (!tool && !answer.trim())
       throw new PoolAttemptFailure("empty",false,"Empty assistant answer");
+    acknowledge();
   } catch (error) {
-    const started = tool || Boolean(text.trim()) || session.messages.slice(offset).some(m =>
+    const started = outputSeen || tool || Boolean(text.trim()) || session.messages.slice(offset).some(m =>
       m.role==="assistant" && !m.isError && m.source!=="runtime" && m.text.trim());
-    throw classifyPoolAttemptFailure(error,started) ?? (terminal && !started ? new PoolAttemptFailure("other",false,terminal.message) : error);
+    const failure = classifyPoolAttemptFailure(error, started) ?? (terminal && !started ? new PoolAttemptFailure("other", false, terminal.message) : undefined);
+    if (!canTryAnotherModel(failure)) acknowledge();
+    throw classifyPoolAttemptFailure(failure, acknowledged) ?? failure ?? error;
   } finally { unsubscribe(); }
 }
 
-export async function fixedPrompt(session:HarnessSession,input:HarnessPrompt,request:string,signal?:AbortSignal) {
+export async function fixedPrompt(session:HarnessSession,input:HarnessPrompt,request:string,signal?:AbortSignal, automatic?: { tryNextModel: boolean }) {
   const {provider,modelId}=session.settings();
   const entry={provider,modelId};
   const log=(reason:string)=>recordAttempt(request,"Fixed","",entry,reason,[entry]);
@@ -68,15 +86,15 @@ export async function fixedPrompt(session:HarnessSession,input:HarnessPrompt,req
     const checkpoint=await session.checkpointPoolAttempt?.();
     try {
       log(retry ? "retry "+retry : "started");
-      await checkedPrompt(session,input,request);
+      await checkedPrompt(session, input, request, Boolean(automatic));
       log("success");
       return;
     } catch (error) {
       const failure=classifyPoolAttemptFailure(error,false);
       log(failure?.reason ?? "failed");
-      if (!failure || failure.started) throw error;
+      if (!failure || failure.started) throw failure ?? error;
       if (session.restorePoolAttempt && session.checkpointPoolAttempt) await session.restorePoolAttempt(checkpoint);
-      if (failure.reason!=="rate" || retry>=3) throw error;
+      if (automatic?.tryNextModel || failure.reason!=="rate" || retry>=3) throw error;
       await rateBackoff(retry,signal);
     }
   }
@@ -194,7 +212,7 @@ export async function runOrderedPool(session: HarnessSession, pool: TurnSubscrip
             return;
           } catch (error) {
             const cause = classifyPoolAttemptFailure(error,false);
-            if (!cause || cause.reason==="other") {
+            if (!cause || cause.reason==="other" || cause.reason==="model" && cause.started) {
               log(member.label,"failed");
               throw error;
             }
@@ -231,7 +249,7 @@ export async function retryDelivery(request:string, automation:boolean, team:boo
     try { await run(); return; }
     catch (error) {
       const failure = classifyPoolAttemptFailure(error,false);
-      if (stopped() || !failure || failure.started || team && failure.reason==="empty"
+      if (stopped() || !failure || failure.started || failure.reason==="model" || team && failure.reason==="empty"
         || automation && !["quota","rate","empty"].includes(failure.reason)) throw error;
       const db = reliabilityDatabase();
       db.prepare("INSERT OR IGNORE INTO delivery_safety(request) VALUES(?)").run(request);

@@ -78,11 +78,24 @@ process.stdin.on("end", () => {
   if (!signedIn) process.exit(1);
   const send = value => console.log(JSON.stringify(value));
   if (input.includes('"request_id":"models"')) {
-    send({ type: "control_response", response: { request_id: "models", response: { models: [{ value: "opus", displayName: "Fixture Opus", supportsEffort: true, supportedEffortLevels: ["high", "xhigh", "max"] }] } } });
+    send({ type: "control_response", response: { request_id: "models", response: { models: [{ value: "opus", displayName: "Fixture Opus", supportsEffort: true, supportedEffortLevels: ["high", "xhigh", "max"] }, ...(fs.existsSync(${JSON.stringify(path.join(root, "claude-offer-sonnet"))}) ? [{ value: "sonnet", displayName: "Fixture Sonnet" }] : [])] } } });
     return;
   }
   fs.appendFileSync(${JSON.stringify(path.join(root, "claude-prompts"))}, input);
   const sessionId = args[args.indexOf(args.includes("--resume") ? "--resume" : "--session-id") + 1];
+  const model = args[args.indexOf("--model") + 1];
+  if (fs.existsSync(${JSON.stringify(path.join(root, "claude-reject-opus"))})) {
+    fs.appendFileSync(${JSON.stringify(path.join(root, "claude-model-attempts"))}, model + "\\n");
+    if (model === "opus") {
+      send({ type: "system", subtype: "init", session_id: sessionId });
+      if (fs.existsSync(${JSON.stringify(path.join(root, "claude-partial-output"))})) {
+        send({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Already started" }] } });
+      }
+      send({ type: "result", subtype: "error_during_execution", session_id: sessionId, is_error: true, errors: ["Model not found: opus"] });
+      process.exitCode = 1;
+      return;
+    }
+  }
   const directory = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, ".claude"), "projects", process.cwd().replace(/[^a-zA-Z0-9-]/g, "-"));
   fs.mkdirSync(directory, { recursive: true });
   const record = (type, message) => fs.appendFileSync(path.join(directory, sessionId + ".jsonl"), JSON.stringify({ type, sessionId, cwd: process.cwd(), timestamp: new Date().toISOString(), message }) + "\\n");
@@ -521,6 +534,76 @@ test("Full Auto starts cross-agent, an explicit harness locks routing, and Full 
   await completed(chat.messages, 5);
   assert.equal(routingEvents(chat.messages).at(-1)?.skipped, "low confidence");
   assert.equal(routingEvents(chat.messages).at(-1)?.fallback, undefined);
+});
+
+test("Bob Auto keeps an unrouteable Claude prompt queued and tries the next offered model after a model rejection", { timeout: 120_000 }, async () => {
+  const selected = await api(node, session, "PUT", "/routing-configs/selection", { configId: "" });
+  assert.equal(selected.status, 200);
+  const signedIn = path.join(root, "claude-signed-in");
+  const rejectOpus = path.join(root, "claude-reject-opus");
+  await rm(signedIn, { force: true });
+  const chat = openChat(node.url, session.cookie, projectId, "claude:new", { routingScope: "harness" });
+  sockets.push(chat.socket);
+  await waitFor(chat.messages, () => chat.messages.some(message => message.type === "ready"));
+  answer = { level: 10, confidence: 0.9 };
+  chat.socket.send(JSON.stringify({ type: "prompt", message: "Handle the difficult task", requestId: randomUUID() }));
+  await waitFor(chat.messages, () => chat.messages.some(message => message.type === "error"));
+  assert.match(String(chat.messages.find(message => message.type === "error")?.error), /No authorized model is available for Bob Auto/);
+  const queued = (chat.messages.filter(message => message.type === "queuedPrompts").at(-1)?.prompts as { id: string; revision: number }[])[0];
+  assert.ok(queued, "the unsent prompt stays queued");
+
+  await writeFile(signedIn, "fixture");
+  const offerSonnet = path.join(root, "claude-offer-sonnet");
+  await writeFile(offerSonnet, "fixture");
+  await writeFile(rejectOpus, "fixture");
+  try {
+    chat.socket.send(JSON.stringify({ type: "forceStartQueuedPrompt", queueId: queued.id, queueRevision: queued.revision }));
+    await completed(chat.messages, 1);
+    assert.deepEqual((await readFile(path.join(root, "claude-model-attempts"), "utf8")).trim().split("\n"), ["opus", "sonnet"]);
+    assert.equal(routingEvents(chat.messages).at(-1)?.modelId, "sonnet");
+    assert.equal(chat.messages.filter(message => message.type === "promptStarted").length, 1);
+  } finally {
+    await rm(offerSonnet, { force: true });
+    await rm(rejectOpus, { force: true });
+  }
+});
+
+test("Full Auto tries another authorized harness after a pre-output model rejection", { timeout: 120_000 }, async () => {
+  await api(node, session, "PUT", "/routing-configs/selection", { configId: "" });
+  await writeFile(path.join(root, "claude-signed-in"), "fixture");
+  const rejectOpus = path.join(root, "claude-reject-opus");
+  await writeFile(rejectOpus, "fixture");
+  try {
+    const chat = openChat(node.url, session.cookie, projectId, "claude:new", { routingScope: "all" });
+    sockets.push(chat.socket);
+    await waitFor(chat.messages, () => chat.messages.some(message => message.type === "ready"));
+    answer = { error: true };
+    chat.socket.send(JSON.stringify({ type: "prompt", message: "Handle this on another available harness if needed", requestId: randomUUID() }));
+    await completed(chat.messages, 1);
+    assert.deepEqual(routingEvents(chat.messages).map(event => event.engine), ["claude", "kiro"]);
+    assert.equal(chat.messages.filter(message => message.type === "promptStarted").length, 1);
+  } finally {
+    await rm(rejectOpus, { force: true });
+  }
+});
+
+test("Bob Auto never replays a model rejection after the model has produced output", { timeout: 120_000 }, async () => {
+  await api(node, session, "PUT", "/routing-configs/selection", { configId: "" });
+  await writeFile(path.join(root, "claude-signed-in"), "fixture");
+  const flags = ["claude-reject-opus", "claude-offer-sonnet", "claude-partial-output"].map(name => path.join(root, name));
+  await Promise.all(flags.map(file => writeFile(file, "fixture")));
+  try {
+    const chat = openChat(node.url, session.cookie, projectId, "claude:new", { routingScope: "harness" });
+    sockets.push(chat.socket);
+    await waitFor(chat.messages, () => chat.messages.some(message => message.type === "ready"));
+    answer = { level: 10, confidence: 0.9 };
+    chat.socket.send(JSON.stringify({ type: "prompt", message: "Expect a failure after the first response", requestId: randomUUID() }));
+    await waitFor(chat.messages, () => chat.messages.some(message => message.type === "promptFailed"));
+    assert.deepEqual(routingEvents(chat.messages).map(event => event.modelId), ["opus"]);
+    assert.equal(chat.messages.filter(message => message.type === "promptStarted").length, 1);
+  } finally {
+    await Promise.all(flags.map(file => rm(file, { force: true })));
+  }
 });
 
 test("schedules and webhooks use a Kiro-only Auto pool even when Claude is the preferred harness", { timeout: 120_000 }, async () => {
