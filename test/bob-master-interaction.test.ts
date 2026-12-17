@@ -230,3 +230,27 @@ test("automatic discovery only shares relevant apps and rejects invented targets
     },
   }, undefined, undefined, offered), /Access/);
 });
+
+test("spoken app commands skip workflow ranking and task planning, even with conversational filler", async () => {
+  const config = masterSettingsSchema.parse({ planner: settings.planner, decision: settings.planner, workflows: [
+    { name: "my routine", steps: [{ kind: "open", target: "Calendar" }] },
+  ] });
+  const chrome = { id: "com.google.Chrome", name: "Google Chrome", active: true, browser: true };
+  const excel = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
+  const all = [chrome, excel, ...apps];
+  for (const [goal, app] of [
+    ["So inside the open chrome click on my user area Gilman the one with the dog symbol on it", chrome],
+    ["Open Excel for me and add a column", excel],
+    ["Inside the open Sketch Book, press New Layer", apps[0]],
+  ] as const) {
+    const result = await resolveMasterRequest(goal, config, [], noModels, undefined, undefined, all);
+    assert.deepEqual(result.steps, [{ kind: "operate", target: app.id, goal }]);
+  }
+  const search = await resolveMasterRequest("Search for owls in Chrome", config, [], noModels, undefined, undefined, all);
+  assert.equal(search.steps?.[0].kind, "browser");
+  const goal = "Open Excel for me and take those videos and put each video in a row with a link to it so I can resume to it later";
+  const last = { kind: "browser", target: "https://example.org/search?q=birds", browser: "chrome" } as const;
+  const links = await resolveMasterRequest(goal, config, [], noModels, undefined, last, all);
+  assert.deepEqual(links.steps, [{ kind: "exportLinks", target: excel.id, goal }]);
+  assert.match((await resolveMasterRequest(goal, config, [], noModels, undefined, undefined, all)).reply!, /page/i);
+});

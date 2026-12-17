@@ -46,17 +46,42 @@ export async function masterSourceModels(source: MasterSource): Promise<MasterMo
   return [...models.values()];
 }
 
+// Harnesses can keep a turn open after the JSON is complete. Only consume text deltas.
+export async function streamMasterAnswer(
+  start: (onText: (answer: string) => void, signal: AbortSignal) => Promise<{ answer: string }>, signal?: AbortSignal,
+) {
+  const stop = new AbortController();
+  const active = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+  active.throwIfAborted();
+
+  const parse = (text: string) => JSON.parse(text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
+  try {
+    return await new Promise<unknown>((resolve, reject) => {
+      active.addEventListener("abort", () => reject(active.reason), { once: true });
+      start(text => {
+        if (!text.trimEnd().endsWith("}")) return;
+        try { resolve(parse(text)); }
+        catch (error) { if (!(error instanceof SyntaxError)) reject(error); }
+      }, active).then(result => {
+        try { resolve(parse(result.answer)); }
+        catch { reject(new Error("The selected model did not return a readable action. Try a shorter command.")); }
+      }, reject);
+    });
+  } finally {
+    stop.abort();
+  }
+}
+
 export async function runMasterModel(source: MasterSource, selected: Pick<MasterModelChoice, "harnessId" | "provider" | "id">, prompt: string, signal?: AbortSignal, thinkingLevel?: string) {
   const id = account();
-  const offered = await masterSourceModels(source);
-  const match = offered.find(model => model.id === selected.id && model.provider === selected.provider && model.harnessId === selected.harnessId);
-  if (!match) {
-    throw new Error("The selected model is unavailable on this connection or pool.");
+  // The turn validates the selected settings and pool. Avoid probing every member's model catalogue per action.
+  const profiles = sourceProfiles(id, source);
+  if (!profiles.some(profile => (profile.provider === "openai-codex" ? "pi" : profile.provider) === selected.harnessId)) {
+    throw new Error("The selected harness is unavailable on this connection or pool.");
   }
-  if (thinkingLevel && !match.thinkingLevels.includes(thinkingLevel)) throw new Error("Choose a reasoning effort supported by this model.");
   signal?.throwIfAborted();
   const pool = source.type === "pool" ? getSubscriptionPool(id, source.id) : undefined;
-  const result = await withAutomationProfile({
+  return streamMasterAnswer((onText, active) => withAutomationProfile({
     usage: "interactive",
     accountId: id, profileId: source.type === "connection" ? source.id : null,
     poolId: source.type === "pool" ? source.id : null,
@@ -70,8 +95,6 @@ export async function runMasterModel(source: MasterSource, selected: Pick<Master
   }, () => runGitReview({
     projectId: LEARNING_AGENT_SCOPE, cwd: getSettings().projects.homePath, harnessId: selected.harnessId,
     provider: selected.provider, modelId: selected.id, thinkingLevel: thinkingLevel ?? "",
-    selection: { scope: "context", label: "Bob Master" }, diff: "", question: "", instructions: prompt, signal, switchPoolHarness: Boolean(pool?.preferredModels?.length),
-  }));
-  try { return JSON.parse(result.answer.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")); }
-  catch { throw new Error("The selected model did not return an action Bob Master could read. Try a shorter command."); }
+    selection: { scope: "context", label: "Bob Master" }, diff: "", question: "", instructions: prompt, onText, signal: active, switchPoolHarness: Boolean(pool?.preferredModels?.length),
+  })), signal);
 }

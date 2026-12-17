@@ -5,7 +5,6 @@ struct SpeechBoundary {
     enum Result { case keepListening, finish, noSpeech }
     private var elapsed = 0.0
     private var quiet = 0.0
-    private var speechDuration = 0.0
 
     private var unchanged = 0.0
     private var audible = 0.0
@@ -20,14 +19,17 @@ struct SpeechBoundary {
 
     mutating func update(level: Float, seconds: Double, hasWords: Bool, continuous: Bool = false) -> Result {
         elapsed += seconds
-        // Stable words also end a turn when background noise masks the pause.
-        if hasWords { unchanged += seconds; speechDuration += seconds }
+        if hasWords { unchanged += seconds }
         if level >= 0.016 { heardAudio = true }
         quiet = level >= 0.016 ? 0 : quiet + seconds
-        if hasWords && (quiet >= 0.48 || unchanged >= 1.45 || speechDuration >= 35) { return .finish }
+        if hasWords {
+            if continuous && (quiet >= 0.48 || unchanged >= 1.45) { return .finish }
+            if !continuous && quiet >= 1.35 { return .finish }
+        }
         if level >= 0.016 { audible += seconds }
         if speechWithoutWords { awaitingWords += seconds }
-        if !hasWords && (awaitingWords >= 4 || (speechWithoutWords && quiet >= 1.2) || elapsed >= (continuous ? 45 : 9)) { return .noSpeech }
+        if !hasWords && ((continuous && awaitingWords >= 4) || (speechWithoutWords && quiet >= (continuous ? 1.2 : 1.35))
+            || elapsed >= (continuous || heardAudio ? 45 : 9)) { return .noSpeech }
         return .keepListening
     }
 }

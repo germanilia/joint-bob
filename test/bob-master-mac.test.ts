@@ -19,6 +19,13 @@ type Snapshot = {
 
 // Only the model is scripted. It must find each target in the latest real AX snapshot.
 function choose({ goal, controls, completed }: Snapshot) {
+  if (goal.includes("Gilman")) {
+    assert(!controls.some(c => c.actions.includes("set") || /Orchids|42 results|private field/.test(c.label)));
+    const profile = controls.find(c => c.label === "Gilman");
+    if (profile) return { kind: "press", index: profile.index };
+    if (controls.some(c => c.label === "Active profile")) return { kind: "done", reply: "Verified" };
+    return { kind: "blocked", reply: "No native profile" };
+  }
   if (goal.includes("refresh")) {
     if (controls.some(c => c.label === "Work updated")) return { kind: "done", reply: "Verified" };
     const target = controls.find(c => c.label.includes("Work") && c.label.includes("Refresh"));
@@ -48,7 +55,9 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
       const body = JSON.parse(await text(req));
       const snapshot = JSON.parse(body.messages[0].content.split("\n")[1]);
       if (snapshot.page) {
-        res.end(JSON.stringify({ message: { content: JSON.stringify({ reply: snapshot.page.join(", ") }) } }));
+        assert.deepEqual(snapshot.linkTitles, ["Orchid guide"]);
+        assert.doesNotMatch(JSON.stringify(snapshot), /https?:/);
+        res.end(JSON.stringify({ message: { content: JSON.stringify({ reply: snapshot.page.join(", "), linkIndices: [0] }) } }));
         return;
       }
       calls.push(snapshot);

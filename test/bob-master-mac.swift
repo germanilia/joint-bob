@@ -8,7 +8,7 @@ extension Desktop {
     }
 
     func window(for id: String) throws -> AXUIElement {
-        guard id == Fixture.target, permits(id) else { throw MasterError("Unexpected app") }
+        guard [Fixture.target, Step.Browser.chrome.bundleID].contains(id), permits(id) else { throw MasterError("Unexpected app") }
         let app = AXUIElementCreateApplication(getpid())
         guard let focused = try attribute(app, kAXFocusedWindowAttribute) else { throw MasterError("No fixture window") }
         return focused as! AXUIElement
@@ -77,23 +77,35 @@ extension Desktop {
         nested.setAccessibilityElement(true)
         nested.setAccessibilityRole(.init(rawValue: "AXWebArea"))
         nested.setAccessibilityChildren([NSTextField(labelWithString: "Embedded text")])
-        for view in [title, count, privateField, nested] as [NSView] { page.addSubview(view) }
-        page.setAccessibilityChildren([title, count, privateField, nested])
+        let link = NSView()
+        link.setAccessibilityElement(true)
+        link.setAccessibilityRole(.init(rawValue: "AXLink"))
+        link.setAccessibilityLabel("Orchid guide")
+        link.setAccessibilityURL(URL(string: "https://unfamiliar.example/guide")!)
+        for view in [title, count, privateField, nested, link] as [NSView] { page.addSubview(view) }
+        page.setAccessibilityChildren([title, count, privateField, nested, link])
         window.contentView!.addSubview(page)
         let root = AXUIElementCreateApplication(getpid())
         let snapshot = try await desktop.pageText(root, destination: url)
-        precondition(snapshot == ["Orchids", "42 results"], "Wrong text \(String(describing: snapshot))")
+        precondition(snapshot?.lines == ["Orchids", "42 results", "Orchid guide"], "Wrong text \(String(describing: snapshot))")
         let wrong = try await desktop.pageText(root, destination: URL(string: "https://unfamiliar.example/search?q=other")!)
         precondition(wrong == nil)
         let config = try await bridge.request(.init(op: "config")).config!
         do {
             _ = try await bridge.request(.init(op: "readPage", text: "List the results",
-                                               page: snapshot, plannerKey: String(repeating: "0", count: 64)))
+                                               page: snapshot?.lines, plannerKey: String(repeating: "0", count: 64)))
             throw MasterError("Shared text with a changed planner")
         } catch let error as MasterError where error.message.contains("Planner changed") {}
         let answer = try await bridge.request(.init(op: "readPage", text: "List the results",
-                                                    page: snapshot, plannerKey: config.plannerKey))
-        precondition(answer.reply == "Orchids, 42 results")
+                                                    page: snapshot?.lines, plannerKey: config.plannerKey, linkTitles: snapshot?.links.map(\.title)))
+        precondition(answer.reply == "Orchids, 42 results, Orchid guide")
+        let selected = try snapshot!.selected(answer.linkIndices)
+        precondition(selected.count == 1 && selected[0].url.absoluteString == "https://unfamiliar.example/guide")
+        let file = try PageExcerpt.writeTable(selected, in: draft.deletingLastPathComponent())
+        let rows = try String(contentsOf: file, encoding: .utf8)
+        precondition(rows.contains("\"Orchid guide\",\"https://unfamiliar.example/guide\""))
+        precondition(PageExcerpt.field("=1+2") == "\"'=1+2\"")
+        precondition((try? snapshot!.selected([99])) == nil)
     }
 
     var refreshes = [Int]()
@@ -122,6 +134,22 @@ extension Desktop {
             step.kind != "press" || step.control?.contains("Work") == true
         }
         precondition(refreshes == [1] && status.stringValue == "Work updated")
+    }
+
+    @objc func pickProfile(_ button: NSButton) { button.title = "Active profile" }
+
+    func verifyBrowser() async throws {
+        let profile = NSButton(title: "Gilman", target: self, action: #selector(pickProfile(_:)))
+        profile.frame = NSRect(x: 330, y: 185, width: 150, height: 34)
+        window.contentView!.addSubview(profile)
+        let request = "So inside the open chrome click on my user area Gilman the one with the dog symbol on it"
+        let app = DesktopApp(id: Step.Browser.chrome.bundleID, name: "Google Chrome", active: true)
+        let response = try await bridge.request(.init(op: "plan", text: request, apps: [app]))
+        guard let step = response.steps?.first, step.kind == "operate" else { throw MasterError("No browser plan") }
+        let (reply, _) = try await desktop.operate(step, config: response.config, history: [], bridge: bridge, approve: {
+            $0.kind == "inspect" || ($0.kind == "press" && $0.control?.contains("Gilman") == true)
+        }, progress: { print($0) })
+        precondition(reply == "Verified" && profile.title == "Active profile")
     }
 
     func verify() async throws {
@@ -163,6 +191,7 @@ extension Desktop {
         precondition(approvals == 2 && toggle.state == .on && writes == 2)
         try await verifySections()
         try await verifyPage()
+        try await verifyBrowser()
         print("Verified save, replay, filter, denial and changed control")
     }
 }

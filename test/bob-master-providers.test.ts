@@ -73,3 +73,37 @@ test("desktop decisions consume complete streamed JSON objects without waiting f
     }
   } finally { server.closeAllConnections(); server.close(); await once(server, "close"); }
 });
+
+test("initial planning accepts complete streamed plans before the server closes", async () => {
+  const { resolveMasterRequest, masterSettingsSchema } = await import("../src/bob-master/core.js");
+  const server = createServer(async (request, response) => {
+    if (!(await input(request)).stream) { response.writeHead(400).end(); return; }
+    response.setHeader("Content-Type", "application/x-ndjson");
+    for (const content of ['{"steps":[{"kind":"open","target":"Notes"}', ']}']) {
+      response.write(JSON.stringify({ message: { content } }) + "\n");
+    }
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  try {
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    const planner = { provider: "ollama", model: "test", endpoint: "http://127.0.0.1:" + address.port };
+    const reply = await resolveMasterRequest("Bring up my notebook", masterSettingsSchema.parse({ planner }), [], undefined, AbortSignal.timeout(2000));
+    assert.deepEqual(reply.steps, [{ kind: "open", target: "Notes" }]);
+  } finally { server.closeAllConnections(); server.close(); await once(server, "close"); }
+});
+
+test("connection and pool output completes on the first whole object and cancels the remaining turn", async () => {
+  const { streamMasterAnswer } = await import("../src/bob-master/connections.js");
+  let cancelled = false;
+  const result = await streamMasterAnswer(async (onText, signal) => {
+    signal.addEventListener("abort", () => { cancelled = true; });
+    onText('{"steps":[{"kind":"open","target":"Notes"}');
+    assert.equal(signal.aborted, false);
+    onText('{"steps":[{"kind":"open","target":"Notes"}]}');
+    return new Promise<never>(() => {});
+  }, AbortSignal.timeout(1000));
+  assert.equal(cancelled, true);
+  assert.deepEqual(result, { steps: [{ kind: "open", target: "Notes" }] });
+  await assert.rejects(streamMasterAnswer(() => new Promise<never>(() => {}), AbortSignal.timeout(100)), /timeout/i);
+});

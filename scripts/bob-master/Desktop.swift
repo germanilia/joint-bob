@@ -5,7 +5,8 @@ import CryptoKit
 struct Step: Codable {
     let kind, target: String
     let control, value, ifMissing: String?
-    enum Browser: String, Codable {
+    enum Browser: String, Codable, CaseIterable {
+        static func supports(_ id: String) -> Bool { allCases.contains { $0.bundleID == id } }
         case safari, chrome, firefox, edge, brave
 
         var bundleID: String {
@@ -26,8 +27,10 @@ struct Step: Codable {
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
 
     var approvalQuestion: String {
+        if kind == "exportLinks" { return "Save these links as a new CSV in Downloads and open it in the selected app?" }
         if kind == "readPage" { return "Share page text from \(target) with this model? It may include private content." }
         if kind == "readWindow" { return "Read visible text in \(target) on this Mac? This may include private content. Nothing goes to a model." }
+        if kind == "inspect", Step.Browser.supports(target) { return "Share native menu and button labels from \(target) with these models? Page contents are excluded." }
         if kind == "inspect" { return "Share labels and visible text from \(target) with these models for this task?" }
         if kind == "look" { return "Read \(target)’s window on this Mac and share recognized text with these models? Images stay on this Mac." }
         if goal != nil { return "Allow \(kind) in \(target)?" }
@@ -232,6 +235,7 @@ struct SavedApprovals {
         guard let url, let bundle = Bundle(url: url), bundle.bundleIdentifier == bundleID else {
             throw MasterError("Could not verify the installed app.")
         }
+        if Step.Browser.supports(bundleID) { return }
         let types = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
         let schemes = types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
         guard !schemes.contains(where: { ["http", "https"].contains($0.lowercased()) }),
@@ -364,6 +368,7 @@ struct SavedApprovals {
     }
 
     private func accessibility(_ step: Step, approve: @MainActor (Step) async -> Bool) async throws -> String {
+        guard !Step.Browser.supports(step.target) else { throw MasterError("Use a native toolbar or menu command for this browser.") }
         guard let control = step.control, !control.isEmpty else { throw MasterError("An exact control name is required.") }
         let window = try window(for: step.target)
         let names = Array(Set([control, step.ifMissing].compactMap { $0 }))

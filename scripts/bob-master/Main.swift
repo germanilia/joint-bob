@@ -27,6 +27,7 @@ import UniformTypeIdentifiers
     private var history: [MasterRequest.Message] = []
     private var lastApp: String?
     private var lastBrowser: Step?
+    private var pageLinks: [PageExcerpt.Link] = []
     private var turn: Task<Void, Never>?
     private var loading: Task<Void, Never>?
     private var approval: CheckedContinuation<Bool, Never>?
@@ -137,19 +138,34 @@ import UniformTypeIdentifiers
             for (index, step) in steps.enumerated() {
                 try Task.checkCancellation()
                 status = steps.count > 1 ? "\(index + 1) of \(steps.count) · \(step.progress)" : step.progress
-                if step.kind == "operate" {
+                if step.kind == "exportLinks" {
+                    guard var page = lastBrowser else { throw MasterError("Open the source page with Bob first.") }
+                    if pageLinks.isEmpty {
+                        status = "Finding links on the requested page…"
+                        page.goal = step.goal
+                        let (_, links) = try await desktop.readPage(page, config: response.config, bridge: bridge, approve: approve)
+                        try Task.checkCancellation()
+                        pageLinks = links
+                    }
+                    status = "Preparing link table…"
+                    lines.append(try await desktop.exportLinks(pageLinks, to: step.target, bridge: bridge, approve: approve))
+                } else if step.kind == "operate" {
                     let (reply, learned) = try await desktop.operate(step, config: response.config, history: history,
                                                           bridge: bridge, approve: approve) { status = $0 }
                     steps[index] = learned
                     lines.append(reply)
                 } else {
                     lines.append(try await desktop.execute(step, approve: approve))
+                    if step.kind == "browser" { pageLinks.removeAll() }
                     if step.kind == "browser", step.goal != nil {
                         try Task.checkCancellation()
                         lastBrowser = step
                         lastApp = nil
                         status = "Reading page text…"
-                        lines.append(try await desktop.readPage(step, config: response.config, bridge: bridge, approve: approve))
+                        let (reply, links) = try await desktop.readPage(step, config: response.config, bridge: bridge, approve: approve)
+                        try Task.checkCancellation()
+                        pageLinks = links
+                        lines.append(reply)
                     }
                 }
                 try Task.checkCancellation()
@@ -158,9 +174,10 @@ import UniformTypeIdentifiers
             try Task.checkCancellation()
             result = lines.joined(separator: "\n")
             if let last = steps.last {
-                lastRun = steps
+                lastRun = last.kind == "exportLinks" ? [] : steps
                 lastApp = last.kind == "operate" ? last.target : nil
                 lastBrowser = last.kind == "browser" ? last : nil
+                if lastBrowser == nil { pageLinks.removeAll() }
             }
             if let task = steps.last(where: { $0.kind == "operate" }) {
                 // Preserve follow-up context without putting observations into other requests.
@@ -246,6 +263,7 @@ import UniformTypeIdentifiers
 
     func kill() {
         history.removeAll()
+        pageLinks.removeAll()
         lastBrowser = nil
         lastApp = nil
         conversation = false
@@ -393,11 +411,14 @@ import UniformTypeIdentifiers
 
     private var utterance = UUID()
 
-    private func nextUtterance(_ recognizer: SFSpeechRecognizer, local: Bool) {
+    private func nextUtterance(_ recognizer: SFSpeechRecognizer, local: Bool, continuing: Bool = false) {
         let id = UUID()
         utterance = id
-        boundary = SpeechBoundary()
-        words = ""
+        if !continuing {
+            boundary = SpeechBoundary()
+            words = ""
+        }
+        let prefix = words.isEmpty ? "" : words + " "
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = local
@@ -409,10 +430,10 @@ import UniformTypeIdentifiers
             let failure = error as NSError?
             Task { @MainActor in
                 guard let self, self.utterance == id else { return }
-                if let transcript { self.acceptSpeech(transcript) }
+                if let transcript { self.acceptSpeech(prefix + transcript) }
                 guard self.utterance == id else { return }
                 if let failure {
-                    if self.conversation && failure.domain == "kAFAssistantErrorDomain" && failure.code == 1110 {
+                    if (self.conversation || continuing) && failure.domain == "kAFAssistantErrorDomain" && failure.code == 1110 {
                         self.submitVoice(self.voiceSession)
                         return
                     }
@@ -421,7 +442,12 @@ import UniformTypeIdentifiers
                     self.stopVoice()
                     self.status = "Dictation stopped. \(failure.localizedDescription)"
                 } else if final {
-                    self.submitVoice(self.voiceSession)
+                    // A recognizer segment can end during a pause in a longer command.
+                    if !self.conversation, self.recording, self.finishing == nil, !self.words.isEmpty {
+                        self.nextUtterance(recognizer, local: local, continuing: true)
+                    } else {
+                        self.submitVoice(self.voiceSession)
+                    }
                 }
             }
         }
@@ -930,6 +956,8 @@ import UniformTypeIdentifiers
         precondition(!approvals.contains(outlook) && !approvals.contains(original))
         let discovered = await DesktopApp.available(nil, text: "Read the visible text in Calendar", lastApp: nil)
         precondition(discovered.contains { $0.id == "com.apple.iCal" }, "Could not discover Calendar")
+        let browsers = await DesktopApp.available(nil, text: "Inside the open Safari click Profiles", lastApp: nil)
+        precondition(browsers.contains { $0.id == "com.apple.Safari" && $0.browser }, "Safari toolbar unavailable")
         let audioFormat = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
         let buffer = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: 1024)!
         buffer.frameLength = 1024
@@ -959,7 +987,12 @@ import UniformTypeIdentifiers
         precondition(voice.update(level: 0, seconds: 1.2, hasWords: false) == .keepListening)
         precondition(voice.update(level: 0.05, seconds: 1, hasWords: true) == .keepListening)
         precondition(voice.update(level: 0, seconds: 0.3, hasWords: true) == .keepListening)
-        precondition(voice.update(level: 0, seconds: 0.2, hasWords: true) == .finish)
+        precondition(voice.update(level: 0, seconds: 0.7, hasWords: true) == .keepListening)
+        precondition(voice.update(level: 0.05, seconds: 2, hasWords: true) == .keepListening)
+        voice.wordsChanged()
+        precondition(voice.update(level: 0, seconds: 1.4, hasWords: true) == .finish)
+        var callBoundary = SpeechBoundary()
+        precondition(callBoundary.update(level: 0, seconds: 0.5, hasWords: true, continuous: true) == .finish)
         var silence = SpeechBoundary()
         precondition(silence.update(level: 0, seconds: 9, hasWords: false) == .noSpeech)
         var idle = SpeechBoundary()
@@ -973,7 +1006,7 @@ import UniformTypeIdentifiers
         precondition(room.update(level: 0.04, seconds: 1, hasWords: true) == .keepListening)
         room.wordsChanged()
         precondition(room.update(level: 0.04, seconds: 1, hasWords: true) == .keepListening)
-        precondition(room.update(level: 0.04, seconds: 1.5, hasWords: true) == .finish)
+        precondition(room.update(level: 0.04, seconds: 1.5, hasWords: true) == .keepListening)
         let safari = try! JSONDecoder().decode(Step.self, from: Data(#"{"kind":"browser","target":"https://www.youtube.com/","browser":"safari"}"#.utf8))
         precondition(safari.browser == .safari)
         precondition(safari.progress.contains("Safari") && safari.progress.contains("youtube.com"))

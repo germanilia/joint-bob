@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.378.39 — 2026-12-17
+
+- Bob Master routes more spoken app commands locally. Supported planners can return a complete plan before the stream closes. The panel shows which stage is waiting.
+- Single commands allow a longer pause between phrases. Conversation mode keeps the shorter pause.
+- Supported browsers expose native menu and button labels with approval. Page controls, window scans and address entry remain separate from these commands.
+- Ask Bob to put links from page results into rows in a spreadsheet app. It previews the list before creating a new CSV in Downloads.
+
 ## 2.378.38 — 2026-12-17
 
 - Stopped-turn errors show the reason first, with command output available in expandable details.

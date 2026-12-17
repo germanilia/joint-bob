@@ -4,6 +4,14 @@ import ApplicationServices
 struct DesktopApp: Encodable {
     let id, name: String
     let active: Bool
+    let browser: Bool
+
+    init(id: String, name: String, active: Bool) {
+        self.id = id
+        self.name = name
+        self.active = active
+        browser = Step.Browser.supports(id)
+    }
 
     static func mentioned(_ name: String, in text: String) -> Bool {
         if text.localizedCaseInsensitiveContains(name) { return true }
@@ -222,6 +230,8 @@ extension Desktop {
     }
 
     private func observe(_ target: String, menu: AXUIElement? = nil, visual: Bool = false) async throws -> AppWindow {
+        let browser = Step.Browser.supports(target)
+        if browser && visual { throw MasterError("Use a native browser menu or toolbar label. Page clicks and screenshots are disabled.") }
         let window = try window(for: target)
         var result = AppWindow(window: window, menu: nil)
         let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(2))
@@ -239,6 +249,7 @@ extension Desktop {
                 if visual { result.excluded.append(try bounds(item)) }
                 continue
             }
+            if browser && ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXLink"].contains(role) { continue }
             if role == "AXSecureTextField" { result.visualAllowed = false; continue }
             if try attribute(item, kAXSubroleAttribute) as? String == "AXSecureTextField" {
                 result.visualAllowed = false
@@ -247,7 +258,8 @@ extension Desktop {
             if visual && ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) {
                 result.excluded.append(try bounds(item))
             }
-            if result.controls.count < 80, let control = try describe(item, role: role, section: section) {
+            let nativeButton = ["AXButton", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXCheckBox", "AXRadioButton"].contains(role)
+            if result.controls.count < 80, (!browser || nativeButton), let control = try describe(item, role: role, section: section) {
                 result.controls.append(control)
                 result.elements.append(item)
             }
@@ -344,6 +356,7 @@ extension Desktop {
     }
 
     func readWindow(_ target: String, approve: @MainActor (Step) async -> Bool) async throws -> String {
+        guard !Step.Browser.supports(target) else { throw MasterError("Ask to read the requested page instead of scanning a browser window.") }
         guard permits(target) else { throw MasterError("Choose Bob → Allow an app first.") }
         let request = Step(kind: "readWindow", target: target, control: nil, value: nil, ifMissing: nil)
         guard await approve(request) else { throw CancellationError() }
@@ -408,6 +421,7 @@ extension Desktop {
                 return (reply, learn(task, route: route, inputs: inputs))
             }
             if decision.kind == "look" {
+                if Step.Browser.supports(target) { throw MasterError("No matching native browser control. Try the browser’s menu name. Page clicks and screenshots are disabled.") }
                 guard !visual else { throw MasterError("Already checked the window visually.") }
                 let scan = Step(kind: "look", target: target, control: models, value: nil, ifMissing: nil, goal: key)
                 guard await approve(scan) else { throw CancellationError() }

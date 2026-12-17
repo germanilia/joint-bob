@@ -1,6 +1,43 @@
 import AppKit
 import ApplicationServices
 
+struct PageExcerpt {
+    struct Link {
+        let title: String
+        let url: URL
+    }
+    var lines: [String] = []
+    var links: [Link] = []
+
+    mutating func append(_ text: String, address: String?) {
+        if text != lines.last { lines.append(text) }
+        guard let address, address.utf8.count <= 4096, let url = URL(string: address),
+              ["https", "http"].contains(url.scheme), url.host != nil, url.user == nil, url.password == nil,
+              !links.contains(where: { $0.url == url }) else { return }
+        links.append(Link(title: text, url: url))
+    }
+
+    func selected(_ indices: [Int]?) throws -> [Link] {
+        let requested = Set(indices ?? [])
+        guard requested.allSatisfy(links.indices.contains) else { throw MasterError("Could not verify the selected links.") }
+        return links.indices.filter(requested.contains).map { links[$0] }
+    }
+
+    static func field(_ text: String) -> String {
+        let clean = text.components(separatedBy: .controlCharacters).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        let prefix = clean.first.map { "=+-@".contains($0) } == true ? "'" : ""
+        return "\"" + prefix + clean.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+
+    static func writeTable(_ links: [Link], in directory: URL) throws -> URL {
+        let rows = links.map { field($0.title) + "," + field($0.url.absoluteString) }
+        let file = directory.appendingPathComponent("Bob Links \(UUID().uuidString.prefix(8)).csv")
+        let csv = "\u{feff}Title,URL\r\n" + rows.joined(separator: "\r\n") + "\r\n"
+        try Data(csv.utf8).write(to: file, options: .withoutOverwriting)
+        return file
+    }
+}
+
 extension Desktop {
     private func pageAddress(_ area: AXUIElement) throws -> String? {
         let address = try attribute(area, kAXURLAttribute)
@@ -8,16 +45,16 @@ extension Desktop {
     }
 
     // Read one top-level document in tree order. Never inspect frames, field values or browser chrome.
-    func pageText(_ app: AXUIElement, destination: URL) async throws -> [String]? {
+    func pageText(_ app: AXUIElement, destination: URL) async throws -> PageExcerpt? {
         guard let focused = try attribute(app, kAXFocusedWindowAttribute),
               CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
         let window = unsafeBitCast(focused, to: AXUIElement.self)
         let deadline = ContinuousClock.now.advanced(by: .seconds(2))
         var stack = [window], document: AXUIElement?
-        var lines = [String]()
+        var excerpt = PageExcerpt()
         for index in 0..<800 {
             try Task.checkCancellation()
-            guard let node = stack.popLast(), lines.count < 120, ContinuousClock.now < deadline else { break }
+            guard let node = stack.popLast(), excerpt.lines.count < 120, ContinuousClock.now < deadline else { break }
             if index.isMultiple(of: 12) { await Task.yield() }
             guard let role = try attribute(node, kAXRoleAttribute) as? String,
                   try attribute(node, "AXHidden") as? Bool != true else { continue }
@@ -33,21 +70,21 @@ extension Desktop {
                 let value = role == "AXStaticText" ? try attribute(node, kAXValueAttribute) as? String : nil
                 let label = try value ?? attribute(node, kAXTitleAttribute) as? String ?? attribute(node, kAXDescriptionAttribute) as? String
                 if let text = label?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
-                   text.utf16.count <= 500, text != lines.last, !AppControl.sensitive([text]) {
-                    lines.append(text)
+                   text.utf16.count <= 500, !AppControl.sensitive([text]) {
+                    excerpt.append(text, address: role == "AXLink" ? try pageAddress(node) : nil)
                 }
             }
             if let children = try attribute(node, kAXChildrenAttribute) as? [AXUIElement] {
                 stack.append(contentsOf: children.prefix(800 - stack.count).reversed())
             }
         }
-        guard let document, !lines.isEmpty, let current = try attribute(app, kAXFocusedWindowAttribute),
+        guard let document, !excerpt.lines.isEmpty, let current = try attribute(app, kAXFocusedWindowAttribute),
               CFEqual(current, window), try pageAddress(document) == destination.absoluteString else { return nil }
-        return lines
+        return excerpt
     }
 
     func readPage(_ step: Step, config: MasterConfig?, bridge: MasterBridge,
-                  approve: @MainActor (Step) async -> Bool) async throws -> String {
+                  approve: @MainActor (Step) async -> Bool) async throws -> (String, [PageExcerpt.Link]) {
         guard let goal = step.goal, let url = URL(string: step.target), let host = url.host,
               let handler = NSWorkspace.shared.urlForApplication(toOpen: url),
               let id = step.browser?.bundleID ?? Bundle(url: handler)?.bundleIdentifier else {
@@ -65,12 +102,38 @@ extension Desktop {
         AXUIElementSetMessagingTimeout(app, 0.15)
         for delay in [0, 200, 450, 800, 1200] {
             try await Task.sleep(for: .milliseconds(delay))
-            if let lines = try await pageText(app, destination: url) {
-                let response = try await bridge.request(.init(op: "readPage", text: goal, page: lines, plannerKey: key))
+            if let excerpt = try await pageText(app, destination: url) {
+                let response = try await bridge.request(.init(op: "readPage", text: goal, page: excerpt.lines,
+                                                               plannerKey: key, linkTitles: excerpt.links.map(\.title)))
                 guard let reply = response.reply else { throw MasterError("No page summary returned.") }
-                return reply
+                return (reply, try excerpt.selected(response.linkIndices))
             }
         }
         throw MasterError("Could not verify or read \(host). Keep the requested tab selected and check for redirects or sign-in.")
+    }
+
+    func exportLinks(_ links: [PageExcerpt.Link], to target: String, bridge: MasterBridge,
+                     approve: @MainActor (Step) async -> Bool) async throws -> String {
+        guard !links.isEmpty else { throw MasterError("No matching links were exposed. Ask Bob to list the results on the selected page first.") }
+        guard permits(target), let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target),
+              !Step.Browser.supports(target) else { throw MasterError("Choose an installed spreadsheet app.") }
+        try Self.checkApp(target, url: app)
+        let name = app.deletingPathExtension().lastPathComponent
+        let consent = Step(kind: "exportLinks", target: target, control: name,
+                           value: links.map { $0.title + " · " + $0.url.absoluteString }.joined(separator: "\n"), ifMissing: nil)
+        guard await approve(consent) else { throw CancellationError() }
+        let latest = try await bridge.request(.init(op: "config"))
+        guard latest.config?.permits(target) == true else { throw MasterError("App access was revoked.") }
+        try Task.checkCancellation()
+        let downloads = try FileManager.default.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let file = try PageExcerpt.writeTable(links, in: downloads)
+        try Task.checkCancellation()
+        do {
+            let opened = try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: .init())
+            guard opened.bundleIdentifier == target else { throw MasterError("Unexpected application.") }
+        } catch {
+            throw MasterError("Saved \(file.lastPathComponent) in Downloads but could not open it in \(name).")
+        }
+        return "Saved \(links.count) links in Downloads as \(file.lastPathComponent) and opened it in \(name)."
     }
 }
