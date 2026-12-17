@@ -5,11 +5,21 @@ struct SpeechBoundary {
     private var elapsed = 0.0
     private var quiet = 0.0
 
+    private var unchanged = 0.0
+    private(set) var heardAudio = false
+
+    mutating func wordsChanged() {
+        unchanged = 0
+        quiet = 0
+    }
+
     mutating func update(level: Float, seconds: Double, hasWords: Bool) -> Result {
         elapsed += seconds
-        // Approximately -36 dBFS. Wait for the speech recognizer as well as a drop in audio level.
+        // Stable words also end a turn when background noise masks the pause.
+        if hasWords { unchanged += seconds }
+        if level >= 0.016 { heardAudio = true }
         quiet = level >= 0.016 ? 0 : quiet + seconds
-        if hasWords && (quiet >= 1.15 || elapsed >= 35) { return .finish }
+        if hasWords && (quiet >= 0.85 || unchanged >= 2.4 || elapsed >= 35) { return .finish }
         if !hasWords && elapsed >= 9 { return .noSpeech }
         return .keepListening
     }

@@ -4,6 +4,19 @@ import ApplicationServices
 struct Step: Codable {
     let kind, target: String
     let control, value, ifMissing: String?
+    enum Browser: String, Codable { case safari }
+    var browser: Browser? = nil
+
+    var progress: String {
+        if kind == "open" { return "Opening \(target)…" }
+        if kind == "bob" { return "Opening Joint Bob…" }
+        if kind == "browser" {
+            if target == "default" { return browser == .safari ? "Opening Safari…" : "Opening the browser…" }
+            let host = URL(string: target)?.host ?? target
+            return browser == .safari ? "Opening \(host) in Safari…" : "Opening \(host)…"
+        }
+        return "Running action in \(target)…"
+    }
 }
 
 @MainActor struct Desktop {
@@ -16,7 +29,7 @@ struct Step: Codable {
         case "open":
             return try await open(step.target)
         case "browser":
-            return try await openBrowser(step.target)
+            return try await openBrowser(step.target, browser: step.browser)
         case "bob":
             guard ["home", "control-center", "new-conversation", "running-conversations", "bob-master-settings"].contains(step.target),
                   ["http", "https"].contains(bobURL.scheme ?? ""), bobURL.host != nil,
@@ -41,11 +54,17 @@ struct Step: Codable {
         return names.contains { $0.compare(query, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
     }
 
-    private func openBrowser(_ target: String) async throws -> String {
+    private func openBrowser(_ target: String, browser: Step.Browser?) async throws -> String {
         let workspace = NSWorkspace.shared
         if target == "default" {
-            guard let address = URL(string: "https://example.com"), let app = workspace.urlForApplication(toOpen: address) else {
-                throw MasterError("macOS has no default web browser.")
+            let app: URL
+            if browser == .safari {
+                app = try safariApplication()
+            } else {
+                guard let address = URL(string: "https://example.com"), let handler = workspace.urlForApplication(toOpen: address) else {
+                    throw MasterError("macOS has no default web browser.")
+                }
+                app = handler
             }
             let opened = try await workspace.openApplication(at: app, configuration: .init())
             try Task.checkCancellation()
@@ -56,8 +75,26 @@ struct Step: Codable {
             throw MasterError("Choose a valid web address.")
         }
         try Task.checkCancellation()
+        if browser == .safari {
+            let safari = try safariApplication()
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            let opened = try await workspace.open([url], withApplicationAt: safari, configuration: configuration)
+            try Task.checkCancellation()
+            guard opened.bundleIdentifier == "com.apple.Safari", !opened.isTerminated else {
+                throw MasterError("Could not verify that Safari opened.")
+            }
+            return "Opened \(host) in Safari."
+        }
         guard workspace.open(url) else { throw MasterError("Could not open \(host).") }
         return "Opened \(host)."
+    }
+
+    private func safariApplication() throws -> URL {
+        guard let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari") else {
+            throw MasterError("Could not find Safari on this Mac.")
+        }
+        return safari
     }
 
     private func findApp(_ query: String) throws -> URL {
