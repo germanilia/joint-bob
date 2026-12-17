@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.378.42 — 2026-12-17
+
+- Bob Master keeps descriptive titles when a badge and title share a link. For a requested number of rows it sends numbered titles to the planner and checks the returned choices against the page.
+- Spreadsheet commands understand spoken counts up to fifty, including “twenty-five”.
+- When a button changes its name after a press, Bob includes its new label when checking the result.
+
 ## 2.378.41 — 2026-12-17
 
 - Review new Bob Master conversations under Inbox → Master Bob. Calls are stored encrypted on this machine. Review actions, timing and errors, copy a turn or delete a call.

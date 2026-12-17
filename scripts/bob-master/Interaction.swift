@@ -101,6 +101,7 @@ struct Interaction: Encodable {
     struct Attempt: Encodable {
         let kind, label: String
         let changed: Bool
+        var newLabel: String? = nil
     }
     let target, goal, plannerKey: String
     let history: [MasterRequest.Message]
@@ -356,7 +357,12 @@ extension Desktop {
             let next = try await observe(target, visual: visual)
             let changed = verified || !CFEqual(current.window, next.window) || next.controls != (before ?? current).controls
             if changed || delay == 900 {
-                return (next, .init(kind: decision.kind, label: control.label, changed: changed))
+                var attempt = Interaction.Attempt(kind: decision.kind, label: control.label, changed: changed)
+                if decision.kind == "press", let i = next.elements.firstIndex(where: { CFEqual($0, element) }),
+                   next.controls[i].label != control.label {
+                    attempt.newLabel = next.controls[i].label
+                }
+                return (next, attempt)
             }
         }
         throw MasterError("Could not verify this action.")

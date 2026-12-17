@@ -357,6 +357,23 @@ function desktopTarget(text: string, apps: z.infer<typeof desktopAppsSchema>, la
   if (/^(search for|look for|find|press|click|select) /.test(command) && !/\b(in|on|using|with) (?!there\b)/.test(command)) return lastApp;
 }
 
+const smallNumbers = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+const tens = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+
+function linkCount(phrase: string) {
+  const words = phrase.toLowerCase().split(/[\s-]+/);
+  for (const [i, word] of words.entries()) {
+    if (["per", "each"].includes(words[i + 1])) continue;
+    if (/^\d+$/.test(word)) return Number(word);
+    if (word === "hundred" || words[i + 1] === "hundred") return 100;
+    if (smallNumbers.includes(word)) return smallNumbers.indexOf(word);
+    if (tens.includes(word)) {
+      const units = smallNumbers.indexOf(words[i + 1]);
+      return (tens.indexOf(word) + 2) * 10 + (units > 0 && units < 10 ? units : 0);
+    }
+  }
+}
+
 function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, previous?: BrowserStep): z.infer<typeof replySchema> | undefined {
   // Resolve the destination first so the export instructions never become search terms.
   const destination = /^(.+) (?:in|into|inside|to|with|using) (?:(?:a|an|the|my) )?([^,]+)$/i.exec(text);
@@ -371,9 +388,7 @@ function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, pre
   const matches = apps.filter(app => !app.browser && appNames(app.name).includes(name));
   if (matches.length !== 1) return { reply: "Name one installed app with access in Bob Master settings to open the table." };
   if (!source && (!previous || previous.target === "default")) return { reply: "Open or search a page with Bob first so I can verify its links." };
-  const numbers = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
-  const count = /\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/i.exec(clause[2])?.[1].toLowerCase();
-  const limit = count && (/^\d+$/.test(count) ? Number(count) : numbers.indexOf(count));
+  const limit = linkCount(clause[2]);
   if (typeof limit === "number" && (limit < 1 || limit > 50)) return { reply: "Choose between 1 and 50 links." };
   return { steps: [...steps, { kind: "exportLinks", target: matches[0].id, goal: text, ...(limit ? { limit } : {}) }] };
 }

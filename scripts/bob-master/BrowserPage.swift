@@ -13,8 +13,12 @@ struct PageExcerpt {
     mutating func append(_ text: String, address: String?) {
         if lines.count < 120 && text != lines.last { lines.append(text) }
         guard links.count < 120, let address, address.utf8.count <= 4096, let url = URL(string: address),
-              ["https", "http"].contains(url.scheme), url.host != nil, url.user == nil, url.password == nil,
-              !links.contains(where: { $0.url == url }) else { return }
+              ["https", "http"].contains(url.scheme), url.host != nil, url.user == nil, url.password == nil else { return }
+        // A badge or thumbnail often precedes the title for the same destination.
+        if let index = links.firstIndex(where: { $0.url == url }) {
+            if text.count > links[index].title.count { links[index] = Link(title: text, url: url) }
+            return
+        }
         links.append(Link(title: text, url: url))
     }
 
@@ -27,6 +31,13 @@ struct PageExcerpt {
             throw MasterError("Verified \(matches.count) of \(limit) requested links. No file saved. Load more results or request fewer.")
         }
         return Array(matches.prefix(limit))
+    }
+
+    @MainActor func selectLinks(goal: String, count: Int, key: String, bridge: MasterBridge) async throws -> [Link] {
+        guard links.count >= count else { throw MasterError("Only \(links.count) links available. Load more results or request fewer.") }
+        let response = try await bridge.request(.init(op: "selectLinks", text: goal, plannerKey: key,
+                                                      linkTitles: links.map(\.title), limit: count))
+        return try selected(response.linkIndices, limit: count)
     }
 
     static func field(_ text: String) -> String {
@@ -111,11 +122,13 @@ extension Desktop {
             try await Task.sleep(for: .milliseconds(delay))
             if let excerpt = try await pageText(app, destination: url) {
                 if let count = step.limit, excerpt.links.count < count, delay != delays.last { continue }
-                let task = step.limit.map { goal + ". Select \($0) distinct matching results from linkTitles in page order. Omit navigation, duplicates and unrelated links. Return only verified matches. Do not claim a file was saved." } ?? goal
-                let response = try await bridge.request(.init(op: "readPage", text: task, page: excerpt.lines,
+                if let count = step.limit {
+                    return ("", try await excerpt.selectLinks(goal: goal, count: count, key: key, bridge: bridge))
+                }
+                let response = try await bridge.request(.init(op: "readPage", text: goal, page: excerpt.lines,
                                                                plannerKey: key, linkTitles: excerpt.links.map(\.title)))
                 guard let reply = response.reply else { throw MasterError("No page summary returned.") }
-                return (reply, try excerpt.selected(response.linkIndices, limit: step.limit))
+                return (reply, try excerpt.selected(response.linkIndices))
             }
         }
         throw MasterError("Could not verify or read \(host). Keep the requested tab selected and check for redirects or sign-in.")

@@ -106,13 +106,22 @@ extension Desktop {
         precondition(rows.contains("\"Orchid guide\",\"https://unfamiliar.example/guide\""))
         precondition(PageExcerpt.field("=1+2") == "\"'=1+2\"")
         precondition((try? snapshot!.selected([99])) == nil)
+        var duplicate = PageExcerpt()
+        duplicate.append("New", address: "https://site.example/post")
+        duplicate.append("Orchid care tutorial", address: "https://site.example/post")
+        duplicate.append("2:13", address: "https://site.example/post")
+        guard duplicate.links.count == 1, duplicate.links.first?.title == "Orchid care tutorial" else {
+            throw MasterError("Lost the result title to a thumbnail")
+        }
         var results = PageExcerpt()
+        results.append("Home", address: "https://site.example/")
         for i in 1...12 {
             results.append("Result \(i)", address: "https://site.example/item/\(i)")
-            results.append("Thumbnail", address: "https://site.example/item/\(i)")
+            results.append("New", address: "https://site.example/item/\(i)")
         }
         precondition((try? results.selected([0, 0, 1], limit: 10)) == nil)
-        let ten = try results.selected(Array(0...11), limit: 10)
+        let ten = try await results.selectLinks(goal: "Save the first ten results", count: 10,
+                                               key: config.plannerKey!, bridge: bridge)
         precondition(ten.count == 10 && ten.last?.title == "Result 10")
         let table = try PageExcerpt.writeTable(ten, in: draft.deletingLastPathComponent())
         let csv = try String(contentsOf: table, encoding: .utf8)

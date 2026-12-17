@@ -371,12 +371,21 @@ test("one request binds a clean search, count and installed export app before an
     ["Open YouTube search for videos related to sky dive, and put a list of 10 of them in an Excel.", "https://www.youtube.com/results?search_query=sky+dive", excel.id, 10],
     ["Search YouTube for sky dive and put the first ten results into Excel", "https://www.youtube.com/results?search_query=sky+dive", excel.id, 10],
     ["Search Google for birds and plants and export 3 links to Tables", "https://www.google.com/search?q=birds+and+plants", other.id, 3],
+    ["Search YouTube for sky diving and save the first fifteen links to Excel", "https://www.youtube.com/results?search_query=sky+diving", excel.id, 15],
+    ["Visit papers.example and save the first twenty-five links in Tables", "https://papers.example/", other.id, 25],
     ["Visit papers.example and save the first 4 links in Tables", "https://papers.example/", other.id, 4],
   ] as const) {
     const result = await resolveMasterRequest(text, withModels, [], noModels, undefined, prior, [chrome, excel, other]);
     assert.equal(result.steps?.length, 2, text);
     assert.deepEqual(result.steps?.[0], { kind: "browser", browser: "chrome", target: url }, text);
     assert.deepEqual(result.steps?.[1], { kind: "exportLinks", target, limit, goal: text.replace(/\.$/, "").replace(/^I said I want you to /, "") }, text);
+  }
+  const rows = "Put those links one per row into Tables";
+  assert.deepEqual((await resolveMasterRequest(rows, withModels, [], noModels, undefined, prior, [other])).steps,
+    [{ kind: "exportLinks", target: other.id, goal: rows }]);
+  for (const count of ["zero", "fifty one", "ninety-nine", "51"]) {
+    const request = "Put the first " + count + " of them into Tables";
+    assert.match((await resolveMasterRequest(request, withModels, [], noModels, undefined, prior, [other])).reply!, /between 1 and 50/);
   }
   const goal = "Put the first ten of them into Tables";
   assert.deepEqual((await resolveMasterRequest(goal, withModels, [], noModels, undefined, prior, [other])).steps,

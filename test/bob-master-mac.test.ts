@@ -16,7 +16,7 @@ import { resolveDataDirectory } from "../src/data-directory.js";
 type Snapshot = {
   goal: string;
   controls: { index: number; label: string; actions: string[]; state?: string }[];
-  completed: { kind: string }[];
+  completed: { kind: string; newLabel?: string }[];
 };
 
 // Only the model is scripted. It must find each target in the latest real AX snapshot.
@@ -25,7 +25,10 @@ function choose({ goal, controls, completed }: Snapshot) {
     assert(!controls.some(c => c.actions.includes("set") || /Orchids|42 results|private field/.test(c.label)));
     const profile = controls.find(c => c.label === "Gilman");
     if (profile) return { kind: "press", index: profile.index };
-    if (controls.some(c => c.label === "Active profile")) return { kind: "done", reply: "Verified" };
+    if (controls.some(c => c.label === "Active profile")) {
+      assert.equal(completed.at(-1)?.newLabel, "Active profile");
+      return { kind: "done", reply: "Verified" };
+    }
     return { kind: "blocked", reply: "No native profile" };
   }
   if (goal.includes("refresh")) {
@@ -65,6 +68,16 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
         return;
       }
       const snapshot = JSON.parse(body.messages[0].content.split("\n")[1]);
+      if (snapshot.links) {
+        assert.equal(snapshot.count, 10);
+        assert.equal(snapshot.page, undefined);
+        assert.doesNotMatch(JSON.stringify(snapshot), /https?:/);
+        assert.deepEqual(snapshot.links[1], { index: 1, title: "Result 1" });
+        const linkIndices = snapshot.links.filter((link: { title: string }) => link.title.startsWith("Result "))
+          .map((link: { index: number }) => link.index).reverse();
+        res.end(JSON.stringify({ message: { content: JSON.stringify({ linkIndices }) } }));
+        return;
+      }
       if (snapshot.page) {
         assert.deepEqual(snapshot.linkTitles, ["Orchid guide"]);
         assert.doesNotMatch(JSON.stringify(snapshot), /https?:/);
@@ -97,6 +110,7 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
       const { stdout: urls } = await unzip("/usr/bin/unzip", ["-p", workbook, "xl/worksheets/_rels/sheet1.xml.rels"]);
       assert.equal(sheet.match(/<row /g)?.length, 11);
       assert.equal(sheet.match(/<hyperlink /g)?.length, 10);
+      assert.match(sheet, /Result 1</);
       assert.match(sheet, /Result 10/);
       assert.doesNotMatch(sheet, /Result 11|<f>/);
       assert.match(urls, /https:\/\/site.example\/item\/10"/);
