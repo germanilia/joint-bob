@@ -2001,6 +2001,7 @@
               <label hidden>AWS CLI profile <input id="master-planner-awsProfile" type="text" /></label>
               <label hidden>API key variable name <input id="master-planner-keyEnv" type="text" /></label>
               <button class="ghost compact" type="button" id="master-test-planner">Test saved model</button>
+              <p id="master-planner-test-result" class="master-test-result" role="status" aria-live="polite"></p>
             </fieldset>
             <fieldset class="master-model">
               <legend>Workflow matching</legend>
@@ -2017,6 +2018,7 @@
               <label hidden>AWS CLI profile <input id="master-decision-awsProfile" type="text" /></label>
               <label hidden>API key variable name <input id="master-decision-keyEnv" type="text" /></label>
               <button class="ghost compact" type="button" id="master-test-decision">Test saved model</button>
+              <p id="master-decision-test-result" class="master-test-result" role="status" aria-live="polite"></p>
             </fieldset>
           </div>
           <fieldset class="settings-fieldset">
@@ -2034,6 +2036,8 @@
           </fieldset>
           <fieldset class="settings-fieldset">
             <legend>Desktop permissions</legend>
+            <label class="master-checkbox"><input type="checkbox" id="master-read-inbox" /> Allow inbox checks without asking each time</label>
+            <p>Read senders and subjects across Outlook and Apple Mail accounts on this Mac. macOS may ask for Automation access.</p>
             <label>Apps allowed for Accessibility <textarea id="master-allowed-apps" rows="3" placeholder="com.example.app"></textarea></label>
             <p>Enter one app bundle identifier per line. Check or request macOS permissions from the Bob Master panel.</p>
           </fieldset>

@@ -24,8 +24,8 @@ process.once("SIGTERM", () => stop.abort());
 async function run() {
   const settings = masterSettings();
   const input = inputSchema.parse(JSON.parse(readFileSync(0, "utf8")));
-  const { voice, language, speak, shortcuts, allowedApps } = settings;
-  const config = { voice, language, speak, shortcuts, allowedApps };
+  const { voice, language, speak, readInbox, shortcuts, allowedApps } = settings;
+  const config = { voice, language, speak, readInbox, shortcuts, allowedApps };
   if (input.op === "config") return { config };
   if (input.op === "remember") {
     saveMasterSettings(rememberMasterWorkflow(settings, input.text, input.steps));

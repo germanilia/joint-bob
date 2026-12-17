@@ -11,6 +11,7 @@ import SwiftUI
     @Published var hotKeyWarning = ""
     @Published var permissionStatus = ""
     @Published var recording = false
+    @Published var conversation = false
     @Published var audioLevel: Float = 0
     @Published var speakReplies = false
     @Published var typing = false
@@ -31,7 +32,9 @@ import SwiftUI
     private var speechOverride: Bool?
     private var speechRecognizer: SFSpeechRecognizer?
     private var recognition: SFSpeechRecognitionTask?
-    private var audioRequest: SFSpeechAudioBufferRecognitionRequest?
+    private let feed = VoiceFeed()
+    private var words = ""
+    private var spokenReply = ""
     private let engine = AVAudioEngine()
     private let speaker = AVSpeechSynthesizer()
     private let bridge: MasterBridge
@@ -59,17 +62,35 @@ import SwiftUI
         config = settings
         voiceEnabled = settings.voice != "off"
         speakReplies = speechOverride ?? settings.speak
-        if !voiceEnabled { stopVoice() }
+        if !voiceEnabled { conversation = false; stopVoice() }
         onConfig?(settings)
+    }
+
+    static func nameToRemember(_ text: String) -> String? {
+        let pattern = #/^(?:hey )?(?:bob[, ]+)?(?:please )?(?:remember|save) (?:that|this|it|the last run) as (.+?)[.!?]?$/#
+        guard let match = text.wholeMatch(of: pattern.ignoresCase()) else { return nil }
+        return String(match.1)
     }
 
     func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, turn == nil else { return }
         guard text.count <= 4_000 else { status = "Use 4,000 characters or fewer."; return }
-        stopVoice()
+        if VoiceCommand(text) == .start {
+            if !conversation { toggleConversation() }
+            return
+        }
+        if VoiceCommand(text) == .end { kill(); return }
+        if !conversation { stopVoice() }
         speaker.stopSpeaking(at: .immediate)
         if typing { draft = "" }
+        if let name = Self.nameToRemember(text) {
+            guard !lastRun.isEmpty else { status = "Complete a command first, then ask me to remember it."; return }
+            workflowName = name
+            remember()
+            return
+        }
+        lastRun = []
         result = ""
         busy = true
         status = "Working…"
@@ -77,31 +98,36 @@ import SwiftUI
     }
 
     private func handle(_ text: String) async {
-        defer { turn = nil; busy = false }
+        defer { if !Task.isCancelled { turn = nil; busy = false } }
         do {
-            let response = try await bridge.request(.init(op: "plan", text: text, history: history)) { status = $0 }
-            let desktop = Desktop(bobURL: bobURL, allowedApps: response.config?.allowedApps ?? [])
+            let response = try await bridge.request(.init(op: "plan", text: text, history: history)) { if !Task.isCancelled { status = $0 } }
+            try Task.checkCancellation()
+            let desktop = Desktop(bobURL: bobURL, allowedApps: response.config?.allowedApps ?? [], readInbox: response.config?.readInbox == true)
             var lines = [response.reply].compactMap { $0 }
             let steps = response.steps ?? []
             for (index, step) in steps.enumerated() {
                 try Task.checkCancellation()
                 status = steps.count > 1 ? "\(index + 1) of \(steps.count) · \(step.progress)" : step.progress
                 lines.append(try await desktop.execute(step, approve: approve))
+                try Task.checkCancellation()
                 result = lines.joined(separator: "\n")
             }
             try Task.checkCancellation()
             result = lines.joined(separator: "\n")
             if !steps.isEmpty { lastRun = steps }
-            history += [.init(role: "user", text: String(text.prefix(1_000))), .init(role: "assistant", text: String(result.prefix(1_000)))]
-            history = Array(history.suffix(8))
+            if !steps.contains(where: { $0.kind == "inbox" }) {
+                history += [.init(role: "user", text: String(text.prefix(1_000))), .init(role: "assistant", text: String(result.prefix(1_000)))]
+                history = Array(history.suffix(8))
+            }
             status = "Ready"
             if speakReplies, !result.isEmpty {
+                spokenReply = result
                 let speech = AVSpeechUtterance(string: result)
                 speech.voice = config.flatMap { AVSpeechSynthesisVoice(language: $0.language) }
                 speaker.speak(speech)
             }
         } catch is CancellationError {
-            status = "Stopped"
+            if !Task.isCancelled { status = "Stopped" }
         } catch {
             if !Task.isCancelled { status = error.localizedDescription }
         }
@@ -112,10 +138,12 @@ import SwiftUI
         guard !name.isEmpty, !lastRun.isEmpty, turn == nil else { return }
         busy = true
         turn = Task {
-            defer { turn = nil; busy = false }
+            defer { if !Task.isCancelled { turn = nil; busy = false } }
             do {
                 let response = try await bridge.request(.init(op: "remember", text: name, steps: lastRun))
-                status = response.reply ?? "Workflow saved"
+                try Task.checkCancellation()
+                result = response.reply ?? "Workflow saved"
+                status = "Ready"
                 workflowName = ""
             } catch {
                 if !Task.isCancelled { status = error.localizedDescription }
@@ -138,18 +166,34 @@ import SwiftUI
         continuation?.resume(returning: approved)
     }
 
-    func kill() {
+    private func interrupt() {
         turn?.cancel()
+        turn = nil
+        busy = false
         resolveApproval(false)
-        stopVoice()
         speaker.stopSpeaking(at: .immediate)
         status = "Stopped"
+    }
+
+    func kill() {
+        conversation = false
+        interrupt()
+        stopVoice()
+    }
+
+    func toggleConversation() {
+        if conversation { kill(); return }
+        if muted { status = "Unmute to start a conversation."; return }
+        stopVoice()
+        conversation = true
+        startVoiceCommand()
     }
 
     func toggleMute() {
         muted.toggle()
         if muted { stopVoice() }
         if !busy { status = muted ? "Microphone muted" : "Ready" }
+        if !muted && conversation { startVoiceCommand() }
     }
 
     func toggleSpeech() {
@@ -159,8 +203,11 @@ import SwiftUI
     }
 
     func startVoiceCommand() {
-        if recording { finishVoice(voiceSession); return }
-        if busy || finishing != nil { return }
+        if recording {
+            if conversation { kill() } else { finishVoice(voiceSession) }
+            return
+        }
+        if (busy && !conversation) || finishing != nil { return }
         if muted { status = "Microphone muted"; return }
         stopVoice()
         speaker.stopSpeaking(at: .immediate)
@@ -170,6 +217,7 @@ import SwiftUI
         status = "Starting microphone…"
         let session = voiceSession
         Task {
+            defer { if session == voiceSession && !recording { conversation = false } }
             do { try await refreshConfig() }
             catch { if session == voiceSession { status = error.localizedDescription }; return }
             if !voiceEnabled { status = "Voice is disabled in Settings → Bob Master."; return }
@@ -193,69 +241,109 @@ import SwiftUI
             return
         }
         do { try startVoice(recognizer, session: session, local: settings.voice == "on-device") }
-        catch { stopVoice(); status = "Could not start the microphone. \(error.localizedDescription)" }
+        catch { conversation = false; stopVoice(); status = "Could not start the microphone. \(error.localizedDescription)" }
     }
 
     private func startVoice(_ recognizer: SFSpeechRecognizer, session: UUID, local: Bool) throws {
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        request.requiresOnDeviceRecognition = local
         speechRecognizer = recognizer
-        audioRequest = request
         let input = engine.inputNode
+        if input.isVoiceProcessingEnabled != conversation {
+            try input.setVoiceProcessingEnabled(conversation)
+        }
         let format = input.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0 else { throw MasterError("No microphone input.") }
         let meter = VoiceMeter()
-        boundary = SpeechBoundary()
-        input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self] buffer, _ in
-            request.append(buffer)
+        input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self, feed] buffer, _ in
+            feed.append(buffer)
             if let sample = meter.read(buffer) {
                 Task { @MainActor in self?.trackSpeech(sample, session: session) }
             }
         }
         recording = true
+        nextUtterance(recognizer, local: local)
+        try engine.start()
+        status = "Listening…"
+    }
+
+    private var utterance = UUID()
+
+    private func nextUtterance(_ recognizer: SFSpeechRecognizer, local: Bool) {
+        let id = UUID()
+        utterance = id
+        boundary = SpeechBoundary()
+        words = ""
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        request.requiresOnDeviceRecognition = local
+        feed.replace(request)
+        recognition?.cancel()
         recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let transcript = result?.bestTranscription.formattedString
             let final = result?.isFinal == true
-            let failure = error?.localizedDescription
+            let failure = error as NSError?
             Task { @MainActor in
-                guard let self, self.voiceSession == session else { return }
-                if let transcript, !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, transcript != self.draft {
-                    self.draft = transcript
-                    self.boundary.wordsChanged()
-                }
+                guard let self, self.utterance == id else { return }
+                if let transcript { self.acceptSpeech(transcript) }
+                guard self.utterance == id else { return }
                 if let failure {
+                    if self.conversation && failure.domain == "kAFAssistantErrorDomain" && failure.code == 1110 {
+                        self.nextUtterance(recognizer, local: local)
+                        return
+                    }
+                    self.conversation = false
                     self.stopVoice()
-                    self.status = "Dictation stopped. \(failure)"
+                    self.status = "Dictation stopped. \(failure.localizedDescription)"
                 } else if final {
-                    self.submitVoice(session)
+                    self.submitVoice(self.voiceSession)
                 }
             }
         }
-        try engine.start()
-        status = "Listening…"
+    }
+
+    func acceptSpeech(_ text: String) {
+        let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !phrase.isEmpty, phrase != words else { return }
+        if speaker.isSpeaking && VoiceCommand(phrase) == .request && VoiceCommand.isEcho(phrase, reply: spokenReply) { return }
+        if conversation {
+            switch VoiceCommand(phrase) {
+            case .end: kill(); return
+            case .interrupt:
+                interrupt()
+                draft = ""
+                words = phrase
+                boundary.wordsChanged()
+                return
+            default:
+                if busy || speaker.isSpeaking { interrupt() }
+                if words.isEmpty { result = ""; status = "Listening…" }
+            }
+        }
+        words = phrase
+        draft = phrase
+        boundary.wordsChanged()
     }
 
     private func trackSpeech(_ sample: (level: Float, seconds: Double), session: UUID) {
         guard session == voiceSession, recording else { return }
         audioLevel = min(1, sample.level * 5)
-        switch boundary.update(level: sample.level, seconds: sample.seconds, hasWords: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+        switch boundary.update(level: sample.level, seconds: sample.seconds, hasWords: !words.isEmpty, continuous: conversation) {
         case .keepListening: break
         case .finish: finishVoice(session)
-        case .noSpeech: noTranscript()
+        case .noSpeech: submitVoice(session)
         }
     }
 
     private func finishVoice(_ session: UUID) {
         guard session == voiceSession, recording else { return }
+        if conversation { submitVoice(session); return }
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
         recording = false
         audioLevel = 0
-        audioRequest?.endAudio()
+        feed.replace(nil)
         status = "Finishing…"
         finishing = Task {
-            do { try await Task.sleep(for: .milliseconds(650)) }
+            do { try await Task.sleep(for: .milliseconds(350)) }
             catch { return }
             submitVoice(session)
         }
@@ -263,9 +351,12 @@ import SwiftUI
 
     private func submitVoice(_ session: UUID) {
         guard session == voiceSession else { return }
-        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            noTranscript()
-        } else { send() }
+        let hasCommand = !words.isEmpty && !draft.isEmpty
+        if conversation, let recognizer = speechRecognizer {
+            nextUtterance(recognizer, local: config?.voice == "on-device")
+            if hasCommand { send() }
+        } else if hasCommand { send() }
+        else { noTranscript() }
     }
 
     private func noTranscript() {
@@ -282,8 +373,8 @@ import SwiftUI
         if recording { engine.stop(); engine.inputNode.removeTap(onBus: 0) }
         recording = false
         audioLevel = 0
-        audioRequest?.endAudio()
-        audioRequest = nil
+        feed.replace(nil)
+        utterance = UUID()
         recognition?.cancel()
         recognition = nil
         speechRecognizer = nil
@@ -304,10 +395,13 @@ import SwiftUI
 
 @MainActor struct MasterView: View {
     @ObservedObject var model: MasterModel
+    let dismiss: () -> Void
+    let resize: (CGSize) -> Void
     @FocusState private var focus: Bool
 
     var body: some View {
-        VStack(spacing: 9) {
+        VStack(spacing: 8) {
+            VoicePanelHeader(model: model, dismiss: dismiss)
             if !model.hotKeyWarning.isEmpty {
                 Text(model.hotKeyWarning).font(.caption).foregroundStyle(.orange)
             }
@@ -317,7 +411,8 @@ import SwiftUI
             }
             if let pending = model.pending {
                 VStack(spacing: 6) {
-                    Text("Allow this action in \(pending.target)?").fontWeight(.semibold)
+                    Text(pending.approvalQuestion)
+                        .fontWeight(.semibold)
                     Text([pending.control, pending.value].compactMap { $0 }.map { String(reflecting: $0) }.joined(separator: " · "))
                         .textSelection(.enabled).lineLimit(5)
                     HStack {
@@ -342,8 +437,11 @@ import SwiftUI
                 Text(model.draft).font(.callout).lineLimit(3).textSelection(.enabled)
                     .accessibilityLabel("Transcript")
             }
-            if !model.result.isEmpty && !model.recording {
-                Text(model.result).font(.callout).textSelection(.enabled).lineLimit(5)
+            if !model.result.isEmpty {
+                ViewThatFits(in: .vertical) {
+                    Text(model.result).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    ScrollView { Text(model.result).font(.callout).textSelection(.enabled) }.frame(height: 144)
+                }.frame(maxHeight: 144)
             }
             if model.status != "Ready" || model.result.isEmpty {
                 Text(model.status).font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(3)
@@ -352,7 +450,14 @@ import SwiftUI
         }
         .multilineTextAlignment(.center)
         .padding(12)
-        .frame(width: 370)
+        .frame(width: 392)
+        .fixedSize(horizontal: false, vertical: true)
+        .background {
+            GeometryReader { geometry in
+                Color.clear.onAppear { resize(geometry.size) }
+                    .onChange(of: geometry.size) { resize($0) }
+            }
+        }
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
         .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(.primary.opacity(0.1)) }
         .onChange(of: model.typing) { enabled in
@@ -362,7 +467,7 @@ import SwiftUI
                 focus = true
             }
         }
-        .onExitCommand { model.kill() }
+        .onExitCommand(perform: dismiss)
     }
 }
 
@@ -462,14 +567,11 @@ import SwiftUI
 
     private func present() {
         if panel == nil {
-            let controller = NSHostingController(rootView: MasterView(model: model))
-            let window = VoiceOverlayWindow(contentViewController: controller)
+            let window = VoiceOverlayWindow(model: model) { [weak self] in self?.hide() }
             window.title = "Bob Master"
-            window.styleMask = [.borderless]
             window.isOpaque = false
             window.backgroundColor = .clear
             window.hasShadow = true
-            window.isReleasedWhenClosed = false
             window.isFloatingPanel = true
             window.hidesOnDeactivate = false
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -502,7 +604,69 @@ import SwiftUI
             Task { @MainActor in await selfTest(); exit(0) }
             dispatchMain()
         }
+        if args == [args[0], "--panel-test"] {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.prohibited)
+            Task { @MainActor in await testOverlay(); exit(0) }
+            app.run()
+            return
+        }
         start(args)
+    }
+
+    @MainActor private static func testOverlay() async {
+        let bridge = MasterBridge(node: "/bin/false", script: "", dataDirectory: "")
+        let model = MasterModel(bridge: bridge, bobURL: URL(string: "http://localhost")!)
+        var closed = false
+        let window = VoiceOverlayWindow(model: model) { closed = true }
+        window.alphaValue = 0
+        window.orderFrontRegardless()
+        try! await Task.sleep(for: .milliseconds(350))
+        let initial = window.frame
+        precondition(window.isMovableByWindowBackground && initial.height > 70)
+        model.draft = "I want you to open my Safari browser and navigate to YouTube"
+        model.result = String(repeating: "A longer reply needs to wrap above the voice controls. ", count: 4)
+        try! await Task.sleep(for: .milliseconds(350))
+        precondition(window.frame.height > initial.height + 40, "Panel did not grow with transcript and reply")
+        precondition(window.frame.height >= window.contentView!.fittingSize.height - 1)
+        model.typing = true
+        model.lastRun = [Step(kind: "open", target: "Notes", control: nil, value: nil, ifMissing: nil)]
+        try! await Task.sleep(for: .milliseconds(350))
+        precondition(window.frame.height >= window.contentView!.fittingSize.height - 1, "Typed controls overflowed")
+        model.conversation = true
+        model.acceptSpeech("Open my inbox")
+        precondition(model.draft == "Open my inbox")
+        model.acceptSpeech("Stop")
+        precondition(model.conversation && model.draft.isEmpty)
+        model.acceptSpeech("Stop listening")
+        precondition(!model.conversation)
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: script) }
+        let fixture = #"""
+        read -r input || :
+        case "$input" in
+          *slow*) sleep 0.5; reply=Late ;;
+          *) reply=Fresh ;;
+        esac
+        printf 'BOB_MASTER %s {"reply":"%s"}\n' "$2" "$reply"
+        """#
+        try! fixture.write(to: script, atomically: true, encoding: .utf8)
+        let call = MasterModel(bridge: MasterBridge(node: "/bin/sh", script: script.path, dataDirectory: ""), bobURL: URL(string: "http://localhost")!)
+        call.conversation = true
+        call.acceptSpeech("slow")
+        call.send()
+        try! await Task.sleep(for: .milliseconds(80))
+        precondition(call.busy)
+        call.acceptSpeech("next")
+        precondition(!call.busy && call.conversation)
+        call.send()
+        try! await Task.sleep(for: .milliseconds(700))
+        precondition(call.result == "Fresh" && !call.busy && call.conversation)
+        call.kill()
+        window.cancelOperation(nil)
+        precondition(closed)
+        window.orderOut(nil)
+        print("Voice overlay checks passed")
     }
 
     @MainActor private static func selfTest() async {
@@ -526,6 +690,10 @@ import SwiftUI
         precondition(voice.update(level: 0, seconds: 0.6, hasWords: true) == .finish)
         var silence = SpeechBoundary()
         precondition(silence.update(level: 0, seconds: 9, hasWords: false) == .noSpeech)
+        var idle = SpeechBoundary()
+        precondition(idle.update(level: 0, seconds: 38, hasWords: false, continuous: true) == .keepListening)
+        idle.wordsChanged()
+        precondition(idle.update(level: 0.04, seconds: 0.2, hasWords: true, continuous: true) == .keepListening)
         var room = SpeechBoundary()
         precondition(room.update(level: 0.04, seconds: 2, hasWords: false) == .keepListening)
         precondition(room.heardAudio && !silence.heardAudio)
@@ -539,6 +707,25 @@ import SwiftUI
         precondition(safari.progress.contains("Safari") && safari.progress.contains("youtube.com"))
         let restored = try! JSONDecoder().decode(Step.self, from: JSONEncoder().encode(safari))
         precondition(restored.browser == .safari)
+        precondition(MasterModel.nameToRemember("Remember that as Study time.") == "Study time")
+        precondition(MasterModel.nameToRemember("Open Notes") == nil)
+        precondition(VoiceCommand("Stop!") == .interrupt)
+        precondition(VoiceCommand("Stop listening.") == .end)
+        precondition(VoiceCommand("Start conversation mode") == .start)
+        precondition(VoiceCommand("Stopwatch") == .request)
+        precondition(VoiceCommand.isEcho("Opened YouTube", reply: "Opened YouTube in Safari."))
+        precondition(!VoiceCommand.isEcho("Open Notes", reply: "Opened YouTube in Safari."))
+        precondition(Step.Browser.chrome.bundleID == "com.google.Chrome")
+        let shortcut = Step(kind: "shortcut", target: "Focus & Music", control: nil, value: nil, ifMissing: nil)
+        do {
+            _ = try await desktop.execute(shortcut) { _ in false }
+            preconditionFailure("Declined shortcut ran")
+        } catch is CancellationError {} catch { preconditionFailure("Shortcut did not ask for approval") }
+        let inbox = Step(kind: "inbox", target: "outlook", control: nil, value: nil, ifMissing: nil, unread: true)
+        do {
+            _ = try await desktop.execute(inbox) { _ in false }
+            preconditionFailure("Declined mail request ran")
+        } catch is CancellationError {} catch { preconditionFailure("Inbox did not ask for approval") }
         await testBridge()
         let received = await MasterHotKeys().testEventDelivery()
         precondition(received, "The application must receive its registered shortcut event")

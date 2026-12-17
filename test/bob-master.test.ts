@@ -124,3 +124,114 @@ test("Safari accepts explicit web destinations only", async () => {
     rank: async () => undefined,
   }), /supported action/i);
 });
+
+const noModels = { plan: async () => assert.fail("unexpected planner call"), rank: async () => assert.fail("unexpected ranking call") };
+const withModels = masterSettingsSchema.parse({
+  planner: { provider: "ollama", model: "fixture" }, decision: { provider: "jev" },
+  workflows: [{ name: "Daily work", steps: [{ kind: "open", target: "Calendar" }] }],
+});
+
+test("the full dictated Safari request and common variants stay local", async () => {
+  for (const text of [
+    "I want you to open my Safari browser and navigate to YouTube.",
+    "I’d like you to please open Safari and then visit You Tube",
+    "Bob, can you please open my Safari web browser, and go to YouTube?",
+    "Take me to YouTube in my Safari browser",
+  ]) {
+    assert.deepEqual((await resolveMasterRequest(text, withModels, [], noModels)).steps,
+      [{ kind: "browser", target: "https://www.youtube.com/", browser: "safari" }], text);
+  }
+  assert.deepEqual((await resolveMasterRequest("Please open YouTube", withModels, [], noModels)).steps,
+    [{ kind: "browser", target: "https://www.youtube.com/" }]);
+});
+
+test("search, multiple apps, named browsers and saved routines work without a provider", async () => {
+  for (const [text, steps] of [
+    ["Open GitHub in Google Chrome", [{ kind: "browser", browser: "chrome", target: "https://github.com/" }]],
+    ["Search YouTube for cats & dogs in Firefox", [{ kind: "browser", browser: "firefox", target: "https://www.youtube.com/results?search_query=cats+%26+dogs" }]],
+    ["Google coffee near me", [{ kind: "browser", target: "https://www.google.com/search?q=coffee+near+me" }]],
+    ["Open Notes and then launch Calendar", [{ kind: "open", target: "Notes" }, { kind: "open", target: "Calendar" }]],
+    ["Please run Daily work.", [{ kind: "open", target: "Calendar" }]],
+    ["Run my Apple shortcut Focus Time", [{ kind: "shortcut", target: "Focus Time" }]],
+  ] as const) assert.deepEqual((await resolveMasterRequest(text, withModels, [], noModels)).steps, steps, text);
+  const sequence = await resolveMasterRequest("Open Notes then open YouTube in Safari", withModels, [], noModels);
+  assert.equal(sequence.steps?.length, 2);
+  const taught = rememberMasterWorkflow(withModels, "Study time", sequence.steps!);
+  assert.deepEqual((await resolveMasterRequest("Please start study time", taught, [], noModels)).steps, sequence.steps);
+});
+
+test("the planner can select a requested website but cannot invent or change a destination", async () => {
+  const step = { kind: "browser", target: "https://www.youtube.com/", browser: "safari" };
+  const result = await resolveMasterRequest("Bring up YouTube for me using Safari", withModels, [], {
+    rank: async () => undefined,
+    plan: async (_, prompt) => {
+      assert.ok(prompt.includes(JSON.stringify(step)));
+      return { steps: [step] };
+    },
+  });
+  assert.deepEqual(result.steps, [step]);
+  for (const changed of [{ ...step, target: "https://www.youtube.com/watch?v=other" }, { ...step, browser: "chrome" },
+    { kind: "shortcut", target: "Pay" }]) {
+    await assert.rejects(resolveMasterRequest("Bring up YouTube for me using Safari", withModels, [], {
+      rank: async () => undefined, plan: async () => ({ steps: [changed] }),
+    }), /supported action/);
+  }
+});
+
+test("inbox requests stay on the Mac even with a remote planner and saved workflows", async () => {
+  for (const text of [
+    "Open my Outlook and check depending emails on both of my accounts.",
+    "Open Microsoft Outlook and check the pending emails on both of my accounts",
+    "Check my unread Outlook emails", "Read my unread emails in Outlook",
+  ]) {
+    assert.deepEqual((await resolveMasterRequest(text, withModels, [], noModels)).steps,
+      [{ kind: "inbox", target: "outlook", unread: true }], text);
+  }
+  assert.deepEqual((await resolveMasterRequest("Read my emails", withModels, [], noModels)).steps,
+    [{ kind: "inbox", target: "outlook", unread: false }]);
+  assert.deepEqual((await resolveMasterRequest("Read my latest emails in Apple Mail", withModels, [], noModels)).steps,
+    [{ kind: "inbox", target: "mail", unread: false }]);
+  await assert.rejects(resolveMasterRequest("Tell me something", withModels, [], {
+    rank: async () => undefined, plan: async () => ({ steps: [{ kind: "inbox", target: "outlook", unread: false }] }),
+  }), /supported action/);
+});
+
+test("spoken browser corrections use the destination from the conversation", async () => {
+  const history = [{ role: "user" as const, text: "Open YouTube in Chrome" }];
+  for (const text of ["In Safari instead", "Actually, use Safari", "No, open it in Safari"]) {
+    assert.deepEqual((await resolveMasterRequest(text, withModels, history, noModels)).steps,
+      [{ kind: "browser", target: "https://www.youtube.com/", browser: "safari" }]);
+  }
+});
+
+test("saving a workflow value preserves literal punctuation", async () => {
+  const workflow = masterSettingsSchema.parse({ workflows: [{
+    name: "Enter note", steps: [{ kind: "set", target: "com.example.test", control: "Note", value: "{{input}}" }],
+  }] });
+  assert.deepEqual((await resolveMasterRequest("Run Enter note with Hello,  world!", workflow)).steps,
+    [{ kind: "set", target: "com.example.test", control: "Note", value: "Hello,  world!" }]);
+});
+
+test("local inbox reader filters unread mail and orders each account without opening mail apps", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { runInNewContext } = await import("node:vm");
+  const source = readFileSync("scripts/bob-master/MacActions.swift", "utf8");
+  const script = source.split('static let inboxScript = #"""')[1].split('"""#')[0];
+  function account(name: string) {
+    const items = [1, 3, 2, 5, 4].map(id => ({
+      sender: () => ({ name: "Alice" }), subject: () => "Subject " + id, id,
+    }));
+    const messages = Object.assign(items, {
+      whose({ readStatus }: { readStatus: boolean }) {
+        assert.equal(readStatus, false);
+        const filtered = items.filter(item => item.id !== 5);
+        return Object.assign(filtered, { timeReceived: () => filtered.map(item => item.id) });
+      },
+    });
+    return { name: () => name, inbox: () => ({ messages }) };
+  }
+  const app = { accounts: () => [account("First"), account("Second")] };
+  const result = runInNewContext(script + '\nrun(["com.microsoft.Outlook", "unread"])', { Application: () => app });
+  assert.equal(result, ["First", "Second"].map(name =>
+    name + " · 4 unread\nAlice — Subject 4\nAlice — Subject 3\nAlice — Subject 2").join("\n\n"));
+});

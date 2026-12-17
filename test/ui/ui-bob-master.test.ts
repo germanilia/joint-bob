@@ -52,13 +52,34 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
   }
   await panel.locator("#master-show").selectOption("ctrl+shift+b");
   await panel.locator("#master-voice").selectOption("off");
+  await panel.locator("#master-read-inbox").check();
   await panel.getByRole("button", { name: "Add example" }).click();
   await panel.getByRole("button", { name: "Save settings" }).click();
   await panel.getByRole("status").getByText(/^Saved/).waitFor();
+  let complete!: () => void;
+  const waiting = new Promise<void>(resolve => { complete = resolve; });
+  await page.route("**/api/bob-master/test-model", async route => {
+    if (route.request().postDataJSON().kind === "planner") {
+      await waiting;
+      await route.fulfill({ json: { message: "Model connection verified." } });
+    } else await route.fulfill({ status: 502, json: { error: "Decision model unavailable" } });
+  });
+  const planning = panel.locator("#master-test-planner");
+  const matching = panel.locator("#master-test-decision");
+  await planning.click();
+  await planning.locator("..").getByText(/Testing saved model/).waitFor({ timeout: 2500 });
+  assert.equal(await planning.isDisabled(), true);
+  await matching.click();
+  await matching.locator("..").getByText(/Decision model unavailable/).waitFor();
+  complete();
+  await planning.locator("..").getByText(/Model connection verified/).waitFor();
+  assert.equal(await planning.isEnabled(), true);
+  assert.equal(await matching.isEnabled(), true);
   await page.getByTestId("settings-tab-voice").click();
   await page.getByTestId("settings-tab-bob-master").click();
   await panel.locator("#master-save:enabled").waitFor();
   assert.equal(await panel.locator("#master-voice").inputValue(), "off");
+  assert.equal(await panel.locator("#master-read-inbox").isChecked(), true);
   assert.equal(JSON.parse(await panel.locator("#master-workflows").inputValue())[0].name, "Start my day");
   assert.equal(await panel.locator("#master-planner-source").inputValue(), `connection:${connection}`);
   assert.equal(await panel.locator("#master-decision-source").inputValue(), `pool:${pool}`);

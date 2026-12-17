@@ -837,7 +837,10 @@ dialog:not(#settingsDialog) .settings-section-head { display: none; }
 }
 #settingsPanel-bob-master .master-launch { justify-content: space-between; margin-bottom: 1.25rem; }
 #settingsPanel-bob-master :is(.master-launch, .master-actions, .master-model) p { margin: 0; color: var(--muted); }
-#master-shortcut-status:empty, #master-status:empty { display: none; }
+#settingsPanel-bob-master .master-model p.master-test-result { font-size: .875rem; overflow-wrap: anywhere; }
+#settingsPanel-bob-master .master-model p.master-test-result[data-state="passed"] { color: var(--green, #43c785); }
+#settingsPanel-bob-master .master-model p.master-test-result[data-state="failed"] { color: var(--danger, #ef7777); }
+.master-test-result:empty, #master-shortcut-status:empty, #master-status:empty { display: none; }
 #settingsPanel-bob-master .master-models {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
