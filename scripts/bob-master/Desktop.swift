@@ -15,6 +15,8 @@ struct Step: Codable {
         switch step.kind {
         case "open":
             return try await open(step.target)
+        case "browser":
+            return try await openBrowser(step.target)
         case "bob":
             guard ["home", "control-center", "new-conversation", "running-conversations", "bob-master-settings"].contains(step.target),
                   ["http", "https"].contains(bobURL.scheme ?? ""), bobURL.host != nil,
@@ -37,6 +39,25 @@ struct Step: Codable {
                      bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String,
                      bundle?.bundleIdentifier].compactMap { $0 }
         return names.contains { $0.compare(query, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+    }
+
+    private func openBrowser(_ target: String) async throws -> String {
+        let workspace = NSWorkspace.shared
+        if target == "default" {
+            guard let address = URL(string: "https://example.com"), let app = workspace.urlForApplication(toOpen: address) else {
+                throw MasterError("macOS has no default web browser.")
+            }
+            let opened = try await workspace.openApplication(at: app, configuration: .init())
+            try Task.checkCancellation()
+            return "Opened \(opened.localizedName ?? "the browser")."
+        }
+        guard let url = URL(string: target), ["http", "https"].contains(url.scheme ?? ""),
+              let host = url.host, url.user == nil, url.password == nil else {
+            throw MasterError("Choose a valid web address.")
+        }
+        try Task.checkCancellation()
+        guard workspace.open(url) else { throw MasterError("Could not open \(host).") }
+        return "Opened \(host)."
     }
 
     private func findApp(_ query: String) throws -> URL {

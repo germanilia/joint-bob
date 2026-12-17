@@ -72,5 +72,6 @@ export async function runMasterModel(source: MasterSource, selected: Pick<Master
     provider: selected.provider, modelId: selected.id, thinkingLevel: thinkingLevel ?? "",
     selection: { scope: "context", label: "Bob Master" }, diff: "", question: "", instructions: prompt, signal, switchPoolHarness: Boolean(pool?.preferredModels?.length),
   }));
-  return JSON.parse(result.answer.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
+  try { return JSON.parse(result.answer.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")); }
+  catch { throw new Error("The selected model did not return an action Bob Master could read. Try a shorter command."); }
 }

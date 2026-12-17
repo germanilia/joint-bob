@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { buildMasterApp, installBundledMaster } from "./launch.mjs";
@@ -21,6 +21,7 @@ try {
   installBundledMaster(app, archive);
   writeFileSync(binary, "corrupt");
   installBundledMaster(app, archive);
+  assert(statSync(path.join(app, "Contents", "Resources", "BobMaster.icns")).size > 0);
   const architectures = execFileSync("/usr/bin/lipo", ["-archs", binary], { encoding: "utf8" }).trim().split(/\s+/);
   assert.deepEqual(architectures.sort(), ["arm64", "x86_64"]);
   execFileSync(binary, ["--self-test"], { stdio: "inherit" });
