@@ -33,7 +33,10 @@ rl.on("line", line => {
       event("turn/completed",{turn:{id:"native-turn",status:"failed",error:{message:JSON.stringify(msg)}}});
       return;
     }
-    event("item/agentMessage/delta",{turnId:"native-turn",delta:"guarded shell completed"});
+    event("item/agentMessage/delta",{turnId:"native-turn",itemId:"update",delta:"Checked."});
+    event("item/completed",{turnId:"native-turn",item:{type:"agentMessage",id:"update",phase:"commentary",text:"Checked."}});
+    event("item/agentMessage/delta",{turnId:"native-turn",itemId:"answer",delta:"guarded shell completed"});
+    event("item/completed",{turnId:"native-turn",item:{type:"agentMessage",id:"answer",phase:"final_answer",text:"guarded shell completed"}});
     event("turn/completed",{turn:{id:"native-turn",status:"completed"}});
     return;
   }
@@ -69,6 +72,9 @@ rl.on("line", line => {
       return;
     }
     if (text === "tool-fixture") {
+      event("item/agentMessage/delta",{turnId:turn.id,itemId:"progress",delta:"Check"});
+      event("item/agentMessage/delta",{turnId:turn.id,itemId:"progress",delta:"ing."});
+      event("item/completed",{turnId:turn.id,item:{type:"agentMessage",id:"progress",phase:"commentary",text:"Checking."}});
       send({id:"managed-shell",method:"item/tool/call",params:{threadId:thread.id,turnId:turn.id,tool:"joint_bob_bash",namespace:null,arguments:{command:"printf managed-shell-marker"}}});
       return;
     }
@@ -143,8 +149,23 @@ test("native Codex opens, streams, takes images, persists, resumes and stops via
       } }), /Codex turn interrupted/);
       assert.equal(resumed.isBusy(), false);
       assert.deepEqual(resumed.messages.map(({ text }) => text), ["first", "reply: first", "again", "reply: again", "stop", "reply: stop"]);
+      const replies: string[] = [];
+      const stopListening = resumed.subscribe(event => {
+        if (event.type === "assistantFinal") replies.push(String(event.text));
+      });
       await resumed.prompt({ text: "tool-fixture" });
-      assert.equal(resumed.messages.at(-1)?.text, "guarded shell completed");
+      stopListening();
+      assert.deepEqual(replies, ["Checking.", "Checked.", "guarded shell completed"]);
+      const reopened = await runtime.open({ ...options, sessionPath });
+      try {
+        assert.deepEqual(reopened.messages.slice(-5).map(({ role, text }) => [role, text]), [
+          ["user", "tool-fixture"],
+          ["assistant", "Checking."],
+          ["toolResult", "managed-shell-marker"],
+          ["assistant", "Checked."],
+          ["assistant", "guarded shell completed"],
+        ]);
+      } finally { reopened.dispose(); }
       // Each opening page restores the saved settings; unchanged, they must not touch the transcript, or the watcher
       // reads the write as an outside change and reopens the conversation for every page, in a loop.
       const transcript = sessionPath.slice("codex:".length);

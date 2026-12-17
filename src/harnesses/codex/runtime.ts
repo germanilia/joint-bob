@@ -256,6 +256,16 @@ class CodexSession implements HarnessSession {
     this.cancelled = false;
     this.emit({ type: "agent_start" });
     let assistant = "";
+    let assistantId: string | undefined;
+    const pendingMessages: string[] = [];
+    const finishMessage = (text = assistant) => {
+      if (text) {
+        pendingMessages.push(text);
+        this.emit({ type: "assistantFinal", text });
+      }
+      assistant = "";
+      assistantId = undefined;
+    };
     let allowTools!: () => void;
     const toolsReady = new Promise<void>((resolve) => { allowTools = resolve; });
     let toolQueue = Promise.resolve();
@@ -267,18 +277,26 @@ class CodexSession implements HarnessSession {
       const environment = this.environment();
       const abort = this.toolAbort = new AbortController();
       const server = this.server = await startCodex(this.options.cwd, environment, (method, raw) => {
-        const params = raw as { threadId?: string; delta?: string; turn?: Turn };
+        const params = raw as { threadId?: string; itemId?: string; delta?: string; turn?: Turn;
+          item?: { type: string; text?: string } };
         if (params.threadId !== this.thread?.id) return;
         if (method === "item/agentMessage/delta" && typeof params.delta === "string") {
+          if (assistantId && assistantId !== params.itemId) finishMessage();
+          assistantId = params.itemId;
           assistant += params.delta;
           this.emit({ type: "textDelta", text: params.delta });
         }
+        if (method === "item/completed" && params.item?.type === "agentMessage") finishMessage(params.item.text);
         if (method === "item/reasoning/summaryTextDelta" && typeof params.delta === "string") this.emit({ type: "thinkingDelta", text: params.delta });
         if (method === "turn/completed" && params.turn) complete(params as Completion);
       }, (params) => {
+        // A tool request can arrive before the user message has been written.
+        finishMessage();
+        const preceding = pendingMessages.splice(0);
         const result = toolQueue.then(async () => {
           await toolsReady;
           if (abort.signal.aborted) return { success: false, contentItems: [{ type: "inputText", text: "This turn has stopped." }] };
+          for (const text of preceding) await this.recordMessage("assistant", text);
           return this.callTool(params, environment, abort.signal);
         });
         toolQueue = result.then(() => undefined, () => undefined);
@@ -314,7 +332,8 @@ class CodexSession implements HarnessSession {
       if (this.cancelled) await this.interrupt();
       const finished = await Promise.race([completion, server.closed.then(() => { throw new Error("Codex app server exited before the turn finished."); })]);
       if (finished.turn.id !== turn.id) throw new Error("Codex completed an unexpected turn.");
-      if (assistant) await this.recordMessage("assistant", assistant);
+      finishMessage();
+      for (const text of pendingMessages) await this.recordMessage("assistant", text);
       if (finished.turn.status !== "completed") throw new Error(finished.turn.error?.message ?? `Codex turn ${finished.turn.status}.`);
     } finally {
       this.toolAbort?.abort();
