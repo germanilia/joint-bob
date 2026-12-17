@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.378.24 — 2026-12-17
+
+- Added Bob Master preview for macOS with a global voice and text panel, quick mute and stop, desktop app commands, saved workflows, and independently configured planning and decision models.
+- Bob Auto now skips unavailable models when it chooses a fallback.
+- Kept navigation tabs available on mobile and removed duplicate loading indicators.
+
 ## 2.378.23 — 2026-12-16
 
 - Expose a project-scoped API for automation status, execution history and audited edits.

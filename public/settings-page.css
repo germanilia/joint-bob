@@ -827,3 +827,23 @@ dialog:not(#settingsDialog) .settings-section-head { display: none; }
 
 /* A group is its own layer (so its backdrop stays behind its rows), which would let the next group paint over a dropdown that opens past its edge. The group with an open dropdown goes above the others. */
 #settingsForm .settings-panel .phase-settings:has(.searchable-select-popover:not([hidden])) { z-index: 5; }
+
+#settingsPanel-bob-master .settings-fieldset {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 18px;
+  padding: 14px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#settingsPanel-bob-master .settings-fieldset > label:not([hidden]) {
+  display: grid;
+  gap: 5px;
+}
+#settingsPanel-bob-master .settings-fieldset > label:has([type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#master-workflows, #master-allowed-apps { width: 100%; font-family: monospace; }

@@ -265,6 +265,16 @@ export async function initializeApplication() {
     state.initialAction = null;
     setMobileView("control");
   }
+  if (state.initialAction === "running-conversations") {
+    state.initialAction = null;
+    const { openRunningConversationsDialog } = await import("./running.js");
+    await openRunningConversationsDialog();
+  }
+  if (state.initialAction === "bob-master-settings") {
+    state.initialAction = null;
+    const { openSettings } = await import("./settings.js");
+    await openSettings("bob-master");
+  }
   // Direct team deep link (/?team=<id>&tab=live|assistants|memory|settings or /team/<id>).
   if (state.initialTeamId) {
     const teamId = state.initialTeamId;

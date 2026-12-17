@@ -16,6 +16,7 @@ export const ADMIN_ROUTES: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Analytics are machine-local and never exposed through peer/agent capabilities.
   { method: "*", path: /^\/quality-analytics(\/|$)/ },
   { method: "*", path: /^\/system-ai(\/|$)/ },
+  { method: "*", path: /^\/bob-master(\/|$)/ },
   // Node settings: harness paths, home folder, limits, sync check, skills publishing.
   { method: "PUT", path: /^\/settings$/ },
   { method: "PUT", path: /^\/learning\/settings$/ },

@@ -1062,6 +1062,7 @@
           <button class="settings-tab" type="button" data-settings-tab="guardian" role="tab" id="settingsTab-guardian" aria-controls="settingsPanel-guardian" aria-selected="false" tabindex="-1" data-testid="settings-tab-guardian" data-admin-only><span class="settings-tab-icon" style="--tile:#dc2626" aria-hidden="true">🛡️</span><span class="settings-tab-label">Guardian</span></button>
           <button class="settings-tab" type="button" data-settings-tab="story" role="tab" id="settingsTab-story" aria-controls="settingsPanel-story" aria-selected="false" tabindex="-1" data-testid="settings-tab-story"><span class="settings-tab-icon" style="--tile:#ec4899" aria-hidden="true">🎙</span><span class="settings-tab-label">Activity overview</span></button>
           <button class="settings-tab" type="button" data-settings-tab="voice" role="tab" id="settingsTab-voice" aria-controls="settingsPanel-voice" aria-selected="false" tabindex="-1" data-testid="settings-tab-voice" data-admin-only><span class="settings-tab-icon" style="--tile:#f97316" aria-hidden="true">🎤</span><span class="settings-tab-label">Voice</span></button>
+          <button class="settings-tab" type="button" data-settings-tab="bob-master" role="tab" id="settingsTab-bob-master" aria-controls="settingsPanel-bob-master" aria-selected="false" tabindex="-1" data-testid="settings-tab-bob-master" data-admin-only><span class="settings-tab-icon" aria-hidden="true"></span><span class="settings-tab-label">Bob Master</span></button>
           </div>
           <div class="settings-group" data-settings-group="access" role="none">
           <div class="settings-group-label" role="presentation" data-testid="settings-group-access">Access</div>
@@ -1978,6 +1979,56 @@
           <p class="settings-hint" data-admin-only>Maximum changed files in worktree PRs, PR details, and PR explanations on this node. Default 1,000; GitHub lists at most 3,000.</p>
           <label data-admin-only>PR timeout (seconds)<input type="number" id="settingsGitPullTimeoutSeconds" min="60" max="3600" step="1" value="360" required data-testid="settings-git-pull-timeout-seconds" /></label>
           <p class="settings-hint" data-admin-only>How long a worktree command waits for this node before it reports that the outcome is unknown. Default 360 seconds. Applies to conversations that start after you save.</p>
+        </section>
+
+        <section class="settings-panel" id="settingsPanel-bob-master" role="tabpanel" aria-labelledby="settingsTab-bob-master" tabindex="0" data-testid="settings-panel-bob-master" data-admin-only hidden>
+          <p id="master-setup"></p>
+
+          <fieldset class="settings-fieldset">
+            <legend>Planning model</legend>
+            <label>Provider <select id="master-planner-provider"></select></label>
+            <label hidden>Model ID or SageMaker endpoint name <input id="master-planner-model" type="text" /></label>
+            <label hidden>Base URL <input id="master-planner-endpoint" type="url" /></label>
+            <label hidden>AWS region <input id="master-planner-region" type="text" /></label>
+            <label hidden>AWS CLI profile <input id="master-planner-awsProfile" type="text" /></label>
+            <label hidden>API key variable name <input id="master-planner-keyEnv" type="text" /></label>
+            <button class="ghost" type="button" id="master-test-planner">Test saved planner model</button>
+          </fieldset>
+          <fieldset class="settings-fieldset">
+            <legend>Decision model</legend>
+            <label>Provider <select id="master-decision-provider"></select></label>
+            <label hidden>Model ID or SageMaker endpoint name <input id="master-decision-model" type="text" /></label>
+            <label hidden>Base URL <input id="master-decision-endpoint" type="url" /></label>
+            <label hidden>AWS region <input id="master-decision-region" type="text" /></label>
+            <label hidden>AWS CLI profile <input id="master-decision-awsProfile" type="text" /></label>
+            <label hidden>API key variable name <input id="master-decision-keyEnv" type="text" /></label>
+            <button class="ghost" type="button" id="master-test-decision">Test saved decision model</button>
+          </fieldset>
+          <fieldset class="settings-fieldset">
+            <legend>Voice</legend>
+            <label>Speech recognition <select id="master-voice"><option value="off">Off</option><option value="on-device">On this Mac</option><option value="system">macOS Speech (may use Apple servers)</option></select></label>
+            <label>Language <input id="master-language" type="text" placeholder="en-US" /></label>
+            <label><input type="checkbox" id="master-speak" /> Read replies aloud</label>
+          </fieldset>
+          <fieldset class="settings-fieldset">
+            <legend>Global shortcuts</legend>
+            <p>Use ctrl+option followed by a letter, digit, space or escape.</p>
+            <label>Show Bob Master <input id="master-show" type="text" /></label>
+            <label>Mute microphone <input id="master-mute" type="text" /></label>
+            <label>Stop immediately <input id="master-kill" type="text" /></label>
+          </fieldset>
+          <fieldset class="settings-fieldset">
+            <legend>Desktop permissions</legend>
+            <label>Apps allowed for Accessibility <textarea id="master-allowed-apps" rows="3" placeholder="com.example.app"></textarea></label>
+            <p>Enter one app bundle identifier per line. Check or request macOS permissions from the Bob Master panel.</p>
+          </fieldset>
+          <fieldset class="settings-fieldset">
+            <legend>Saved workflows</legend>
+            <label>Workflow definitions <textarea id="master-workflows" rows="12" spellcheck="false"></textarea></label>
+            <button class="ghost" type="button" id="master-example">Add example</button>
+          </fieldset>
+          <button class="primary" type="button" id="master-save" disabled>Save Bob Master settings</button>
+          <p id="master-status" role="status"></p>
         </section>
         <section class="settings-panel" id="settingsPanel-voice" role="tabpanel" aria-labelledby="settingsTab-voice" tabindex="0" data-testid="settings-panel-voice" data-admin-only hidden>
           <p class="settings-hint">How this computer turns recordings into words, in the message box, a team's chat and Telegram, and which voice reads replies aloud. OpenAI and ElevenLabs use the key of the project they work for: add a secret account of type OpenAI or ElevenLabs (Settings → Secrets) and attach it to the project or its workspace. OpenAI speaks and understands Hebrew as well as English.</p>

@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { masterSettings, masterSettingsSchema, saveMasterSettings, resolveMasterRequest, rememberMasterWorkflow } from "../src/bob-master/core.js";
+
+test("an installed app name is a parameter to a model-free action", async () => {
+  const result = await resolveMasterRequest("Bob, open Spotify.", masterSettings());
+  assert.deepEqual(result.steps, [{ kind: "open", target: "Spotify" }]);
+});
+
+test("using an exact saved workflow preserves parameters and prerequisites", async () => {
+  const settings = masterSettingsSchema.parse({ workflows: [{
+    name: "Fill AWS MOL time",
+    aliases: ["fill my time on aws mol"],
+    steps: [
+      { kind: "open", target: "Calendar" },
+      { kind: "set", target: "com.example.sheet", control: "Hours", value: "{{input}}", ifMissing: "Hours entered" },
+      { kind: "expect", target: "com.example.sheet", control: "Hours", value: "{{input}}" },
+    ],
+  }] });
+  const prompt = await resolveMasterRequest("fill my time on aws mol", settings);
+  assert.match(prompt.reply ?? "", /with/);
+  const result = await resolveMasterRequest("run Fill AWS MOL time with 8", settings);
+  assert.deepEqual(result.steps, [
+    { kind: "open", target: "Calendar" },
+    { kind: "set", target: "com.example.sheet", control: "Hours", value: "8", ifMissing: "Hours entered" },
+    { kind: "expect", target: "com.example.sheet", control: "Hours", value: "8" },
+  ]);
+});
+
+test("a decision model only chooses saved workflows and a planner cannot introduce unsupported actions", async () => {
+  const settings = masterSettingsSchema.parse({
+    planner: { provider: "ollama", model: "fixture" }, decision: { provider: "jev" },
+    workflows: [{ name: "Work", steps: [{ kind: "open", target: "Calendar" }] }],
+  });
+  const result = await resolveMasterRequest("open my usual work app please", settings, [], {
+    rank: async () => "Work",
+    plan: async () => assert.fail("planner used after finding a saved workflow"),
+  });
+  assert.deepEqual(result.steps, [{ kind: "open", target: "Calendar" }]);
+  await assert.rejects(resolveMasterRequest("help me", settings, [], {
+    rank: async () => "unregistered",
+    plan: async () => ({ steps: [{ kind: "shell", target: "anything" }] }),
+  }), /unavailable|invalid/i);
+});
+
+test("duplicate aliases, conflicting hotkeys and executable targets are rejected", () => {
+  const workflow = { name: "Work", aliases: ["usual task"], steps: [{ kind: "open", target: "Calendar" }] };
+  assert.equal(masterSettingsSchema.safeParse({ workflows: [workflow, { ...workflow, name: "Other" }] }).success, false);
+  assert.equal(masterSettingsSchema.safeParse({ shortcuts: { show: "ctrl+option+m" } }).success, false);
+  assert.equal(masterSettingsSchema.safeParse({ workflows: [{ ...workflow, steps: [{ kind: "open", target: "/tmp/test" }] }] }).success, false);
+});
+
+test("settings persist on the node", () => {
+  const current = masterSettings();
+  try {
+    saveMasterSettings(masterSettingsSchema.parse({ voice: "system", language: "he-IL", allowedApps: ["com.example.target"] }));
+    assert.equal(masterSettings().language, "he-IL");
+    assert.deepEqual(masterSettings().allowedApps, ["com.example.target"]);
+  } finally {
+    saveMasterSettings(current);
+  }
+});
+
+test("saving a completed run keeps its steps and replaces a repeated field value with a parameter", () => {
+  const empty = masterSettingsSchema.parse({});
+  const workflow = rememberMasterWorkflow(empty, "My entry", [
+    { kind: "open", target: "Calendar" },
+    { kind: "set", target: "com.example.sheet", control: "Hours", value: "8" },
+    { kind: "expect", target: "com.example.sheet", control: "Hours", value: "8" },
+  ]);
+  assert.equal(workflow.workflows[0].steps[1].value, "{{input}}");
+  assert.equal(workflow.workflows[0].steps[2].value, "{{input}}");
+  assert.throws(() => rememberMasterWorkflow(workflow, "My entry", [{ kind: "open", target: "Calendar" }]), /distinct/);
+});

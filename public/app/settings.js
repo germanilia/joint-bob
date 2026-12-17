@@ -175,6 +175,7 @@ function selectSettingsTab(requested) {
   if (name === "workspace-cleanup") void loadWorkspaceCleanupSettings();
   if (name === "connections") void loadProviderProfiles().catch((error) => toast.error(error.message));
   if (name === "story") void loadStorySettings().catch((error) => toast.error(error.message));
+  if (name === "bob-master") void import("./bob-master-settings.js").then(m => m.loadBobMasterSettings()).catch(error => toast.error(error.message));
   if (name === "voice") void loadVoiceSettings().catch((error) => toast.error(error.message));
   if (name === "git") void loadGitReviewerSettings().catch((error) => toast.error(error.message));
   if (name === "conversations") void loadConversationChatSettings().catch((error) => toast.error(error.message));
