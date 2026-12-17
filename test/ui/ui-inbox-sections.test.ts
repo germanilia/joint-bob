@@ -1,3 +1,4 @@
+import { waitForAppStarted } from "./wait-in-page.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { nativeUiFixture } from "./native-ui-fixture.js";
@@ -22,6 +23,7 @@ async function openInbox(t: Parameters<typeof nativeUiFixture>[0]) {
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
+  await waitForAppStarted(page);
   await page.getByTestId("projects-open-control-center-button").click();
   await page.getByTestId("workspace-group-count-scheduled").getByText("1", { exact: true }).waitFor();
   return { page, project: projects[0].name };
@@ -40,9 +42,11 @@ test("a sidebar section keeps its count and Show all when collapsed, including a
   assert.equal(await rows.count(), 0);
   assert.equal(await earlier.isVisible(), true);
   await page.reload();
+  await waitForAppStarted(page);
   await toggle.waitFor();
   assert.equal(await toggle.getAttribute("aria-expanded"), "false");
   assert.equal(await rows.count(), 0);
+  assert.ok((await page.getByTestId("workspace-groups").boundingBox())!.height > 0, "Inbox keeps space below navigation");
   await scheduled.getByTestId("workspace-show-all-scheduled").click();
   await page.getByTestId("workspace-group-page-row").getByText("Nightly report").waitFor();
   await toggle.click();
@@ -92,6 +96,7 @@ test("the Projects dropdown opens above the workspace headings", { timeout: 90_0
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
+  await waitForAppStarted(page);
   const heading = page.getByTestId("project-group-toggle").first();
   await heading.waitFor();
   await page.getByTestId("project-list-projects-trigger").click();

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.378.41 — 2026-12-17
+
+- Review new Bob Master conversations under Inbox → Master Bob. Calls are stored encrypted on this machine. Review actions, timing and errors, copy a turn or delete a call.
+- Bob filters speaker feedback during spoken replies. Say “Bob, stop” or address Bob directly to interrupt. The panel shows the configured planner.
+- OpenAI Realtime now uses structured function calls and accepts existing OpenAI secrets.
+- Browser commands understand website names in context. Search and export a requested number of verified links to a spreadsheet in one command.
+
 ## 2.378.40 — 2026-12-17
 
 - Bob Master can open apps, websites and Bob views as each complete action arrives from a streaming planner. Subscription connections and pools work without a Realtime key.

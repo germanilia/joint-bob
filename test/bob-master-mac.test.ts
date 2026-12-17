@@ -1,3 +1,4 @@
+import { masterHistory, masterSessions } from "../src/bob-master/history.js";
 import { existsSync } from "node:fs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -80,13 +81,28 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
       assert(address && typeof address !== "string");
       const planner = { provider: "ollama", model: "fixture", endpoint: "http://127.0.0.1:" + address.port };
       saveMasterSettings(masterSettingsSchema.parse({ planner }));
-      const files = ["Desktop", "BrowserPage", "Bridge", "Interaction", "Visual", "MacActions", "Voice"];
+      const files = ["Desktop", "BrowserPage", "LinkWorkbook", "Bridge", "Interaction", "Visual", "MacActions", "Voice"];
       await promisify(execFile)("xcrun", ["swiftc", "-swift-version", "5", "-parse-as-library", "-o", binary,
         ...files.map(f => "scripts/bob-master/" + f + ".swift"), "test/bob-master-mac.swift"]);
       const { stdout } = await promisify(execFile)(binary,
         [process.execPath, resolve("src/bob-master/cli.ts"), resolveDataDirectory()],
         { timeout: 45000, env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import tsx"].filter(Boolean).join(" ") } })
         .catch(error => { throw new Error(error.stdout + error.message); });
+      const filename = /^Workbook: (Bob Links [A-F0-9]+\.xlsx)$/m.exec(stdout)?.[1];
+      assert.ok(filename);
+      const workbook = join(resolveDataDirectory(), filename);
+      const unzip = promisify(execFile);
+      await unzip("/usr/bin/unzip", ["-t", workbook]);
+      const { stdout: sheet } = await unzip("/usr/bin/unzip", ["-p", workbook, "xl/worksheets/sheet1.xml"]);
+      const { stdout: urls } = await unzip("/usr/bin/unzip", ["-p", workbook, "xl/worksheets/_rels/sheet1.xml.rels"]);
+      assert.equal(sheet.match(/<row /g)?.length, 11);
+      assert.equal(sheet.match(/<hyperlink /g)?.length, 10);
+      assert.match(sheet, /Result 10/);
+      assert.doesNotMatch(sheet, /Result 11|<f>/);
+      assert.match(urls, /https:\/\/site.example\/item\/10"/);
+      const session = masterSessions(Number.MAX_SAFE_INTEGER).find(s => s.request === "Find ten links");
+      assert.ok(session);
+      assert.equal(masterHistory(session.sessionId)[0].result, "Ten rows");
       assert.match(stdout, /Verified save, replay, filter, denial and changed control/);
       assert.deepEqual(calls.filter(c => c.goal.endsWith("Green")).map(c => c.completed.length), [2]);
     } finally {

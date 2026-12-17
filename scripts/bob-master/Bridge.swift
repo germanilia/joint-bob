@@ -23,6 +23,19 @@ struct MasterResponse: Decodable {
     let config: MasterConfig?
 }
 
+struct MasterTurn: Encodable {
+    let sessionId: UUID
+    let request: String
+    var planner: String
+    let id = UUID()
+    let startedAt = Date.now.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+    var durationMs = 0
+    var result = ""
+    var status = "interrupted"
+    var error: String?
+    var actions: [String] = []
+}
+
 struct MasterRequest: Encodable {
     struct Message: Encodable { let role, text: String }
     let op: String
@@ -36,6 +49,7 @@ struct MasterRequest: Encodable {
     var page: [String]? = nil
     var plannerKey: String? = nil
     var linkTitles: [String]? = nil
+    var turn: MasterTurn? = nil
 }
 
 struct MasterError: LocalizedError {

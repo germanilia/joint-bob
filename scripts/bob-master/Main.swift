@@ -39,7 +39,12 @@ import UniformTypeIdentifiers
     private var recognition: SFSpeechRecognitionTask?
     private var feed = VoiceFeed()
     private var words = ""
+    @Published private(set) var guardingPlayback = false
+    @Published private(set) var plannerLabel = "Built-in commands"
+    @Published private(set) var historyWarning = ""
+    private var playbackTask: Task<Void, Never>?
     private var spokenReply = ""
+    private var callId = UUID()
     private let microphone = Microphone()
     private var micWatch: Task<Void, Never>?
     private var micMonitor = MicMonitor()
@@ -84,6 +89,7 @@ import UniformTypeIdentifiers
             throw MasterError("Bob Master settings are unavailable.")
         }
         config = settings
+        plannerLabel = settings.planner ?? "Built-in commands"
         voiceEnabled = settings.voice != "off"
         speakReplies = speechOverride ?? settings.speak
         if !voiceEnabled { bridge.discardPrepared(); conversation = false; stopVoice() }
@@ -127,15 +133,34 @@ import UniformTypeIdentifiers
                 readInbox: config?.readInbox == true, useVisibleOutlook: approvals.contains(.visibleOutlook))
     }
 
+    private func saveTurn(_ entry: MasterTurn) {
+        Task {
+            do {
+                _ = try await bridge.request(.init(op: "record", turn: entry))
+                historyWarning = ""
+            } catch { historyWarning = "Could not save this turn in Master Bob." }
+        }
+    }
+
     private func handle(_ text: String) async {
-        defer { if !Task.isCancelled { turn = nil; busy = false } }
+        let started = Date()
+        var entry = MasterTurn(sessionId: callId, request: text, planner: plannerLabel)
+        var lines: [String] = []
+        var privateOutput = false
+        defer {
+            entry.durationMs = max(0, Int(Date().timeIntervalSince(started) * 1000))
+            entry.result = privateOutput ? "Private window or inbox output omitted." : String(lines.joined(separator: "\n").prefix(6000))
+            saveTurn(entry)
+            if !Task.isCancelled { turn = nil; busy = false }
+        }
         do {
             let apps = await DesktopApp.available(config, text: text, lastApp: lastApp)
             try Task.checkCancellation()
             let request = MasterRequest(op: "plan", text: text, history: history, apps: apps, lastApp: lastApp, lastBrowser: lastBrowser)
             var issued: [Step] = []
-            var lines: [String] = []
             let response = try await bridge.request(request, onStep: { [self] step, config in
+                entry.actions.append(step.progress)
+                entry.planner = config.planner ?? "Built-in commands"
                 status = step.progress
                 let line = try await self.desktop(config).execute(step, approve: approve)
                 try Task.checkCancellation()
@@ -147,24 +172,30 @@ import UniformTypeIdentifiers
                 pageLinks.removeAll()
             }, onProgress: { if !Task.isCancelled { status = $0 } })
             try Task.checkCancellation()
+            plannerLabel = response.config?.planner ?? "Built-in commands"
+            entry.planner = plannerLabel
             let desktop = self.desktop(response.config)
             if let reply = response.reply { lines.append(reply) }
             var steps = response.steps ?? []
             guard steps.starts(with: issued) else { throw MasterError("The plan changed after an action ran. Stopped.") }
             for (index, step) in steps.enumerated().dropFirst(issued.count) {
                 try Task.checkCancellation()
+                entry.actions.append(step.progress)
+                if ["readWindow", "inbox"].contains(step.kind) { privateOutput = true }
                 status = steps.count > 1 ? "\(index + 1) of \(steps.count) · \(step.progress)" : step.progress
                 if step.kind == "exportLinks" {
                     guard var page = lastBrowser else { throw MasterError("Open the source page with Bob first.") }
-                    if pageLinks.isEmpty {
+                    if pageLinks.isEmpty || pageLinks.count < (step.limit ?? 0) {
                         status = "Finding links on the requested page…"
                         page.goal = step.goal
+                        page.limit = step.limit
                         let (_, links) = try await desktop.readPage(page, config: response.config, bridge: bridge, approve: approve)
                         try Task.checkCancellation()
                         pageLinks = links
                     }
                     status = "Preparing link table…"
-                    lines.append(try await desktop.exportLinks(pageLinks, to: step.target, bridge: bridge, approve: approve))
+                    let chosen = Array(pageLinks.prefix(step.limit ?? pageLinks.count))
+                    lines.append(try await desktop.exportLinks(chosen, to: step.target, bridge: bridge, approve: approve))
                 } else if step.kind == "operate" {
                     let (reply, learned) = try await desktop.operate(step, config: response.config, history: history,
                                                           bridge: bridge, approve: approve) { status = $0 }
@@ -172,11 +203,13 @@ import UniformTypeIdentifiers
                     lines.append(reply)
                 } else {
                     lines.append(try await desktop.execute(step, approve: approve))
-                    if step.kind == "browser" { pageLinks.removeAll() }
-                    if step.kind == "browser", step.goal != nil {
+                    if step.kind == "browser" {
                         try Task.checkCancellation()
                         lastBrowser = step
                         lastApp = nil
+                        pageLinks.removeAll()
+                    }
+                    if step.kind == "browser", step.goal != nil {
                         status = "Reading page text…"
                         let (reply, links) = try await desktop.readPage(step, config: response.config, bridge: bridge, approve: approve)
                         try Task.checkCancellation()
@@ -192,7 +225,7 @@ import UniformTypeIdentifiers
             if let last = steps.last {
                 lastRun = last.kind == "exportLinks" ? [] : steps
                 lastApp = last.kind == "operate" ? last.target : nil
-                lastBrowser = last.kind == "browser" ? last : nil
+                if last.kind != "exportLinks" { lastBrowser = last.kind == "browser" ? last : nil }
                 if lastBrowser == nil { pageLinks.removeAll() }
             }
             if let task = steps.last(where: { $0.kind == "operate" }) {
@@ -205,8 +238,9 @@ import UniformTypeIdentifiers
                 history = Array(history.suffix(8))
             }
             status = "Ready"
+            entry.status = "completed"
             if speakReplies, !result.isEmpty {
-                spokenReply = result
+                guardPlayback(result)
                 let speech = AVSpeechUtterance(string: result)
                 speech.voice = config.flatMap { AVSpeechSynthesisVoice(language: $0.language) }
                 speaker.speak(speech)
@@ -214,7 +248,11 @@ import UniformTypeIdentifiers
         } catch is CancellationError {
             if !Task.isCancelled { status = "Stopped" }
         } catch {
-            if !Task.isCancelled { status = error.localizedDescription }
+            if !Task.isCancelled {
+                entry.status = "failed"
+                entry.error = String(error.localizedDescription.prefix(2000))
+                status = error.localizedDescription
+            }
         }
     }
 
@@ -278,6 +316,7 @@ import UniformTypeIdentifiers
     }
 
     func kill() {
+        callId = UUID()
         history.removeAll()
         pageLinks.removeAll()
         lastBrowser = nil
@@ -291,6 +330,7 @@ import UniformTypeIdentifiers
         if conversation { kill(); return }
         if muted { status = "Unmute to start a conversation."; return }
         stopVoice()
+        callId = UUID()
         conversation = true
         startVoiceCommand()
     }
@@ -469,10 +509,39 @@ import UniformTypeIdentifiers
         }
     }
 
+    // Keep the microphone open for interruptions, but discard recognizer callbacks
+    // from playback, including late final transcripts after the speaker goes quiet.
+    func guardPlayback(_ reply: String) {
+        playbackTask?.cancel()
+        spokenReply = reply
+        guardingPlayback = true
+        playbackTask = Task {
+            do {
+                repeat { try await Task.sleep(for: .milliseconds(80)) } while speaker.isSpeaking
+                try await Task.sleep(for: .milliseconds(500))
+            } catch { return }
+            guardingPlayback = false
+            spokenReply = ""
+            if conversation, let recognizer = speechRecognizer, words.isEmpty || draft.isEmpty {
+                finishing?.cancel()
+                finishing = nil
+                nextUtterance(recognizer, local: config?.voice == "on-device")
+            }
+        }
+    }
+
     func acceptSpeech(_ text: String) {
         let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !phrase.isEmpty, phrase != words else { return }
-        if speaker.isSpeaking && VoiceCommand(phrase) == .request && VoiceCommand.isEcho(phrase, reply: spokenReply) { return }
+        if guardingPlayback {
+            if VoiceCommand.isEcho(phrase, reply: spokenReply) { return }
+            let addressed = phrase.range(of: #"^(?:hey )?bob[, ]+\S"#, options: [.regularExpression, .caseInsensitive]) != nil
+            guard addressed || VoiceCommand(phrase) == .interrupt || VoiceCommand(phrase) == .end else { return }
+            if addressed && VoiceCommand(phrase) == .request {
+                playbackTask?.cancel()
+                guardingPlayback = false
+            }
+        }
         if conversation {
             switch VoiceCommand(phrase) {
             case .end: kill(); return
@@ -509,7 +578,7 @@ import UniformTypeIdentifiers
             if silentSeconds >= 5 && !busy { status = "Listening…" }
             silentSeconds = 0
         }
-        guard finishing == nil else { return }
+        guard finishing == nil, !guardingPlayback else { return }
         switch boundary.update(level: sample.level, seconds: sample.seconds, hasWords: !words.isEmpty, continuous: conversation) {
         case .keepListening: break
         case .finish: finishVoice(session)
@@ -549,7 +618,7 @@ import UniformTypeIdentifiers
         finishing = nil
         let hasCommand = !words.isEmpty && !draft.isEmpty
         if conversation, let recognizer = speechRecognizer {
-            if words.isEmpty && boundary.speechWithoutWords && !busy && !speaker.isSpeaking {
+            if words.isEmpty && boundary.speechWithoutWords && !busy && !guardingPlayback {
                 status = recognitionRetried
                     ? "Heard audio but no words. Check Sound → Input and Bob Master’s voice language."
                     : "No words recognized. Listening again…"
@@ -613,6 +682,9 @@ import UniformTypeIdentifiers
     var body: some View {
         VStack(spacing: 8) {
             VoicePanelHeader(model: model, dismiss: dismiss)
+            Text(model.guardingPlayback ? "Speaking · Say “Bob, stop” to interrupt" : "Planner · " + model.plannerLabel)
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            if !model.historyWarning.isEmpty { Text(model.historyWarning).font(.caption).foregroundStyle(.orange) }
             if !model.hotKeyWarning.isEmpty {
                 Text(model.hotKeyWarning).font(.caption).foregroundStyle(.orange)
             }
@@ -873,6 +945,19 @@ import UniformTypeIdentifiers
         try! await Task.sleep(for: .milliseconds(350))
         precondition(window.frame.height >= window.contentView!.fittingSize.height - 1, "Typed controls overflowed")
         model.conversation = true
+        model.guardPlayback("Skydive is a new app. Stop motion is another example.")
+        model.acceptSpeech("Sky dive is")
+        model.acceptSpeech("Skydive is")
+        model.acceptSpeech("Stop")
+        precondition(model.draft == "I want you to open my Safari browser and navigate to YouTube" && model.guardingPlayback)
+        try! await Task.sleep(for: .milliseconds(850))
+        precondition(!model.guardingPlayback)
+        model.guardPlayback("Here are the results.")
+        model.acceptSpeech("Bob, stop")
+        precondition(model.draft.isEmpty && model.conversation)
+        model.acceptSpeech("Bob, open my inbox")
+        precondition(model.draft.localizedCaseInsensitiveContains("open my inbox"))
+        try! await Task.sleep(for: .milliseconds(850))
         model.acceptSpeech("Open my inbox")
         precondition(model.draft == "Open my inbox")
         model.acceptSpeech("Stop")

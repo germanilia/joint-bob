@@ -227,17 +227,21 @@ function systemAccountAllowed(row: AccountRow): boolean {
   return Boolean(local && (row.origin_node_id === local || isTrustedTwin(db(), local, row.origin_node_id)));
 }
 
+function realtimeVariable(provider: string) {
+  return provider === "openai" ? "OPENAI_API_KEY" : "OPENAI_REALTIME_API_KEY";
+}
+
 export function realtimeAccounts() {
-  const rows = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE provider = 'openai-realtime' ORDER BY label, id").all() as AccountRow[];
+  const rows = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE provider IN ('openai-realtime','openai') ORDER BY label, id").all() as AccountRow[];
   return rows.filter(systemAccountAllowed).map(publicAccount)
-    .filter(account => account.variables.some(v => v.name === "OPENAI_REALTIME_API_KEY" && v.kind === "value" && v.configured))
+    .filter(account => account.variables.some(v => v.name === realtimeVariable(account.provider) && v.kind === "value" && v.configured))
     .map(({ id, label }) => ({ id, label }));
 }
 
 export function realtimeCredential(accountId: string): string {
-  const row = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE id = ? AND provider = 'openai-realtime'").get(accountId) as AccountRow | undefined;
+  const row = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE id = ? AND provider IN ('openai-realtime','openai')").get(accountId) as AccountRow | undefined;
   if (!row || !systemAccountAllowed(row)) throw new Error("Realtime secret unavailable on this machine. Choose another in Bob Master.");
-  const variable = storedVariables(row).find(item => item.name === "OPENAI_REALTIME_API_KEY" && item.kind === "value");
+  const variable = storedVariables(row).find(item => item.name === realtimeVariable(row.provider) && item.kind === "value");
   if (!variable?.value) throw new Error("Realtime key unavailable. Check Settings → Secrets.");
   return variable.value;
 }

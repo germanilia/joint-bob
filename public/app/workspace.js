@@ -12,6 +12,7 @@
 // listener, shortcut and test id stays with its element. Docs: docs/superpowers/specs/2026-11-10-ui-redo-paper-design.md.
 
 import { api } from "./api.js";
+import { addMasterInbox } from "./inbox-master.js";
 import { AUTOMATION_GROUPS } from "./automation-groups.js";
 import { chordLabel, normalizeKeymap } from "../keymap.js";
 import { openAppearance, themeLabel } from "./appearance.js";
@@ -1133,6 +1134,7 @@ function renderGroups(refit = true) {
     }
     groupsHost.append(section);
   }
+  addMasterInbox(groupsHost);
   const pinnedRows = [];
   prependPinned(pins, pinnedRows);
   if (hiddenLive) groupsHost.prepend(filterNote(hiddenLive));
@@ -1176,6 +1178,7 @@ function renderModeList() {
   const common = { makeRow: (card, group, testid) => cardRow(card, group, testid, true), groupOf: groupOfCard, openPage: openGroupPage, afterChange: refreshFolders };
   if (inboxMode() === "project") drawByProject(groupsHost, { ...common, cards: visible, newIn: (project) => startConversationInProject(project.id).catch((error) => toast.error(error.message)), openMenu: openInboxProjectMenu });
   else drawByFolder(groupsHost, { ...common, cards: visible });
+  addMasterInbox(groupsHost);
   const pinnedRows = [];
   prependPinned(pins, pinnedRows);
   drawChunked(groupsHost, pinnedRows, { key: `inbox-${inboxMode()}` });

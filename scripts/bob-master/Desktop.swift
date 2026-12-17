@@ -20,6 +20,7 @@ struct Step: Codable, Equatable {
         }
     }
     var goal: String? = nil
+    var limit: Int? = nil
     var route: [RouteAction]? = nil
     var unread: Bool? = nil
     var browser: Browser? = nil
@@ -27,7 +28,7 @@ struct Step: Codable, Equatable {
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
 
     var approvalQuestion: String {
-        if kind == "exportLinks" { return "Save these links as a new CSV in Downloads and open it in the selected app?" }
+        if kind == "exportLinks" { return "Save these links as a new spreadsheet in Downloads and open it in the selected app?" }
         if kind == "readPage" { return "Share page text from \(target) with this model? It may include private content." }
         if kind == "readWindow" { return "Read visible text in \(target) on this Mac? This may include private content. Nothing goes to a model." }
         if kind == "inspect", Step.Browser.supports(target) { return "Share native menu and button labels from \(target) with these models? Page contents are excluded." }
@@ -45,6 +46,7 @@ struct Step: Codable, Equatable {
     }
 
     var progress: String {
+        if kind == "exportLinks" { return "Preparing link table…" }
         if kind == "open" { return "Opening \(target)…" }
         if kind == "bob" { return "Opening Joint Bob…" }
         if kind == "shortcut" { return "Running shortcut “\(target)”…" }

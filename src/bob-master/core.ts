@@ -34,7 +34,7 @@ const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("shortcut"), target: label }),
   browserStepSchema,
   desktopTaskSchema,
-  z.strictObject({ kind: z.literal("exportLinks"), target: bundleId, goal: z.string().trim().min(1).max(6000) }),
+  z.strictObject({ kind: z.literal("exportLinks"), target: bundleId, limit: z.int().min(1).max(50).optional(), goal: z.string().trim().min(1).max(6000) }),
   z.strictObject({ kind: z.literal("readWindow"), target: bundleId }),
   z.strictObject({ kind: z.literal("bob"), target: z.enum(["home", "control-center", "new-conversation", "running-conversations", "bob-master-settings"]) }),
   z.strictObject({ kind: z.literal("press"), target: bundleId, control: label, ifMissing: label.optional() }),
@@ -174,7 +174,7 @@ const namedSites = new Map([
 function spokenCommand(text: string): string {
   return text.trim().replace(/[.!?]+$/, "").replace(/\s+/g, " ")
     .replace(/^(?:hey )?(?:bob master|master bob|bob)[, ]+/i, "")
-    .replace(/^(?:no|actually|instead)[, ]+/i, "")
+    .replace(/^(?:no|actually|instead|i said)[, ]+/i, "")
     .replace(/^(?:(?:can|could|would|will) you|you (?:need to|have to|should)|i (?:want|need|would like) you to|i['’]d like you to)[, ]+/i, "")
     .replace(/^please[, ]+|,? please$/gi, "");
 }
@@ -196,7 +196,9 @@ function searchAction(action: string, browser: string | undefined, prior?: Brows
   const onYouTube = previous?.hostname === "www.youtube.com" || previous?.hostname === "youtube.com";
   const oldQuery = onYouTube ? previous?.searchParams.get("search_query")
     : previous?.hostname === "www.google.com" ? previous.searchParams.get("q") : undefined;
-  const phrase = action.replace(/ instead$/i, "");
+  const phrase = action.replace(/ instead$/i, "")
+    .replace(/^(search for|find|look for) (?:videos?|results?|links?|articles?) (?:in|on) (you ?tube|google|the web) (?:that are )?(?:about|related to|on) /i, "search $2 for ")
+    .replace(/^(search(?: (?:you ?tube|google))? for|look for|find) (?:videos?|results?|links?|articles?) (?:that are )?(?:about|related to) /i, "$1 ");
   const changeSite = /^(?:(?:in|on|use) )?(you ?tube|google)$/i.exec(phrase);
   const search = /^(?:search (?:(?:in|on) )?(you ?tube|google|the web|there) for|google|search for|look for|find) (.+?)(?:,? (?:in|on) (you ?tube|google|the web|there))?$/i.exec(phrase);
   if (!search && !changeSite) return;
@@ -242,8 +244,8 @@ function navigationAction(phrase: string, prior?: BrowserStep): BrowserStep | un
   const search = searchAction(action, browser, prior);
   if (search) return search;
   const address = /^(?:go to|navigate to|open|visit|take me to|load|show me|launch|start) (.+)$/i.exec(action)?.[1];
-  const target = address && webAddress(address);
-  if (target) return browserStep(target, browser);
+  const target = address && webAddress(address.replace(/^the /i, "").replace(/ (?:web ?site|site)$/i, ""));
+  if (target) return browserStep(target, browser ?? prior?.browser);
 }
 
 // The planner can only select a destination supplied by this turn, never a generated URL.
@@ -300,6 +302,8 @@ function directAction(text: string, prior?: BrowserStep): Step | undefined {
 }
 
 function directSteps(text: string, prior?: BrowserStep): Step[] | undefined {
+  text = text.replace(/^(open|visit|launch) (.+?),? (search |look for |find )/i, (match, verb, site, action) =>
+    webAddress(site) ? verb + " " + site + " and " + action : match);
   const parts = text.split(/,? (?:and then|then|and) (?=(?:open|launch|start|show|search|visit|run) )/i);
   // A single browser launch with a destination should open just one window.
   const single = browserAction(text, prior);
@@ -353,6 +357,27 @@ function desktopTarget(text: string, apps: z.infer<typeof desktopAppsSchema>, la
   if (/^(search for|look for|find|press|click|select) /.test(command) && !/\b(in|on|using|with) (?!there\b)/.test(command)) return lastApp;
 }
 
+function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, previous?: BrowserStep): z.infer<typeof replySchema> | undefined {
+  // Resolve the destination first so the export instructions never become search terms.
+  const destination = /^(.+) (?:in|into|inside|to|with|using) (?:(?:a|an|the|my) )?([^,]+)$/i.exec(text);
+  if (!destination) return;
+  const clause = /(?:^|,? (?:and then |then |and )?)(put|export|save|copy|take|add|make|create|write|send|paste) (.+)$/i.exec(destination[1]);
+  if (!clause || !/\b(links?|results?|videos?|articles?|list|rows?|them|those|these|urls?)\b/i.test(clause[2])) return;
+  const source = text.slice(0, clause.index).trim();
+  if (!source && !/\b(them|those|these|results|this page)\b/i.test(clause[2])) return;
+  const steps = source ? directSteps(source, previous) : [];
+  if (!steps || (source && (steps.length !== 1 || steps[0].kind !== "browser" || steps[0].target === "default"))) return;
+  const name = normalize(destination[2]).replace(/ (?:sheet|spreadsheet|workbook|file)$/, "");
+  const matches = apps.filter(app => !app.browser && appNames(app.name).includes(name));
+  if (matches.length !== 1) return { reply: "Name one installed app with access in Bob Master settings to open the table." };
+  if (!source && (!previous || previous.target === "default")) return { reply: "Open or search a page with Bob first so I can verify its links." };
+  const numbers = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+  const count = /\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/i.exec(clause[2])?.[1].toLowerCase();
+  const limit = count && (/^\d+$/.test(count) ? Number(count) : numbers.indexOf(count));
+  if (typeof limit === "number" && (limit < 1 || limit > 50)) return { reply: "Choose between 1 and 50 links." };
+  return { steps: [...steps, { kind: "exportLinks", target: matches[0].id, goal: text, ...(limit ? { limit } : {}) }] };
+}
+
 const streamRules = `For independent app launches, supplied browser destinations and Bob views, emit one JSON object per line without Markdown.
 Example for a request to open Notes and Calendar:
 {"step":{"kind":"open","target":"Notes"}}
@@ -393,6 +418,8 @@ export async function resolveMasterRequest(
     ? app.active || app.id === lastApp || appNames(app.name).some(name => command.includes(name))
     : config.allowedApps.includes(app.id));
   const allowedApps = config.allowAllApps ? desktopApps.map(app => app.id) : config.allowedApps;
+  const collection = resultExport(text, desktopApps, lastBrowser ?? prior);
+  if (collection) return collection;
   const target = desktopTarget(text, desktopApps, lastApp);
   const browser = desktopApps.find(app => app.id === target)?.browser;
   if (browser && steps?.some(step => step.kind === "browser")) return { steps };
@@ -434,7 +461,7 @@ export async function resolveMasterRequest(
       throw new Error(`Access to ${step.target} must be enabled in Settings → Bob Master.`);
     }
   }
-  const streaming = onStep && ["joint-bob", "openai-compatible", "ollama", "openai-realtime"].includes(config.planner.provider);
+  const streaming = onStep && ["joint-bob", "openai-compatible", "ollama"].includes(config.planner.provider);
   const issued = new Set<string>();
   function send(raw: unknown) {
     signal?.throwIfAborted();
@@ -451,7 +478,7 @@ export async function resolveMasterRequest(
     issued.add(key);
     onStep!(step);
   }
-  const format = streaming ? streamRules : "Respond with one JSON object containing reply and/or ordered steps.";
+  const format = streaming ? streamRules : 'Return exactly {"steps":[...]} for actions in order or {"reply":"answer"} for a question. Never rename these fields.';
   const context = JSON.stringify({ request: text, history, browserActions, desktopApps, allowedApps });
   const result = await plan(config.planner, `${format}\n${plannerRules}\n${context}`, signal, true, streaming ? send : undefined);
   const parsed = replySchema.safeParse(result);

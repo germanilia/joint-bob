@@ -1,3 +1,4 @@
+import { historyTurn, recordTurn } from "./history.js";
 import { text } from "node:stream/consumers";
 import { loadEnvFile } from "node:process";
 import path from "node:path";
@@ -8,6 +9,7 @@ import { bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, h
 
 const inputSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("config") }),
+  z.strictObject({ op: z.literal("record"), turn: historyTurn }),
   z.strictObject({ op: z.literal("allowApp"), text: bundleId }),
   z.strictObject({ op: z.literal("readPage"), text: z.string().trim().min(1).max(6000),
     linkTitles: z.array(z.string().min(1).max(500)).max(120).optional(),
@@ -30,6 +32,7 @@ process.once("SIGTERM", () => stop.abort());
 async function run() {
   const input = inputSchema.parse(JSON.parse(await text(process.stdin)));
   signal = AbortSignal.any([stop.signal, AbortSignal.timeout(input.op === "plan" ? 12_000 : 25_000)]);
+  if (input.op === "record") { recordTurn(input.turn); return {}; }
   const settings = masterSettings();
   if (input.op === "allowApp" && !settings.allowedApps.includes(input.text)) {
     settings.allowedApps.push(input.text);

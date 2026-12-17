@@ -106,6 +106,26 @@ extension Desktop {
         precondition(rows.contains("\"Orchid guide\",\"https://unfamiliar.example/guide\""))
         precondition(PageExcerpt.field("=1+2") == "\"'=1+2\"")
         precondition((try? snapshot!.selected([99])) == nil)
+        var results = PageExcerpt()
+        for i in 1...12 {
+            results.append("Result \(i)", address: "https://site.example/item/\(i)")
+            results.append("Thumbnail", address: "https://site.example/item/\(i)")
+        }
+        precondition((try? results.selected([0, 0, 1], limit: 10)) == nil)
+        let ten = try results.selected(Array(0...11), limit: 10)
+        precondition(ten.count == 10 && ten.last?.title == "Result 10")
+        let table = try PageExcerpt.writeTable(ten, in: draft.deletingLastPathComponent())
+        let csv = try String(contentsOf: table, encoding: .utf8)
+        precondition(csv.components(separatedBy: "\r\n").filter { !$0.isEmpty }.count == 11)
+        precondition(csv.contains("Result 10") && !csv.contains("Result 11"))
+        let workbook = try LinkWorkbook.write(ten, in: draft.deletingLastPathComponent())
+        precondition(workbook.pathExtension == "xlsx")
+        print("Workbook: \(workbook.lastPathComponent)")
+        var entry = MasterTurn(sessionId: UUID(), request: "Find ten links", planner: "test")
+        entry.actions = ["Search", "Export"]
+        entry.status = "completed"
+        entry.result = "Ten rows"
+        _ = try await bridge.request(.init(op: "record", turn: entry))
     }
 
     var refreshes = [Int]()

@@ -671,6 +671,10 @@ test("Realtime picker only lists matching available machine secrets and resolves
     const custom = await secrets.saveSecretAccount({ label: "Other", provider: "custom", variables });
     assert.deepEqual(secrets.realtimeAccounts(), [{ id: key.id, label: "Voice planner" }]);
     assert.equal(secrets.realtimeCredential(key.id), "fixture-live");
+    const existing = await secrets.saveSecretAccount({ label: "Existing OpenAI", provider: "openai",
+      variables: [{ name: "OPENAI_API_KEY", kind: "value", value: "fixture-openai" }] });
+    assert.ok(secrets.realtimeAccounts().some(item => item.id === existing.id));
+    assert.equal(secrets.realtimeCredential(existing.id), "fixture-openai");
     for (const id of [custom.id, project.id]) assert.throws(() => secrets.realtimeCredential(id), /unavailable/);
     await assert.rejects(secrets.saveSecretAccount({ label: "Invalid", provider, variables: [{ ...variables[0], name: "OPENAI_API_KEY" }] }), /matching API key/);
     await secrets.deleteSecretAccount(key.id);

@@ -345,3 +345,42 @@ test("Realtime is opt-in, planner-only and pinned to a typed secret and an OpenA
   }
   assert.equal(masterSettingsSchema.safeParse({ decision: planner }).success, false);
 });
+
+test("a website noun belongs to the browser, never a second application", async () => {
+  const chrome = { id: "com.google.Chrome", name: "Google Chrome", browser: true, active: true };
+  for (const [text, target] of [
+    ["Can you open my chrome browser and open YouTube website", "https://www.youtube.com/"],
+    ["Open Chrome and go to the GitHub website", "https://github.com/"],
+    ["Open Chrome then visit the papers.example site", "https://papers.example/"],
+  ]) {
+    const result = await resolveMasterRequest(text, withModels, [], noModels, undefined, undefined, [chrome]);
+    assert.deepEqual(result.steps, [{ kind: "browser", target, browser: "chrome" }], text);
+  }
+  const last = { kind: "browser", browser: "chrome", target: "default" } as const;
+  assert.deepEqual((await resolveMasterRequest("Open the YouTube website", withModels, [], noModels, undefined, last)).steps,
+    [{ ...last, target: "https://www.youtube.com/" }]);
+});
+
+test("one request binds a clean search, count and installed export app before any model call", async () => {
+  const excel = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
+  const other = { id: "org.fixture.Tables", name: "Tables", active: false };
+  const chrome = { id: "com.google.Chrome", name: "Google Chrome", browser: true, active: true };
+  const prior = { kind: "browser", browser: "chrome", target: "https://www.google.com/" } as const;
+  for (const [text, url, target, limit] of [
+    ["I said I want you to search for videos in YouTube that are related to skydive and then take them a list of 10 of them and put them inside an Excel", "https://www.youtube.com/results?search_query=skydive", excel.id, 10],
+    ["Open YouTube search for videos related to sky dive, and put a list of 10 of them in an Excel.", "https://www.youtube.com/results?search_query=sky+dive", excel.id, 10],
+    ["Search YouTube for sky dive and put the first ten results into Excel", "https://www.youtube.com/results?search_query=sky+dive", excel.id, 10],
+    ["Search Google for birds and plants and export 3 links to Tables", "https://www.google.com/search?q=birds+and+plants", other.id, 3],
+    ["Visit papers.example and save the first 4 links in Tables", "https://papers.example/", other.id, 4],
+  ] as const) {
+    const result = await resolveMasterRequest(text, withModels, [], noModels, undefined, prior, [chrome, excel, other]);
+    assert.equal(result.steps?.length, 2, text);
+    assert.deepEqual(result.steps?.[0], { kind: "browser", browser: "chrome", target: url }, text);
+    assert.deepEqual(result.steps?.[1], { kind: "exportLinks", target, limit, goal: text.replace(/\.$/, "").replace(/^I said I want you to /, "") }, text);
+  }
+  const goal = "Put the first ten of them into Tables";
+  assert.deepEqual((await resolveMasterRequest(goal, withModels, [], noModels, undefined, prior, [other])).steps,
+    [{ kind: "exportLinks", target: other.id, limit: 10, goal }]);
+  const blocked = masterSettingsSchema.parse({ ...withModels, allowAllApps: false, allowedApps: [] });
+  assert.match((await resolveMasterRequest(goal, blocked, [], noModels, undefined, prior, [other])).reply!, /app|access/i);
+});

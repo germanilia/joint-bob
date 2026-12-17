@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import AppKit
 import ApplicationServices
 
@@ -10,17 +11,22 @@ struct PageExcerpt {
     var links: [Link] = []
 
     mutating func append(_ text: String, address: String?) {
-        if text != lines.last { lines.append(text) }
-        guard let address, address.utf8.count <= 4096, let url = URL(string: address),
+        if lines.count < 120 && text != lines.last { lines.append(text) }
+        guard links.count < 120, let address, address.utf8.count <= 4096, let url = URL(string: address),
               ["https", "http"].contains(url.scheme), url.host != nil, url.user == nil, url.password == nil,
               !links.contains(where: { $0.url == url }) else { return }
         links.append(Link(title: text, url: url))
     }
 
-    func selected(_ indices: [Int]?) throws -> [Link] {
+    func selected(_ indices: [Int]?, limit: Int? = nil) throws -> [Link] {
         let requested = Set(indices ?? [])
         guard requested.allSatisfy(links.indices.contains) else { throw MasterError("Could not verify the selected links.") }
-        return links.indices.filter(requested.contains).map { links[$0] }
+        let matches = links.indices.filter(requested.contains).map { links[$0] }
+        guard let limit else { return matches }
+        guard matches.count >= limit else {
+            throw MasterError("Verified \(matches.count) of \(limit) requested links. No file saved. Load more results or request fewer.")
+        }
+        return Array(matches.prefix(limit))
     }
 
     static func field(_ text: String) -> String {
@@ -52,9 +58,9 @@ extension Desktop {
         let deadline = ContinuousClock.now.advanced(by: .seconds(2))
         var stack = [window], document: AXUIElement?
         var excerpt = PageExcerpt()
-        for index in 0..<800 {
+        for index in 0..<2400 {
             try Task.checkCancellation()
-            guard let node = stack.popLast(), excerpt.lines.count < 120, ContinuousClock.now < deadline else { break }
+            guard let node = stack.popLast(), excerpt.links.count < 120, ContinuousClock.now < deadline else { break }
             if index.isMultiple(of: 12) { await Task.yield() }
             guard let role = try attribute(node, kAXRoleAttribute) as? String,
                   try attribute(node, "AXHidden") as? Bool != true else { continue }
@@ -75,7 +81,7 @@ extension Desktop {
                 }
             }
             if let children = try attribute(node, kAXChildrenAttribute) as? [AXUIElement] {
-                stack.append(contentsOf: children.prefix(800 - stack.count).reversed())
+                stack.append(contentsOf: children.prefix(2400 - stack.count).reversed())
             }
         }
         guard let document, !excerpt.lines.isEmpty, let current = try attribute(app, kAXFocusedWindowAttribute),
@@ -100,13 +106,16 @@ extension Desktop {
         guard running.count == 1, let browser = running.first else { throw MasterError("Open one instance of the requested browser.") }
         let app = AXUIElementCreateApplication(browser.processIdentifier)
         AXUIElementSetMessagingTimeout(app, 0.15)
-        for delay in [0, 200, 450, 800, 1200] {
+        let delays = [0, 200, 450, 800, 1200]
+        for delay in delays {
             try await Task.sleep(for: .milliseconds(delay))
             if let excerpt = try await pageText(app, destination: url) {
-                let response = try await bridge.request(.init(op: "readPage", text: goal, page: excerpt.lines,
+                if let count = step.limit, excerpt.links.count < count, delay != delays.last { continue }
+                let task = step.limit.map { goal + ". Select \($0) distinct matching results from linkTitles in page order. Omit navigation, duplicates and unrelated links. Return only verified matches. Do not claim a file was saved." } ?? goal
+                let response = try await bridge.request(.init(op: "readPage", text: task, page: excerpt.lines,
                                                                plannerKey: key, linkTitles: excerpt.links.map(\.title)))
                 guard let reply = response.reply else { throw MasterError("No page summary returned.") }
-                return (reply, try excerpt.selected(response.linkIndices))
+                return (reply, try excerpt.selected(response.linkIndices, limit: step.limit))
             }
         }
         throw MasterError("Could not verify or read \(host). Keep the requested tab selected and check for redirects or sign-in.")
@@ -119,14 +128,18 @@ extension Desktop {
               !Step.Browser.supports(target) else { throw MasterError("Choose an installed spreadsheet app.") }
         try Self.checkApp(target, url: app)
         let name = app.deletingPathExtension().lastPathComponent
-        let consent = Step(kind: "exportLinks", target: target, control: name,
+        let workbook = UTType(filenameExtension: "xlsx").map { type in
+            NSWorkspace.shared.urlsForApplications(toOpen: type).contains { Bundle(url: $0)?.bundleIdentifier == target }
+        } ?? false
+        let format = workbook ? "XLSX" : "CSV"
+        let consent = Step(kind: "exportLinks", target: target, control: "\(name) · \(format)",
                            value: links.map { $0.title + " · " + $0.url.absoluteString }.joined(separator: "\n"), ifMissing: nil)
         guard await approve(consent) else { throw CancellationError() }
         let latest = try await bridge.request(.init(op: "config"))
         guard latest.config?.permits(target) == true else { throw MasterError("App access was revoked.") }
         try Task.checkCancellation()
         let downloads = try FileManager.default.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        let file = try PageExcerpt.writeTable(links, in: downloads)
+        let file = try workbook ? LinkWorkbook.write(links, in: downloads) : PageExcerpt.writeTable(links, in: downloads)
         try Task.checkCancellation()
         do {
             let opened = try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: .init())

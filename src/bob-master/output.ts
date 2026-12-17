@@ -13,7 +13,11 @@ export class ModelOutput {
     while (rest.trim()) {
       const line = rest.trimStart().split("\n", 1)[0];
       let record;
-      try { record = JSON.parse(line); }
+      try {
+        record = JSON.parse(line);
+        if (typeof record === "string") record = JSON.parse(record);
+        if (!record || typeof record !== "object") return;
+      }
       catch {
         // A single legacy reply can be pretty-printed across several lines.
         if (!this.steps.length && content.endsWith("}")) {
@@ -21,7 +25,7 @@ export class ModelOutput {
         }
         return;
       }
-      if (!this.onStep || !record || typeof record !== "object" || !("step" in record || "done" in record)) {
+      if (!this.onStep || !("step" in record || "done" in record)) {
         if (this.steps.length || line !== content) throw new Error("The model mixed incompatible plan formats.");
         return record;
       }

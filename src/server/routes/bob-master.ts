@@ -1,3 +1,4 @@
+import { deleteMasterSession, masterHistory, masterSessions } from "../../bob-master/history.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -77,4 +78,23 @@ app.post("/api/bob-master/open", requireAdmin, async (request, response) => {
   } catch (error) {
     sendError(response, 502, error instanceof Error ? error.message : "Could not open Bob Master.");
   }
+});
+
+app.get("/api/bob-master/history", requireAdmin, (request, response) => {
+  const cursor = z.coerce.number().int().positive().safeParse(request.query.before ?? Number.MAX_SAFE_INTEGER);
+  if (!cursor.success) { sendError(response, 400, "Invalid history cursor."); return; }
+  response.set("Cache-Control", "no-store").json({ sessions: masterSessions(cursor.data) });
+});
+
+app.get("/api/bob-master/history/:sessionId", requireAdmin, (request, response) => {
+  const id = z.uuid().safeParse(request.params.sessionId);
+  if (!id.success) { sendError(response, 400, "Invalid call ID."); return; }
+  response.set("Cache-Control", "no-store").json({ turns: masterHistory(id.data) });
+});
+
+app.delete("/api/bob-master/history/:sessionId", requireAdmin, (request, response) => {
+  const id = z.uuid().safeParse(request.params.sessionId);
+  if (!id.success) { sendError(response, 400, "Invalid call ID."); return; }
+  deleteMasterSession(id.data);
+  response.json({ ok: true });
 });

@@ -171,9 +171,14 @@ test("Realtime WebSocket uses text only, accepts split deltas and stops on cance
       const event = JSON.parse(data.toString());
       assert.equal(event.type, "response.create");
       assert.deepEqual(event.response.output_modalities, ["text"]);
-      assert.deepEqual(event.response.input, []);
-      if (event.response.instructions === "cancel") return;
-      for (const delta of ['{"reply":"re', 'ady"}']) client.send(JSON.stringify({ type: "response.output_text.delta", delta }));
+      const [input] = event.response.input;
+      assert.equal(input.role, "user");
+      assert.equal(event.response.tool_choice.name, "submit_response");
+      assert.equal(event.response.tools[0].type, "function");
+      assert.equal(input.content[0].type, "input_text");
+      if (input.content[0].text === "cancel") return;
+      assert.equal(input.content[0].text, "hello");
+      for (const delta of ['{"reply":"re', 'ady"}']) client.send(JSON.stringify({ type: "response.function_call_arguments.delta", delta }));
     });
   });
   try {
@@ -222,4 +227,11 @@ test("interruption or truncated streams never replay an issued step or run a par
   const output = new ModelOutput(() => {});
   assert.throws(() => output.finish(partial), /complete action/);
   assert.throws(() => output.read(first + '\n{"steps":[]}'), /mixed/);
+});
+
+test("Realtime text waits for an object and ignores an incomplete quoted JSON prefix", async () => {
+  const { ModelOutput } = await import("../src/bob-master/output.js");
+  const output = new ModelOutput();
+  assert.equal(output.read('"{"'), undefined);
+  assert.deepEqual(output.finish(JSON.stringify('{"reply":"ready"}')), { reply: "ready" });
 });
