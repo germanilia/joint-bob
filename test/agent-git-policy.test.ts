@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -10,7 +10,9 @@ import { agentCapabilityEnvironment, agentCapabilityInstructionFiles } from "../
 
 function guarded(repo: string, args: string[]) {
   const env = { ...process.env, ...agentGitPolicyEnvironment() };
-  return spawnSync("git", args, { cwd: repo, env, encoding: "utf8" });
+  const result = spawnSync("git", args, { cwd: repo, env, encoding: "utf8", timeout: 5_000, killSignal: "SIGKILL" });
+  assert.ifError(result.error);
+  return result;
 }
 
 test("agent git refuses branch and worktree creation but allows everyday commands", { skip: "blocked in agent sessions: the git guard refuses the branch or worktree setup it needs; run from a normal shell" }, async () => {
@@ -71,6 +73,36 @@ test("agent git refuses branch and worktree creation but allows everyday command
   } finally {
     await rm(repo, { recursive: true, force: true });
   }
+});
+
+test("agents can keep working in existing checkouts without creating another repository", async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "jb-git-checkouts-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const workspace = path.join(directory, "assigned-worktree");
+  const existing = path.join(directory, "existing-checkout");
+  const gitDir = path.join(existing, ".git");
+  const newCheckout = path.join(directory, "new-checkout");
+  await mkdir(workspace);
+  await mkdir(path.join(gitDir, "objects"), { recursive: true });
+  await mkdir(path.join(gitDir, "refs"));
+  writeFileSync(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+  writeFileSync(path.join(existing, "voice.ts"), "export const voice = true;\n");
+
+  const clone = guarded(workspace, ["clone", existing, newCheckout]);
+  assert.equal(clone.status, 1, clone.stdout + clone.stderr);
+  assert.match(clone.stderr, /Joint Bob: agents may not create git repositories/);
+
+  for (const subcommand of ["init", "init-db"]) {
+    const init = guarded(workspace, ["--no-pager", subcommand, newCheckout]);
+    assert.equal(init.status, 1, init.stdout + init.stderr);
+    assert.match(init.stderr, /Joint Bob: agents may not create git repositories/);
+  }
+
+  const stage = guarded(workspace, ["-C", existing, "add", "voice.ts"]);
+  assert.equal(stage.status, 0, stage.stderr);
+  const status = guarded(workspace, ["-C", existing, "status", "--short"]);
+  assert.equal(status.status, 0, status.stderr);
+  assert.equal(status.stdout.trim(), "A  voice.ts");
 });
 
 test("every agent environment puts the git guard first on PATH and explains the policy", () => {
