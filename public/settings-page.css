@@ -828,22 +828,47 @@ dialog:not(#settingsDialog) .settings-section-head { display: none; }
 /* A group is its own layer (so its backdrop stays behind its rows), which would let the next group paint over a dropdown that opens past its edge. The group with an open dropdown goes above the others. */
 #settingsForm .settings-panel .phase-settings:has(.searchable-select-popover:not([hidden])) { z-index: 5; }
 
-#settingsPanel-bob-master .settings-fieldset {
-  display: grid;
-  gap: 12px;
-  margin: 0 0 18px;
-  padding: 14px;
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-#settingsPanel-bob-master .settings-fieldset > label:not([hidden]) {
-  display: grid;
-  gap: 5px;
-}
-#settingsPanel-bob-master .settings-fieldset > label:has([type="checkbox"]) {
+#settingsPanel-bob-master .master-launch,
+#settingsPanel-bob-master .master-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: .75rem 1.25rem;
 }
+#settingsPanel-bob-master .master-launch { justify-content: space-between; margin-bottom: 1.25rem; }
+#settingsPanel-bob-master :is(.master-launch, .master-actions, .master-model) p { margin: 0; color: var(--muted); }
+#master-shortcut-status:empty, #master-status:empty { display: none; }
+#settingsPanel-bob-master .master-models {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  align-items: start;
+  gap: 1rem;
+}
+#settingsPanel-bob-master :is(.settings-fieldset, .master-model) {
+  display: grid;
+  align-content: start;
+  gap: .65rem;
+  padding: .85rem 1rem;
+  margin: 0 0 1rem;
+  min-width: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+#settingsPanel-bob-master .master-model { background: var(--panel); border-radius: .5rem; }
+#settingsPanel-bob-master :is(.settings-fieldset, .master-model) legend { font-weight: 650; }
+#settingsPanel-bob-master :is(.settings-fieldset, .master-model) > label:not([hidden]) {
+  display: grid;
+  gap: .3rem;
+  min-width: 0;
+}
+#settingsPanel-bob-master .settings-fieldset > label.master-checkbox {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: .65rem;
+}
+#settingsPanel-bob-master label.master-checkbox > input { flex: none; width: auto; margin: 0; }
+#settingsPanel-bob-master fieldset > button { justify-self: start; }
 #master-workflows, #master-allowed-apps { width: 100%; font-family: monospace; }
+
+#settingsForm[data-tab="bob-master"] #settingsSaveState { display: none; }

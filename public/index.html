@@ -1982,41 +1982,52 @@
         </section>
 
         <section class="settings-panel" id="settingsPanel-bob-master" role="tabpanel" aria-labelledby="settingsTab-bob-master" tabindex="0" data-testid="settings-panel-bob-master" data-admin-only hidden>
-          <p id="master-setup"></p>
-          <button class="primary" type="button" id="master-open" hidden>Open Bob Master</button>
-
-          <fieldset class="settings-fieldset">
-            <legend>Planning model</legend>
-            <label>Provider <select id="master-planner-provider"></select></label>
-            <label hidden>Model ID or SageMaker endpoint name <input id="master-planner-model" type="text" /></label>
-            <label hidden>Base URL <input id="master-planner-endpoint" type="url" /></label>
-            <label hidden>AWS region <input id="master-planner-region" type="text" /></label>
-            <label hidden>AWS CLI profile <input id="master-planner-awsProfile" type="text" /></label>
-            <label hidden>API key variable name <input id="master-planner-keyEnv" type="text" /></label>
-            <button class="ghost" type="button" id="master-test-planner">Test saved planner model</button>
-          </fieldset>
-          <fieldset class="settings-fieldset">
-            <legend>Decision model</legend>
-            <label>Provider <select id="master-decision-provider"></select></label>
-            <label hidden>Model ID or SageMaker endpoint name <input id="master-decision-model" type="text" /></label>
-            <label hidden>Base URL <input id="master-decision-endpoint" type="url" /></label>
-            <label hidden>AWS region <input id="master-decision-region" type="text" /></label>
-            <label hidden>AWS CLI profile <input id="master-decision-awsProfile" type="text" /></label>
-            <label hidden>API key variable name <input id="master-decision-keyEnv" type="text" /></label>
-            <button class="ghost" type="button" id="master-test-decision">Test saved decision model</button>
-          </fieldset>
+          <div class="master-launch">
+            <div><p id="master-setup"></p><p id="master-shortcut-status" role="status"></p></div>
+            <button class="primary" type="button" id="master-open" hidden>Open Bob Master</button>
+          </div>
+          <div class="master-models">
+            <fieldset class="master-model">
+              <legend>Planning</legend>
+              <p>Built-in commands open apps and run saved workflows. Pick a model for new requests.</p>
+              <label>Use <select id="master-planner-provider"></select></label>
+              <label hidden>Connection or pool <select id="master-planner-source"></select></label>
+              <label hidden>Model <select id="master-planner-choice"></select></label>
+              <p id="master-planner-catalog" role="status" hidden></p>
+              <label hidden>Model ID or endpoint name <input id="master-planner-model" type="text" /></label>
+              <label hidden>Base URL <input id="master-planner-endpoint" type="url" /></label>
+              <label hidden>AWS region <input id="master-planner-region" type="text" /></label>
+              <label hidden>AWS CLI profile <input id="master-planner-awsProfile" type="text" /></label>
+              <label hidden>API key variable name <input id="master-planner-keyEnv" type="text" /></label>
+              <button class="ghost compact" type="button" id="master-test-planner">Test saved model</button>
+            </fieldset>
+            <fieldset class="master-model">
+              <legend>Workflow matching</legend>
+              <p>Finds a saved workflow from what you say.</p>
+              <label>Use <select id="master-decision-provider"></select></label>
+              <label hidden>Connection or pool <select id="master-decision-source"></select></label>
+              <label hidden>Model <select id="master-decision-choice"></select></label>
+              <p id="master-decision-catalog" role="status" hidden></p>
+              <label hidden>Model ID or endpoint name <input id="master-decision-model" type="text" /></label>
+              <label hidden>Base URL <input id="master-decision-endpoint" type="url" /></label>
+              <label hidden>AWS region <input id="master-decision-region" type="text" /></label>
+              <label hidden>AWS CLI profile <input id="master-decision-awsProfile" type="text" /></label>
+              <label hidden>API key variable name <input id="master-decision-keyEnv" type="text" /></label>
+              <button class="ghost compact" type="button" id="master-test-decision">Test saved model</button>
+            </fieldset>
+          </div>
           <fieldset class="settings-fieldset">
             <legend>Voice</legend>
             <label>Speech recognition <select id="master-voice"><option value="off">Off</option><option value="on-device">On this Mac</option><option value="system">macOS Speech (may use Apple servers)</option></select></label>
             <label>Language <input id="master-language" type="text" placeholder="en-US" /></label>
-            <label><input type="checkbox" id="master-speak" /> Read replies aloud</label>
+            <label class="master-checkbox"><input type="checkbox" id="master-speak" /> Read replies aloud</label>
           </fieldset>
           <fieldset class="settings-fieldset">
             <legend>Global shortcuts</legend>
-            <p>Use ctrl+option followed by a letter, digit, space or escape.</p>
-            <label>Show Bob Master <input id="master-show" type="text" /></label>
-            <label>Mute microphone <input id="master-mute" type="text" /></label>
-            <label>Stop immediately <input id="master-kill" type="text" /></label>
+            <p>Choose a different shortcut if another app already uses one.</p>
+            <label>Show Bob Master <select id="master-show"></select></label>
+            <label>Mute microphone <select id="master-mute"></select></label>
+            <label>Stop immediately <select id="master-kill"></select></label>
           </fieldset>
           <fieldset class="settings-fieldset">
             <legend>Desktop permissions</legend>
@@ -2028,8 +2039,8 @@
             <label>Workflow definitions <textarea id="master-workflows" rows="12" spellcheck="false"></textarea></label>
             <button class="ghost" type="button" id="master-example">Add example</button>
           </fieldset>
-          <button class="primary" type="button" id="master-save" disabled>Save Bob Master settings</button>
-          <p id="master-status" role="status"></p>
+          <div class="master-actions"><button class="primary" type="button" id="master-save" disabled>Save settings</button>
+          <p id="master-status" role="status"></p></div>
         </section>
         <section class="settings-panel" id="settingsPanel-voice" role="tabpanel" aria-labelledby="settingsTab-voice" tabindex="0" data-testid="settings-panel-voice" data-admin-only hidden>
           <p class="settings-hint">How this computer turns recordings into words, in the message box, a team's chat and Telegram, and which voice reads replies aloud. OpenAI and ElevenLabs use the key of the project they work for: add a secret account of type OpenAI or ElevenLabs (Settings → Secrets) and attach it to the project or its workspace. OpenAI speaks and understands Hebrew as well as English.</p>

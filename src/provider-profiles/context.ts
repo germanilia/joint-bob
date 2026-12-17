@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { ProfileProvider, ProviderProfile } from "./store.js";
+import type { ProfileProvider, ProviderProfile, ProfileUsage } from "./store.js";
 
-export interface AutomationProfileContext { preferredModels?: import("./preferred-models.js").PreferredModel[]; accountId: string; profileId: string | null; poolId?: string | null; routingScope?: import("../prompt-queue.js").RoutingScope }
+export interface AutomationProfileContext { usage?: ProfileUsage; preferredModels?: import("./preferred-models.js").PreferredModel[]; accountId: string; profileId: string | null; poolId?: string | null; routingScope?: import("../prompt-queue.js").RoutingScope }
 export interface PoolProfileContext {
   profileId: string;
   provider: ProfileProvider;

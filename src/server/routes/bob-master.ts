@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import { masterSources, masterSourceModels } from "../../bob-master/connections.js";
 import { fileURLToPath } from "node:url";
 import { bundledMasterAvailable, openBundledMaster } from "../../../scripts/bob-master/launch.mjs";
 import { resolveDataDirectory } from "../../data-directory.js";
@@ -6,8 +10,35 @@ import { requireAdmin } from "../admin.js";
 import { sendError } from "../http-auth.js";
 import { app } from "../state.js";
 
+const shortcutStatusSchema = z.object({
+  pid: z.number().int().positive(), show: z.string(), failed: z.array(z.string()).max(3),
+});
+
+function installedShortcutStatus() {
+  if (process.platform !== "darwin") return;
+  try {
+    const status = shortcutStatusSchema.parse(JSON.parse(readFileSync(path.join(resolveDataDirectory(), "bob-master-shortcuts.json"), "utf8")));
+    process.kill(status.pid, 0);
+    return { show: status.show, failed: status.failed };
+  } catch (error) {
+    if (["ENOENT", "ESRCH", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) return;
+    throw error;
+  }
+}
+
 app.get("/api/bob-master/settings", requireAdmin, (_request, response) => {
-  response.json({ available: process.platform === "darwin", bundled: bundledMasterAvailable(), settings: masterSettings() });
+  response.json({ available: process.platform === "darwin", bundled: bundledMasterAvailable(), shortcut: installedShortcutStatus(), settings: masterSettings() });
+});
+
+app.get("/api/bob-master/sources", requireAdmin, (_request, response) => {
+  response.json({ sources: masterSources() });
+});
+
+app.get("/api/bob-master/models", requireAdmin, async (request, response) => {
+  const input = z.strictObject({ type: z.enum(["connection", "pool"]), id: z.uuid() }).safeParse(request.query);
+  if (!input.success) { sendError(response, 400, "Choose a connection or pool."); return; }
+  try { response.json({ models: await masterSourceModels(input.data) }); }
+  catch (error) { sendError(response, 422, error instanceof Error ? error.message : "Could not load models."); }
 });
 
 app.put("/api/bob-master/settings", requireAdmin, (request, response) => {

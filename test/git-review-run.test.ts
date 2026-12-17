@@ -44,6 +44,7 @@ async function review(t: TestContext, extra: Partial<Review.RunGitReviewInput> =
     dispose() { assert.equal(busy, false, "Stop the native turn before disposing it"); disposed = true; listeners.clear(); },
   };
   const dependencies: Record<string, unknown> = {
+    "../types.js": { isHarnessId: (id: string) => ["claude", "pi"].includes(id) },
     "../internal-sessions.js": { internalSessionId: () => "review-fixture" },
     "../harnesses.js": {
       getHarness: () => ({ runtime: true }),

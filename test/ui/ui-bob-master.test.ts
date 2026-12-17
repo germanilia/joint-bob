@@ -6,10 +6,22 @@ import { waitInPage } from "./wait-in-page.js";
 test("Bob Master settings save and reopen with a runnable workflow", { timeout: 90_000 }, async t => {
   const { page, environment, node } = await nativeUiFixture(t);
   let opened = false;
+  const connection = "8fab2586-3ad7-4b30-832c-26158ef67cb7";
+  const pool = "ed8083bd-9546-4570-9e40-2ff1f1282598";
+  const model = { harnessId: "pi", provider: "ollama", id: "qwen", label: "Qwen" };
+  await page.route("**/api/bob-master/sources", route => route.fulfill({ json: { sources: [
+    { type: "connection", id: connection, label: "My connection" },
+    { type: "pool", id: pool, label: "My pool" },
+  ] } }));
+  await page.route("**/api/bob-master/models?*", async route => {
+    const id = new URL(route.request().url()).searchParams.get("id");
+    assert.ok(id === connection || id === pool);
+    await route.fulfill({ json: { models: [model] } });
+  });
   await page.route("**/api/bob-master/settings", async route => {
     if (route.request().method() !== "GET") { await route.continue(); return; }
-    const response = await route.fetch();
-    await route.fulfill({ response, json: { ...await response.json(), bundled: true, available: true } });
+    const response = await route.fetch({ headers: { ...route.request().headers(), "if-none-match": "" } });
+    await route.fulfill({ json: { ...await response.json(), bundled: true, available: true, shortcut: { show: "ctrl+option+b", failed: ["ctrl+option+b"] } } });
   });
   await page.route("**/api/bob-master/open", async route => {
     assert.equal(route.request().method(), "POST");
@@ -28,15 +40,27 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
   await panel.getByRole("button", { name: "Open Bob Master" }).click({ timeout: 3000 });
   await panel.getByRole("status").getByText("Bob Master opened on this Mac.").waitFor();
   assert.equal(opened, true);
+  await panel.getByText(/Unavailable shortcuts/).waitFor();
+  for (const [role, source] of [["planner", `connection:${connection}`], ["decision", `pool:${pool}`]]) {
+    await panel.locator(`#master-${role}-provider`).selectOption("joint-bob");
+    await panel.locator(`#master-${role}-source`).selectOption(source);
+    await panel.locator(`#master-${role}-choice`).selectOption({ label: "Qwen" });
+  }
+  await panel.locator("#master-show").selectOption("ctrl+shift+b");
   await panel.locator("#master-voice").selectOption("off");
   await panel.getByRole("button", { name: "Add example" }).click();
-  await panel.getByRole("button", { name: "Save Bob Master settings" }).click();
+  await panel.getByRole("button", { name: "Save settings" }).click();
   await panel.getByRole("status").getByText(/^Saved/).waitFor();
   await page.getByTestId("settings-tab-voice").click();
   await page.getByTestId("settings-tab-bob-master").click();
   await panel.locator("#master-save:enabled").waitFor();
   assert.equal(await panel.locator("#master-voice").inputValue(), "off");
   assert.equal(JSON.parse(await panel.locator("#master-workflows").inputValue())[0].name, "Start my day");
-  await panel.getByRole("button", { name: "Test saved decision model" }).click();
-  await panel.getByRole("status").getByText("Local rules are ready.").waitFor();
+  assert.equal(await panel.locator("#master-planner-source").inputValue(), `connection:${connection}`);
+  assert.equal(await panel.locator("#master-decision-source").inputValue(), `pool:${pool}`);
+  assert.equal(await panel.locator("#master-show").inputValue(), "ctrl+shift+b");
+  for (const kind of ["planner", "decision"]) {
+    await panel.locator(`#master-${kind}-choice:not([disabled])`).waitFor();
+    assert.equal(await panel.locator(`#master-${kind}-choice`).inputValue(), JSON.stringify(["pi", "ollama", "qwen"]));
+  }
 });

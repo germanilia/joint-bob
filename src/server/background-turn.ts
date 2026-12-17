@@ -22,7 +22,8 @@ export async function prepareBackgroundTurn(input: {
     // Node-level helpers such as label icons have no workspace or source conversation.
     projectId: input.projectId, workspaceId: project?.type ?? "", conversationId: input.conversationId ?? session.id,
     accountId: automation?.accountId ?? actingAccount()?.accountId,
-    usage: automation ? "automation" : "interactive", fixedProfile: Boolean(automation?.profileId), poolId: automation?.poolId, preferredModels: automation?.preferredModels });
+    usage: automation?.usage ?? (automation ? "automation" : "interactive"), fixedProfile: Boolean(automation?.profileId), poolId: automation?.poolId, preferredModels: automation?.preferredModels });
+  if (automation?.usage === "interactive" && automation.poolId && !pool) throw new Error("The selected pool cannot run the chosen model.");
   if (!pool) {
     if (input.configure !== false) {
       await runtime.validateSettings(settings);
