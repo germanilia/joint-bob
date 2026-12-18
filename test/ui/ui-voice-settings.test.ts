@@ -67,8 +67,14 @@ test("Settings → Voice saves the engines and installs the local one; the messa
   await page.evaluate(() => { (document.getElementById("messageInput") as HTMLTextAreaElement).disabled = false; });
   await page.waitForFunction(() => !(document.getElementById("composerMic") as HTMLButtonElement).disabled);
   await box.fill("Please say:");
+  await page.evaluate(() => { document.documentElement.dataset.motion = "calm"; });
   await mic.click();
   await page.getByTestId("chat-voice-recording").waitFor({ state: "visible" });
+  const recording = await mic.evaluate((button) => {
+    const style = getComputedStyle(button);
+    return { border: style.borderTopWidth, shadow: style.boxShadow, animation: style.animationName };
+  });
+  assert.deepEqual(recording, { border: "0px", shadow: "none", animation: "none" });
   assert.equal(await box.isVisible(), false, "the recording line takes the box's place");
   await mic.click();
   await page.waitForFunction(() => (document.getElementById("messageInput") as HTMLTextAreaElement).value.includes("שלום"));
