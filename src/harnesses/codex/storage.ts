@@ -2,7 +2,7 @@ import { rm, truncate, appendFile, lstat, mkdir, readFile, readdir, realpath, wr
 import path from "node:path";
 import { parseCompletedJsonl } from "../../jsonl.js";
 import { isInternalSession } from "../../internal-sessions.js";
-import type { ChatMessage, SessionSummary } from "../../types.js";
+import type { ChatMessage, ContextUsage, SessionSummary } from "../../types.js";
 import type { HarnessProject } from "../contract.js";
 import type { HarnessModelSettings, HarnessOpenOptions } from "../runtime.js";
 import { sessionCwds } from "../shared-paths.js";
@@ -10,7 +10,7 @@ import { codexTranscriptName, codexTranscriptRoot, ownsCodexTranscript } from ".
 
 type Header = { type: "joint-bob-codex"; id: string; cwd: string; createdAt: string; settings: HarnessModelSettings };
 type Entry = { type: "message"; message: ChatMessage } | { type: "settings"; settings: HarnessModelSettings }
-  | { type: "title"; title: string } | { type: "thread"; threadId: string; nativePath: string; managedTools?: true };
+  | { type: "title"; title: string } | { type: "thread"; threadId: string; nativePath: string; managedTools?: true; contextUsage?: ContextUsage };
 
 async function checkedFile(file: string) {
   if (!ownsCodexTranscript(file)) throw new Error("Codex transcript is outside its configured root.");

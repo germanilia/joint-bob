@@ -10,7 +10,8 @@ import { getClusterNode } from "../src/cluster.js";
 import { createProviderProfile } from "../src/provider-profiles/store.js";
 import { createSubscriptionPool, setSubscriptionPoolChoice } from "../src/provider-profiles/pools.js";
 import { resolvePoolModelSettings } from "../src/provider-profiles/pool-execution.js";
-import { promptOnSubscriptionPool, resolveSubscriptionPool } from "../src/server/harness-chat.js";
+import type { SharedHarnessSession } from "../src/server/harness-sessions.js";
+import { autoCompactBetweenTurns, promptOnSubscriptionPool, resolveSubscriptionPool } from "../src/server/harness-chat.js";
 import codex from "../src/harnesses/codex.harness.js";
 import { getSettings, updateSettings } from "../src/settings.js";
 import { addProject } from "../src/store.js";
@@ -78,6 +79,10 @@ rl.on("line", line => {
       send({id:"managed-shell",method:"item/tool/call",params:{threadId:thread.id,turnId:turn.id,tool:"joint_bob_bash",namespace:null,arguments:{command:"printf managed-shell-marker"}}});
       return;
     }
+    const last = {totalTokens:75000,inputTokens:74000,cachedInputTokens:35000,cacheWriteInputTokens:0,outputTokens:1000,reasoningOutputTokens:500};
+    const total = {...last,totalTokens:175000};
+    event("thread/tokenUsage/updated", {turnId:turn.id,tokenUsage:{last,total,modelContextWindow:100000}});
+    event("thread/tokenUsage/updated", {threadId:"other-thread",turnId:turn.id,tokenUsage:{last,total,modelContextWindow:null}});
     event("item/agentMessage/delta",{turnId:turn.id,delta:"reply: " + text});
     if (text !== "stop") event("turn/completed",{turn:{id:turn.id,status:"completed"}});
     return;
@@ -112,13 +117,23 @@ test("native Codex opens, streams, takes images, persists, resumes and stops via
     assert.deepEqual(models.map(model => [model.provider, model.id, model.billing]), [["openai-codex", "fixture", "subscription"]]);
     const conversation = await runtime.open(options);
     const streamed: string[] = [];
-    const unsubscribe = conversation.subscribe((event) => { if (event.type === "textDelta") streamed.push(String(event.text)); });
+    const usage = { usedTokens: 75_000, contextWindow: 100_000, percent: 75 };
+    let reportedStreamingUsage = false;
+    const unsubscribe = conversation.subscribe((event) => {
+      if (event.type === "textDelta") streamed.push(String(event.text));
+      if (event.type === "status" && conversation.isBusy() && conversation.status().contextUsage) {
+        assert.deepEqual(conversation.status().contextUsage, usage);
+        reportedStreamingUsage = true;
+      }
+    });
     const callbacks: string[] = [];
     await conversation.prompt({ text: "first", images: [{ type: "image", mimeType: "image/png", data: "Zml4dHVyZQ==" }],
       beforeStart: async () => { callbacks.push("fence"); }, onProcess: (pid, group) => { assert.ok(pid > 0 && group); callbacks.push("process"); },
       onStarted: () => { callbacks.push("started"); } });
     assert.deepEqual(callbacks, ["fence", "process", "started"]);
     assert.deepEqual(streamed, ["reply: first"]);
+    assert.equal(reportedStreamingUsage, true);
+    assert.deepEqual(conversation.status().contextUsage, usage);
     unsubscribe();
     const sessionPath = conversation.file;
     assert.ok(sessionPath);
@@ -129,15 +144,24 @@ test("native Codex opens, streams, takes images, persists, resumes and stops via
     await writeFile(fork.files[0].destination, fork.files[0].contents);
     const branched = await runtime.open({ ...options, sessionId: forkId, sessionPath: fork.sessionPath });
     assert.equal(branched.status().sessionName, "Codex fork");
+    assert.equal(branched.status().contextUsage, undefined);
     assert.deepEqual(branched.messages.map(({ text }) => text), ["first", "reply: first"]);
     branched.dispose();
     const resumed = await runtime.open({ ...options, sessionPath });
     try {
       assert.deepEqual(resumed.messages.map(({ text }) => text), ["first", "reply: first"]);
+      assert.deepEqual(resumed.status().contextUsage, usage);
       await resumed.prompt({ text: "again" });
       let compactionFenced = false;
-      await resumed.compact(undefined, async () => { compactionFenced = true; });
+      const shared = { session: resumed, projectId: project.id, turnInFlight: 0, clients: new Set() } as SharedHarnessSession;
+      assert.equal(await autoCompactBetweenTurns(shared, 76), false);
+      assert.equal(await autoCompactBetweenTurns(shared, 75, () =>
+        resumed.compact(undefined, async () => { compactionFenced = true; })), true);
       assert.equal(compactionFenced, true);
+      assert.equal(resumed.status().contextUsage, undefined);
+      const afterCompaction = await runtime.open({ ...options, sessionPath });
+      assert.equal(afterCompaction.status().contextUsage, undefined);
+      afterCompaction.dispose();
       assert.equal(resumed.messages.length, 4);
       await assert.rejects(resumed.prompt({ text: "stop", onStarted: () => {
         // The accepted turn's user message and native checkpoint must already survive a restart.

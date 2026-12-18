@@ -18,7 +18,7 @@ import { withProjectFolderResources } from "../../project-folder-resources.js";
 import { buildHandoffContext, stripHandoffEnvelope } from "../../handoff-context.js";
 import { agentEnvironment, persistConversationSecretAccounts } from "../../secrets.js";
 import { getScopedResourcePaths, getSettings } from "../../settings.js";
-import type { ChatMessage, SessionStatus } from "../../types.js";
+import type { ChatMessage, ContextUsage, SessionStatus } from "../../types.js";
 import type { HarnessEvent, HarnessModelSettings, HarnessOpenOptions, HarnessPrompt, HarnessRuntime, HarnessSession } from "../runtime.js";
 import { codexLogins } from "./login.js";
 import { codexProvider, discoverCodexModels } from "./models.js";
@@ -99,6 +99,7 @@ class CodexSession implements HarnessSession {
   private config: HarnessModelSettings;
   private model: Awaited<ReturnType<typeof modelSettings>> | undefined;
   private thread: Thread | undefined;
+  private contextUsage: ContextUsage | undefined;
   private server: Server | undefined;
   private turnId: string | undefined;
   private interrupting: Promise<unknown> | undefined;
@@ -121,7 +122,8 @@ class CodexSession implements HarnessSession {
     this.messages.push(...stored.messages);
     this.title = stored.title;
     this.config = stored.settings;
-    if (stored.thread) this.thread = { id: stored.thread.threadId, path: stored.thread.nativePath, managedTools: stored.thread.managedTools };
+    this.thread = stored.thread && { id: stored.thread.threadId, path: stored.thread.nativePath, managedTools: stored.thread.managedTools };
+    this.contextUsage = stored.thread?.contextUsage;
   }
 
   get file() { return this.transcript && `codex:${this.transcript}`; }
@@ -133,7 +135,7 @@ class CodexSession implements HarnessSession {
       model: this.model ?? { provider: this.config.provider, id: this.config.modelId, label: this.config.modelId },
       thinkingLevel: this.config.reasoning, availableThinkingLevels: this.model?.thinkingLevels ?? [this.config.reasoning],
       isStreaming: this.busy && !this.compacting, isCompacting: this.compacting, isRetrying: false, isBashRunning: false, messageCount: this.messages.length,
-      pendingMessageCount: 0, activeTools: this.tools().filter((tool) => tool.active).map((tool) => tool.name), promptTemplates: [] };
+      pendingMessageCount: 0, activeTools: this.tools().filter((tool) => tool.active).map((tool) => tool.name), promptTemplates: [], contextUsage: this.contextUsage };
   }
 
   subscribe(listener: (event: HarnessEvent) => void) {
@@ -150,7 +152,7 @@ class CodexSession implements HarnessSession {
   async checkpointPoolAttempt() {
     if (this.busy) throw new Error("Native Codex session is busy.");
     return { transcript: this.transcript, size: this.transcript ? await codexCheckpointSize(this.transcript) : undefined,
-      count: this.messages.length, thread: this.thread, config: this.config, model: this.model };
+      count: this.messages.length, thread: this.thread, config: this.config, model: this.model, contextUsage: this.contextUsage };
   }
 
   async restorePoolAttempt(checkpoint: unknown) {
@@ -162,6 +164,7 @@ class CodexSession implements HarnessSession {
     this.thread = saved.thread;
     this.config = saved.config;
     this.model = saved.model;
+    this.contextUsage = saved.contextUsage;
   }
 
   async preflight() { return this.withProfile(profile => this.checkReady(profile)); }
@@ -206,7 +209,14 @@ class CodexSession implements HarnessSession {
       }
     }
     this.thread = { ...(await server.request<{ thread: Thread }>("thread/start", { model, ...safeThreadSettings, environments: [], dynamicTools: codexTools })).thread, managedTools: true };
+    this.contextUsage = undefined;
     return this.messages.length > 0;
+  }
+
+  private async saveThread() {
+    const { id, path: nativePath, managedTools } = this.thread!;
+    if (!nativePath) throw new Error("Codex did not persist the accepted turn's thread.");
+    await appendCodexEntry(this.transcript!, { type: "thread", threadId: id, nativePath, managedTools, contextUsage: this.contextUsage });
   }
 
   private async recordMessage(role: "user" | "assistant", text: string) {
@@ -278,8 +288,16 @@ class CodexSession implements HarnessSession {
       const abort = this.toolAbort = new AbortController();
       const server = this.server = await startCodex(this.options.cwd, environment, (method, raw) => {
         const params = raw as { threadId?: string; itemId?: string; delta?: string; turn?: Turn;
-          item?: { type: string; text?: string } };
+          item?: { type: string; text?: string }; tokenUsage?: { last: { totalTokens: number }; modelContextWindow: number | null } };
         if (params.threadId !== this.thread?.id) return;
+        if (method === "thread/tokenUsage/updated") {
+          const usedTokens = params.tokenUsage?.last?.totalTokens;
+          const contextWindow = params.tokenUsage?.modelContextWindow;
+          this.contextUsage = typeof usedTokens === "number" && usedTokens >= 0 && typeof contextWindow === "number" && contextWindow > 0
+            ? { usedTokens, contextWindow, percent: Math.round(100 * usedTokens / contextWindow) } : undefined;
+          this.emit({ type: "status", status: this.status() });
+        }
+        if (method === "item/completed" && params.item?.type === "contextCompaction") this.contextUsage = undefined;
         if (method === "item/agentMessage/delta" && typeof params.delta === "string") {
           if (assistantId && assistantId !== params.itemId) finishMessage();
           assistantId = params.itemId;
@@ -324,9 +342,9 @@ class CodexSession implements HarnessSession {
       this.turnId = turn.id;
       await this.recordMessage("user", stripHandoffEnvelope(input.text));
       const native = this.thread?.path ? this.thread : (await server.request<{ thread: Thread }>("thread/read", { threadId })).thread;
-      if (!native.path) throw new Error("Codex did not persist the accepted turn's thread.");
-      await appendCodexEntry(this.transcript, { type: "thread", threadId, nativePath: native.path, managedTools: true });
       this.thread = { ...native, managedTools: true };
+      const savedUsage = this.contextUsage;
+      await this.saveThread();
       input.onStarted?.();
       allowTools();
       if (this.cancelled) await this.interrupt();
@@ -334,6 +352,7 @@ class CodexSession implements HarnessSession {
       if (finished.turn.id !== turn.id) throw new Error("Codex completed an unexpected turn.");
       finishMessage();
       for (const text of pendingMessages) await this.recordMessage("assistant", text);
+      if (this.contextUsage !== savedUsage) await this.saveThread();
       if (finished.turn.status !== "completed") throw new Error(finished.turn.error?.message ?? `Codex turn ${finished.turn.status}.`);
     } finally {
       this.toolAbort?.abort();
@@ -400,6 +419,8 @@ class CodexSession implements HarnessSession {
       await server.request("thread/compact/start", { threadId: this.thread!.id });
       const turn = await Promise.race([completion, server.closed.then(() => { throw new Error("Codex app server exited during compaction."); })]);
       if (turn.status !== "completed") throw new Error(turn.error?.message ?? `Codex compaction ${turn.status}.`);
+      this.contextUsage = undefined;
+      await this.saveThread();
     } finally {
       try { await server?.stop(); }
       finally {
