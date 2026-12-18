@@ -344,6 +344,38 @@ test("explicit handoff validates request, page and origin without requiring sign
   } finally { await cleanup(runtime, session.id, "cleanup"); }
 });
 
+test("automatic Salesforce login completion accepts the Lightning landing page", async t => {
+  const f = fixture(t), runtime = f.runtime();
+  const session = await runtime.create({ ...start(), url: "https://developer.salesforce.com" });
+  const page = f.pages.at(-1)!;
+  try {
+    page.detectionResult = "credentials";
+    page.setUrl("https://developer.salesforce.com/signin");
+    const paused = await waitForAssertion(async () => {
+      const view = await runtime.get(session.id);
+      assert.ok(view.loginRequest?.automatic);
+      return view;
+    });
+    await runtime.execute(session.id, { action: "takeControl" }, human("owner"));
+    const done = () => runtime.execute(session.id, { action: "completeLogin", requestId: paused.loginRequest!.id, expectedPageId: paused.activePageId! }, human("owner"));
+
+    page.visible.set("body", true);
+    page.detectionResult = null;
+    page.setUrl("https://example.lightning.force.com.example.test/lightning/page");
+    await assert.rejects(done(), /could not be verified/);
+
+    page.setUrl("https://example.develop.lightning.force.com/lightning/n/devapp__Welcome");
+    page.detectionResult = "challenge";
+    await assert.rejects(done(), /verification challenge/);
+    assert.equal((await runtime.get(session.id)).loginRequest?.id, paused.loginRequest!.id);
+
+    page.detectionResult = null;
+    await done();
+    assert.equal((await runtime.get(session.id)).loginRequest, null);
+    assert.equal((await runtime.get(session.id)).owner, "agent");
+  } finally { await cleanup(runtime, session.id); }
+});
+
 test("delayed automatic completion is fenced by navigation, silent URL changes, and control ABA", async t => {
   for (const mutation of ["navigation", "silent-url", "control-aba"] as const) {
     const f = fixture(t), runtime = f.runtime(); const session = await runtime.create(start()); const page = f.pages.at(-1)!;
