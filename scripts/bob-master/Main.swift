@@ -89,7 +89,7 @@ import UniformTypeIdentifiers
     private var probe: Task<Void, Never>?
     // What the quick plan made of some words while the person might still speak, and when it began and was ready.
     typealias Planned = (plan: MasterResponse, began: Date, ready: Date)
-    private var ahead: (words: String, plan: Planned)?
+    private(set) var ahead: (words: String, plan: Planned)?
     // The request sent last started before the pause was over.
     private var ranEarly = false
     private var echoCancelled = false
@@ -1681,6 +1681,12 @@ import UniformTypeIdentifiers
     @MainActor private static func testOverlay() async {
         let bridge = MasterBridge(node: "/bin/false", script: "", dataDirectory: "")
         let model = MasterModel(bridge: bridge, bobURL: URL(string: "http://localhost")!)
+        // A busy build machine starts a process slowly and runs a task late: a check waits for what it needs, not for a fixed time.
+        func settle(_ done: () -> Bool) async {
+            for _ in 0..<500 where !done() {
+                try! await Task.sleep(for: .milliseconds(20))
+            }
+        }
         for trusted in [true, false] {
             var opened = false
             model.openAccessibility(trusted: trusted, open: { url in
@@ -1696,17 +1702,17 @@ import UniformTypeIdentifiers
         let sheet = Step(kind: "exportLinks", target: "com.microsoft.Excel", control: nil, value: nil, ifMissing: nil, goal: "Newest videos")
         try! await model.prepareAccess([search], trusted: { false })
         let blocked = Task { @MainActor in try await model.prepareAccess([search, sheet], trusted: { trusted }) }
-        try! await Task.sleep(for: .milliseconds(150))
+        await settle { model.needsAccessibility && model.pauseReason != nil }
         precondition(model.needsAccessibility && model.pauseReason != nil && model.result.isEmpty)
         model.resumeAutomation()
-        try! await Task.sleep(for: .milliseconds(150))
+        await settle { model.pauseReason != nil }
         precondition(model.needsAccessibility && model.pauseReason != nil)
         trusted = true
         model.resumeAutomation()
         try! await blocked.value
         precondition(!model.needsAccessibility && model.pauseReason == nil)
         let selectExisting = Task { @MainActor in try await model.chooseTab("Select a tab") }
-        try! await Task.sleep(for: .milliseconds(120))
+        await settle { model.choosingTab && model.pauseReason != nil }
         precondition(model.choosingTab && model.pauseReason != nil)
         model.recordForReview()
         precondition(!model.openingMic && model.pauseReason != nil)
@@ -1727,7 +1733,7 @@ import UniformTypeIdentifiers
         try! await waiting.value
         precondition(acted)
         let signIn = Task { @MainActor in try await model.checkpoint(true) }
-        try! await Task.sleep(for: .milliseconds(150))
+        await settle { model.pauseReason != nil }
         precondition(model.pauseReason != nil)
         signIn.cancel()
         model.kill()
@@ -1737,17 +1743,19 @@ import UniformTypeIdentifiers
         window.alphaValue = 0
         window.orderFrontRegardless()
         try! await Task.sleep(for: .milliseconds(350))
+        await settle { window.frame.height > 70 }
         let initial = window.frame
         precondition(window.styleMask.contains(.nonactivatingPanel))
         precondition(window.isMovableByWindowBackground && initial.height > 70)
         model.draft = "I want you to open my Safari browser and navigate to YouTube"
         model.result = String(repeating: "A longer reply needs to wrap above the voice controls. ", count: 4)
-        try! await Task.sleep(for: .milliseconds(350))
+        await settle { window.frame.height > initial.height + 40 && window.frame.height >= window.contentView!.fittingSize.height - 1 }
         precondition(window.frame.height > initial.height + 40, "Panel did not grow with transcript and reply")
         precondition(window.frame.height >= window.contentView!.fittingSize.height - 1)
         model.typing = true
         model.lastRun = [Step(kind: "open", target: "Notes", control: nil, value: nil, ifMissing: nil)]
         try! await Task.sleep(for: .milliseconds(350))
+        await settle { window.frame.height >= window.contentView!.fittingSize.height - 1 }
         precondition(window.frame.height >= window.contentView!.fittingSize.height - 1, "Typed controls overflowed")
         precondition(NSApp.mainMenu?.item(withTitle: "Edit")?.submenu?.item(withTitle: "Paste")?.keyEquivalent == "v", "Missing Paste shortcut")
         let originalDraft = model.draft
@@ -1772,8 +1780,8 @@ import UniformTypeIdentifiers
         model.acceptSpeech("Skydive is")
         model.acceptSpeech("Stop")
         precondition(model.draft == "I want you to open my Safari browser and navigate to YouTube" && model.guardingPlayback)
-        try! await Task.sleep(for: .milliseconds(850))
-        precondition(!model.guardingPlayback)
+        await settle { !model.guardingPlayback }
+        precondition(!model.guardingPlayback, "The guard against Bob's own voice did not lapse")
         model.guardPlayback("Here are the results.")
         model.acceptSpeech("Bob, stop")
         precondition(model.draft.isEmpty && model.conversation)
@@ -1814,8 +1822,8 @@ import UniformTypeIdentifiers
         let call = MasterModel(bridge: MasterBridge(node: "/bin/sh", script: script.path, dataDirectory: ""), bobURL: URL(string: "http://localhost")!)
         call.draft = "workspace"
         call.send()
-        try! await Task.sleep(for: .milliseconds(500))
-        precondition(call.busy && call.needsJointBob && call.pauseReason != nil && call.result.isEmpty)
+        await settle { call.needsJointBob && call.pauseReason != nil }
+        precondition(call.busy && call.needsJointBob && call.pauseReason != nil && call.result.isEmpty, "Did not wait for Joint Bob: " + call.status)
         call.kill()
         precondition(!call.needsJointBob && !call.busy)
         call.conversation = true
@@ -1826,26 +1834,24 @@ import UniformTypeIdentifiers
         call.acceptSpeech("next")
         precondition(!call.busy && call.conversation)
         call.send()
+        await settle { !call.busy }
+        // The request it replaced would have answered by now.
         try! await Task.sleep(for: .milliseconds(700))
-        precondition(call.result == "Fresh" && !call.busy && call.conversation)
+        precondition(call.result == "Fresh" && !call.busy && call.conversation, "New words did not replace the request: \(call.result) | \(call.status)")
         // Looking at an app the person allowed takes no question.
         call.acceptSpeech("sketch")
         call.send()
-        for _ in 0..<100 where call.busy && call.pending == nil && call.pauseReason == nil {
-            try! await Task.sleep(for: .milliseconds(20))
-        }
+        await settle { !call.busy || call.pending != nil || call.pauseReason != nil }
         precondition(call.pending == nil, "Looking at an allowed app asked a question: " + call.status)
         call.kill()
         precondition(call.pending == nil && !call.busy && call.lastRun.isEmpty)
         for _ in 0..<2 {
             call.draft = "review"
             call.send()
-            for _ in 0..<100 where call.pending == nil && call.busy {
-                try! await Task.sleep(for: .milliseconds(20))
-            }
+            await settle { call.pending != nil || !call.busy }
             precondition(call.pending?.kind == "shortcut" && call.busy, "Missing one-time shortcut confirmation: " + call.status)
             call.resolveApproval(false)
-            try! await Task.sleep(for: .milliseconds(100))
+            await settle { !call.busy }
             precondition(call.pending == nil && !call.busy && call.lastRun.isEmpty)
         }
         // On-device dictation: one recognizer hears the whole call.
@@ -1870,20 +1876,16 @@ import UniformTypeIdentifiers
         line.hear("Fresh", final: true)
         precondition(!line.busy && line.draft == "Fresh")
         line.trackTurn((level: 0, seconds: 1.4))
-        try! await Task.sleep(for: .milliseconds(500))
-        precondition(line.result == "Fresh" && !line.busy)
+        await settle { line.result == "Fresh" && !line.busy }
+        precondition(line.result == "Fresh" && !line.busy, "Later words did not run: \(line.result) | \(line.status)")
         // Words said during an action run after it.
         line.hear("queue", final: true)
         line.trackTurn((level: 0, seconds: 1.4))
-        for _ in 0..<100 where line.status != "Opening Joint Bob…" {
-            try! await Task.sleep(for: .milliseconds(20))
-        }
+        await settle { line.status == "Opening Joint Bob…" }
         line.hear(" and fresh", final: true)
         line.trackTurn((level: 0, seconds: 1.4))
         precondition(line.busy && line.draft == "and fresh", "An action was cut off by words that carry on from it")
-        for _ in 0..<100 where line.result != "Fresh" {
-            try! await Task.sleep(for: .milliseconds(20))
-        }
+        await settle { line.result == "Fresh" && !line.busy }
         precondition(line.result == "Fresh" && !line.busy, "Words said during an action did not run after it: \(line.result) | \(line.status) | \(line.busy) | \(line.draft)")
         line.hear("Stop.", final: true)
         precondition(line.draft.isEmpty && line.conversation)
@@ -1893,11 +1895,6 @@ import UniformTypeIdentifiers
             line.trackTurn((level: 0.2, seconds: 0.5))
             line.hear(phrase, final: true)
             line.trackTurn((level: 0, seconds: 0.35))
-        }
-        func settle(_ done: () -> Bool) async {
-            for _ in 0..<150 where !done() {
-                try! await Task.sleep(for: .milliseconds(20))
-            }
         }
         say("queue")
         precondition(!line.busy, "Sent without a pause and without asking the built-in rules")
@@ -1938,6 +1935,7 @@ import UniformTypeIdentifiers
         line.trackTurn((level: 0, seconds: 0.6))
         try! await Task.sleep(for: .milliseconds(600))
         precondition(!line.busy, "An open phrase started before the recognizer closed it")
+        await settle { line.ahead?.words == "queue" }
         line.hear("Queue.", final: true)
         line.trackTurn((level: 0, seconds: 0.02))
         precondition(line.busy && line.draft == "Queue.", "A request that was already read waited after its phrase closed")
@@ -1954,9 +1952,7 @@ import UniformTypeIdentifiers
         // A confirmation takes a spoken yes or no. The whole phrase must be the answer.
         line.draft = "review"
         line.send()
-        for _ in 0..<100 where line.pending == nil && line.busy {
-            try! await Task.sleep(for: .milliseconds(20))
-        }
+        await settle { line.pending != nil || !line.busy }
         line.trackTurn((level: 0.2, seconds: 0.1))
         line.hear("Okay, slow", final: false)
         line.trackTurn((level: 0, seconds: 0.7))
@@ -1965,20 +1961,16 @@ import UniformTypeIdentifiers
         line.trackTurn((level: 0.2, seconds: 0.1))
         line.hear("No thanks.", final: false)
         line.trackTurn((level: 0, seconds: 0.7))
-        try! await Task.sleep(for: .milliseconds(100))
+        await settle { !line.busy }
         precondition(line.pending == nil && !line.busy && line.lastRun.isEmpty, "A spoken no did not refuse")
         // Any other words are a new request. It replaces the one that waits for an answer.
         line.draft = "review"
         line.send()
-        for _ in 0..<100 where line.pending == nil && line.busy {
-            try! await Task.sleep(for: .milliseconds(20))
-        }
+        await settle { line.pending != nil || !line.busy }
         line.hear("Fresh", final: true)
         precondition(line.pending?.kind == "shortcut" && line.busy, "A waiting task was dropped before the request was complete")
         line.trackTurn((level: 0, seconds: 1.4))
-        for _ in 0..<100 where line.result != "Fresh" {
-            try! await Task.sleep(for: .milliseconds(20))
-        }
+        await settle { line.result == "Fresh" && !line.busy }
         precondition(line.result == "Fresh" && line.pending == nil && !line.busy, "A new request did not replace the waiting one")
         line.hear("Stop listening.", final: true)
         precondition(!line.conversation)
