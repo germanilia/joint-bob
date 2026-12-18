@@ -19,6 +19,19 @@ try {
   const app = path.join(installed, "Bob Master.app");
   const binary = path.join(app, "Contents", "MacOS", "BobMaster");
   installBundledMaster(app, archive);
+  // A node-only release changes the plist and archive but not native inputs.
+  const before = statSync(binary).ino;
+  const signer = path.join(installed, ".joint-bob-master-signing-identity");
+  writeFileSync(signer, "invalid identity");
+  assert.throws(() => installBundledMaster(app, archive), /signing identity/);
+  assert.equal(statSync(binary).ino, before);
+  rmSync(signer);
+  const repack = path.join(temporary, "next.zip");
+  execFileSync("/usr/bin/plutil", ["-replace", "CFBundleShortVersionString", "-string", "999.1.1", path.join(build, "Contents", "Info.plist")]);
+  execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", build]);
+  execFileSync("/usr/bin/ditto", ["-c", "-k", "--keepParent", build, repack]);
+  installBundledMaster(app, repack);
+  assert.equal(statSync(binary).ino, before, "A server-only update replaced the signed Mac app");
   writeFileSync(binary, "corrupt");
   installBundledMaster(app, archive);
   assert(statSync(path.join(app, "Contents", "Resources", "BobMaster.icns")).size > 0);

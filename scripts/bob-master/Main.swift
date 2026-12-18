@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
     @Published var status = "Ready"
     @Published var hotKeyWarning = ""
     @Published var permissionStatus = ""
+    @Published private(set) var accessibilityAllowed = false
     @Published private(set) var choosingTab = false
     private var wantsNewTab = false
     @Published private(set) var needsJointBob = false
@@ -41,6 +42,9 @@ import UniformTypeIdentifiers
     private var finishing: Task<Void, Never>?
     private var speechOverride: Bool?
     private var speechRecognizer: SFSpeechRecognizer?
+    private var localLocale: Locale?
+    private var installedLocale: Locale?
+    private var transcription: Task<Void, Never>?
     private var recognition: SFSpeechRecognitionTask?
     private var feed = VoiceFeed()
     private var words = ""
@@ -93,7 +97,13 @@ import UniformTypeIdentifiers
         guard let settings = try await bridge.request(.init(op: "config")).config else {
             throw MasterError("Bob Master settings are unavailable.")
         }
+        #if compiler(>=6.2)
+        if #available(macOS 26, *), settings.voice == "on-device" {
+            installedLocale = await LocalDictation.installed(settings.language)
+        } else { installedLocale = nil }
+        #endif
         config = settings
+        if !permissionStatus.isEmpty { checkPermissions() }
         plannerLabel = settings.planner ?? "Built-in commands"
         voiceEnabled = settings.voice != "off"
         speakReplies = speechOverride ?? settings.speak
@@ -520,23 +530,27 @@ import UniformTypeIdentifiers
         guard session == voiceSession else { return }
         guard permission else { voiceFailure("Allow Microphone in System Settings → Privacy & Security."); return }
         status = "Checking speech recognition…"
-        let authorized = await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
+        guard let settings = config else { voiceFailure("Check Bob Master voice settings."); return }
+        localLocale = installedLocale
+        if localLocale == nil {
+            let authorized = await withCheckedContinuation { continuation in
+                SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
+            }
+            guard session == voiceSession else { return }
+            guard authorized else { voiceFailure("Allow Speech Recognition in System Settings → Privacy & Security."); return }
+            guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: settings.language)),
+                  recognizer.isAvailable else { voiceFailure("Speech recognition is unavailable for this language."); return }
+            if settings.voice == "on-device" && !recognizer.supportsOnDeviceRecognition {
+                voiceFailure("On-device speech recognition is unavailable for this language. Check Bob Master voice settings.")
+                return
+            }
+            speechRecognizer = recognizer
         }
-        guard session == voiceSession else { return }
-        guard authorized else { voiceFailure("Allow Speech Recognition in System Settings → Privacy & Security."); return }
-        guard let settings = config, let recognizer = SFSpeechRecognizer(locale: Locale(identifier: settings.language)),
-              recognizer.isAvailable else { voiceFailure("Speech recognition is unavailable for this language."); return }
-        if settings.voice == "on-device" && !recognizer.supportsOnDeviceRecognition {
-            voiceFailure("On-device speech recognition is unavailable for this language. Check Bob Master voice settings.")
-            return
-        }
-        speechRecognizer = recognizer
         recognitionRetried = false
         micWatch?.cancel()
         micMonitor = MicMonitor()
         micStart = .now
-        startCapture(recognizer, retry: false)
+        startCapture(retry: false)
         micWatch = Task {
             while session == voiceSession {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
@@ -548,7 +562,7 @@ import UniformTypeIdentifiers
                         voiceFailure("The microphone disconnected. Review the transcript and send it manually.")
                         return
                     }
-                    startCapture(recognizer, retry: true)
+                    startCapture(retry: true)
                 case .unavailable:
                     voiceFailure("No audio from the microphone. Select an input in System Settings → Sound, then try again.")
                     return
@@ -562,7 +576,7 @@ import UniformTypeIdentifiers
         return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
     }
 
-    private func startCapture(_ recognizer: SFSpeechRecognizer, retry: Bool) {
+    private func startCapture(retry: Bool) {
         let attempt = UUID()
         micAttempt = attempt
         recording = false
@@ -575,7 +589,7 @@ import UniformTypeIdentifiers
             feed.replace(nil)
         }
         feed = VoiceFeed()
-        nextUtterance(recognizer, local: config?.voice == "on-device")
+        nextUtterance()
         microphone.start(feed: feed) { [weak self] level, seconds in
             Task { @MainActor in
                 guard let self, attempt == self.micAttempt else { return }
@@ -597,17 +611,26 @@ import UniformTypeIdentifiers
 
     private var utterance = UUID()
 
-    private func nextUtterance(_ recognizer: SFSpeechRecognizer, local: Bool, continuing: Bool = false) {
+    private func nextUtterance(continuing: Bool = false) {
         let id = UUID()
         utterance = id
         if !continuing {
             boundary = SpeechBoundary()
             words = ""
         }
+        #if compiler(>=6.2)
+        if #available(macOS 26, *), let localLocale {
+            transcribeLocal(localLocale, id: id)
+            return
+        }
+        #endif
+        guard let recognizer = speechRecognizer else { return }
         let prefix = words.isEmpty ? "" : words + " "
         let request = SFSpeechAudioBufferRecognitionRequest()
+        request.contextualStrings = ["Joint Bob", "Bob Master"]
+        request.taskHint = .dictation
         request.shouldReportPartialResults = true
-        request.requiresOnDeviceRecognition = local
+        request.requiresOnDeviceRecognition = config?.voice == "on-device"
         feed.replace(request)
         recognition?.cancel()
         recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
@@ -619,7 +642,7 @@ import UniformTypeIdentifiers
                 if let transcript { self.acceptSpeech(prefix + transcript) }
                 guard self.utterance == id else { return }
                 if let failure {
-                    if (self.conversation || continuing) && failure.domain == "kAFAssistantErrorDomain" && failure.code == 1110 {
+                    if (self.conversation || continuing) && self.words == prefix.trimmingCharacters(in: .whitespaces) && failure.domain == "kAFAssistantErrorDomain" && failure.code == 1110 {
                         self.submitVoice(self.voiceSession)
                         return
                     }
@@ -629,8 +652,8 @@ import UniformTypeIdentifiers
                     self.status = "Dictation stopped. \(failure.localizedDescription)"
                 } else if final {
                     // A recognizer segment can end during a pause in a longer command.
-                    if !self.conversation, self.recording, self.finishing == nil, !self.words.isEmpty {
-                        self.nextUtterance(recognizer, local: local, continuing: true)
+                    if self.recording, self.finishing == nil, !self.words.isEmpty {
+                        self.nextUtterance(continuing: true)
                     } else {
                         self.submitVoice(self.voiceSession)
                     }
@@ -638,6 +661,29 @@ import UniformTypeIdentifiers
             }
         }
     }
+
+    #if compiler(>=6.2)
+    @available(macOS 26, *)
+    private func transcribeLocal(_ locale: Locale, id: UUID) {
+        transcription?.cancel()
+        let audio = feed.startStream()
+        transcription = Task { [weak self] in
+            do {
+                let final = try await LocalDictation.transcribe(audio, locale: locale) { [weak self] text in
+                    guard let self, utterance == id else { return }
+                    acceptSpeech(text)
+                }
+                guard let self, utterance == id, finishing != nil else { return }
+                if final.isEmpty { words = "" }
+                else { acceptSpeech(final) }
+                if utterance == id { submitVoice(voiceSession) }
+            } catch {
+                guard let self, utterance == id, !Task.isCancelled else { return }
+                voiceFailure("On-device dictation stopped. \(error.localizedDescription)")
+            }
+        }
+    }
+    #endif
 
     // Keep the microphone open for interruptions, but discard recognizer callbacks
     // from playback, including late final transcripts after the speaker goes quiet.
@@ -652,10 +698,10 @@ import UniformTypeIdentifiers
             } catch { return }
             guardingPlayback = false
             spokenReply = ""
-            if conversation, let recognizer = speechRecognizer, words.isEmpty || draft.isEmpty {
+            if conversation, speechRecognizer != nil || localLocale != nil, words.isEmpty || draft.isEmpty {
                 finishing?.cancel()
                 finishing = nil
-                nextUtterance(recognizer, local: config?.voice == "on-device")
+                nextUtterance()
             }
         }
     }
@@ -717,32 +763,29 @@ import UniformTypeIdentifiers
         case .keepListening: break
         case .finish: finishVoice(session)
         case .noSpeech:
-            if boundary.speechWithoutWords {
-                // Some recognizers only deliver the first transcript after endAudio.
-                feed.replace(nil)
-                finishing = Task {
-                    do { try await Task.sleep(for: .milliseconds(700)) }
-                    catch { return }
-                    submitVoice(session)
-                }
-            } else {
-                submitVoice(session)
-            }
+            // Some recognizers only deliver the first transcript after endAudio.
+            if boundary.speechWithoutWords { finishVoice(session) }
+            else { submitVoice(session) }
         }
     }
 
     private func finishVoice(_ session: UUID) {
         guard session == voiceSession, recording, finishing == nil else { return }
-        if conversation { submitVoice(session); return }
-        stopCapture()
-        recording = false
-        audioLevel = 0
+        if !conversation {
+            stopCapture()
+            recording = false
+            audioLevel = 0
+        }
+        // End the current request in both modes so the recognizer can return
+        // its last words before we start listening for the next command.
         feed.replace(nil)
         status = "Finishing…"
         finishing = Task {
-            do { try await Task.sleep(for: .milliseconds(350)) }
+            do { try await Task.sleep(for: .seconds(2)) }
             catch { return }
-            submitVoice(session)
+            guard session == voiceSession else { return }
+            if words.isEmpty { submitVoice(session) }
+            else { voiceFailure("Dictation did not finish. Review the transcript before sending.") }
         }
     }
 
@@ -751,14 +794,14 @@ import UniformTypeIdentifiers
         finishing?.cancel()
         finishing = nil
         let hasCommand = !words.isEmpty && !draft.isEmpty
-        if conversation, let recognizer = speechRecognizer {
+        if conversation, speechRecognizer != nil || localLocale != nil {
             if words.isEmpty && boundary.speechWithoutWords && !busy && !guardingPlayback {
                 status = recognitionRetried
                     ? "Heard audio but no words. Check Sound → Input and Bob Master’s voice language."
                     : "No words recognized. Listening again…"
                 recognitionRetried = true
             }
-            nextUtterance(recognizer, local: config?.voice == "on-device")
+            nextUtterance()
             if hasCommand { send() }
         } else if hasCommand { send() }
         else { noTranscript() }
@@ -792,21 +835,32 @@ import UniformTypeIdentifiers
         recognition?.cancel()
         recognition = nil
         speechRecognizer = nil
+        localLocale = nil
+        transcription?.cancel()
+        transcription = nil
     }
 
     func checkPermissions() {
         let microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        let speech = SFSpeechRecognizer.authorizationStatus() == .authorized
-        permissionStatus = "Microphone \(microphone ? "allowed" : "needed") · Speech \(speech ? "allowed" : "needed") · Accessibility \(AXIsProcessTrusted() ? "allowed" : "needed") · Screen Recording \(CGPreflightScreenCaptureAccess() ? "allowed" : "optional")"
+        let speech = installedLocale != nil ? "on device" : (SFSpeechRecognizer.authorizationStatus() == .authorized ? "allowed" : "needed")
+        accessibilityAllowed = AXIsProcessTrusted()
+        permissionStatus = "Microphone \(microphone ? "allowed" : "needed") · Speech \(speech) · Accessibility \(accessibilityAllowed ? "allowed" : "needed") · Screen Recording \(CGPreflightScreenCaptureAccess() ? "allowed" : "optional")"
     }
 
     func requestAccessibility() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        if !AXIsProcessTrustedWithOptions([key: true] as CFDictionary),
-           let privacy = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(privacy)
-        }
+        if !AXIsProcessTrusted() { _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary) }
         checkPermissions()
+        openAccessibility(trusted: accessibilityAllowed, open: NSWorkspace.shared.open)
+    }
+
+    func openAccessibility(trusted: Bool, open: (URL) -> Bool) {
+        let privacy = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+        if !open(privacy) {
+            status = "Open System Settings → Privacy & Security → Accessibility."
+        } else if trusted && !busy {
+            status = "Bob Master already has Accessibility access."
+        }
     }
 }
 
@@ -827,7 +881,7 @@ import UniformTypeIdentifiers
             }
             if !model.needsAccessibility && !model.permissionStatus.isEmpty {
                 Text(model.permissionStatus).font(.caption).foregroundStyle(.secondary)
-                Button("Request Accessibility", action: model.requestAccessibility)
+                Button(model.accessibilityAllowed ? "Open Accessibility Settings" : "Request Accessibility", action: model.requestAccessibility)
             }
             if let reason = model.pauseReason {
                 Text(reason).fixedSize(horizontal: false, vertical: true)
@@ -917,6 +971,9 @@ import UniformTypeIdentifiers
                 focus = true
             }
         }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in
+            if !model.permissionStatus.isEmpty { model.checkPermissions() }
+        }
         .onExitCommand(perform: dismiss)
     }
 }
@@ -929,9 +986,11 @@ import UniformTypeIdentifiers
 
     private let statusFile: URL
     private let script: String
-    private let release = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as! String
+    private let release: String
 
-    init(model: MasterModel, bridge: MasterBridge) {
+    init(model: MasterModel, bridge: MasterBridge, bridgeVersion: String) {
+        // The same Mac binary can serve several Joint Bob releases.
+        self.release = bridgeVersion
         self.script = bridge.script
         self.model = model
         self.statusFile = URL(fileURLWithPath: bridge.dataDirectory).appendingPathComponent("bob-master-shortcuts.json")
@@ -1109,6 +1168,15 @@ import UniformTypeIdentifiers
     @MainActor private static func testOverlay() async {
         let bridge = MasterBridge(node: "/bin/false", script: "", dataDirectory: "")
         let model = MasterModel(bridge: bridge, bobURL: URL(string: "http://localhost")!)
+        for trusted in [true, false] {
+            var opened = false
+            model.openAccessibility(trusted: trusted, open: { url in
+                opened = url.absoluteString.hasSuffix("Privacy_Accessibility")
+                return true
+            })
+            precondition(opened)
+        }
+        model.permissionStatus = ""
         model.busy = true
         var trusted = false
         let search = Step(kind: "browser", target: "https://www.youtube.com/results?search_query=dogs", control: nil, value: nil, ifMissing: nil)
@@ -1354,6 +1422,21 @@ import UniformTypeIdentifiers
         buffer.floatChannelData![0].update(repeating: 0.05, count: 1024)
         let measured = VoiceMeter().read(buffer)!
         precondition(measured.level > 0.04 && measured.seconds > 0.06)
+        let meter = VoiceMeter()
+        buffer.frameLength = 400
+        precondition(meter.read(buffer) == nil)
+        buffer.floatChannelData![0].update(repeating: 0, count: 400)
+        precondition(meter.read(buffer)!.level > 0.03)
+        let stereo = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 2)!
+        let two = AVAudioPCMBuffer(pcmFormat: stereo, frameCapacity: 1024)!
+        two.frameLength = 1024
+        for channel in 0..<2 {
+            two.floatChannelData![channel].update(repeating: 0, count: 1024)
+            two.floatChannelData![1 - channel].update(repeating: 0.008, count: 1024)
+            let mono = VoiceInput(format: stereo).speechBuffer(two)
+            precondition(mono.format.channelCount == 1 && mono.frameLength == two.frameLength)
+            precondition(VoiceMeter().read(mono)!.level >= 0.0079)
+        }
         precondition(DesktopApp.mentioned("Microsoft Excel", in: "Save these links in excel"))
         precondition(DesktopApp.mentioned("Microsoft Excel", in: "put them in exccel"))
         precondition(DesktopApp.mentioned("Tables", in: "save results to Tablles"))
@@ -1372,6 +1455,20 @@ import UniformTypeIdentifiers
         precondition(live.poll(now: 63) == .restart)
         live.frame(now: 64)
         precondition(live.poll(now: 64) == .healthy)
+        for continuous in [false, true] {
+            var distant = SpeechBoundary()
+            _ = distant.update(level: 0.001, seconds: 0.5, hasWords: false, continuous: continuous)
+            distant.wordsChanged()
+            for _ in 0..<240 {
+                precondition(distant.update(level: 0.009, seconds: 0.05, hasWords: true, continuous: continuous) == .keepListening)
+            }
+            precondition(distant.update(level: 0.001, seconds: 1.4, hasWords: true, continuous: continuous) == .finish)
+        }
+        var delayed = SpeechBoundary()
+        for _ in 0..<110 {
+            precondition(delayed.update(level: 0.05, seconds: 0.05, hasWords: false, continuous: true) == .keepListening)
+        }
+        precondition(delayed.update(level: 0, seconds: 1.4, hasWords: false, continuous: true) == .noSpeech)
         var unrecognized = SpeechBoundary()
         precondition(unrecognized.update(level: 0.08, seconds: 1, hasWords: false, continuous: true) == .keepListening)
         precondition(unrecognized.update(level: 0, seconds: 4, hasWords: false, continuous: true) == .noSpeech)
@@ -1384,7 +1481,8 @@ import UniformTypeIdentifiers
         voice.wordsChanged()
         precondition(voice.update(level: 0, seconds: 1.4, hasWords: true) == .finish)
         var callBoundary = SpeechBoundary()
-        precondition(callBoundary.update(level: 0, seconds: 0.5, hasWords: true, continuous: true) == .finish)
+        precondition(callBoundary.update(level: 0, seconds: 0.5, hasWords: true, continuous: true) == .keepListening)
+        precondition(callBoundary.update(level: 0, seconds: 0.31, hasWords: true, continuous: true) == .finish)
         var silence = SpeechBoundary()
         precondition(silence.update(level: 0, seconds: 9, hasWords: false) == .noSpeech)
         var idle = SpeechBoundary()
@@ -1488,8 +1586,9 @@ import UniformTypeIdentifiers
 
     @MainActor private static func start(_ args: [String]) {
         let defaults = UserDefaults.standard
-        let launch = args.count == 5 ? Array(args.dropFirst()) : defaults.stringArray(forKey: "launchConfiguration")
-        guard let launch, launch.count == 4, let bobURL = URL(string: launch[2]),
+        let supplied = args.count == 5 || args.count == 6
+        let launch = supplied ? Array(args.dropFirst()) : defaults.stringArray(forKey: "launchConfiguration")
+        guard let launch, (4...5).contains(launch.count), let bobURL = URL(string: launch[2]),
               ["http", "https"].contains(bobURL.scheme ?? ""), bobURL.host != nil,
               bobURL.user == nil, bobURL.password == nil,
               FileManager.default.isExecutableFile(atPath: launch[0]), FileManager.default.isReadableFile(atPath: launch[1]) else {
@@ -1499,9 +1598,10 @@ import UniformTypeIdentifiers
             alert.runModal()
             return
         }
-        if args.count == 5 { defaults.set(launch, forKey: "launchConfiguration") }
+        if supplied { defaults.set(launch, forKey: "launchConfiguration") }
         let bridge = MasterBridge(node: launch[0], script: launch[1], dataDirectory: launch[3])
-        let delegate = MasterApp(model: MasterModel(bridge: bridge, bobURL: bobURL), bridge: bridge)
+        let version = launch.count == 5 ? launch[4] : Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as! String
+        let delegate = MasterApp(model: MasterModel(bridge: bridge, bobURL: bobURL), bridge: bridge, bridgeVersion: version)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.delegate = delegate

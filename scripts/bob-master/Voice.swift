@@ -1,57 +1,167 @@
 import AVFoundation
+import Accelerate
 import Speech
+
+#if compiler(>=6.2)
+@available(macOS 26, *)
+enum LocalDictation {
+    static func installed(_ language: String) async -> Locale? {
+        let wanted = Locale(identifier: language).identifier(.bcp47)
+        return await DictationTranscriber.installedLocales.first { $0.identifier(.bcp47) == wanted }
+    }
+
+    static func transcribe(_ audio: AsyncStream<AVAudioPCMBuffer>, locale: Locale,
+                           partial: @escaping @MainActor (String) -> Void) async throws -> String {
+        let transcriber = DictationTranscriber(locale: locale, contentHints: [.farField], transcriptionOptions: [],
+                                                reportingOptions: [.volatileResults], attributeOptions: [])
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let context = AnalysisContext()
+        context.contextualStrings[.general] = ["Joint Bob", "Bob Master"]
+        try await analyzer.setContext(context)
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        let converter = SpeechConverter(format)
+        let inputs = audio.map { try await converter.convert($0) }
+        async let output = transcript(transcriber, partial: partial)
+        do {
+            if let end = try await analyzer.analyzeSequence(inputs) {
+                try await analyzer.finalizeAndFinish(through: end)
+            } else {
+                await analyzer.cancelAndFinishNow()
+            }
+            return try await output
+        } catch {
+            await analyzer.cancelAndFinishNow()
+            throw error
+        }
+    }
+
+    private static func transcript(_ module: DictationTranscriber,
+                                   partial: @escaping @MainActor (String) -> Void) async throws -> String {
+        var committed = ""
+        for try await result in module.results {
+            try Task.checkCancellation()
+            let current = String(result.text.characters)
+            if result.isFinal { committed += current }
+            await partial(result.isFinal ? committed : committed + current)
+        }
+        return committed.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+// The analyzer expects its own PCM format. Keep the converter for the whole
+// utterance so resampling does not discard samples at every tap boundary.
+@available(macOS 26, *)
+private actor SpeechConverter {
+    private let format: AVAudioFormat
+    private var converter: AVAudioConverter?
+
+    init(_ format: AVAudioFormat) { self.format = format }
+
+    func convert(_ input: AVAudioPCMBuffer) throws -> AnalyzerInput {
+        if input.format == format { return AnalyzerInput(buffer: input) }
+        if converter == nil {
+            converter = AVAudioConverter(from: input.format, to: format)
+            converter?.primeMethod = .none
+        }
+        let capacity = ceil(Double(input.frameLength) * format.sampleRate / input.format.sampleRate)
+        guard let converter, let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(capacity)) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        var error: NSError?
+        var supplied = false
+        let status = converter.convert(to: output, error: &error) { _, state in
+            if supplied { state.pointee = .noDataNow; return nil }
+            supplied = true
+            state.pointee = .haveData
+            return input
+        }
+        if let error { throw error }
+        guard status != .error, output.frameLength > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        return AnalyzerInput(buffer: output)
+    }
+}
+#endif
 
 struct SpeechBoundary {
     enum Result { case keepListening, finish, noSpeech }
     private var elapsed = 0.0
     private var quiet = 0.0
+    private var noiseFloor: Float = 0.016
 
-    private var unchanged = 0.0
     private var audible = 0.0
-    private var awaitingWords = 0.0
     var speechWithoutWords: Bool { audible >= 0.25 }
     private(set) var heardAudio = false
 
     mutating func wordsChanged() {
-        unchanged = 0
         quiet = 0
     }
 
     mutating func update(level: Float, seconds: Double, hasWords: Bool, continuous: Bool = false) -> Result {
         elapsed += seconds
-        if hasWords { unchanged += seconds }
-        if level >= 0.016 { heardAudio = true }
-        quiet = level >= 0.016 ? 0 : quiet + seconds
-        if hasWords {
-            if continuous && (quiet >= 0.48 || unchanged >= 1.45) { return .finish }
-            if !continuous && quiet >= 1.35 { return .finish }
-        }
-        if level >= 0.016 { audible += seconds }
-        if speechWithoutWords { awaitingWords += seconds }
-        if !hasWords && ((continuous && awaitingWords >= 4) || (speechWithoutWords && quiet >= (continuous ? 1.2 : 1.35))
+        // Calibrate from the quietest input before speech. Webcam microphones
+        // can deliver recognizable words below the normal speech threshold.
+        if !hasWords && !heardAudio && level > 0 { noiseFloor = min(noiseFloor, level) }
+        let speaking = level >= min(0.016, max(0.003, noiseFloor * 3))
+        if speaking { heardAudio = true; audible += seconds }
+        quiet = speaking ? 0 : quiet + seconds
+        if hasWords && quiet >= (continuous ? 0.8 : 1.35) { return .finish }
+        if !hasWords && ((speechWithoutWords && quiet >= (continuous ? 1.2 : 1.35))
             || elapsed >= (continuous || heardAudio ? 45 : 9)) { return .noSpeech }
         return .keepListening
     }
 }
 
+// USB microphones may put speech on a different channel from the first one.
+// Give dictation and silence detection the same samples. Keep the channel
+// stable when two microphones have similar levels.
+final class VoiceInput {
+    private let mono: AVAudioFormat
+    private var channel = 0
+
+    init(format: AVAudioFormat) {
+        mono = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1)!
+    }
+
+    func speechBuffer(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
+        let count = Int(buffer.format.channelCount)
+        guard count > 1, buffer.frameLength > 0, let data = buffer.floatChannelData,
+              let output = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: buffer.frameLength) else { return buffer }
+        let length = vDSP_Length(buffer.frameLength)
+        let stride = vDSP_Stride(buffer.stride)
+        func level(_ index: Int) -> Float {
+            var rms: Float = 0
+            vDSP_rmsqv(data[index], stride, &rms, length)
+            return rms
+        }
+        var current = level(channel)
+        for index in 0..<count where index != channel {
+            let candidate = level(index)
+            if candidate > current * 1.5 { channel = index; current = candidate }
+        }
+        output.frameLength = buffer.frameLength
+        var gain: Float = 1
+        vDSP_vsmul(data[channel], stride, &gain, output.floatChannelData![0], 1, length)
+        return output
+    }
+}
+
 final class VoiceMeter {
     private var samples = 0
+    private var energy: Float = 0
 
     func read(_ buffer: AVAudioPCMBuffer) -> (level: Float, seconds: Double)? {
-        samples += Int(buffer.frameLength)
-        let rate = buffer.format.sampleRate
-        guard Double(samples) >= rate / 20 else { return nil }
-        let seconds = Double(samples) / rate
+        guard let data = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return nil }
+        let length = Int(buffer.frameLength)
+        for index in 0..<length { energy += data[index] * data[index] }
+        samples += length
+        let seconds = Double(samples) / buffer.format.sampleRate
+        guard seconds >= 0.05 else { return nil }
+        let level = sqrt(energy / Float(samples))
+        energy = 0
         samples = 0
-        guard let data = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return (0, seconds) }
-        var sum: Float = 0
-        var count: Float = 0
-        for index in stride(from: 0, to: Int(buffer.frameLength), by: 4) {
-            let sample = data[index]
-            sum += sample * sample
-            count += 1
-        }
-        return (sqrt(sum / count), seconds)
+        return (level, seconds)
     }
 }
 
@@ -80,17 +190,32 @@ enum VoiceCommand {
 final class VoiceFeed {
     private let lock = NSLock()
     private var current: SFSpeechAudioBufferRecognitionRequest?
+    private var stream: AsyncStream<AVAudioPCMBuffer>.Continuation?
+
+    func startStream() -> AsyncStream<AVAudioPCMBuffer> {
+        let pair = AsyncStream.makeStream(of: AVAudioPCMBuffer.self)
+        lock.lock()
+        let previous = stream
+        stream = pair.continuation
+        lock.unlock()
+        previous?.finish()
+        return pair.stream
+    }
 
     func replace(_ next: SFSpeechAudioBufferRecognitionRequest?) {
         lock.lock()
         let old = current
+        let previous = stream
+        stream = nil
         current = next
         lock.unlock()
+        previous?.finish()
         old?.endAudio()
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
         lock.lock()
+        stream?.yield(buffer)
         current?.append(buffer)
         lock.unlock()
     }
@@ -133,9 +258,11 @@ final class Microphone {
                 return
             }
             let meter = VoiceMeter()
+            let input = VoiceInput(format: format)
             node.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
-                if let reading = meter.read(buffer) { sample(reading.level, reading.seconds) }
-                feed.append(buffer)
+                let speech = input.speechBuffer(buffer)
+                feed.append(speech)
+                if let reading = meter.read(speech) { sample(reading.level, reading.seconds) }
             }
             do {
                 engine.prepare()

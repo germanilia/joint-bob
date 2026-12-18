@@ -103,3 +103,42 @@ test("generated workspace requests preserve names through changes in wording and
   t.diagnostic("Unique workspace sentences " + seen.size);
   assert.ok(seen.size > 800);
 });
+
+test("short dictation uses exact installed names and known settings, without guessing a missing destination", async () => {
+  const apps = ["Microsoft Excel", "Studio 42", "Research & Design", "System Settings"].map((name, n) =>
+    ({ name, id: "test.app" + n, active: false }));
+  const resolve = (text: string) => resolveMasterRequest(text, settings, [], noModels, undefined, undefined, apps);
+  for (const app of apps) {
+    assert.deepEqual((await resolve(app.name + ".")).steps, [{ kind: "open", target: app.name }]);
+  }
+  assert.deepEqual((await resolve("Open System Settings")).steps, [{ kind: "open", target: "System Settings" }]);
+  for (const value of ["voice settings", "Git settings", "Client logs settings"]) {
+    assert.deepEqual((await resolve("Take me to " + value)).steps, [{ kind: "bob", target: "navigate", value }]);
+  }
+  for (const fragment of ["I want to", "I want you to show me", "Please open", "Take me to", "Take me to settings", "Show my settings", "I want you to show me the project", "Open the conversation", "Show me the team"]) {
+    const result = await resolve(fragment);
+    assert.ok(result.reply && !result.steps, fragment);
+  }
+});
+
+test("a bare name cannot pick between installed applications or bypass the app list", async () => {
+  const apps = ["test.a", "test.b"].map(id => ({ id, name: "Studio", active: false }));
+  const blocked = masterSettingsSchema.parse({ allowAllApps: false, allowedApps: [] });
+  for (const config of [masterSettingsSchema.parse({}), blocked]) {
+    const result = await resolveMasterRequest("Studio", config, [], noModels, undefined, undefined, apps);
+    assert.ok(!result.steps);
+  }
+});
+
+test("dictation punctuation stays out of the spoken app name and project lookup", async () => {
+  for (const command of ["Show me the project Orchard in Joint, Bob.", "Could you open project Orchard in Joint Bob?",
+    "Take me to project Orchard in Join Bob"]) {
+    assert.deepEqual((await plan(command)).steps, [{ kind: "bob", target: "navigate", value: "project Orchard" }], command);
+  }
+  assert.deepEqual((await plan("Show me the project Join Bob in Joint Bob")).steps,
+    [{ kind: "bob", target: "navigate", value: "project Join Bob" }]);
+  assert.deepEqual((await plan("Take me to voice settings and join Bob.")).steps,
+    [{ kind: "bob", target: "navigate", value: "voice settings" }]);
+  const unclear = await plan("Take me to voice settings and join a meeting");
+  assert.ok(!unclear.steps && unclear.reply);
+});

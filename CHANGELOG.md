@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.378.50 — 2026-12-18
+
+- Keep the signed Mac app across server-only updates and support a persistent Keychain signing identity for native updates. The Accessibility button opens System Settings even if access is already allowed.
+- On macOS 26, use Apple’s local speech model when the selected language is installed. This mode only needs microphone permission for dictation.
+- Use the stronger microphone channel and wait for the final transcript before acting. Measure quieter voices against the room noise. Conversation mode waits for a pause even when dictation stops updating mid-sentence.
+- Say an installed app’s full name to switch to it, or ask for a Joint Bob settings section by name. Bob asks for a destination when it hears only the start of a request.
+- Ask for popular videos first and name the spreadsheet columns in a second sentence. Bob keeps the topic, count and view ranking separate. When too few videos have loaded, Bob tries to scroll the verified YouTube results page.
+
 ## 2.378.49 — 2026-12-18
 
 - Bring running apps forward and reuse matching websites. Bob checks the requested address again before switching tabs and pauses when the match is ambiguous.

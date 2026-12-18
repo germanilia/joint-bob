@@ -62,11 +62,21 @@ export function buildMasterApp(bundle, identity, universal = false) {
   run("/usr/bin/codesign", ["--force", "--sign", identity, bundle], "Could not sign Bob Master.");
 }
 
+// Preserve the existing signed executable across node-only releases. Changes
+// to native code, packaging, architecture or the selected signer must reinstall.
+function nativeBuild(architecture, identity) {
+  const hash = createHash("sha256").update(architecture).update(identity);
+  for (const name of [...swift, "Info.plist", "launch.mjs"]) {
+    hash.update(name).update(readFileSync(path.join(sources, name)));
+  }
+  return hash.update(readFileSync(icon)).digest("hex");
+}
+
 function installMasterApp(bundle, build, prepare) {
   const directory = path.dirname(bundle);
   const marker = path.join(directory, ".joint-bob-master-build");
   const legacyMarker = path.join(bundle, "Contents", "Resources", "build");
-  if (existsSync(bundle) && existsSync(marker) && readFileSync(marker, "utf8") === build && validBundle(bundle)) return;
+  if (existsSync(bundle) && existsSync(marker) && readFileSync(marker, "utf8") === build && validBundle(bundle)) return false;
   if (existsSync(bundle) && !existsSync(marker) && !existsSync(legacyMarker)) throw new Error("Another Bob Master.app occupies the installation path.");
   const temporary = mkdtempSync(path.join(directory, ".bob-master-"));
   const app = path.join(temporary, path.basename(bundle)), backup = path.join(temporary, "previous.app");
@@ -79,6 +89,7 @@ function installMasterApp(bundle, build, prepare) {
     try {
       renameSync(app, bundle);
       renameSync(nextMarker, marker);
+      return true;
     } catch (error) {
       if (existsSync(bundle)) renameSync(bundle, app);
       if (existsSync(backup)) renameSync(backup, bundle);
@@ -94,10 +105,22 @@ function validBundle(app) {
   return result.status === 0;
 }
 
+function signingIdentity(bundle) {
+  const file = path.join(path.dirname(bundle), ".joint-bob-master-signing-identity");
+  if (!existsSync(file)) return process.env.JOINT_BOB_MASTER_SIGN_IDENTITY || "-";
+  const fingerprint = readFileSync(file, "utf8").trim();
+  if (!/^[a-f0-9]{40}$/i.test(fingerprint)) throw new Error("Invalid Bob Master signing identity fingerprint.");
+  return fingerprint;
+}
+
 export function installBundledMaster(bundle, sourceArchive = archive) {
-  const fingerprint = createHash("sha256").update(readFileSync(sourceArchive)).digest("hex");
-  installMasterApp(bundle, fingerprint, (_app, temporary) => {
+  const identity = signingIdentity(bundle);
+  return installMasterApp(bundle, nativeBuild("universal", identity), (app, temporary) => {
     run("/usr/bin/ditto", ["-x", "-k", sourceArchive, temporary], "Could not unpack Bob Master.");
+    if (identity !== "-") {
+      if (!validBundle(app)) throw new Error("The packaged Bob Master signature is invalid.");
+      run("/usr/bin/codesign", ["--force", "--sign", identity, app], "Could not sign Bob Master with the configured identity.");
+    }
   });
 }
 
@@ -108,7 +131,7 @@ function launchArguments(packageRoot, rawUrl, dataDirectory) {
   }
   const script = path.join(packageRoot, "dist", "bob-master", "cli.js");
   if (!existsSync(script)) throw new Error("Build Joint Bob before starting Bob Master.");
-  return { script, dataDirectory, args: ["--args", process.execPath, script, url.href, dataDirectory] };
+  return { script, dataDirectory, args: ["--args", process.execPath, script, url.href, dataDirectory, version] };
 }
 
 function userBundle() {
@@ -117,26 +140,32 @@ function userBundle() {
   return path.join(directory, "Bob Master.app");
 }
 
-export function currentMasterRunning(dataDirectory, script) {
+function masterPid(dataDirectory, script) {
   try {
     const status = JSON.parse(readFileSync(path.join(dataDirectory, "bob-master-shortcuts.json"), "utf8"));
     if (status.release !== version || status.script !== script || !Number.isInteger(status.pid) || status.pid <= 0) return false;
     process.kill(status.pid, 0);
-    return true;
+    return status.pid;
   } catch (error) {
     if (["ENOENT", "ESRCH", "EPERM"].includes(error.code)) return false;
     throw error;
   }
 }
 
-async function openMaster(bundle, { dataDirectory, script, args }) {
+export function currentMasterRunning(dataDirectory, script) {
+  return Boolean(masterPid(dataDirectory, script));
+}
+
+async function openMaster(bundle, { dataDirectory, script, args }, replaced) {
   // Launch Services otherwise reactivates the old executable and ignores the new bridge arguments.
-  const flags = currentMasterRunning(dataDirectory, script) ? [] : ["-n"];
+  const previous = masterPid(dataDirectory, script);
+  const flags = previous && !replaced ? [] : ["-n"];
   await execute("/usr/bin/open", [...flags, "-a", bundle, ...args], { timeout: 10_000 }).catch(() => {
     throw new Error("macOS could not open Bob Master. Check that you are signed in on the Mac.");
   });
   for (let attempt = 0; attempt < 60; attempt++) {
-    if (currentMasterRunning(dataDirectory, script)) return version;
+    const pid = masterPid(dataDirectory, script);
+    if (pid && (!replaced || pid !== previous)) return version;
     await delay(100);
   }
   throw new Error("Bob Master did not confirm startup. Quit Bob Master from the Bob menu and open it again.");
@@ -146,8 +175,8 @@ export async function openBundledMaster(packageRoot, url, dataDirectory) {
   if (!bundledMasterAvailable()) throw new Error("Bob Master is unavailable in this installation.");
   const launch = launchArguments(packageRoot, url, dataDirectory);
   const bundle = userBundle();
-  installBundledMaster(bundle);
-  return openMaster(bundle, launch);
+  const replaced = installBundledMaster(bundle);
+  return openMaster(bundle, launch, replaced);
 }
 
 export async function launchMaster(packageRoot, args) {
@@ -157,11 +186,8 @@ export async function launchMaster(packageRoot, args) {
   const dataDirectory = path.resolve(process.env.JOINT_BOB_DATA_DIR ?? process.env.PI_WEB_DATA_DIR ?? path.join(os.homedir(), ".joint-bob"));
   if (bundledMasterAvailable()) return openBundledMaster(packageRoot, url, dataDirectory);
   const launch = launchArguments(packageRoot, url, dataDirectory);
-  const identity = process.env.JOINT_BOB_MASTER_SIGN_IDENTITY || "-";
-  const hash = createHash("sha256").update(identity).update(process.arch).update(version);
-  for (const name of [...swift, "Info.plist"]) hash.update(readFileSync(path.join(sources, name)));
-  hash.update(readFileSync(icon));
   const bundle = userBundle();
-  installMasterApp(bundle, hash.digest("hex"), app => buildMasterApp(app, identity));
-  return openMaster(bundle, launch);
+  const identity = signingIdentity(bundle);
+  const replaced = installMasterApp(bundle, nativeBuild(process.arch, identity), app => buildMasterApp(app, identity));
+  return openMaster(bundle, launch, replaced);
 }

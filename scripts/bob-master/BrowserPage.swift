@@ -55,6 +55,14 @@ struct PageExcerpt {
         return (String(match.1), amount * scale)
     }
 
+    func needsMoreVideos(_ limit: Int?) -> Bool {
+        guard let limit, resultHost == "www.youtube.com" else { return false }
+        let usable = links.filter {
+            videoID($0.url) != nil && (!collectViews || $0.viewCount != nil) && (!collectDates || $0.ageSeconds != nil)
+        }
+        return usable.count < limit
+    }
+
     func newestFirst() -> PageExcerpt {
         var result = self
         result.pendingVideo = nil
@@ -164,13 +172,13 @@ extension Desktop {
     }
 
     // Read one top-level document in tree order. Never inspect frames, field values or browser chrome.
-    func pageText(_ app: AXUIElement, destination: URL, includeViews: Bool = false, collectDates: Bool = false) async throws -> PageExcerpt? {
+    func pageText(_ app: AXUIElement, destination: URL, includeViews: Bool = false, collectDates: Bool = false, loadUpTo: Int? = nil) async throws -> PageExcerpt? {
         try await observeAfterSignIn {
-            try await readDocument(app, destination: destination, includeViews: includeViews, collectDates: collectDates)
+            try await readDocument(app, destination: destination, includeViews: includeViews, collectDates: collectDates, loadUpTo: loadUpTo)
         }
     }
 
-    private func readDocument(_ app: AXUIElement, destination: URL, includeViews: Bool, collectDates: Bool) async throws -> PageExcerpt? {
+    private func readDocument(_ app: AXUIElement, destination: URL, includeViews: Bool, collectDates: Bool, loadUpTo: Int?) async throws -> PageExcerpt? {
         guard let focused = try attribute(app, kAXFocusedWindowAttribute),
               CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
         let window = unsafeBitCast(focused, to: AXUIElement.self)
@@ -179,6 +187,7 @@ extension Desktop {
         // Site searches return items on that site. General web searches can link anywhere.
         let host = Self.searchSite(destination) == "YouTube" ? destination.host : nil
         var excerpt = PageExcerpt(resultHost: host, collectViews: includeViews, collectDates: collectDates)
+        var lastVideo: AXUIElement?
         var requested = false
         for index in 0..<2400 {
             try Task.checkCancellation()
@@ -207,6 +216,8 @@ extension Desktop {
                     if includeViews || collectDates, let address, let url = URL(string: address), host != nil,
                        url.path != "/watch" && !url.path.hasPrefix("/shorts/") { continue }
                     excerpt.append(text, address: address)
+                    if let host, let address, let url = URL(string: address), url.host == host,
+                       url.path == "/watch" || url.path.hasPrefix("/shorts/") { lastVideo = node }
                 }
             }
             if let children = try attribute(node, kAXChildrenAttribute) as? [AXUIElement] {
@@ -215,6 +226,19 @@ extension Desktop {
         }
         guard requested, let document, !excerpt.lines.isEmpty, let current = try attribute(app, kAXFocusedWindowAttribute),
               CFEqual(current, window), try pageAddress(document) == destination.absoluteString else { return nil }
+        // Some result pages load only four videos at a time. Scroll within
+        // the verified document and let the next bounded read verify it again.
+        if let lastVideo, excerpt.needsMoreVideos(loadUpTo) {
+            guard try await !checkpoint(), let focused = try attribute(app, kAXFocusedWindowAttribute),
+                  CFEqual(focused, window), try pageAddress(document) == destination.absoluteString else { return nil }
+            var status = AXUIElementPerformAction(lastVideo, "AXScrollToVisible" as CFString)
+            if status == .actionUnsupported {
+                status = AXUIElementPerformAction(document, "AXScrollDownByPage" as CFString)
+            }
+            guard status == .success || status == .invalidUIElement else {
+                throw MasterError("Could not scroll the results. Load more videos and try again.")
+            }
+        }
         return excerpt
     }
 
@@ -240,7 +264,8 @@ extension Desktop {
         for delay in delays {
             try await Task.sleep(for: .milliseconds(delay))
             if var excerpt = try await pageText(app, destination: url, includeViews: step.includeViews == true,
-                                                collectDates: step.rankByDate == true) {
+                                                collectDates: step.rankByDate == true,
+                                                loadUpTo: exporting && delay != delays.last ? step.limit : nil) {
                 if step.rankByDate == true {
                     excerpt = excerpt.newestFirst()
                     if excerpt.links.count < (step.limit ?? 1) && delay == delays.last {

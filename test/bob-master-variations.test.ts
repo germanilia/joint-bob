@@ -95,3 +95,22 @@ test("video exports honor upload age, including informal requests without a name
   const unchanged = await resolveMasterRequest("Search YouTube for latest news and put five results in Excel", config, [], local, undefined, undefined, apps);
   assert.equal(new URL(unchanged.steps![0].target).searchParams.get("search_query"), "latest news");
 });
+
+test("ranked video instructions can precede the topic and a separate sentence naming the columns", async () => {
+  for (const [text, topic, count, app] of [
+    ["Please open my browser and find the ten most popular skydiving videos. Put the titles, links and number of views into a new spreadsheet in Excel.", "skydiving", 10, apps[0]],
+    ["Open my browser and find the 10 most popular skydiving videos put the titles links and number of views into a new spreadsheet in Excel", "skydiving", 10, apps[0]],
+    ["Open Chrome and look for the 8 most viewed videos about hiking, put the links and titles in Excel", "hiking", 8, apps[0]],
+    ["Open Safari and find the most watched five videos about camping then export the links and view counts to a Numbers spreadsheet", "camping", 5, apps[1]],
+    ["Search YouTube for the 8 most viewed videos about pottery. Save a list of the links and titles in Excel", "pottery", 8, apps[0]],
+  ] as const) {
+    const { steps } = await resolveMasterRequest(text, config, [], local, undefined, undefined, apps);
+    const [page, sheet] = steps ?? [];
+    assert.ok(page?.kind === "browser" && sheet?.kind === "exportLinks", text);
+    assert.equal(page.target, "https://www.youtube.com/results?search_query=" + topic + "&sp=CAM%253D");
+    assert.equal(sheet.target, app.id);
+    assert.equal(sheet.limit, count);
+    assert.ok(sheet.rankByViews && sheet.includeViews && !sheet.rankByDate);
+    if (text.includes("Safari")) assert.equal(page.browser, "safari");
+  }
+});

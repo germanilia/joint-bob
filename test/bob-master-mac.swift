@@ -179,6 +179,18 @@ extension Desktop {
         ages.append("544 watching", address: nil)
         let recent = try await ages.newestFirst().selectLinks(goal: "newest results", count: 2, key: "", bridge: bridge)
         precondition(recent.map(\.title) == ["New film", "Older film"])
+        var paged = PageExcerpt(resultHost: "www.youtube.com", collectViews: true)
+        for n in 1...13 {
+            let url = "https://www.youtube.com/watch?v=" + String(n)
+            paged.append("Clip " + String(n), address: url)
+            paged.append("Thumbnail", address: url)
+            if n == 10 { precondition(paged.needsMoreVideos(10)) }
+            paged.append("23M", address: nil)
+            precondition(paged.needsMoreVideos(10) == (n < 10))
+            precondition(!paged.needsMoreVideos(nil))
+        }
+        precondition(!ordered.needsMoreVideos(10))
+        precondition(ages.needsMoreVideos(3) && !ages.needsMoreVideos(2))
         let dated = try LinkWorkbook.write(recent, in: draft.deletingLastPathComponent())
         print("Dates: \(dated.lastPathComponent)")
         var results = PageExcerpt()
@@ -309,7 +321,7 @@ extension Desktop {
         status.stringValue = "Ready"
         let learned = try await run("In \(appName), save draft Blue")
         let first = try String(contentsOf: draft, encoding: .utf8)
-        precondition(first == "Blue" && writes == 1 && learned.route?.count == 2)
+        precondition(first == "Blue" && writes == 1 && learned.route?.count == 2, "Fixture draft=\(first), writes=\(writes), actions=\(String(describing: learned.route))")
         var success = MasterTurn(sessionId: UUID(), request: "Synthetic draft", planner: "fixture")
         success.status = "completed"
         _ = try await bridge.request(.init(op: "record", steps: [learned], turn: success))

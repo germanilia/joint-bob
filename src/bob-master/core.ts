@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { save, settingsDatabase, value } from "../settings-store.js";
 import type { askPlanner, rankCandidates, ProviderConfig } from "./providers.js";
@@ -334,10 +335,20 @@ function directAction(text: string, prior?: BrowserStep): Step | undefined {
   if (parsed.success) return { kind: "open", target: parsed.data };
 }
 
+// The signed-in page still checks which settings the user can access.
+function isSettingsSection(value: string) {
+  if (!value.endsWith(" settings")) return false;
+  const html = readFileSync(new URL("../../public/index.html", import.meta.url), "utf8");
+  for (const [, title] of html.matchAll(/data-settings-tab="[^"]+"[^\n]+?class="settings-tab-label">([^<]+)/g)) {
+    if (normalize(title) + " settings" === value) return true;
+  }
+  return false;
+}
+
 // Resolve identity in the signed-in page. Neither a model nor a saved screen coordinate picks a project.
 function jointBobRequest(text: string): z.infer<typeof replySchema> | undefined {
-  const prefix = /^(?:(?:in|on|using) )?joint bob(?:['’]s)?(?:,? |$)/i;
-  const suffix = / (?:in|on|using) joint bob$/i;
+  const prefix = /^(?:(?:in|on|using) )?joint,? bob(?:['’]s)?(?:,? |$)/i;
+  const suffix = /,? (?:in|on|using) joint?,? bob$/i;
   const verb = /^(?:open|go to|take me to|bring up|show(?: me)?|pull up|view|display|check|find|look for|search(?: for)?|switch to) /i;
   const subject = text.replace(prefix, "").replace(suffix, "")
     .replace(/^((?:show me )?(?:which|what|how many) (?:of )?(?:my )?)joint bob (?=projects?|conversations?|teams?|automations?)/i, "$1")
@@ -355,6 +366,17 @@ function jointBobRequest(text: string): z.infer<typeof replySchema> | undefined 
     return { reply: "I can show you the item in Joint Bob. Review and confirm changes there." };
   }
   if (verb.test(subject) || explicit) {
+    if (/^(?:project|team|conversation|automation)$/.test(local)) {
+      return { reply: "Which " + local + "? Please include the name." };
+    }
+    const section = /^(.+ settings)[,]? and (.+)$/i.exec(value);
+    if (section && isSettingsSection(section[1].toLowerCase())) {
+      if (/^joint?,? bob$/i.test(section[2])) return { steps: [{ kind: "bob", target: "navigate", value: section[1] }] };
+      return { reply: "Did you mean " + section[1] + " in Joint Bob? Please say the section name on its own." };
+    }
+    if (!explicit && local === "settings") {
+      return { reply: "Which settings? Say System Settings, Bob Master settings, or the name of a Joint Bob section." };
+    }
     if (/^(?:bob )?control cent(?:er|re)$/.test(local)) return action("control-center");
     if (/^(?:bob )?running (?:tasks|conversations)$/.test(local)) return action("running-conversations");
     if (local === "bob master settings") return action("bob-master-settings");
@@ -366,7 +388,7 @@ function jointBobRequest(text: string): z.infer<typeof replySchema> | undefined 
   }
   const status = /^(?:what(?:'s| is) (?:running|waiting for me)|what needs (?:me|my attention)|which (?:scheduled tasks|automations) failed)(?: and what needs me| today)?$/i;
   const place = /^(?:(?:recent|latest|last|most recent|running) )?(?:projects?|conversations?|automations?|pending reviews|team .+|control center|bob master settings)\b/i;
-  if (!explicit && !status.test(value) && !(verb.test(subject) && place.test(value))) return;
+  if (!explicit && !status.test(value) && !(verb.test(subject) && (place.test(value) || isSettingsSection(local)))) return;
   if (!value || value.length > 600 || /[\p{Cc}]/u.test(value)) return { reply: "Name a Joint Bob destination." };
   return { steps: [{ kind: "bob", target: "navigate", value }] };
 }
@@ -508,8 +530,12 @@ function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, pre
   const outputAction = /(?:^|,? (?:and then |then |and )?)(?:put|export|save|copy|take|add|make|create|write|send|paste) (.+)$/i;
   const action = outputAction.exec(text);
   // Prefer a clause boundary over words inside a topic such as "how to make pottery".
-  const split = [...text.matchAll(/,? (?:and then|then|and) /gi)].reverse().find(part => {
+  const split = [...text.matchAll(/(?:[.!?] |,? (?:and then|then|and) )/gi)].reverse().find(part => {
     const tail = text.slice(part.index + part[0].length);
+    if (/^(?:search|find|look for) /i.test(tail)) return false;
+    // A list of columns can itself contain "and" before the app name.
+    if (action && action.index < part.index && resultWords.test(text.slice(action.index, part.index))
+        && outputAction.exec(tail)?.index !== 0) return false;
     return (tableFormat.test(tail) || (resultWords.test(tail) && outputAction.exec(tail)?.index === 0)) && !tableFormat.test(text.slice(0, part.index)) && namedDestinations(tail, apps).length;
   });
   // Keep a quantity attached to an earlier instruction ("take ten and put them ...").
@@ -524,16 +550,16 @@ function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, pre
   const matches = namedDestinations(requested, apps);
   if (!matches.length && !/\b(in|into|inside|using|to|with)\b/i.test(requested)) return;
   let limit = linkCount(requested);
-  const datePrefix = /\b(?:the )?(?:(\d+|[a-z-]+) )?(?:newest|latest|most (?:recent|new)|recently (?:uploaded|posted)) (?:(\d+|[a-z-]+) )?(?=videos?\b)/i;
-  const date = datePrefix.exec(source);
-  const byDate = newest.test(requested) || Boolean(date);
-  if (date) {
-    const before = date[1] ? linkCount(date[1]) : undefined;
-    const after = date[2] ? linkCount(date[2]) : undefined;
+  const orderPrefix = /\b(?:the )?(?:(\d+|[a-z-]+) )?(?:newest|latest|most (?:recent|new|popular|watched|viewed)|recently (?:uploaded|posted)) (?:(\d+|[a-z-]+) )?(?=videos?\b)/i;
+  const order = orderPrefix.exec(source);
+  const byDate = newest.test(requested) || Boolean(order && newest.test(order[0]));
+  if (order) {
+    const before = order[1] ? linkCount(order[1]) : undefined;
+    const after = order[2] ? linkCount(order[2]) : undefined;
     limit ??= before ?? after;
-    const prefix = date[1] && before === undefined ? date[1] + " " : "";
-    const modifier = date[2] && after === undefined ? date[2] + " " : "";
-    source = source.replace(datePrefix, prefix + modifier);
+    const prefix = order[1] && before === undefined ? order[1] + " " : "";
+    const modifier = order[2] && after === undefined ? order[2] + " " : "";
+    source = source.replace(orderPrefix, prefix + modifier);
   }
   if (limit === undefined) {
     const prefix = launchBrowser.exec(source) ?? inBrowser.exec(source);
@@ -545,28 +571,30 @@ function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, pre
       });
   }
   if (!source && !/\b(them|those|these|results|this page)\b/i.test(requested)) return;
+  const browser = launchBrowser.exec(source) ?? inBrowser.exec(source);
+  if (browser) source = browser[0] + source.slice(browser[0].length).replace(/^find /i, "search for ");
   const steps = source ? directSteps(source, previous) : [];
   if (!steps || (source && (steps.length !== 1 || steps[0].kind !== "browser" || steps[0].target === "default"))) return;
   if (matches.length !== 1) return { reply: "Name one installed app with access in Bob Master settings to open the table." };
   if (!source && (!previous || previous.target === "default")) return { reply: "Open or search a page with Bob first so I can verify its links." };
-  return exportPlan(text, matches[0].id, steps, limit, requested, byDate);
+  return exportPlan(text, matches[0].id, steps, limit, order ? order[0] + requested : requested, byDate);
 }
 
 function exportPlan(text: string, target: string, steps: Step[], limit: number | undefined, requested: string, byDate = newest.test(requested)) {
   const ranked = /\b(?:most (?:popular|viewed|watched)|highest (?:views?|view count)|top .+? by views?)\b/i.test(requested);
   const views = ranked || /\bviews?\b/i.test(requested);
   if (typeof limit === "number" && (limit < 1 || limit > 50)) return { reply: "Choose between 1 and 50 links." };
-  if (byDate) {
-    if (ranked) return { reply: "Choose newest first or highest view count first." };
+  if (byDate || (ranked && /\bvideos?\b/i.test(text))) {
+    if (byDate && ranked) return { reply: "Choose newest first or highest view count first." };
     const page = steps[0];
-    const clarify = { reply: "For upload dates, ask me to search YouTube for a topic and export the newest videos." };
+    const clarify = { reply: "For ranked videos, ask me to search YouTube for a topic and export the results." };
     if (page?.kind !== "browser") return clarify;
     const url = new URL(page.target);
     if (url.origin === "https://www.google.com" && url.pathname === "/search") {
       const words = url.searchParams.get("q");
       if (!words || !/\bvideos?\b/i.test(words) || /\b(?:google(?! chrome)|the web)\b/i.test(text)) return clarify;
       const video = new URL("https://www.youtube.com/results");
-      video.searchParams.set("search_query", words.replace(mediaPrefix, ""));
+      video.searchParams.set("search_query", mediaPrefix.test(words) ? words.replace(mediaPrefix, "") : words.replace(/ videos?$/i, ""));
       page.target = video.href;
     } else if (url.origin !== "https://www.youtube.com" || url.pathname !== "/results") return clarify;
   }
@@ -634,6 +662,9 @@ export async function resolveMasterRequest(
   const names = [normalize(request), normalize(text), normalize(text.replace(/^(?:run|start) /i, ""))];
   const exact = config.workflows.find(workflow => [workflow.name, ...workflow.aliases].some(alias => names.includes(normalize(alias))));
   if (exact) return workflowPlan(exact);
+  if (/^(?:i (?:want|need|would like) (?:you )?to|show(?: me)?|open|launch|take me to|go to|bring up|switch to)$/i.test(text)) {
+    return { reply: "I missed the destination. Which app or page should I open?" };
+  }
   const navigation = jointBobRequest(text);
   if (navigation) return navigation;
   let prior: BrowserStep | undefined;
@@ -648,6 +679,11 @@ export async function resolveMasterRequest(
     : config.allowedApps.includes(app.id));
   const allowedApps = config.allowAllApps ? desktopApps.map(app => app.id) : config.allowedApps;
   const destinations = config.allowAllApps ? apps : desktopApps;
+  const namedApps = destinations.filter(app => normalize(app.name) === command);
+  if (namedApps.length > 1) return { reply: "Several apps have that name. Use the bundle identifier." };
+  if (namedApps.length === 1 && appName.safeParse(namedApps[0].name).success) {
+    return { steps: [{ kind: "open", target: namedApps[0].name }] };
+  }
   const run = /^(?:run|start) (.+?) with (.+)$/i.exec(text);
   if (run && !config.workflows.some(w => [w.name, ...w.aliases].some(name => normalize(name) === normalize(run[1])))) {
     const field = /^(.+) in (.+)$/i.exec(run[1]);
