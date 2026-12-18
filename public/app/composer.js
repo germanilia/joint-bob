@@ -1,6 +1,7 @@
 import { dispatchComposerInput, executeComposerCommand } from "../composer-commands.js";
 import { addAttachments, clearAttachments, showAttachmentError } from "./attachments.js";
 import { sendSocket } from "./chat-controls.js";
+import { followLatestMessages } from "./chat-transcript.js";
 import { commandAutocompleteOpen, composerCommandHandlers, hideCommandAutocomplete, renderCommandAutocomplete, selectCommandSuggestion } from "./composer-dialogs.js";
 import { elements } from "./elements.js";
 import { toast } from "./shell.js";
@@ -39,6 +40,7 @@ function sendPrompt(message, attachments = state.attachments, clearComposer = tr
     elements.messageInput.style.height = "auto";
     clearAttachments();
   }
+  followLatestMessages();
   return true;
 }
 

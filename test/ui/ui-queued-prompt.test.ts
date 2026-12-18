@@ -14,7 +14,7 @@ import { launchChrome } from "./launch-chrome.js";
 import { seedDevEnvironment, signIn, startDevNode, stopDevNode, type DevEnvironment, type SeededNode } from "../dev-nodes.js";
 import { gatedClaude } from "../queued-prompt-harness.js";
 
-const CONVERSATION = "Makor deployment information";
+const CONVERSATION = "Scroll follow reference";
 
 let root: string;
 let environment: DevEnvironment;
@@ -54,7 +54,7 @@ async function waitForFirstInvocation(): Promise<void> {
 }
 
 async function openConversation(): Promise<void> {
-  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().click();
+  await page.locator(".project-card", { hasText: "Internal Assistant" }).first().press("Enter");
   await page.locator(".session-card", { hasText: CONVERSATION }).first().click();
   await page.getByTestId("chat-message-input").waitFor({ timeout: 20_000 });
 }
@@ -127,11 +127,22 @@ test("queued prompts can be edited, reordered, merged, reloaded, and deleted", a
     throw new Error(`First turn did not start: ${error instanceof Error ? error.message : String(error)}; invocations=${JSON.stringify(invocations)}; toolErrors=${JSON.stringify(toolErrors.slice(-10))}`);
   }
 
+  await page.locator("#messages").evaluate((pane) => { pane.scrollTop = 0; });
+  await page.getByTestId("chat-jump-to-bottom-button").waitFor({ state: "visible" });
+
   await page.getByTestId("chat-message-input").fill("and this one waits");
   await page.keyboard.press("Enter");
   const queued = page.locator(".message.user.queued", { hasText: "and this one waits" });
   await queued.first().waitFor({ timeout: 20_000 });
   assert.match(await queued.first().innerText(), /queued/i);
+  await page.waitForFunction(() => {
+    const pane = document.querySelector("#messages")!;
+    const content = pane.querySelector(".message.user.queued .message-content")!;
+    const bounds = pane.getBoundingClientRect();
+    const message = content.getBoundingClientRect();
+    return message.top >= bounds.top && message.bottom <= bounds.bottom;
+  }, undefined, { timeout: 3_000 });
+  assert.deepEqual(await invocationLines(), ["hold the line"], "the follow-up waits for the running turn");
 
   await queued.getByTestId("queued-message-edit-button").click();
   await queued.getByTestId("queued-message-edit-input").fill("edited while waiting");
@@ -157,7 +168,7 @@ test("queued prompts can be edited, reordered, merged, reloaded, and deleted", a
   // in this chat without walking the project list again.
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByTestId("chat-message-input").waitFor({ timeout: 20_000 });
-  await page.locator(".message", { hasText: "Deployment information for the Makor environment." }).first().waitFor({ timeout: 20_000 });
+  await page.locator(".message", { hasText: "Scroll reference turn 18 of 18." }).first().waitFor({ timeout: 20_000 });
 
   // The bubble is rebuilt from the conversation, not from anything this page
   // was holding, so it is still there and still reads as pending.
