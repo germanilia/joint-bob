@@ -911,8 +911,13 @@ export class BrowserRuntime {
     const valid = () => this.sessions.get(session.id) === session && !session.stopped && session.loginVerificationEpoch === epoch && session.activePageId === command.expectedPageId && session.pages.get(command.expectedPageId) === page && page.url() === url && this.store.loginRequest(session.id)?.id === command.requestId && session.human === human;
     const fail = (next = "") => { throw new Error(`Login could not be verified; browser remains paused.${next ? ` ${next}` : ""}`); };
     if (!request || request.id !== command.requestId || session.activePageId !== command.expectedPageId) return fail();
-    const origin = new URL(url).origin;
-    if (request.automatic ? origin !== request.expectedOrigin && origin !== request.returnOrigin : origin !== request.expectedOrigin) {
+    const location = new URL(url);
+    // Salesforce Developer sign-in lands on the org's own Lightning hostname.
+    const salesforceLanding = request.expectedOrigin === "https://developer.salesforce.com"
+      && location.protocol === "https:" && !location.port && location.hostname.endsWith(".lightning.force.com");
+    const allowedOrigin = location.origin === request.expectedOrigin
+      || (request.automatic && (location.origin === request.returnOrigin || salesforceLanding));
+    if (!allowedOrigin) {
       return fail("Return to the sign-in website or the page it sent you back to, then choose Done.");
     }
     if (request.automatic) {

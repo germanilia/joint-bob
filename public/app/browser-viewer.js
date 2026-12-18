@@ -8,6 +8,7 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
   let negotiatedFrames = false, requestedFrameWidth = 0;
   let sessionVersion = 0;
   let busy = false, connected = false, loaded = false, profiles = [], sessions = [];
+  let refreshing = false, discovery = null, sessionListVersion = 0;
   let uploading = false, uploadTarget = null;
   let nodes = [], configuration = null, preference = null, profilesNodeId = null, profilesReady = false;
   function browserUrl(path, ownerId) {
@@ -53,7 +54,6 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     </header>
     <div class="browser-body">
       <p class="browser-error" data-testid="browser-error" role="alert" hidden></p>
-      <p class="browser-error" data-testid="browser-discovery-status" role="status" hidden></p>
       <section class="browser-login-notice" data-testid="browser-login-notice" hidden>
         <strong data-part="login-label"></strong>
         <span data-part="login-origin"></span>
@@ -91,6 +91,8 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
         </details>
         <section class="browser-current" aria-label="Browsers in this conversation">
           <label class="browser-account-picker">Browsers in this conversation<select data-testid="browser-session-select" aria-label="Viewing account"></select></label>
+          <p class="browser-hint" data-testid="browser-discovery-status" role="status" hidden></p>
+          <p class="browser-hint" data-testid="browser-setup-status" role="status" hidden></p>
           <p class="browser-current-profile" data-testid="browser-current-profile"></p>
           <p class="browser-notice" data-testid="browser-session-status" role="status">Finding this conversation's browser…</p>
           <div class="browser-session-actions" data-part="session-actions">
@@ -199,7 +201,7 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     renderProfileChoice();
     const pendingLogin = Boolean(session?.loginRequest);
     get("start").disabled = !loaded || !profilesReady || busy || !identity?.conversationId || !identity?.appNodeId || !nodes.some((node) => node.id === startNodeId() && node.available && node.reachable);
-    get("conversation-node").disabled = get("start-node").disabled = busy || !preference;
+    get("conversation-node").disabled = get("start-node").disabled = busy || refreshing || !preference;
     get("session-select").disabled = loginMode || busy || !sessions.some((item) => !stopped(item) || get("show-archived").checked);
     const anyStopped = sessions.some(stopped);
     const showArchived = get("show-archived").checked;
@@ -210,7 +212,7 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     get("clear-sessions").disabled = busy || !anyStopped;
     get("profile-select").disabled = get("profile-name").disabled = busy;
     get("reopen").hidden = !session?.profileId || running();
-    get("reopen").disabled = busy || !identity?.conversationId || !identity?.appNodeId;
+    get("reopen").disabled = busy || !loaded || !identity?.conversationId || !identity?.appNodeId;
     for (const name of ["navigation", "keyboard"]) part(name).hidden = !running();
     part("control-hint").hidden = !human();
     for (const name of ["tabs", "take-control", "control-status"]) get(name).hidden = !running();
@@ -223,7 +225,7 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     get("resume-agent").disabled = pendingLogin || !human() || session.canControl === false || !connected || busy;
     get("login-done").disabled = !pendingLogin || !running() || !connected || busy || !human() || session.canControl === false || !session.activePageId;
     get("end").disabled = (!running() && !session?.restoreOnRestart) || busy;
-    get("reconnect").disabled = busy;
+    get("reconnect").disabled = busy || refreshing;
     typing.disabled = get("show-keyboard").disabled = !canType();
     screen.setAttribute("aria-disabled", String(!canType()));
     root.dataset.control = human() ? "human" : "agent";
@@ -233,7 +235,7 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     const request = session?.loginRequest;
     get("login-notice").hidden = !request && !loginMode;
     get("login-retry").hidden = !loginMode || Boolean(session);
-    get("login-retry").disabled = busy;
+    get("login-retry").disabled = busy || refreshing;
     if (loginMode && !session) {
       part("login-label").textContent = "Connecting to sign-in browser…";
       part("login-help").textContent = "You can dismiss this popup without resuming the agent, or retry if the browser machine is unavailable.";
@@ -260,7 +262,7 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     }
     get("session-status").textContent = session
       ? `${session.profileLabel || "Browser"} · ${machineName(session.nodeId)} · Browser ${session.state}${session.error ? `: ${session.error}` : ""}${restartStatus ? ` · ${restartStatus}` : ""}`
-      : !loaded ? busy ? "Loading browser session…" : "Browser session has not loaded. Reconnect viewer to retry."
+      : !loaded ? refreshing ? "Loading browser session…" : "Browser session has not loaded. Reconnect viewer to retry."
       : "No browser selected. Choose an account or start a project profile.";
     get("current-profile").textContent = session?.profileId
       ? `${machineName(session.nodeId)} · Profile ID ${session.profileId.slice(0, 8)}`
@@ -412,7 +414,10 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     if (!session && next.state === "running") get("profile-library").open = false;
     session = next;
     const index = sessions.findIndex((item) => item.id === next.id);
-    if (index < 0) sessions.push(next); else sessions[index] = next;
+    if (index < 0) {
+      sessions.push(next);
+      sessionListVersion++;
+    } else sessions[index] = next;
     const { projectId, engine, conversationId, appNodeId } = session;
     identity = { projectId, engine, conversationId, appNodeId, ...identity };
     if (!running()) { stopSocket(); get("connection-status").textContent = "Not connected"; screen.hidden = true; part("frame-hint").hidden = false; part("frame-hint").textContent = `Browser ${session.state}.${session.profileId ? ` Reopen ${session.profileLabel || "this profile"} on ${machineName(session.nodeId)} with its saved browser data.` : " Start a browser when ready."}`; }
@@ -588,63 +593,96 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     get("profile-library").open = !next || next.state !== "running";
     sessionVersion++; session = null; acceptSession(next); retry = 0; render(); connect();
   }
+  function showDiscoveryStatus(message) {
+    const status = get("discovery-status");
+    status.hidden = !message;
+    status.textContent = message;
+  }
   async function loadBrowserSessions() {
+    const version = sessionListVersion;
     const query = new URLSearchParams(identity);
     query.delete("appNodeId");
     const result = await api(`/api/browser/sessions?${query}`);
-    if (!disposed) {
+    if (disposed) return;
+    if (version === sessionListVersion) {
       sessions = result.sessions;
       // Exact GET and streamed state outrank aggregate discovery snapshots.
       if (session) {
         const index = sessions.findIndex((item) => item.id === session.id && item.nodeId === session.nodeId);
         if (index < 0) sessions.push(session); else sessions[index] = session;
       }
-      const unavailable = result.unavailableNodes || [];
-      get("discovery-status").hidden = !unavailable.length;
-      get("discovery-status").textContent = unavailable.length
-        ? `${unavailable.map((node) => /unreachable/i.test(node.reason || "")
-          ? `${machineName(node.nodeId)} is offline, so browsers and accounts stored on it are not listed.`
-          : `Accounts on ${machineName(node.nodeId)} could not be checked: ${String(node.reason || "no reason given").replace(/[.\s]+$/, "")}.`).join(" ")} Reconnect to retry.` : "";
     }
+    const unavailable = result.unavailableNodes || [];
+    showDiscoveryStatus(unavailable.map((node) => {
+      const name = node.name || machineName(node.nodeId);
+      return /unreachable/i.test(node.reason || "")
+        ? `${name} is offline. Browser accounts stored there may be missing.`
+        : `Could not refresh accounts on ${name}: ${String(node.reason || "no reason given").replace(/[.\s]+$/, "")}.`;
+    }).join(" "));
+  }
+  function discoverBrowserSessions() {
+    // Listing accounts on other machines must not lock controls for the selected browser.
+    discovery ??= loadBrowserSessions().catch((failure) => {
+      if (!disposed) showDiscoveryStatus(failure.message);
+    }).finally(() => {
+      discovery = null;
+      if (!disposed) render();
+    });
+    return discovery;
   }
   function refreshSessionList() {
-    if (!loaded) return;
-    void operation(loadBrowserSessions);
+    if (loaded && !loginMode) void discoverBrowserSessions();
   }
   document.addEventListener?.("browserSessionsChanged", refreshSessionList);
+
   async function refresh() {
+    if (refreshing || busy || disposed) return;
+    refreshing = true;
+    const setupStatus = get("setup-status");
+    setupStatus.hidden = true;
     loaded = false;
-    await operation(async () => {
-      const failures = [];
+    error();
+    controls();
+    try {
       if (session || sessionId) {
         const version = sessionVersion;
         const path = `/api/browser/sessions/${encodeURIComponent(session?.id || sessionId)}`;
         const ownerId = session?.nodeId || nodeId;
         try {
-          // An offline browser machine (503) is shown in the panel's error line: no toast, no error report.
+          // An offline browser machine (503) is shown only in this viewer.
           const result = await api(ownerId ? browserUrl(path, ownerId) : path, { quietStatuses: [503] });
           if (disposed) return;
-          if (version === sessionVersion) acceptSession(result.session);
-          retry = 0; connect();
-        } catch (failure) { failures.push(failure.message); }
+          if (version === sessionVersion) {
+            stopSocket();
+            acceptSession(result.session);
+            retry = 0; connect();
+          }
+        } catch (failure) { if (!disposed && version === sessionVersion) error(failure.message); }
       }
-      if (identity?.projectId && identity?.engine && identity?.conversationId) {
-        try {
-          const status = await api(`/api/browser/status?${new URLSearchParams({ projectId: identity.projectId })}`);
-          if (disposed) return;
-          configuration = status.config; nodes = status.nodes;
-          preference = await api(preferenceUrl());
-          if (disposed) return;
-          renderMachines();
-        } catch (failure) { failures.push(failure.message); }
-        try { await loadBrowserSessions(); } catch (failure) { failures.push(failure.message); }
+      if (loginMode || disposed || !identity?.projectId || !identity?.engine || !identity?.conversationId) return;
+      const listing = discoverBrowserSessions().then(() => {
+        if (!disposed && !session && !sessionId) selectSession(sessions.find((candidate) => !stopped(candidate)) || null);
+      });
+      try {
+        const status = await api(`/api/browser/status?${new URLSearchParams({ projectId: identity.projectId })}`);
         if (disposed) return;
-        loaded = true;
-        if (!session && !sessionId) selectSession(sessions.find((candidate) => !stopped(candidate)) || null);
-        try { await loadProfiles(); } catch (failure) { failures.push(failure.message); }
+        configuration = status.config; nodes = status.nodes;
+        preference = await api(preferenceUrl());
+        if (disposed) return;
+        renderMachines();
+        await loadProfiles();
+      } catch (failure) {
+        if (!disposed) {
+          setupStatus.textContent = failure.message;
+          setupStatus.hidden = false;
+        }
       }
-      if (!disposed) error(failures.join(" "));
-    });
+      await listing;
+    } finally {
+      loaded = true;
+      refreshing = false;
+      if (!disposed) render();
+    }
   }
   get("start").addEventListener("click", () => operation(async () => {
     if (!identity?.conversationId || !identity?.appNodeId || !loaded) return;
@@ -676,6 +714,7 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
   async function forgetSession(target) {
     await api(browserUrl(`/api/browser/sessions/${encodeURIComponent(target.id)}`, target.nodeId), { method: "DELETE" });
     sessions = sessions.filter((item) => !(item.id === target.id && item.nodeId === target.nodeId));
+    sessionListVersion++;
   }
   get("remove-session").addEventListener("click", async () => {
     const target = session;

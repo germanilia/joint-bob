@@ -87,7 +87,7 @@ test("local browser viewer routes HTTP, downloads and WebSocket to owner", async
   const nodes = new Map<string, any>();
   function element() {
     return { dataset: {}, value: "", hidden: false, children: [] as any[], handlers: {} as Record<string, Function>,
-      classList: { add() {} }, setAttribute() {}, querySelectorAll: () => [],
+      parentElement: { clientWidth: 800 }, classList: { add() {} }, setAttribute() {}, querySelectorAll: () => [],
       append(...children: any[]) { this.children.push(...children); },
       replaceChildren(...children: any[]) { this.children = children; },
       addEventListener(name: string, handler: Function) { this.handlers[name] = handler; },
@@ -96,8 +96,12 @@ test("local browser viewer routes HTTP, downloads and WebSocket to owner", async
   const root = { ...element(), querySelector(selector: string) { if (!nodes.has(selector)) nodes.set(selector, element()); return nodes.get(selector); } };
   const get = (name: string) => root.querySelector(`[data-testid="browser-${name}"]`);
   const requests: URL[] = [], sockets: any[] = [];
+  const commands: any[] = [], documentHandlers: Record<string, Function> = {};
+  let discovery: Promise<{ sessions: unknown[]; unavailableNodes: unknown[] }> | undefined;
   const session = { id: "session", state: "running", owner: "human", canControl: true, projectId: "project", engine: "pi", conversationId: "conversation", appNodeId: "owner node", nodeId: "browser node", activePageId: "page", tabs: [], downloads: [{ id: "download", name: "file.txt", ready: true }] };
   class Socket {
+    static OPEN = 1;
+    readyState = Socket.OPEN;
     handlers: Record<string, Function> = {};
     constructor(public url: URL) { sockets.push(this); }
     addEventListener(name: string, handler: Function) { this.handlers[name] = handler; }
@@ -106,17 +110,23 @@ test("local browser viewer routes HTTP, downloads and WebSocket to owner", async
   const { createBrowserViewer } = runInNewContext(`${source.replace(/export /g, "")}\n({ createBrowserViewer })`, {
     URL, URLSearchParams, location: { href: "https://app.example/browser.html", protocol: "https:" },
     window: { addEventListener() {}, removeEventListener() {} },
-    document: { querySelector: () => null, documentElement: { dataset: {} }, createElement: element, createRange: () => ({ createContextualFragment: () => ({}) }) },
+    document: { addEventListener: (name: string, handler: Function) => { documentHandlers[name] = handler; }, querySelector: () => null, documentElement: { dataset: {} }, createElement: element, createRange: () => ({ createContextualFragment: () => ({}) }) },
     Option: class { constructor(public label: string, public value: string) {} }, WebSocket: Socket,
+    ResizeObserver: class { observe() {} disconnect() {} },
     setTimeout: () => 1, clearTimeout() {},
   });
   const identity = { projectId: "project", engine: "pi", conversationId: "conversation", appNodeId: "owner node" };
-  const viewer = createBrowserViewer(root, { identity, confirm: async () => true, api: async (path: string) => {
+  const viewer = createBrowserViewer(root, { identity, confirm: async () => true, api: async (path: string, options?: { body: string }) => {
     const url = new URL(path, "https://app.example"); requests.push(url);
     if (url.pathname === "/api/browser/status") return { config: { executorNodeId: session.nodeId }, nodes: [{ id: session.nodeId, name: "Mac", reachable: true, available: true }] };
     if (url.pathname === "/api/browser/preferences") return { nodeId: null, effectiveNodeId: session.nodeId };
     if (url.pathname === "/api/browser/profiles") return { profiles: [{ id: "profile", label: "Login" }] };
-    if (url.pathname === "/api/browser/sessions") return { sessions: [session], session };
+    if (url.pathname === "/api/browser/sessions") return discovery ?? { sessions: [session] };
+    if (url.pathname.endsWith("/command")) {
+      const command = JSON.parse(options!.body);
+      commands.push(command);
+      if (command.action === "completeLogin") return { session: { ...session, loginRequest: null, owner: "agent" } };
+    }
     return { session };
   } });
   const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -132,6 +142,24 @@ test("local browser viewer routes HTTP, downloads and WebSocket to owner", async
   await get("resume-agent").handlers.click(); await settle();
   await get("profiles-list").children[0].children[1].handlers.click(); await settle();
   await get("reconnect").handlers.click(); await settle();
+  const requestId = "pending";
+  const pendingSession = { ...session, loginRequest: { id: requestId, automatic: true } };
+  sockets.at(-1).handlers.message({ data: JSON.stringify({ type: "browserState", session: pendingSession }) });
+  let releaseDiscovery!: (result: Awaited<NonNullable<typeof discovery>>) => void;
+  discovery = new Promise(resolve => { releaseDiscovery = resolve; });
+  try {
+    documentHandlers.browserSessionsChanged();
+    assert.equal(get("login-done").disabled, false, "another machine's discovery must not lock Done");
+    await get("login-done").handlers.click(); await settle();
+    assert.deepEqual(commands.at(-1), { action: "completeLogin", requestId, expectedPageId: session.activePageId });
+    assert.equal(viewer.session.loginRequest, null);
+  } finally {
+    releaseDiscovery({ sessions: [pendingSession], unavailableNodes: [{ nodeId: "peer", reason: "Unreachable" }] });
+    discovery = undefined;
+    await settle();
+  }
+  assert.equal(viewer.session.loginRequest, null, "late discovery must preserve the completed handoff");
+  assert.match(get("discovery-status").textContent, /peer is offline/);
   session.state = "closed";
   sockets.at(-1).handlers.message({ data: JSON.stringify({ type: "browserState", session }) });
   await get("start").handlers.click(); await settle();
@@ -147,7 +175,7 @@ async function standaloneViewer(search: string, appNodeId: string) {
   const nodes = new Map<string, any>(), requests: { url: URL; options: any }[] = [], sockets: any[] = [];
   function element() {
     return { dataset: {}, value: "", hidden: false, children: [] as any[], handlers: {} as Record<string, Function>,
-      classList: { add() {} }, setAttribute() {}, querySelectorAll: () => [],
+      parentElement: { clientWidth: 800 }, classList: { add() {} }, setAttribute() {}, querySelectorAll: () => [],
       append(...children: any[]) { this.children.push(...children); },
       replaceChildren(...children: any[]) { this.children = children; },
       addEventListener(name: string, handler: Function) { this.handlers[name] = handler; },
@@ -173,6 +201,7 @@ async function standaloneViewer(search: string, appNodeId: string) {
       removeEventListener(name: string, handler: Function) { if (windowHandlers[name] === handler) delete windowHandlers[name]; },
     },
     Option: class { constructor(public label: string, public value: string) {} }, WebSocket: Socket,
+    ResizeObserver: class { observe() {} disconnect() {} },
     setTimeout: () => 1, clearTimeout() {},
     fetch: async (path: string, options: any) => {
       const url = new URL(path, "https://app.example"); requests.push({ url, options });
