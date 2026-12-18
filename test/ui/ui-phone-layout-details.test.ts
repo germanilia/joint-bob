@@ -21,8 +21,9 @@ test("phone Settings back arrow shares the heading row", { timeout: 120_000 }, a
   assert.ok(Math.abs(arrow.y + arrow.height / 2 - (title.y + title.height / 2)) < 12, "back arrow and Settings title align vertically");
 });
 
-test("phone composer focus shows only the outer ring, not a circle around Attach", { timeout: 120_000 }, async t => {
+test("phone composer buttons use a fill and one outer focus ring", { timeout: 120_000 }, async t => {
   const { page, environment, node } = await nativeUiFixture(t);
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(node.url);
   await signIn(page, environment);
@@ -30,15 +31,30 @@ test("phone composer focus shows only the outer ring, not a circle around Attach
   await page.locator(".project-card").first().click();
   await page.locator("#sessionList .session-card").first().click();
   await page.locator("body.focus-ui.view-chat").waitFor();
-  const attach = page.getByTestId("chat-attach-button");
-  await page.waitForFunction(() => !(document.querySelector("#attachButton") as HTMLButtonElement).disabled);
-  await page.getByTestId("chat-message-input").focus();
+  const input = page.getByTestId("chat-message-input");
+  await input.fill("Composer focus test");
+  const buttons = ["chat-attach-button", "saved-commands-button", "chat-voice-record", "chat-send-button"];
+  const style = (id: string) => page.getByTestId(id).evaluate((element) => {
+    const control = getComputedStyle(element);
+    return {
+      keyboardFocused: element.matches(":focus-visible"),
+      outline: control.outlineStyle,
+      fill: control.backgroundColor,
+      composerShadow: getComputedStyle(element.closest(".composer-row")!).boxShadow,
+    };
+  });
+  await input.blur();
+  const idle = await Promise.all(buttons.map(style));
+  await input.focus();
   await page.keyboard.press("Shift+Tab");
-  assert.equal(await attach.evaluate(el => el === document.activeElement), true);
-  const styles = await attach.evaluate(el => ({
-    outlineStyle: getComputedStyle(el).outlineStyle,
-    composerShadow: getComputedStyle(el.closest(".composer-row")!).boxShadow,
-  }));
-  assert.equal(styles.outlineStyle, "none", "Attach has no separate focus circle");
-  assert.notEqual(styles.composerShadow, "none", "composer keeps its focus ring");
+  for (const [index, id] of buttons.entries()) {
+    await page.getByTestId(id).focus();
+    const focused = await style(id);
+    assert.equal(focused.keyboardFocused, true, id);
+    assert.equal(focused.outline, "none", id);
+    assert.notEqual(focused.fill, idle[index].fill, `${id} shows which button has keyboard focus`);
+    assert.notEqual(focused.composerShadow, idle[index].composerShadow, "the composer still has its outer focus ring");
+  }
+  await page.emulateMedia({ forcedColors: "active" });
+  assert.equal((await style("chat-send-button")).outline, "solid", "forced colors keep a visible button focus indicator");
 });

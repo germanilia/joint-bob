@@ -343,12 +343,10 @@
     background: var(--panel); box-shadow: 0 0 0 1px var(--line-strong);
   }
   body.focus-ui.view-chat #chatPanel .composer-row:focus-within { box-shadow: 0 0 0 1.5px var(--focus-ring); }
-  body.focus-ui.view-chat #chatPanel #attachButton:focus-visible { outline: none; }
-  body.focus-ui.view-chat #chatPanel .composer-row > button:focus-visible { outline-offset: -2px; }
   /* The microphone is a quiet round button in the pill, like Attach. */
   body.focus-ui.view-chat #chatPanel .composer-row > .team-mic { width: 44px; height: 44px; border: 0; background: none; color: var(--muted); }
   body.focus-ui.view-chat #chatPanel .composer-row.is-recording > .team-mic { background: var(--danger); color: #fff; }
-  body.focus-ui.view-chat #chatPanel :is(#attachButton, #savedCommandsButton) {
+  body.focus-ui.view-chat #chatPanel .composer-row > :where(#attachButton, #savedCommandsButton) {
     flex: 0 0 44px; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0;
     border: 0; border-radius: 50%; background: transparent; box-shadow: none; color: var(--muted);
   }
@@ -469,8 +467,6 @@
   body.focus-ui .team-work-form { padding: 8px 12px 10px; border-top: 0; background: var(--panel); }
   body.focus-ui .team-send-row { align-items: center; gap: 4px; padding: 5px 6px 5px 14px; border-radius: 26px; background: var(--panel); box-shadow: 0 0 0 1px var(--line-strong); }
   body.focus-ui .team-send-row:focus-within { box-shadow: 0 0 0 1.5px var(--focus-ring); }
-  /* The pill's round buttons keep their focus ring inside themselves, clear of each other and of the pill's edge. */
-  body.focus-ui .team-send-row > button:focus-visible { outline-offset: -2px; }
   body.focus-ui .team-send-row textarea { flex: 1 1 auto; min-height: 44px; padding: 12px 6px; border: 0; border-radius: 0; background: transparent; box-shadow: none; font-size: 16px; }
   /* The row already marks focus; override Paper's generic textarea ring. */
   body.focus-ui .team-work-form .team-send-row > textarea:focus-visible { box-shadow: none; }
@@ -697,4 +693,17 @@
   /* While it records, the microphone is the way to send it. */
   body.focus-ui .team-send-row.is-recording > .primary { display: none; }
   body.focus-ui.teams-view .team-send-row.is-recording > .team-mic { background: var(--danger); color: #fff; }
+
+  /* The composer draws the ring. A fill identifies the keyboard-focused button inside it. */
+  body.focus-ui :is(.view-chat #chatPanel .composer-row, .team-send-row) > button:focus-visible {
+    outline: none; background-color: var(--muted); color: var(--panel);
+  }
+  body.focus-ui :is(.view-chat #chatPanel .composer-row, .team-send-row).is-recording > .team-mic:focus-visible {
+    background-color: color-mix(in srgb, var(--danger) 80%, black); color: #fff;
+  }
+  @media (forced-colors: active) {
+    body.focus-ui :is(.view-chat #chatPanel .composer-row, .team-send-row) > button:focus-visible {
+      outline: 2px solid Highlight; outline-offset: -2px;
+    }
+  }
 }
