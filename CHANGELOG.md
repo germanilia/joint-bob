@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.51 — 2026-12-18
+
+- Show Codex context usage and automatically compact conversations at the configured threshold.
+
 ## 2.378.50 — 2026-12-18
 
 - Keep the signed Mac app across server-only updates and support a persistent Keychain signing identity for native updates. The Accessibility button opens System Settings even if access is already allowed.
