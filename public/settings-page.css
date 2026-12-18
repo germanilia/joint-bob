@@ -62,7 +62,7 @@
 }
 #settingsForm .settings-tab:hover { color: var(--text); background: color-mix(in srgb, var(--field) 70%, transparent); }
 #settingsForm .settings-tab[aria-selected="true"] { background: var(--paper-raised, var(--field)); color: var(--text); box-shadow: none; }
-#settingsForm .settings-tab:focus-visible, #settingsForm .settings-appearance-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#settingsForm .settings-tab:focus-visible, #settingsForm .settings-appearance-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 #settingsForm .settings-tab[hidden] { display: none !important; }
 #settingsForm .settings-tab-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #settingsForm .settings-tab-icon { display: inline-grid; flex: none; place-items: center; width: 18px; height: 18px; margin: 0; border-radius: 0; background: none; font-size: 13px; }
@@ -241,7 +241,6 @@ dialog:not(#settingsDialog) .settings-section-head { display: none; }
 @media (max-width: 900px) { .theme-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .theme-tile:hover { color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .theme-tile[aria-checked="true"] { box-shadow: inset 0 0 0 2px var(--accent); color: var(--text); }
-.theme-tile:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 3px var(--focus-ring, color-mix(in srgb, var(--accent) 35%, transparent)); }
 .theme-tile-preview {
   display: block; height: 44px; border-radius: 9px;
   background: linear-gradient(135deg, var(--tile-page) 0 50%, var(--tile-card) 50% 80%, var(--tile-accent, var(--tile-card)) 80%);
@@ -487,7 +486,7 @@ dialog:not(#settingsDialog) .settings-section-head { display: none; }
     width: auto; max-width: none; min-width: 0; padding: 0 22px 0 4px !important; border: 0; background: var(--set-chev) no-repeat right 0 center / 16px !important; box-shadow: none !important;
     color: var(--muted); font-size: 15.5px !important; font-weight: 500; text-align: right; text-align-last: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; appearance: none; -webkit-appearance: none;
   }
-  #settingsForm .settings-panel label:not(.checkbox-row) > select:focus-visible, #settingsForm .settings-panel label:not(.checkbox-row) > .searchable-select > .searchable-select-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #settingsForm .settings-panel label:not(.checkbox-row) > select:focus-visible, #settingsForm .settings-panel label:not(.checkbox-row) > .searchable-select > .searchable-select-trigger:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
   #settingsForm .settings-panel label:not(.checkbox-row) > .searchable-select > .searchable-select-trigger::after { display: none; }
   /* A number is short: words left, the box right. Text, paths and long answers take their own full-width line below the words. */
   #settingsForm :is(.settings-panel[data-settings-kind="form"], .settings-panel .phase-settings, [data-harness-panel]) > label:not(.checkbox-row):has(> :is(input:not([type="checkbox"]):not([type="number"]), textarea, .folder-input-row)) {
@@ -692,7 +691,7 @@ dialog:not(#settingsDialog) .settings-section-head { display: none; }
   min-height: 30px; padding: 0 12px; border: 0; border-radius: 15px; background: var(--paper-raised, var(--field)); color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer;
 }
 #settingsForm .settings-jump > button:hover { background: color-mix(in srgb, var(--paper-raised, var(--field)) 82%, var(--text)); }
-#settingsForm .settings-jump > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#settingsForm .settings-jump > button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 /* Resources: the filters wrap and size to their words instead of squeezing to a sliver. */
 #settingsForm .resources-toolbar { flex-wrap: wrap; overflow-x: visible; }

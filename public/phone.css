@@ -242,7 +242,7 @@
   body.focus-ui #focusControlsButton .focus-pending-badge { top: 2px; right: 2px; min-width: 20px; height: 20px; border-width: 1.5px; font-size: 13px; }
   /* Inside a conversation, ⋯ is this conversation's details sheet — never show the global review counter on it. */
   body.focus-ui.view-chat #focusControlsButton .focus-pending-badge { display: none; }
-  body.focus-ui #focusControlsButton:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  body.focus-ui #focusControlsButton:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
   /* ---------- the sheet: a conversation's details, or a screen's actions ---------- */
   body.focus-ui .focus-scrim:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 55; background: color-mix(in srgb, var(--ink) 32%, transparent); }
@@ -262,7 +262,7 @@
     background: transparent; box-shadow: none; color: var(--text); font: 500 15px/1.3 var(--sans); text-align: left; cursor: pointer;
   }
   .focus-controls button:disabled { opacity: 0.45; cursor: not-allowed; }
-  .focus-controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .focus-controls button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
   .focus-controls button svg { flex: 0 0 22px; width: 22px; height: 22px; color: var(--muted); }
   .focus-controls > header button { flex: 0 0 44px; justify-content: center; width: 44px; min-height: 44px; padding: 0; border-radius: 50%; background: var(--field); }
   .focus-controls > header button svg { flex-basis: 18px; width: 18px; height: 18px; }

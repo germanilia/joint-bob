@@ -150,10 +150,12 @@
     width: var(--ws-gap); margin-right: calc(-1 * var(--ws-gap)); cursor: col-resize; touch-action: none;
   }
   .ws-sidebar-resize::after { content: ""; position: absolute; inset: calc(50% - 18px) calc(50% - 1px); border-radius: 2px; background: var(--line-strong); }
-  .ws-sidebar-resize:is(:hover, :focus-visible, :active)::after { inset-block: 0; background: var(--accent); }
+  .ws-sidebar-resize:is(:hover, :focus-visible, :active)::after { background: var(--focus-ring); }
+  .ws-sidebar-resize:focus-visible { outline: none; }
+  .ws-sidebar-resize:focus-visible::after { outline: 2px solid transparent; }
 
   .ws-search { position: relative; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px 0 12px; border-radius: 12px; background: var(--field); color: var(--muted); cursor: text; }
-  .ws-search:focus-within { box-shadow: 0 0 0 2px var(--accent); }
+  .ws-search:focus-within { box-shadow: 0 0 0 2px var(--focus-ring); }
   .ws-search svg { width: 16px; height: 16px; flex: none; }
   .ws-search input { min-width: 0; flex: 1; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; box-shadow: none; color: var(--text); font-size: 13.5px; }
   .ws-search input::placeholder { color: var(--muted); opacity: 0.85; }
@@ -230,7 +232,7 @@
   }
   .ws-row:hover { background: color-mix(in srgb, var(--paper-raised) 55%, transparent); }
   .ws-row.sel { background: var(--panel); box-shadow: var(--shadow-soft); }
-  .ws-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .ws-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
   .ws-dot { display: inline-block; flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--muted); }
   .ws-dot.need { background: var(--ws-need-fill); }
   .ws-dot.rev { background: var(--ws-rev); }
@@ -287,7 +289,7 @@
   body:not(.focus-ui) #quickNotesSection .quick-note-search input { min-height: 32px; height: 32px; padding-block: 0; border-radius: 10px; font-size: 13px; }
   /* The focus ring is drawn inside the box: these boxes touch the column's edge, which would cut a ring around them. */
   body:not(.focus-ui) :is(#projectsPanel .project-search-row, #conversationListPane .conversation-search, #quickNotesSection .quick-note-search) input:focus {
-    border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent);
+    border-color: var(--line-strong); box-shadow: inset 0 0 0 1px var(--focus-ring);
   }
   body:not(.focus-ui) #projectsPanel .project-search-row .icon-button,
   body:not(.focus-ui) .conversation-filters-toggle {
@@ -369,7 +371,7 @@
     font: 600 12.5px/1.2 var(--sans); letter-spacing: 0.02em; text-transform: none; opacity: 1;
   }
   body:not(.focus-ui) #projectList .project-group-summary:hover { background: var(--bg); color: var(--heading); }
-  body:not(.focus-ui) #projectList .project-group-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  body:not(.focus-ui) #projectList .project-group-summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
   /* The chevron: a 20 px cell. */
   body:not(.focus-ui) #projectList .project-group-summary::before {
     content: "▸"; display: inline-grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: 6px; color: var(--text); font-size: 12px; line-height: 1;
@@ -404,7 +406,7 @@
   body:not(.focus-ui) :is(#projectList .project-card, #sessionList .session-card):is(:hover, .active) {
     flex: 1 1 0; width: auto; min-width: 0; min-height: 0; padding: 8px var(--row-end) 8px 10px; border: 0; border-radius: 12px; background: transparent; box-shadow: none;
   }
-  body:not(.focus-ui) :is(#projectList .project-card, #sessionList .session-card):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  body:not(.focus-ui) :is(#projectList .project-card, #sessionList .session-card):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
   /* Rows look like the Inbox's: plain on the column, lighter under the pointer, the open one lifted onto the card
      colour. A project's own colour is a dot before its name, where the Inbox puts a conversation's state; every project
      row keeps the dot's room so the names line up. A conversation's own colour is a slim edge at its start. */

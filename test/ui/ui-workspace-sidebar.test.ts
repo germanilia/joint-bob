@@ -4,12 +4,14 @@ import { nativeUiFixture } from "./native-ui-fixture.js";
 
 test("the desktop sidebar resizes, collapses, and restores its width", { timeout: 120_000 }, async (t) => {
   const { page, environment, node } = await nativeUiFixture(t);
+  await page.addInitScript(() => localStorage.setItem("jointBobAppearance", JSON.stringify({ theme: "dracula" })));
   await page.goto(node.url, { waitUntil: "domcontentloaded" });
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
   const inbox = page.getByTestId("workspace-inbox-button");
   await inbox.click();
+  assert.equal(await page.locator("html").getAttribute("data-palette"), "dracula");
 
   const side = page.getByTestId("workspace-side");
   const toggle = page.getByTestId("workspace-sidebar-toggle");
@@ -18,14 +20,45 @@ test("the desktop sidebar resizes, collapses, and restores its width", { timeout
   const start = await width();
   assert.ok(await toggle.isVisible(), "the toggle is available in Inbox");
   assert.ok(await resize.isVisible(), "the expanded sidebar has a resize separator");
+  const gripStyle = () => resize.evaluate((element) => {
+    const style = getComputedStyle(element, "::after");
+    return { height: style.height, color: style.backgroundColor };
+  });
+  const idleGrip = await gripStyle();
   const grip = (await resize.boundingBox())!;
+  assert.ok(parseFloat(idleGrip.height) < grip.height, "the visible grip is shorter than the separator");
   const x = grip.x + grip.width / 2;
   const y = grip.y + grip.height / 2;
   await page.mouse.move(x, y);
+  const hoverGrip = await gripStyle();
+  assert.equal(hoverGrip.height, idleGrip.height, "hover keeps the grip compact");
+  assert.notEqual(hoverGrip.color, idleGrip.color, "hover still indicates that the grip is interactive");
   await page.mouse.down();
   await page.mouse.move(x + 100, y, { steps: 5 });
   assert.equal(await width(), start + 100, "the sidebar follows the pointer before release");
+  assert.equal((await gripStyle()).height, idleGrip.height, "dragging keeps the grip compact");
   await page.mouse.up();
+  await page.mouse.move(0, 0);
+  assert.equal((await gripStyle()).height, idleGrip.height, "the grip stays compact after dragging");
+
+  await page.keyboard.press("Tab");
+  await resize.focus();
+  assert.ok(await resize.evaluate((element) => element.matches(":focus-visible")));
+  assert.equal((await gripStyle()).height, idleGrip.height, "keyboard focus keeps the grip compact");
+  assert.equal(await resize.evaluate((element) => getComputedStyle(element).outlineStyle), "none");
+  assert.notEqual((await gripStyle()).color, idleGrip.color, "keyboard focus highlights the grip");
+
+  await inbox.focus();
+  const keyboardOutline = () => inbox.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { style: style.outlineStyle, color: style.outlineColor };
+  });
+  const outline = await keyboardOutline();
+  assert.equal(outline.style, "solid", "buttons keep a visible keyboard focus ring");
+  await page.evaluate(() => document.documentElement.style.setProperty("--accent", "red"));
+  assert.deepEqual(await keyboardOutline(), outline, "button focus rings are independent of the theme accent");
+  await page.evaluate(() => document.documentElement.style.removeProperty("--accent"));
+
   await resize.press("ArrowRight");
   const saved = await width();
   assert.ok(saved > start + 100, "keyboard resizing also moves the separator");
