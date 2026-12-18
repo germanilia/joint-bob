@@ -489,11 +489,13 @@ function syncJumpButton() {
 // The jump lands in one step rather than animating: a smooth scroll spans several
 // frames with a target fixed at click time, so content arriving mid-flight would
 // leave the reader short of the real bottom with follow already released.
-elements.jumpToBottomButton.addEventListener("click", () => {
+export function followLatestMessages() {
   state.followChat = true;
   pinChatToBottom();
   syncJumpButton();
-});
+}
+
+elements.jumpToBottomButton.addEventListener("click", followLatestMessages);
 
 // Restores the reading position after a re-render replaced the whole
 // transcript. It runs one frame later, once the re-rendered bubbles' markdown
