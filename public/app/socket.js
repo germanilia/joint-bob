@@ -372,6 +372,7 @@ export function openSession(sessionPath, title = "New conversation", preserveCha
   // The connecting banner already shows this state, and reconnect attempts
   // repeat, so a toast per attempt is pure noise.
   socket.addEventListener("error", () => console.warn("WebSocket connection failed"));
+  let openingReplay = null;
   socket.addEventListener("message", (event) => {
     if (state.socket !== socket) return;
     window.dispatchEvent(new Event("joint-bob-server-answered"));
@@ -385,8 +386,21 @@ export function openSession(sessionPath, title = "New conversation", preserveCha
       resumeConnection(true, "unreadable message");
       return;
     }
+    // Replay frames follow ready in order. Keep them in separate WebSocket
+    // frames while applying the whole opening transcript before the next paint.
+    let replay;
+    if (openingReplay) {
+      openingReplay.events.push(payload);
+      if (openingReplay.events.length < openingReplay.ready.liveReplayCount) return;
+      payload = openingReplay.ready;
+      replay = openingReplay.events;
+      openingReplay = null;
+    } else if (payload.type === "ready" && payload.liveReplayCount > 0) {
+      openingReplay = { ready: payload, events: [] };
+      return;
+    }
     if (payload.type === "ready") refusedCloses = 0;
-    handleSocketPayload(payload, !preserveChat);
+    handleSocketPayload(payload, !preserveChat, replay);
     if (payload.type === "ready") {
       conversationReady = true;
       clearOfflineTakeover();
@@ -399,7 +413,7 @@ export function openSession(sessionPath, title = "New conversation", preserveCha
 /** The pool and profile a turn runs on, as the reply label shows them. */
 const connectionState = ({ pool, profile }) => ({ poolName: pool?.name ?? "", nodeName: pool?.nodeName ?? "", clusterName: pool?.clusterName ?? "", profileLabel: profile.label });
 
-export function handleSocketPayload(payload, scrollOnReady = false) {
+export function handleSocketPayload(payload, scrollOnReady = false, replay = []) {
   if (payload.type === "guardianReviews" || payload.type === "guardianWarning" || payload.type === "guardianBlocked") {
     document.dispatchEvent(new CustomEvent("guardian-event", { detail: payload }));
     return;
@@ -507,6 +521,7 @@ export function handleSocketPayload(payload, scrollOnReady = false) {
     showEarlierMessages(payload.earlierMessages || 0);
     const activeTurnStartedAt = Date.parse(payload.turnStartedAt || "");
     restoreConversationTimer(payload.messages, Number.isFinite(activeTurnStartedAt) ? activeTurnStartedAt : 0, payload.earlierDurationMs || 0);
+    for (const event of replay) handleSocketPayload(event);
     const anchor = state.earlierAnchor;
     state.earlierAnchor = null;
     // A fresh open starts on the newest message; a reconnect re-render follows

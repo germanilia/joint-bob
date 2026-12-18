@@ -2520,7 +2520,7 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
     else if (options.engine === "pi") await measureOperation("chat.open.configure", () => shared.session.configure(runtimeSettings(saved)))
       .catch((error) => console.warn(`Could not show the saved model of pi:${options.sessionId} on its pool; the next turn still starts from it`, error instanceof Error ? error.message : error));
   }
-  attachHarnessClient(shared, options.socket); harnessChatConnections.add(connection);
+  harnessChatConnections.add(connection);
   options.socket.on("close", () => { harnessChatConnections.delete(connection); detachHarnessClient(connection.shared, options.socket); });
   // History and queue must describe the same side of onStarted. Metadata reads
   // below yield to dispatch; retry only for input/queue/turn changes, never deltas.
@@ -2544,6 +2544,7 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
     const autoRespond = await getAutoRespond(options.project.id, conversationId);
     armSystemControlDeadline(connection, autoRespond);
     if (options.socket.readyState !== WebSocket.OPEN) return;
+    attachHarnessClient(shared, options.socket);
     // The auto reply observer (auto-respond-recovery.ts) stays attached while this says active; without it, it let go and came back every few seconds.
     send(options.socket, { type: "ready", engine: options.engine, sessionId: shared.session.id, conversationId, messages: [], status: harnessStatus(shared), ownership: options.ownership, readOnly: options.readOnly, autoRespond: autoRespond ?? null });
     refreshHarnessPromptQueue(connection);
@@ -2587,7 +2588,9 @@ export async function attachHarnessChat(options: AttachOptions): Promise<void> {
     if (options.socket.readyState !== WebSocket.OPEN) return;
     if (inputs !== inputState() || liveTurn !== shared.liveEvents) continue;
     if (!shared.session.messages.length && transcript.segments.length > 1 && !connection.handoffContext) connection.handoffContext = buildHandoffContext(transcript.messages);
-    send(options.socket, { type: "ready", poolAttempts: latestPoolAttempts(options.project.id,conversationId), project: options.project, engine: options.engine, sessionId: shared.session.id, sessionFile: shared.session.file ?? null, messages: opening.messages, ...(opening.earlier ? { earlierMessages: opening.earlier - (browserMessages[0]?.id === "transcript-trimmed" ? 1 : 0), earlierDurationMs: opening.earlierDurationMs } : {}), status: harnessStatus(shared), ownership: options.ownership, executionNodeId: local.id, executionNodeName: local.name, readOnly: options.readOnly, readOnlyReason: options.readOnly ? options.readOnlyReason ?? null : null, conversationId, conversationStartedAt, turnStartedAt: shared.turnStartedAt ?? null, turnConnection: shared.turnInFlight ? shared.turnConnection ?? null : null, scheduled, scheduledTurn: scheduled && shared.scheduledTurn, bobGoal: goal ?? null, autoRespond: autoRespond ?? null, autoRespondDecision: autoDecisionView(connection), autoRespondDefaults: { instructions: DEFAULT_AUTO_RESPOND_INSTRUCTIONS, stopInstructions: DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, maxResponses: 10 }, routing: routing ?? { active: false, mode: routingMode }, conversationCommands, diagnostics, digest: storedDigest(options.project.id, conversationId) ?? null, summaryPolicy: summaryPolicyView(summaryPolicy), guardianReviews: pendingGuardianReviews(options.project.id, conversationId), ...(transcript.segments.length > 1 ? { segments: transcript.segments } : {}) });
+    // Live events emitted while loading history are already covered by the replay below.
+    attachHarnessClient(shared, options.socket);
+    send(options.socket, { type: "ready", poolAttempts: latestPoolAttempts(options.project.id,conversationId), project: options.project, engine: options.engine, sessionId: shared.session.id, sessionFile: shared.session.file ?? null, messages: opening.messages, liveReplayCount: shared.liveEvents.length, ...(opening.earlier ? { earlierMessages: opening.earlier - (browserMessages[0]?.id === "transcript-trimmed" ? 1 : 0), earlierDurationMs: opening.earlierDurationMs } : {}), status: harnessStatus(shared), ownership: options.ownership, executionNodeId: local.id, executionNodeName: local.name, readOnly: options.readOnly, readOnlyReason: options.readOnly ? options.readOnlyReason ?? null : null, conversationId, conversationStartedAt, turnStartedAt: shared.turnStartedAt ?? null, turnConnection: shared.turnInFlight ? shared.turnConnection ?? null : null, scheduled, scheduledTurn: scheduled && shared.scheduledTurn, bobGoal: goal ?? null, autoRespond: autoRespond ?? null, autoRespondDecision: autoDecisionView(connection), autoRespondDefaults: { instructions: DEFAULT_AUTO_RESPOND_INSTRUCTIONS, stopInstructions: DEFAULT_AUTO_RESPOND_STOP_INSTRUCTIONS, maxResponses: 10 }, routing: routing ?? { active: false, mode: routingMode }, conversationCommands, diagnostics, digest: storedDigest(options.project.id, conversationId) ?? null, summaryPolicy: summaryPolicyView(summaryPolicy), guardianReviews: pendingGuardianReviews(options.project.id, conversationId), ...(transcript.segments.length > 1 ? { segments: transcript.segments } : {}) });
     for (const event of shared.liveEvents) send(options.socket, event);
     refreshHarnessPromptQueue(connection);
     // A summary that fell behind while nobody had this open catches up now; one is first written after the next answer.
