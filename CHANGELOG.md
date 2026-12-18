@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.378.49 — 2026-12-18
+
+- Bring running apps forward and reuse matching websites. Bob checks the requested address again before switching tabs and pauses when the match is ambiguous.
+- Use the visible, signed-in Joint Bob app on this Mac for workspace requests. Bob pauses if there is no local window ready to receive them.
+- Keep a search waiting while you enable Accessibility. When Bob encounters a secure field during inspection, a click-through guide shows where to sign in.
+- Ask for the newest videos in Excel or Numbers. Bob sorts the results it can date, includes their displayed upload ages and keeps the sort order when you reuse a workflow.
+
 ## 2.378.48 — 2026-12-18
 
 - Say “Show the Joint Bob map” in Bob Master to browse the pages, Team views and settings available to your account.

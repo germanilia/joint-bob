@@ -11,6 +11,10 @@ import UniformTypeIdentifiers
     @Published var status = "Ready"
     @Published var hotKeyWarning = ""
     @Published var permissionStatus = ""
+    @Published private(set) var choosingTab = false
+    private var wantsNewTab = false
+    @Published private(set) var needsJointBob = false
+    @Published private(set) var needsAccessibility = false
     @Published var recording = false
     @Published var openingMic = false
     @Published var conversation = false
@@ -143,7 +147,43 @@ import UniformTypeIdentifiers
 
     private func desktop(_ config: MasterConfig?) -> Desktop {
         Desktop(bobURL: bobURL, allowedApps: config?.allowedApps ?? [], allowAllApps: config?.allowAllApps == true,
-                readInbox: config?.readInbox == true, useVisibleOutlook: approvals.contains(.visibleOutlook), handoff: checkpoint)
+                readInbox: config?.readInbox == true, useVisibleOutlook: approvals.contains(.visibleOutlook),
+                chooseTab: chooseTab, navigate: navigateJointBob, handoff: checkpoint)
+    }
+
+    // A Safari web app and the default Safari profile use separate cookies.
+    static func matchesWebApp(_ manifest: URL, node: URL) -> Bool {
+        guard let host = manifest.host, ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host) else { return false }
+        return manifest.scheme == node.scheme && manifest.port == node.port && manifest.path == "/manifest.webmanifest"
+    }
+
+    private func navigateJointBob(_ step: Step) async throws -> String {
+        while true {
+            try await checkpoint(false)
+            let response = try await bridge.request(.init(op: "navigate", steps: [step]))
+            try Task.checkCancellation()
+            if response.reply == "standalone" {
+                let apps = Desktop.runningWebApps { Self.matchesWebApp($0, node: bobURL) }
+                if apps.count == 1 { try await Desktop.activate(apps[0]) }
+                return "Joint Bob received the request in the open app."
+            }
+            if response.reply == "accepted" { return "Your open Joint Bob window received the request." }
+            guard response.reply == "unavailable" else { throw MasterError("Check the open Joint Bob window.") }
+            if conversation || recording { muted = true; stopVoice() }
+            needsJointBob = true
+            defer { needsJointBob = false }
+            pauseReason = "Bring the local Joint Bob tab forward. Sign in there if needed, then choose Resume. Keep passwords out of Bob."
+            try await checkpoint(false)
+        }
+    }
+
+    func openSignIn() {
+        guard needsJointBob, var address = URLComponents(url: bobURL, resolvingAgainstBaseURL: false) else { return }
+        address.queryItems = [URLQueryItem(name: "action", value: "bob-master-login")]
+        guard let url = address.url, NSWorkspace.shared.open(url) else {
+            pauseReason = "Open Joint Bob on this Mac and sign in, then choose Resume."
+            return
+        }
     }
 
     private func saveTurn(_ entry: MasterTurn) {
@@ -162,6 +202,42 @@ import UniformTypeIdentifiers
     }
 
     func resumeAutomation() { pauseReason = nil }
+
+    func openNewTab() {
+        wantsNewTab = true
+        resumeAutomation()
+    }
+
+    func chooseTab(_ reason: String) async throws -> Bool {
+        wantsNewTab = false
+        choosingTab = true
+        defer { choosingTab = false }
+        pauseReason = reason
+        try await checkpoint(false)
+        return wantsNewTab
+    }
+
+    // Check the whole plan before launching a search. A previous release's grant can be stale.
+    func prepareAccess(_ steps: [Step], trusted: () -> Bool = AXIsProcessTrusted) async throws {
+        guard steps.contains(where: {
+            ["exportLinks", "inspect", "visibleInbox", "press", "set", "expect"].contains($0.kind) ||
+            ($0.kind == "browser" && $0.goal != nil)
+        }) else { return }
+        try await checkpoint(false)
+        guard !trusted() else { return }
+        if recording || conversation { muted = true; stopVoice() }
+        needsAccessibility = true
+        defer { needsAccessibility = false }
+        pauseReason = "Enable Bob Master in Privacy & Security → Accessibility, then resume. Your command is waiting."
+        while true {
+            try await checkpoint(false)
+            if trusted() {
+                permissionStatus = ""
+                return
+            }
+            pauseReason = "Still blocked. If already enabled, remove the old Bob Master entry and add ~/Applications/Bob Master.app again. Then resume."
+        }
+    }
 
     @discardableResult func checkpoint(_ signIn: Bool) async throws -> Bool {
         try Task.checkCancellation()
@@ -203,12 +279,13 @@ import UniformTypeIdentifiers
                 entry.actions.append(step.progress)
                 entry.planner = config.planner ?? "Built-in commands"
                 status = step.progress
-                let line = try await self.desktop(config).execute(step, approve: approve)
+                var actual = step
+                let line = try await self.desktop(config).execute(step, reused: { actual.browser = $0 }, approve: approve)
                 try Task.checkCancellation()
                 issued.append(step)
                 lines.append(line)
                 result = lines.joined(separator: "\n")
-                lastBrowser = step.kind == "browser" ? step : nil
+                lastBrowser = step.kind == "browser" ? actual : nil
                 lastApp = nil
                 pageLinks.removeAll()
             }, onProgress: { if !Task.isCancelled { status = $0 } })
@@ -220,6 +297,7 @@ import UniformTypeIdentifiers
             if let reply = response.reply { lines.append(reply) }
             var steps = response.steps ?? []
             guard steps.starts(with: issued) else { throw MasterError("The plan changed after an action ran. Stopped.") }
+            try await prepareAccess(steps)
             for (index, step) in steps.enumerated().dropFirst(issued.count) {
                 try Task.checkCancellation()
                 entry.actions.append(step.progress)
@@ -227,12 +305,13 @@ import UniformTypeIdentifiers
                 status = steps.count > 1 ? "\(index + 1) of \(steps.count) · \(step.progress)" : step.progress
                 if step.kind == "exportLinks" {
                     guard var page = lastBrowser else { throw MasterError("Open the source page with Bob first.") }
-                    if pageLinks.isEmpty || pageLinks.count < (step.limit ?? 0) {
+                    if step.rankByDate == true || pageLinks.isEmpty || pageLinks.count < (step.limit ?? 0) {
                         status = "Finding links on the requested page…"
                         page.goal = step.goal
                         page.limit = step.limit
                         page.includeViews = step.includeViews
                         page.rankByViews = step.rankByViews
+                        page.rankByDate = step.rankByDate
                         let (_, links) = try await desktop.readPage(page, exporting: true, config: response.config, bridge: bridge, approve: approve)
                         try Task.checkCancellation()
                         pageLinks = links
@@ -246,16 +325,17 @@ import UniformTypeIdentifiers
                     steps[index] = learned
                     lines.append(reply)
                 } else {
-                    lines.append(try await desktop.execute(step, approve: approve))
+                    var actual = step
+                    lines.append(try await desktop.execute(step, reused: { actual.browser = $0 }, approve: approve))
                     if step.kind == "browser" {
                         try Task.checkCancellation()
-                        lastBrowser = step
+                        lastBrowser = actual
                         lastApp = nil
                         pageLinks.removeAll()
                     }
                     if step.kind == "browser", step.goal != nil {
                         status = "Reading page text…"
-                        let (reply, links) = try await desktop.readPage(step, config: response.config, bridge: bridge, approve: approve)
+                        let (reply, links) = try await desktop.readPage(actual, config: response.config, bridge: bridge, approve: approve)
                         try Task.checkCancellation()
                         pageLinks = links
                         lines.append(reply)
@@ -269,7 +349,7 @@ import UniformTypeIdentifiers
             if let last = steps.last {
                 lastRun = last.kind == "exportLinks" && steps.first?.kind != "browser" ? [] : steps
                 lastApp = last.kind == "operate" ? last.target : nil
-                if last.kind != "exportLinks" { lastBrowser = last.kind == "browser" ? last : nil }
+                if last.kind != "exportLinks" && last.kind != "browser" { lastBrowser = nil }
                 if lastBrowser == nil { pageLinks.removeAll() }
             }
             if let task = steps.last(where: { $0.kind == "operate" }) {
@@ -327,6 +407,9 @@ import UniformTypeIdentifiers
             }
             if !allowed { return false }
         }
+        if step.kind == "inspect" || step.kind == "visibleInbox" {
+            do { try await prepareAccess([step]) } catch { return false }
+        }
         if step.kind == "readWindow" {
             do {
                 let latest = try await bridge.request(.init(op: "config"))
@@ -354,6 +437,8 @@ import UniformTypeIdentifiers
         turn?.cancel()
         turn = nil
         busy = false
+        needsAccessibility = false
+        needsJointBob = false
         pauseReason = nil
         resolveApproval(false)
         speaker.stopSpeaking(at: .immediate)
@@ -717,7 +802,10 @@ import UniformTypeIdentifiers
 
     func requestAccessibility() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+        if !AXIsProcessTrustedWithOptions([key: true] as CFDictionary),
+           let privacy = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(privacy)
+        }
         checkPermissions()
     }
 }
@@ -737,7 +825,7 @@ import UniformTypeIdentifiers
             if !model.hotKeyWarning.isEmpty {
                 Text(model.hotKeyWarning).font(.caption).foregroundStyle(.orange)
             }
-            if !model.permissionStatus.isEmpty {
+            if !model.needsAccessibility && !model.permissionStatus.isEmpty {
                 Text(model.permissionStatus).font(.caption).foregroundStyle(.secondary)
                 Button("Request Accessibility", action: model.requestAccessibility)
             }
@@ -745,6 +833,15 @@ import UniformTypeIdentifiers
                 Text(reason).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("Cancel", action: model.kill)
+                    if model.needsAccessibility {
+                        Button("Open Accessibility", action: model.requestAccessibility)
+                    }
+                    if model.choosingTab {
+                        Button("Open new tab", action: model.openNewTab)
+                    }
+                    if model.needsJointBob {
+                        Button("Open sign-in", action: model.openSignIn)
+                    }
                     Button("Resume", action: model.resumeAutomation)
                 }
             } else if let pending = model.pending {
@@ -1013,6 +1110,26 @@ import UniformTypeIdentifiers
         let bridge = MasterBridge(node: "/bin/false", script: "", dataDirectory: "")
         let model = MasterModel(bridge: bridge, bobURL: URL(string: "http://localhost")!)
         model.busy = true
+        var trusted = false
+        let search = Step(kind: "browser", target: "https://www.youtube.com/results?search_query=dogs", control: nil, value: nil, ifMissing: nil)
+        let sheet = Step(kind: "exportLinks", target: "com.microsoft.Excel", control: nil, value: nil, ifMissing: nil, goal: "Newest videos")
+        try! await model.prepareAccess([search], trusted: { false })
+        let blocked = Task { @MainActor in try await model.prepareAccess([search, sheet], trusted: { trusted }) }
+        try! await Task.sleep(for: .milliseconds(150))
+        precondition(model.needsAccessibility && model.pauseReason != nil && model.result.isEmpty)
+        model.resumeAutomation()
+        try! await Task.sleep(for: .milliseconds(150))
+        precondition(model.needsAccessibility && model.pauseReason != nil)
+        trusted = true
+        model.resumeAutomation()
+        try! await blocked.value
+        precondition(!model.needsAccessibility && model.pauseReason == nil)
+        let selectExisting = Task { @MainActor in try await model.chooseTab("Select a tab") }
+        try! await Task.sleep(for: .milliseconds(120))
+        precondition(model.choosingTab && model.pauseReason != nil)
+        model.resumeAutomation()
+        let newTab = try! await selectExisting.value
+        precondition(!newTab && !model.choosingTab)
         model.mouseTakeover()
         var acted = false
         let waiting = Task { @MainActor in try await model.checkpoint(false); acted = true }
@@ -1083,6 +1200,10 @@ import UniformTypeIdentifiers
         let fixture = #"""
         read -r input || :
         case "$input" in
+          *navigate*) reply=unavailable ;;
+          *workspace*)
+            printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"bob","target":"navigate","value":"project Fixture"}]}'
+            exit ;;
           *review*)
             printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"shortcut","target":"Fixture only"}]}'
             exit ;;
@@ -1096,6 +1217,12 @@ import UniformTypeIdentifiers
         """#
         try! fixture.write(to: script, atomically: true, encoding: .utf8)
         let call = MasterModel(bridge: MasterBridge(node: "/bin/sh", script: script.path, dataDirectory: ""), bobURL: URL(string: "http://localhost")!)
+        call.draft = "workspace"
+        call.send()
+        try! await Task.sleep(for: .milliseconds(500))
+        precondition(call.busy && call.needsJointBob && call.pauseReason != nil && call.result.isEmpty)
+        call.kill()
+        precondition(!call.needsJointBob && !call.busy)
         call.conversation = true
         call.acceptSpeech("slow")
         call.send()
@@ -1150,9 +1277,31 @@ import UniformTypeIdentifiers
         precondition(HotKeyChord.parse("ctrl+option+8") != nil)
         precondition(HotKeyChord.parse("ctrl+option+shift+b") != nil)
         precondition(HotKeyChord.parse("ctrl+ctrl+b") == nil)
+        var uploads = PageExcerpt(resultHost: "www.youtube.com", collectDates: true)
+        uploads.append("Older", address: "https://www.youtube.com/watch?v=a")
+        uploads.append("2mo ago", address: nil)
+        uploads.append("Fresh", address: "https://www.youtube.com/watch?v=b")
+        uploads.append("3 hours ago", address: nil)
+        uploads.append("1 minute ago", address: "https://www.youtube.com/watch?v=c")
+        uploads.append("Weekend", address: "https://www.youtube.com/watch?v=d")
+        uploads.append("1.2K views · 2 days ago", address: nil)
+        uploads.append("Short", address: "https://www.youtube.com/shorts/b")
+        let sorted = uploads.newestFirst()
+        precondition(sorted.links.map(\.title) == ["Fresh", "Weekend", "Older"])
+        precondition(sorted.links.first?.uploaded == "3 hours ago")
         let fixture = URL(fileURLWithPath: "/Applications/Test Player.app")
         precondition(Desktop.matches("test player", app: fixture))
         precondition(!Desktop.matches("test", app: fixture))
+        let manifest = URL(string: "https://art.example/manifest.json")!
+        precondition(Desktop.sameSite(manifest, destination: URL(string: "https://art.example/")!))
+        for other in ["https://art.example:9000/", "https://art.example/page", "https://art.example/?q=1",
+                      "https://art.example.evil.test/", "http://art.example/", "https://art.example/#settings"] {
+            precondition(!Desktop.sameSite(manifest, destination: URL(string: other)!))
+        }
+        let node = URL(string: "http://127.0.0.1:8790")!
+        precondition(MasterModel.matchesWebApp(URL(string: "http://localhost:8790/manifest.webmanifest")!, node: node))
+        precondition(!MasterModel.matchesWebApp(URL(string: "http://localhost:8791/manifest.webmanifest")!, node: node))
+        precondition(!MasterModel.matchesWebApp(URL(string: "http://example.org:8790/manifest.webmanifest")!, node: node))
         let navigation = Step(kind: "bob", target: "navigate", control: nil, value: "project A + B & 研究 #42%", ifMissing: nil)
         let link = try! Desktop(bobURL: URL(string: "https://example.org/")!, allowedApps: []).jointBobLink(navigation)
         precondition(link.query == nil && link.fragment?.removingPercentEncoding == "bob-master=project A + B & 研究 #42%")

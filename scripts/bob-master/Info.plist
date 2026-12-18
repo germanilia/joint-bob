@@ -10,7 +10,7 @@
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
-  <key>NSAppleEventsUsageDescription</key><string>Bob Master reads senders and subjects in Outlook or Apple Mail when you ask to check your inboxes.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Bob Master checks open tab addresses locally to reuse a requested site. It reads mail senders and subjects when you ask to check your inboxes.</string>
   <key>NSMicrophoneUsageDescription</key><string>Bob Master uses the microphone while the Bob Master voice control is listening.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Bob Master transcribes your voice commands.</string>
 </dict></plist>

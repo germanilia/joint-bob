@@ -1,3 +1,5 @@
+import { attachMasterWindow } from "./master-window.js";
+import { isNodeAdmin } from "./admin.js";
 import { guardTeamSocket } from './team-socket-access.js';
 import { newConversationWorktree, WorktreeNotSynchronizedError } from "./new-conversation-worktree.js";
 import { savedConversationWorktree } from "./conversation-worktree.js";
@@ -238,6 +240,15 @@ async function handleBrowserConnection(socket: WebSocket, request: IncomingMessa
     socket.once("close", () => authenticatedSockets.delete(socket));
   }
 
+  if (browserMode === "bob-master") {
+    const local = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.socket.remoteAddress ?? "");
+    if (process.platform !== "darwin" || !local || relayTransportOf(request.socket) || !browserAuthenticated || !session || !isNodeAdmin(session)) {
+      socket.close(1008, "Local administrator required");
+      return;
+    }
+    attachMasterWindow(socket, session.id, url.searchParams.get("standalone") === "1");
+    return;
+  }
   if (browserMode && !["browser", "terminal"].includes(browserMode)) { socket.close(1008, "Unsupported socket mode"); return; }
   if (browserMode === "browser") {
     const controllerId = browserMachineId ? url.searchParams.get("controllerId") : session?.userId;

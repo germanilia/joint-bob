@@ -179,3 +179,18 @@ export async function openMasterDestination(value) {
   // Unknown requests show the same search and Ask Bob draft as a typed query. Never run the top action.
   openSpotlight(value);
 }
+
+export async function openDesktopStep(step) {
+  if (!state.authenticated || !isNodeAdmin() || step.kind !== "bob") return;
+  switch (step.target) {
+    case "navigate": return openMasterDestination(step.value);
+    case "home": return openMasterDestination("Home");
+    case "control-center": return setMobileView("control");
+    case "running-conversations": return openRunningConversationsDialog();
+    case "bob-master-settings": return openSettings("bob-master");
+    case "new-conversation": {
+      const { startGlobalConversation } = await import("./new-session.js");
+      return startGlobalConversation();
+    }
+  }
+}

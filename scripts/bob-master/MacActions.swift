@@ -19,7 +19,7 @@ enum InboxUnavailable: LocalizedError {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
             throw MasterError("\(app) is not installed. You can also ask to check Apple Mail.")
         }
-        _ = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        _ = try await Desktop.bringForward(url)
         let response = try await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", inboxScript, id, unread ? "unread" : "recent"],
                                      capture: true, timeout: 12, failure: "The macOS Automation request for \(app) failed.")
         switch response {
@@ -31,17 +31,86 @@ enum InboxUnavailable: LocalizedError {
         }
     }
 
-    private static func run(_ path: String, _ args: [String], capture: Bool, timeout: Int, failure: String) async throws -> String {
+    // The script receives a destination over stdin. It returns only positions and browser IDs,
+    // never a list of the user's tabs. Selection is a second call after the takeover checkpoint.
+    static func tab(_ url: URL, site: Bool, browsers: [Step.Browser], selected: String = "") async throws -> String {
+        let input = try JSONSerialization.data(withJSONObject: [
+            "url": url.absoluteString, "site": site, "browsers": browsers.map(\.bundleID), "selected": selected,
+            "active": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+        ])
+        return try await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", tabScript], capture: true,
+                             timeout: 12, failure: "Could not verify the browser tabs. Check Automation permissions.", input: input)
+    }
+
+    static let tabScript = #"""
+    function run() {
+        ObjC.import("Foundation");
+        var bytes = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+        var request = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(bytes, $.NSUTF8StringEncoding));
+        return lookup(JSON.parse(request));
+    }
+    function sameURL(address, requested) {
+        return address === requested || (requested === address + "/" && /^https?:\/\/[^/?#]+$/.test(address));
+    }
+    function lookup(request) {
+        var exact = [], related = [], blocked = false, current = null;
+        for (var b = 0; b < request.browsers.length; b++) {
+            var id = request.browsers[b], safari = id === "com.apple.Safari";
+            var app = Application(id);
+            if (!app.running()) continue;
+            try {
+                var windows = app.windows();
+                for (var w = 0; w < windows.length; w++) {
+                    var win = windows[w], urls = win.tabs.url();
+                    for (var t = 0; t < urls.length; t++) {
+                        var address = urls[t];
+                        if (!address) continue;
+                        var same = sameURL(address, request.url);
+                        if (!same && !(request.site && address.indexOf(request.url) === 0)) continue;
+                        var entry = { id: id, safari: safari, win: win, tab: t, key: [id, win.id(), t].join(":") };
+                        (same ? exact : related).push(entry);
+                        if (request.active === id && w === 0 &&
+                            (safari ? win.currentTab().index() : win.activeTabIndex()) === t + 1) current = entry;
+                    }
+                }
+            } catch (error) { blocked = true; }
+        }
+        var candidates = exact.length ? exact : related;
+        var match = candidates.length === 1 ? candidates[0] : candidates.indexOf(current) >= 0 ? current : null;
+        if (!match) {
+            if (request.selected) return "changed";
+            return candidates.length ? "ambiguous" : blocked ? "denied" : "missing";
+        }
+        if (!request.selected) return match.key;
+        if (request.selected !== match.key) return "changed";
+        var window = match.win, tab = window.tabs[match.tab];
+        var latest = tab.url();
+        if (!latest || !sameURL(latest, request.url) && !(request.site && latest.indexOf(request.url) === 0)) return "changed";
+        if (match.safari && window.miniaturized()) window.miniaturized = false;
+        if (!match.safari && window.minimized()) window.minimized = false;
+        if (match.safari) window.currentTab = tab;
+        else window.activeTabIndex = match.tab + 1;
+        window.index = 1;
+        var focused = match.safari ? window.currentTab() : window.tabs[window.activeTabIndex() - 1];
+        return focused.url() === latest ? match.id : "changed";
+    }
+    """#
+
+    private static func run(_ path: String, _ args: [String], capture: Bool, timeout: Int, failure: String,
+                            input: Data? = nil) async throws -> String {
         try Task.checkCancellation()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = args
-        process.standardInput = FileHandle.nullDevice
+        let pipe = Pipe()
+        process.standardInput = pipe
         process.standardError = FileHandle.nullDevice
         let output = Pipe()
         process.standardOutput = capture ? output : FileHandle.nullDevice
         try process.run()
         defer { if process.isRunning { process.terminate() } }
+        if let input { try pipe.fileHandleForWriting.write(contentsOf: input) }
+        try pipe.fileHandleForWriting.close()
         let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
         while process.isRunning {
             if ContinuousClock.now >= deadline { throw MasterError("Timed out. \(failure)") }

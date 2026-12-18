@@ -69,3 +69,29 @@ test("unrelated app actions cannot become exports or reuse a different app's con
       [{ kind: "operate", target: app.id, goal: text }], text);
   }
 });
+
+test("video exports honor upload age, including informal requests without a named site", async () => {
+  for (const [text, topic, limit] of [
+    ["I want you to open my browser and search for videos about dogs and put the most new ones in Excel spreadsheet", "dogs", undefined],
+    ["Open Safari and search for videos about windsurfing and put the most recent five in Excel", "windsurfing", 5],
+    ["Search YouTube for auroras then put the latest three results in Excel", "auroras", 3],
+    ["Search for the latest five videos about climbing and create a list in Excel", "climbing", 5],
+    ["Search for the 6 newest videos about camping then export them to Excel", "camping", 6],
+    ["Search for the newest videos about jazz and create a spreadsheet in Excel", "jazz", undefined],
+    ["Search YouTube for ceramic art and put the first seven results in Excel sorted by upload date", "ceramic art", 7],
+  ] as const) {
+    const result = await resolveMasterRequest(text, config, [], local, undefined, undefined, apps);
+    const [page, exportStep] = result.steps ?? [];
+    assert.ok(page?.kind === "browser" && exportStep?.kind === "exportLinks", text);
+    assert.equal(new URL(page.target).hostname, "www.youtube.com", text);
+    assert.equal(new URL(page.target).searchParams.get("search_query"), topic);
+    assert.equal(exportStep.rankByDate, true);
+    assert.equal(exportStep.limit, limit);
+    if (text.includes("Safari")) assert.equal(page.browser, "safari");
+    assert.equal(exportStep.target, apps[0].id);
+  }
+  const google = await resolveMasterRequest("Search Google for videos about jazz and put the newest results in Excel", config, [], local, undefined, undefined, apps);
+  assert.ok(!google.steps && google.reply?.includes("YouTube"));
+  const unchanged = await resolveMasterRequest("Search YouTube for latest news and put five results in Excel", config, [], local, undefined, undefined, apps);
+  assert.equal(new URL(unchanged.steps![0].target).searchParams.get("search_query"), "latest news");
+});

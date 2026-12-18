@@ -278,9 +278,9 @@ extension Desktop {
                 if visual { result.excluded.append(try bounds(item)) }
                 continue
             }
-            if role == "AXSecureTextField" { throw PasswordRequired() }
+            if role == "AXSecureTextField" { throw PasswordRequired(field: item) }
             if try attribute(item, kAXSubroleAttribute) as? String == "AXSecureTextField" {
-                throw PasswordRequired()
+                throw PasswordRequired(field: item)
             }
             if browser && ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXLink"].contains(role) { continue }
             if visual && ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) {

@@ -25,16 +25,20 @@ function searchTemplate(steps: Steps, local: boolean): Workflow | undefined {
   if (!url.searchParams.get(key)) return;
   const site = video ? "YouTube" : "Google";
   const ranked = video && output.rankByViews === true;
+  const dated = video && output.rankByDate === true;
+  if (dated && ranked) return;
   const views = video && (ranked || output.includeViews === true);
   const limit = local ? output.limit : undefined;
-  const name = [site, limit, ranked ? "popular" : views ? "views" : "links", app].filter(Boolean).join(" ");
+  const order = dated ? "newest" : ranked ? "popular" : undefined;
+  const name = [site, limit, order, views && !ranked ? "views" : order ? undefined : "links", app].filter(Boolean).join(" ");
   const target = new URL(video ? "https://www.youtube.com/results" : "https://www.google.com/search");
   target.searchParams.set(key, "{{input}}");
   if (ranked) target.searchParams.set("sp", "CAM%3D");
   return { name, aliases: [], steps: [
     { kind: "browser", target: target.href },
     { kind: "exportLinks", target: output.target, goal: "Search " + site + " for {{input}} and export matching links to " + app,
-      ...(limit ? { limit } : {}), ...(views ? { includeViews: true } : {}), ...(ranked ? { rankByViews: true } : {}) },
+      ...(limit ? { limit } : {}), ...(views ? { includeViews: true } : {}), ...(ranked ? { rankByViews: true } : {}),
+      ...(dated ? { rankByDate: true } : {}) },
   ] };
 }
 

@@ -9,7 +9,7 @@ extension Desktop {
         try Self.checkApp(id, url: url)
         guard AXIsProcessTrusted() else { throw MasterError("Grant Bob Master Accessibility access in System Settings.") }
         try Task.checkCancellation()
-        let app = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        let app = try await Self.bringForward(url)
         guard app.bundleIdentifier == id else { throw MasterError("The opened app did not match the request.") }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.15)

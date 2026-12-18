@@ -58,6 +58,13 @@ function loginError(message = "") {
 }
 
 function showLogin() {
+  if (state.initialAction === "bob-master-login" && !document.getElementById("masterSignInGuide")) {
+    const guide = document.createElement("strong");
+    guide.id = "masterSignInGuide";
+    guide.className = "eyebrow";
+    guide.textContent = "Bob Master is paused. Sign in here, then choose Resume in Bob Master.";
+    elements.loginMessage.after(guide);
+  }
   if (!elements.loginDialog.open) elements.loginDialog.showModal();
 }
 
@@ -145,6 +152,11 @@ function applyAuthStatus(status) {
   elements.loginUsernameLabel.hidden = false;
   elements.loginUsernameInput.required = true;
   state.authenticated = status.authenticated;
+  if (state.authenticated && !status.mustChangePassword && !status.needsEmail) {
+    document.getElementById("masterSignInGuide")?.remove();
+    if (state.initialAction === "bob-master-login") state.initialAction = null;
+  }
+  if (!state.authenticated) connectMasterWindow();
   state.username = status.username || "";
   state.accountId = status.accountId || "";
   state.email = status.email || "";
@@ -253,6 +265,7 @@ export async function initializeApplication() {
     savePreferencesInBackground({ activeProjectId: state.activeProjectId, activeSessionPath: state.activeSessionPath, activeSessionId: state.activeSessionId });
   }
   if (state.authenticated) startProjectSyncPolling();
+  connectMasterWindow();
   if (state.authenticated) void showTerminalNoticeOnce();
   if (state.authenticated) void showAdminTransferOffer();
   if (state.authenticated && state.masterDestination) {
@@ -410,3 +423,42 @@ elements.loginBackButton.addEventListener("click", () => {
   elements.loginPasswordInput.focus();
 });
 elements.loginForm.addEventListener("submit", submitLogin);
+
+// Only a visible, signed-in page can accept a desktop command. The server checks the
+// connection is local and revalidates the administrator session for each delivery.
+let masterWindow;
+function connectMasterWindow() {
+  if (!state.authenticated || !state.preferencesLoaded || state.role !== "admin" || document.hidden) {
+    masterWindow?.close();
+    masterWindow = null;
+    return;
+  }
+  if (masterWindow || !navigator.platform.startsWith("Mac") || !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) return;
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  const socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host +
+    "/ws?mode=bob-master" + (standalone ? "&standalone=1" : ""));
+  masterWindow = socket;
+  socket.onclose = event => {
+    if (masterWindow !== socket) return;
+    masterWindow = null;
+    if (event.code !== 1008) setTimeout(connectMasterWindow, 2500);
+  };
+  socket.onmessage = async event => {
+    if (event.data === "ready") return;
+    const { id, step } = JSON.parse(event.data);
+    try {
+      const { openDesktopStep } = await import("./bob-master-navigation.js");
+      if (socket !== masterWindow || socket.readyState !== WebSocket.OPEN) return;
+      if (document.hidden || !state.authenticated || state.role !== "admin") {
+        socket.send("hidden:" + id);
+        return;
+      }
+      socket.send(id);
+      await openDesktopStep(step);
+    } catch (error) { toast.error(error.message); }
+  };
+}
+document.addEventListener("visibilitychange", connectMasterWindow);
+window.addEventListener("focus", () => {
+  if (masterWindow?.readyState === WebSocket.OPEN) masterWindow.send("focus");
+});

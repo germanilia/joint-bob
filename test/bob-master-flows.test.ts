@@ -87,3 +87,18 @@ test("a portable field recipe strips app identity and binds only to a named, per
   assert.ok(!(await ask({ ...settings, allowAllApps: false, allowedApps: [] }, [app])).steps);
   assert.ok(!(await ask(settings, [app, { ...app, id: other.id }])).steps);
 });
+
+test("a learned upload-date search keeps its ordering without retaining the topic", async () => {
+  const excel = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
+  const steps = masterStepsSchema.parse([
+    { kind: "browser", target: "https://www.youtube.com/results?search_query=personal-marker" },
+    { kind: "exportLinks", target: excel.id, goal: "newest five", rankByDate: true, limit: 5 },
+  ]);
+  learnFlow("completed", steps);
+  const memory = flowLibrary(settings);
+  const result = await resolveMasterRequest("Run YouTube 5 newest Excel with pottery", settings, [], local, undefined, undefined, [excel], undefined, undefined, undefined, memory);
+  assert.equal(result.steps?.[0].target, "https://www.youtube.com/results?search_query=pottery");
+  assert.ok(result.steps?.[1].kind === "exportLinks" && result.steps[1].rankByDate && result.steps[1].limit === 5);
+  assert.equal(publicFlow(steps)?.name, "youtube-newest-excel");
+  assert.doesNotMatch(JSON.stringify(publicFlow(steps)), /personal-marker/);
+});

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { api, signIn } from "../dev-nodes.js";
@@ -97,4 +98,52 @@ test("Bob Master routes an authenticated workspace, settings, live questions and
   await page.waitForFunction(() => !document.body.classList.contains("booting"));
   assert.equal(await page.locator("#settingsDialog[open]").count(), 0);
   assert.deepEqual(errors, []);
+});
+
+test("a transcribed destination reaches the already open signed-in window through the real CLI", { timeout: 120_000, skip: process.platform !== "darwin" }, async t => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  const { navigateWindow } = await import("../../src/bob-master/window.js");
+  const command = "I want you to show me the project Internal Assistant in joint Bob";
+  const bridge = (input: object) => JSON.parse(execFileSync(process.execPath, ["--import", "tsx", "src/bob-master/cli.ts"], {
+    encoding: "utf8", input: JSON.stringify(input), timeout: 12_000,
+    env: { ...process.env, HOME: environment.home, JOINT_BOB_DATA_DIR: node.dataDir },
+  }));
+  const plan = bridge({ op: "plan", text: command });
+  const step = plan.steps![0];
+  assert.equal(step.kind, "bob");
+  await page.goto(node.url + "?action=bob-master-login");
+  await page.locator("#loginDialog[open] #masterSignInGuide").waitFor();
+  assert.match(await page.locator("#masterSignInGuide").innerText(), /resume/i);
+  assert.equal(await navigateWindow(node.dataDir, step), "unavailable");
+  const connected = page.waitForEvent("websocket", ws => ws.url().includes("mode=bob-master"))
+    .then(ws => ws.waitForEvent("framereceived", { predicate: frame => frame.payload === "ready" }));
+  await page.locator("#loginUsernameInput").fill(environment.username);
+  await page.locator("#loginPasswordInput").fill(environment.password);
+  await page.locator("#loginSubmitButton").click();
+  await connected;
+  await page.waitForFunction("window.document.body.classList.contains('booting') === false");
+  await page.evaluate(() => { document.body.dataset.originalWindow = "yes"; });
+  await assert.rejects(navigateWindow(node.dataDir, { kind: "open", target: "Some App" }), /not confirmed/);
+  assert.deepEqual(bridge({ op: "navigate", steps: [step] }), { reply: "accepted" });
+  await page.waitForFunction(async () => {
+    const { state } = await import("/app/state.js");
+    return state.projects.find((p: { id: string }) => p.id === state.activeProjectId)?.name === "Internal Assistant";
+  });
+  assert.equal(await page.locator("body").getAttribute("data-original-window"), "yes");
+  assert.equal(page.context().pages().length, 1);
+  assert.equal(await navigateWindow(node.dataDir, { kind: "bob", target: "bob-master-settings" }), "accepted");
+  await page.locator('#settingsDialog[open] #settingsTab-bob-master[aria-selected="true"]').waitFor();
+  const installed = await page.context().newPage();
+  await installed.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
+  const appReady = installed.waitForEvent("websocket", ws => ws.url().includes("standalone=1"))
+    .then(ws => ws.waitForEvent("framereceived", { predicate: frame => frame.payload === "ready" }));
+  await installed.goto(node.url);
+  await appReady;
+  await page.bringToFront();
+  assert.equal(await navigateWindow(node.dataDir, { kind: "bob", target: "navigate", value: "Voice settings" }), "standalone");
+  await installed.locator('#settingsDialog[open] #settingsTab-voice[aria-selected="true"]').waitFor();
+  assert.equal(await page.locator("#settingsTab-bob-master").getAttribute("aria-selected"), "true");
+  await installed.close();
+  await page.goto("about:blank");
+  assert.equal(await navigateWindow(node.dataDir, step), "unavailable");
 });

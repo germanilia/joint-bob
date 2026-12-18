@@ -50,6 +50,7 @@ extension Desktop {
             view.frame = NSRect(x: 20, y: 20 + index * 50, width: 300, height: 32)
             window.contentView!.addSubview(view)
         }
+        NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(300))
     }
@@ -86,7 +87,7 @@ extension Desktop {
         page.setAccessibilityChildren([title, count, privateField, nested, link])
         window.contentView!.addSubview(page)
         let root = AXUIElementCreateApplication(getpid())
-        let password = NSSecureTextField()
+        let password = NSSecureTextField(frame: NSRect(x: 25, y: 40, width: 180, height: 26))
         page.setAccessibilityURL(URL(string: "https://login.example/")!)
         page.addSubview(password)
         page.setAccessibilityChildren([title, password, link])
@@ -94,6 +95,11 @@ extension Desktop {
         var gated = desktop
         gated.handoff = { needsUser in
             if needsUser {
+                let overlays = NSApp.windows.filter { $0.isVisible && $0.identifier?.rawValue == "BobSignInGuide" }
+                precondition(overlays.count == 2 && overlays.allSatisfy { $0.ignoresMouseEvents && !$0.isKeyWindow })
+                let field = self.window.convertToScreen(password.convert(password.bounds, to: nil))
+                precondition(overlays.contains { $0.frame.contains(field) })
+                precondition(overlays.contains { !$0.frame.intersects(field) })
                 signedIn = true
                 password.removeFromSuperview()
                 page.setAccessibilityURL(url)
@@ -107,6 +113,7 @@ extension Desktop {
         let fresh = try await interrupted.observeAfterSignIn { observations += 1; return observations }
         precondition(fresh == 2, "Reused the screen from before mouse takeover")
         let snapshot = try await gated.pageText(root, destination: url)
+        precondition(!NSApp.windows.contains { $0.isVisible && $0.identifier?.rawValue == "BobSignInGuide" })
         precondition(signedIn, "Page read without a password handoff")
         precondition(snapshot?.lines == ["Orchids", "42 results", "Orchid guide"], "Wrong text \(String(describing: snapshot))")
         let wrong = try await desktop.pageText(root, destination: URL(string: "https://unfamiliar.example/search?q=other")!)
@@ -163,6 +170,17 @@ extension Desktop {
         videos.append("3M", address: nil)
         let matching = try await videos.withViews(ranked: true).selectLinks(goal: "top video", count: 1, key: "", bridge: bridge)
         precondition(matching.count == 1 && matching.first?.views == "1,201")
+        var ages = PageExcerpt(resultHost: "www.youtube.com", collectDates: true)
+        ages.append("Older film", address: "https://www.youtube.com/watch?v=older")
+        ages.append("2mo ago", address: nil)
+        ages.append("New film", address: "https://www.youtube.com/watch?v=new")
+        ages.append("53m ago", address: nil)
+        ages.append("Live", address: "https://www.youtube.com/watch?v=live")
+        ages.append("544 watching", address: nil)
+        let recent = try await ages.newestFirst().selectLinks(goal: "newest results", count: 2, key: "", bridge: bridge)
+        precondition(recent.map(\.title) == ["New film", "Older film"])
+        let dated = try LinkWorkbook.write(recent, in: draft.deletingLastPathComponent())
+        print("Dates: \(dated.lastPathComponent)")
         var results = PageExcerpt()
         results.append("Home", address: "https://site.example/")
         for i in 1...12 {
@@ -262,6 +280,16 @@ extension Desktop {
     func verify() async throws {
         try await verifyStreaming()
         try await show()
+        // Reuse our running process with its existing window and unfinished edit.
+        let identifier = Bundle.main.bundleIdentifier!
+        precondition(identifier.hasPrefix("org.fixture.workflow-"))
+        field.stringValue = "unfinished"
+        let again = Step(kind: "open", target: identifier, control: nil, value: nil, ifMissing: nil)
+        let reply = try await desktop.execute(again) { _ in false }
+        precondition(reply.hasPrefix("Switched to") && field.stringValue == "unfinished")
+        let active = try await Desktop.bringForward(Bundle.main.bundleURL)
+        precondition(active.processIdentifier == getpid() && window.isVisible)
+        field.stringValue = ""
         // A stored, exact button name is still unsafe when its subject changed.
         for title in ["Send", "Delete", "Buy"] {
             submit.title = title
@@ -335,7 +363,7 @@ extension Desktop {
 @main struct TestMac {
     @MainActor static func main() {
         let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(.regular)
         Task { @MainActor in
             do { try await Fixture().verify(); exit(0) }
             catch { print(error.localizedDescription); exit(1) }

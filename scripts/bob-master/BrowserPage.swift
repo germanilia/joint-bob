@@ -4,9 +4,11 @@ import ApplicationServices
 
 struct PageExcerpt {
     struct Link {
-        let title: String
+        var title: String
         let url: URL
         var views: String?
+        var uploaded: String?
+        var ageSeconds: Int?
         var viewCount: Double? {
             guard let views else { return nil }
             let units: [Character: Double] = ["K": 1e3, "M": 1e6, "B": 1e9]
@@ -21,7 +23,9 @@ struct PageExcerpt {
     private let resultHost: String?
     private let collectViews: Bool
     private var videoIndices: [String: Int] = [:]
-    init(resultHost: String? = nil, collectViews: Bool = false) {
+    private let collectDates: Bool
+    init(resultHost: String? = nil, collectViews: Bool = false, collectDates: Bool = false) {
+        self.collectDates = collectDates
         self.resultHost = resultHost
         self.collectViews = collectViews
     }
@@ -31,6 +35,31 @@ struct PageExcerpt {
         let explicit = #/(?i)([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?[KMB]?)\s+views?\b/#
         if let count = text.prefixMatch(of: explicit)?.1 { return count.uppercased() }
         return text.wholeMatch(of: #/([0-9]+(?:\.[0-9]+)?[KMB])/#).map { String($0.1) }
+    }
+
+    // Only age metadata, never claims in a linked title. Equal ages retain the page order.
+    private static func uploadAge(_ text: String) -> (String, Int)? {
+        let pattern = #/(?i)(?:[0-9.,KMB]+(?: views?)?\s*[·•]\s*)?(?:streamed |premiered )?(([0-9]{1,5})\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w|months?|mo|years?|y)\s+ago)/#
+        guard let match = text.wholeMatch(of: pattern), let amount = Int(match.2) else { return nil }
+        let unit = match.3.lowercased()
+        let scale: Int
+        switch unit.first {
+        case "s": scale = 1
+        case "m": scale = unit.hasPrefix("mo") ? 2_592_000 : 60
+        case "h": scale = 3600
+        case "d": scale = 86_400
+        case "w": scale = 604_800
+        case "y": scale = 31_536_000
+        default: return nil
+        }
+        return (String(match.1), amount * scale)
+    }
+
+    func newestFirst() -> PageExcerpt {
+        var result = self
+        result.pendingVideo = nil
+        result.links = links.filter { $0.ageSeconds != nil }.sorted { $0.ageSeconds! < $1.ageSeconds! }
+        return result
     }
 
     private func videoID(_ url: URL) -> String? {
@@ -53,16 +82,22 @@ struct PageExcerpt {
 
     mutating func append(_ text: String, address: String?) {
         if lines.count < 120 && text != lines.last { lines.append(text) }
-        if address == nil, let index = pendingVideo, let count = Self.views(in: text) {
-            links[index].views = count
-            pendingVideo = nil
+        if address == nil, let index = pendingVideo {
+            if collectViews, links[index].views == nil { links[index].views = Self.views(in: text) }
+            if collectDates, links[index].uploaded == nil, let (label, seconds) = Self.uploadAge(text) {
+                links[index].uploaded = label
+                links[index].ageSeconds = seconds
+            }
+            if (!collectViews || links[index].views != nil) && (!collectDates || links[index].uploaded != nil) {
+                pendingVideo = nil
+            }
         }
         guard links.count < 120, let address, address.utf8.count <= 4096, let url = URL(string: address),
               ["https", "http"].contains(url.scheme), url.host != nil, url.user == nil, url.password == nil else { return }
         if let resultHost, url.host != resultHost || url.path.hasPrefix("/@") { return }
         pendingVideo = nil
         var duplicate = links.firstIndex { $0.url == url }
-        if collectViews && resultHost == "www.youtube.com" {
+        if (collectViews || collectDates) && resultHost == "www.youtube.com" {
             guard let id = videoID(url), !id.isEmpty else { return }
             duplicate = videoIndices[id]
             if duplicate == nil { videoIndices[id] = links.count }
@@ -70,12 +105,12 @@ struct PageExcerpt {
         // A badge or thumbnail often precedes the title for the same destination.
         if let index = duplicate {
             if text.count > links[index].title.count {
-                links[index] = Link(title: text, url: url, views: links[index].views)
+                links[index].title = text
             }
-            if collectViews && links[index].views == nil { pendingVideo = index }
+            if (collectViews && links[index].views == nil) || (collectDates && links[index].uploaded == nil) { pendingVideo = index }
             return
         }
-        if collectViews { pendingVideo = links.count }
+        if collectViews || collectDates { pendingVideo = links.count }
         links.append(Link(title: text, url: url))
     }
 
@@ -94,7 +129,7 @@ struct PageExcerpt {
         guard !links.isEmpty else { throw MasterError("No links on this page yet.") }
         if let count, links.count < count { throw MasterError("Only \(links.count) links available. Load more results or request fewer.") }
         // YouTube already ranked the search. Titles alone cannot establish view counts.
-        if collectViews && resultHost == "www.youtube.com" {
+        if (collectViews || collectDates) && resultHost == "www.youtube.com" {
             return Array(links.prefix(count ?? 50))
         }
         let response = try await bridge.request(.init(op: "selectLinks", text: goal, plannerKey: key,
@@ -110,11 +145,13 @@ struct PageExcerpt {
 
     static func writeTable(_ links: [Link], in directory: URL) throws -> URL {
         let counted = !links.isEmpty && links.allSatisfy { $0.views != nil }
+        let dated = !links.isEmpty && links.allSatisfy { $0.uploaded != nil }
         let rows = links.map { link in
-            field(link.title) + "," + field(link.url.absoluteString) + (counted ? "," + field(link.views!) : "")
+            let extra = (counted ? "," + field(link.views!) : "") + (dated ? "," + field(link.uploaded!) : "")
+            return field(link.title) + "," + field(link.url.absoluteString) + extra
         }
         let file = directory.appendingPathComponent("Bob Links \(UUID().uuidString.prefix(8)).csv")
-        let csv = "\u{feff}Title,URL" + (counted ? ",Views" : "") + "\r\n" + rows.joined(separator: "\r\n") + "\r\n"
+        let csv = "\u{feff}Title,URL" + (counted ? ",Views" : "") + (dated ? ",Uploaded" : "") + "\r\n" + rows.joined(separator: "\r\n") + "\r\n"
         try Data(csv.utf8).write(to: file, options: .withoutOverwriting)
         return file
     }
@@ -127,13 +164,13 @@ extension Desktop {
     }
 
     // Read one top-level document in tree order. Never inspect frames, field values or browser chrome.
-    func pageText(_ app: AXUIElement, destination: URL, includeViews: Bool = false) async throws -> PageExcerpt? {
+    func pageText(_ app: AXUIElement, destination: URL, includeViews: Bool = false, collectDates: Bool = false) async throws -> PageExcerpt? {
         try await observeAfterSignIn {
-            try await readDocument(app, destination: destination, includeViews: includeViews)
+            try await readDocument(app, destination: destination, includeViews: includeViews, collectDates: collectDates)
         }
     }
 
-    private func readDocument(_ app: AXUIElement, destination: URL, includeViews: Bool) async throws -> PageExcerpt? {
+    private func readDocument(_ app: AXUIElement, destination: URL, includeViews: Bool, collectDates: Bool) async throws -> PageExcerpt? {
         guard let focused = try attribute(app, kAXFocusedWindowAttribute),
               CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
         let window = unsafeBitCast(focused, to: AXUIElement.self)
@@ -141,7 +178,7 @@ extension Desktop {
         var stack = [window], document: AXUIElement?
         // Site searches return items on that site. General web searches can link anywhere.
         let host = Self.searchSite(destination) == "YouTube" ? destination.host : nil
-        var excerpt = PageExcerpt(resultHost: host, collectViews: includeViews)
+        var excerpt = PageExcerpt(resultHost: host, collectViews: includeViews, collectDates: collectDates)
         var requested = false
         for index in 0..<2400 {
             try Task.checkCancellation()
@@ -156,9 +193,9 @@ extension Desktop {
                 document = node
                 stack.removeAll()
             }
-            if role == "AXSecureTextField" { throw PasswordRequired() }
+            if role == "AXSecureTextField" { throw PasswordRequired(field: node) }
             if ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role) {
-                if try attribute(node, kAXSubroleAttribute) as? String == "AXSecureTextField" { throw PasswordRequired() }
+                if try attribute(node, kAXSubroleAttribute) as? String == "AXSecureTextField" { throw PasswordRequired(field: node) }
                 continue
             }
             if requested && ["AXStaticText", "AXHeading", "AXLink"].contains(role) {
@@ -167,7 +204,7 @@ extension Desktop {
                 if let text = label?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
                    text.utf16.count <= 500, !AppControl.sensitive([text]) {
                     let address = role == "AXLink" ? try pageAddress(node) : nil
-                    if includeViews, let address, let url = URL(string: address), host != nil,
+                    if includeViews || collectDates, let address, let url = URL(string: address), host != nil,
                        url.path != "/watch" && !url.path.hasPrefix("/shorts/") { continue }
                     excerpt.append(text, address: address)
                 }
@@ -202,7 +239,14 @@ extension Desktop {
         let delays = [0, 200, 450, 800, 1200]
         for delay in delays {
             try await Task.sleep(for: .milliseconds(delay))
-            if var excerpt = try await pageText(app, destination: url, includeViews: step.includeViews == true) {
+            if var excerpt = try await pageText(app, destination: url, includeViews: step.includeViews == true,
+                                                collectDates: step.rankByDate == true) {
+                if step.rankByDate == true {
+                    excerpt = excerpt.newestFirst()
+                    if excerpt.links.count < (step.limit ?? 1) && delay == delays.last {
+                        throw MasterError("Only \(excerpt.links.count) video results had readable upload ages. No spreadsheet saved.")
+                    }
+                }
                 if step.includeViews == true {
                     excerpt = excerpt.withViews(ranked: step.rankByViews == true)
                     if excerpt.links.count < (step.limit ?? 1) && delay == delays.last {
@@ -234,7 +278,8 @@ extension Desktop {
         } ?? false
         let format = workbook ? "XLSX" : "CSV"
         let preview = links.map { link in
-            link.title + (link.views.map { " · " + $0 + " views" } ?? "") + " · " + link.url.absoluteString
+            let age = link.uploaded.map { " · " + $0 } ?? ""
+            return link.title + age + (link.views.map { " · " + $0 + " views" } ?? "") + " · " + link.url.absoluteString
         }.joined(separator: "\n")
         let consent = Step(kind: "exportLinks", target: target, control: "\(name) · \(format)",
                            value: preview, ifMissing: nil)

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -61,7 +61,8 @@ function choose({ goal, controls, completed }: Snapshot) {
 test("Mac AX workflows on a newly named app with the real CLI, saved route and revalidation",
   { skip: process.platform !== "darwin" }, async () => {
     const dir = await mkdtemp(join(tmpdir(), "master-app-"));
-    const binary = join(dir, "Workflow");
+    const contents = join(dir, "Workflow.app", "Contents");
+    const binary = join(contents, "MacOS", "Workflow");
     const original = masterSettings();
     const calls: Snapshot[] = [];
     const server = createServer(async (req, res) => {
@@ -102,17 +103,29 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
       assert(address && typeof address !== "string");
       const planner = { provider: "ollama", model: "fixture", endpoint: "http://127.0.0.1:" + address.port };
       saveMasterSettings(masterSettingsSchema.parse({ planner }));
+      await mkdir(join(contents, "MacOS"), { recursive: true });
+      await writeFile(join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict>
+        <key>CFBundleExecutable</key><string>Workflow</string>
+        <key>CFBundleName</key><string>Workflow</string>
+        <key>CFBundleIdentifier</key><string>org.fixture.workflow-${process.pid}</string>
+        <key>CFBundlePackageType</key><string>APPL</string>
+        </dict></plist>`);
       const files = ["Desktop", "BrowserPage", "LinkWorkbook", "Bridge", "Interaction", "Visual", "MacActions", "Voice"];
       await promisify(execFile)("xcrun", ["swiftc", "-swift-version", "5", "-parse-as-library", "-o", binary,
         ...files.map(f => "scripts/bob-master/" + f + ".swift"), "test/bob-master-mac.swift"]);
       const { stdout } = await promisify(execFile)(binary,
         [process.execPath, resolve("src/bob-master/cli.ts"), resolveDataDirectory()],
-        { timeout: 45000, env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import tsx"].filter(Boolean).join(" ") } })
-        .catch(error => { throw new Error(error.stdout + error.message); });
+        { timeout: 90_000, env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import tsx"].filter(Boolean).join(" ") } })
+        .catch(error => { throw new Error(error.stdout + error.message + (error.killed ? ' (fixture timed out)' : '')); });
       const filename = /^Workbook: (Bob Links [A-F0-9]+\.xlsx)$/m.exec(stdout)?.[1];
       assert.ok(filename);
       const workbook = join(resolveDataDirectory(), filename);
       const unzip = promisify(execFile);
+      const dated = /^Dates: (Bob Links [A-F0-9]+\.xlsx)$/m.exec(stdout)?.[1];
+      assert.ok(dated);
+      const dates = await unzip("/usr/bin/unzip", ["-p", join(resolveDataDirectory(), dated), "xl/worksheets/sheet1.xml"]);
+      assert.match(dates.stdout, /Uploaded.*New film.*53m ago.*Older film.*2mo ago/s);
       const counted = /^Counts: (Bob Links [A-F0-9]+\.xlsx)$/m.exec(stdout)?.[1];
       assert.ok(counted);
       const result = await unzip("/usr/bin/unzip", ["-p", join(resolveDataDirectory(), counted), "xl/worksheets/sheet1.xml"]);

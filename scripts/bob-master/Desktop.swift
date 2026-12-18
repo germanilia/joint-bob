@@ -23,6 +23,7 @@ struct Step: Codable, Equatable {
     var limit: Int? = nil
     var includeViews: Bool? = nil
     var rankByViews: Bool? = nil
+    var rankByDate: Bool? = nil
     var route: [RouteAction]? = nil
     var unread: Bool? = nil
     var browser: Browser? = nil
@@ -94,7 +95,71 @@ struct SavedApprovals {
     func reset() { defaults.removeObject(forKey: key) }
 }
 
-struct PasswordRequired: Error {}
+struct PasswordRequired: Error {
+    let field: AXUIElement
+}
+
+// No screen capture, keyboard focus or input handling. AX positions use a top-left origin.
+@MainActor final class SignInGuide {
+    private var panels: [NSPanel] = []
+    private func panel(_ frame: CGRect) -> NSPanel {
+        let window = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered, defer: false)
+        window.identifier = .init("BobSignInGuide")
+        window.level = .floating
+        window.hidesOnDeactivate = false
+        window.ignoresMouseEvents = true
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.contentView!.wantsLayer = true
+        window.contentView!.layer!.cornerRadius = 10
+        panels.append(window)
+        return window
+    }
+
+    func show(_ rect: CGRect?) {
+        guard let main = NSScreen.screens.first else { return }
+        let field = rect.map { CGRect(x: $0.minX, y: main.frame.maxY - $0.maxY, width: $0.width, height: $0.height) }
+        let screen = NSScreen.screens.first { screen in field.map { screen.frame.intersects($0) } == true }
+        let area = (screen ?? NSScreen.main ?? main).visibleFrame.insetBy(dx: 16, dy: 16)
+        var origin = CGPoint(x: area.midX - 166, y: area.maxY - 64)
+        if let field, screen != nil {
+            let ring = panel(field.insetBy(dx: -6, dy: -6))
+            ring.contentView!.layer!.borderColor = NSColor.systemTeal.cgColor
+            ring.contentView!.layer!.borderWidth = 3
+            ring.orderFrontRegardless()
+            origin.x = min(area.maxX - 332, max(area.minX, field.midX - 166))
+            let right = field.maxX + 16, left = field.minX - 348
+            if right + 332 <= area.maxX || left >= area.minX {
+                origin.x = right + 332 <= area.maxX ? right : left
+                origin.y = min(area.maxY - 64, max(area.minY, field.midY - 32))
+            } else {
+                origin.y = field.maxY + 80 <= area.maxY ? field.maxY + 16 : field.minY - 80
+            }
+        }
+        let card = panel(CGRect(origin: origin, size: CGSize(width: 332, height: 64)))
+        card.backgroundColor = .clear
+        card.contentView!.layer!.backgroundColor = NSColor(calibratedWhite: 0.12, alpha: 0.97).cgColor
+        card.hasShadow = true
+        let title = NSTextField(labelWithString: "Bob paused · Sign in directly in the app")
+        title.font = .boldSystemFont(ofSize: 14)
+        title.textColor = .systemTeal
+        title.frame = CGRect(x: 14, y: 34, width: 308, height: 20)
+        let note = NSTextField(labelWithString: "After signing in, choose Resume in Bob.")
+        note.font = .systemFont(ofSize: 13)
+        note.textColor = .white
+        note.frame = CGRect(x: 14, y: 10, width: 308, height: 20)
+        card.contentView!.addSubview(title)
+        card.contentView!.addSubview(note)
+        card.orderFrontRegardless()
+    }
+
+    func hide() {
+        for window in panels { window.orderOut(nil) }
+        panels.removeAll()
+    }
+}
 
 @MainActor struct Desktop {
     let bobURL: URL
@@ -103,6 +168,8 @@ struct PasswordRequired: Error {}
     func permits(_ id: String) -> Bool { allowAllApps || allowedApps.contains(id) }
     var readInbox = false
     var useVisibleOutlook = false
+    var chooseTab: (@MainActor (String) async throws -> Bool)?
+    var navigate: (@MainActor (Step) async throws -> String)?
     var handoff: (@MainActor (Bool) async throws -> Bool)?
 
     @discardableResult func checkpoint() async throws -> Bool {
@@ -120,8 +187,11 @@ struct PasswordRequired: Error {}
                 let observation = try await read()
                 if try await checkpoint() { continue }
                 return observation
-            } catch is PasswordRequired {
+            } catch let prompt as PasswordRequired {
                 guard let handoff else { throw MasterError("Sign in to the app before continuing.") }
+                let guide = SignInGuide()
+                guide.show(try? bounds(prompt.field))
+                defer { guide.hide() }
                 _ = try await handoff(true)
             }
         }
@@ -148,13 +218,13 @@ struct PasswordRequired: Error {}
         return url
     }
 
-    func execute(_ step: Step, approve: @MainActor (Step) async -> Bool) async throws -> String {
+    func execute(_ step: Step, reused: (Step.Browser) -> Void = { _ in }, approve: @MainActor (Step) async -> Bool) async throws -> String {
         try await checkpoint()
         switch step.kind {
         case "open":
             return try await open(step.target)
         case "browser":
-            return try await openBrowser(step.target, browser: step.browser)
+            return try await openBrowser(step, reused: reused)
         case "shortcut":
             guard await approve(step) else { throw CancellationError() }
             return try await MacActions.shortcut(step.target)
@@ -174,6 +244,9 @@ struct PasswordRequired: Error {}
                 return try await visibleOutlook(unread: unread, approve: approve)
             }
         case "bob":
+            if let navigate, ["127.0.0.1", "localhost", "[::1]", "::1"].contains(bobURL.host ?? "") {
+                return try await navigate(step)
+            }
             guard NSWorkspace.shared.open(try jointBobLink(step)) else { throw MasterError("Could not open Joint Bob.") }
             return step.target == "navigate" ? "Check Joint Bob for the result or a choice of matches." : "Opened Joint Bob."
         case "press", "set", "expect":
@@ -198,7 +271,66 @@ struct PasswordRequired: Error {}
         return nil
     }
 
-    private func openBrowser(_ target: String, browser: Step.Browser?) async throws -> String {
+    static func sameSite(_ manifest: URL, destination: URL) -> Bool {
+        manifest.scheme == destination.scheme && manifest.host == destination.host && manifest.port == destination.port
+            && destination.path == "/" && destination.query == nil && destination.fragment == nil
+    }
+
+    static func runningWebApps(matching match: (URL) -> Bool) -> [NSRunningApplication] {
+        NSWorkspace.shared.runningApplications.filter { app in
+            guard !app.isTerminated, app.bundleIdentifier?.hasPrefix("com.apple.Safari.WebApp.") == true,
+                  let url = app.bundleURL, let source = Bundle(url: url)?.object(forInfoDictionaryKey: "WKManifestURL") as? String,
+                  let manifest = URL(string: source) else { return false }
+            return match(manifest)
+        }
+    }
+
+    // No tab titles, page text or addresses from other tabs go to a model or call history.
+    private func reusePage(_ url: URL, step: Step) async throws -> Step.Browser? {
+        let site = step.goal == nil && Self.sameSite(url, destination: url)
+        while true {
+            try await checkpoint()
+            let running = NSWorkspace.shared.runningApplications
+            if AXIsProcessTrusted(), let current = NSWorkspace.shared.frontmostApplication,
+               let browser = Step.Browser.allCases.first(where: { $0.bundleID == current.bundleIdentifier }),
+               (step.browser == nil || browser == step.browser), permits(browser.bundleID) {
+                let root = AXUIElementCreateApplication(current.processIdentifier)
+                AXUIElementSetMessagingTimeout(root, 0.15)
+                if let focused = try? attribute(root, kAXFocusedWindowAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID(),
+                   let address = try? attribute(focused as! AXUIElement, kAXDocumentAttribute) as? String,
+                   address == url.absoluteString { return browser }
+            }
+            let browsers = Step.Browser.allCases.filter { browser in
+                browser != .firefox && (step.browser == nil || browser == step.browser) && permits(browser.bundleID)
+                    && running.contains { $0.bundleIdentifier == browser.bundleID && !$0.isTerminated }
+            }
+            if browsers.isEmpty { return nil }
+            let candidate = try await MacActions.tab(url, site: site, browsers: browsers)
+            if try await checkpoint() { continue }
+            if candidate == "missing" { return nil }
+            if candidate == "ambiguous" || candidate == "denied" {
+                let why = candidate == "ambiguous"
+                    ? "Several tabs match. Select the one you want and choose Resume."
+                    : "Bob couldn't check open tabs. Allow browser access under Privacy & Security → Automation and resume, or open a new tab."
+                guard let chooseTab else { throw MasterError(why) }
+                if try await chooseTab(why) { return nil }
+                continue
+            }
+            let selected = try await MacActions.tab(url, site: site, browsers: browsers, selected: candidate)
+            if try await checkpoint() {
+                throw MasterError("Control changed while selecting a tab. Check the selected tab before continuing.")
+            }
+            guard let browser = browsers.first(where: { $0.bundleID == selected }),
+                  let app = running.first(where: { $0.bundleIdentifier == selected }) else {
+                throw MasterError("The browser changed before I could verify the tab. Check it and try again.")
+            }
+            try await Self.activate(app)
+            return browser
+        }
+    }
+
+    private func openBrowser(_ step: Step, reused: (Step.Browser) -> Void) async throws -> String {
+        let target = step.target, browser = step.browser
         let workspace = NSWorkspace.shared
         if target == "default" {
             let app: URL
@@ -210,7 +342,7 @@ struct PasswordRequired: Error {}
                 }
                 app = handler
             }
-            let opened = try await workspace.openApplication(at: app, configuration: .init())
+            let opened = try await Self.bringForward(app)
             try Task.checkCancellation()
             return "Opened \(opened.localizedName ?? "the browser")."
         }
@@ -219,12 +351,24 @@ struct PasswordRequired: Error {}
             throw MasterError("Choose a valid web address.")
         }
         try Task.checkCancellation()
+        if browser == nil && step.goal == nil {
+            let webApps = Self.runningWebApps { Self.sameSite($0, destination: url) }
+            if let match = webApps.first(where: \.isActive) ?? (webApps.count == 1 ? webApps[0] : nil) {
+                try await Self.activate(match)
+                return "Switched to the open web app for \(host)."
+            }
+            if webApps.count > 1 { throw MasterError("Several web apps match. Select the intended window or name a browser.") }
+        }
+        if let existing = try await reusePage(url, step: step) {
+            reused(existing)
+            return "Switched to the open \(host) tab in \(existing.rawValue.capitalized)."
+        }
         let site = Self.searchSite(url)
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQueryItems?
             .first { $0.name == (site == "YouTube" ? "search_query" : "q") }?.value?
             .replacingOccurrences(of: "+", with: " ").removingPercentEncoding
         let action: String
-        if let site, let query { action = "Searched \(site) for “\(query)”" }
+        if let site, let query { action = "Opened a search on \(site) for “\(query)”" }
         else { action = "Opened \(host)" }
         if let browser {
             let app = try browserApplication(browser)
@@ -272,17 +416,68 @@ struct PasswordRequired: Error {}
         return match
     }
 
+    // Resolve again at execution, including on learned workflows. Never relaunch an
+    // existing instance or implicitly select one of several background copies.
+    static func bringForward(_ url: URL) async throws -> NSRunningApplication {
+        try Task.checkCancellation()
+        let path = url.resolvingSymlinksInPath()
+        let matches = NSWorkspace.shared.runningApplications.filter {
+            !$0.isTerminated && $0.bundleURL?.resolvingSymlinksInPath() == path
+        }
+        if let running = matches.first(where: \.isActive) ?? (matches.count == 1 ? matches[0] : nil) {
+            try await activate(running)
+            return running
+        }
+        guard matches.isEmpty else { throw MasterError("Several copies are running. Bring the intended one forward and try again.") }
+        let opened = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        try Task.checkCancellation()
+        guard !opened.isTerminated, opened.bundleURL?.resolvingSymlinksInPath() == path else {
+            throw MasterError("Could not verify the opened application.")
+        }
+        return opened
+    }
+
+    static func activate(_ app: NSRunningApplication) async throws {
+        try Task.checkCancellation()
+        guard !app.isTerminated else { throw MasterError("The app closed. Try again.") }
+        if app.isHidden { app.unhide() }
+        if AXIsProcessTrusted() {
+            let root = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(root, 0.15)
+            var value: CFTypeRef?
+            if AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &value) == .success,
+               let windows = value as? [AXUIElement], windows.count == 1,
+               AXUIElementCopyAttributeValue(windows[0], kAXMinimizedAttribute as CFString, &value) == .success,
+               value as? Bool == true {
+                guard AXUIElementSetAttributeValue(windows[0], kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success
+                else { throw MasterError("Restore the minimized window and try again.") }
+            }
+        }
+        if app.isActive { return }
+        if #available(macOS 14, *), NSApp.isActive {
+            NSApp.yieldActivation(to: app)
+            app.activate(from: .current, options: [])
+        } else {
+            app.activate(options: [])
+        }
+        for _ in 0..<15 {
+            if app.isActive { return }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        throw MasterError("macOS did not bring the existing app forward. Select its window and try again.")
+    }
+
     private func open(_ name: String) async throws -> String {
-        let url = try findApp(name)
-        try Task.checkCancellation()
-        if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleURL?.resolvingSymlinksInPath() == url }) {
-            return "\(name) is already open."
+        let running = NSWorkspace.shared.runningApplications.filter { app in
+            guard !app.isTerminated, let url = app.bundleURL else { return false }
+            return app.bundleIdentifier == name || Self.matches(name, app: url)
         }
-        let app = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
-        try Task.checkCancellation()
-        guard !app.isTerminated, app.bundleURL?.resolvingSymlinksInPath() == url else {
-            throw MasterError("Could not verify that \(name) opened.")
+        if let match = running.first(where: \.isActive) ?? (running.count == 1 ? running[0] : nil) {
+            try await Self.activate(match)
+            return "Switched to \(name)."
         }
+        guard running.isEmpty else { throw MasterError("Several apps match \(name). Bring the intended one forward and try again.") }
+        _ = try await Self.bringForward(findApp(name))
         return "Opened \(name)."
     }
 
@@ -329,7 +524,7 @@ struct PasswordRequired: Error {}
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.microsoft.Outlook") else {
             throw MasterError("Outlook is not installed.")
         }
-        let outlook = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        let outlook = try await Self.bringForward(url)
         try Task.checkCancellation()
         guard outlook.bundleIdentifier == "com.microsoft.Outlook" else { throw MasterError("Could not verify Outlook.") }
         let app = AXUIElementCreateApplication(outlook.processIdentifier)
@@ -413,7 +608,7 @@ struct PasswordRequired: Error {}
             let role = try attribute(element, kAXRoleAttribute) as? String
             guard role != "AXWebArea" else { throw MasterError("Use Joint Bob's managed browser for website actions.") }
             let subrole = try attribute(element, kAXSubroleAttribute) as? String
-            if subrole == "AXSecureTextField" || role == "AXSecureTextField" { throw PasswordRequired() }
+            if subrole == "AXSecureTextField" || role == "AXSecureTextField" { throw PasswordRequired(field: element) }
             let labels = try [kAXTitleAttribute, kAXIdentifierAttribute, kAXDescriptionAttribute].compactMap { try attribute(element, $0) as? String }
             if labels.contains(where: { $0.localizedCaseInsensitiveContains("password") }) { continue }
             var item = labels

@@ -34,7 +34,7 @@ const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("shortcut"), target: label }),
   browserStepSchema,
   desktopTaskSchema,
-  z.strictObject({ kind: z.literal("exportLinks"), target: bundleId, includeViews: z.boolean().optional(), rankByViews: z.boolean().optional(),
+  z.strictObject({ kind: z.literal("exportLinks"), target: bundleId, includeViews: z.boolean().optional(), rankByViews: z.boolean().optional(), rankByDate: z.boolean().optional(),
     limit: z.int().min(1).max(50).optional(), goal: z.string().trim().min(1).max(6000) }),
   z.strictObject({ kind: z.literal("readWindow"), target: bundleId }),
   z.discriminatedUnion("target", [
@@ -119,7 +119,7 @@ export const masterSettingsSchema = z.strictObject({
 });
 export type MasterSettings = z.output<typeof masterSettingsSchema>;
 export const masterStepsSchema = z.array(stepSchema).min(1).max(16);
-type Step = z.output<typeof stepSchema>;
+export type Step = z.output<typeof stepSchema>;
 type Workflow = z.output<typeof workflowSchema>;
 
 export const historySchema = z.array(z.strictObject({
@@ -500,6 +500,7 @@ function namedDestinations(phrase: string, apps: z.infer<typeof desktopAppsSchem
   }));
 }
 
+const newest = /\b(?:newest|latest|most (?:recent|new)|recently (?:uploaded|posted)|(?:sort(?:ed)? |order(?:ed)? )?by (?:upload|publish|release) date)\b/i;
 const resultWords = /\b(links?|results?|videos?|articles?|rows?|them|those|these|urls?)\b/i;
 const tableFormat = /\b(?:spreadsheet|sheet|workbook|table|list|csv)\b/i;
 
@@ -517,12 +518,23 @@ function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, pre
   if (!boundary) return;
   const requested = (action && boundary.index === action.index ? action[1] : text.slice(boundary.index))
     .replace(/,? one (?:link |result )?per row$/i, "");
-  if (!tableFormat.test(requested) && !resultWords.test(requested)) return;
+  if (!tableFormat.test(requested) && !resultWords.test(requested) && !newest.test(requested)) return;
   let source = text.slice(0, boundary.index).trim()
     .replace(/^go to (.+?),? (?:and |then )?search for /i, (match, site) => webAddress(site) ? "search " + site + " for " : match);
   const matches = namedDestinations(requested, apps);
   if (!matches.length && !/\b(in|into|inside|using|to|with)\b/i.test(requested)) return;
   let limit = linkCount(requested);
+  const datePrefix = /\b(?:the )?(?:(\d+|[a-z-]+) )?(?:newest|latest|most (?:recent|new)|recently (?:uploaded|posted)) (?:(\d+|[a-z-]+) )?(?=videos?\b)/i;
+  const date = datePrefix.exec(source);
+  const byDate = newest.test(requested) || Boolean(date);
+  if (date) {
+    const before = date[1] ? linkCount(date[1]) : undefined;
+    const after = date[2] ? linkCount(date[2]) : undefined;
+    limit ??= before ?? after;
+    const prefix = date[1] && before === undefined ? date[1] + " " : "";
+    const modifier = date[2] && after === undefined ? date[2] + " " : "";
+    source = source.replace(datePrefix, prefix + modifier);
+  }
   if (limit === undefined) {
     const prefix = launchBrowser.exec(source) ?? inBrowser.exec(source);
     const offset = prefix?.[0].length ?? 0;
@@ -537,13 +549,27 @@ function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, pre
   if (!steps || (source && (steps.length !== 1 || steps[0].kind !== "browser" || steps[0].target === "default"))) return;
   if (matches.length !== 1) return { reply: "Name one installed app with access in Bob Master settings to open the table." };
   if (!source && (!previous || previous.target === "default")) return { reply: "Open or search a page with Bob first so I can verify its links." };
-  return exportPlan(text, matches[0].id, steps, limit, requested);
+  return exportPlan(text, matches[0].id, steps, limit, requested, byDate);
 }
 
-function exportPlan(text: string, target: string, steps: Step[], limit: number | undefined, requested: string) {
+function exportPlan(text: string, target: string, steps: Step[], limit: number | undefined, requested: string, byDate = newest.test(requested)) {
   const ranked = /\b(?:most (?:popular|viewed|watched)|highest (?:views?|view count)|top .+? by views?)\b/i.test(requested);
   const views = ranked || /\bviews?\b/i.test(requested);
   if (typeof limit === "number" && (limit < 1 || limit > 50)) return { reply: "Choose between 1 and 50 links." };
+  if (byDate) {
+    if (ranked) return { reply: "Choose newest first or highest view count first." };
+    const page = steps[0];
+    const clarify = { reply: "For upload dates, ask me to search YouTube for a topic and export the newest videos." };
+    if (page?.kind !== "browser") return clarify;
+    const url = new URL(page.target);
+    if (url.origin === "https://www.google.com" && url.pathname === "/search") {
+      const words = url.searchParams.get("q");
+      if (!words || !/\bvideos?\b/i.test(words) || /\b(?:google(?! chrome)|the web)\b/i.test(text)) return clarify;
+      const video = new URL("https://www.youtube.com/results");
+      video.searchParams.set("search_query", words.replace(mediaPrefix, ""));
+      page.target = video.href;
+    } else if (url.origin !== "https://www.youtube.com" || url.pathname !== "/results") return clarify;
+  }
   if (ranked && steps[0]?.kind === "browser") {
     const url = new URL(steps[0].target);
     // YouTube canonicalizes the view-count filter with a second level of URL encoding.
@@ -553,7 +579,7 @@ function exportPlan(text: string, target: string, steps: Step[], limit: number |
     }
   }
   return { steps: [...steps, { kind: "exportLinks" as const, target, goal: text, ...(limit ? { limit } : {}),
-    ...(views ? { includeViews: true } : {}), ...(ranked ? { rankByViews: true } : {}) }] };
+    ...(views ? { includeViews: true } : {}), ...(ranked ? { rankByViews: true } : {}), ...(byDate ? { rankByDate: true } : {}) }] };
 }
 
 // For less structured requests the planner may extract literal spans, never an app, URL or action.
