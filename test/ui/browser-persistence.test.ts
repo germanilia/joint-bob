@@ -70,10 +70,18 @@ test("native profiles retain nonextractable IndexedDB keys and isolate two accou
     await assert.rejects(runtime.execute(personal.id, { action: "resumeAgent" }, agent), /human/i);
     await assert.rejects(runtime.execute(personal.id, { action: "resumeAgent" }, { kind: "human", id: "wrong-human" }), /another|owned/i);
     await runtime.execute(personal.id, { action: "resumeAgent" }, { kind: "human", id: "fixture-human" });
-    for (const [index, session] of [personal, work].entries()) {
+    const stopped = await runtime.get(work.id);
+    assert.equal(stopped.state, "interrupted");
+    assert.equal(stopped.restoreOnRestart, false);
+    assert.deepEqual(stopped.tabs, []);
+    assert.equal(requests.filter(url => url === "/").length, 1, "Startup loads only the profile under human control");
+
+    const openedWork = await runtime.create({ ...start, profileId: work.profileId, url: origin });
+    for (const [index, session] of [personal, openedWork].entries()) {
       const restored = await runtime.get(session.id);
-      assert.equal(restored.profileId, session.profileId);
-      assert.notEqual(restored.activePageId, session.activePageId);
+      const previous = [personal, work][index];
+      assert.equal(restored.profileId, previous.profileId);
+      assert.notEqual(restored.activePageId, previous.activePageId);
       const durable: any = await evaluate(session.id, `(async () => ({
         cookie: document.cookie,
         worker: (await navigator.serviceWorker.getRegistration())?.active?.scriptURL,

@@ -277,6 +277,10 @@ export class BrowserRuntime {
           // that would re-hold the profile's one-active-conversation lease and block
           // a conversation that is still allowed to use it.
           if (!this.store.profileUsable(profile.id, this.store.sessionAccess(row))) throw new Error("Browser profile grant was revoked for this conversation");
+          if (!this.store.recoveryHuman(row.id) && !this.store.loginRequest(row.id)) {
+            this.store.finish(row.id, "interrupted", "Browser stopped when the node restarted. Open its saved profile to continue.");
+            return;
+          }
           this.restoredUse.set(row.id, lastUsed.get(row.id)!);
           await this.launchSession(row, row.id, this.store.recovery(row.id));
         } catch (error) {

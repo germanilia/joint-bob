@@ -119,7 +119,7 @@ test("real browser isolates profiles, enforces ownership, streams popups, retain
     assert.equal((await runtime.get(b.id)).state, "running");
     await runtime.close(); runtime = new BrowserRuntime();
     await runtime.ready();
-    assert.equal((await runtime.get(b.id)).state, "running", "Running native profiles restore automatically on restart");
+    assert.equal((await runtime.get(b.id)).state, "interrupted", "Ordinary browsers stay stopped after restart");
     assert.equal(await readFile((await runtime.download(a.id, download.id)).path, "utf8"), "download-proof");
     const restored = await runtime.create({ ...start, profileId: profile.id });
     assert.equal(await runtime.execute(restored.id, { action: "evaluate", expression: "localStorage.getItem('login')" }, agent), "saved-login");

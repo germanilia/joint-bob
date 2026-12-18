@@ -53,6 +53,8 @@ function mockChrome(t: TestContext, failures: { launch?: (directory: string) => 
 const capability = async () => ({ supported: true, available: true, executable: process.execPath, reason: null });
 const identity = () => ({ projectId: randomUUID(), conversationId: randomUUID(), appNodeId: randomUUID(), engine: "pi" as const });
 const agent = { kind: "agent" as const };
+const controller = { kind: "human" as const, id: "restart-fixture" };
+const requestLogin = { action: "requestLogin" as const, expectedOrigin: "https://example.com", readySelector: "#ready" };
 
 test("native profiles isolate accounts, enforce leases, rename in place and delete only ended profile", async t => {
   const launches = mockChrome(t);
@@ -240,6 +242,7 @@ test("startup skips restore for a session that became stale while the node was d
   let runtime = new BrowserRuntime({ capability, idleTimeoutMs: 10_000 });
   try {
     const first = await runtime.create({ ...start, profileName: "Offline idle" });
+    await runtime.execute(first.id, { action: "takeControl" }, controller);
     await runtime.close();
     await delay(30);
 
@@ -257,7 +260,31 @@ test("startup skips restore for a session that became stale while the node was d
   } finally { await runtime.close(); }
 });
 
-test("a restart reopens a browser but does not count as using it: idle time runs from the last use", async t => {
+test("restart leaves an ordinary browser stopped and releases its saved profile for another conversation", async t => {
+  const launches = mockChrome(t);
+  const start = identity();
+  const other = { ...start, conversationId: randomUUID() };
+  let runtime = new BrowserRuntime({ capability });
+  try {
+    const session = await runtime.create({ ...start, url: "https://example.com" });
+    runtime.grantProfileAccess(session.profileId!, { scope: "conversation", projectId: other.projectId, conversationId: other.conversationId });
+    await runtime.close();
+
+    runtime = new BrowserRuntime({ capability });
+    await runtime.ready();
+    const stopped = await runtime.get(session.id);
+    assert.equal(stopped.state, "interrupted");
+    assert.equal(stopped.restoreOnRestart, false);
+    assert.deepEqual(stopped.tabs, []);
+    assert.equal(launches.length, 1, "Startup must not launch Chromium for this session");
+
+    const reopened = await runtime.create({ ...other, profileId: session.profileId, url: "https://example.com" });
+    assert.equal(reopened.state, "running");
+    assert.equal(launches[1].directory, launches[0].directory, "Explicit open uses the same login data");
+  } finally { await runtime.close(); }
+});
+
+test("restoring a human-controlled browser does not count as using it: idle time runs from the last use", async t => {
   // 2026-12-12: each restart counted as use, so with releases more often than the idle limit, four Chromes
   // nobody had used for 6–22 hours stayed open on the Mac.
   const launches = mockChrome(t);
@@ -266,6 +293,7 @@ test("a restart reopens a browser but does not count as using it: idle time runs
   let runtime = new BrowserRuntime({ capability, idleTimeoutMs });
   try {
     const first = await runtime.create({ ...start, profileName: "Restarted often" });
+    await runtime.execute(first.id, { action: "takeControl" }, controller);
     const usedAt = Date.now();
     await delay(600);
     await runtime.close();
@@ -282,17 +310,18 @@ test("a restart reopens a browser but does not count as using it: idle time runs
 
     // Used after a restart, it stays open for a full limit after that use, across another restart.
     const second = await runtime.create({ ...start, profileId: first.profileId });
+    await runtime.execute(second.id, { action: "takeControl" }, controller);
     await runtime.close();
     runtime = new BrowserRuntime({ capability, idleTimeoutMs });
     await runtime.ready();
-    await runtime.execute(second.id, { action: "newTab", url: "https://example.com/" }, agent);
+    await runtime.execute(second.id, { action: "newTab", url: "https://example.com/" }, controller);
     await delay(500);
     assert.equal((await runtime.get(second.id)).state, "running", "used half a limit ago");
     await runtime.close();
     runtime = new BrowserRuntime({ capability, idleTimeoutMs });
     await runtime.ready();
     assert.equal((await runtime.get(second.id)).state, "running", "a restart within the limit reopens it");
-    await runtime.execute(second.id, { action: "close" }, agent);
+    await runtime.execute(second.id, { action: "close" }, controller);
   } finally { await runtime.close(); }
 });
 
@@ -348,8 +377,10 @@ test("legacy encrypted snapshot imports once and fresh native auth is never over
     await runtime.close();
     runtime = new BrowserRuntime({ capability });
     await runtime.ready();
+    assert.equal(launches.length, 1);
+    const reopened = await runtime.create({ ...start, profileId: session.profileId });
     assert.deepEqual(launches[1].imports, []);
-    await runtime.execute(session.id, { action: "close" }, agent);
+    await runtime.execute(reopened.id, { action: "close" }, agent);
   } finally { await runtime.close(); }
 });
 
@@ -359,8 +390,10 @@ test("failed restore stays visible without retry loops or blocking another accou
   const start = identity();
   let runtime = new BrowserRuntime({ capability });
   try {
-    const a = await runtime.create({ ...start, profileName: "A" });
+    const a = await runtime.create({ ...start, profileName: "A", url: requestLogin.expectedOrigin });
     const b = await runtime.create({ ...start, profileName: "B" });
+    await runtime.execute(a.id, requestLogin, agent);
+    await runtime.execute(b.id, { action: "takeControl" }, controller);
     await runtime.close();
     failedProfile = a.profileId;
     runtime = new BrowserRuntime({ capability });
@@ -374,8 +407,9 @@ test("failed restore stays visible without retry loops or blocking another accou
     assert.equal(launches.length, 3, "Repeated reads must not retry failed recovery");
     failedProfile = undefined;
     assert.equal((await runtime.create({ ...start, profileId: a.profileId })).id, a.id, "Explicit start retries the failed session");
-    await runtime.execute(a.id, { action: "close" }, agent);
-    await runtime.execute(b.id, { action: "close" }, agent);
+    await runtime.execute(a.id, { action: "takeControl" }, controller);
+    await runtime.execute(a.id, { action: "close" }, controller);
+    await runtime.execute(b.id, { action: "close" }, controller);
   } finally { await runtime.close(); }
 });
 
@@ -523,6 +557,7 @@ test("unexpected context close preserves recovery intent and safe origins", asyn
     const first = await runtime.create({ ...identity(), url: "https://example.com/callback?code=fixture" });
     await runtime.execute(first.id, { action: "newTab", url: "https://work.example/inbox" }, agent);
     await runtime.execute(first.id, { action: "selectTab", pageId: first.activePageId! }, agent);
+    await runtime.execute(first.id, { action: "takeControl" }, controller);
     await launches[0].context.close();
     await runtime.close();
     const store = new BrowserStore();
@@ -535,7 +570,7 @@ test("unexpected context close preserves recovery intent and safe origins", asyn
     const restored = await runtime.get(first.id);
     assert.deepEqual(restored.tabs.map(tab => tab.url), ["https://example.com", "https://work.example"]);
     assert.equal(restored.activePageId, restored.tabs[0].id);
-    await runtime.execute(first.id, { action: "close" }, agent);
+    await runtime.execute(first.id, { action: "close" }, controller);
   } finally { await runtime.close(); }
 });
 
@@ -545,12 +580,13 @@ test("persistent startup never passes through zero tabs", async t => {
   try {
     const first = await runtime.create({ ...identity(), url: "https://example.com/transaction?fixture=1" });
     assert.equal(first.tabs.length, 1);
+    await runtime.execute(first.id, { action: "takeControl" }, controller);
     await runtime.close();
     runtime = new BrowserRuntime({ capability });
     await runtime.ready();
     assert.deepEqual((await runtime.get(first.id)).tabs.map(tab => tab.url), ["https://example.com"]);
     assert.equal(launches.length, 2);
-    await runtime.execute(first.id, { action: "close" }, agent);
+    await runtime.execute(first.id, { action: "close" }, controller);
   } finally { await runtime.close(); }
 });
 
@@ -560,11 +596,12 @@ test("failed recovery can be ended by agent unless paused, or by authenticated h
   const start = identity();
   let runtime = new BrowserRuntime({ capability });
   try {
-    const a = await runtime.create({ ...start, profileName: "Agent" });
+    const a = await runtime.create({ ...start, profileName: "Agent", url: requestLogin.expectedOrigin });
     const h = await runtime.create({ ...start, profileName: "Human" });
     await runtime.execute(h.id, { action: "takeControl" }, { kind: "human", id: "old-human" });
     await assert.rejects(runtime.execute(h.id, { action: "close" }, { kind: "human", id: "new-human" }), /another human/);
     await assert.rejects(runtime.execute(h.id, { action: "close" }, agent), /human control/);
+    await runtime.execute(a.id, requestLogin, agent);
     await runtime.close(); fail = true;
     runtime = new BrowserRuntime({ capability });
     await runtime.ready();
@@ -661,32 +698,32 @@ for (const action of ["metadata", "end", "shutdown"] as const) {
       ready = runtime.ready();
       await entered.promise;
       if (action === "metadata") {
-        await settles(healthyReady.promise, "healthy restoration");
+        const reopened = await settles(runtime.create({ ...start, profileId: healthy.profileId }), "healthy start");
+        await settles(healthyReady.promise, "healthy start page");
         assert.equal((await settles(runtime.get(slow.id), "get")).owner, "human");
         await assert.rejects(runtime.execute(slow.id, { action: "newTab" }, { kind: "human", id: "controller" }), /still restoring/, "Page mutations must not race the same profile's restoration");
-        assert.equal((await settles(runtime.list(start), "list")).length, 2);
+        assert.equal((await settles(runtime.list(start), "list")).length, 3);
         assert.equal((await settles(runtime.profiles(start.projectId), "profiles")).length, 2);
-        assert.equal((await settles(runtime.create({ ...start, profileId: healthy.profileId }), "healthy start")).id, healthy.id);
-        await settles(runtime.execute(healthy.id, { action: "saveProfile", label: "Still usable" }, agent), "healthy command");
+        await settles(runtime.execute(reopened.id, { action: "saveProfile", label: "Still usable" }, agent), "healthy command");
         const page = launches.findLast(item => path.basename(item.directory) === healthy.profileId)!.context.pages()[0];
         let accepted = 0;
         const dialog = () => ({ type: () => "confirm", message: () => "fixture", defaultValue: () => "", accept: async () => { accepted++; } });
         page.emit("dialog", dialog());
-        const response = runtime.execute(healthy.id, { action: "dialog", accept: true }, agent);
+        const response = runtime.execute(reopened.id, { action: "dialog", accept: true }, agent);
         page.emit("dialog", dialog());
         await settles(response, "dialog admission");
         assert.equal(accepted, 1);
-        assert.notEqual((await runtime.get(healthy.id)).dialog, null);
+        assert.notEqual((await runtime.get(reopened.id)).dialog, null);
         const messages: any[] = [];
         const viewer = Object.assign(new EventEmitter(), { readyState: 1, bufferedAmount: 0, send: (value: string) => messages.push(JSON.parse(value)), close: () => {} });
-        await settles(runtime.attachViewer(healthy.id, viewer as unknown as WebSocket, agent), "viewer attachment");
-        assert.equal(messages.find(item => item.type === "browserState").session.id, healthy.id);
+        await settles(runtime.attachViewer(reopened.id, viewer as unknown as WebSocket, agent), "viewer attachment");
+        assert.equal(messages.find(item => item.type === "browserState").session.id, reopened.id);
         const downloadId = randomUUID();
-        const directory = path.join(resolveDataDirectory(), "browser", healthy.id, "downloads");
+        const directory = path.join(resolveDataDirectory(), "browser", reopened.id, "downloads");
         await mkdir(directory, { recursive: true });
         await writeFile(path.join(directory, downloadId), "download fixture");
-        store.saveDownload(healthy.id, { id: downloadId, name: "fixture.txt", ready: true });
-        assert.deepEqual(await settles(runtime.download(healthy.id, downloadId), "download"), { path: path.join(directory, downloadId), name: "fixture.txt" });
+        store.saveDownload(reopened.id, { id: downloadId, name: "fixture.txt", ready: true });
+        assert.deepEqual(await settles(runtime.download(reopened.id, downloadId), "download"), { path: path.join(directory, downloadId), name: "fixture.txt" });
       } else if (action === "end") {
         await assert.rejects(settles(runtime.execute(slow.id, { action: "close" }, agent), "agent End"), /human control/);
         const ending = runtime.execute(slow.id, { action: "close" }, { kind: "human", id: "controller" });
@@ -722,8 +759,10 @@ test("a failed profile can retry while another profile is still restoring", asyn
   const failing = store.createProfile(start.projectId, "Retry");
   const slow = store.createProfile(start.projectId, "Slow");
   for (const profile of [failing, slow]) store.grantProfileAccess(profile.id, { scope: "conversation", projectId: start.projectId, conversationId: start.conversationId });
-  const failedRow = store.create({ ...start, profileId: failing.id });
-  store.create({ ...start, profileId: slow.id, url: "https://slow.example" });
+  const failedRow = store.create({ ...start, profileId: failing.id, url: requestLogin.expectedOrigin });
+  const slowRow = store.create({ ...start, profileId: slow.id, url: "https://slow.example" });
+  store.setLoginRequest(failedRow.id, { ...requestLogin, id: randomUUID(), label: "Fixture login", loginSelector: null });
+  store.checkpoint(slowRow.id, { origins: ["https://slow.example"], activeIndex: 0, human: controller.id });
   const entered = gate(), release = gate();
   const launch = chromium.launchPersistentContext;
   t.mock.method(chromium, "launchPersistentContext", async (...args: Parameters<typeof launch>) => {
@@ -863,6 +902,7 @@ test("control changes during recovery survive shutdown without replacing saved o
   const profile = store.createProfile(start.projectId, "Restoring control");
   store.grantProfileAccess(profile.id, { scope: "conversation", projectId: start.projectId, conversationId: start.conversationId });
   const row = store.create({ ...start, profileId: profile.id, url: "https://example.com" });
+  store.setLoginRequest(row.id, { ...requestLogin, id: randomUUID(), label: "Fixture login", loginSelector: null });
   const entered = gate();
   const release = gate();
   const launch = chromium.launchPersistentContext;
