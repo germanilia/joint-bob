@@ -1798,6 +1798,10 @@ import UniformTypeIdentifiers
         defer { try? FileManager.default.removeItem(at: script) }
         let fixture = #"""
         read -r input || :
+        # An app such as Preview or an earlier request must not select the review shortcut.
+        case "$input" in
+          *'"op":"plan"'*) input=$(printf '%s' "$input" | /usr/bin/plutil -extract text raw -o - -) || exit 1 ;;
+        esac
         case "$input" in
           *Queue*) sleep 0.4; reply=accepted ;;
           *navigate*) reply=unavailable ;;
