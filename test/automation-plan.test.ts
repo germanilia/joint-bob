@@ -446,3 +446,30 @@ test("release reviews include plain titles from matching deployment headers and 
   assert.doesNotMatch(evidence, /private|example.org|Merge pull request/i);
   assert.doesNotMatch(triggerEvidence(JSON.stringify({ ...event, baseline: sha })), /Reload|handovers/);
 });
+
+test("review evidence identifies the triggering action and exact PR revision without copying free text", () => {
+  const event = {
+    action: "synchronize", pull_request: { number: 42, head: { sha: "a".repeat(40) },
+      base: { ref: "private-branch" }, title: "private-title" },
+  };
+  const evidence = triggerEvidence(JSON.stringify(event));
+  assert.match(evidence, /"action":"synchronize"/);
+  assert.match(evidence, /"pullRequest":42/);
+  assert.match(evidence, /"baseIsMain":false/);
+  assert.ok(evidence.includes("a".repeat(40)));
+  assert.doesNotMatch(evidence, /private/);
+  const invalid = triggerEvidence(JSON.stringify({ action: "private", pull_request: { number: -5, head: { sha: "private" } } }));
+  assert.doesNotMatch(invalid, /private|pullRequest/);
+});
+
+test("GitHub issue comment routing facts keep the event distinct from its untrusted content", () => {
+  const evidence = triggerEvidence(JSON.stringify({ action: "created",
+    issue: { number: 12, state: "open", pull_request: { url: "private-url" }, body: "private-issue" },
+    comment: { user: { type: "Bot", login: "private-login" }, body: "private-comment" },
+  }));
+  assert.match(evidence, /"action":"created"/);
+  assert.match(evidence, /"issue":12/);
+  assert.match(evidence, /"onPullRequest":true/);
+  assert.match(evidence, /"commentByBot":true/);
+  assert.doesNotMatch(evidence, /private/);
+});

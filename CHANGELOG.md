@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.378.53 — 2026-12-18
+
+- Scheduled tasks and webhooks keep their original instructions when a long run resumes after a restart. The agent can check what already happened before continuing.
+- Automation checks now include the GitHub event, pull request number and commit when available. Issue comments are distinguished from review decisions without exposing comment text.
+
 ## 2.378.52 — 2026-12-18
 
 - Press Control–Option–R to record through pauses, press it again to review the transcript, then press Return to run it. Bob shows Paused during mouse takeover and keeps incoming audio between conversation turns.

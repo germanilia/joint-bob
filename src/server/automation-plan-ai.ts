@@ -302,8 +302,19 @@ function webhookFacts(text: string): string {
   if (Object.getPrototypeOf(data) !== Object.prototype) return "";
   const workflow = data.workflow_run;
   if ([workflow, data.pull_request].some(item => item && Object.getPrototypeOf(item) !== Object.prototype)) return "";
+  const pr = data.pull_request;
+  const issue = data.issue;
+  const actions = ["created", "edited", "reopened", "opened", "closed", "labeled", "unlabeled", "submitted", "synchronize", "ready_for_review", "completed"];
   const facts = {
-    action: workflow && data.action === "completed" ? "completed" : undefined,
+    action: actions.includes(data.action) ? data.action : undefined,
+    pullRequest: Number.isSafeInteger(pr?.number) && pr.number > 0 ? pr.number : undefined,
+    headSha: typeof pr?.head?.sha === "string" && /^[a-f0-9]{40}$/i.test(pr.head.sha) ? pr.head.sha : undefined,
+    baseIsMain: typeof pr?.base?.ref === "string" ? pr.base.ref === "main" : undefined,
+    issue: Number.isSafeInteger(issue?.number) && issue.number > 0 ? issue.number : undefined,
+    issueState: ["open", "closed"].includes(issue?.state) ? issue.state : undefined,
+    onPullRequest: issue?.pull_request ? true : issue && !truncated ? false : undefined,
+    commentByBot: ["Bot", "User"].includes(data.comment?.user?.type) ? data.comment.user.type === "Bot" : undefined,
+    reviewState: ["approved", "changes_requested", "commented"].includes(data.review?.state) ? data.review.state : undefined,
     workflow: typeof workflow?.name === "string" && /^[A-Za-z0-9][A-Za-z0-9 ./_()-]{0,99}$/.test(workflow.name)
       ? maskLogText(workflow.name) : undefined,
     conclusion: ["cancelled", "success", "failure", "skipped", "timed_out", "neutral", "action_required", "startup_failure", "stale"].includes(workflow?.conclusion) ? workflow.conclusion : undefined,

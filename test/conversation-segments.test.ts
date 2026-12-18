@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import WebSocket from "ws";
+import { signInPiApp } from "./queued-prompt-harness.js";
 
 function cookieFrom(response: Response): string {
   const cookie = response.headers.get("set-cookie");
@@ -129,6 +130,7 @@ test("a harness switch keeps one conversation with embedded, ordered segments", 
     };
 
     // One Pi turn, then switch to Claude and run one stubbed Claude turn.
+    await signInPiApp({ openai: { type: "api_key", key: "fixture-only" } });
     const pi = await openSocket(piTranscriptPath);
     pi.socket.send(JSON.stringify({ type: "prompt", message: "hello pi" }));
     await waitFor(pi.messages, () => pi.messages.some((message) => message.type === "textDelta" && message.text === "stubbed response"));
