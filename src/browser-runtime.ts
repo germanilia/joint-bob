@@ -225,6 +225,7 @@ export class BrowserRuntime {
   private frameId = 0;
   private readonly viewerRemote = new WeakMap<WebSocket, boolean>();
   private readonly requestedOrigins = new WeakMap<Page, string>();
+  private readonly returnedLoginPages = new WeakSet<Page>();
   private readonly root = path.join(resolveDataDirectory(), "browser");
   private initialization?: Promise<void>;
   private readonly recoveries = new Map<string, Promise<void>>();
@@ -908,23 +909,23 @@ export class BrowserRuntime {
 
   private async completeLogin(session: LiveSession, command: Extract<BrowserCommand, { action: "completeLogin" }>, actor: BrowserActor): Promise<BrowserSessionView> {
     const request = this.store.loginRequest(session.id);
-    const page = this.page(session);
-    const human = actor.kind === "human" ? actor.id : "";
-    const epoch = session.loginVerificationEpoch;
-    const url = page.url();
-    const valid = () => this.sessions.get(session.id) === session && !session.stopped && session.loginVerificationEpoch === epoch && session.activePageId === command.expectedPageId && session.pages.get(command.expectedPageId) === page && page.url() === url && this.store.loginRequest(session.id)?.id === command.requestId && session.human === human;
-    const fail = (next = "") => { throw new Error(`Login could not be verified; browser remains paused.${next ? ` ${next}` : ""}`); };
-    if (!request || request.id !== command.requestId || session.activePageId !== command.expectedPageId) return fail();
-    const location = new URL(url);
-    // Salesforce Developer sign-in lands on the org's own Lightning hostname.
-    const salesforceLanding = request.expectedOrigin === "https://developer.salesforce.com"
-      && location.protocol === "https:" && !location.port && location.hostname.endsWith(".lightning.force.com");
-    const allowedOrigin = location.origin === request.expectedOrigin
-      || (request.automatic && (location.origin === request.returnOrigin || salesforceLanding));
-    if (!allowedOrigin) {
-      return fail("Return to the sign-in website or the page it sent you back to, then choose Done.");
-    }
+    if (!request || request.id !== command.requestId) throw new Error("Browser login request changed");
     if (request.automatic) {
+      const fail = (next = "") => { throw new Error(`Login could not be verified; browser remains paused.${next ? ` ${next}` : ""}`); };
+      const pageId = command.expectedPageId;
+      if (!pageId || session.activePageId !== pageId) return fail();
+      const page = this.page(session);
+      const human = actor.kind === "human" ? actor.id : "";
+      const epoch = session.loginVerificationEpoch;
+      const url = page.url();
+      const valid = () => this.sessions.get(session.id) === session && !session.stopped && session.loginVerificationEpoch === epoch && session.activePageId === pageId && session.pages.get(pageId) === page && page.url() === url && this.store.loginRequest(session.id)?.id === request.id && session.human === human;
+      const location = new URL(url);
+      // Salesforce Developer sign-in lands on the org's own Lightning hostname.
+      const salesforceLanding = request.expectedOrigin === "https://developer.salesforce.com"
+        && location.protocol === "https:" && !location.port && location.hostname.endsWith(".lightning.force.com");
+      if (location.origin !== request.expectedOrigin && location.origin !== request.returnOrigin && !salesforceLanding) {
+        return fail("Return to the sign-in website or the page it sent you back to, then choose Done.");
+      }
       let observation: Awaited<ReturnType<typeof detectBrowserLogin>>;
       let ready: boolean;
       let documentReady: boolean;
@@ -939,9 +940,12 @@ export class BrowserRuntime {
       if (observation === "challenge") return fail("Finish the website’s verification challenge, then choose Done.");
       if (observation === "credentials") return fail("Finish signing in to the website, then choose Done.");
       if (!ready || !documentReady) return fail("Wait for the website to finish loading and show the signed-in page, then choose Done.");
+      this.store.recordHumanLogin(session.profileId);
+    } else {
+      // Returning control lets the agent inspect this page without reopening the same handoff.
+      const page = session.activePageId && session.pages.get(session.activePageId);
+      if (page) this.returnedLoginPages.add(page);
     }
-    if (!valid()) return fail();
-    this.store.recordHumanLogin(session.profileId);
     this.store.setLoginRequest(session.id, null);
     session.cancelViewerDrag?.();
     session.loginVerificationEpoch++;
@@ -1028,6 +1032,7 @@ export class BrowserRuntime {
     page.on("dialog", dialog => { session.dialog = { id: randomUUID(), pageId: id, page, dialog }; session.dialogSignal?.(); this.broadcastState(session); });
     page.on("framenavigated", frame => {
       if (frame !== page.mainFrame()) return;
+      this.returnedLoginPages.delete(page);
       const url = new URL(page.url());
       if (url.protocol === "http:" || url.protocol === "https:") this.store.recordSites(session.profileId, [url.origin]);
       if (session.activePageId === id) session.cancelViewerDrag?.();
@@ -1069,7 +1074,7 @@ export class BrowserRuntime {
     if (session.loginDetection || session.stopped || session.restoring || session.human || this.store.loginRequest(session.id) || !session.activePageId) return;
     const pageId = session.activePageId;
     const page = session.pages.get(pageId);
-    if (!page) return;
+    if (!page || this.returnedLoginPages.has(page)) return;
     let current: URL;
     try { current = new URL(page.url()); } catch { return; }
     if (!["http:", "https:"].includes(current.protocol)) return;
