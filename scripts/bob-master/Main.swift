@@ -8,7 +8,9 @@ import UniformTypeIdentifiers
 @MainActor final class MasterModel: ObservableObject {
     @Published var draft = ""
     @Published var result = ""
-    @Published var status = "Ready"
+    @Published var status = "Ready" {
+        didSet { if status != oldValue { flow.note("status", status) } }
+    }
     @Published var hotKeyWarning = ""
     @Published var permissionStatus = ""
     @Published private(set) var accessibilityAllowed = false
@@ -17,6 +19,7 @@ import UniformTypeIdentifiers
     @Published private(set) var needsJointBob = false
     @Published private(set) var needsAccessibility = false
     @Published var recording = false
+    @Published private(set) var reviewingVoice = false
     @Published var openingMic = false
     @Published var conversation = false
     @Published var audioLevel: Float = 0
@@ -24,7 +27,13 @@ import UniformTypeIdentifiers
     @Published var typing = false
     @Published var muted = false
     @Published var busy = false
-    @Published private(set) var pauseReason: String?
+    @Published private(set) var pauseReason: String? {
+        didSet {
+            guard pauseReason != oldValue else { return }
+            if let oldValue { flow.note("pause", oldValue, since: pauseStart) }
+            pauseStart = Date()
+        }
+    }
     @Published var pending: Step?
     @Published var voiceEnabled = false
     @Published var workflowName = ""
@@ -54,21 +63,52 @@ import UniformTypeIdentifiers
     private var playbackTask: Task<Void, Never>?
     private var spokenReply = ""
     private var callId = UUID()
-    private let microphone = Microphone()
+    private let microphone: VoiceSource
     private var micWatch: Task<Void, Never>?
     private var micMonitor = MicMonitor()
     private var micStart = ContinuousClock.now
     private var micAttempt = UUID()
     private var recognitionRetried = false
     private var silentSeconds = 0.0
+    // On-device dictation: one recognizer hears the whole microphone session.
+    private var heard = TurnText()
+    private var activity = SpeechActivity()
+    private var streamSeconds = 0.0
+    private var sinceWords = 0.0
+    private var heardOverBob = false
+    private var audibleMark = 0.0
+    private var replyEnds = 0.0
+    // The request in progress, for words that carry it on.
+    private var sentText = ""
+    private var sinceSent = 0.0
+    private var acted = false
+    private var later = ""
+    // The words Bob asked the built-in rules about before the pause was over, that question while it is open,
+    // and what they made of the words.
+    private var probed = ""
+    private var probe: Task<Void, Never>?
+    // What the quick plan made of some words while the person might still speak, and when it began and was ready.
+    typealias Planned = (plan: MasterResponse, began: Date, ready: Date)
+    private var ahead: (words: String, plan: Planned)?
+    // The request sent last started before the pause was over.
+    private var ranEarly = false
+    private var echoCancelled = false
+    private var echoFailed = false
+    // What happens to each request, for the flow view in Joint Bob.
+    private var flow = FlowLog()
+    private var pauseStart = Date()
+    private var askedAt = Date()
+    var inWindow = false
+    private var mouseMoves: [Date] = []
     private let speaker = AVSpeechSynthesizer()
     private let bridge: MasterBridge
     private let approvals: SavedApprovals
     private let bobURL: URL
     var onConfig: ((MasterConfig) -> Void)?
 
-    init(bridge: MasterBridge, bobURL: URL) {
+    init(bridge: MasterBridge, bobURL: URL, microphone: VoiceSource = Microphone()) {
         self.bridge = bridge
+        self.microphone = microphone
         approvals = SavedApprovals(defaults: .standard, directory: bridge.dataDirectory)
         self.bobURL = bobURL
     }
@@ -129,7 +169,7 @@ import UniformTypeIdentifiers
         return String(match.1)
     }
 
-    func send() {
+    func send(planned: Planned? = nil) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, turn == nil else { return }
         guard text.count <= 4_000 else { status = "Use 4,000 characters or fewer."; return }
@@ -152,7 +192,12 @@ import UniformTypeIdentifiers
         result = ""
         busy = true
         status = "Working…"
-        turn = Task { await handle(text) }
+        sentText = text
+        sinceSent = 0
+        acted = false
+        ranEarly = false
+        ahead = nil
+        turn = Task { await handle(text, planned: planned) }
     }
 
     private func desktop(_ config: MasterConfig?) -> Desktop {
@@ -167,18 +212,40 @@ import UniformTypeIdentifiers
         return manifest.scheme == node.scheme && manifest.port == node.port && manifest.path == "/manifest.webmanifest"
     }
 
+    // What Joint Bob did with a project name. The name itself stays in the page.
+    static func lookupReply(_ outcome: String) -> String? {
+        switch outcome {
+        case "opened": return "Opened it in Joint Bob."
+        case "choices": return "Joint Bob is showing the projects that match. Choose one there."
+        case "none": return "No project has that name. Joint Bob is showing the closest ones."
+        default: return nil
+        }
+    }
+
     private func navigateJointBob(_ step: Step) async throws -> String {
+        var raised = false
         while true {
             try await checkpoint(false)
-            let response = try await bridge.request(.init(op: "navigate", steps: [step]))
+            var reply = try await bridge.request(.init(op: "navigate", steps: [step])).reply ?? ""
             try Task.checkCancellation()
-            if response.reply == "standalone" {
-                let apps = Desktop.runningWebApps { Self.matchesWebApp($0, node: bobURL) }
-                if apps.count == 1 { try await Desktop.activate(apps[0]) }
-                return "Joint Bob received the request in the open app."
+            let apps = Desktop.runningWebApps { Self.matchesWebApp($0, node: bobURL) }
+            // A covered or minimised app drops its connection and takes it up again once it is in view.
+            if reply == "unavailable", !raised, apps.count == 1 {
+                raised = true
+                try await Desktop.activate(apps[0])
+                for _ in 0..<12 where reply == "unavailable" {
+                    try await Task.sleep(for: .milliseconds(250))
+                    reply = try await bridge.request(.init(op: "navigate", steps: [step])).reply ?? ""
+                }
             }
-            if response.reply == "accepted" { return "Your open Joint Bob window received the request." }
-            guard response.reply == "unavailable" else { throw MasterError("Check the open Joint Bob window.") }
+            let parts = reply.split(separator: ":", maxSplits: 1).map(String.init)
+            let found = parts.count == 2 ? Self.lookupReply(parts[1]) : nil
+            if parts.first == "standalone" {
+                if apps.count == 1 { try await Desktop.activate(apps[0]) }
+                return found ?? "Joint Bob received the request in the open app."
+            }
+            if parts.first == "accepted" { return found ?? "Your open Joint Bob window received the request." }
+            guard reply == "unavailable" else { throw MasterError("Check the open Joint Bob window.") }
             if conversation || recording { muted = true; stopVoice() }
             needsJointBob = true
             defer { needsJointBob = false }
@@ -206,8 +273,16 @@ import UniformTypeIdentifiers
         }
     }
 
-    func mouseTakeover() {
-        guard busy, pending == nil, pauseReason == nil else { return }
+    // The person took the mouse while Bob works inside a window. Opening an app or a page needs no pause,
+    // and neither does one stray movement: a click, a drag or a steady movement takes over.
+    func mouseTakeover(moved: Bool = false) {
+        guard busy, inWindow, pending == nil, pauseReason == nil else { return }
+        if moved {
+            let now = Date()
+            mouseMoves = mouseMoves.filter { now.timeIntervalSince($0) < 0.25 } + [now]
+            guard mouseMoves.count >= 3 else { return }
+        }
+        mouseMoves = []
         pauseReason = "Mouse control is yours. Resume when ready."
     }
 
@@ -230,7 +305,7 @@ import UniformTypeIdentifiers
     // Check the whole plan before launching a search. A previous release's grant can be stale.
     func prepareAccess(_ steps: [Step], trusted: () -> Bool = AXIsProcessTrusted) async throws {
         guard steps.contains(where: {
-            ["exportLinks", "inspect", "visibleInbox", "press", "set", "expect"].contains($0.kind) ||
+            ["exportLinks", "inspect", "visibleInbox", "press", "set", "expect", "menu", "scroll"].contains($0.kind) ||
             ($0.kind == "browser" && $0.goal != nil)
         }) else { return }
         try await checkpoint(false)
@@ -261,44 +336,75 @@ import UniformTypeIdentifiers
         return paused
     }
 
-    private func handle(_ text: String) async {
+    private func handle(_ text: String, planned: Planned?) async {
         // An offscreen panel test drives takeover itself and must ignore the user's input.
         let mouse = !(NSApp.delegate is MasterApp) ? nil : NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel]) { [weak self] event in
             if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) {
-                self?.mouseTakeover()
+                self?.mouseTakeover(moved: event.type == .mouseMoved)
             }
         }
         defer { if let mouse { NSEvent.removeMonitor(mouse) } }
 
         let started = Date()
         var entry = MasterTurn(sessionId: callId, request: text, planner: plannerLabel)
+        saveMissed(flow.begin(entry.id), call: callId)
+        // The part in progress, so a failure names it.
+        var doing: (kind: String, text: String, start: Date)? = ("route", "Reading the request", started)
         var lines: [String] = []
         var privateOutput = false
         defer {
             entry.durationMs = max(0, Int(Date().timeIntervalSince(started) * 1000))
             entry.result = privateOutput ? "Private window or inbox output omitted." : String(lines.joined(separator: "\n").prefix(6000))
+            if !Task.isCancelled {
+                pauseReason = nil
+                inWindow = false
+            }
+            entry.trace = flow.end(entry.id, origin: started)
             saveTurn(entry)
-            if !Task.isCancelled { turn = nil; busy = false; pauseReason = nil }
+            if !Task.isCancelled {
+                turn = nil
+                busy = false
+                if !later.isEmpty {
+                    flow.note("heard", "Said while the action before was running", detail: later)
+                    draft = later
+                    later = ""
+                    send()
+                }
+            }
         }
         do {
-            let apps = await DesktopApp.available(config, text: text, lastApp: lastApp)
-            try Task.checkCancellation()
-            let request = MasterRequest(op: "plan", text: text, history: history, apps: apps, lastApp: lastApp, lastBrowser: lastBrowser)
             var issued: [Step] = []
-            let response = try await bridge.request(request, onStep: { [self] step, config in
-                entry.actions.append(step.progress)
-                entry.planner = config.planner ?? "Built-in commands"
-                status = step.progress
-                var actual = step
-                let line = try await self.desktop(config).execute(step, reused: { actual.browser = $0 }, approve: approve)
+            let response: MasterResponse
+            // Typed words and a single spoken command were not read ahead of the pause.
+            let quick: MasterResponse
+            if let planned { quick = planned.plan } else { quick = try await quickPlan(text) }
+            try Task.checkCancellation()
+            if quick.steps?.isEmpty == false {
+                response = quick
+            } else {
+                let apps = await DesktopApp.available(config, text: text, lastApp: lastApp)
                 try Task.checkCancellation()
-                issued.append(step)
-                lines.append(line)
-                result = lines.joined(separator: "\n")
-                lastBrowser = step.kind == "browser" ? actual : nil
-                lastApp = nil
-                pageLinks.removeAll()
-            }, onProgress: { if !Task.isCancelled { status = $0 } })
+                let request = MasterRequest(op: "plan", text: text, history: history, apps: apps, lastApp: lastApp, lastBrowser: lastBrowser)
+                response = try await bridge.request(request, onStep: { [self] step, config in
+                    acted = true
+                    entry.actions.append(step.progress)
+                    entry.planner = config.planner ?? "Built-in commands"
+                    status = step.progress
+                    let began = Date()
+                    doing = ("step", step.progress, began)
+                    var actual = step
+                    let line = try await self.desktop(config).execute(step, reused: { actual.browser = $0 }, approve: approve)
+                    try Task.checkCancellation()
+                    flow.note("step", step.progress, detail: line, since: began)
+                    doing = ("route", "Reading the request", started)
+                    issued.append(step)
+                    lines.append(line)
+                    result = lines.joined(separator: "\n")
+                    lastBrowser = step.kind == "browser" ? actual : nil
+                    lastApp = nil
+                    pageLinks.removeAll()
+                }, onProgress: { if !Task.isCancelled { status = $0 } })
+            }
             try Task.checkCancellation()
             try await checkpoint(false)
             plannerLabel = response.config?.planner ?? "Built-in commands"
@@ -306,22 +412,32 @@ import UniformTypeIdentifiers
             let desktop = self.desktop(response.config)
             if let reply = response.reply { lines.append(reply) }
             var steps = response.steps ?? []
+            let read = (response.route ?? []) + steps.map { "Step: " + $0.summary } + (response.reply.map { ["Answer: " + $0] } ?? [])
+            flow.note("route", response.route?.last ?? plannerLabel, detail: read.joined(separator: "\n"),
+                      since: planned?.began ?? started, until: planned?.ready)
+            doing = nil
             guard steps.starts(with: issued) else { throw MasterError("The plan changed after an action ran. Stopped.") }
+            if steps.isEmpty { try await waitForPause() }
             try await prepareAccess(steps)
             for (index, step) in steps.enumerated().dropFirst(issued.count) {
                 try Task.checkCancellation()
+                acted = true
                 entry.actions.append(step.progress)
                 if ["readWindow", "inbox"].contains(step.kind) { privateOutput = true }
                 status = steps.count > 1 ? "\(index + 1) of \(steps.count) · \(step.progress)" : step.progress
+                let began = Date(), said = lines.count
+                doing = ("step", step.progress, began)
+                inWindow = step.usesWindow
                 if step.kind == "exportLinks" {
                     guard var page = lastBrowser else { throw MasterError("Open the source page with Bob first.") }
-                    if step.rankByDate == true || pageLinks.isEmpty || pageLinks.count < (step.limit ?? 0) {
+                    if step.rankByDate == true || step.pageOrder == true || pageLinks.isEmpty || pageLinks.count < (step.limit ?? 0) {
                         status = "Finding links on the requested page…"
                         page.goal = step.goal
                         page.limit = step.limit
                         page.includeViews = step.includeViews
                         page.rankByViews = step.rankByViews
                         page.rankByDate = step.rankByDate
+                        page.pageOrder = step.pageOrder
                         let (_, links) = try await desktop.readPage(page, exporting: true, config: response.config, bridge: bridge, approve: approve)
                         try Task.checkCancellation()
                         pageLinks = links
@@ -353,12 +469,15 @@ import UniformTypeIdentifiers
                 }
                 try await checkpoint(false)
                 result = lines.joined(separator: "\n")
+                flow.note("step", step.progress, detail: privateOutput ? nil : lines[said...].joined(separator: "\n"), since: began)
+                doing = nil
+                inWindow = false
             }
             try Task.checkCancellation()
             result = lines.joined(separator: "\n")
             if let last = steps.last {
                 lastRun = last.kind == "exportLinks" && steps.first?.kind != "browser" ? [] : steps
-                lastApp = last.kind == "operate" ? last.target : nil
+                lastApp = ["operate", "menu", "scroll"].contains(last.kind) ? last.target : nil
                 if last.kind != "exportLinks" && last.kind != "browser" { lastBrowser = nil }
                 if lastBrowser == nil { pageLinks.removeAll() }
             }
@@ -373,18 +492,23 @@ import UniformTypeIdentifiers
             }
             status = "Ready"
             entry.status = "completed"
-            if speakReplies, !result.isEmpty {
-                guardPlayback(result)
-                let speech = AVSpeechUtterance(string: result)
-                speech.voice = config.flatMap { AVSpeechSynthesisVoice(language: $0.language) }
-                speaker.speak(speech)
-            }
+            // Keep quiet while the person is in the middle of the next request.
+            let aloud = speakReplies && !result.isEmpty && heard.text.isEmpty
+            flow.note("reply", result.isEmpty ? "Done" : privateOutput ? "Private window or inbox output" : result,
+                      detail: aloud ? "Spoken aloud" : "Shown in the panel")
+            if aloud { speak(result) }
         } catch is CancellationError {
+            // The flow keeps what Bob was doing when the person or new words stopped it.
+            if let doing {
+                flow.note(doing.kind, doing.text, detail: "Stopped before it finished", since: doing.start, failed: true, turn: entry.id)
+            }
             if !Task.isCancelled { status = "Stopped" }
         } catch {
             if !Task.isCancelled {
                 entry.status = "failed"
                 entry.error = String(error.localizedDescription.prefix(2000))
+                if let doing { flow.note(doing.kind, doing.text, detail: entry.error, since: doing.start, failed: true) }
+                flow.note("reply", error.localizedDescription, detail: "Shown in the panel", failed: true)
                 status = error.localizedDescription
             }
         }
@@ -410,10 +534,15 @@ import UniformTypeIdentifiers
 
     private func approve(_ step: Step) async -> Bool {
         do { try await checkpoint(false) } catch { return false }
-        if !approvals.contains(step) {
+        if step.asksFirst && !approvals.contains(step) {
+            if conversation, speakReplies { speak(step.approvalQuestion) }
+            askedAt = Date()
             let allowed = await withCheckedContinuation { continuation in
                 approval = continuation
                 pending = step
+            }
+            if !Task.isCancelled {
+                flow.note("ask", step.approvalQuestion, detail: allowed ? "Allowed" : "Not allowed", since: askedAt, failed: !allowed)
             }
             if !allowed { return false }
         }
@@ -444,18 +573,24 @@ import UniformTypeIdentifiers
 
     private func interrupt() {
         bridge.discardPrepared()
+        if let pending { flow.note("ask", pending.approvalQuestion, detail: "Stopped before an answer", since: askedAt, failed: true) }
+        pauseReason = nil
+        inWindow = false
+        // What happens from here leads up to the next request.
+        flow.release()
         turn?.cancel()
         turn = nil
+        later = ""
         busy = false
         needsAccessibility = false
         needsJointBob = false
-        pauseReason = nil
         resolveApproval(false)
         speaker.stopSpeaking(at: .immediate)
         status = "Stopped"
     }
 
     func kill() {
+        let call = callId
         callId = UUID()
         history.removeAll()
         pageLinks.removeAll()
@@ -464,9 +599,22 @@ import UniformTypeIdentifiers
         conversation = false
         interrupt()
         stopVoice()
+        saveMissed(flow.rest(), call: call)
+    }
+
+    // Speech Bob did not act on gets its own entry in the call's history.
+    private func saveMissed(_ missed: FlowLog.Missed?, call: UUID) {
+        guard let missed else { return }
+        var entry = MasterTurn(sessionId: call, request: "Speech Bob did not act on", planner: plannerLabel)
+        entry.startedAt = missed.start.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        entry.durationMs = missed.durationMs
+        entry.status = "ignored"
+        entry.trace = missed.events
+        saveTurn(entry)
     }
 
     func toggleConversation() {
+        guard pauseReason == nil, pending == nil, !reviewingVoice else { return }
         if conversation { kill(); return }
         if muted { status = "Unmute to start a conversation."; return }
         stopVoice()
@@ -486,9 +634,30 @@ import UniformTypeIdentifiers
         speakReplies.toggle()
         speechOverride = speakReplies
         if !speakReplies { speaker.stopSpeaking(at: .immediate) }
+        // Echo cancellation follows spoken replies. Reopen the line to switch it.
+        if conversation && recording && pauseReason == nil && pending == nil {
+            stopVoice()
+            startVoiceCommand()
+        }
     }
 
-    func startVoiceCommand() {
+    func recordForReview() {
+        guard !busy, pauseReason == nil, pending == nil else {
+            status = "Finish or cancel the current task before recording."
+            return
+        }
+        if reviewingVoice {
+            if recording { finishVoice(voiceSession) }
+            return
+        }
+        guard !typing || draft.isEmpty else { status = "Send or clear the current draft first."; return }
+        guard !muted else { status = "Unmute the microphone before recording."; return }
+        if conversation || recording || openingMic { kill() }
+        startVoiceCommand(review: true)
+    }
+
+    func startVoiceCommand(review: Bool = false) {
+        guard pauseReason == nil, pending == nil else { return }
         if openingMic { kill(); return }
         if recording {
             if conversation { kill() } else { finishVoice(voiceSession) }
@@ -501,6 +670,7 @@ import UniformTypeIdentifiers
         draft = ""
         result = ""
         typing = false
+        reviewingVoice = review
         openingMic = true
         status = "Checking microphone access…"
         let session = voiceSession
@@ -519,6 +689,7 @@ import UniformTypeIdentifiers
     }
 
     private func voiceFailure(_ message: String) {
+        flow.note("heard", "Voice stopped", detail: message, failed: true)
         conversation = false
         stopVoice()
         bridge.discardPrepared()
@@ -526,7 +697,7 @@ import UniformTypeIdentifiers
     }
 
     private func beginVoice(_ session: UUID) async {
-        let permission = await AVCaptureDevice.requestAccess(for: .audio)
+        let permission = microphone.needsPermission ? await AVCaptureDevice.requestAccess(for: .audio) : true
         guard session == voiceSession else { return }
         guard permission else { voiceFailure("Allow Microphone in System Settings → Privacy & Security."); return }
         status = "Checking speech recognition…"
@@ -547,6 +718,7 @@ import UniformTypeIdentifiers
             speechRecognizer = recognizer
         }
         recognitionRetried = false
+        echoFailed = false
         micWatch?.cancel()
         micMonitor = MicMonitor()
         micStart = .now
@@ -558,7 +730,7 @@ import UniformTypeIdentifiers
                 switch micMonitor.poll(now: micSeconds) {
                 case .waiting, .healthy: continue
                 case .restart:
-                    if !words.isEmpty {
+                    if !words.isEmpty || !heard.text.isEmpty {
                         voiceFailure("The microphone disconnected. Review the transcript and send it manually.")
                         return
                     }
@@ -589,22 +761,35 @@ import UniformTypeIdentifiers
             feed.replace(nil)
         }
         feed = VoiceFeed()
+        heard = TurnText()
+        activity = SpeechActivity()
+        sinceWords = 0
+        audibleMark = 0
         nextUtterance()
-        microphone.start(feed: feed) { [weak self] level, seconds in
+        // Bob's spoken replies would otherwise come back through the microphone. Some output
+        // devices leave echo cancellation without any sound, so a retry does without it for this call.
+        if retry && echoCancelled { echoFailed = true }
+        echoCancelled = !echoFailed && conversation && speakReplies && UserDefaults.standard.object(forKey: "voiceProcessing") as? Bool != false
+        flow.note("heard", retry ? "Microphone reconnected" : "Microphone open",
+                  detail: echoCancelled ? "Echo cancellation on, so Bob can be interrupted while speaking" : "Echo cancellation off")
+        microphone.start(feed: feed, cancelEcho: echoCancelled) { [weak self] level, seconds in
             Task { @MainActor in
                 guard let self, attempt == self.micAttempt else { return }
                 self.micMonitor.frame(now: self.micSeconds)
                 if self.openingMic {
                     self.openingMic = false
                     self.recording = true
-                    if !self.busy { self.status = "Listening…" }
+                    if !self.busy {
+                        self.status = self.reviewingVoice ? "Recording · Press ⌃⌥R to review" : "Listening…"
+                    }
                 }
                 self.trackSpeech((level, seconds), session: self.voiceSession)
             }
         } failed: { [weak self] message in
             Task { @MainActor in
                 guard let self, attempt == self.micAttempt else { return }
-                self.voiceFailure(message)
+                // The microphone itself may be fine. Try once more without echo cancellation.
+                if self.echoCancelled { self.startCapture(retry: true) } else { self.voiceFailure(message) }
             }
         }
     }
@@ -667,16 +852,17 @@ import UniformTypeIdentifiers
     private func transcribeLocal(_ locale: Locale, id: UUID) {
         transcription?.cancel()
         let audio = feed.startStream()
+        streamSeconds = 0
+        if replyEnds.isFinite { replyEnds = 0 }
         transcription = Task { [weak self] in
             do {
-                let final = try await LocalDictation.transcribe(audio, locale: locale) { [weak self] text in
+                try await LocalDictation.transcribe(audio, locale: locale) { [weak self] update in
                     guard let self, utterance == id else { return }
-                    acceptSpeech(text)
+                    hear(update.text, final: update.final, start: update.start)
                 }
+                // The audio ended because the person finished the recording by hand.
                 guard let self, utterance == id, finishing != nil else { return }
-                if final.isEmpty { words = "" }
-                else { acceptSpeech(final) }
-                if utterance == id { submitVoice(voiceSession) }
+                submitTurn()
             } catch {
                 guard let self, utterance == id, !Task.isCancelled else { return }
                 voiceFailure("On-device dictation stopped. \(error.localizedDescription)")
@@ -684,6 +870,269 @@ import UniformTypeIdentifiers
         }
     }
     #endif
+
+    // Words from the on-device recognizer. It closes a phrase about a second
+    // after a pause and keeps listening, so nothing said in between is lost.
+    func hear(_ phrase: String, final: Bool, start: Double = 0) {
+        let said = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A breath or a click can come back as a lone full stop. It is no word and starts nothing.
+        let wordless = !said.contains { $0.isLetter || $0.isNumber }
+        if !wordless {
+            sinceWords = 0
+            audibleMark = activity.audible
+        }
+        let overBob = !spokenReply.isEmpty && start < replyEnds
+        let phrase = wordless ? "" : overBob ? VoiceCommand.withoutEcho(phrase, reply: spokenReply) : phrase
+        if final, !wordless, phrase.count < said.count { flow.note("heard", "Left out Bob's own voice", detail: said) }
+        if conversation || pauseReason != nil || pending != nil {
+            switch VoiceCommand(phrase) {
+            case .end:
+                flow.note("heard", "You ended the call", detail: phrase)
+                kill()
+                return
+            case .interrupt:
+                flow.note("heard", "You said stop", detail: phrase)
+                heard = TurnText()
+                draft = ""
+                interrupt()
+                return
+            default: break
+            }
+        }
+        // Without echo cancellation the microphone hears Bob too. Only a finished phrase tells his voice from the person's.
+        if overBob && !final && !echoCancelled { return }
+        if heard.text.isEmpty, !phrase.isEmpty {
+            do { try bridge.prepare() }
+            catch { status = "Could not prepare Joint Bob. \(error.localizedDescription)" }
+            heardOverBob = false
+            probed = ""
+            ahead = nil
+            if conversation { startTurn(phrase) }
+            flow.firstWords(phrase)
+        }
+        heardOverBob = heardOverBob || overBob
+        heard.accept(phrase, final: final)
+        if final, !phrase.isEmpty { flow.note("heard", "Phrase", detail: phrase) }
+        if !heard.text.isEmpty { draft = heard.text }
+    }
+
+    // The first words after a pause carry on the request in progress, wait for
+    // its action to finish, or replace it.
+    private func startTurn(_ words: String) {
+        speaker.stopSpeaking(at: .immediate)
+        // Bob started before the pause was over and the sentence went on. What it started is harmless
+        // to repeat, so the whole sentence runs.
+        let goesOn = ranEarly && sinceSent < 1.6
+        guard turn != nil || goesOn else {
+            result = ""
+            status = "Listening…"
+            return
+        }
+        // A task that waits for an answer goes on waiting until the words turn out to be a new request.
+        if pending != nil || pauseReason != nil { return }
+        let addsOn = TurnText.addsOn(words)
+        if acted && addsOn && !goesOn { return }
+        let earlier = goesOn || (!acted && (addsOn || sinceSent < 5)) ? sentText : ""
+        flow.note("heard", earlier.isEmpty ? "New words replaced this request" : "More words came, so the request starts again", detail: words)
+        if turn != nil { interrupt() } else { result = "" }
+        heard = TurnText(earlier)
+        if !earlier.isEmpty { flow.note("heard", "Carries on the request before it", detail: earlier) }
+        status = "Listening…"
+    }
+
+    // A spoken yes or no to a confirmation or a paused task.
+    private func answer(_ goOn: Bool, _ phrase: String) {
+        // Bob's own voice must never confirm an action.
+        if goOn && heardOverBob {
+            flow.note("heard", "Ignored a yes said while Bob was speaking", detail: phrase, failed: true)
+            return
+        }
+        flow.note("heard", goOn ? "You said yes" : "You said no", detail: phrase)
+        if let step = pending {
+            resolveApproval(goOn, remember: goOn && step.canRememberApproval && phrase.localizedCaseInsensitiveContains("always"))
+        } else if goOn {
+            resumeAutomation()
+        } else {
+            interrupt()
+        }
+    }
+
+    // The request is complete once its last phrase is closed and the person
+    // stays quiet. Room noise can hide the pause; no new words means the same.
+    func trackTurn(_ sample: (level: Float, seconds: Double)) {
+        activity.update(level: sample.level, seconds: sample.seconds)
+        streamSeconds += sample.seconds
+        sinceWords += sample.seconds
+        sinceSent += sample.seconds
+        guard !reviewingVoice, finishing == nil else { return }
+        // A waiting task takes a spoken yes or no once nothing follows it. Other words become a new request.
+        if pending != nil || pauseReason != nil, let goOn = VoiceCommand.answer(heard.last),
+           heard.settled || activity.quiet >= 0.6 || sinceWords >= 1 {
+            let words = heard.last
+            // The recognizer still holds the phrase open. A fresh one starts with the next words.
+            if !heard.settled { nextUtterance(continuing: true) }
+            heard = TurnText()
+            draft = ""
+            answer(goOn, words)
+            return
+        }
+        let pause = heard.unfinished ? 4 : conversation ? 1.3 : 1.6
+        if heard.text.isEmpty {
+            if !conversation && sinceWords >= 9 { noTranscript() }
+            if speaker.isSpeaking { audibleMark = activity.audible }
+            // Someone spoke and the recognizer returned nothing.
+            if conversation, activity.quiet >= 1.5, activity.audible - audibleMark >= 1 {
+                flow.note("heard", "Sound without words", detail: String(format: "About %.1f s of sound and the recognizer returned no words",
+                                                                              activity.audible - audibleMark), failed: true)
+                audibleMark = activity.audible
+            }
+        } else if heard.settled {
+            if activity.quiet >= pause || sinceWords >= pause + 0.7 {
+                let waited = activity.quiet >= pause ? String(format: "Quiet for %.1f s after the last phrase", activity.quiet)
+                    : String(format: "No new words for %.1f s", sinceWords)
+                flow.note("heard", "End of the request", detail: waited + (heard.unfinished
+                    ? ". The words end as if more follows, so Bob waits 4 s." : String(format: ". Bob waits %.1f s.", pause)))
+                submitTurn()
+            } else {
+                planAhead()
+                startAhead()
+            }
+        } else if activity.quiet >= pause + 0.5 || sinceWords >= 4 {
+            // The recognizer left the phrase open, as it does with echo cancellation. Close it and start a fresh one.
+            flow.note("heard", "Phrase closed by Bob", detail: "The recognizer left it open: " + heard.text)
+            heard.close()
+            nextUtterance(continuing: true)
+        } else if activity.quiet >= 0.5 {
+            planAhead()
+        }
+    }
+
+    // The words alone, so a full stop the recognizer adds when it closes a phrase changes nothing.
+    private static func wordsOnly(_ text: String) -> String {
+        text.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    }
+
+    // A command the built-in rules read as complete need not wait out the pause. Bob asks them while the
+    // person may still be speaking, so their answer is ready when the request ends.
+    private func planAhead() {
+        let text = heard.text, words = Self.wordsOnly(text)
+        guard conversation, turn == nil, words != probed, !heard.unfinished, !VoiceCommand.asksNothing(text, asked: bobAsked) else { return }
+        probed = words
+        probe?.cancel()
+        let began = Date()
+        probe = Task {
+            do {
+                let plan = try await quickPlan(text)
+                guard !Task.isCancelled else { return }
+                ahead = (words, (plan, began, Date()))
+                startAhead()
+            } catch is CancellationError {
+            } catch {
+                flow.note("heard", "Could not read the request ahead of the pause", detail: error.localizedDescription)
+            }
+        }
+    }
+
+    // What the built-in rules make of the words and, when they find nothing to do, whether the words name a command
+    // in the menus of the app in front. Neither waits for a model.
+    private func quickPlan(_ text: String) async throws -> MasterResponse {
+        let apps = await DesktopApp.available(config, text: text, lastApp: lastApp)
+        var request = MasterRequest(op: "plan", text: text, history: history, apps: apps, lastApp: lastApp, lastBrowser: lastBrowser, probe: true)
+        let plan = try await bridge.request(request)
+        // A menu names its commands in a few words.
+        guard plan.steps?.isEmpty != false, text.split(separator: " ").count <= 8, AXIsProcessTrusted(),
+              let front = NSWorkspace.shared.menuBarOwningApplication,
+              apps.contains(where: { $0.active && $0.id == front.bundleIdentifier }) else { return plan }
+        let pid = front.processIdentifier
+        // The second question finds its worker ready once the menus are read.
+        try bridge.prepare()
+        let menu = await Task.detached { Desktop.menuTitles(pid: pid) }.value
+        guard !menu.isEmpty else { return plan }
+        request.menu = menu
+        return try await bridge.request(request)
+    }
+
+    // What the quick plan made of exactly these words.
+    private func planned(_ text: String) -> Planned? {
+        guard let ahead, ahead.words == Self.wordsOnly(text) else { return nil }
+        return ahead.plan
+    }
+
+    // Starts before the pause is over once the recognizer has closed the phrase and nobody speaks on, and only
+    // what is harmless to repeat: a sentence that goes on after all runs again as a whole.
+    private func startAhead() {
+        let text = heard.text
+        guard turn == nil, heard.settled, activity.quiet >= 0.3, let ready = planned(text),
+              let steps = ready.plan.steps, !steps.isEmpty, steps.allSatisfy(\.repeatable) else { return }
+        flow.note("heard", "End of the request",
+                  detail: "These words already make a complete request, so Bob did not wait for a longer pause.")
+        heard = TurnText()
+        draft = text
+        send(planned: ready)
+        ranEarly = turn != nil
+    }
+
+    // Bob's last reply was a question, so a bare yes or no answers it.
+    private var bobAsked: Bool { history.last.map { $0.role == "assistant" && $0.text.contains("?") } ?? false }
+
+    private func submitTurn() {
+        finishing?.cancel()
+        finishing = nil
+        probe?.cancel()
+        let text = heard.text
+        heard = TurnText()
+        guard !text.isEmpty else { noTranscript(); return }
+        // An open line picks up a stray "hey" or "um". It asks for nothing.
+        if conversation && VoiceCommand.asksNothing(text, asked: bobAsked) {
+            flow.note("heard", "Ignored, these words ask for nothing", detail: text, failed: true)
+            draft = ""
+            return
+        }
+        draft = text
+        if reviewingVoice {
+            reviewTranscript()
+        } else if turn != nil, pending != nil || pauseReason != nil {
+            // The task in progress waits for an answer. These words are a new request and replace it.
+            flow.note("heard", "A new request replaced this one while it waited", detail: text)
+            interrupt()
+            flow.note("heard", "Said while Bob waited for an answer", detail: text)
+            send()
+        } else if turn != nil {
+            // An action is still running. These words carry on from it.
+            flow.note("heard", "Kept until the running action finishes", detail: text)
+            later = TurnText.join([later, text])
+        } else {
+            send(planned: planned(text))
+        }
+    }
+
+    // A reply would talk over someone who is still finishing the request.
+    private func waitForPause() async throws {
+        while recording, localLocale != nil, activity.quiet < 2.2, sinceWords < 3 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    private func speak(_ reply: String) {
+        let speech = AVSpeechUtterance(string: reply)
+        speech.voice = config.flatMap { AVSpeechSynthesisVoice(language: $0.language) }
+        guard localLocale != nil else {
+            guardPlayback(reply)
+            speaker.speak(speech)
+            return
+        }
+        // On-device dictation keeps listening. Words that repeat the reply while
+        // it plays are Bob's own voice.
+        playbackTask?.cancel()
+        spokenReply = reply
+        replyEnds = .infinity
+        speaker.speak(speech)
+        playbackTask = Task {
+            do { repeat { try await Task.sleep(for: .milliseconds(80)) } while speaker.isSpeaking }
+            catch { return }
+            replyEnds = streamSeconds + 0.3
+        }
+    }
 
     // Keep the microphone open for interruptions, but discard recognizer callbacks
     // from playback, including late final transcripts after the speaker goes quiet.
@@ -729,7 +1178,7 @@ import UniformTypeIdentifiers
                 interrupt()
                 draft = ""
                 words = phrase
-                boundary.wordsChanged()
+                boundary.wordsChanged(phrase)
                 return
             default:
                 if busy || speaker.isSpeaking { interrupt() }
@@ -743,7 +1192,7 @@ import UniformTypeIdentifiers
         recognitionRetried = false
         words = phrase
         draft = phrase
-        boundary.wordsChanged()
+        boundary.wordsChanged(phrase)
     }
 
     private func trackSpeech(_ sample: (level: Float, seconds: Double), session: UUID) {
@@ -758,7 +1207,8 @@ import UniformTypeIdentifiers
             if silentSeconds >= 5 && !busy { status = "Listening…" }
             silentSeconds = 0
         }
-        guard finishing == nil, !guardingPlayback else { return }
+        if localLocale != nil { trackTurn(sample); return }
+        guard !reviewingVoice, finishing == nil, !guardingPlayback else { return }
         switch boundary.update(level: sample.level, seconds: sample.seconds, hasWords: !words.isEmpty, continuous: conversation) {
         case .keepListening: break
         case .finish: finishVoice(session)
@@ -778,13 +1228,15 @@ import UniformTypeIdentifiers
         }
         // End the current request in both modes so the recognizer can return
         // its last words before we start listening for the next command.
-        feed.replace(nil)
+        // Preserve the next words during the final callback (at most two seconds).
+        feed.replace(nil, buffering: conversation)
         status = "Finishing…"
         finishing = Task {
             do { try await Task.sleep(for: .seconds(2)) }
             catch { return }
             guard session == voiceSession else { return }
-            if words.isEmpty { submitVoice(session) }
+            if localLocale != nil { submitTurn() }
+            else if words.isEmpty { submitVoice(session) }
             else { voiceFailure("Dictation did not finish. Review the transcript before sending.") }
         }
     }
@@ -803,14 +1255,24 @@ import UniformTypeIdentifiers
             }
             nextUtterance()
             if hasCommand { send() }
+        } else if reviewingVoice && hasCommand {
+            reviewTranscript()
         } else if hasCommand { send() }
         else { noTranscript() }
     }
 
-    private func noTranscript() {
+    func reviewTranscript() {
         bridge.discardPrepared()
         stopVoice()
-        status = boundary.heardAudio
+        typing = true
+        status = "Review the command. Press Return to run it."
+    }
+
+    private func noTranscript() {
+        bridge.discardPrepared()
+        let heardAudio = boundary.heardAudio || activity.audible >= 0.5
+        stopVoice()
+        status = heardAudio
             ? "Heard audio but no words. Check the language in Bob Master settings."
             : "No clear microphone signal. Check System Settings → Sound → Input."
     }
@@ -825,11 +1287,15 @@ import UniformTypeIdentifiers
 
     private func stopVoice() {
         voiceSession = UUID()
+        reviewingVoice = false
         finishing?.cancel()
         finishing = nil
         stopCapture()
         recording = false
         audioLevel = 0
+        heard = TurnText()
+        probe?.cancel()
+        ahead = nil
         feed.replace(nil)
         utterance = UUID()
         recognition?.cancel()
@@ -847,11 +1313,38 @@ import UniformTypeIdentifiers
         permissionStatus = "Microphone \(microphone ? "allowed" : "needed") · Speech \(speech) · Accessibility \(accessibilityAllowed ? "allowed" : "needed") · Screen Recording \(CGPreflightScreenCaptureAccess() ? "allowed" : "optional")"
     }
 
+    // What is missing shows at launch, before the first request needs it.
+    func showMissingPermissions() {
+        if !AXIsProcessTrusted() || AVCaptureDevice.authorizationStatus(for: .audio) != .authorized { checkPermissions() }
+    }
+
+    // Reading a window that has no labels takes a picture of it on this Mac. macOS asks here, never during a request.
+    func requestWindowReading() {
+        status = CGRequestScreenCaptureAccess() ? "Bob can read windows without labels."
+            : "Allow Bob Master in System Settings → Privacy & Security → Screen Recording, then reopen Bob Master."
+        checkPermissions()
+    }
+
     func requestAccessibility() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         if !AXIsProcessTrusted() { _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary) }
         checkPermissions()
         openAccessibility(trusted: accessibilityAllowed, open: NSWorkspace.shared.open)
+    }
+
+    // The person asks macOS here, for the browsers that are open. A request never does.
+    func requestTabAccess() {
+        let browsers = Step.Browser.allCases.filter { $0 != .firefox }.map(\.bundleID).filter { id in
+            NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == id }
+        }
+        guard !browsers.isEmpty else { status = "Open Safari, Chrome, Edge or Brave, then choose this again."; return }
+        Task.detached {
+            let refused = browsers.filter { !MacActions.mayScript($0, ask: true) }
+            await MainActor.run {
+                self.status = refused.isEmpty ? "Bob can switch to an open tab."
+                    : "macOS did not allow it. Check System Settings → Privacy & Security → Automation."
+            }
+        }
     }
 
     func openAccessibility(trusted: Bool, open: (URL) -> Bool) {
@@ -882,6 +1375,8 @@ import UniformTypeIdentifiers
             if !model.needsAccessibility && !model.permissionStatus.isEmpty {
                 Text(model.permissionStatus).font(.caption).foregroundStyle(.secondary)
                 Button(model.accessibilityAllowed ? "Open Accessibility Settings" : "Request Accessibility", action: model.requestAccessibility)
+                Button("Let Bob switch to open tabs", action: model.requestTabAccess)
+                if !CGPreflightScreenCaptureAccess() { Button("Let Bob read windows without labels", action: model.requestWindowReading) }
             }
             if let reason = model.pauseReason {
                 Text(reason).fixedSize(horizontal: false, vertical: true)
@@ -902,6 +1397,10 @@ import UniformTypeIdentifiers
                 VStack(spacing: 6) {
                     Text(pending.approvalQuestion)
                         .fontWeight(.semibold)
+                    if !pending.canRememberApproval {
+                        Text("Check the recipient, item or amount in the app first. Say yes or no, or choose below.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     let request = pending.canRememberApproval ? nil : pending.goal
                     let details = [pending.control, pending.value, request].compactMap { $0 }.map { String(reflecting: $0) }.joined(separator: " · ")
                     ViewThatFits(in: .vertical) {
@@ -920,7 +1419,7 @@ import UniformTypeIdentifiers
             }
             if model.typing {
                 HStack {
-                    TextField("Type a command", text: $model.draft).focused($focus).onSubmit(model.send)
+                    TextField("Type a command", text: $model.draft).focused($focus).onSubmit { model.send() }
                     Button {
                         let editor = focus ? NSApp.keyWindow?.firstResponder as? NSTextView : nil
                         model.pasteCommand(from: .general, editor: editor)
@@ -928,7 +1427,7 @@ import UniformTypeIdentifiers
                     } label: {
                         Image(systemName: "doc.on.clipboard")
                     }.help("Paste").accessibilityLabel("Paste")
-                    Button("Send", action: model.send).disabled(model.busy || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Send") { model.send() }.disabled(model.busy || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 if !model.lastRun.isEmpty {
                     HStack {
@@ -939,7 +1438,7 @@ import UniformTypeIdentifiers
                 }
             } else if !model.draft.isEmpty {
                 Text(model.draft).font(.callout).lineLimit(3).textSelection(.enabled)
-                    .accessibilityLabel("Transcript")
+                    .accessibilityLabel("Transcript").accessibilityValue(model.draft)
             }
             if !model.result.isEmpty {
                 ViewThatFits(in: .vertical) {
@@ -1034,7 +1533,7 @@ import UniformTypeIdentifiers
         let menu = NSMenu()
         menu.addItem(withTitle: "Bob Master v\(release)", action: nil, keyEquivalent: "")
         menu.addItem(.separator())
-        for (title, action) in [("Open Bob Master", #selector(show)), ("Listen", #selector(listen)), ("Permissions", #selector(permissions)), ("Allow an app…", #selector(allowApp)), ("Reset saved approvals", #selector(resetApprovals)), ("Mute or unmute microphone", #selector(mute)),
+        for (title, action) in [("Open Bob Master", #selector(show)), ("Listen", #selector(listen)), ("Record for review (⌃⌥R)", #selector(recordForReview)), ("Permissions", #selector(permissions)), ("Allow an app…", #selector(allowApp)), ("Reset saved approvals", #selector(resetApprovals)), ("Mute or unmute microphone", #selector(mute)),
                                 ("Stop Bob Master", #selector(stop)), ("Hide Bob Master", #selector(hide)), ("Quit Bob Master", #selector(quit))] {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
             entry.target = self
@@ -1047,6 +1546,7 @@ import UniformTypeIdentifiers
             case 1: self?.listen()
             case 2: self?.mute()
             case 3: self?.stop()
+            case 4: self?.recordForReview()
             default: break
             }
         }
@@ -1056,15 +1556,21 @@ import UniformTypeIdentifiers
         }
         register(["ctrl+option+b", "ctrl+option+m", "ctrl+option+escape"])
         show()
+        model.showMissingPermissions()
     }
 
     private func register(_ chords: [String]) {
-        let failed = hotKeys.configure(chords)
+        let failed = hotKeys.configure(chords + ["ctrl+option+r"])
         model.hotKeyWarning = failed.isEmpty ? "" : "Shortcuts unavailable: \(failed.joined(separator: ", ")). Use the Bob menu."
         do {
             let status = try JSONSerialization.data(withJSONObject: ["release": release, "script": script, "pid": ProcessInfo.processInfo.processIdentifier, "failed": failed, "show": chords[0]])
             try status.write(to: statusFile, options: .atomic)
         } catch { NSLog("Could not save Bob Master shortcut status: %@", error.localizedDescription) }
+    }
+
+    @objc private func recordForReview() {
+        present()
+        model.recordForReview()
     }
 
     @objc private func listen() {
@@ -1083,7 +1589,7 @@ import UniformTypeIdentifiers
         picker.allowedContentTypes = [.application]
         picker.directoryURL = URL(fileURLWithPath: "/Applications")
         picker.prompt = "Allow app"
-        picker.message = "Allow Bob Master to work in this app. You decide when to share window text and allow actions."
+        picker.message = "Allow Bob Master to work in this app. During a task Bob shares its window text with your models. Bob asks before it presses or types."
         NSApp.activate(ignoringOtherApps: true)
         picker.begin { [weak self] result in
             guard let self, result == .OK, let url = picker.url else { return }
@@ -1149,6 +1655,13 @@ import UniformTypeIdentifiers
             app.run()
             return
         }
+        if args.count >= 5, args[1] == "--voice-test" {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.prohibited)
+            Task { @MainActor in await testVoice(Array(args.dropFirst(2))); exit(0) }
+            app.run()
+            return
+        }
         start(args)
     }
 
@@ -1195,9 +1708,16 @@ import UniformTypeIdentifiers
         let selectExisting = Task { @MainActor in try await model.chooseTab("Select a tab") }
         try! await Task.sleep(for: .milliseconds(120))
         precondition(model.choosingTab && model.pauseReason != nil)
+        model.recordForReview()
+        precondition(!model.openingMic && model.pauseReason != nil)
         model.resumeAutomation()
         let newTab = try! await selectExisting.value
         precondition(!newTab && !model.choosingTab)
+        model.mouseTakeover()
+        precondition(model.pauseReason == nil, "Opening an app or a page paused for the mouse")
+        model.inWindow = true
+        model.mouseTakeover(moved: true)
+        precondition(model.pauseReason == nil, "One stray movement took the mouse over")
         model.mouseTakeover()
         var acted = false
         let waiting = Task { @MainActor in try await model.checkpoint(false); acted = true }
@@ -1242,7 +1762,10 @@ import UniformTypeIdentifiers
         model.draft = ""
         model.pasteCommand(from: board, editor: nil)
         precondition(model.draft == "tulips & roses")
+        model.typing = false
         model.draft = originalDraft
+        model.reviewTranscript()
+        precondition(model.typing && model.draft == originalDraft && !model.busy && !model.recording)
         model.conversation = true
         model.guardPlayback("Skydive is a new app. Stop motion is another example.")
         model.acceptSpeech("Sky dive is")
@@ -1268,7 +1791,11 @@ import UniformTypeIdentifiers
         let fixture = #"""
         read -r input || :
         case "$input" in
+          *Queue*) sleep 0.4; reply=accepted ;;
           *navigate*) reply=unavailable ;;
+          *queue*)
+            printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"bob","target":"navigate","value":"project Queue"}]}'
+            exit ;;
           *workspace*)
             printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"bob","target":"navigate","value":"project Fixture"}]}'
             exit ;;
@@ -1301,12 +1828,13 @@ import UniformTypeIdentifiers
         call.send()
         try! await Task.sleep(for: .milliseconds(700))
         precondition(call.result == "Fresh" && !call.busy && call.conversation)
+        // Looking at an app the person allowed takes no question.
         call.acceptSpeech("sketch")
         call.send()
-        for _ in 0..<100 where call.pending == nil && call.busy {
+        for _ in 0..<100 where call.busy && call.pending == nil && call.pauseReason == nil {
             try! await Task.sleep(for: .milliseconds(20))
         }
-        precondition(call.pending?.kind == "inspect" && call.pending?.control == "fixture", "Missing inspection confirmation: " + call.status)
+        precondition(call.pending == nil, "Looking at an allowed app asked a question: " + call.status)
         call.kill()
         precondition(call.pending == nil && !call.busy && call.lastRun.isEmpty)
         for _ in 0..<2 {
@@ -1320,6 +1848,140 @@ import UniformTypeIdentifiers
             try! await Task.sleep(for: .milliseconds(100))
             precondition(call.pending == nil && !call.busy && call.lastRun.isEmpty)
         }
+        // On-device dictation: one recognizer hears the whole call.
+        let line = MasterModel(bridge: MasterBridge(node: "/bin/sh", script: script.path, dataDirectory: ""), bobURL: URL(string: "http://localhost")!)
+        line.conversation = true
+        line.hear("slow", final: false)
+        line.trackTurn((level: 0, seconds: 1.4))
+        precondition(!line.busy, "An open phrase was sent")
+        line.hear("slow", final: true)
+        line.trackTurn((level: 0.2, seconds: 0.1))
+        precondition(!line.busy, "Sent while the person was still speaking")
+        line.trackTurn((level: 0, seconds: 1.4))
+        precondition(line.busy && line.draft == "slow")
+        // Words soon after carry on a request that has not acted yet.
+        line.hear(" And next", final: false)
+        precondition(!line.busy && line.draft == "slow and next")
+        line.hear(" And next.", final: true)
+        line.trackTurn((level: 0, seconds: 1.4))
+        precondition(line.busy && line.draft == "slow and next.")
+        // Later words replace it.
+        line.trackTurn((level: 0, seconds: 6))
+        line.hear("Fresh", final: true)
+        precondition(!line.busy && line.draft == "Fresh")
+        line.trackTurn((level: 0, seconds: 1.4))
+        try! await Task.sleep(for: .milliseconds(500))
+        precondition(line.result == "Fresh" && !line.busy)
+        // Words said during an action run after it.
+        line.hear("queue", final: true)
+        line.trackTurn((level: 0, seconds: 1.4))
+        for _ in 0..<100 where line.status != "Opening Joint Bob…" {
+            try! await Task.sleep(for: .milliseconds(20))
+        }
+        line.hear(" and fresh", final: true)
+        line.trackTurn((level: 0, seconds: 1.4))
+        precondition(line.busy && line.draft == "and fresh", "An action was cut off by words that carry on from it")
+        for _ in 0..<100 where line.result != "Fresh" {
+            try! await Task.sleep(for: .milliseconds(20))
+        }
+        precondition(line.result == "Fresh" && !line.busy, "Words said during an action did not run after it: \(line.result) | \(line.status) | \(line.busy) | \(line.draft)")
+        line.hear("Stop.", final: true)
+        precondition(line.draft.isEmpty && line.conversation)
+        // A command the built-in rules read as complete starts before the pause is over.
+        // Someone says a phrase: sound first, then the closed phrase a moment into the quiet.
+        func say(_ phrase: String) {
+            line.trackTurn((level: 0.2, seconds: 0.5))
+            line.hear(phrase, final: true)
+            line.trackTurn((level: 0, seconds: 0.35))
+        }
+        func settle(_ done: () -> Bool) async {
+            for _ in 0..<150 where !done() {
+                try! await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        say("queue")
+        precondition(!line.busy, "Sent without a pause and without asking the built-in rules")
+        await settle { line.status == "Opening Joint Bob…" }
+        precondition(line.busy && line.draft == "queue", "A complete command waited out the pause: " + line.status)
+        // The sentence went on, so the whole of it runs, even though its start has acted.
+        line.trackTurn((level: 0.2, seconds: 0.4))
+        line.hear(" And slow", final: false)
+        precondition(!line.busy && line.draft == "queue and slow", "A sentence that went on lost its start: " + line.draft)
+        line.hear(" And slow.", final: true)
+        line.trackTurn((level: 0, seconds: 1.4))
+        precondition(line.busy && line.draft == "queue and slow.")
+        await settle { !line.busy }
+        // Words that come later are a request of their own.
+        say("queue")
+        await settle { line.busy }
+        await settle { !line.busy }
+        precondition(line.result.contains("received the request"), "The early action did not finish: " + line.result)
+        line.trackTurn((level: 0, seconds: 2))
+        line.trackTurn((level: 0.2, seconds: 0.3))
+        line.hear("Fresh", final: false)
+        precondition(line.draft == "Fresh", "Words said later were joined to a finished request: " + line.draft)
+        line.hear("Stop.", final: true)
+        // Nothing starts early once the person has spoken on, or when the action could not simply run again.
+        say("queue")
+        line.trackTurn((level: 0.2, seconds: 0.3))
+        try! await Task.sleep(for: .milliseconds(600))
+        precondition(!line.busy, "Bob started while the person was still speaking")
+        line.hear("Stop.", final: true)
+        say("review")
+        try! await Task.sleep(for: .milliseconds(600))
+        precondition(!line.busy && line.pending == nil, "An action that cannot simply run again started before the pause was over")
+        line.hear("Stop.", final: true)
+        // A phrase the recognizer still holds open can be a word behind the sound, so it waits. What the built-in
+        // rules made of it is ready the moment the recognizer closes it.
+        line.trackTurn((level: 0.2, seconds: 0.5))
+        line.hear("queue", final: false)
+        line.trackTurn((level: 0, seconds: 0.6))
+        try! await Task.sleep(for: .milliseconds(600))
+        precondition(!line.busy, "An open phrase started before the recognizer closed it")
+        line.hear("Queue.", final: true)
+        line.trackTurn((level: 0, seconds: 0.02))
+        precondition(line.busy && line.draft == "Queue.", "A request that was already read waited after its phrase closed")
+        await settle { !line.busy }
+        line.hear("Stop.", final: true)
+        precondition(line.draft.isEmpty && line.conversation)
+        // A lone full stop is no word, and a bare "okay" asks for nothing when Bob asked nothing.
+        line.hear(".", final: true)
+        line.trackTurn((level: 0, seconds: 1.4))
+        precondition(line.draft.isEmpty && !line.busy, "A full stop was taken for words")
+        say("Okay.")
+        line.trackTurn((level: 0, seconds: 1.4))
+        precondition(line.draft.isEmpty && !line.busy, "A bare okay was sent as a request")
+        // A confirmation takes a spoken yes or no. The whole phrase must be the answer.
+        line.draft = "review"
+        line.send()
+        for _ in 0..<100 where line.pending == nil && line.busy {
+            try! await Task.sleep(for: .milliseconds(20))
+        }
+        line.trackTurn((level: 0.2, seconds: 0.1))
+        line.hear("Okay, slow", final: false)
+        line.trackTurn((level: 0, seconds: 0.7))
+        precondition(line.pending?.kind == "shortcut" && line.busy, "Words that only begin with a yes confirmed an action")
+        line.hear("Okay, slow.", final: true)
+        line.trackTurn((level: 0.2, seconds: 0.1))
+        line.hear("No thanks.", final: false)
+        line.trackTurn((level: 0, seconds: 0.7))
+        try! await Task.sleep(for: .milliseconds(100))
+        precondition(line.pending == nil && !line.busy && line.lastRun.isEmpty, "A spoken no did not refuse")
+        // Any other words are a new request. It replaces the one that waits for an answer.
+        line.draft = "review"
+        line.send()
+        for _ in 0..<100 where line.pending == nil && line.busy {
+            try! await Task.sleep(for: .milliseconds(20))
+        }
+        line.hear("Fresh", final: true)
+        precondition(line.pending?.kind == "shortcut" && line.busy, "A waiting task was dropped before the request was complete")
+        line.trackTurn((level: 0, seconds: 1.4))
+        for _ in 0..<100 where line.result != "Fresh" {
+            try! await Task.sleep(for: .milliseconds(20))
+        }
+        precondition(line.result == "Fresh" && line.pending == nil && !line.busy, "A new request did not replace the waiting one")
+        line.hear("Stop listening.", final: true)
+        precondition(!line.conversation)
         window.cancelOperation(nil)
         precondition(closed)
         window.orderOut(nil)
@@ -1338,6 +2000,34 @@ import UniformTypeIdentifiers
         precondition(!labels.contains { $0.text.localizedCaseInsensitiveContains("Password") })
         print("On-device window text checks passed")
         print("Voice overlay checks passed")
+    }
+
+    // Plays a recording through the whole voice path in place of the microphone.
+    // The fixture script stands in for the planner and logs what it was asked.
+    @MainActor private static func testVoice(_ args: [String]) async {
+        #if compiler(>=6.2)
+        guard #available(macOS 26, *), await LocalDictation.installed("en-US") != nil else {
+            print("Requires macOS 26 and installed US English speech assets.")
+            exit(2)
+        }
+        let model = MasterModel(bridge: MasterBridge(node: "/bin/sh", script: args[0], dataDirectory: ""),
+                                bobURL: URL(string: "http://localhost")!, microphone: RecordedVoice(URL(fileURLWithPath: args[1])))
+        // Print what the panel shows each time it changes, with the time since the start.
+        let began = ContinuousClock.now
+        var shown = ""
+        let panel = model.objectWillChange.sink { _ in
+            Task { @MainActor in
+                let state = [model.busy ? "busy" : "idle", model.status, model.draft, model.result].joined(separator: " | ")
+                guard state != shown else { return }
+                shown = state
+                let elapsed = began.duration(to: .now).components
+                print(String(format: "%6.2f", Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18), state)
+            }
+        }
+        if args.count == 3 { model.toggleConversation() } else { model.startVoiceCommand() }
+        try! await Task.sleep(for: .seconds(Double(args[2])!))
+        panel.cancel()
+        #endif
     }
 
     @MainActor private static func selfTest() async {
@@ -1407,11 +2097,46 @@ import UniformTypeIdentifiers
             precondition(!approvals.contains(action), "An action approval was reused")
         }
         precondition(!approvals.contains(Step(kind: "set", target: "com.test", control: "note", value: "two", ifMissing: nil)))
-        let inspection = Step(kind: "inspect", target: "com.example.App", control: "model", value: nil, ifMissing: nil, goal: "source-A")
-        approvals.allow(inspection)
-        var otherSource = inspection
-        otherSource.goal = "source-B"
-        precondition(approvals.contains(inspection) && !approvals.contains(otherSource))
+        // Looking at an allowed app, moving its view and saving the requested file take no question. Acting does.
+        for kind in ["inspect", "look", "readPage", "readWindow", "exportLinks", "scrollDown", "scrollUp", "showMenu"] {
+            precondition(!Step(kind: kind, target: "com.test", control: nil, value: nil, ifMissing: nil).asksFirst, kind + " asked")
+        }
+        for kind in ["press", "click", "set", "confirm", "select", "returnKey", "shortcut", "inbox", "visibleInbox"] {
+            precondition(Step(kind: kind, target: "com.test", control: nil, value: nil, ifMissing: nil).asksFirst, kind + " did not ask")
+        }
+        // Scrolling never asks. A menu command the person named asks only when it sends, deletes or buys.
+        let scrolling = Step(kind: "scroll", target: "com.test", control: nil, value: "down", ifMissing: nil)
+        precondition(!scrolling.asksFirst && !scrolling.usesWindow && !scrolling.repeatable, "Scrolling asked or ran ahead of the pause")
+        for path in ["File → New Tab", "View → Reload Page", "File → Close Tab", "File → Print…", "Message → Reply", "Edit → Paste", "View → Enter Full Screen"] {
+            precondition(!Step.commits(path, language: "en-US"), path + " asked")
+        }
+        for path in ["Message → Send", "Edit → Delete", "File → Move to Trash", "Finder → Empty Trash…", "History → Clear History…",
+                     "File → Revert To → Last Opened", "Store → Buy Now", "File → Publish…"] {
+            precondition(Step.commits(path, language: "en-GB"), path + " did not ask")
+        }
+        precondition(Step.commits("Ablage → Neuer Tab", language: "de-DE") && Step.commits("File → New Tab", language: nil),
+                     "A menu in another language did not ask")
+        let chosen = Step(kind: "menu", target: "com.test", control: "Edit → Delete", value: nil, ifMissing: nil)
+        precondition(chosen.approvalQuestion == "Choose “Delete” in com.test?" && !chosen.usesWindow && !chosen.repeatable
+                     && !chosen.canRememberApproval, chosen.approvalQuestion)
+        // Pages a browser lists in its History menu share one action and are no commands. Commands that share one
+        // dispatcher have shortcuts among them, and a command listed twice keeps its one name.
+        func listed(_ path: String, _ action: String, shortcut: Bool = false) -> Desktop.MenuEntry {
+            .init(path: path, title: path.components(separatedBy: " → ").last!, action: action, shortcut: shortcut)
+        }
+        let menus = [listed("File → New Tab", "newTab:", shortcut: true), listed("Window → Pin Tab", "pinTab:"),
+                     listed("History → New Tab", "openHistoryEntry:"), listed("History → Downloads", "openHistoryEntry:"),
+                     listed("File → Import…", "dispatch:"), listed("File → Print…", "dispatch:", shortcut: true),
+                     listed("Safari → Clear History…", "clearHistory:"), listed("History → Clear History…", "clearHistory:"),
+                     listed("Window → Halves", ""), listed("Window → Quarters", "")]
+        precondition(Desktop.commands(menus) == ["File → New Tab", "Window → Pin Tab", "File → Import…", "File → Print…",
+                                                 "Safari → Clear History…", "History → Clear History…", "Window → Halves", "Window → Quarters"],
+                     "A list of pages was read as commands")
+        let send = Step(kind: "press", target: "com.test", control: "AXButton · Send", value: nil, ifMissing: nil)
+        precondition(send.approvalQuestion == "Press “Send” in com.test?", send.approvalQuestion)
+        let subject = Step(kind: "set", target: "com.test", control: "AXTextField · Subject", value: "Hello", ifMissing: nil)
+        precondition(subject.approvalQuestion == "Type “Hello” into “Subject” in com.test?", subject.approvalQuestion)
+        precondition(!send.usesWindow == false && !Step(kind: "open", target: "Notes", control: nil, value: nil, ifMissing: nil).usesWindow)
         approvals.reset()
         precondition(!approvals.contains(outlook) && !approvals.contains(original))
         let discovered = await DesktopApp.available(nil, text: "Read the visible text in Calendar", lastApp: nil)
@@ -1481,8 +2206,30 @@ import UniformTypeIdentifiers
         voice.wordsChanged()
         precondition(voice.update(level: 0, seconds: 1.4, hasWords: true) == .finish)
         var callBoundary = SpeechBoundary()
-        precondition(callBoundary.update(level: 0, seconds: 0.5, hasWords: true, continuous: true) == .keepListening)
-        precondition(callBoundary.update(level: 0, seconds: 0.31, hasWords: true, continuous: true) == .finish)
+        callBoundary.wordsChanged("I would like you to")
+        precondition(callBoundary.update(level: 0, seconds: 2, hasWords: true, continuous: true) == .keepListening)
+        callBoundary.wordsChanged("I would like you to look for music")
+        precondition(callBoundary.update(level: 0.05, seconds: 1, hasWords: true, continuous: true) == .keepListening)
+        precondition(callBoundary.update(level: 0, seconds: 1, hasWords: true, continuous: true) == .keepListening)
+        precondition(callBoundary.update(level: 0, seconds: 0.4, hasWords: true, continuous: true) == .finish)
+        var webcam = SpeechBoundary()
+        _ = webcam.update(level: 0.7, seconds: 0.1, hasWords: false)
+        _ = webcam.update(level: 0.06, seconds: 1, hasWords: true)
+        webcam.wordsChanged("Open the calculator.")
+        for level: Float in [0.012, 0.019, 0.017, 0.008, 0.018, 0.011] {
+            precondition(webcam.update(level: level, seconds: 0.1, hasWords: true) == .keepListening)
+        }
+        precondition(webcam.update(level: 0.02, seconds: 0.2, hasWords: true) == .finish)
+        let handoff = VoiceFeed()
+        let oldAudio = handoff.startStream()
+        handoff.append(buffer)
+        handoff.replace(nil, buffering: true)
+        handoff.append(two)
+        let newAudio = handoff.startStream()
+        handoff.replace(nil)
+        var before = oldAudio.makeAsyncIterator(), after = newAudio.makeAsyncIterator()
+        let previousSample = await before.next(), nextSample = await after.next()
+        precondition(previousSample === buffer && nextSample === two)
         var silence = SpeechBoundary()
         precondition(silence.update(level: 0, seconds: 9, hasWords: false) == .noSpeech)
         var idle = SpeechBoundary()
@@ -1509,6 +2256,69 @@ import UniformTypeIdentifiers
         precondition(VoiceCommand("Start conversation mode") == .start)
         precondition(VoiceCommand("Stopwatch") == .request)
         precondition(VoiceCommand.isEcho("Opened YouTube", reply: "Opened YouTube in Safari."))
+        precondition(VoiceCommand.withoutEcho("Opened YouTube and so far", reply: "Opened YouTube in Safari.").isEmpty)
+        precondition(VoiceCommand.withoutEcho("Sky dive is", reply: "Skydive is a new app. Stop motion is another example.").isEmpty)
+        precondition(VoiceCommand.withoutEcho("Stop motion is another example open my inbox", reply: "Skydive is a new app. Stop motion is another example.") == "open my inbox")
+        precondition(VoiceCommand.withoutEcho("Open my inbox", reply: "Opened YouTube in Safari.") == "Open my inbox")
+        precondition(VoiceCommand.withoutEcho("The project Stamp", reply: "Which project? Please include the name.") == "The project Stamp")
+        precondition(VoiceCommand.answer("Yes.") == true && VoiceCommand.answer("Um, okay go ahead") == true)
+        precondition(VoiceCommand.answer("No, don’t.") == false && VoiceCommand.answer("Never mind") == false)
+        precondition(VoiceCommand.answer("Open Safari") == nil && VoiceCommand.answer("") == nil)
+        precondition(VoiceCommand.answer("Okay, now open Safari") == nil && VoiceCommand.answer("Yes, delete the other one too") == nil)
+        precondition(VoiceCommand.answer("Yes please, do it.") == true && VoiceCommand.answer("No, go ahead") == false && VoiceCommand.answer("It") == nil)
+        var log = FlowLog()
+        log.note("heard", "Sound without words", since: Date(timeIntervalSinceNow: -60), failed: true)
+        log.note("status", "Listening…", since: Date(timeIntervalSinceNow: -40))
+        log.note("heard", "Sound without words", since: Date(timeIntervalSinceNow: -5), failed: true)
+        log.firstWords("Open")
+        let request = UUID(), origin = Date()
+        let old = log.begin(request)
+        precondition(old?.events.count == 2 && old!.events[0].at == 0 && abs(old!.events[1].at - 20_000) < 5
+                     && old!.durationMs == old!.events[1].at && old!.start.timeIntervalSinceNow < -59,
+                     "Sounds from long before a request were not kept apart from it")
+        log.note("route", "An app, by its name", since: origin.addingTimeInterval(-2), until: origin.addingTimeInterval(-1.5))
+        log.release()
+        log.note("heard", "Ignored, these words ask for nothing", detail: "Um", failed: true)
+        log.note("step", "Opening Notes…", since: Date(), failed: true, turn: request)
+        let events = log.end(request, origin: origin)
+        precondition(events.map(\.text) == ["Sound without words", "An app, by its name", "First words", "Opening Notes…"]
+                     && events[2].at <= 0 && abs(events[1].ms! - 500) <= 1, "A request lost its events")
+        precondition(log.rest()?.events.count == 1 && log.rest() == nil, "Unanswered speech was not kept")
+        log.note("status", "Ready")
+        precondition(log.begin(UUID()) == nil && log.rest() == nil, "A quiet line was kept as missed speech")
+        var spoken = TurnText()
+        spoken.accept("I need you to open my Chrome", final: false)
+        precondition(!spoken.settled && spoken.text == "I need you to open my Chrome")
+        spoken.accept("I need you to open my Chrome browser.", final: true)
+        precondition(spoken.settled && !spoken.unfinished)
+        spoken.accept("And I want you to open YouTube", final: false)
+        precondition(!spoken.settled && spoken.text == "I need you to open my Chrome browser and I want you to open YouTube")
+        spoken.accept("And I want you to open YouTube.", final: true)
+        spoken.accept("Search for houses in Thailand.", final: true)
+        precondition(spoken.text == "I need you to open my Chrome browser and I want you to open YouTube. Search for houses in Thailand.")
+        var halfSaid = TurnText()
+        halfSaid.accept("I want to", final: true)
+        precondition(halfSaid.unfinished)
+        halfSaid.accept("show me the project.", final: true)
+        precondition(!halfSaid.unfinished && halfSaid.text == "I want to show me the project.")
+        var leftOpen = TurnText("Can you show me the project?")
+        leftOpen.accept("Stamp", final: false)
+        leftOpen.close()
+        precondition(leftOpen.settled && leftOpen.text == "Can you show me the project? Stamp")
+        precondition(TurnText.addsOn("And then open Excel") && TurnText.addsOn(" Then Excel") && !TurnText.addsOn("Android settings"))
+        precondition(VoiceCommand.asksNothing("Hey.") && VoiceCommand.asksNothing("Um, Bob") && !VoiceCommand.asksNothing("Hey, open Excel"))
+        // A yes, a no or a thank-you asks for something only after Bob asked.
+        precondition(VoiceCommand.asksNothing("Okay.") && VoiceCommand.asksNothing("Yes, please.") && VoiceCommand.asksNothing("Thank you.")
+                     && VoiceCommand.asksNothing(".") && !VoiceCommand.asksNothing("Yes", asked: true) && !VoiceCommand.asksNothing("Okay, open Safari")
+                     && !VoiceCommand.asksNothing("Why"))
+        var ambient = SpeechActivity()
+        ambient.update(level: 0.85, seconds: 0.5)
+        for _ in 0..<40 { ambient.update(level: 0.018, seconds: 0.05) }
+        precondition(ambient.quiet >= 1.9, "A microphone start-up spike hid the room level")
+        for _ in 0..<20 { ambient.update(level: 0.08, seconds: 0.05) }
+        precondition(ambient.quiet == 0 && ambient.audible >= 1)
+        for _ in 0..<30 { ambient.update(level: 0.02, seconds: 0.05) }
+        precondition(ambient.quiet >= 1.4)
         precondition(!VoiceCommand.isEcho("Open Notes", reply: "Opened YouTube in Safari."))
         precondition(Step.Browser.chrome.bundleID == "com.google.Chrome")
         let shortcut = Step(kind: "shortcut", target: "Focus & Music", control: nil, value: nil, ifMissing: nil)
@@ -1607,4 +2417,44 @@ import UniformTypeIdentifiers
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
     }
+}
+
+// Stands in for the microphone in --voice-test: a recording at its own pace, then silence.
+final class RecordedVoice: VoiceSource {
+    let needsPermission = false
+    private let queue = DispatchQueue(label: "com.joint-bob.master.recorded-voice")
+    private let url: URL
+    private var session = 0
+
+    init(_ url: URL) { self.url = url }
+
+    func start(feed: VoiceFeed, cancelEcho: Bool, sample: @escaping (Float, Double) -> Void, failed: @escaping (String) -> Void) {
+        queue.async {
+            self.session += 1
+            let session = self.session
+            guard let file = try? AVAudioFile(forReading: self.url) else { failed("Missing recording."); return }
+            let format = file.processingFormat
+            let input = VoiceInput(format: format), meter = VoiceMeter()
+            let frames = AVAudioFrameCount(format.sampleRate / 50)
+            let began = DispatchTime.now()
+            var chunks = 0
+            func deliver() {
+                guard session == self.session else { return }
+                let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+                if file.framePosition < file.length { try! file.read(into: buffer, frameCount: frames) }
+                for channel in 0..<Int(format.channelCount) {
+                    memset(buffer.floatChannelData![channel] + Int(buffer.frameLength), 0, Int(frames - buffer.frameLength) * MemoryLayout<Float>.size)
+                }
+                buffer.frameLength = frames
+                let speech = input.speechBuffer(buffer)
+                feed.append(speech)
+                if let reading = meter.read(speech) { sample(reading.level, reading.seconds) }
+                chunks += 1
+                self.queue.asyncAfter(deadline: began + .milliseconds(chunks * 20), execute: deliver)
+            }
+            deliver()
+        }
+    }
+
+    func stop() { queue.async { self.session += 1 } }
 }

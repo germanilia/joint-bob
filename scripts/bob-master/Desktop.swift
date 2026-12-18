@@ -24,24 +24,36 @@ struct Step: Codable, Equatable {
     var includeViews: Bool? = nil
     var rankByViews: Bool? = nil
     var rankByDate: Bool? = nil
+    var pageOrder: Bool? = nil
     var route: [RouteAction]? = nil
     var unread: Bool? = nil
     var browser: Browser? = nil
 
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
 
-    // Even Return or an unnamed button can commit an irreversible action.
-    var canRememberApproval: Bool {
-        ["inspect", "look", "readPage", "readWindow", "visibleInbox", "inbox"].contains(kind)
+    // Looking at an app the person allowed, moving its view, or saving the new file they asked for takes no question.
+    // Neither does a menu command the person named, unless it sends, deletes or buys.
+    var asksFirst: Bool {
+        if kind == "menu" { return Self.commits(control ?? "") }
+        return !["inspect", "look", "readPage", "readWindow", "exportLinks", "scrollDown", "scrollUp", "showMenu", "scroll"].contains(kind)
     }
 
+    // The words are English. On a Mac that shows its menus in another language every menu command asks first.
+    static func commits(_ command: String, language: String? = Locale.preferredLanguages.first) -> Bool {
+        guard language?.hasPrefix("en") == true else { return true }
+        let words = Set(command.lowercased().split { !$0.isLetter }.map(String.init))
+        return !words.isDisjoint(with: ["send", "post", "publish", "submit", "delete", "remove", "erase", "clear", "empty", "trash", "discard",
+                                        "revert", "reset", "replace", "uninstall", "buy", "purchase", "pay", "subscribe", "checkout", "donate"])
+    }
+
+    // A menu command's own name, without the menus it sits in. Short enough to say aloud.
+    var commandName: String { (control ?? "").components(separatedBy: " → ").last! }
+
+    // Reading mail can be allowed for good. Even Return or an unnamed button can commit an irreversible action.
+    var canRememberApproval: Bool { ["visibleInbox", "inbox"].contains(kind) }
+
+    // Short enough to say aloud, and it names what Bob is about to touch.
     var approvalQuestion: String {
-        if kind == "exportLinks" { return "Save these links as a new spreadsheet in Downloads and open it in the selected app?" }
-        if kind == "readPage" { return "Share page text from \(target) with the listed models? It may include private content." }
-        if kind == "readWindow" { return "Read visible text in \(target) on this Mac? This may include private content. Nothing goes to a model." }
-        if kind == "inspect", Step.Browser.supports(target) { return "Share native menu and button labels from \(target) with these models? Page contents are excluded." }
-        if kind == "inspect" { return "Share labels and visible text from \(target) with these models for this task?" }
-        if kind == "look" { return "Read \(target)’s window on this Mac and share recognized text with these models? Images stay on this Mac." }
         if kind == "visibleInbox" {
             return "Outlook did not expose its inboxes. Read the visible Outlook message list with Accessibility? Rows may include previews."
         }
@@ -49,7 +61,34 @@ struct Step: Codable, Equatable {
         if kind == "inbox" {
             return "Read senders and subjects across all \(target == "outlook" ? "Outlook" : "Apple Mail") inboxes?"
         }
-        return "Confirm \(kind) in \(target)? Check the recipient, item or amount in the app first."
+        let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target)?.deletingPathExtension().lastPathComponent ?? target
+        // A control found in a window arrives as its role and its label.
+        let parts = (control ?? "").components(separatedBy: " · ")
+        let name = "“" + String((parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : parts[0]).prefix(120)) + "”"
+        switch kind {
+        case "set": return "Type “\((value ?? "").prefix(120))” into \(name) in \(app)?"
+        case "returnKey": return "Press Return in \(name) in \(app)?"
+        case "tabKey": return "Press Tab in \(name) in \(app)?"
+        case "downKey", "upKey": return "Press the \(kind == "downKey" ? "down" : "up") arrow in \(name) in \(app)?"
+        case "select": return "Select \(name) in \(app)?"
+        case "menu": return "Choose “\(commandName.prefix(120))” in \(app)?"
+        case "increment", "decrement": return "\(kind == "increment" ? "Raise" : "Lower") \(name) in \(app)?"
+        default: return "Press \(name) in \(app)?"
+        }
+    }
+
+    // Bringing an app or a place in Joint Bob forward a second time changes nothing.
+    var repeatable: Bool { kind == "open" || (kind == "bob" && target != "new-conversation") || (kind == "browser" && target == "default") }
+
+    // Whether the step works inside a window, where the person's mouse would get in its way.
+    var usesWindow: Bool { !["open", "bob", "shortcut", "inbox", "menu", "scroll"].contains(kind) && (kind != "browser" || goal != nil) }
+
+    // The step as the planner issued it, for the flow view.
+    var summary: String {
+        let options = [control, value, goal, browser?.rawValue, limit.map { "up to \($0)" }, pageOrder == true ? "in page order" : nil,
+                       rankByViews == true ? "most viewed first" : nil, rankByDate == true ? "newest first" : nil,
+                       route.map { "a learned route of \($0.count)" }]
+        return ([kind, target] + options.compactMap { $0 }).joined(separator: " · ")
     }
 
     var progress: String {
@@ -63,6 +102,9 @@ struct Step: Codable, Equatable {
             let host = URL(string: target)?.host ?? target
             return browser.map { "Opening \(host) in \($0.rawValue.capitalized)…" } ?? "Opening \(host)…"
         }
+        let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target)?.deletingPathExtension().lastPathComponent ?? target
+        if kind == "menu" { return "Choosing \(control ?? "a menu command") in \(app)…" }
+        if kind == "scroll" { return "Scrolling in \(app)…" }
         return "Running action in \(target)…"
     }
 }
@@ -251,6 +293,10 @@ struct PasswordRequired: Error {
             return step.target == "navigate" ? "Check Joint Bob for the result or a choice of matches." : "Opened Joint Bob."
         case "press", "set", "expect":
             return try await accessibility(step, approve: approve)
+        case "menu":
+            return try await chooseMenu(step, approve: approve)
+        case "scroll":
+            return try await scroll(step)
         default:
             throw MasterError("Unknown desktop action.")
         }
@@ -300,9 +346,12 @@ struct PasswordRequired: Error {
                    let address = try? attribute(focused as! AXUIElement, kAXDocumentAttribute) as? String,
                    address == url.absoluteString { return browser }
             }
+            // Looking through a browser's tabs needs macOS Automation access. Without it the page
+            // opens in a new tab: a system prompt must never interrupt a request.
             let browsers = Step.Browser.allCases.filter { browser in
                 browser != .firefox && (step.browser == nil || browser == step.browser) && permits(browser.bundleID)
                     && running.contains { $0.bundleIdentifier == browser.bundleID && !$0.isTerminated }
+                    && MacActions.mayScript(browser.bundleID)
             }
             if browsers.isEmpty { return nil }
             let candidate = try await MacActions.tab(url, site: site, browsers: browsers)

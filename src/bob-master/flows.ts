@@ -38,7 +38,7 @@ function searchTemplate(steps: Steps, local: boolean): Workflow | undefined {
     { kind: "browser", target: target.href },
     { kind: "exportLinks", target: output.target, goal: "Search " + site + " for {{input}} and export matching links to " + app,
       ...(limit ? { limit } : {}), ...(views ? { includeViews: true } : {}), ...(ranked ? { rankByViews: true } : {}),
-      ...(dated ? { rankByDate: true } : {}) },
+      ...(dated ? { rankByDate: true } : {}), ...(video && limit && output.pageOrder ? { pageOrder: true } : {}) },
   ] };
 }
 
@@ -79,7 +79,7 @@ function appTemplate(steps: Steps): Workflow | undefined {
 }
 
 // The same topic store as Teams, isolated from conversations, team sync and the release directory.
-export function learnFlow(status: "completed" | "failed" | "interrupted", steps: Steps) {
+export function learnFlow(status: "completed" | "failed" | "interrupted" | "ignored", steps: Steps) {
   if (status !== "completed") return;
   const workflow = appTemplate(steps) ?? searchTemplate(steps, true);
   if (!workflow) return;

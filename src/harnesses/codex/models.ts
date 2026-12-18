@@ -1,5 +1,12 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { HarnessModel } from "../runtime.js";
 import type { connectCodex } from "./transport.js";
+
+// A turn checks the catalogue for its settings, its readiness and its prompt, and each check starts a Codex server.
+// A caller that runs a single turn keeps the catalogue each sign-in offered for that turn.
+const kept = new AsyncLocalStorage<Map<string, HarnessModel[]>>();
+export function keepCodexCatalogue<Result>(turn: () => Promise<Result>) { return kept.run(new Map(), turn); }
+export function keptCodexCatalogue() { return kept.getStore(); }
 
 export const codexProvider = { id: "openai-codex", label: "OpenAI Codex" };
 type Connection = Pick<ReturnType<typeof connectCodex>, "request">;

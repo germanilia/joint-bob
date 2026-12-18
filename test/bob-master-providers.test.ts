@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage } from "node:http";
 import { once } from "node:events";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { askPlanner, checkCandidate, rankCandidates, matchingLinks } from "../src/bob-master/providers.js";
+
+// AbortSignal.timeout does not keep the process alive, and some of these turns wait on nothing else.
+const alive = setInterval(() => {}, 1000);
+after(() => clearInterval(alive));
 
 async function input(request: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks = [];

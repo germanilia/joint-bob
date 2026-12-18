@@ -2,7 +2,8 @@ import AppKit
 import ApplicationServices
 
 extension Desktop {
-    func openForTask(_ id: String) async throws {
+    // The app a step names: allowed, checked and in front.
+    func front(_ id: String) async throws -> NSRunningApplication {
         guard permits(id), let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
             throw MasterError("Could not find the requested app. Check its name and desktop permissions.")
         }
@@ -11,6 +12,11 @@ extension Desktop {
         try Task.checkCancellation()
         let app = try await Self.bringForward(url)
         guard app.bundleIdentifier == id else { throw MasterError("The opened app did not match the request.") }
+        return app
+    }
+
+    func openForTask(_ id: String) async throws {
+        let app = try await front(id)
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.15)
         for _ in 0..<20 {

@@ -6,7 +6,7 @@ import path from "node:path";
 import { z } from "zod";
 import { resolveDataDirectory } from "../data-directory.js";
 import { decideInteraction, interactionSchema, plannerKey } from "./interaction.js";
-import { bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, historySchema, masterSettings, masterStepsSchema, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings } from "./core.js";
+import { bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, historySchema, masterSettings, masterStepsSchema, menuSchema, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings } from "./core.js";
 
 const inputSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("config") }),
@@ -19,7 +19,8 @@ const inputSchema = z.discriminatedUnion("op", [
     linkTitles: z.array(z.string().min(1).max(500)).max(120).optional(),
     page: z.array(z.string().min(1).max(500)).min(1).max(120), plannerKey: z.string().length(64) }),
   z.strictObject({ op: z.literal("interact"), interaction: interactionSchema }),
-  z.strictObject({ op: z.literal("plan"), apps: desktopAppsSchema.optional(), lastApp: bundleId.optional(), text: z.string().trim().min(1).max(6000), history: historySchema.optional(), lastBrowser: browserStepSchema.optional() }),
+  z.strictObject({ op: z.literal("plan"), apps: desktopAppsSchema.optional(), lastApp: bundleId.optional(), text: z.string().trim().min(1).max(6000), history: historySchema.optional(), lastBrowser: browserStepSchema.optional(),
+    probe: z.boolean().optional(), menu: menuSchema.optional() }),
   z.strictObject({ op: z.literal("remember"), text: z.string().trim().min(1).max(160), steps: masterStepsSchema }),
 ]);
 
@@ -86,10 +87,20 @@ async function run() {
     return z.strictObject({ reply: z.string().trim().min(1).max(2000), linkIndices: z.array(z.int().nonnegative()).max(120).optional() }).parse(answer);
   }
   if (input.op === "interact") return { decision: await decideInteraction(settings, input.interaction, undefined, signal) };
+  const route: string[] = [];
+  // A probe asks while the person may still be speaking. Only the built-in rules answer it, so it never waits for a model.
+  if (input.probe) {
+    const rules = masterSettingsSchema.parse({ ...settings, planner: { provider: "local" }, decision: { provider: "local" } });
+    const plan = await resolveMasterRequest(input.text, rules, input.history, undefined, signal, input.lastBrowser, input.apps, input.lastApp,
+      undefined, undefined, flowLibrary(settings), name => route.push(name), input.menu);
+    return { ...plan, route, config };
+  }
   if (streamId) frame({ progress: "Matching command…" });
-  return { ...await resolveMasterRequest(input.text, settings, input.history, undefined, signal, input.lastBrowser, input.apps, input.lastApp,
+  const plan = await resolveMasterRequest(input.text, settings, input.history, undefined, signal, input.lastBrowser, input.apps, input.lastApp,
     progress => { if (streamId) frame({ progress }); },
-    streamId && process.argv.includes("--steps") ? step => frame({ earlyStep: step, config }) : undefined, flowLibrary(settings)), config };
+    streamId && process.argv.includes("--steps") ? step => frame({ earlyStep: step, config }) : undefined, flowLibrary(settings),
+    name => route.push(name), input.menu);
+  return { ...plan, route, config };
 }
 
 try {

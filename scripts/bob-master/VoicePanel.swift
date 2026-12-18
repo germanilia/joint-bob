@@ -62,9 +62,12 @@ private struct WindowGrip: NSViewRepresentable {
                         .background(.secondary.opacity(0.12), in: Capsule())
                 }
                 .buttonStyle(.plain)
+                .disabled(model.reviewingVoice || model.pauseReason != nil || model.pending != nil)
                 .help(model.conversation ? "End conversation" : "Keep listening while Bob works")
                 Spacer()
-                if model.conversation && model.recording {
+                if model.pauseReason != nil {
+                    Label("Paused", systemImage: "pause.circle").font(.caption.weight(.medium)).foregroundStyle(.orange)
+                } else if model.conversation && model.recording {
                     Label("Live", systemImage: "mic.fill").font(.caption.weight(.medium)).foregroundStyle(.green)
                 }
                 Button(action: dismiss) {
@@ -92,7 +95,8 @@ private struct WindowGrip: NSViewRepresentable {
                 control(model.muted ? "mic.slash" : "mic", model.muted ? "Unmute microphone" : "Mute microphone", model.toggleMute)
                 Divider().frame(height: 22)
                 Button {
-                    if model.busy || model.recording || model.openingMic { model.kill() }
+                    if model.reviewingVoice { model.recordForReview() }
+                    else if model.busy || model.recording || model.openingMic { model.kill() }
                     else { model.startVoiceCommand() }
                 } label: {
                     ZStack {
@@ -116,9 +120,11 @@ private struct WindowGrip: NSViewRepresentable {
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: model.audioLevel)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(model.recording || model.openingMic || model.busy ? "Stop Bob Master" : "Start listening")
-                .help(model.recording || model.openingMic || model.busy ? "Stop Bob Master" : "Start listening")
+                .accessibilityLabel(model.reviewingVoice ? "Finish and review" : model.recording || model.openingMic || model.busy ? "Stop Bob Master" : "Start listening")
+                .help(model.reviewingVoice ? "Finish and review" : model.recording || model.openingMic || model.busy ? "Stop Bob Master" : "Start listening")
                 Divider().frame(height: 22)
+                control("record.circle", "Record for review (⌃⌥R)", model.recordForReview)
+                    .disabled(model.busy || model.reviewingVoice)
                 control(model.speakReplies ? "speaker.wave.2" : "speaker.slash", model.speakReplies ? "Turn spoken replies off" : "Read replies aloud", model.toggleSpeech)
             }
             .padding(.vertical, 5)

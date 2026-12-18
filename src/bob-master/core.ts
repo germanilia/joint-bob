@@ -35,7 +35,7 @@ const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("shortcut"), target: label }),
   browserStepSchema,
   desktopTaskSchema,
-  z.strictObject({ kind: z.literal("exportLinks"), target: bundleId, includeViews: z.boolean().optional(), rankByViews: z.boolean().optional(), rankByDate: z.boolean().optional(),
+  z.strictObject({ kind: z.literal("exportLinks"), target: bundleId, includeViews: z.boolean().optional(), rankByViews: z.boolean().optional(), rankByDate: z.boolean().optional(), pageOrder: z.boolean().optional(),
     limit: z.int().min(1).max(50).optional(), goal: z.string().trim().min(1).max(6000) }),
   z.strictObject({ kind: z.literal("readWindow"), target: bundleId }),
   z.discriminatedUnion("target", [
@@ -45,7 +45,11 @@ const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("press"), target: bundleId, control: label, ifMissing: label.optional() }),
   z.strictObject({ kind: z.literal("set"), target: bundleId, control: label, value: fieldValue, ifMissing: label.optional() }),
   z.strictObject({ kind: z.literal("expect"), target: bundleId, control: label, value: fieldValue.optional() }),
+  // A command the person named from the app's own menus, as the path the menu bar shows: "File → New Tab".
+  z.strictObject({ kind: z.literal("menu"), target: bundleId, control: z.string().trim().min(1).max(320) }),
+  z.strictObject({ kind: z.literal("scroll"), target: bundleId, value: z.enum(["down", "up", "top", "bottom"]), limit: z.int().min(1).max(5).optional() }),
 ]);
+export const menuSchema = z.array(z.string().min(1).max(320)).max(400);
 const workflowSchema = z.strictObject({
   name: label,
   aliases: z.array(label).max(12).default([]),
@@ -202,13 +206,36 @@ const namedSites = new Map([
   ["linkedin", "https://www.linkedin.com/"], ["chatgpt", "https://chatgpt.com/"],
 ]);
 
+const request = "(?:(?:can|could|would|will) you|you (?:need to|have to|should)|i (?:want|need|would like)(?: you)? to|i['’]d like(?: you)? to|let['’]s|go ahead and)";
+// Words that begin an instruction or a question. A sentence that starts another way carries on the one before it.
+const instructionStart = /^(?:open|launch|start|run|go|navigate|visit|take|bring|pull|switch|show|list|display|view|see|look|check|find|search|google|get|give|tell|read|summarize|compare|put|export|save|copy|paste|write|type|enter|click|press|select|choose|scroll|close|quit|stop|pause|play|create|make|add|remove|delete|send|reply|move|rename|set|turn|use|what|which|who|where|when|how|why|is|are|do|does|did)\b/i;
+
+// The instruction inside the way people ask for it: "and then can you please open …".
+function instruction(clause: string): string {
+  let text = clause.trim();
+  for (let before = ""; before !== text;) {
+    before = text;
+    text = text.replace(/^(?:and then|and|then|also|but|so|now|ok(?:ay)?|well|no|actually|instead|i said)[, ]+/i, "")
+      // "Bob Master settings" is a place, not a call to Bob.
+      .replace(/^(?:hey )?(?:bob master|master bob|bob)[, ]+(?!(?:master )?settings\b)/i, "")
+      .replace(new RegExp("^" + request + "[, ]+", "i"), "")
+      .replace(/^please[, ]+|,? please$/gi, "");
+  }
+  return text;
+}
+
 function spokenCommand(text: string): string {
-  return text.trim().replace(/[.!?]+$/, "").replace(/\s+/g, " ")
-    .replace(/^(?:hey )?(?:bob master|master bob|bob)[, ]+/i, "")
-    .replace(/^so[, ]+(?=i (?:want|need|would like) you to )/i, "")
-    .replace(/^(?:no|actually|instead|i said)[, ]+/i, "")
-    .replace(/^(?:(?:can|could|would|will) you|you (?:need to|have to|should)|i (?:want|need|would like) you to|i['’]d like you to)[, ]+/i, "")
-    .replace(/^please[, ]+|,? please$/gi, "");
+  let command = "";
+  for (const sentence of text.trim().replace(/\s+/g, " ").split(/(?<=[.!?]) /)) {
+    const words = sentence.replace(/[.!?]+$/, "");
+    const next = instruction(words);
+    if (!next) continue;
+    // Dictation ends a sentence at every pause, also in the middle of a request.
+    if (command) command += next !== words || instructionStart.test(next) ? " and " : " ";
+    command += next;
+  }
+  // "… and I want you to open YouTube" starts another instruction.
+  return command.replace(new RegExp(",? (and then|then|and|also) (?:please |" + request + " )+", "gi"), " $1 ");
 }
 
 const browserPattern = /(?:(?:my|the|a) )?(?:(?:google |microsoft |mozilla )?(safari|chrome|firefox|edge|brave)(?: (?:web )?browser)?|(?:default |web )?browser)/i;
@@ -310,7 +337,9 @@ function webAddress(address: string): string | undefined {
   if (url && !url.username && !url.password && url.href.length <= 1000) return url.href;
 }
 
-function directAction(text: string, prior?: BrowserStep): Step | undefined {
+type DesktopApps = z.infer<typeof desktopAppsSchema>;
+
+function directAction(text: string, prior?: BrowserStep, apps: DesktopApps = []): Step | undefined {
   const command = normalize(text);
   const mail = command.replace(/^open (?:my )?(?:(?:microsoft )?outlook|apple mail),? (?:and |then )?/, "")
     .replace(/ (?:in|on|from|for|across) (?:both|all)(?: of)?(?: my)?(?: outlook)? accounts?$/, "")
@@ -329,8 +358,14 @@ function directAction(text: string, prior?: BrowserStep): Step | undefined {
   if (command === "open bob master settings") return { kind: "bob", target: "bob-master-settings" };
   const shortcut = /^run (?:my |the )?(?:apple |mac )?shortcut (.+)$/i.exec(text)?.[1];
   if (shortcut && label.safeParse(shortcut).success) return { kind: "shortcut", target: shortcut };
+  // "Bring up my calculator" and "switch to the Excel app" name an app this Mac has.
+  const wanted = /^(?:open(?: up)?|launch|start|run|switch to|go to|bring up|pull up|show me|take me to) (?:(?:my|the) )?(.+?)(?: (?:app|application|program))?(?: for me)?$/i
+    .exec(text.replace(/[.!?]+$/, ""))?.[1];
+  const known = wanted ? apps.filter(app => appNames(app.name).includes(normalize(wanted))) : [];
+  if (known.length === 1 && appName.safeParse(known[0].name).success) return { kind: "open", target: known[0].name };
   const match = /^(?:open|launch|start) (.+?)[.!?]?$/iu.exec(text);
-  if (!match || /\b(?:and|then|again|in|with)\b|^(?:it|my|the)\b/i.test(match[1])) return;
+  // "Open a new tab" names something inside an app, not an app.
+  if (!match || /\b(?:and|then|again|in|with|up|for)\b|^(?:it|my|the|a|an|new|this|that)\b/i.test(match[1])) return;
   const parsed = appName.safeParse(match[1].replace(/\.app$/i, ""));
   if (parsed.success) return { kind: "open", target: parsed.data };
 }
@@ -345,19 +380,50 @@ function isSettingsSection(value: string) {
   return false;
 }
 
+// The consonants of a dictated word, so "giant bub" still reads as "joint bob".
+function sounds(words: string) {
+  return words.toLowerCase().replace(/ph/g, "f").split(/[^a-z]+/).map(word => word.replace(/mb$/, "m")
+    .replace(/(?!^)[aeiouyhw]/g, "").replace(/[gj]/g, "j").replace(/[bp]/g, "b").replace(/[dt]/g, "t").replace(/[mn]/g, "n")
+    .replace(/[ckqx]/g, "k").replace(/[sz]/g, "s").replace(/[fv]/g, "f").replace(/(.)\1+/g, "$1")).join("");
+}
+
+function soundsLike(heard: string, name: string) {
+  const a = sounds(heard), b = sounds(name);
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next.push(Math.min(row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1), row[j] + 1, next[j - 1] + 1));
+    row = next;
+  }
+  return row[b.length] <= 1;
+}
+
+const workspaceItem = "project|conversation|team|automation";
+
 // Resolve identity in the signed-in page. Neither a model nor a saved screen coordinate picks a project.
 function jointBobRequest(text: string): z.infer<typeof replySchema> | undefined {
   const prefix = /^(?:(?:in|on|using) )?joint,? bob(?:['’]s)?(?:,? |$)/i;
-  const suffix = /,? (?:in|on|using) joint?,? bob$/i;
-  const verb = /^(?:open|go to|take me to|bring up|show(?: me)?|pull up|view|display|check|find|look for|search(?: for)?|switch to) /i;
-  const subject = text.replace(prefix, "").replace(suffix, "")
+  // Dictation mishears the app name at the end of a workspace lookup, and "in" as "and".
+  const lookup = new RegExp("\\b(?:" + workspaceItem + "|settings)", "i").test(text);
+  const heard = /,? (in|on|using|and) ([a-z]+),? ([a-z]+)$/i.exec(text);
+  const suffix = lookup && heard && soundsLike(heard[2] + " " + heard[3], "joint bob") ? heard[0]
+    : /,? (?:in|on|using) joint?,? bob$/i.exec(text)?.[0] ?? "";
+  const verb = /^(?:open|go to|navigate to|jump to|take me to|bring up|show(?: me)?|let me see|see|look at|list|get|give me|pull up|view|display|check|find|look for|search(?: for)?|switch to) /i;
+  const subject = text.replace(prefix, "").slice(0, suffix ? -suffix.length : undefined)
     .replace(/^((?:show me )?(?:which|what|how many) (?:of )?(?:my )?)joint bob (?=projects?|conversations?|teams?|automations?)/i, "$1")
     .replace(/^please /i, "");
-  const destination = subject.replace(verb, "").replace(/^(?:my|the) /i, "");
+  const destination = subject.replace(verb, "").replace(/^(?:my|the) /i, "")
+    .replace(/^(?:(?:a|the) )?(?:(?:full|whole|complete|entire) )?list of (?:all )?(?:of )?(?:my |the )?|^all (?:of )?(?:my |the )?/i, "")
+    // "the Stamp project" names the project after the word.
+    .replace(new RegExp("^(?!(?:recent|latest|last|most recent|new|running|current|this|that|which|what|a|an|" + workspaceItem + ")\\b)(.+) (" + workspaceItem + ")$", "i"), "$2 $1");
+  const namedItem = new RegExp("^(?:" + workspaceItem + ") .+", "i").test(destination);
   const explicit = subject !== text || prefix.test(destination);
   if (!explicit && / (?:in|on|using|with) /i.test(destination) && !/worked on (?:today|yesterday)$/i.test(destination)) return;
   const value = destination.replace(prefix, "").replace(/^(?:my|the) /i, "")
-    .replace(/^for (?=.+)/i, match => prefix.test(destination) ? "" : match);
+    .replace(/^for (?=.+)/i, match => prefix.test(destination) ? "" : match)
+    // "the project, the Stamp project" says the word twice.
+    .replace(new RegExp("^(" + workspaceItem + ")[, ]+(?:(?:the|my) )?(.+?) \\1$", "i"), "$1 $2");
   const local = value.toLowerCase();
   const action = (target: "control-center" | "running-conversations" | "bob-master-settings" | "home") =>
     ({ steps: [{ kind: "bob" as const, target }] });
@@ -388,23 +454,50 @@ function jointBobRequest(text: string): z.infer<typeof replySchema> | undefined 
   }
   const status = /^(?:what(?:'s| is) (?:running|waiting for me)|what needs (?:me|my attention)|which (?:scheduled tasks|automations) failed)(?: and what needs me| today)?$/i;
   const place = /^(?:(?:recent|latest|last|most recent|running) )?(?:projects?|conversations?|automations?|pending reviews|team .+|control center|bob master settings)\b/i;
-  if (!explicit && !status.test(value) && !(verb.test(subject) && (place.test(value) || isSettingsSection(local)))) return;
+  // A settings section can be named on its own, as Bob asks for it.
+  if (!explicit && !status.test(value) && !namedItem && !isSettingsSection(local) && !(verb.test(subject) && place.test(value))) return;
   if (!value || value.length > 600 || /[\p{Cc}]/u.test(value)) return { reply: "Name a Joint Bob destination." };
   return { steps: [{ kind: "bob", target: "navigate", value }] };
 }
 
-function directSteps(text: string, prior?: BrowserStep): Step[] | undefined {
+// The request a short answer to Bob's own question stands for: "Which settings?" "Voice."
+function completion(question: string, text: string) {
+  const answer = text.replace(/^(?:it(?:['’]s| is)|i mean|i meant|that(?:['’]s| is)|the one)[, ]+/i, "");
+  const item = new RegExp("^Which (" + workspaceItem + ")\\? Please include the name\\.$").exec(question)?.[1];
+  if (item) {
+    const repeated = new RegExp("^(?:(?:the|my) )?(" + workspaceItem + ")s?[, ]+", "i");
+    const name = answer.replace(repeated, (match, word: string) => word.toLowerCase() === item ? "" : match).replace(/^(?:called|named)[, ]+/i, "");
+    return "show " + (/\b(?:all|every|any|list)\b/i.test(name) ? item + "s" : item + " " + name) + " in Joint Bob";
+  }
+  const meant = /^Did you mean (.+ settings) in Joint Bob\? /.exec(question)?.[1];
+  if (meant && /^(?:yes|yeah|yep|yup|sure|right|correct|exactly|ok(?:ay)?)\b/i.test(answer)) return "show " + meant + " in Joint Bob";
+  const section = answer.replace(/^(?:the|my) /i, "").replace(/ ?settings$/i, "");
+  if (question.startsWith("Which settings? ") && section) return "open " + section + " settings";
+  if (question.startsWith("I missed the destination. ")) return "open " + answer;
+}
+
+function directSteps(text: string, prior?: BrowserStep, apps: DesktopApps = []): Step[] | undefined {
   text = text.replace(/^(open|visit|launch) (.+?),? (search |look for |find )/i, (match, verb, site, action) =>
     webAddress(site) ? verb + " " + site + " and " + action : match);
-  const parts = text.split(/,? (?:and then|then|and) (?=(?:open|launch|start|show|search|visit|run) )/i);
+  // Each joining word is listed once: "and then" is "and" followed by "then". Listing the pair as well
+  // gives a run of them two readings each, and the split then takes exponentially long.
+  const parts = text.split(/,? (?:(?:then|and|also|next|after that),? )+(?=(?:open|launch|start|show|search|visit|run|switch to|go to|bring up|pull up|take me to) )/i);
   // A single browser launch with a destination should open just one window.
   const single = browserAction(text, prior);
   if (single && (single.goal || parts.length === 1 || launchBrowser.test(text))) return [single];
   if (parts.length > 16) return;
   const steps: Step[] = [];
   for (const part of parts) {
-    const step = directAction(part, prior);
-    if (!step) return;
+    const step = directAction(part, prior, apps);
+    if (!step) {
+      // "Open Excel and Calculator" opens each app it names.
+      const listed = /^(?:open|launch|start) (.+)$/i.exec(part)?.[1].split(/,? (?:and then|and|then) |, /)
+        .map(name => apps.filter(app => appNames(app.name).includes(normalize(name.replace(/^(?:my|the) /i, "").replace(/ (?:app|application|program)$/i, "")))));
+      if (!listed || listed.length < 2 || listed.some(found => found.length !== 1)) return;
+      steps.push(...listed.map(([app]) => ({ kind: "open" as const, target: app.name })));
+      prior = undefined;
+      continue;
+    }
     if (step.kind === "browser" && prior && steps.at(-1) === prior &&
         (prior.target === namedSites.get("youtube") || prior.target === namedSites.get("google")) &&
         step.target.startsWith(prior.target) && /^(?:search|look for|find) /i.test(part)) {
@@ -525,10 +618,27 @@ function namedDestinations(phrase: string, apps: z.infer<typeof desktopAppsSchem
 const newest = /\b(?:newest|latest|most (?:recent|new)|recently (?:uploaded|posted)|(?:sort(?:ed)? |order(?:ed)? )?by (?:upload|publish|release) date)\b/i;
 const resultWords = /\b(links?|results?|videos?|articles?|rows?|them|those|these|urls?)\b/i;
 const tableFormat = /\b(?:spreadsheet|sheet|workbook|table|list|csv)\b/i;
+// Words that ask for results without saying what they are about: "the links to the 10 top videos".
+const noSubject = /^(?:put|take|copy|export|save|add|write|paste|make|create|then|the|a|an|my|me|all|of|to|for|with|and|in|into|inside|using|on|from|as|new|this|that|page|here|there|them|those|these|ones?|their|its|top|first|last|best|newest|latest|most|recent|viewed|popular|watched|links?|results?|videos?|articles?|rows?|urls?|titles?|views?|counts?|counter|spreadsheet|sheet|workbook|table|list|csv|file|per|each)$/i;
 
-function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, previous?: BrowserStep): z.infer<typeof replySchema> | undefined {
+// Normalize only the start of a new instruction. Conjunctions in search terms stay intact.
+function exportClauses(request: string) {
+  return request.replace(/(?:[.!?] |,? (?:and then|then|and) )([^,.!?]+?)(?=,|[.!?] | (?:and then|then|and) |$)/gi,
+    (match, clause) => {
+      const command = spokenCommand(clause);
+      return /^(?:open|launch|visit|go to|search|look for|find|put|export|save|copy|paste|write) /i.test(command)
+        ? " and " + command : match;
+    });
+}
+
+function resultExport(request: string, apps: z.infer<typeof desktopAppsSchema>, previous?: BrowserStep): z.infer<typeof replySchema> | undefined {
+  const text = exportClauses(request);
   const outputAction = /(?:^|,? (?:and then |then |and )?)(?:put|export|save|copy|take|add|make|create|write|send|paste) (.+)$/i;
   const action = outputAction.exec(text);
+  const numbered = (clause: string) => {
+    const count = /^(?:put|copy|paste|write|export|save) (?:the )?(?:top|first) (\d+|[a-z-]+(?: [a-z]+)?) (?:in|into|to|using|with) /i.exec(clause);
+    return count !== null && count[1].split(" ").every(word => linkCount(word) !== undefined);
+  };
   // Prefer a clause boundary over words inside a topic such as "how to make pottery".
   const split = [...text.matchAll(/(?:[.!?] |,? (?:and then|then|and) )/gi)].reverse().find(part => {
     const tail = text.slice(part.index + part[0].length);
@@ -536,7 +646,8 @@ function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, pre
     // A list of columns can itself contain "and" before the app name.
     if (action && action.index < part.index && resultWords.test(text.slice(action.index, part.index))
         && outputAction.exec(tail)?.index !== 0) return false;
-    return (tableFormat.test(tail) || (resultWords.test(tail) && outputAction.exec(tail)?.index === 0)) && !tableFormat.test(text.slice(0, part.index)) && namedDestinations(tail, apps).length;
+    const output = tableFormat.test(tail) || numbered(tail) || (resultWords.test(tail) && outputAction.exec(tail)?.index === 0);
+    return output && !tableFormat.test(text.slice(0, part.index)) && namedDestinations(tail, apps).length;
   });
   // Keep a quantity attached to an earlier instruction ("take ten and put them ...").
   const counted = action && split && linkCount(text.slice(action.index, split.index)) !== undefined;
@@ -544,9 +655,22 @@ function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, pre
   if (!boundary) return;
   const requested = (action && boundary.index === action.index ? action[1] : text.slice(boundary.index))
     .replace(/,? one (?:link |result )?per row$/i, "");
-  if (!tableFormat.test(requested) && !resultWords.test(requested) && !newest.test(requested)) return;
-  let source = text.slice(0, boundary.index).trim()
-    .replace(/^go to (.+?),? (?:and |then )?search for /i, (match, site) => webAddress(site) ? "search " + site + " for " : match);
+  const clause = split ? text.slice(split.index + split[0].length) : text.slice(boundary.index).trim();
+  let source = text.slice(0, boundary.index).trim();
+  // "The top ten", "the 10 top videos" and "the first five links" keep the order of the page.
+  const inOrder = [...requested.matchAll(/\b(?:top|first) (\d+|[a-z]+)\b/gi), ...requested.matchAll(/\b(\d+|[a-z]+) (?:top|first)\b/gi)]
+    .some(match => linkCount(match[1]) !== undefined);
+  // A request for results that names no search and no subject of its own means the page Bob opened last.
+  const named = namedDestinations(requested, apps).flatMap(app => appNames(app.name));
+  const followsUp = !source && previous !== undefined && previous.target !== "default" && (inOrder || resultWords.test(requested) || newest.test(requested) || /\bmost (?:popular|viewed|watched)\b/i.test(requested))
+    && normalize(requested).split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+      .every(word => noSubject.test(word) || linkCount(word) !== undefined || named.some(name => name.split(" ").includes(word)));
+  const pageOrder = numbered(clause) || (followsUp && inOrder);
+  if (!tableFormat.test(requested) && !resultWords.test(requested) && !newest.test(requested) && !pageOrder && !followsUp) return;
+  const launch = launchBrowser.exec(source) ?? inBrowser.exec(source);
+  const navigation = spokenCommand(source.slice(launch?.[0].length ?? 0));
+  source = (launch?.[0] ?? "") + navigation.replace(
+    /^(?:go to|open|visit|launch|navigate to) (you ?tube|google),? (?:and )?(?:search for|look for|find) /i, "search $1 for ");
   const matches = namedDestinations(requested, apps);
   if (!matches.length && !/\b(in|into|inside|using|to|with)\b/i.test(requested)) return;
   let limit = linkCount(requested);
@@ -570,22 +694,24 @@ function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, pre
         return limit === undefined ? match : verb + " ";
       });
   }
-  if (!source && !/\b(them|those|these|results|this page)\b/i.test(requested)) return;
+  if (!source && !pageOrder && !followsUp && !/\b(them|those|these|results|this page)\b/i.test(requested)) return;
   const browser = launchBrowser.exec(source) ?? inBrowser.exec(source);
   if (browser) source = browser[0] + source.slice(browser[0].length).replace(/^find /i, "search for ");
   const steps = source ? directSteps(source, previous) : [];
   if (!steps || (source && (steps.length !== 1 || steps[0].kind !== "browser" || steps[0].target === "default"))) return;
   if (matches.length !== 1) return { reply: "Name one installed app with access in Bob Master settings to open the table." };
   if (!source && (!previous || previous.target === "default")) return { reply: "Open or search a page with Bob first so I can verify its links." };
-  return exportPlan(text, matches[0].id, steps, limit, order ? order[0] + requested : requested, byDate);
+  return exportPlan(request, matches[0].id, steps, limit, order ? order[0] + requested : requested, byDate, pageOrder, previous);
 }
 
-function exportPlan(text: string, target: string, steps: Step[], limit: number | undefined, requested: string, byDate = newest.test(requested)) {
+function exportPlan(text: string, target: string, steps: Step[], limit: number | undefined, requested: string, byDate = newest.test(requested), pageOrder = false, shown?: BrowserStep) {
   const ranked = /\b(?:most (?:popular|viewed|watched)|highest (?:views?|view count)|top .+? by views?)\b/i.test(requested);
   const views = ranked || /\bviews?\b/i.test(requested);
   if (typeof limit === "number" && (limit < 1 || limit > 50)) return { reply: "Choose between 1 and 50 links." };
   if (byDate || (ranked && /\bvideos?\b/i.test(text))) {
     if (byDate && ranked) return { reply: "Choose newest first or highest view count first." };
+    // After a search, "the ten most viewed" ranks that same search.
+    if (!steps.length && shown && shown.target !== "default") steps = [browserStep(shown.target, shown.browser)];
     const page = steps[0];
     const clarify = { reply: "For ranked videos, ask me to search YouTube for a topic and export the results." };
     if (page?.kind !== "browser") return clarify;
@@ -606,7 +732,9 @@ function exportPlan(text: string, target: string, steps: Step[], limit: number |
       steps[0].target = url.href;
     }
   }
+  const firstVideos = pageOrder && !views && !byDate && (steps[0] ?? shown)?.target.startsWith("https://www.youtube.com/results?");
   return { steps: [...steps, { kind: "exportLinks" as const, target, goal: text, ...(limit ? { limit } : {}),
+    ...(firstVideos ? { pageOrder: true } : {}),
     ...(views ? { includeViews: true } : {}), ...(ranked ? { rankByViews: true } : {}), ...(byDate ? { rankByDate: true } : {}) }] };
 }
 
@@ -633,6 +761,54 @@ async function interpretExport(text: string, target: string, config: MasterSetti
   return exportPlan(text, target, [page], limit, text.replace(query, ""));
 }
 
+const pageCount = "(?:a|\\d|" + smallNumbers.slice(1, 6).join("|") + ")";
+const scrollAmount = new RegExp("^(?:(?:by|for) )?(?:(a lot|far|way|a few (?:pages|screens|times))|(twice)|(" + pageCount + ") (?:pages?|screens?|times?)"
+  + "|(?:just )?(?:a )?(?:little|bit|tiny bit|little bit)(?: (?:more|further))?|slightly|some|more|some more|further|again|once(?: more)?|one more time)$");
+const scrollMore = /^(?:(?:(?:a )?(?:little|bit|little bit) )?(?:more|further)|again|once more|one more time|keep (?:going|scrolling)|continue|some more)$/;
+
+// "Scroll down", "page up twice", "go to the bottom of the page": which way and how many pages.
+function scrollRequest(command: string): { value: "down" | "up" | "top" | "bottom"; limit?: number } | undefined {
+  const edge = /^(?:scroll|go|jump|move|take me)(?: (?:back|right|straight|all the way))* (?:(?:up|down) )?to the (?:very )?(top|start|beginning|bottom|end)(?: of (?:the|this|that) \p{L}+)?$/u.exec(command)?.[1];
+  if (edge) return { value: /^(?:top|start|beginning)$/.test(edge) ? "top" : "bottom" };
+  const whole = /^scroll all the way (up|down)$/.exec(command)?.[1];
+  if (whole) return { value: whole === "up" ? "top" : "bottom" };
+  if (command === "scroll") return { value: "down" };
+  const move = /^(?:scroll|page)(?: (?:the|this|that) \p{L}+)?(?: back)? (up|down)(?: (.+))?$/u.exec(command);
+  if (!move) return;
+  const value = move[1] as "up" | "down";
+  if (!move[2]) return { value };
+  const amount = scrollAmount.exec(move[2]);
+  if (!amount) return;
+  if (amount[1]) return { value, limit: 3 };
+  if (amount[2]) return { value, limit: 2 };
+  const pages = amount[3] === undefined || amount[3] === "a" ? 1 : /\d/.test(amount[3]) ? Number(amount[3]) : smallNumbers.indexOf(amount[3]);
+  return pages > 1 ? { value, limit: Math.min(pages, 5) } : { value };
+}
+
+const menuWords = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+// A command in the menus of the app in front, said the way the menu names it: "new tab", "zoom in", "click select all".
+// One command must hold every word said and be closer to them than any other. Anything less sure goes on to the model.
+function menuCommand(text: string, menu: string[], app: string): string | undefined {
+  const commands = [...new Set(menu)].map(path => ({ path, words: menuWords(path.split(" → ").at(-1)!) }));
+  // "Click the reload button", "go back", "zoom in a bit": the name of the command is what is left.
+  const named = text.replace(/^(?:click(?: on)?|press|choose|select|hit|tap|open|show(?: me)?|go(?: to)?|do) /i, "")
+    .replace(/ (?:button|menu item|menu|option|command|item)$/i, "").replace(/ (?:a bit|a little|now|again)$/i, "");
+  const plain = menuWords(named).filter(word => !["the", "this", "that", "it", "a", "an", "my", "current"].includes(word)).join(" ");
+  const showing = ["show", "open", "view", "go", "to", "enter", ...menuWords(app)];
+  for (const phrase of new Set([text, named, plain])) {
+    const said = menuWords(phrase);
+    if (!said.length) continue;
+    const holding = commands.filter(command => said.every(word => command.words.includes(word)));
+    const fewest = Math.min(...holding.map(command => command.words.length));
+    const closest = holding.filter(command => command.words.length === fewest);
+    if (closest.length !== 1) continue;
+    // One word names a command when it starts the name ("reload" for Reload Page) or the rest only says to show it.
+    const rest = closest[0].words.filter(word => word !== said[0]);
+    if (said.length > 1 || closest[0].words[0] === said[0] || rest.every(word => showing.includes(word))) return closest[0].path;
+  }
+}
+
 const streamRules = `For independent app launches, supplied browser destinations and Bob views, emit one JSON object per line without Markdown.
 Example for a request to open Notes and Calendar:
 {"step":{"kind":"open","target":"Notes"}}
@@ -642,7 +818,9 @@ Each step executes immediately. Only emit distinct steps explicitly requested in
 For work inside an app, instead return a single {"steps":[{"kind":"operate","target":"allowed bundle ID","goal":"user request"}]}.
 For a question or clarification, return a single {"reply":"answer"}. Never mix formats.`;
 const plannerRules = `Use only these actions: {"kind":"open","target":"installed app name"}, {"kind":"bob","target":"home"} (or control-center, new-conversation, running-conversations, bob-master-settings).
-For browser navigation, copy the matching complete object from browserActions. It opens the requested site directly. Do not invent destinations or use app launch as a substitute.
+Joint Bob is the user's workspace of projects, conversations, automations, teams and settings. To show anything in it, return {"kind":"bob","target":"navigate","value":"..."} with value "projects", "project NAME", "conversations", "conversation TOPIC", "automations", "teams", "inbox", "SECTION settings" or another place name. Copy NAME, TOPIC and SECTION from the request or history exactly as said. Never use operate to find or open something in Joint Bob.
+To search the web, return {"kind":"search","site":"youtube" or "google","query":"words copied from the request"}.
+For other browser navigation, copy the matching complete object from browserActions. It opens the requested site directly. Do not invent destinations or use app launch as a substitute.
 For any task inside a native app, return one {"kind":"operate","target":"allowed bundle ID","goal":"user request"}.
 The executor can inspect the current controls, read labels and text, act and verify. Do not guess labels or ask the user to list them.
 Use desktopApps for names and active app. Use recent requests to resolve follow-ups. Use only the supplied apps. If the target is unclear, ask for its installed name.
@@ -653,36 +831,41 @@ export async function resolveMasterRequest(
   request: string, config: MasterSettings, history: z.infer<typeof historySchema> = [],
   services?: { plan: typeof askPlanner; rank: typeof rankCandidates }, signal?: AbortSignal, lastBrowser?: BrowserStep,
   apps: z.infer<typeof desktopAppsSchema> = [], lastApp?: string, progress?: (message: string) => void,
-  onStep?: (step: Step) => void, memory: Workflow[] = [],
+  onStep?: (step: Step) => void, memory: Workflow[] = [], route?: (name: string) => void, menu?: string[],
 ): Promise<z.infer<typeof replySchema>> {
   const withValue = /^(.+?) with (.+)$/is.exec(request.trim());
   const text = withValue && /^(?:run|start) /i.test(spokenCommand(withValue[1]))
     ? spokenCommand(withValue[1]) + " with " + withValue[2] : spokenCommand(request);
+  // Names the rule that answers, for the flow view of a request.
+  const via = <Result>(name: string, result: Result) => { route?.(name); return result; };
+  if (text !== request.trim()) route?.('Read as "' + text + '"');
   // Named workflows can intentionally override a built-in phrase.
   const names = [normalize(request), normalize(text), normalize(text.replace(/^(?:run|start) /i, ""))];
   const exact = config.workflows.find(workflow => [workflow.name, ...workflow.aliases].some(alias => names.includes(normalize(alias))));
-  if (exact) return workflowPlan(exact);
+  if (exact) return via("A saved workflow, by its name", workflowPlan(exact));
   if (/^(?:i (?:want|need|would like) (?:you )?to|show(?: me)?|open|launch|take me to|go to|bring up|switch to)$/i.test(text)) {
-    return { reply: "I missed the destination. Which app or page should I open?" };
+    return via("A request without its destination", { reply: "I missed the destination. Which app or page should I open?" });
   }
   const navigation = jointBobRequest(text);
-  if (navigation) return navigation;
+  if (navigation) return via("A place in Joint Bob", navigation);
   let prior: BrowserStep | undefined;
   for (const message of history) {
     if (message.role === "user") prior = browserAction(spokenCommand(message.text), prior);
   }
   const previous = /^open it again$/i.test(text) ? [...history].reverse().find(message => message.role === "user") : undefined;
-  const steps = /^run .+ with /i.test(text) ? undefined : directSteps(previous ? spokenCommand(previous.text) : text, lastBrowser ?? prior);
+  const steps = /^run .+ with /i.test(text) ? undefined : directSteps(previous ? spokenCommand(previous.text) : text, lastBrowser ?? prior, apps);
   const command = normalize(text);
   const desktopApps = apps.filter(app => config.allowAllApps
     ? app.active || app.id === lastApp || appNames(app.name).some(name => command.includes(name))
     : config.allowedApps.includes(app.id));
   const allowedApps = config.allowAllApps ? desktopApps.map(app => app.id) : config.allowedApps;
   const destinations = config.allowAllApps ? apps : desktopApps;
-  const namedApps = destinations.filter(app => normalize(app.name) === command);
-  if (namedApps.length > 1) return { reply: "Several apps have that name. Use the bundle identifier." };
+  // "Excel" on its own is Microsoft Excel.
+  const fullName = destinations.filter(app => normalize(app.name) === command);
+  const namedApps = fullName.length ? fullName : destinations.filter(app => appNames(app.name).includes(command));
+  if (namedApps.length > 1) return via("An app, by its name", { reply: "Several apps have that name. Use the bundle identifier." });
   if (namedApps.length === 1 && appName.safeParse(namedApps[0].name).success) {
-    return { steps: [{ kind: "open", target: namedApps[0].name }] };
+    return via("An app, by its name", { steps: [{ kind: "open", target: namedApps[0].name }] });
   }
   const run = /^(?:run|start) (.+?) with (.+)$/i.exec(text);
   if (run && !config.workflows.some(w => [w.name, ...w.aliases].some(name => normalize(name) === normalize(run[1])))) {
@@ -690,6 +873,7 @@ export async function resolveMasterRequest(
     const recipe = field && memory.find(w => w.steps[0].target === "app.placeholder" && normalize(w.name) === normalize(field[1]));
     if (field && recipe) {
       const apps = destinations.filter(app => !app.browser && appNames(app.name).includes(normalize(field[2])));
+      route?.("A learned flow with a value");
       if (apps.length !== 1) return { reply: "Name one installed app with desktop access." };
       const result = workflowPlan(recipe, run[2]);
       result.steps![0].target = apps[0].id;
@@ -697,14 +881,17 @@ export async function resolveMasterRequest(
     }
     const flow = memory.find(w => w.steps[1]?.kind === "exportLinks" && normalize(w.name) === normalize(run[1]));
     if (flow) {
+      route?.("A learned flow with a value");
       if (!destinations.some(app => app.id === flow.steps[1].target)) return { reply: "Install and allow the spreadsheet app before using this workflow." };
       return workflowPlan(flow, run[2]);
     }
   }
   const collection = resultExport(text, destinations, lastBrowser ?? prior);
-  if (collection) return collection;
-  if (tableFormat.test(text) && /\b(?:you ?tube|google|web|online|videos?|articles?)\b/i.test(text)) {
+  if (collection) return via("Results into a spreadsheet", collection);
+  const collects = tableFormat.test(text) || (resultWords.test(text) && /^(?:put|export|save|copy|take|add|write|paste|collect|gather|list) /i.test(text));
+  if (collects && /\b(?:you ?tube|google|web|online|videos?|articles?)\b/i.test(text)) {
     const named = namedDestinations(text, destinations);
+    if (named.length) route?.("A search, then a spreadsheet");
     if (named.length > 1) return { reply: "Name one app to open the spreadsheet." };
     if (named.length === 1) {
       const about = /\b(?:videos?|articles?|links?|results?) (?:on|in) (you ?tube|google|the web) (?:about|related to) (.+)$/i.exec(text);
@@ -715,23 +902,38 @@ export async function resolveMasterRequest(
       }
       if (config.planner.provider === "local") return { reply: "Name the search terms first, then the spreadsheet app." };
       progress?.("Checking search terms…");
+      route?.("The model picks the search words");
       return interpretExport(text, named[0].id, config, services?.plan, signal, lastBrowser ?? prior);
     }
   }
   const target = desktopTarget(text, desktopApps, lastApp);
   const browser = desktopApps.find(app => app.id === target)?.browser;
-  if (browser && steps?.some(step => step.kind === "browser")) return { steps };
+  if (browser && steps?.some(step => step.kind === "browser")) return via("A page in the open browser", { steps });
   if (target && /\b(?:link|links|urls?)\b/i.test(text) && /\b(?:rows?|spreadsheet|table|csv)\b/i.test(text)
       && /\b(?:those|these|results|from (?:the |this )?page)\b/i.test(text)) {
+    route?.("Links from the open page");
     if (!lastBrowser || lastBrowser.target === "default") return { reply: "Open or search a page with Bob first so I can verify its links." };
     return { steps: [{ kind: "exportLinks", target, goal: text }] };
   }
-  if (target && /^read (?:the )?visible text (?:in|on) /i.test(text)) return { steps: [{ kind: "readWindow", target }] };
-  if (target && !steps?.some(step => step.kind === "inbox" || step.kind === "shortcut" || step.kind === "bob")) {
+  if (target && /^read (?:the )?visible text (?:in|on) /i.test(text)) return via("The text in a window", { steps: [{ kind: "readWindow", target }] });
+  // Scrolling and the app's own menu commands need no model: they act on the app in front, or on the one the request names.
+  const front = desktopApps.find(app => app.active);
+  const place = desktopApps.find(app => app.id === (target ?? front?.id));
+  const inPlace = place ? normalize(appInstruction(text, place.name)) : "";
+  const lastAsked = [...history].reverse().find(message => message.role === "user");
+  const scroll = place && (scrollRequest(inPlace)
+    ?? (scrollMore.test(inPlace) && lastAsked ? scrollRequest(normalize(appInstruction(spokenCommand(lastAsked.text), place.name))) : undefined));
+  if (scroll) return via("Scrolling in " + place.name, { steps: [{ kind: "scroll", target: place.id, ...scroll }] });
+  const item = menu && place && place.id === front?.id ? menuCommand(inPlace, menu, place.name) : undefined;
+  if (item) return via("A command in the menus of " + place!.name, { steps: [{ kind: "menu", target: place!.id, control: item }] });
+  // Opening one app after another is not work inside the first.
+  const launches = steps?.every(step => step.kind === "open" || (step.kind === "browser" && step.target === "default"));
+  if (target && !launches && !steps?.some(step => step.kind === "inbox" || step.kind === "shortcut" || step.kind === "bob")) {
+    const inside = desktopApps.find(app => app.id === target);
+    route?.("Work inside " + (inside?.name ?? target) + (inside?.active ? ", the app in front" : ""));
     if (config.planner.provider === "local") return { reply: "Choose a planning model in Settings → Bob Master to work inside apps." };
-    const route = savedRoute(text, target, config.workflows)
-      ?? savedRoute(text, target, memory, desktopApps.find(app => app.id === target)?.name);
-    return { steps: [route ?? { kind: "operate", target, goal: text }] };
+    const learned = savedRoute(text, target, config.workflows) ?? savedRoute(text, target, memory, inside?.name);
+    return learned ? via("A route learned earlier", { steps: [learned] }) : { steps: [{ kind: "operate", target, goal: text }] };
   }
   if (steps && (!previous || steps.every(step => step.kind === "open" || step.kind === "browser"))) {
     for (const step of steps) {
@@ -739,11 +941,19 @@ export async function resolveMasterRequest(
       const matches = desktopApps.filter(({ name }) => appNames(name).includes(normalize(step.target)));
       if (matches.length === 1 && appName.safeParse(matches[0].name).success) step.target = matches[0].name;
     }
-    return { steps };
+    return via("A built-in command", { steps });
+  }
+  // Words that are no request by themselves answer the question Bob asked last.
+  const last = history.at(-1);
+  const completed = last?.role === "assistant" && text.split(" ").length <= 8 ? completion(last.text, text) : undefined;
+  if (completed) {
+    route?.("An answer to Bob's question");
+    return resolveMasterRequest(completed, config, history.slice(0, -1), services, signal, lastBrowser, apps, lastApp, progress, onStep, memory, route, menu);
   }
   if (config.workflows.length && config.decision.provider !== "local") progress?.("Checking saved workflows…");
   const saved = await findWorkflow(text, config.workflows, config.decision, services?.rank, signal);
-  if (saved) return saved;
+  if (saved) return via("A saved workflow, matched by meaning", saved);
+  route?.("The planning model" + (config.planner.model ? ", " + config.planner.model : ""));
   if (config.planner.provider === "local") {
     return { reply: 'Try "Open Spotify", "Open Bob", or "Run" followed by a saved workflow name. Choose a planning model in Settings → Bob Master for other requests.' };
   }
@@ -751,12 +961,26 @@ export async function resolveMasterRequest(
   const browserActions = requestedWebsites(text);
   progress?.("Waiting for " + (config.planner.model || config.planner.provider) + "…");
   const unsupported = "The model could not turn that request into a supported action. Try a shorter command.";
+  // The signed-in page resolves a name. The model may only pass on words the person said.
+  const said = new Set((text + " " + history.map(message => message.text).join(" ")).toLowerCase().split(/[^\p{L}\p{N}]+/u));
+  const copied = (value: string) => value.toLowerCase().split(/[^\p{L}\p{N}]+/u).every(word =>
+    said.has(word) || /^(?:|projects?|conversations?|automations?|teams?|inbox|settings|costs|home|recent|latest|running|pending|reviews)$/.test(word));
+  const searches = new Set<string>();
+  // A search arrives as a site and the words to look for, never as an address.
+  function modelStep(raw: unknown) {
+    const search = z.strictObject({ kind: z.literal("search"), site: z.enum(["youtube", "google"]), query: z.string().trim().min(1).max(300) }).safeParse(raw);
+    if (!search.success) return raw;
+    const page = copied(search.data.query) ? searchAction("search " + search.data.site + " for " + search.data.query, undefined, lastBrowser ?? prior) : undefined;
+    if (!page) throw new Error(unsupported);
+    searches.add(page.target);
+    return page;
+  }
   function validate(step: Step) {
-    if (step.kind === "bob" && step.target === "navigate") throw new Error(unsupported);
+    if (step.kind === "bob" && step.target === "navigate" && !copied(step.value)) throw new Error(unsupported);
     if (step.kind === "exportLinks" || step.kind === "shortcut" || step.kind === "inbox" || step.kind === "readWindow") throw new Error(unsupported);
-    if (step.kind === "browser" && !browserActions.some(option =>
+    if (step.kind === "browser" && !searches.has(step.target) && !browserActions.some(option =>
       option.kind === "browser" && option.target === step.target && option.browser === step.browser && option.goal === step.goal)) throw new Error(unsupported);
-    if (["press", "set", "expect"].includes(step.kind)) throw new Error(unsupported);
+    if (["press", "set", "expect", "menu", "scroll"].includes(step.kind)) throw new Error(unsupported);
     if (step.kind === "operate" && !allowedApps.includes(step.target)) {
       if (config.allowAllApps) throw new Error("Access requires an installed, supported app. Say its name or bring its window forward.");
       throw new Error(`Access to ${step.target} must be enabled in Settings → Bob Master.`);
@@ -766,13 +990,13 @@ export async function resolveMasterRequest(
   const issued = new Set<string>();
   function send(raw: unknown) {
     signal?.throwIfAborted();
-    const checked = stepSchema.safeParse(raw);
+    const checked = stepSchema.safeParse(modelStep(raw));
     if (!checked.success) throw new Error(unsupported);
     const step = checked.data;
     const words = " " + command.replace(/[,!?]/g, " ") + " ";
     const explicit = step.kind === "open" && words.includes(" " + normalize(step.target) + " ")
       || step.kind === "browser" && !step.goal
-      || step.kind === "bob" && /\bbob\b/.test(command);
+      || step.kind === "bob" && (step.target === "navigate" || /\bbob\b/.test(command));
     const key = JSON.stringify(step).toLowerCase();
     if (!explicit || issued.has(key)) throw new Error(unsupported);
     validate(step);
@@ -782,7 +1006,8 @@ export async function resolveMasterRequest(
   const format = streaming ? streamRules : 'Return exactly {"steps":[...]} for actions in order or {"reply":"answer"} for a question. Never rename these fields.';
   const context = JSON.stringify({ request: text, history, browserActions, desktopApps, allowedApps });
   const result = await plan(config.planner, `${format}\n${plannerRules}\n${context}`, signal, true, streaming ? send : undefined);
-  const parsed = replySchema.safeParse(result);
+  const planned = z.object({ steps: z.array(z.unknown()) }).safeParse(result);
+  const parsed = replySchema.safeParse(planned.success ? { ...planned.data, steps: planned.data.steps.map(modelStep) } : result);
   if (!parsed.success) throw new Error(unsupported);
   for (const step of parsed.data.steps ?? []) validate(step);
   const task = parsed.data.steps?.find(step => step.kind === "operate");

@@ -5,10 +5,19 @@ import { decrypt, encrypt, settingsDatabase } from "../settings-store.js";
 const safeText = z.string().max(16_000).transform(value =>
   /\b(password|passcode|verification code|api[ _-]?key|private key|access token)\b/i.test(value)
     ? "[Sensitive text omitted]" : maskLogText(value));
+// One thing that happened to a request: what Bob heard, how it read the request, each action and each wait.
+// "at" counts milliseconds from the moment the request was sent, so hearing it comes before zero.
+const flowEvent = z.strictObject({
+  at: z.int().min(-3_600_000).max(3_600_000), kind: z.enum(["heard", "status", "route", "step", "ask", "pause", "reply"]),
+  text: z.string().max(500).pipe(safeText), detail: z.string().max(2000).pipe(safeText).optional(),
+  ms: z.int().nonnegative().optional(), failed: z.boolean().optional(),
+});
+// An ignored turn is speech Bob heard and did not act on. Its events count from the first thing Bob missed.
 export const historyTurn = z.strictObject({
   id: z.uuid(), sessionId: z.uuid(), startedAt: z.iso.datetime(), durationMs: z.int().nonnegative(),
-  request: safeText, result: safeText, status: z.enum(["completed", "failed", "interrupted"]),
+  request: safeText, result: safeText, status: z.enum(["completed", "failed", "interrupted", "ignored"]),
   error: safeText.optional(), planner: z.string().max(256), actions: z.array(z.string().max(512).pipe(safeText)).max(16),
+  trace: z.array(flowEvent).max(200).optional(),
 });
 type Turn = z.infer<typeof historyTurn>;
 
@@ -36,7 +45,10 @@ export function masterSessions(before: number) {
     "SELECT min(rowid) AS position, payload, count(*) AS turns FROM bob_master_turns GROUP BY session_id HAVING min(rowid) < ? ORDER BY position DESC LIMIT 40"
   ).all(before) as { position: number; payload: string; turns: number }[];
   return rows.map(({ position, payload, turns }) => {
-    const { sessionId, request, startedAt } = JSON.parse(decrypt(payload)) as Turn;
+    const first = JSON.parse(decrypt(payload)) as Turn;
+    // A call is named after its first request, not after speech Bob did not act on before it.
+    const { sessionId, request, startedAt } = first.status === "ignored"
+      ? masterHistory(first.sessionId).find(turn => turn.status !== "ignored") ?? first : first;
     return { sessionId, request: request.slice(0, 180), startedAt, position, turns };
   });
 }

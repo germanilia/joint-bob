@@ -34,8 +34,9 @@ struct VisualLabel {
 
     static func read(pid: pid_t, frame: CGRect) async throws -> [VisualLabel] {
         guard #available(macOS 14, *) else { throw MasterError("Window text recognition needs macOS 14 or later.") }
-        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
-            throw MasterError("Allow Bob Master in System Settings → Privacy & Security → Screen Recording, then reopen Bob Master.")
+        // macOS would ask in the middle of the request. The person allows it from Bob → Permissions.
+        guard CGPreflightScreenCaptureAccess() else {
+            throw MasterError("This window has no labels Bob can read. Choose Bob → Permissions → Let Bob read windows without labels, then ask again.")
         }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         let matches = content.windows.filter { window in

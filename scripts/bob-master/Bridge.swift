@@ -21,6 +21,103 @@ struct MasterResponse: Decodable {
     let steps: [Step]?
     let error: String?
     let config: MasterConfig?
+    // The rules that read the request, in order. The last one answered it.
+    let route: [String]?
+}
+
+// One thing that happened to a request, for the flow view in Joint Bob.
+struct FlowEvent: Encodable {
+    // Milliseconds from the moment the request was sent. Hearing it comes first, below zero.
+    let at: Int
+    let kind, text: String
+    let detail: String?
+    let ms: Int?
+    let failed: Bool?
+}
+
+// What happens to each request. Words heard before a request is sent lead up to it.
+struct FlowLog {
+    private struct Entry {
+        let start: Date
+        let kind, text: String
+        let detail: String?
+        let ms: Int?
+        let failed: Bool
+    }
+    // Speech Bob did not act on, timed from the first thing it missed.
+    struct Missed {
+        let start: Date
+        let durationMs: Int
+        let events: [FlowEvent]
+    }
+    private var waiting: [Entry] = []
+    private var turns: [UUID: [Entry]] = [:]
+    // The request in progress owns what happens now.
+    private var current: UUID?
+    // When the words that may become the next request began.
+    private var spoke: Date?
+
+    // An event that took time starts at "since" and ends now, or at "until" when it was over before it was noted.
+    // A request that was stopped no longer owns what happens now, so it names itself.
+    mutating func note(_ kind: String, _ text: String, detail: String? = nil, since start: Date? = nil, until end: Date? = nil,
+                       failed: Bool = false, turn: UUID? = nil) {
+        let now = end ?? Date()
+        let entry = Entry(start: start ?? now, kind: kind, text: String(text.prefix(500)), detail: detail.map { String($0.prefix(2_000)) },
+                          ms: start.map { max(0, Int(now.timeIntervalSince($0) * 1000)) }, failed: failed)
+        // A stored turn holds 200 events.
+        if let id = turn ?? current {
+            if turns[id, default: []].count < 200 { turns[id, default: []].append(entry) }
+        } else {
+            waiting.append(entry)
+            if waiting.count > 150 { waiting.removeFirst() }
+        }
+    }
+
+    // The first words after a silence.
+    mutating func firstWords(_ phrase: String) {
+        spoke = Date()
+        note("heard", "First words", detail: phrase)
+    }
+
+    // A request takes what led up to it, from ten seconds before its first words. Sounds from long before have
+    // nothing to do with it: they come back on their own when Bob missed something among them.
+    mutating func begin(_ id: UUID) -> Missed? {
+        let from = (spoke ?? Date()).addingTimeInterval(-10)
+        let older = waiting.filter { $0.start < from }
+        turns[id] = waiting.filter { $0.start >= from }
+        waiting = []
+        current = id
+        spoke = nil
+        return Self.missed(older)
+    }
+
+    // An interrupted request stops collecting. What follows leads up to the next one.
+    mutating func release() { current = nil }
+
+    mutating func end(_ id: UUID, origin: Date) -> [FlowEvent] {
+        if current == id { current = nil }
+        return Self.events(turns.removeValue(forKey: id) ?? [], origin: origin)
+    }
+
+    // What was heard since the last request, when the call ends.
+    mutating func rest() -> Missed? {
+        defer { waiting = [] }
+        return Self.missed(waiting)
+    }
+
+    private static func missed(_ entries: [Entry]) -> Missed? {
+        guard let first = entries.filter(\.failed).map(\.start).min() else { return nil }
+        let events = events(entries, origin: first)
+        return Missed(start: first, durationMs: events.last!.at, events: events)
+    }
+
+    private static func events(_ entries: [Entry], origin: Date) -> [FlowEvent] {
+        entries.sorted { $0.start < $1.start }.map {
+            let at = Int($0.start.timeIntervalSince(origin) * 1000)
+            return FlowEvent(at: min(max(at, -3_600_000), 3_600_000), kind: $0.kind, text: $0.text, detail: $0.detail,
+                             ms: $0.ms, failed: $0.failed ? true : nil)
+        }
+    }
 }
 
 struct MasterTurn: Encodable {
@@ -28,12 +125,13 @@ struct MasterTurn: Encodable {
     let request: String
     var planner: String
     let id = UUID()
-    let startedAt = Date.now.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+    var startedAt = Date.now.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
     var durationMs = 0
     var result = ""
     var status = "interrupted"
     var error: String?
     var actions: [String] = []
+    var trace: [FlowEvent] = []
 }
 
 struct MasterRequest: Encodable {
@@ -51,6 +149,10 @@ struct MasterRequest: Encodable {
     var linkTitles: [String]? = nil
     var limit: Int? = nil
     var turn: MasterTurn? = nil
+    // Only the built-in rules answer, at once. Asked while the person may still be speaking.
+    var probe: Bool? = nil
+    // The commands in the menus of the app in front, for a request that names one.
+    var menu: [String]? = nil
 }
 
 struct MasterError: LocalizedError {
@@ -112,6 +214,8 @@ struct MasterError: LocalizedError {
         if ["plan", "interact", "config"].contains(value.op), let ready = prepared, ready.process.isRunning {
             prepared = nil
             worker = ready
+            // The request that follows a probe finds a planner ready again.
+            if value.probe == true { try prepare() }
         } else {
             worker = try start()
         }

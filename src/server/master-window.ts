@@ -28,8 +28,12 @@ function deliver(connection: Socket, body: string) {
   const id = randomUUID();
   const confirm = (message: WebSocket.RawData) => {
     if (!connection.writable) return;
-    if (message.toString() === id) connection.end(selected.standalone ? "standalone" : "accepted");
-    if (message.toString() === "hidden:" + id) connection.end("unavailable");
+    const text = message.toString();
+    // A project lookup adds how it ended, never the name it looked for.
+    if ([id, id + ":opened", id + ":choices", id + ":none"].includes(text)) {
+      connection.end((selected.standalone ? "standalone" : "accepted") + text.slice(id.length));
+    }
+    if (text === "hidden:" + id) connection.end("unavailable");
   };
   ws.on("message", confirm);
   connection.once("close", () => ws.off("message", confirm));
@@ -37,7 +41,7 @@ function deliver(connection: Socket, body: string) {
 }
 
 const listener = createServer({ allowHalfOpen: true }, connection => {
-  connection.setTimeout(4000, () => connection.destroy());
+  connection.setTimeout(11_000, () => connection.destroy());
   connection.on("error", () => connection.destroy());
   connection.setEncoding("utf8");
   let body = "";

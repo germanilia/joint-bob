@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.378.52 — 2026-12-18
+
+- Press Control–Option–R to record through pauses, press it again to review the transcript, then press Return to run it. Bob shows Paused during mouse takeover and keeps incoming audio between conversation turns.
+- Prefer Apple’s on-device speech transcriber when installed to keep more of a command spoken through a distant microphone.
+- Keep the requested browser and search terms when a spoken command names the browser, opens a site, then asks for the first results in a spreadsheet. You can say “put the top ten in Excel” without repeating “videos” or “links”.
+- Count each video once across YouTube thumbnails, Shorts and watch links. For a request like “put the first five in Numbers”, keep the search order without sending titles to the planner.
+- See how each request went in Inbox → Master Bob → Call history: what Bob heard and when it decided you had finished, whether a built-in rule or the model read the request and how long that took, every step, question and pause, and the reply. A turn that went wrong names what broke first. Speech Bob heard and did not act on is an entry of its own, and Problems only keeps the turns that failed or were interrupted.
+- Say “scroll down”, “page up twice”, “go to the bottom of the page” or “more”, or name a command from the menus of the app in front, such as “new tab”, “zoom in” or “reload the page”. Bob runs these without a model in under a second. A typed command acts on the app you were working in.
+- Bob no longer asks before it reads a window or a page in an app you allowed, scrolls, or saves the spreadsheet you asked for. Window and page text goes to your planning model without a question each time. Bob still asks before it presses a control, types or runs a shortcut, and the question now names the control and the app. A menu command you name runs at once unless its name says it sends, deletes or buys.
+- A request no longer raises a macOS prompt for Screen Recording or browser tabs. Grant window reading and tab switching from Bob → Permissions. Without tab access, Bob opens the page in a new tab. When Bob Master opens without Accessibility or microphone access, its panel lists what is missing.
+- In a conversation, answer Bob with a spoken yes or no. New words replace a task that waits for you, and a bare “okay” or “thank you” is ignored. A complete built-in command starts without waiting out the pause. The mouse pauses Bob only while it works inside a window.
+- Open an app by its short name, as in “Excel” or “bring up my calculator”, and open several apps in one sentence. Bob finds Joint Bob projects and conversations when dictation mishears “Joint Bob”, and a short answer such as “voice” completes the question Bob asked.
+- A model can ask for a YouTube or Google search with the words you said, and can open a place in Joint Bob by name. Planning through a Codex connection lists its models once per request.
+
 ## 2.378.51 — 2026-12-18
 
 - Show Codex context usage and automatically compact conversations at the configured threshold.
