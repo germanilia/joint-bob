@@ -28,7 +28,7 @@
 .browser-profile-library small { color: var(--muted); font-size: 11px; }
 .browser-machine-badge { border: 1px solid var(--line); border-radius: 99px; padding: 4px 8px; font-family: var(--mono); font-size: 10px; color: var(--muted); overflow-wrap: anywhere; max-width: 40%; }
 .browser-library-body { display: grid; gap: 10px; padding: 0 14px 14px; }
-.browser-profile-description { margin: 0; border-left: 2px solid var(--accent); padding: 8px 10px; background: var(--panel); color: var(--text); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.browser-profile-description { margin: 0; border-left: 2px solid var(--line-strong); padding: 8px 10px; background: var(--panel); color: var(--text); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .browser-current { display: grid; gap: 5px; }
 .browser-current-profile { color: var(--muted); font-family: var(--mono); font-size: 10px; margin: 0; overflow-wrap: anywhere; }
 .browser-current .browser-notice { font-size: 11px; }
@@ -65,12 +65,12 @@
 .browser-stage { display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1 0 auto; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; background: var(--field); min-height: 350px; }
 .browser-screen { display: block; width: 100%; height: auto; -webkit-user-select: none; user-select: none; /* The image rect stays exact for remote pointer coordinates. */ }
 .browser-screen[aria-disabled="false"] { cursor: crosshair; }
-.browser-screen:focus { outline: 3px solid var(--accent); outline-offset: -3px; }
+.browser-screen:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: -3px; }
 /* Focus target for typing. Kept out of sight but focusable, and 16px so iOS does not zoom. */
 .browser-viewer .browser-typing { flex: 0 0 auto; width: 1px; height: 1px; min-height: 0; padding: 0; margin: 0; border: 0; background: transparent; color: transparent; font-size: 16px; opacity: 0; }
 .browser-empty { max-width: 48ch; padding: 24px; margin: 0; color: var(--muted); text-align: center; line-height: 1.6; }
 [data-testid="browser-reopen"] { margin-bottom: 24px; }
-.browser-viewer[data-control="human"] .browser-stage { border-color: var(--accent); }
+.browser-viewer[data-control="human"] .browser-stage { border-color: var(--muted); }
 .browser-prompt { border: 1px solid var(--line-strong); background: var(--header); padding: 12px; margin: 0; border-radius: var(--radius-ctl); overflow-wrap: anywhere; }
 .browser-prompt input { margin-top: 8px; }
 .browser-details { border-top: 1px solid var(--line); padding-top: 10px; }
@@ -106,12 +106,12 @@
 #browserConfirm { max-width: 480px; padding: 24px; }
 #browserConfirm p { margin-block: 16px; }
 /* Modeless: the sign-in shares the conversation's browser slot instead of covering the chat. */
-.browser-login-panel { display: flex; flex-direction: column; padding: 0; overflow: hidden; border-color: var(--accent); }
+.browser-login-panel { display: flex; flex-direction: column; padding: 0; overflow: hidden; border-color: var(--line-strong); }
 .browser-login-panel > div { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .browser-login-panel > div > .browser-viewer { flex: 1; min-width: 0; min-height: 0; border: 0; border-radius: 0; }
 /* Text stacks in one column beside the actions. A side-by-side title and
    address left the address a zero-width column in a narrow panel. */
-.browser-login-notice { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 12px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: var(--radius-ctl); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); font-size: 12px; overflow-wrap: anywhere; }
+.browser-login-notice { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 12px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-ctl); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); font-size: 12px; overflow-wrap: anywhere; }
 .browser-login-notice > :not(.browser-login-actions) { grid-column: 1; min-width: 0; }
 .browser-login-notice [data-part="login-label"] { font-size: 13px; }
 .browser-login-notice [data-part="login-origin"]:empty { display: none; }

@@ -1,7 +1,7 @@
 .gsp { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; gap: 12px; padding: 14px 24px 16px; background: var(--bg); color: var(--text); overflow: auto; }
 .gsp header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .gsp-tabs, .gsp-controls { display: flex; align-items: center; gap: 6px; }
-.gsp [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.gsp [aria-pressed="true"] { border-color: var(--muted); color: var(--accent); }
 .gsp-player { display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-height: 0; width: 100%; max-width: 1180px; margin: 0 auto; }
 .gsp-stage-wrap { position: relative; align-self: center; flex: none; width: min(100%, calc((100vh - 290px) * 16 / 9)); aspect-ratio: 16 / 9; overflow: hidden; border-radius: 14px; background: #f4eee2; }
 .gsp-stage { position: absolute; left: 0; top: 0; width: 960px; height: 540px; transform-origin: 0 0; font-family: "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive; }
@@ -66,7 +66,7 @@
 .gsp-chapters { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 .gsp-chap { display: flex; align-items: center; gap: 6px; padding: 4px 11px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); color: var(--muted); font-size: 11.5px; cursor: pointer; }
 .gsp-chap.is-done { color: var(--text); }
-.gsp-chap.is-on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); font-weight: 650; }
+.gsp-chap.is-on { border-color: var(--muted); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); font-weight: 650; }
 .gsp-chap.is-question { border-style: dashed; }
 .gsp-caption { min-height: 3.4em; margin: 0 auto; max-width: 900px; padding: 8px 14px; border-radius: var(--radius-card); background: var(--field); font-size: 15px; line-height: 1.5; }
 .gsp-who { margin-right: 8px; font: 700 11px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
@@ -109,7 +109,7 @@
 .gsp-dock-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gsp-dock-end { padding: 0 12px; border-left: 1px solid var(--line); color: var(--muted); }
 .gsp-dock-end:hover { color: var(--text); }
-.gsp-dock.is-ready { border-color: var(--accent); }
+.gsp-dock.is-ready { border-color: var(--line-strong); }
 .gsp-dock.is-ready .gsp-dock-icon { animation: task-state-pulse 1.2s ease-in-out infinite; }
 .gsp-dock.is-working .gsp-dock-icon { background: var(--muted); }
 @media (max-width: 1023px) { .gsp-dock { left: 12px; right: 12px; bottom: calc(84px + env(safe-area-inset-bottom)); max-width: none; } }
@@ -117,7 +117,7 @@
 .ws-head-actions > .gsp-dock {
   position: static; right: auto; bottom: auto; left: auto; z-index: auto;
   height: 34px; max-width: 260px; border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border: 1px solid var(--line-strong);
   background: var(--field); box-shadow: none;
 }
 .ws-head-actions > .gsp-dock .gsp-dock-open { padding: 0 10px 0 6px; gap: 7px; font-size: 12.5px; font-weight: 600; }

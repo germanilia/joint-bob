@@ -15,7 +15,7 @@ body.focus-ui :is(.project-card, .session-card) { border-bottom: 1px solid var(-
 body.focus-ui :is(.pin-button, .row-menu-button) { background: transparent; box-shadow: none; }
 body.focus-ui .conversation-tabs { margin: 12px 16px 0; background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 0; }
 body.focus-ui .conversation-tabs button { background: transparent; border-radius: 0; border-bottom: 2px solid transparent; min-height: 44px; }
-body.focus-ui .conversation-tabs button.active { background: transparent; border-bottom-color: var(--accent); color: var(--text); box-shadow: none; }
+body.focus-ui .conversation-tabs button.active { background: transparent; border-bottom-color: var(--muted); color: var(--text); box-shadow: none; }
 body.focus-ui .conversation-search { margin: 10px 16px 4px; }
 .conversation-search-row { display: contents; }
 .focus-search-create { display: none; }

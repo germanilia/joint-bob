@@ -22,7 +22,7 @@
 
 .atab-days { display: flex; flex-wrap: wrap; gap: 6px; }
 .atab .atab-days button { min-width: 46px; padding: 7px 0; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--field); color: var(--muted); font-size: 13px; box-shadow: none; }
-.atab .atab-days button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 15%, var(--field)); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+.atab .atab-days button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 15%, var(--field)); color: var(--accent); border-color: var(--muted); }
 
 .atab-toggle { display: flex; flex-direction: row; gap: 12px; align-items: flex-start; padding: 11px 13px; border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--field); color: var(--text); cursor: pointer; }
 .atab-toggle.plain { padding: 0; border: 0; background: none; }
@@ -31,7 +31,7 @@
 .atab-toggle small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; }
 .atab .atab-switch { appearance: none; flex: none; position: relative; width: 36px; height: 21px; min-width: 36px; margin: 1px 0 0; padding: 0; border-radius: 999px; background: var(--panel); border: 1px solid var(--line-strong); cursor: inherit; }
 .atab .atab-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: var(--muted); transition: transform 0.15s; }
-.atab .atab-switch:checked { background: color-mix(in srgb, var(--accent) 35%, var(--field)); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.atab .atab-switch:checked { background: color-mix(in srgb, var(--accent) 35%, var(--field)); border-color: var(--line-strong); }
 .atab .atab-switch:checked::after { transform: translateX(15px); background: var(--accent); }
 .atab .atab-switch:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .atab .atab-switch::after { transition: none; } }

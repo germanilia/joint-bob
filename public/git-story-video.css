@@ -15,7 +15,7 @@
 .gsv-card small { display: block; margin-bottom: 8px; font: 700 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }
 .gsv-card p { margin: 0; }
 .gsv-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
-.gsv-list li { padding: 14px 18px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius-card); background: var(--panel); font-size: clamp(15px, 2vw, 20px); line-height: 1.45; }
+.gsv-list li { padding: 14px 18px; border: 1px solid var(--line); border-left: 3px solid var(--line-strong); border-radius: var(--radius-card); background: var(--panel); font-size: clamp(15px, 2vw, 20px); line-height: 1.45; }
 .gsv-list.is-steps { counter-reset: step; }
 .gsv-list.is-steps li::before { counter-increment: step; content: counter(step); margin-right: 12px; font: 700 13px/1 var(--mono); color: var(--accent); }
 .gsv-example { display: flex; flex-direction: column; gap: 12px; }

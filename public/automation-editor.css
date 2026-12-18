@@ -25,7 +25,7 @@
 /* tab strip */
 .automation-tabs { display: flex; gap: 2px; padding: 10px 14px 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
 .automation-tab { border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 0; background: transparent; color: var(--muted); padding: 9px 14px 10px; font-size: 13.5px; white-space: nowrap; }
-.automation-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.automation-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--muted); }
 .automation-tab:hover { background: transparent; color: var(--text); }
 
 /* bodies */
@@ -45,7 +45,7 @@
 /* "What starts it" */
 .automation-trigger-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
 .automation-trigger-card { display: flex; align-items: flex-start; gap: 12px; padding: 11px 13px; text-align: left; border: 1px solid var(--line-strong); border-radius: var(--radius-ctl, 12px); background: var(--field); color: var(--text); }
-.automation-trigger-card.picked { border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: color-mix(in srgb, var(--accent) 12%, var(--field)); }
+.automation-trigger-card.picked { border-color: var(--muted); background: color-mix(in srgb, var(--accent) 12%, var(--field)); }
 .automation-trigger-text { display: flex; flex-direction: column; gap: 2px; }
 .automation-trigger-text small { color: var(--muted); font-size: 12.5px; }
 .automation-radio { flex: none; width: 16px; height: 16px; margin-top: 3px; border-radius: 50%; border: 1.5px solid var(--line-strong); }
