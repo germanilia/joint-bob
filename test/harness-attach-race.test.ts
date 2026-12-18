@@ -498,13 +498,20 @@ test("assistant deltas during metadata reads do not restart or block attach", as
   f.holdMetadata();
   const attach = f.exports.attachHarnessChat(f.options);
   await f.metadataRead.promise;
+  const subscribedBeforeSnapshot = f.shared.clients.has(f.options.socket);
   f.shared.liveEvents.push({ type: "textDelta", text: "still running" });
   f.shared.session.messages.push({ id: "assistant-1", role: "assistant", text: "still running" });
   f.metadataRelease.release();
   try {
     await attach;
+    assert.equal(subscribedBeforeSnapshot, false, "an opening socket must not receive runtime events before its snapshot");
     assert.equal(f.historyReads(), 1, "assistant stream alone must not invalidate history");
     assert.equal(visiblePromptCount(f.frames), 1);
-    assert.ok(f.frames.some(frame => frame.type === "textDelta" && frame.text === "still running"));
+    const readyIndex = f.frames.findIndex(frame => frame.type === "ready");
+    assert.equal(f.frames[readyIndex].liveReplayCount, 2);
+    assert.deepEqual(f.frames.slice(readyIndex + 1, readyIndex + 3), [
+      { type: "agent_start" },
+      { type: "textDelta", text: "still running" },
+    ]);
   } finally { f.finish.release(); await dispatch; }
 });
