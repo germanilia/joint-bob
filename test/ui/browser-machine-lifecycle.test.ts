@@ -149,7 +149,8 @@ async function waitForRecovery(flow: Lifecycle, accounts: BrowserSessionView[]) 
 }
 
 async function assertRestored(flow: Lifecycle, accounts: BrowserSessionView[], requests: string[]) {
-  await waitForRecovery(flow, accounts);
+  const [personal, local, work] = accounts;
+  await waitForRecovery(flow, [personal]);
   const inventory = await flow.inventory();
   assert.deepEqual(inventory.unavailableNodes, []);
   assert.deepEqual(inventory.sessions.map(session => session.id).sort(), accounts.map(session => session.id).sort(), "Server restart preserves session IDs without duplicates");
@@ -157,6 +158,12 @@ async function assertRestored(flow: Lifecycle, accounts: BrowserSessionView[], r
     const restored = inventory.sessions.find(session => session.id === original.id)!;
     assert.equal(restored.profileId, original.profileId);
     assert.equal(restored.nodeId, original.nodeId);
+    if (original.id === work.id) {
+      assert.equal(restored.state, "interrupted");
+      assert.equal(restored.restoreOnRestart, false);
+      assert.deepEqual(restored.tabs, []);
+      continue;
+    }
     assert.equal(restored.state, "running", JSON.stringify(restored));
     if (original.nodeId === flow.b.nodeId) {
       assert.notEqual(restored.activePageId, original.activePageId, "B restart creates new native pages, not an unchanged runtime");
@@ -170,11 +177,12 @@ async function assertRestored(flow: Lifecycle, accounts: BrowserSessionView[], r
   assert.match(blocked.body.error, /human|paused/i);
   await flow.control(accounts[0], "resumeAgent");
   assert.equal(requests.some(url => url.includes("action") || url.includes("?")), false, `Restart replayed action path/query: ${JSON.stringify(requests)}`);
-  const reopened = await flow.agent({ operation: "start", profileId: accounts[2].profileId });
+  const reopened = await flow.agent({ operation: "start", profileId: work.profileId, url: flow.origin });
   assert.equal(reopened.status, 200, JSON.stringify(reopened.body));
-  assert.equal(reopened.body.session.id, accounts[2].id);
+  assert.equal(reopened.body.session.profileId, work.profileId);
+  assert.notEqual(reopened.body.session.id, work.id);
   assert.equal(reopened.body.session.nodeId, flow.b.nodeId, "Known account ignores changed default A and conversation A");
-  await assertAccounts(flow, accounts);
+  await assertAccounts(flow, [personal, local, reopened.body.session]);
 }
 
 test("native browser machines preserve independent accounts and human pause through a real B server restart without replay or fallback", { timeout: 240000 }, async t => {
@@ -211,7 +219,7 @@ test("native browser machines preserve independent accounts and human pause thro
     assert.notEqual(servers[1].pid, oldPid);
     t.diagnostic(`Restarted B server PID ${servers[1].pid}`);
     await assertRestored(flow, accounts, requests);
-    t.diagnostic("Verified durable IDs, independent cookies/localStorage, human pause, origin-only recovery, pinned routing and offline refusal");
+    t.diagnostic("Verified independent cookies/localStorage, human pause, explicit reopening, origin-only recovery, pinned routing and offline refusal");
   } finally {
     await Promise.all(servers.map(stopDevNode));
     fixture.closeAllConnections();

@@ -256,7 +256,8 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
       : "A browser session uses a saved profile. Stopping it keeps saved logins. Closing this viewer leaves the browser running.";
     let restartStatus = "";
     if (session?.restoreOnRestart) {
-      restartStatus = running() ? "Restores automatically after restart."
+      restartStatus = running()
+        ? (request || human() ? "Restores automatically after restart while recently used." : "Open the saved profile again after a restart.")
         : session.error ? "Restore stopped; no automatic retry. Reconnect to check status or start this profile again."
         : "Waiting for automatic restore after restart.";
     }
