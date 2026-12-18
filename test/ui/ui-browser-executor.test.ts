@@ -160,6 +160,17 @@ test("local browser viewer routes HTTP, downloads and WebSocket to owner", async
   }
   assert.equal(viewer.session.loginRequest, null, "late discovery must preserve the completed handoff");
   assert.match(get("discovery-status").textContent, /peer is offline/);
+  const returnRequestId = "manual-handoff";
+  const socket = sockets.at(-1);
+  socket.handlers.message({ data: JSON.stringify({
+    type: "browserState", session: { ...session, loginRequest: { id: returnRequestId }, activePageId: null },
+  }) });
+  socket.handlers.close();
+  assert.equal(get("login-done").disabled, false, "Return control only needs the browser command endpoint");
+  await get("login-done").handlers.click(); await settle();
+  assert.deepEqual(commands.at(-1), { action: "completeLogin", requestId: returnRequestId });
+  assert.equal(viewer.session.owner, "agent");
+  await get("reconnect").handlers.click(); await settle();
   session.state = "closed";
   sockets.at(-1).handlers.message({ data: JSON.stringify({ type: "browserState", session }) });
   await get("start").handlers.click(); await settle();

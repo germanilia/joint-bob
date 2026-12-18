@@ -112,7 +112,7 @@ export const browserCommandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("takeControl"), force: z.boolean().optional(), loginRequestId: z.string().uuid().optional() }),
   z.object({ action: z.literal("resumeAgent") }),
   z.object({ action: z.literal("requestLogin"), expectedOrigin: browserLoginRequestSchema.shape.expectedOrigin, readySelector: browserLoginRequestSchema.shape.readySelector, loginSelector: browserLoginRequestSchema.shape.loginSelector.default(null), label: browserLoginRequestSchema.shape.label.default("Sign in") }),
-  z.object({ action: z.literal("completeLogin"), requestId: z.string().uuid(), expectedPageId: z.string().uuid() }),
+  z.object({ action: z.literal("completeLogin"), requestId: z.string().uuid(), expectedPageId: z.string().uuid().optional() }),
   z.object({ action: z.literal("click"), x: coordinate, y: coordinate, button: z.enum(["left", "right", "middle"]).optional(), clickCount: z.number().int().min(1).max(3).optional() }),
   z.object({ action: z.literal("viewerDrag"), expectedPageId: z.string().uuid(), points: z.array(viewerPoint).min(2).max(64) }),
   z.object({ action: z.literal("key"), key: z.string().min(1).max(100) }),

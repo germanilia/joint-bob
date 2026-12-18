@@ -328,19 +328,28 @@ test("explicit sign-in handoff returns control at MFA even before sign-in comple
   } finally { await cleanup(runtime, session.id); }
 });
 
-test("explicit handoff validates request, page and origin without requiring sign-in", async t => {
+test("explicit return follows the login request across tabs and origins", async t => {
   const f = fixture(t), runtime = f.runtime(); const session = await runtime.create(start()); const page = f.pages.at(-1)!;
   try {
-    const pending = await controlledPending(runtime, page, session.id); const pageId = (await runtime.get(session.id)).activePageId!;
-    const done = (rid = pending.id, pid = pageId) => runtime.execute(session.id, { action: "completeLogin", requestId: rid, expectedPageId: pid }, human("owner"));
-    const assertPending = async () => { const state = await runtime.get(session.id); assert.equal(state.loginRequest?.id, pending.id); assert.equal(state.owner, "human"); };
-    page.visible.set("#ready", true); page.visible.set("#login", false); page.setUrl("https://example.com");
-    await assert.rejects(done(), /could not be verified/); await assertPending();
-    page.setUrl("https://mail.google.com/inbox"); page.visible.set("#ready", false); page.visible.set("#login", true);
-    await assert.rejects(done(randomUUID()), /could not be verified/); await assertPending();
-    await assert.rejects(done(pending.id, randomUUID()), /could not be verified/); await assertPending();
-    await done(); assert.equal((await runtime.get(session.id)).loginRequest, null); assert.equal((await runtime.get(session.id)).owner, "agent");
-    await runtime.execute(session.id, { action: "evaluate", expression: "after" }, agent); assert.equal(page.calls.evaluate, 1);
+    const pending = await controlledPending(runtime, page, session.id);
+    const origin = "https://org.example.test";
+    await runtime.execute(session.id, { action: "newTab", url: origin }, human("owner"));
+    const landingPage = f.pages.at(-1)!;
+    landingPage.detectionResult = "credentials";
+    const done = (requestId = pending.id) => runtime.execute(session.id, { action: "completeLogin", requestId, expectedPageId: session.activePageId! }, human("owner"));
+
+    await assert.rejects(done(randomUUID()), /login request changed|could not be verified/i);
+    assert.equal((await runtime.get(session.id)).loginRequest?.id, pending.id);
+    await done();
+    await new Promise(resolve => setImmediate(resolve));
+    const returned = await runtime.get(session.id);
+    assert.equal(returned.loginRequest, null);
+    assert.equal(returned.owner, "agent");
+    assert.equal(returned.tabs.find(tab => tab.id === returned.activePageId)?.url, origin);
+    await runtime.execute(session.id, { action: "snapshot" }, agent);
+
+    landingPage.setUrl(`${origin}/new-login`);
+    await waitForAssertion(async () => assert.ok((await runtime.get(session.id)).loginRequest?.automatic));
   } finally { await cleanup(runtime, session.id, "cleanup"); }
 });
 
@@ -411,7 +420,7 @@ test("login request is shared, survives checkpoints, and corrupt storage fails c
   } finally { store.close(); await cleanup(runtime, session.id, "cleanup"); }
 });
 
-test("runtime restart restores pending login with fresh page identity until owner verifies", async t => {
+test("runtime restart restores pending login until the owner returns control", async t => {
   const f = fixture(t); let runtime = f.runtime(); const session = await runtime.create(start()); const firstPageId = (await runtime.get(session.id)).activePageId!;
   await runtime.execute(session.id, request, agent); await runtime.close();
   runtime = f.runtime(); await runtime.ready();
@@ -419,8 +428,8 @@ test("runtime restart restores pending login with fresh page identity until owne
     const restored = await runtime.get(session.id); assert.equal(restored.loginRequest?.expectedOrigin, request.expectedOrigin); assert.notEqual(restored.activePageId, firstPageId);
     await assert.rejects(runtime.execute(session.id, { action: "snapshot" }, agent), /login required|paused/i);
     await runtime.execute(session.id, { action: "takeControl", force: true }, human("owner")); const page = f.pages.at(-1)!; page.setUrl("https://mail.google.com/inbox"); page.visible.set("#ready", true); page.visible.set("#login", false);
-    await assert.rejects(runtime.execute(session.id, { action: "completeLogin", requestId: restored.loginRequest!.id, expectedPageId: firstPageId }, human("owner")), /could not be verified/);
-    await runtime.execute(session.id, { action: "completeLogin", requestId: restored.loginRequest!.id, expectedPageId: restored.activePageId! }, human("owner"));
+    await runtime.execute(session.id, { action: "completeLogin", requestId: restored.loginRequest!.id }, human("owner"));
+    assert.equal((await runtime.get(session.id)).owner, "agent");
   } finally { await cleanup(runtime, session.id, "cleanup"); }
 });
 

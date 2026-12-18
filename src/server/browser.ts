@@ -416,10 +416,10 @@ export async function localBrowserOperation(input: BrowserOperation, actor: Brow
     case "get": { const session = await assertAgentSession(operation.args.id); return { session: view(session) }; }
     case "forget": { const session = await assertAgentSession(operation.args.id); await service.forget(operation.args.id); return { forgotten: true, projectId: session.projectId }; }
     case "command": {
-      await assertAgentSession(operation.args.id, operation.args.command.action === "close");
+      const previous = await assertAgentSession(operation.args.id, operation.args.command.action === "close");
       const result = await service.execute(operation.args.id, operation.args.command, actor, Boolean(machineNodeId));
       const updated = view(await service.get(operation.args.id));
-      if (operation.args.command.action === "completeLogin") announceBrowserLoginCompleted(updated, operation.args.command.requestId);
+      if (operation.args.command.action === "completeLogin") announceBrowserLoginReturned(updated, operation.args.command.requestId, previous.loginRequest?.automatic === true);
       return { result, session: updated };
     }
     case "profiles": {
@@ -486,13 +486,14 @@ export async function localBrowserOperation(input: BrowserOperation, actor: Brow
     }
   }
 }
-/** A verified Done resumes the conversation without a manual "continue" message.
+/** Returning the browser resumes the conversation without a manual "continue" message.
  * The queued prompt replicates to the conversation's node; the local wake covers
  * the common case where the harness runs on this node. */
-function announceBrowserLoginCompleted(session: BrowserSessionView, requestId: string): void {
+function announceBrowserLoginReturned(session: BrowserSessionView, requestId: string, verified: boolean): void {
   try {
     enqueueSystemPrompt(`${session.projectId}:${session.conversationId}`, requestId,
-      `Browser sign-in completed: the human finished signing in on "${session.profileLabel || "the browser"}" and chose Done, returning control to the agent. Re-inspect the signed-in page state, then continue the paused browser task.`);
+      verified ? `Browser sign-in completed: the human finished signing in on "${session.profileLabel || "the browser"}" and chose Done, returning control to the agent. Re-inspect the signed-in page state, then continue the paused browser task.`
+        : `Browser control returned: the human returned control of "${session.profileLabel || "the browser"}". Inspect the current page to determine whether sign-in is complete, then continue the paused browser task.`);
     wakeQueuedConversations();
   } catch (error) { console.warn("Browser login continuation prompt failed", error); }
 }

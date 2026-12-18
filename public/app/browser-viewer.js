@@ -223,7 +223,8 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
     get("take-control").disabled = !running() || !connected || busy || (human() && session.canControl === true);
     get("take-control").textContent = human() ? session.canControl === true ? "You have control" : "Take over control" : "Take control";
     get("resume-agent").disabled = pendingLogin || !human() || session.canControl === false || !connected || busy;
-    get("login-done").disabled = !pendingLogin || !running() || !connected || busy || !human() || session.canControl === false || !session.activePageId;
+    get("login-done").disabled = !pendingLogin || !human() || busy || session.canControl === false
+      || (session.loginRequest.automatic === true && (!connected || !session.activePageId));
     get("end").disabled = (!running() && !session?.restoreOnRestart) || busy;
     get("reconnect").disabled = busy || refreshing;
     typing.disabled = get("show-keyboard").disabled = !canType();
@@ -752,10 +753,10 @@ export function createBrowserViewer(root, { api: request, identity, sessionId, n
   get("resume-agent").addEventListener("click", () => operation(() => command({ action: "resumeAgent" })));
   get("login-done").addEventListener("click", () => {
     if (loginMode && (disposed || !isCurrent())) return;
-    const target = session?.loginRequest && { sessionId: session.id, requestId: session.loginRequest.id, expectedPageId: session.activePageId };
-    if (!target?.requestId || !target.expectedPageId) { error("Login request changed. Wait for the current page."); return; }
+    const target = session?.loginRequest && { sessionId: session.id, requestId: session.loginRequest.id, expectedPageId: session.activePageId ?? undefined, automatic: session.loginRequest.automatic };
+    if (!target?.requestId || (target.automatic && !target.expectedPageId)) { error("Login request changed. Wait for the current page."); return; }
     void operation(() => {
-      if (loginMode && (disposed || !isCurrent() || session?.id !== target.sessionId || session?.loginRequest?.id !== target.requestId || session?.activePageId !== target.expectedPageId)) return;
+      if (loginMode && (disposed || !isCurrent() || session?.id !== target.sessionId || session?.loginRequest?.id !== target.requestId || (target.automatic && session?.activePageId !== target.expectedPageId))) return;
       return command({ action: "completeLogin", requestId: target.requestId, expectedPageId: target.expectedPageId });
     });
   });
