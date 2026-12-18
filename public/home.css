@@ -107,7 +107,7 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
   }
   .ws-home-customize-btn svg { width: 15px; height: 15px; flex: none; }
   .ws-home-customize-btn:hover:not(:disabled), .ws-home-customize-btn.on {
-    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    border-color: var(--line-strong);
     background: color-mix(in srgb, var(--accent) 12%, var(--field));
     color: var(--accent);
   }
@@ -142,7 +142,7 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
   }
   .ws-home-glance:hover:not(:disabled) { border-color: var(--line-strong); background: var(--field); }
   .ws-home-glance.active {
-    border-color: color-mix(in srgb, var(--accent) 52%, transparent);
+    border-color: var(--muted);
     background: color-mix(in srgb, var(--accent) 10%, var(--field));
   }
   .ws-home-glance-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
@@ -169,7 +169,7 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
   }
   .ws-home-pick:hover:not(:disabled) { color: var(--text); background: color-mix(in srgb, var(--panel) 80%, transparent); }
   .ws-home-pick.on {
-    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    border-color: var(--line-strong);
     background: color-mix(in srgb, var(--accent) 14%, transparent);
     color: var(--accent);
   }

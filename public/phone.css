@@ -87,7 +87,7 @@
   .inbox-tools.folded { gap: 2px; }
   body.focus-ui .ws-mode { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; margin: 0; padding: 0; border-radius: 0; background: transparent; border-bottom: 1px solid var(--line); }
   body.focus-ui .ws-mode button { min-height: 44px; padding: 0 8px; border-radius: 0; background: transparent; box-shadow: none; color: var(--muted); font: 550 14px var(--sans); }
-  body.focus-ui .ws-mode button[aria-pressed="true"] { background: transparent; color: var(--heading); font-weight: 650; box-shadow: inset 0 -2px 0 var(--accent); }
+  body.focus-ui .ws-mode button[aria-pressed="true"] { background: transparent; color: var(--heading); font-weight: 650; box-shadow: inset 0 -2px 0 var(--muted); }
   .inbox-tools-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0; }
   .inbox-tools-head :is(.inbox-filter-toggle, .inbox-select-toggle) {
     min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; box-shadow: none; color: var(--muted); font: 550 14px var(--sans);
@@ -342,7 +342,7 @@
     align-items: center; gap: 2px; padding: 3px 4px; border-radius: 26px;
     background: var(--panel); box-shadow: 0 0 0 1px var(--line-strong);
   }
-  body.focus-ui.view-chat #chatPanel .composer-row:focus-within { box-shadow: 0 0 0 1.5px var(--accent); }
+  body.focus-ui.view-chat #chatPanel .composer-row:focus-within { box-shadow: 0 0 0 1.5px var(--focus-ring); }
   body.focus-ui.view-chat #chatPanel #attachButton:focus-visible { outline: none; }
   body.focus-ui.view-chat #chatPanel .composer-row > button:focus-visible { outline-offset: -2px; }
   /* The microphone is a quiet round button in the pill, like Attach. */
@@ -468,7 +468,7 @@
   body.focus-ui .team-turn-link { min-height: 44px; padding: 0 16px; border-radius: 12px; background: var(--field); color: var(--text); font: 600 14px var(--sans); text-decoration: none; }
   body.focus-ui .team-work-form { padding: 8px 12px 10px; border-top: 0; background: var(--panel); }
   body.focus-ui .team-send-row { align-items: center; gap: 4px; padding: 5px 6px 5px 14px; border-radius: 26px; background: var(--panel); box-shadow: 0 0 0 1px var(--line-strong); }
-  body.focus-ui .team-send-row:focus-within { box-shadow: 0 0 0 1.5px var(--accent); }
+  body.focus-ui .team-send-row:focus-within { box-shadow: 0 0 0 1.5px var(--focus-ring); }
   /* The pill's round buttons keep their focus ring inside themselves, clear of each other and of the pill's edge. */
   body.focus-ui .team-send-row > button:focus-visible { outline-offset: -2px; }
   body.focus-ui .team-send-row textarea { flex: 1 1 auto; min-height: 44px; padding: 12px 6px; border: 0; border-radius: 0; background: transparent; box-shadow: none; font-size: 16px; }
@@ -605,7 +605,7 @@
   .choice-option { min-height: 48px; align-items: center; }
   .choice-option input[type="radio"] { width: 18px; height: 18px; min-height: 0; margin: 0; }
   dialog .choice-option input[type="radio"]:focus-visible { outline: none; }
-  .choice-option:has(input:focus-visible) { box-shadow: 0 0 0 2px var(--accent); }
+  .choice-option:has(input:focus-visible) { box-shadow: 0 0 0 2px var(--focus-ring); }
 }
 
 /* ---------- The phone's floor: text at least 13 px, controls at least 44 px, readable greys ---------- */

@@ -14,7 +14,7 @@
 .learning-projects { margin-block: .6rem 1rem; }
 .learning-projects p, .learning-rule p, .learning-proposal p, .learning-ask h3 { margin: .35rem 0; }
 .learning-scopes { padding-bottom: .6rem; border-bottom: 1px solid var(--border); margin-bottom: .8rem; }
-.learning-scopes [aria-pressed="true"] { font-weight: 700; border-color: var(--accent); }
+.learning-scopes [aria-pressed="true"] { font-weight: 700; border-color: var(--muted); }
 .learning-columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; gap: .85rem; }
 .learning-rule, .learning-route { margin-top: .6rem; }
 .learning-rule .learning-toolbar, .learning-editor .learning-toolbar { margin-top: .65rem; }

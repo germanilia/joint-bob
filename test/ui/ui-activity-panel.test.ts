@@ -155,7 +155,7 @@ test("activity panel width is draggable and survives browser reopen", async () =
   await page.getByTestId("login-username-input").fill(environment.username);
   await page.getByTestId("login-password-input").fill(environment.password);
   await page.getByTestId("login-submit-button").click();
-  await page.locator(".project-card", { hasText: PROJECT_NAME }).first().click();
+  await page.locator(".project-card", { hasText: PROJECT_NAME }).first().press("Enter");
   await page.locator(".session-card", { hasText: CONVERSATION_TITLE }).first().click();
   const panel = page.getByTestId("activity-panel");
   // The panel starts collapsed below 1920 px.
@@ -166,6 +166,13 @@ test("activity panel width is draggable and survives browser reopen", async () =
   const original = (await panel.boundingBox())!;
   const grip = (await handle.boundingBox())!;
   await page.mouse.move(grip.x + grip.width / 2, grip.y + 100);
+  const hover = await handle.evaluate((element) => {
+    const mark = getComputedStyle(element, "::after");
+    return { track: getComputedStyle(element).backgroundColor, height: parseFloat(mark.height), mark: mark.backgroundColor };
+  });
+  assert.equal(hover.track, "rgba(0, 0, 0, 0)", "hover does not fill the resize track");
+  assert.ok(hover.height > 0 && hover.height < grip.height, "the hovered grip stays compact");
+  assert.notEqual(hover.mark, hover.track, "the grip remains visible on hover");
   await page.mouse.down();
   await page.mouse.move(grip.x - 100, grip.y + 100, { steps: 8 });
   await page.mouse.up();
@@ -181,7 +188,7 @@ test("activity panel width is draggable and survives browser reopen", async () =
   try {
     const fresh = await reopened.newPage();
     await fresh.goto(node.url, { waitUntil: "domcontentloaded" });
-    await fresh.locator(".project-card", { hasText: PROJECT_NAME }).first().click();
+    await fresh.locator(".project-card", { hasText: PROJECT_NAME }).first().press("Enter");
     await fresh.locator(".session-card", { hasText: CONVERSATION_TITLE }).first().click();
     // A reopened page starts with the details collapsed below 1920 px; their button in the header shows them.
     await fresh.locator("body.view-chat").waitFor();

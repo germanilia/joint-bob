@@ -18,7 +18,7 @@
 .control-moves-job .control-spacer { flex: 1; }
 .control-moves-entries { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
 .control-moves-entry { display: flex; flex-wrap: wrap; gap: 4px; padding-left: 8px; border-left: 3px solid var(--line-strong); }
-.control-moves-entry.moved { border-left-color: var(--accent); }
+.control-moves-entry.moved { border-left-color: var(--line-strong); }
 .control-moves-entry.failed, .control-moves-entry.cannot { border-left-color: #ef6b6b; }
 .control-moves-entry.waiting, .control-moves-entry.stopping, .control-moves-entry.moving, .control-moves-entry.continuing { border-left-color: #f2b44b; }
 .control-moves-status { color: var(--muted); overflow-wrap: anywhere; }

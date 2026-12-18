@@ -234,3 +234,28 @@ test("the phone's Settings list names the theme, and Account opens on six theme 
   assert.equal(await page.getByTestId("settings-appearance-value").innerText(), "Sepia");
   assert.deepEqual(errors, []);
 });
+
+test("Settings search and theme tile edges are independent of the accent", { timeout: 120_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await page.goto(node.url, { waitUntil: "domcontentloaded" });
+  await page.getByTestId("login-username-input").fill(environment.username);
+  await page.getByTestId("login-password-input").fill(environment.password);
+  await page.getByTestId("login-submit-button").click();
+
+  await page.getByTestId("settings-open-button").click();
+  await page.getByTestId("settings-tab-appearance").click();
+  const dracula = page.getByTestId("settings-theme-dracula");
+  await dracula.click();
+  await dracula.and(page.locator('[aria-checked="true"]')).waitFor();
+  const search = page.getByTestId("settings-search-input");
+  await search.click();
+  const focusShadow = () => search.evaluate((input) => getComputedStyle(input).boxShadow);
+  const tileShadow = () => dracula.evaluate((button) => getComputedStyle(button).boxShadow);
+  const ring = await focusShadow();
+  const selectedEdge = await tileShadow();
+  assert.notEqual(ring, "none", "the search field keeps a focus indicator");
+  assert.notEqual(selectedEdge, "none", "the selected theme keeps a border");
+  await page.evaluate(() => document.documentElement.style.setProperty("--accent", "red"));
+  assert.equal(await focusShadow(), ring, "the search focus indicator is neutral");
+  assert.equal(await tileShadow(), selectedEdge, "the selected theme border is neutral");
+});
