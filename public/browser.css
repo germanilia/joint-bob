@@ -12,7 +12,7 @@
 .browser-body > * { flex-shrink: 0; }
 .browser-viewer :is(button, input, select) { min-height: 38px; }
 .browser-viewer :is(input, select) { min-width: 0; width: 100%; margin: 0; }
-.browser-viewer :is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.browser-viewer :is(a, button):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .browser-link { display: inline-flex; align-items: center; justify-content: center; min-height: 38px; text-decoration: none; text-align: center; color: var(--text); }
 .browser-stop { color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
 .browser-stop:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 22%, var(--panel)); }
@@ -37,7 +37,7 @@
 .browser-control-actions [data-testid="browser-control-status"] { flex-basis: 100%; color: var(--accent); }
 .browser-session-tools { margin-left: auto; }
 .browser-session-tools .browser-connection { margin: 0; }
-.browser-viewer summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.browser-viewer summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -3px; }
 @media (prefers-reduced-motion: reduce) { .browser-profile-library > summary::before { transition: none; } }
 .browser-session-actions { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .browser-session-actions button { flex: 0 0 auto; }

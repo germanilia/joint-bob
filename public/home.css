@@ -305,7 +305,7 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
     transition: box-shadow 120ms ease;
   }
   .ws-home-cluster-card:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
-  .ws-home-cluster-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .ws-home-cluster-card:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
   .ws-home-cluster-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
   .ws-home-cluster-name { overflow: hidden; color: var(--heading); font: 400 18px/1.25 var(--serif); text-overflow: ellipsis; white-space: nowrap; }
   .ws-home-cluster-meta { margin: 0; color: var(--muted); font-size: 13px; }
@@ -361,7 +361,7 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
     transition: box-shadow 120ms ease;
   }
   .ws-home-dash-card:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
-  .ws-home-dash-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .ws-home-dash-card:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
   .ws-home-dash-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
   .ws-home-dash-where { overflow: hidden; color: var(--muted); font-size: 12.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
   .ws-home-dash-card-title { overflow: hidden; color: var(--heading); font: 400 17px/1.25 var(--serif); text-overflow: ellipsis; white-space: nowrap; }
@@ -384,14 +384,14 @@ body.focus-ui .ws-wait.compact .ws-wait-push textarea { font-size: 16px; }
   scroll-snap-type: x mandatory; scroll-padding-inline: 8px; scrollbar-width: none; -webkit-overflow-scrolling: touch;
 }
 .ws-deck-track::-webkit-scrollbar { display: none; }
-.ws-deck-track:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 16px; }
+.ws-deck-track:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; border-radius: 16px; }
 .ws-deck-track.dragging { scroll-snap-type: none; cursor: grabbing; user-select: none; }
 .ws-deck-slide { display: flex; flex: 0 0 calc(100% - 36px); min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; }
 .ws-deck-slide > .ws-wait { flex: 1; min-width: 0; margin: 0 !important; cursor: pointer; }
 .ws-deck-bar { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
 .ws-deck-step { width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none; color: var(--text); font-size: 22px; line-height: 1; }
 .ws-deck-step:disabled { opacity: 0.3; }
-.ws-wait:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ws-wait:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
 /* ---------- what a card needs, in a sheet over Home (bottom sheet on the phone) ---------- */
 .need-sheet {
