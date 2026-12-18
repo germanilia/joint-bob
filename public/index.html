@@ -2013,7 +2013,7 @@
             </fieldset>
             <fieldset class="master-model">
               <legend>Workflow matching and verification</legend>
-              <p>Finds saved workflows and checks results after app actions. Bob asks before sharing window text.</p>
+              <p>Finds saved workflows and checks results after app actions. It receives window text from the apps you allow.</p>
               <label>Use <select id="master-decision-provider"></select></label>
               <label hidden>Connection or pool <select id="master-decision-source"></select></label>
               <label hidden>Model <select id="master-decision-choice"></select></label>
@@ -2048,12 +2048,12 @@
             <p>Read senders and subjects across Outlook and Apple Mail accounts on this Mac. macOS may ask for Automation access.</p>
             <label class="master-checkbox"><input type="checkbox" id="master-all-apps" /> Allow all supported Mac apps</label>
             <label>Apps allowed for Accessibility <textarea id="master-allowed-apps" rows="3" placeholder="com.example.app"></textarea></label>
-            <p>Turn this off to use only the apps you select with Bob → Allow an app… in the Mac menu bar. Bob asks before sharing window text with your models. On macOS 14 or later, say “Read the visible text in Calendar” to try local text recognition. Screen Recording permission is required.</p>
+            <p>Turn this off to use only the apps you select with Bob → Allow an app… in the Mac menu bar. During a task, Bob shares window text from an allowed app with your models without asking each time. It asks before it presses a control or types. On macOS 14 or later, say “Read the visible text in Calendar” to try local text recognition. Grant Screen Recording from Bob → Permissions.</p>
           </fieldset>
           <fieldset class="settings-fieldset">
             <legend>Workflow library</legend>
             <label class="master-checkbox"><input type="checkbox" id="master-learn-flows" /> Learn and reuse successful workflows on this Mac</label>
-            <p>Local workflows stay encrypted on this Mac. Turning learning off also stops local reuse. Shared templates come with Joint Bob. Every desktop action still requires confirmation.</p>
+            <p>Local workflows stay encrypted on this Mac. Turning learning off also stops local reuse. Shared templates come with Joint Bob. Pressing a control or typing still requires confirmation.</p>
             <label>Search by app or tag <input type="search" id="master-flow-query" maxlength="160" /></label>
             <ul id="master-flow-results" aria-live="polite"></ul>
           </fieldset>

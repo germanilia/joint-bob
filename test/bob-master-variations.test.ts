@@ -27,9 +27,14 @@ test("randomized speech preserves query, destination, count and browser (seed " 
     const intro = pick(["", "Please ", "Hey Bob, ", "So I need you to ", "Could you ", "I would like you to "]);
     const browser = pick(["", "chrome", "safari", "firefox"]);
     const site = pick(["YouTube", "Google"]);
-    const source = (browser ? "open " + browser + " and " : "") + "search " + site + " for " + topic;
+    const launch = browser ? "open my " + browser + " browser and " : "";
+    const search = pick(["search " + site + " for ", "I want you to open " + site + " and search for ",
+      "go to " + site + " and then please look for ", "open " + site + " then find "]);
+    const source = launch + search + topic;
     const subject = "the first " + number + " results";
     const output = pick([
+      "put the top " + number + " in my " + name,
+      "please copy the first " + number + " into " + name,
       "put " + subject + " in " + name,
       "export " + subject + " into " + name + " for me",
       "make a " + name + " list with " + subject,
@@ -113,4 +118,42 @@ test("ranked video instructions can precede the topic and a separate sentence na
     assert.ok(sheet.rankByViews && sheet.includeViews && !sheet.rankByDate);
     if (text.includes("Safari")) assert.equal(page.browser, "safari");
   }
+});
+
+test("multi-clause dictation keeps the browser and exports a count without a repeated noun", async () => {
+  for (const text of [
+    "I need you to open my Chrome browser and I want you to open YouTube and search for videos about birds and plants and put the top 10 in my Excel",
+    "Open Chrome. Open YouTube. Search for birds and plants. Put the first ten in Excel.",
+    "Using Google Chrome, please search YouTube for birds and plants and then put the top ten into Microsoft Excel",
+  ]) {
+    const result = await resolveMasterRequest(text, config, [], local, undefined, undefined, apps);
+    assert.deepEqual(result.steps?.[0], { kind: "browser", browser: "chrome", target: "https://www.youtube.com/results?search_query=birds+and+plants" }, text);
+    const sheet = result.steps?.[1];
+    assert.ok(sheet?.kind === "exportLinks" && sheet.target === apps[0].id && sheet.limit === 10 && sheet.pageOrder && !sheet.rankByViews, text);
+  }
+});
+
+test("an export that names no search of its own uses the page Bob opened last", async () => {
+  const page = { kind: "browser" as const, browser: "chrome" as const, target: "https://www.youtube.com/results?search_query=dogs" };
+  const ask = (text: string, shown?: typeof page) => resolveMasterRequest(text, config, [], local, undefined, shown, apps);
+  for (const text of [
+    "Now, put the links to the 10 top videos to Excel spreadsheet.", "Put the top ten in my Excel.", "Now put the first 10 videos in an Excel sheet",
+    "Take the top 10 results and put them in Excel", "Export the top 10 videos to Excel", "Make me an Excel list of the top 10 videos",
+    "Create an Excel spreadsheet with the links to the top ten videos",
+  ]) {
+    const steps = (await ask(text, page)).steps;
+    assert.equal(steps?.length, 1, text);
+    const sheet = steps![0];
+    assert.ok(sheet.kind === "exportLinks" && sheet.target === apps[0].id && sheet.limit === 10 && sheet.pageOrder, text);
+  }
+  const viewed = (await ask("Copy the 10 most viewed videos into Excel with their links", page)).steps;
+  assert.deepEqual(viewed?.[0], { ...page, target: page.target + "&sp=CAM%253D" });
+  assert.ok(viewed?.[1].kind === "exportLinks" && viewed[1].rankByViews);
+  // A subject of its own is a new search, which the model words.
+  let asked = 0;
+  const model = { ...local, plan: async () => { asked++; return {}; } };
+  for (const text of ["Put the top 10 videos about cats in Excel", "Put ten cat videos in Excel"]) {
+    assert.ok((await resolveMasterRequest(text, config, [], model, undefined, page, apps)).reply, text);
+  }
+  assert.equal(asked, 2);
 });

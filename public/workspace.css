@@ -1256,10 +1256,56 @@ body.focus-ui .ws-folder-row { min-height: 44px; }
 .master-session + .master-session, .master-turn { border-top: 1px solid var(--line); }
 .master-turn { padding: 16px 0; user-select: text; overflow-wrap: anywhere; }
 .master-turn-info b { color: var(--accent); margin-right: auto; }
-.master-turn.failed b, .master-error { color: var(--danger, #d66060); }
+.master-turn:is(.interrupted, .ignored) .master-turn-info b { color: var(--text); }
+.master-turn.failed .master-turn-info b, .master-error { color: var(--danger, #d66060); }
 .master-turn p { white-space: pre-wrap; margin: 8px 0; line-height: 1.5; }
 .master-request { font-weight: 600; }
 .master-turn small { display: block; margin-bottom: 8px; }
+
+/* How a Bob Master request went. Stage colours are told apart with impaired colour vision, in both themes. */
+.master-flow { --flow-heard: #257de0; --flow-route: #f47230; --flow-step: #00b894; --flow-wait: #f2a600; margin: 12px 0; }
+:root[data-theme="dark"] .master-flow { --flow-heard: #338ced; --flow-route: #e76624; --flow-step: #00a888; --flow-wait: #d28e05; }
+.master-flow [data-stage="heard"] { --flow-color: var(--flow-heard); }
+.master-flow [data-stage="route"] { --flow-color: var(--flow-route); }
+.master-flow [data-stage="step"] { --flow-color: var(--flow-step); }
+.master-flow [data-stage="wait"] { --flow-color: var(--flow-wait); }
+.master-turn .master-flow-broke { margin: 0 0 10px; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--text); font: 13px/1.5 var(--sans); }
+.master-flow-stages { display: flex; flex-wrap: wrap; gap: 6px; }
+.master-flow-stages button {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 3px 11px; border: 1px solid var(--line-strong);
+  border-radius: 999px; background: transparent; color: var(--text); font: 13px/1.4 var(--sans); cursor: pointer;
+}
+.master-flow-stages button::before { content: ""; width: 9px; height: 9px; border-radius: 3px; background: var(--flow-color, var(--muted)); }
+.master-flow-stages button:hover, .master-flow-stages button[aria-pressed="true"] { background: var(--field); }
+.master-flow-stages button[aria-pressed="true"] { border-color: var(--text); }
+.master-flow-stages button.failed { border-color: var(--danger); }
+.master-flow-bar { position: relative; height: 12px; margin: 12px 0 3px; }
+.master-flow-bar span { position: absolute; top: 0; bottom: 0; min-width: 3px; border-radius: 4px; background: var(--flow-color, var(--muted)); cursor: pointer; }
+/* Time spent waiting for the person is hatched, so it reads apart from Bob's own time without colour. */
+.master-flow-bar [data-stage="wait"] { background-image: repeating-linear-gradient(45deg, transparent 0 3px, var(--panel) 3px 5px); }
+.master-flow-bar .failed { outline: 2px solid var(--danger); outline-offset: 1px; }
+.master-flow-axis { position: relative; height: 16px; }
+.master-flow-axis span { position: absolute; top: 0; font: 11px/1.4 var(--sans); color: var(--muted); white-space: nowrap; }
+.master-flow-events { list-style: none; margin: 6px 0 0; padding: 0; }
+.master-flow-line {
+  display: grid; grid-template-columns: 56px 88px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 4px 0;
+  font: 13px/1.45 var(--sans); overflow-wrap: anywhere;
+}
+.master-flow-line :is(time, i) { color: var(--muted); font-style: normal; font-variant-numeric: tabular-nums; }
+.master-flow-line b { font-weight: 600; }
+.master-flow-event.failed b { color: var(--danger); }
+.master-flow-event summary { cursor: pointer; }
+.master-flow-event summary::-webkit-details-marker { display: none; }
+.master-flow-event summary span::after { content: "  ›"; color: var(--muted); }
+.master-flow-event details[open] summary span::after { content: "  ⌄"; }
+.master-turn .master-flow-event details p { margin: 0 0 8px 64px; color: var(--muted); font: 13px/1.5 var(--sans); }
+.master-history-tools button[aria-pressed="true"] { color: var(--accent); }
+@media (max-width: 600px) {
+  .master-flow-line { grid-template-columns: 50px minmax(0, 1fr) auto; }
+  .master-flow-line :is(time, b, i) { grid-row: 1; }
+  .master-flow-line span { grid-column: 2 / 4; grid-row: 2; }
+  .master-turn .master-flow-event details p { margin-left: 58px; }
+}
 @media (max-width: 600px) {
   .master-history[open] { padding: 16px; max-height: 90dvh; }
   .master-history-tools { order: 3; width: 100%; }

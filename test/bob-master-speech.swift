@@ -5,7 +5,7 @@ import Speech
 // input or credentials. This does not run actions or download language models.
 @main struct SpeechReplay {
     @available(macOS 26, *)
-    static func replay(_ path: String, locale: Locale) async throws {
+    @MainActor static func replay(_ path: String, locale: Locale) async throws {
         let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
         let feed = VoiceFeed()
         let audio = feed.startStream()
@@ -16,9 +16,12 @@ import Speech
             feed.append(input.speechBuffer(buffer))
         }
         feed.replace(nil)
-        let words = try await LocalDictation.transcribe(audio, locale: locale) { _ in }
-        precondition(!words.isEmpty, "No final transcript")
-        print(file.url.lastPathComponent, words)
+        // One recognizer hears the whole recording, as it does for a whole call.
+        var heard = TurnText()
+        try await LocalDictation.transcribe(audio, locale: locale) { heard.accept($0.text, final: $0.final) }
+        heard.close()
+        precondition(!heard.text.isEmpty, "No final transcript")
+        print(file.url.lastPathComponent, heard.text)
     }
 
     static func main() async throws {

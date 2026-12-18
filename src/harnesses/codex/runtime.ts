@@ -21,7 +21,7 @@ import { getScopedResourcePaths, getSettings } from "../../settings.js";
 import type { ChatMessage, ContextUsage, SessionStatus } from "../../types.js";
 import type { HarnessEvent, HarnessModelSettings, HarnessOpenOptions, HarnessPrompt, HarnessRuntime, HarnessSession } from "../runtime.js";
 import { codexLogins } from "./login.js";
-import { codexProvider, discoverCodexModels } from "./models.js";
+import { codexProvider, discoverCodexModels, keptCodexCatalogue } from "./models.js";
 import { startCodex } from "./process.js";
 import { remoteRunFor } from "../../agentcore/runs.js";
 import { codexCheckpointSize, rollbackCodexTranscript, appendCodexEntry, createCodexTranscript, readCodexTranscript } from "./storage.js";
@@ -46,11 +46,15 @@ export async function codexModels(strict = false, profile?: ProviderProfile) {
     if (strict) throw new Error(unavailable);
     return [];
   }
+  const kept = keptCodexCatalogue(), found = kept?.get(profile?.id ?? "");
+  if (found) return found;
   let server: Server | undefined;
   try {
     server = await startCodex(runtimeHome(), process.env, () => {}, undefined, profile);
     await server.initialize();
-    return await discoverCodexModels(server, strict);
+    const models = await discoverCodexModels(server, strict);
+    if (models.length) kept?.set(profile?.id ?? "", models);
+    return models;
   } catch (error) {
     if (strict) throw error;
     // Codex's readiness and explicit selection still report its problem; one engine must not break the shared picker.

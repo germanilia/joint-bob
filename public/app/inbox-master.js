@@ -1,13 +1,7 @@
 import { api } from "./api.js";
+import { callSummary, element, flowView } from "./inbox-master-flow.js";
 import { isNodeAdmin } from "./node-admin.js";
 import { state } from "./state.js";
-
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
 
 function button(label, action) {
   const node = element("button", "ghost compact", label);
@@ -49,13 +43,16 @@ function date(value) {
 function turnRow(turn) {
   const row = element("article", "master-turn " + turn.status);
   const info = element("div", "master-turn-info");
-  const status = { completed: "Completed", failed: "Failed", interrupted: "Interrupted" }[turn.status];
+  const status = { completed: "Completed", failed: "Failed", interrupted: "Interrupted", ignored: "Not acted on" }[turn.status];
   info.append(element("b", "", status), element("span", "", date(turn.startedAt)),
     element("span", "", (turn.durationMs / 1000).toFixed(1) + " s"));
   row.append(info, element("p", "master-request", turn.request));
   if (turn.result) row.append(element("p", "master-reply", turn.result));
   if (turn.error) row.append(element("p", "master-error", turn.error));
-  row.append(element("small", "", ["Planner · " + turn.planner, ...turn.actions].join("  →  ")));
+  const flow = flowView(turn);
+  if (flow) row.append(flow);
+  // No planner read speech Bob did not act on.
+  if (turn.status !== "ignored") row.append(element("small", "", ["Planner · " + turn.planner, ...turn.actions].join("  →  ")));
   const copy = button("Copy turn", async () => {
     try {
       await navigator.clipboard.writeText([...row.children].filter(node => node !== copy).map(node => node.innerText).join("\n"));
@@ -84,12 +81,19 @@ async function showCall(id) {
       remove.disabled = false;
     }
   });
-  tools.append(button("All calls", showSessions), button("Refresh", () => showCall(id)), remove);
+  // A turn has a problem when it did not complete, or when Bob missed something on the way to it.
+  const problems = button("Problems only", () => {
+    const only = problems.getAttribute("aria-pressed") !== "true";
+    problems.setAttribute("aria-pressed", String(only));
+    for (const row of body.children) row.hidden = only && row.classList.contains("completed") && !row.querySelector(".master-flow-broke");
+  });
+  problems.setAttribute("aria-pressed", "false");
+  tools.append(button("All calls", showSessions), button("Refresh", () => showCall(id)), problems, remove);
   notice.textContent = "Loading turns…";
   try {
     const { turns } = await api(path);
     if (current !== generation) return;
-    notice.textContent = turns.length ? "This machine · " + turns.length + (turns.length === 1 ? " turn" : " turns") : "This conversation has been deleted.";
+    notice.textContent = turns.length ? "This machine · " + callSummary(turns) : "This conversation has been deleted.";
     body.append(...turns.map(turnRow));
   } catch (error) { if (current === generation) notice.textContent = error.message; }
 }

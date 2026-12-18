@@ -453,8 +453,7 @@ function connectMasterWindow() {
         socket.send("hidden:" + id);
         return;
       }
-      socket.send(id);
-      await openDesktopStep(step);
+      await openDesktopStep(step, outcome => socket.send(outcome ? id + ":" + outcome : id));
     } catch (error) { toast.error(error.message); }
   };
 }

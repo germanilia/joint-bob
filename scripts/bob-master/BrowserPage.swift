@@ -105,7 +105,7 @@ struct PageExcerpt {
         if let resultHost, url.host != resultHost || url.path.hasPrefix("/@") { return }
         pendingVideo = nil
         var duplicate = links.firstIndex { $0.url == url }
-        if (collectViews || collectDates) && resultHost == "www.youtube.com" {
+        if resultHost == "www.youtube.com" {
             guard let id = videoID(url), !id.isEmpty else { return }
             duplicate = videoIndices[id]
             if duplicate == nil { videoIndices[id] = links.count }
@@ -133,11 +133,11 @@ struct PageExcerpt {
         return Array(matches.prefix(limit))
     }
 
-    @MainActor func selectLinks(goal: String, count: Int?, key: String, bridge: MasterBridge) async throws -> [Link] {
+    @MainActor func selectLinks(goal: String, count: Int?, pageOrder: Bool = false, key: String, bridge: MasterBridge) async throws -> [Link] {
         guard !links.isEmpty else { throw MasterError("No links on this page yet.") }
         if let count, links.count < count { throw MasterError("Only \(links.count) links available. Load more results or request fewer.") }
         // YouTube already ranked the search. Titles alone cannot establish view counts.
-        if (collectViews || collectDates) && resultHost == "www.youtube.com" {
+        if (pageOrder || collectViews || collectDates) && resultHost == "www.youtube.com" {
             return Array(links.prefix(count ?? 50))
         }
         let response = try await bridge.request(.init(op: "selectLinks", text: goal, plannerKey: key,
@@ -280,7 +280,7 @@ extension Desktop {
                 }
                 if exporting {
                     if excerpt.links.count < (step.limit ?? 1), delay != delays.last { continue }
-                    return ("", try await excerpt.selectLinks(goal: goal, count: step.limit, key: key, bridge: bridge))
+                    return ("", try await excerpt.selectLinks(goal: goal, count: step.limit, pageOrder: step.pageOrder == true, key: key, bridge: bridge))
                 }
                 let response = try await bridge.request(.init(op: "readPage", text: goal, page: excerpt.lines,
                                                                plannerKey: key, linkTitles: excerpt.links.map(\.title)))

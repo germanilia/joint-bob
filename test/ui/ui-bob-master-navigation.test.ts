@@ -100,7 +100,7 @@ test("Bob Master routes an authenticated workspace, settings, live questions and
   assert.deepEqual(errors, []);
 });
 
-test("a transcribed destination reaches the already open signed-in window through the real CLI", { timeout: 120_000, skip: process.platform !== "darwin" }, async t => {
+test("a transcribed destination reaches the already open signed-in window through the real CLI", { timeout: 200_000, skip: process.platform !== "darwin" }, async t => {
   const { page, environment, node } = await nativeUiFixture(t);
   const { navigateWindow } = await import("../../src/bob-master/window.js");
   const command = "I want you to show me the project Internal Assistant in joint Bob";
@@ -124,18 +124,35 @@ test("a transcribed destination reaches the already open signed-in window throug
   await page.waitForFunction("window.document.body.classList.contains('booting') === false");
   await page.evaluate(() => { document.body.dataset.originalWindow = "yes"; });
   await assert.rejects(navigateWindow(node.dataDir, { kind: "open", target: "Some App" }), /not confirmed/);
-  assert.deepEqual(bridge({ op: "navigate", steps: [step] }), { reply: "accepted" });
-  await page.waitForFunction(async () => {
+  assert.deepEqual(bridge({ op: "navigate", steps: [step] }), { reply: "accepted:opened" });
+  const active = (name: string) => page.waitForFunction(async expected => {
     const { state } = await import("/app/state.js");
-    return state.projects.find((p: { id: string }) => p.id === state.activeProjectId)?.name === "Internal Assistant";
-  });
+    return state.projects.find((p: { id: string }) => p.id === state.activeProjectId)?.name === expected;
+  }, name);
+  await active("Internal Assistant");
   assert.equal(await page.locator("body").getAttribute("data-original-window"), "yes");
   assert.equal(page.context().pages().length, 1);
+  // Speech spells a name by its sound and may give only its start. The desktop app hears how the lookup ended, never a name.
+  const open = (value: string) => navigateWindow(node.dataDir, { kind: "bob", target: "navigate", value });
+  assert.equal(await open("project Infrah Skripts"), "accepted:opened");
+  await active("Infra Scripts");
+  assert.equal(await open("project internal assistent"), "accepted:opened");
+  await active("Internal Assistant");
+  assert.equal(await open("project infra"), "accepted:opened");
+  await active("Infra Scripts");
+  assert.equal(await open("project Stamp"), "accepted:none");
+  assert.match(await page.locator("#choiceMessage").innerText(), /No project is called “Stamp”/);
+  assert.equal(await page.getByTestId("choice-option").count(), 3);
+  await page.locator("#choiceCancelButton").click();
+  assert.equal(await open("project in"), "accepted:choices");
+  assert.equal(await page.getByTestId("choice-option").count(), 2);
+  await page.locator("#choiceCancelButton").click();
   assert.equal(await navigateWindow(node.dataDir, { kind: "bob", target: "bob-master-settings" }), "accepted");
   await page.locator('#settingsDialog[open] #settingsTab-bob-master[aria-selected="true"]').waitFor();
   const installed = await page.context().newPage();
   await installed.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
-  const appReady = installed.waitForEvent("websocket", ws => ws.url().includes("standalone=1"))
+  // A second window on a busy machine takes longer to load than the default wait.
+  const appReady = installed.waitForEvent("websocket", { predicate: ws => ws.url().includes("standalone=1"), timeout: 60_000 })
     .then(ws => ws.waitForEvent("framereceived", { predicate: frame => frame.payload === "ready" }));
   await installed.goto(node.url);
   await appReady;

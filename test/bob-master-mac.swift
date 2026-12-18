@@ -3,6 +3,11 @@ import ApplicationServices
 
 // Link the same interaction loop to our own process instead of launching or inspecting other apps.
 extension Desktop {
+    func front(_ id: String) async throws -> NSRunningApplication {
+        _ = try window(for: id)
+        return .current
+    }
+
     func openForTask(_ id: String) async throws {
         _ = try window(for: id)
     }
@@ -162,6 +167,15 @@ extension Desktop {
         precondition((try? ordered.selected([0, 1], limit: 3)) == nil)
         let counted = try LinkWorkbook.write(ordered.links, in: draft.deletingLastPathComponent())
         print("Counts: \(counted.lastPathComponent)")
+        var first = PageExcerpt(resultHost: "www.youtube.com")
+        first.append("Home", address: "https://www.youtube.com/")
+        first.append("Forest", address: "https://www.youtube.com/watch?v=abc&list=related")
+        first.append("Forest", address: "https://www.youtube.com/shorts/abc")
+        first.append("Sea", address: "https://www.youtube.com/watch?v=next")
+        first.append("Clouds", address: "https://www.youtube.com/watch?v=last")
+        guard first.links.count == 3 else { throw MasterError("Unexpected search navigation or duplicate video") }
+        let top = try await first.selectLinks(goal: "put the top two in Excel", count: 2, pageOrder: true, key: "", bridge: bridge)
+        precondition(top.map(\.title) == ["Forest", "Sea"])
         var videos = PageExcerpt(resultHost: "www.youtube.com", collectViews: true)
         videos.append("Forest", address: "https://www.youtube.com/watch?v=abc&list=related")
         videos.append("1,201 views", address: nil)

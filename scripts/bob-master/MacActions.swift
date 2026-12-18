@@ -31,6 +31,15 @@ enum InboxUnavailable: LocalizedError {
         }
     }
 
+    // Whether macOS lets Bob Master script the app. Asking raises the system prompt and waits for the answer.
+    nonisolated static func mayScript(_ id: String, ask: Bool = false) -> Bool {
+        var target = AEDesc()
+        let name = Array(id.utf8)
+        guard AECreateDesc(typeApplicationBundleID, name, name.count, &target) == noErr else { return false }
+        defer { AEDisposeDesc(&target) }
+        return AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, ask) == noErr
+    }
+
     // The script receives a destination over stdin. It returns only positions and browser IDs,
     // never a list of the user's tabs. Selection is a second call after the takeover checkpoint.
     static func tab(_ url: URL, site: Bool, browsers: [Step.Browser], selected: String = "") async throws -> String {

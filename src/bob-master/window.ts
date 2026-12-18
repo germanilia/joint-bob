@@ -8,13 +8,14 @@ export const windowSocket = (directory: string) => join(directory, ".bm.sock");
 export function navigateWindow(directory: string, step: Step, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
     const socket = createConnection({ path: windowSocket(directory), signal });
-    socket.setTimeout(3500, () => socket.destroy(new Error("Joint Bob did not confirm navigation. Check the open window.")));
+    // A busy page answers late, and a late answer is still an answer.
+    socket.setTimeout(10_000, () => socket.destroy(new Error("Joint Bob did not confirm navigation. Check the open window.")));
     socket.once("connect", () => socket.end(JSON.stringify(step)));
     socket.setEncoding("utf8");
     let answer = "";
     socket.on("data", chunk => { answer += chunk; });
     socket.on("end", () => {
-      if (["accepted", "standalone", "unavailable"].includes(answer)) resolve(answer);
+      if (/^(?:unavailable|(?:accepted|standalone)(?::(?:opened|choices|none))?)$/.test(answer)) resolve(answer);
       else if (answer === "ambiguous") reject(new Error("Several Joint Bob sessions are visible. Keep only the intended one visible."));
       else reject(new Error("Check the open Joint Bob window. Navigation was not confirmed."));
     });

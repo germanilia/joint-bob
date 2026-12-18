@@ -5,48 +5,64 @@ import Speech
 #if compiler(>=6.2)
 @available(macOS 26, *)
 enum LocalDictation {
+    struct Update: Sendable {
+        let text: String
+        let final: Bool
+        // Seconds into the microphone stream at which the phrase began.
+        let start: Double
+    }
+
     static func installed(_ language: String) async -> Locale? {
         let wanted = Locale(identifier: language).identifier(.bcp47)
+        if SpeechTranscriber.isAvailable,
+           let locale = await SpeechTranscriber.installedLocales.first(where: { $0.identifier(.bcp47) == wanted }) { return locale }
         return await DictationTranscriber.installedLocales.first { $0.identifier(.bcp47) == wanted }
     }
 
+    // One analyzer serves the whole microphone session and ends with the audio.
+    // The model closes a phrase by itself about a second after a pause. Asking
+    // it to finalize sooner makes it lose the words that follow.
     static func transcribe(_ audio: AsyncStream<AVAudioPCMBuffer>, locale: Locale,
-                           partial: @escaping @MainActor (String) -> Void) async throws -> String {
-        let transcriber = DictationTranscriber(locale: locale, contentHints: [.farField], transcriptionOptions: [],
-                                                reportingOptions: [.volatileResults], attributeOptions: [])
+                           update: @escaping @MainActor (Update) -> Void) async throws {
+        if SpeechTranscriber.isAvailable, await SpeechTranscriber.installedLocales.contains(locale) {
+            // Without fast results the words arrive in four-second batches.
+            let speech = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
+            return try await analyze(audio, with: speech, text: { $0.text }, update: update)
+        }
+        let dictation = DictationTranscriber(locale: locale, contentHints: [.farField], transcriptionOptions: [],
+                                             reportingOptions: [.volatileResults], attributeOptions: [])
+        return try await analyze(audio, with: dictation, text: { $0.text }, update: update)
+    }
+
+    private static func analyze<Module: SpeechModule>(_ audio: AsyncStream<AVAudioPCMBuffer>, with transcriber: Module,
+                                                       text: @escaping @Sendable (Module.Result) -> AttributedString,
+                                                       update: @escaping @MainActor (Update) -> Void) async throws {
         let analyzer = SpeechAnalyzer(modules: [transcriber])
-        let context = AnalysisContext()
-        context.contextualStrings[.general] = ["Joint Bob", "Bob Master"]
-        try await analyzer.setContext(context)
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
             throw CocoaError(.featureUnsupported)
         }
         let converter = SpeechConverter(format)
         let inputs = audio.map { try await converter.convert($0) }
-        async let output = transcript(transcriber, partial: partial)
+        async let output: Void = results(transcriber, text: text, update: update)
         do {
             if let end = try await analyzer.analyzeSequence(inputs) {
                 try await analyzer.finalizeAndFinish(through: end)
             } else {
                 await analyzer.cancelAndFinishNow()
             }
-            return try await output
+            try await output
         } catch {
             await analyzer.cancelAndFinishNow()
             throw error
         }
     }
 
-    private static func transcript(_ module: DictationTranscriber,
-                                   partial: @escaping @MainActor (String) -> Void) async throws -> String {
-        var committed = ""
+    private static func results<Module: SpeechModule>(_ module: Module, text: @Sendable (Module.Result) -> AttributedString,
+                                                      update: @escaping @MainActor (Update) -> Void) async throws {
         for try await result in module.results {
             try Task.checkCancellation()
-            let current = String(result.text.characters)
-            if result.isFinal { committed += current }
-            await partial(result.isFinal ? committed : committed + current)
+            await update(Update(text: String(text(result).characters), final: result.isFinal, start: result.range.start.seconds))
         }
-        return committed.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
@@ -61,7 +77,8 @@ private actor SpeechConverter {
 
     func convert(_ input: AVAudioPCMBuffer) throws -> AnalyzerInput {
         if input.format == format { return AnalyzerInput(buffer: input) }
-        if converter == nil {
+        // Another microphone can take over in the middle of the stream, with its own format.
+        if converter?.inputFormat != input.format {
             converter = AVAudioConverter(from: input.format, to: format)
             converter?.primeMethod = .none
         }
@@ -84,18 +101,115 @@ private actor SpeechConverter {
 }
 #endif
 
+// The words of one spoken request. The recognizer closes a phrase at every
+// pause, so a request can span several phrases.
+struct TurnText {
+    private var phrases: [String] = []
+    private var open = ""
+
+    init(_ earlier: String = "") {
+        if !earlier.isEmpty { phrases = [earlier] }
+    }
+
+    var text: String { Self.join(phrases + [open]) }
+    // The words since the last pause. After a question they are the answer.
+    var last: String { open.isEmpty ? phrases.last ?? "" : open }
+    // Every phrase heard so far is closed and nothing new has started.
+    var settled: Bool { open.isEmpty && !phrases.isEmpty }
+    // A request that ends in a connecting word is waiting for the rest.
+    var unfinished: Bool {
+        let words = text.lowercased().trimmingCharacters(in: .whitespaces)
+        return words.hasSuffix(",") || words.trimmingCharacters(in: .punctuationCharacters)
+            .contains(#/(?:^| )(?:and|then|or|but|so|because|the|a|an|my|to|i want|i need|i would like|can you|could you|called|named)$/#)
+    }
+
+    mutating func accept(_ words: String, final: Bool) {
+        let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        if final {
+            if !words.isEmpty { phrases.append(words) }
+            open = ""
+        } else {
+            open = words
+        }
+    }
+
+    // The recognizer did not close the phrase itself.
+    mutating func close() { accept(open, final: true) }
+
+    // "And …" or "then …" adds to the request before it.
+    static func addsOn(_ words: String) -> Bool {
+        // The recognizer starts every phrase but the first with a space.
+        let first = words.trimmingCharacters(in: .whitespacesAndNewlines).prefix { $0.isLetter }.lowercased()
+        return ["and", "then", "also", "plus", "next", "after", "afterwards", "finally"].contains(first)
+    }
+
+    // A pause puts a full stop in the middle of a sentence. Remove it when the
+    // next phrase carries the sentence on.
+    static func join(_ parts: [String]) -> String {
+        var sentence = ""
+        for part in parts.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !part.isEmpty {
+            guard !sentence.isEmpty else { sentence = part; continue }
+            let first = part.prefix { $0.isLetter || $0 == "'" || $0 == "’" }.lowercased()
+            let carriesOn = addsOn(part) || ["or", "but", "so", "of", "in", "on", "at", "to", "for", "with", "from", "into", "about",
+                                             "the", "a", "an", "my", "it", "that", "this", "them", "those", "these",
+                                             "called", "named", "please", "using", "inside"].contains(first)
+            if carriesOn || TurnText(sentence).unfinished {
+                while let last = sentence.last, ".!,;".contains(last) { sentence.removeLast() }
+                sentence += " " + (carriesOn ? part.prefix(1).lowercased() + part.dropFirst() : part)
+            } else {
+                sentence += " " + part
+            }
+        }
+        return sentence
+    }
+}
+
+// Whether someone is audibly speaking. The floor follows the room, so one rule
+// serves a quiet built-in microphone and a noisy USB webcam.
+struct SpeechActivity {
+    private var floor: Float = 0.01
+    private(set) var quiet = 0.0
+    private(set) var audible = 0.0
+
+    mutating func update(level: Float, seconds: Double) {
+        guard level > 0 else { quiet += seconds; return }
+        let speaking = level >= max(floor * 2.5, 0.006)
+        // Follow the room down quickly and up slowly, so speech does not raise the floor.
+        floor += (level - floor) * Float(min(1, seconds * (speaking ? 0.01 : 2)))
+        if speaking {
+            quiet = 0
+            audible += seconds
+        } else {
+            quiet += seconds
+        }
+    }
+}
+
 struct SpeechBoundary {
     enum Result { case keepListening, finish, noSpeech }
     private var elapsed = 0.0
     private var quiet = 0.0
     private var noiseFloor: Float = 0.016
+    private var threshold: Float = 0.016
 
     private var audible = 0.0
     var speechWithoutWords: Bool { audible >= 0.25 }
     private(set) var heardAudio = false
 
-    mutating func wordsChanged() {
-        quiet = 0
+    private var pause = 1.35
+
+    mutating func wordsChanged(_ text: String = "") {
+        // Results can arrive well after the samples they describe. Do not
+        // restart a full silence timer for punctuation or a late correction.
+        quiet = min(quiet, 0.45)
+        let words = text.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
+        if words.contains(#/(?:^| )(?:and|then|the|to|for|with|about|of|in|into|my|open|search|find|put|show me|i want|i need)$/#) {
+            pause = 2.5
+        } else if VoiceCommand(text) != .request || words.wholeMatch(of: #/(?:please )?(?:open|launch|switch to) [^ ,]+(?: [^ ,]+)?/#) != nil {
+            pause = 0.7
+        } else {
+            pause = 1.35
+        }
     }
 
     mutating func update(level: Float, seconds: Double, hasWords: Bool, continuous: Bool = false) -> Result {
@@ -103,10 +217,13 @@ struct SpeechBoundary {
         // Calibrate from the quietest input before speech. Webcam microphones
         // can deliver recognizable words below the normal speech threshold.
         if !hasWords && !heardAudio && level > 0 { noiseFloor = min(noiseFloor, level) }
-        let speaking = level >= min(0.016, max(0.003, noiseFloor * 3))
+        // USB start-up spikes can make the first frame look like speech.
+        // Keep enough headroom above steady room noise on those devices.
+        if elapsed <= 0.5 && level > 0.25 { threshold = 0.032 }
+        let speaking = level >= min(threshold, max(0.003, noiseFloor * 3))
         if speaking { heardAudio = true; audible += seconds }
         quiet = speaking ? 0 : quiet + seconds
-        if hasWords && quiet >= (continuous ? 0.8 : 1.35) { return .finish }
+        if hasWords && quiet >= pause { return .finish }
         if !hasWords && ((speechWithoutWords && quiet >= (continuous ? 1.2 : 1.35))
             || elapsed >= (continuous || heardAudio ? 45 : 9)) { return .noSpeech }
         return .keepListening
@@ -178,6 +295,60 @@ enum VoiceCommand {
         }
     }
 
+    private static let fillers = ["um", "uh", "hmm", "mm", "oh", "ah", "well", "so", "bob", "hey", "hi"]
+
+    // Only sounds a person makes before speaking, a stray noise heard as one, or a yes, no or thanks when Bob asked nothing.
+    static func asksNothing(_ text: String, asked: Bool = false) -> Bool {
+        let words = text.lowercased().split { !$0.isLetter }.map(String.init).filter { !fillers.contains($0) }
+        return words.isEmpty || (!asked && (answer(text) != nil || words.allSatisfy { ["thanks", "thank", "you", "please"].contains($0) }))
+    }
+
+    // A spoken answer to a confirmation or a paused task: true to go on, false to refuse.
+    // The whole phrase must be the answer. "Okay, now open Safari" is a new request, and it must not confirm an action.
+    static func answer(_ text: String) -> Bool? {
+        let words = text.lowercased().replacingOccurrences(of: "’", with: "'")
+            .split { !$0.isLetter && $0 != "'" }.map(String.init).filter { !fillers.contains($0) }
+        let refuses = ["no", "nope", "nah", "don't", "not", "cancel", "stop", "deny", "decline", "never", "wait"]
+        let agrees = ["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "alright", "fine", "confirm", "confirmed", "approve", "approved",
+                      "allow", "always", "absolutely", "definitely", "correct", "resume", "continue", "proceed"]
+        let extra = ["go", "ahead", "on", "carry", "keep", "going", "do", "it", "of", "course", "please", "thanks", "thank", "you",
+                     "that", "this", "mind", "now", "just", "then"]
+        guard !words.isEmpty, words.allSatisfy({ refuses.contains($0) || agrees.contains($0) || extra.contains($0) }) else { return nil }
+        if words.contains(where: refuses.contains) { return false }
+        let phrase = " " + words.joined(separator: " ") + " "
+        let goesOn = [" go ahead ", " go on ", " carry on ", " keep going ", " do it ", " of course ", " please do "].contains { phrase.contains($0) }
+        return goesOn || words.contains(where: agrees.contains) ? true : nil
+    }
+
+    // Bob's spoken reply reaches the microphone. Drop the opening words of a
+    // phrase that repeat it, even when a few sounds were misheard.
+    static func withoutEcho(_ text: String, reply: String) -> String {
+        func sounds(_ value: Substring) -> [Character] { value.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let spoken = sounds(reply[...])
+        let words = text.split(separator: " ")
+        guard !spoken.isEmpty, !words.isEmpty else { return text }
+        // Edit distance between the words heard so far and any part of the reply.
+        var distance = [Int](repeating: 0, count: spoken.count + 1)
+        var heard = 0, echoed = 0
+        for (index, word) in words.enumerated() {
+            let before = distance.min()!, letters = sounds(word)
+            for sound in letters {
+                var next = [distance[0] + 1]
+                for column in 1...spoken.count {
+                    next.append(min(distance[column - 1] + (sound == spoken[column - 1] ? 0 : 1), distance[column] + 1, next[column - 1] + 1))
+                }
+                distance = next
+            }
+            heard += letters.count
+            // The word itself must fit the reply, and so must everything before it.
+            let total = distance.min()!
+            if total - before <= letters.count / 2 && total <= heard / 4 { echoed = index + 1 }
+        }
+        if echoed == words.count { return "" }
+        // A word or two can match by chance. A longer run is Bob.
+        return echoed >= 3 ? words[echoed...].joined(separator: " ") : text
+    }
+
     static func isEcho(_ text: String, reply: String) -> Bool {
         func words(_ value: String) -> String {
             value.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
@@ -190,6 +361,7 @@ enum VoiceCommand {
 final class VoiceFeed {
     private let lock = NSLock()
     private var current: SFSpeechAudioBufferRecognitionRequest?
+    private var pending: [AVAudioPCMBuffer]?
     private var stream: AsyncStream<AVAudioPCMBuffer>.Continuation?
 
     func startStream() -> AsyncStream<AVAudioPCMBuffer> {
@@ -197,17 +369,21 @@ final class VoiceFeed {
         lock.lock()
         let previous = stream
         stream = pair.continuation
+        if let pending { for buffer in pending { pair.continuation.yield(buffer) } }
+        pending = nil
         lock.unlock()
         previous?.finish()
         return pair.stream
     }
 
-    func replace(_ next: SFSpeechAudioBufferRecognitionRequest?) {
+    func replace(_ next: SFSpeechAudioBufferRecognitionRequest?, buffering: Bool = false) {
         lock.lock()
         let old = current
         let previous = stream
         stream = nil
         current = next
+        if let next, let pending { for buffer in pending { next.append(buffer) } }
+        pending = buffering ? [] : nil
         lock.unlock()
         previous?.finish()
         old?.endAudio()
@@ -215,6 +391,7 @@ final class VoiceFeed {
 
     func append(_ buffer: AVAudioPCMBuffer) {
         lock.lock()
+        pending?.append(buffer)
         stream?.yield(buffer)
         current?.append(buffer)
         lock.unlock()
@@ -243,44 +420,79 @@ struct MicMonitor {
     }
 }
 
+protocol VoiceSource: AnyObject {
+    var needsPermission: Bool { get }
+    func start(feed: VoiceFeed, cancelEcho: Bool, sample: @escaping (Float, Double) -> Void, failed: @escaping (String) -> Void)
+    func stop()
+}
+
 // Keep hardware setup and teardown off the UI thread, including during device changes.
-final class Microphone {
+final class Microphone: VoiceSource {
+    let needsPermission = true
     private let queue = DispatchQueue(label: "com.joint-bob.master.microphone", qos: .userInitiated)
     private var engine: AVAudioEngine?
+    private var deviceChange: NSObjectProtocol?
 
-    func start(feed: VoiceFeed, sample: @escaping (Float, Double) -> Void, failed: @escaping (String) -> Void) {
-        queue.async {
-            let engine = AVAudioEngine()
-            let node = engine.inputNode
-            let format = node.outputFormat(forBus: 0)
-            guard format.channelCount > 0, format.sampleRate > 0 else {
-                failed("No microphone input. Check System Settings → Sound → Input.")
+    func start(feed: VoiceFeed, cancelEcho: Bool, sample: @escaping (Float, Double) -> Void, failed: @escaping (String) -> Void) {
+        queue.async { self.open(feed: feed, cancelEcho: cancelEcho, sample: sample, failed: failed) }
+    }
+
+    func stop() {
+        queue.async { self.close() }
+    }
+
+    private func open(feed: VoiceFeed, cancelEcho: Bool, sample: @escaping (Float, Double) -> Void, failed: @escaping (String) -> Void) {
+        let engine = AVAudioEngine()
+        let node = engine.inputNode
+        // The system removes Bob's spoken reply from the microphone, so the
+        // person can talk over it.
+        if cancelEcho {
+            do {
+                try node.setVoiceProcessingEnabled(true)
+                if #available(macOS 14, *) {
+                    node.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+                }
+            } catch {
+                failed("Echo cancellation is unavailable. \(error.localizedDescription)")
                 return
             }
-            let meter = VoiceMeter()
-            let input = VoiceInput(format: format)
-            node.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
-                let speech = input.speechBuffer(buffer)
-                feed.append(speech)
-                if let reading = meter.read(speech) { sample(reading.level, reading.seconds) }
-            }
-            do {
-                engine.prepare()
-                try engine.start()
-                self.engine = engine
-            } catch {
-                node.removeTap(onBus: 0)
-                failed("Could not start the microphone. \(error.localizedDescription)")
+        }
+        let format = node.outputFormat(forBus: 0)
+        guard format.channelCount > 0, format.sampleRate > 0 else {
+            failed("No microphone input. Check System Settings → Sound → Input.")
+            return
+        }
+        let meter = VoiceMeter()
+        let input = VoiceInput(format: format)
+        node.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
+            let speech = input.speechBuffer(buffer)
+            feed.append(speech)
+            if let reading = meter.read(speech) { sample(reading.level, reading.seconds) }
+        }
+        do {
+            engine.prepare()
+            try engine.start()
+        } catch {
+            node.removeTap(onBus: 0)
+            failed("Could not start the microphone. \(error.localizedDescription)")
+            return
+        }
+        self.engine = engine
+        // Another speaker or microphone taking over stops the engine. Carry on with the new one.
+        deviceChange = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            self?.queue.async {
+                guard let self, self.engine === engine else { return }
+                self.close()
+                self.open(feed: feed, cancelEcho: cancelEcho, sample: sample, failed: failed)
             }
         }
     }
 
-    func stop() {
-        queue.async {
-            guard let engine = self.engine else { return }
-            engine.stop()
-            engine.inputNode.removeTap(onBus: 0)
-            self.engine = nil
-        }
+    private func close() {
+        guard let engine else { return }
+        if let deviceChange { NotificationCenter.default.removeObserver(deviceChange) }
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+        self.engine = nil
     }
 }

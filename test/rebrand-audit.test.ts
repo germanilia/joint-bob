@@ -8,7 +8,8 @@ const oldBrand = /Master Bob|Pi Mobile Web|pi-mobile-console/i;
 test("public product surfaces use Joint Bob", async () => {
   for (const path of ["public/index.html", "public/app.js", "public/styles.css", "public/manifest.webmanifest", "public/icon.svg", "README.md"]) {
     const contents = await readFile(path, "utf8");
-    assert.doesNotMatch(contents, oldBrand, path);
+    // The Inbox section for Bob Master calls is named "Master Bob" at the person's request; the README points to it.
+    assert.doesNotMatch(contents.replaceAll("Inbox → Master Bob", ""), oldBrand, path);
   }
   const icon = await readFile("public/icon.svg", "utf8");
   assert.match(icon, /aria-label="Joint Bob icon"/);

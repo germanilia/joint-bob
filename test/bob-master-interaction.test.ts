@@ -105,6 +105,13 @@ test("companion CLI routes a new app through a loopback model and stops on revoc
     assert.deepEqual(allowed.config.allowedApps, [target]);
     const plan = await send({ op: "plan", text: goal, apps });
     assert.deepEqual(plan.steps, [step]);
+    assert.match(plan.route.at(-1), /^Work inside /);
+    // A probe is answered by the built-in rules alone and never reaches the model.
+    const ahead = await send({ op: "plan", text: "Open Bob Master settings", probe: true });
+    assert.deepEqual([ahead.steps, ahead.route], [[{ kind: "bob", target: "bob-master-settings" }], ["A place in Joint Bob"]]);
+    assert.equal((await send({ op: "plan", text: goal, apps, probe: true })).steps, undefined);
+    assert.equal((await send({ op: "plan", text: "Tell me something nice", probe: true })).steps, undefined);
+    assert.equal(calls, 0);
     const request = { op: "interact", interaction: { ...state, plannerKey: plan.config.plannerKey } };
     assert.deepEqual((await send(request)).decision, { kind: "set", index: 0, value: "boats" });
     saveMasterSettings(masterSettingsSchema.parse({ planner, allowAllApps: false }));
@@ -248,7 +255,8 @@ test("spoken app commands skip workflow ranking and task planning, even with con
     ["Inside the open Sketch Book, press New Layer", apps[0]],
   ] as const) {
     const result = await resolveMasterRequest(goal, config, [], noModels, undefined, undefined, all);
-    assert.deepEqual(result.steps, [{ kind: "operate", target: app.id, goal }]);
+    // The task keeps the person's words, without the filler before them.
+    assert.deepEqual(result.steps, [{ kind: "operate", target: app.id, goal: goal.replace(/^So /, "") }]);
   }
   const search = await resolveMasterRequest("Search for owls in Chrome", config, [], noModels, undefined, undefined, all);
   assert.equal(search.steps?.[0].kind, "browser");

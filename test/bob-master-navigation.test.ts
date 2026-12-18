@@ -132,7 +132,8 @@ test("a bare name cannot pick between installed applications or bypass the app l
 
 test("dictation punctuation stays out of the spoken app name and project lookup", async () => {
   for (const command of ["Show me the project Orchard in Joint, Bob.", "Could you open project Orchard in Joint Bob?",
-    "Take me to project Orchard in Join Bob"]) {
+    "Show me project Orchard in giant bub.", "Show me the project Orchard and Joint Bob.",
+    "The project Orchard.", "Take me to project Orchard in Join Bob"]) {
     assert.deepEqual((await plan(command)).steps, [{ kind: "bob", target: "navigate", value: "project Orchard" }], command);
   }
   assert.deepEqual((await plan("Show me the project Join Bob in Joint Bob")).steps,
@@ -141,4 +142,202 @@ test("dictation punctuation stays out of the spoken app name and project lookup"
     [{ kind: "bob", target: "navigate", value: "voice settings" }]);
   const unclear = await plan("Take me to voice settings and join a meeting");
   assert.ok(!unclear.steps && unclear.reply);
+});
+
+test("pauses, fillers, word order and a misheard app name reach the same Joint Bob lookup", async () => {
+  for (const [text, value] of [
+    ["Can you show me the project? Stamp in Joint Bob.", "project Stamp"],
+    ["I want you to show me the project stamp in giant bub.", "project stamp"],
+    ["I want you to show me the project stamp and joint bomb.", "project stamp"],
+    ["Open the Stamp project", "project Stamp"],
+    ["Let's look at the Stamp project", "project Stamp"],
+    ["Show me the project. The stamp project.", "project stamp"],
+    ["Show me the list of projects", "projects"],
+    ["I want to see my automations", "automations"],
+    ["And then can you please show me all my conversations", "conversations"],
+  ]) assert.deepEqual((await plan(text)).steps, [{ kind: "bob", target: "navigate", value }], text);
+  assert.match((await plan("But I want you to show me the project.")).reply!, /^Which project\?/);
+  assert.match((await plan("Take me to voice settings and open Excel")).reply!, /^Did you mean voice settings/);
+  assert.equal((await plan("Search Google for houses in giant bub")).steps?.[0].kind, "browser");
+});
+
+test("an answer to which project names it or asks for the list, and a new command still runs", async () => {
+  const history = [{ role: "user" as const, text: "Can you show me the project in Joint Bob?" },
+    { role: "assistant" as const, text: "Which project? Please include the name." }];
+  for (const [text, value] of [["Stamp", "project Stamp"], ["It's called Stamp", "project Stamp"], ["The project stub.", "project stub"],
+    ["All of them, show me the list.", "projects"]]) {
+    assert.deepEqual((await resolveMasterRequest(text, settings, history, noModels)).steps, [{ kind: "bob", target: "navigate", value }], text);
+  }
+  assert.deepEqual((await resolveMasterRequest("Open Calculator", settings, history, noModels)).steps, [{ kind: "open", target: "Calculator" }]);
+});
+
+test("a short answer completes each question Bob asks, without a model", async () => {
+  const apps = ["Calculator", "System Settings"].map((name, n) => ({ name, id: "test.app" + n, active: false }));
+  const answer = async (asked: string, text: string) => {
+    const question = (await resolveMasterRequest(asked, settings, [], noModels, undefined, undefined, apps)).reply!;
+    const history = [{ role: "user" as const, text: asked }, { role: "assistant" as const, text: question }];
+    return (await resolveMasterRequest(text, settings, history, noModels, undefined, undefined, apps)).steps;
+  };
+  const section = (value: string) => [{ kind: "bob", target: "navigate", value }];
+  for (const [text, steps] of [
+    ["Voice.", section("Voice settings")], ["The voice settings", section("voice settings")], ["It's the Git settings", section("Git settings")],
+    ["Bob Master settings", section("Bob Master settings")], ["System Settings.", [{ kind: "open", target: "System Settings" }]],
+  ] as const) assert.deepEqual(await answer("Take me to settings", text), steps, text);
+  for (const text of ["Yes.", "Yeah, that one", "Voice settings."]) {
+    assert.equal((await answer("Take me to voice settings and join a meeting", text))?.[0].kind, "bob", text);
+  }
+  for (const [text, steps] of [
+    ["The calculator.", [{ kind: "open", target: "Calculator" }]], ["YouTube", [{ kind: "browser", target: "https://www.youtube.com/" }]],
+    ["My projects", section("projects")], ["Open Calculator", [{ kind: "open", target: "Calculator" }]],
+  ] as const) assert.deepEqual(await answer("I want you to", text), steps, text);
+});
+
+test("each part of a paused request continues from the page Bob opened, like the whole sentence", async () => {
+  const apps = [{ name: "Microsoft Excel", id: "com.microsoft.Excel", active: false }];
+  const ask = (text: string, last?: Parameters<typeof resolveMasterRequest>[5]) => resolveMasterRequest(text, settings, [], noModels, undefined, last, apps);
+  const [open] = (await ask("I need you to open my Chrome Browser and I want you to open YouTube.")).steps!;
+  assert.deepEqual(open, { kind: "browser", target: "https://www.youtube.com/", browser: "chrome" });
+  const [search] = (await ask("And search for videos about houses in Thailand.", open as never)).steps!;
+  assert.deepEqual(search, { kind: "browser", target: "https://www.youtube.com/results?search_query=houses+in+Thailand", browser: "chrome" });
+  const sheet = { kind: "exportLinks", target: apps[0].id, limit: 10, pageOrder: true };
+  assert.deepEqual((await ask("And put the top 10 in my Excel.", search as never)).steps, [{ ...sheet, goal: "put the top 10 in my Excel" }]);
+  const whole = "I need you to open my Chrome Browser and I want you to open YouTube. And search for videos about houses in Thailand. And put the top 10 in my Excel.";
+  const steps = (await ask(whole)).steps!;
+  assert.deepEqual(steps.map(({ goal, ...step }: { goal?: string }) => step), [search, sheet]);
+  assert.match((await ask("And put the top 10 in my Excel.")).reply!, /page/);
+});
+
+test("everyday ways to ask for an app open it at once, and several open one after another", async () => {
+  const apps = [{ name: "Microsoft Excel", id: "com.microsoft.Excel", active: false }, { name: "Calculator", id: "com.apple.calculator", active: true },
+    { name: "Google Chrome", id: "com.google.Chrome", active: false, browser: true }];
+  const ask = (text: string) => resolveMasterRequest(text, settings, [], noModels, undefined, undefined, apps);
+  const open = (...names: string[]) => names.map(target => ({ kind: "open", target }));
+  for (const text of ["Open the calculator.", "Open my calculator", "Bring up the calculator", "Show me the calculator", "Take me to the calculator",
+    "Start the calculator app", "I want you to open the calculator for me", "Can you open up the Calculator app?", "calculator please"]) {
+    assert.deepEqual((await ask(text)).steps, open("Calculator"), text);
+  }
+  for (const text of ["Excel", "Go to Excel", "Switch to Excel"]) assert.deepEqual((await ask(text)).steps, open("Microsoft Excel"), text);
+  for (const text of ["Open Calculator and then open Excel.", "Open the calculator and then also bring up Excel.", "Open the calculator, then Excel",
+    "open calculator, then switch to excel", "Open Calculator and Excel", "Open the calculator and the Excel app.",
+    "Open my calculator app and the excel application"]) {
+    assert.deepEqual((await ask(text)).steps, open("Calculator", "Microsoft Excel"), text);
+  }
+  // Something inside an app is not an app to launch.
+  const model = { plan: async () => ({ reply: "asked the model" }), rank: noModels.rank };
+  for (const text of ["Open a new tab", "Open a new window", "Open this file"]) {
+    assert.equal((await resolveMasterRequest(text, settings, [], model, undefined, undefined, apps)).reply, "asked the model", text);
+  }
+  assert.deepEqual((await ask("open calculator and after that open chrome")).steps,
+    [{ kind: "open", target: "Calculator" }, { kind: "browser", target: "default", browser: "chrome" }]);
+  // Work inside an app still goes to that app.
+  for (const text of ["open excel and create a new sheet", "Open Excel and search for totals"]) {
+    assert.deepEqual((await ask(text)).steps, [{ kind: "operate", target: "com.microsoft.Excel", goal: text }], text);
+  }
+});
+
+test("a request that repeats its joining words is read at once", async () => {
+  const apps = ["Calculator", "Microsoft Excel"].map((name, n) => ({ name, id: "test.app" + n, active: false }));
+  // While the pattern could read "and then" in two ways, 26 repeats took four seconds and each further one doubled it.
+  const run = "and then ".repeat(26);
+  const started = performance.now();
+  assert.deepEqual((await resolveMasterRequest("Open Calculator " + run + "open Excel", settings, [], noModels, undefined, undefined, apps)).steps,
+    [{ kind: "open", target: "Calculator" }, { kind: "open", target: "Microsoft Excel" }]);
+  const model = { plan: async () => ({ reply: "asked the model" }), rank: noModels.rank };
+  assert.equal((await resolveMasterRequest("Open example.org " + run + "quickly", settings, [], model)).reply, "asked the model");
+  const took = Math.round(performance.now() - started);
+  assert.ok(took < 1000, "the planner took " + took + " ms");
+});
+
+test("the model may pass on a spoken name or search words, never its own", async () => {
+  const ask = (text: string, step: unknown) => resolveMasterRequest(text, settings, [], { ...noModels, plan: async () => ({ steps: [step] }) });
+  const project = { kind: "bob", target: "navigate", value: "project Atlas" };
+  assert.deepEqual((await ask("Whatever happened to the Atlas thing I was doing", project)).steps, [project]);
+  await assert.rejects(ask("Whatever happened to that thing I was doing", project), /supported action/);
+  const search = { kind: "search", site: "youtube", query: "sourdough starters" };
+  assert.deepEqual((await ask("I wonder what the tube has about sourdough starters", search)).steps,
+    [{ kind: "browser", target: "https://www.youtube.com/results?search_query=sourdough+starters" }]);
+  await assert.rejects(ask("I wonder what the tube has for me", search), /supported action/);
+});
+
+test("every plan names the rule that read the request, for the flow view", async () => {
+  const apps = [{ name: "Calculator", id: "com.apple.calculator", active: false, browser: false },
+    { name: "Microsoft Excel", id: "com.microsoft.Excel", active: true, browser: false }];
+  const model = { ...noModels, plan: async () => ({ reply: "Hello." }) };
+  async function route(text: string, history: { role: "user" | "assistant"; text: string }[] = []) {
+    const names: string[] = [];
+    await resolveMasterRequest(text, settings, history, model, undefined, undefined, apps, undefined, undefined, undefined, [], name => names.push(name));
+    return names;
+  }
+  assert.deepEqual(await route("Open the calculator."), ['Read as "Open the calculator"', "A built-in command"]);
+  assert.deepEqual(await route("Excel"), ["An app, by its name"]);
+  assert.deepEqual(await route("Take me to voice settings"), ["A place in Joint Bob"]);
+  assert.deepEqual(await route("Search YouTube for videos about dogs"), ["A built-in command"]);
+  assert.deepEqual(await route("Format the header row in Excel"), ["Work inside Microsoft Excel, the app in front"]);
+  assert.deepEqual(await route("I love you so much."), ['Read as "I love you so much"', "The planning model, fixture"]);
+  assert.deepEqual(await route("Put the top 10 videos about cats in Excel"), ["A search, then a spreadsheet", "The model picks the search words"]);
+  assert.deepEqual(await route("Voice.", [{ role: "user", text: "Take me to settings" },
+    { role: "assistant", text: "Which settings? Say System Settings, Bob Master settings, or the name of a Joint Bob section." }]),
+    ['Read as "Voice"', "An answer to Bob's question", "A place in Joint Bob"]);
+});
+
+test("scrolling and a command the person names from the menus of the app in front run without a model", async () => {
+  const apps = [{ name: "Safari", id: "com.apple.Safari", active: true, browser: true },
+    { name: "Notes", id: "com.apple.Notes", active: false, browser: false }];
+  const menu = ["Safari → Settings…", "Safari → Quit Safari", "Safari → Quit and Close All Windows", "File → New Tab", "File → New Tab at End",
+    "File → New Private Window", "File → Close Window", "File → Close Window", "File → Close Tab", "File → Close Other Tabs", "File → Print…",
+    "Edit → Undo Typing", "Edit → Copy", "Edit → Delete", "Edit → Select All", "Edit → Find → Find…", "Edit → Find → Find Next",
+    "View → Show Downloads", "View → Reload Page", "View → Reload Page From Origin", "View → Zoom In", "View → Enter Full Screen",
+    "History → Back", "Window → Zoom", "Window → Show Next Tab", "Window → Go To Next Tab Group"];
+  const model = { plan: async () => ({ reply: "asked the model" }), rank: noModels.rank };
+  type Said = { role: "user" | "assistant"; text: string };
+  async function ask(text: string, history: Said[] = [], listed = true) {
+    const names: string[] = [];
+    const result = await resolveMasterRequest(text, settings, history, model, undefined, undefined, apps, undefined, undefined, undefined, [],
+      name => names.push(name), listed ? menu : undefined);
+    return { ...result, rule: names.at(-1) };
+  }
+  const scroll = (value: string, limit?: number, target = "com.apple.Safari") => [{ kind: "scroll", target, value, ...(limit ? { limit } : {}) }];
+  for (const text of ["Scroll down.", "scroll down a little", "Scroll down a bit more", "Page down", "Can you scroll down please?", "scroll",
+    "Scroll down in Safari"]) {
+    assert.deepEqual((await ask(text)).steps, scroll("down"), text);
+  }
+  assert.deepEqual((await ask("Scroll back up")).steps, scroll("up"));
+  assert.deepEqual((await ask("page down twice")).steps, scroll("down", 2));
+  assert.deepEqual((await ask("Scroll up three pages")).steps, scroll("up", 3));
+  assert.deepEqual((await ask("scroll down a lot")).steps, scroll("down", 3));
+  for (const text of ["Scroll to the top", "go back to the top of the page", "scroll all the way up"]) assert.deepEqual((await ask(text)).steps, scroll("top"), text);
+  for (const text of ["Go to the bottom of the page", "scroll all the way down"]) assert.deepEqual((await ask(text)).steps, scroll("bottom"), text);
+  assert.deepEqual((await ask("Scroll down in Notes")).steps, scroll("down", undefined, "com.apple.Notes"));
+  assert.equal((await ask("Scroll down")).rule, "Scrolling in Safari");
+  // Words that carry on the scrolling before them.
+  const scrolled: Said[] = [{ role: "user", text: "Scroll up." }, { role: "assistant", text: "Pressed Page Up in Safari." }];
+  for (const text of ["More.", "a little more", "Again", "keep going"]) assert.deepEqual((await ask(text, scrolled)).steps, scroll("up"), text);
+  assert.equal((await ask("Again", [{ role: "user", text: "Open Safari" }, { role: "assistant", text: "Opened Safari." }])).reply, "asked the model");
+  // Scrolling to a place on the page takes reading the page.
+  assert.equal((await ask("Scroll down to the comments section")).reply, "asked the model");
+
+  const choose = (control: string) => [{ kind: "menu", target: "com.apple.Safari", control }];
+  const commands: [string, string][] = [["New tab", "File → New Tab"], ["Open a new tab, please.", "File → New Tab"], ["Click on new tab", "File → New Tab"],
+    ["close this tab", "File → Close Tab"], ["Close the current tab", "File → Close Tab"], ["Zoom in a bit", "View → Zoom In"],
+    ["Go back", "History → Back"], ["Reload", "View → Reload Page"], ["Reload the page", "View → Reload Page"],
+    ["Press the reload button", "View → Reload Page"], ["Full screen", "View → Enter Full Screen"], ["Next tab", "Window → Show Next Tab"],
+    ["Go to the next tab", "Window → Show Next Tab"], ["Select all", "Edit → Select All"], ["copy that", "Edit → Copy"], ["Undo", "Edit → Undo Typing"],
+    ["Find", "Edit → Find → Find…"], ["Downloads", "View → Show Downloads"], ["Quit", "Safari → Quit Safari"], ["Delete it", "Edit → Delete"],
+    ["new tab in Safari", "File → New Tab"]];
+  for (const [text, control] of commands) assert.deepEqual((await ask(text)).steps, choose(control), text);
+  assert.equal((await ask("New tab")).rule, "A command in the menus of Safari");
+  // Two commands are as close as each other, a word that only ends a name, and anything longer than a name go to the model.
+  for (const text of ["Close", "window", "page", "in", "Refresh the page", "New tab and go to YouTube", "What is on this page?"]) {
+    assert.equal((await ask(text)).reply, "asked the model", text);
+  }
+  // The built-in commands come first, and without the menus nothing is guessed.
+  assert.deepEqual((await ask("Open Notes")).steps, [{ kind: "open", target: "Notes" }]);
+  assert.match((await ask("Open settings")).reply!, /^Which settings\?/);
+  assert.equal((await ask("New tab", [], false)).reply, "asked the model");
+  // A model cannot issue either action itself.
+  for (const step of [choose("File → Print…")[0], scroll("down")[0]]) {
+    await assert.rejects(resolveMasterRequest("Do the thing", settings, [], { ...noModels, plan: async () => ({ steps: [step] }) }), /supported action/);
+  }
+  assert.equal(masterStepsSchema.safeParse(choose("File → New Tab")).success, true);
+  assert.equal(masterStepsSchema.safeParse([{ kind: "scroll", target: "com.apple.Safari", value: "sideways" }]).success, false);
 });

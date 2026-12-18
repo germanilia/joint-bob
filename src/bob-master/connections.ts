@@ -1,4 +1,5 @@
 import { ModelOutput } from "./output.js";
+import { keepCodexCatalogue } from "../harnesses/codex/models.js";
 import { LEARNING_AGENT_SCOPE } from "../internal-sessions.js";
 import { adminAccountId } from "../ownership.js";
 import { withAutomationProfile } from "../provider-profiles/context.js";
@@ -87,7 +88,7 @@ export async function runMasterModel(source: MasterSource, selected: Pick<Master
   }
   signal?.throwIfAborted();
   const pool = source.type === "pool" ? getSubscriptionPool(id, source.id) : undefined;
-  return streamMasterAnswer((onText, active) => withAutomationProfile({
+  return streamMasterAnswer((onText, active) => keepCodexCatalogue(() => withAutomationProfile({
     usage: "interactive",
     accountId: id, profileId: source.type === "connection" ? source.id : null,
     poolId: source.type === "pool" ? source.id : null,
@@ -102,5 +103,5 @@ export async function runMasterModel(source: MasterSource, selected: Pick<Master
     projectId: LEARNING_AGENT_SCOPE, cwd: getSettings().projects.homePath, harnessId: selected.harnessId,
     provider: selected.provider, modelId: selected.id, thinkingLevel: thinkingLevel ?? "",
     selection: { scope: "context", label: "Bob Master" }, diff: "", question: "", instructions: prompt, onText, signal: active, switchPoolHarness: Boolean(pool?.preferredModels?.length),
-  })), signal, output);
+  }))), signal, output);
 }

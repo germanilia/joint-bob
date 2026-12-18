@@ -44,7 +44,8 @@ struct DesktopApp: Encodable {
     // Filter locally. A model never needs an inventory of installed software.
     static func available(_ config: MasterConfig?, text: String, lastApp: String?) async -> [DesktopApp] {
         let workspace = NSWorkspace.shared
-        let front = workspace.frontmostApplication?.bundleIdentifier
+        // The app the person works in. While they type to Bob, Bob is frontmost and that app still owns the menu bar.
+        let front = workspace.menuBarOwningApplication?.bundleIdentifier
         let all = config?.allowAllApps ?? true
         var urls = (config?.allowedApps ?? []).compactMap { workspace.urlForApplication(withBundleIdentifier: $0) }
         if all {
@@ -523,5 +524,188 @@ extension Desktop {
             completed.append(attempt)
             snapshot = next
         }
+    }
+}
+
+// What the person names themselves: a command from the app's own menus, or scrolling. No model takes part.
+extension Desktop {
+    struct MenuEntry {
+        let path, title, action: String
+        let shortcut: Bool
+    }
+
+    // A command has an action of its own or a keyboard shortcut. Entries that share one action under different
+    // names, none of them with a shortcut, are a list of pages, documents or windows: Safari lists its history so.
+    nonisolated static func commands(_ entries: [MenuEntry]) -> [String] {
+        let lists = Dictionary(grouping: entries.filter { !$0.action.isEmpty }, by: \.action).filter { _, group in
+            group.count > 1 && Set(group.map(\.title)).count > 1 && !group.contains(where: \.shortcut)
+        }
+        return Array(entries.filter { lists[$0.action] == nil }.map(\.path).prefix(400))
+    }
+
+    // The commands in an app's menu bar as paths, "File → New Tab". A menu inside a menu adds one more name.
+    nonisolated static func menuTitles(pid: pid_t) -> [String] {
+        let root = AXUIElementCreateApplication(pid)
+        // Safari takes most of a second to list its menus the first time.
+        AXUIElementSetMessagingTimeout(root, 1.5)
+        let wanted = [kAXTitleAttribute, kAXChildrenAttribute, "AXIdentifier", "AXMenuItemCmdChar", "AXMenuItemCmdVirtualKey", "AXMenuItemCmdGlyph"]
+        // One round trip per entry gives its title, the menu inside it if it has one, its action and its shortcut.
+        func entries(_ menu: AXUIElement, under name: String?) -> [(entry: MenuEntry, inner: AXUIElement?)] {
+            var children: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(menu, kAXChildrenAttribute as CFString, &children) == .success,
+                  let items = children as? [AXUIElement] else { return [] }
+            return items.compactMap { item in
+                var values: CFArray?
+                guard AXUIElementCopyMultipleAttributeValues(item, wanted as CFArray, [], &values) == .success,
+                      let read = values as? [Any], read.count == wanted.count, let title = read[0] as? String,
+                      !title.isEmpty, title.utf16.count <= 200 else { return nil }
+                let shortcut = (read[3] as? String)?.isEmpty == false || read[4] is NSNumber || read[5] is NSNumber
+                return (MenuEntry(path: name.map { $0 + " → " + title } ?? title, title: title, action: read[2] as? String ?? "", shortcut: shortcut),
+                        (read[1] as? [AXUIElement])?.first)
+            }
+        }
+        var bar: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(root, kAXMenuBarAttribute as CFString, &bar) == .success, let bar,
+              CFGetTypeID(bar) == AXUIElementGetTypeID() else { return [] }
+        var found: [MenuEntry] = [], inside: [(String, AXUIElement)] = []
+        // The Apple menu comes first and belongs to the system.
+        for (top, menu) in entries(bar as! AXUIElement, under: nil).dropFirst() {
+            guard let menu else { continue }
+            for (entry, inner) in entries(menu, under: top.title) {
+                if let inner { inside.append((entry.path, inner)) } else { found.append(entry) }
+            }
+        }
+        // Reading stops at 1,200 entries, so very long lists do not hold a request up.
+        for (name, menu) in inside where found.count < 1_200 {
+            found += entries(menu, under: name).filter { $0.inner == nil }.map(\.entry)
+        }
+        return commands(found)
+    }
+
+    // The command at a path, read at the moment of use: menus change with what is selected.
+    private func menuEntry(_ path: String, pid: pid_t) throws -> AXUIElement? {
+        let root = AXUIElementCreateApplication(pid)
+        // A command that opens a dialog answers late.
+        AXUIElementSetMessagingTimeout(root, 2)
+        guard let bar = try attribute(root, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
+        var holder = bar as! AXUIElement
+        let names = path.components(separatedBy: " → ")
+        for (depth, name) in names.enumerated() {
+            let named = try (attribute(holder, kAXChildrenAttribute) as? [AXUIElement] ?? []).filter {
+                try attribute($0, kAXTitleAttribute) as? String == name
+            }
+            // A menu can list a command twice, once for each state of the Option key.
+            guard let found = try named.first(where: { try attribute($0, kAXEnabledAttribute) as? Bool != false }) ?? named.first else { return nil }
+            guard let inner = (try attribute(found, kAXChildrenAttribute) as? [AXUIElement])?.first else {
+                return depth == names.count - 1 ? found : nil
+            }
+            holder = inner
+        }
+        return nil
+    }
+
+    func chooseMenu(_ step: Step, approve: @MainActor (Step) async -> Bool) async throws -> String {
+        guard let path = step.control else { throw MasterError("Name the menu command.") }
+        let app = try await front(step.target), name = app.localizedName ?? step.target, command = step.commandName
+        func entry() throws -> AXUIElement {
+            guard let entry = try menuEntry(path, pid: app.processIdentifier) else {
+                throw MasterError("\(name) has no “\(command)” in its menus right now.")
+            }
+            guard try attribute(entry, kAXEnabledAttribute) as? Bool != false else {
+                throw MasterError("“\(command)” is not available in \(name) right now.")
+            }
+            return entry
+        }
+        // An app that has just come forward enables its commands a moment later.
+        for _ in 0..<8 where (try? entry()) == nil { try await Task.sleep(for: .milliseconds(100)) }
+        _ = try entry()
+        guard await approve(step) else { throw CancellationError() }
+        try Task.checkCancellation()
+        // The menus may have changed while Bob waited for an answer.
+        switch AXUIElementPerformAction(try entry(), kAXPressAction as CFString) {
+        case .success: return "Chose \(command) in \(name)."
+        // A command that opens a dialog answers only when the dialog closes.
+        case .cannotComplete: return "Chose \(command) in \(name). \(name) has not finished it yet."
+        default: throw MasterError("\(name) did not accept “\(command)”.")
+        }
+    }
+
+    // The part of a window the person works in, when it has a scroll bar Bob can move, or else the largest such part.
+    private func scrollArea(_ window: AXUIElement, pid: pid_t) throws -> (area: AXUIElement, bar: AXUIElement)? {
+        func scrolling(_ item: AXUIElement) throws -> AXUIElement? {
+            guard try attribute(item, kAXRoleAttribute) as? String == "AXScrollArea",
+                  let bar = try attribute(item, kAXVerticalScrollBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID(),
+                  try attribute(bar as! AXUIElement, kAXEnabledAttribute) as? Bool == true else { return nil }
+            return (bar as! AXUIElement)
+        }
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root, 0.3)
+        var focused = try attribute(root, kAXFocusedUIElementAttribute)
+        for _ in 0..<12 {
+            guard let item = focused, CFGetTypeID(item) == AXUIElementGetTypeID() else { break }
+            if let bar = try scrolling(item as! AXUIElement) { return (item as! AXUIElement, bar) }
+            focused = try attribute(item as! AXUIElement, kAXParentAttribute)
+        }
+        var largest: (area: AXUIElement, bar: AXUIElement)?, size: CGFloat = 0
+        var queue = [window], index = 0
+        while index < queue.count, index < 300 {
+            let item = queue[index]
+            index += 1
+            if let bar = try scrolling(item), let frame = try? bounds(item), frame.width * frame.height > size {
+                largest = (item, bar)
+                size = frame.width * frame.height
+            }
+            // A page in a browser has thousands of parts and no scroll bar Bob can move.
+            if try attribute(item, kAXRoleAttribute) as? String != "AXWebArea",
+               let children = try attribute(item, kAXChildrenAttribute) as? [AXUIElement] { queue += children.prefix(40) }
+        }
+        return largest
+    }
+
+    func scroll(_ step: Step) async throws -> String {
+        let app = try await front(step.target), name = app.localizedName ?? step.target
+        let way = step.value ?? "down", pages = Double(step.limit ?? 1)
+        let window = try self.window(for: step.target)
+        guard let (area, bar) = try scrollArea(window, pid: app.processIdentifier) else {
+            return try await scrollWithKeys(way, pages: Int(pages), in: app)
+        }
+        // The bar runs from 0 at the top to 1 at the bottom, over what the area cannot show at once.
+        guard let content = (try attribute(area, kAXChildrenAttribute) as? [AXUIElement])?.first,
+              let before = (try attribute(bar, kAXValueAttribute) as? NSNumber)?.doubleValue else {
+            throw MasterError("Could not read how far \(name) is scrolled.")
+        }
+        let visible = try bounds(area).height, hidden = try bounds(content).height - visible
+        let page = hidden > 1 ? 0.9 * visible / hidden : 1
+        let target = way == "top" ? 0 : way == "bottom" ? 1 : min(1, max(0, before + (way == "up" ? -1 : 1) * page * pages))
+        let end = target > before || way == "bottom" || way == "down" ? "bottom" : "top"
+        guard abs(target - before) > 0.0005 else { return "\(name) is already at the \(end)." }
+        guard AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, NSNumber(value: target)) == .success else {
+            throw MasterError("\(name) did not scroll.")
+        }
+        return way == "top" || way == "bottom" ? "Scrolled to the \(way) in \(name)." : "Scrolled \(way) in \(name)."
+    }
+
+    // A page in a browser has no scroll bar Bob can move. It scrolls with the keys every app scrolls with.
+    private func scrollWithKeys(_ way: String, pages: Int, in app: NSRunningApplication) async throws -> String {
+        let name = app.localizedName ?? "the app"
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
+            throw MasterError("Bring \(name) forward and ask again.")
+        }
+        let keys: [String: (code: CGKeyCode, name: String)] = ["down": (121, "Page Down"), "up": (116, "Page Up"), "top": (115, "Home"), "bottom": (119, "End")]
+        guard let key = keys[way] else { throw MasterError("Unknown direction.") }
+        let presses = way == "down" || way == "up" ? pages : 1
+        for press in 0..<presses {
+            try Task.checkCancellation()
+            if press > 0 { try await Task.sleep(for: .milliseconds(120)) }
+            for down in [true, false] {
+                guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key.code, keyDown: down) else {
+                    throw MasterError("Could not create the key press.")
+                }
+                event.flags = []
+                event.postToPid(app.processIdentifier)
+            }
+        }
+        // Bob cannot see whether a page moved, so it says what it pressed.
+        return "Pressed \(key.name)\(presses > 1 ? " \(presses) times" : "") in \(name)."
     }
 }
