@@ -9,6 +9,15 @@ export const shared = {
 };
 
 const bootParams = new URLSearchParams(location.search);
+// Consume the desktop request once, before sign-in or any subsequent history update.
+function masterDestination() {
+  if (!location.hash.startsWith("#bob-master=")) return null;
+  const params = new URLSearchParams(location.hash.slice(1));
+  history.replaceState(history.state, "", location.pathname + location.search);
+  const value = params.get("bob-master");
+  if (location.search || params.size !== 1 || !value?.trim() || value.length > 600 || /[\p{Cc}\uFFFD]/u.test(value)) return null;
+  return value.trim();
+}
 // The Teams page: /teams lists every team, /teams/<id> opens one (public/app/teams-view.js).
 const teamsPath = location.pathname.match(/^\/teams(?:\/([^/]+))?\/?$/);
 export const state = {
@@ -24,6 +33,7 @@ export const state = {
   /** The message the reader was looking at when they asked for earlier ones, to keep them on it: { id, offset }. */
   earlierAnchor: null,
   initialAction: bootParams.get("action"),
+  masterDestination: masterDestination(),
   initialTeamId: bootParams.get("team") ?? (teamsPath?.[1] ? decodeURIComponent(teamsPath[1]) : null),
   teamsPage: Boolean(teamsPath),
   initialTeamTab: bootParams.get("tab"),

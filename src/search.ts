@@ -51,16 +51,17 @@ export function fuzzySearchScore(text: string, query: string): number | null {
 
 const byNewest = (left: SearchResult, right: SearchResult) => (right.updatedAt || "").localeCompare(left.updatedAt || "");
 
-async function conversationsIn(project: { id: string; name: string; path: string }): Promise<SearchResult[]> {
+async function conversationsIn(project: { id: string; name: string; path: string }, named: boolean): Promise<SearchResult[]> {
   const sessions = await listHarnessSessions({
     ...project,
     additionalPaths: await projectAdditionalPaths(project.id),
-  } as Parameters<typeof listHarnessSessions>[0]);
+  } as Parameters<typeof listHarnessSessions>[0], [], [], Infinity, { usage: false });
   return sessions.map((session) => ({
     kind: "conversation" as const,
     projectId: project.id,
     projectName: project.name,
-    title: session.title,
+    title: named && session.title.startsWith("[" + session.agentLabel + "] ")
+      ? session.title.slice(session.agentLabel.length + 3) : session.title,
     subtitle: `${project.name} · ${session.agentLabel}`,
     sessionId: session.id,
     sessionPath: session.path,
@@ -82,7 +83,7 @@ function resultScore(result: SearchResult, query: string): number | null {
   return own === null ? withProject - 1 : Math.max(own, withProject - 1);
 }
 
-export async function searchWorkspace(query: string): Promise<SearchResult[]> {
+export async function searchWorkspace(query: string, scope?: SearchResult["kind"] | { from: number; until: number }): Promise<SearchResult[]> {
   const projects = await listProjects();
   const projectResults: SearchResult[] = projects.map((project) => ({
     kind: "project" as const,
@@ -92,11 +93,16 @@ export async function searchWorkspace(query: string): Promise<SearchResult[]> {
     subtitle: project.path,
     updatedAt: project.updatedAt,
   }));
+  if (scope === "project") {
+    const exact = projectResults.filter(item => item.title.trim().toLowerCase() === query.trim().toLowerCase());
+    if (exact.length) return exact;
+    return query.trim() ? ranked(projectResults, query.trim()) : projectResults.sort(byNewest);
+  }
   // Reading every project's conversations is the point of one bar; a project whose
   // transcripts cannot be read is skipped rather than failing the whole search.
   const conversationResults = (await Promise.all(projects.map(async (project) => {
     try {
-      return await conversationsIn(project);
+      return await conversationsIn(project, scope === "conversation");
     } catch (error) {
       console.warn(`Could not search conversations in ${project.name}`, error);
       return [];
@@ -104,13 +110,24 @@ export async function searchWorkspace(query: string): Promise<SearchResult[]> {
   }))).flat();
 
   const trimmed = query.trim();
+  if (typeof scope === "object") return activeProjects(projectResults, conversationResults, scope, trimmed);
+  const candidates = scope === "conversation" ? conversationResults : [...projectResults, ...conversationResults];
+  if (scope && trimmed) {
+    // Resolve every exact name before applying the Spotlight result cap. Otherwise a duplicate could be hidden.
+    const matches = candidates.filter(item => item.title.trim().toLowerCase() === trimmed.toLowerCase());
+    if (matches.length) return withExecutionNodes(matches.sort(byNewest));
+  }
   if (!trimmed) {
     return withExecutionNodes([
       ...conversationResults.sort(byNewest).slice(0, IDLE_CONVERSATIONS),
-      ...projectResults.sort(byNewest).slice(0, IDLE_PROJECTS),
+      ...(scope ? [] : projectResults.sort(byNewest).slice(0, IDLE_PROJECTS)),
     ]);
   }
-  return withExecutionNodes([...projectResults, ...conversationResults]
+  return withExecutionNodes(ranked(candidates, trimmed));
+}
+
+function ranked(candidates: SearchResult[], trimmed: string): SearchResult[] {
+  return candidates
     .map((result) => ({ result, score: resultScore(result, trimmed) }))
     .filter((entry): entry is { result: SearchResult; score: number } => entry.score !== null)
     // A project outranks a conversation of the same strength: it is the smaller list,
@@ -119,7 +136,20 @@ export async function searchWorkspace(query: string): Promise<SearchResult[]> {
       || Number(right.result.kind === "project") - Number(left.result.kind === "project")
       || byNewest(left.result, right.result))
     .slice(0, RESULT_LIMIT)
-    .map((entry) => entry.result));
+    .map((entry) => entry.result);
+}
+
+// Use conversation activity rather than the time a project's metadata was edited.
+function activeProjects(projectResults: SearchResult[], conversationResults: SearchResult[], activity: { from: number; until: number }, trimmed: string) {
+  const latest = new Map<string, string>();
+  for (const item of conversationResults) {
+    if (!item.updatedAt) continue;
+    const at = Date.parse(item.updatedAt);
+    const previous = latest.get(item.projectId);
+    if (at >= activity.from && at < activity.until && (!previous || at > Date.parse(previous))) latest.set(item.projectId, item.updatedAt);
+  }
+  return projectResults.filter(project => latest.has(project.projectId) && resultScore(project, trimmed) !== null)
+    .map(project => ({ ...project, updatedAt: latest.get(project.projectId) })).sort(byNewest);
 }
 
 /** Only look up owners for displayed hits, so opening one does not have to wait for the project list. */

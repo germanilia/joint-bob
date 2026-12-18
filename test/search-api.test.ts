@@ -100,11 +100,29 @@ test("one search reaches every project and every conversation in them", async ()
     await writeFile(path.join(sessionDir, "brochure-session.jsonl"),
       `${JSON.stringify({ type: "user", cwd: marketing.path, message: { role: "user", content: [{ type: "text", text: "Rewrite the kangaroo brochure copy" }] } })}\n`);
 
+    // A title shared by more than one page of search results must never look unique.
+    for (let i = 0; i < 62; i++) {
+      await writeFile(path.join(sessionDir, "reports-" + i + ".jsonl"),
+        JSON.stringify({ type: "user", cwd: marketing.path, message: { role: "user", content: [{ type: "text", text: "Daily reports" }] } }) + "\n");
+    }
+
     const search = async (query: string) => {
       const response = await fetch(`${node.baseUrl}/api/search?q=${encodeURIComponent(query)}`, { headers: { Cookie: cookie } });
       assert.equal(response.status, 200, `search ${query}`);
       return (await response.json() as { results: SearchResult[] }).results;
     };
+
+    const activity = async (from: number, until: number) => {
+      const response = await fetch(node.baseUrl + "/api/search?activeFrom=" + from + "&activeUntil=" + until, { headers: { Cookie: cookie } });
+      assert.equal(response.status, 200);
+      return (await response.json() as { results: SearchResult[] }).results;
+    };
+    const now = Date.now();
+    const active = await activity(now - 60_000, now + 60_000);
+    assert.deepEqual(active.map(item => item.projectId), [marketing.id], "only projects with matching conversation activity");
+    assert.deepEqual(await activity(1, 10_000), []);
+    const invalidRange = await fetch(node.baseUrl + "/api/search?activeFrom=no", { headers: { Cookie: cookie } });
+    assert.equal(invalidRange.status, 400);
 
     const projectHits = await search("paym");
     assert.ok(projectHits.some((hit) => hit.kind === "project" && hit.projectId === payments.id),
@@ -123,6 +141,14 @@ test("one search reaches every project and every conversation in them", async ()
     assert.equal(byProject?.sessionPath, conversation.sessionPath, "project then title finds the conversation");
 
     assert.deepEqual(await search("zzzznothing"), [], "an unmatched query returns nothing, not everything");
+
+    const projectOnly = await fetch(node.baseUrl + "/api/search?kind=project&q=marketing", { headers: { Cookie: cookie } });
+    const projectResults = (await projectOnly.json() as { results: SearchResult[] }).results;
+    assert.deepEqual(projectResults.map(row => row.kind), ["project"]);
+    const badKind = await fetch(node.baseUrl + "/api/search?kind=action", { headers: { Cookie: cookie } });
+    assert.equal(badKind.status, 400);
+    const duplicates = await fetch(node.baseUrl + "/api/search?kind=conversation&q=Daily%20reports", { headers: { Cookie: cookie } });
+    assert.equal((await duplicates.json() as { results: SearchResult[] }).results.length, 62);
 
     // An empty query is the opening state of the bar, so it offers somewhere to go.
     const idle = await search("");

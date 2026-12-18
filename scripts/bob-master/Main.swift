@@ -277,7 +277,7 @@ import UniformTypeIdentifiers
                 history += [.init(role: "user", text: String(text.prefix(1_000))),
                             .init(role: "assistant", text: "Worked in \(task.target).")]
                 history = Array(history.suffix(8))
-            } else if !steps.contains(where: { $0.kind == "inbox" || $0.kind == "readWindow" || ($0.kind == "browser" && $0.goal != nil) }) {
+            } else if !steps.contains(where: { $0.kind == "inbox" || $0.kind == "readWindow" || ($0.kind == "bob" && $0.target == "navigate") || ($0.kind == "browser" && $0.goal != nil) }) {
                 history += [.init(role: "user", text: String(text.prefix(1_000))), .init(role: "assistant", text: String(result.prefix(1_000)))]
                 history = Array(history.suffix(8))
             }
@@ -1153,7 +1153,12 @@ import UniformTypeIdentifiers
         let fixture = URL(fileURLWithPath: "/Applications/Test Player.app")
         precondition(Desktop.matches("test player", app: fixture))
         precondition(!Desktop.matches("test", app: fixture))
+        let navigation = Step(kind: "bob", target: "navigate", control: nil, value: "project A + B & 研究 #42%", ifMissing: nil)
+        let link = try! Desktop(bobURL: URL(string: "https://example.org/")!, allowedApps: []).jointBobLink(navigation)
+        precondition(link.query == nil && link.fragment?.removingPercentEncoding == "bob-master=project A + B & 研究 #42%")
+        precondition(link.absoluteString.contains("%2B") && link.absoluteString.contains("%26"))
         let desktop = Desktop(bobURL: URL(string: "file:///Applications")!, allowedApps: [])
+        precondition((try? desktop.jointBobLink(navigation)) == nil)
         let restricted = Step(kind: "expect", target: "com.example.fixture", control: "Apply", value: nil, ifMissing: nil)
         do {
             _ = try await desktop.execute(restricted) { _ in preconditionFailure("Invalid request reached approval") }

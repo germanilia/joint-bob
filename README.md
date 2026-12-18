@@ -474,6 +474,26 @@ For interactive tasks, the planner can request a visual check when Accessibility
 
 Try **Click New Layer in Sketch Book** with the name of your app and an exact button label. A unique match skips the planning call for that action. Saved tasks can reuse a sequence of native actions by matching each control’s role, label and state again. A mismatch returns control to the planner. Bob saves the goal alone for visual clicks. For a learned field value, use **Run art search with rivers** to supply a new value.
 
+### Find your way around Joint Bob
+
+Say or type **Show the Joint Bob map** in Bob Master. The signed-in page lists its current destinations, Team tabs and available settings. Pick a row and choose **Open**. You can also name a destination directly. These lookups work with **Built-in commands only**.
+
+| Try saying | What opens |
+| --- | --- |
+| Open Joint Bob Inbox | The Inbox column |
+| Open project Atlas in Joint Bob | The matching project or a choice of matches |
+| Find my most recent conversation about invoices in Joint Bob | Matching titles with the most recent first |
+| Open the project I worked on yesterday in Joint Bob | Projects with conversations last updated yesterday, using the browser's local day |
+| Show me what the Atlas team learned in Joint Bob | The team's Memory tab |
+| What's running and what needs me? | Current running and waiting conversations across projects |
+| Which scheduled tasks failed today in Joint Bob? | Recent failures available on the Automations page, including failed attempts before a retry |
+| Open Joint Bob Voice settings | The Voice section |
+| Where do I change my default model in Joint Bob? | The settings search for “default model” |
+
+The companion opens your configured Joint Bob address. Results and choices appear in the browser after sign-in. A link carries the lookup in its fragment, which the page clears at startup. Ordinary call history still records your request. The companion does not receive the search results or send them to a model.
+
+A unique exact name can open directly. Pick from the list for partial matches or duplicate names. Search covers titles visible to this node. A conversation updated again today will no longer count as last updated yesterday. Automation failures cover the available recent history. Unrecognized destinations open workspace search, where **Ask Bob** prepares a question for you to review. Navigation cannot submit a message, run an automation, delete an item, buy anything or change a setting.
+
 ### Workflow library
 
 Search **Settings → Bob Master → Workflow library** by app or tag. Try **Run YouTube links Excel with glass blowing** or **Run Search field in Notes with glass blowing**. Only installed, permitted apps are eligible. Every desktop input still needs confirmation. A field template needs an unambiguous matching control.

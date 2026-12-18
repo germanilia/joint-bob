@@ -127,6 +127,27 @@ struct PasswordRequired: Error {}
         }
     }
 
+    func jointBobLink(_ step: Step) throws -> URL {
+        guard ["http", "https"].contains(bobURL.scheme ?? ""), bobURL.host != nil,
+              bobURL.user == nil, bobURL.password == nil, bobURL.query == nil, bobURL.fragment == nil,
+              var address = URLComponents(url: bobURL, resolvingAgainstBaseURL: false)
+        else { throw MasterError("Choose a valid Joint Bob address.") }
+        switch step.target {
+        case "home": break
+        case "control-center", "new-conversation", "running-conversations", "bob-master-settings":
+            address.queryItems = [URLQueryItem(name: "action", value: step.target)]
+        case "navigate":
+            guard let query = step.value, !query.isEmpty, query.utf16.count <= 600,
+                  query.rangeOfCharacter(from: .controlCharacters) == nil,
+                  let encoded = query.addingPercentEncoding(withAllowedCharacters: .alphanumerics)
+            else { throw MasterError("Choose a valid Joint Bob destination.") }
+            address.percentEncodedFragment = "bob-master=" + encoded
+        default: throw MasterError("Unknown Joint Bob destination.")
+        }
+        guard let url = address.url else { throw MasterError("Could not open Joint Bob.") }
+        return url
+    }
+
     func execute(_ step: Step, approve: @MainActor (Step) async -> Bool) async throws -> String {
         try await checkpoint()
         switch step.kind {
@@ -153,13 +174,8 @@ struct PasswordRequired: Error {}
                 return try await visibleOutlook(unread: unread, approve: approve)
             }
         case "bob":
-            guard ["home", "control-center", "new-conversation", "running-conversations", "bob-master-settings"].contains(step.target),
-                  ["http", "https"].contains(bobURL.scheme ?? ""), bobURL.host != nil,
-                  bobURL.user == nil, bobURL.password == nil else { throw MasterError("Choose a valid Joint Bob address.") }
-            var address = URLComponents(url: bobURL, resolvingAgainstBaseURL: false)!
-            if step.target != "home" { address.queryItems = [URLQueryItem(name: "action", value: step.target)] }
-            guard let url = address.url, NSWorkspace.shared.open(url) else { throw MasterError("Could not open Joint Bob.") }
-            return "Opened Joint Bob."
+            guard NSWorkspace.shared.open(try jointBobLink(step)) else { throw MasterError("Could not open Joint Bob.") }
+            return step.target == "navigate" ? "Check Joint Bob for the result or a choice of matches." : "Opened Joint Bob."
         case "press", "set", "expect":
             return try await accessibility(step, approve: approve)
         default:

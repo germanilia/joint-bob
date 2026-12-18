@@ -37,7 +37,10 @@ const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("exportLinks"), target: bundleId, includeViews: z.boolean().optional(), rankByViews: z.boolean().optional(),
     limit: z.int().min(1).max(50).optional(), goal: z.string().trim().min(1).max(6000) }),
   z.strictObject({ kind: z.literal("readWindow"), target: bundleId }),
-  z.strictObject({ kind: z.literal("bob"), target: z.enum(["home", "control-center", "new-conversation", "running-conversations", "bob-master-settings"]) }),
+  z.discriminatedUnion("target", [
+    z.strictObject({ kind: z.literal("bob"), target: z.enum(["home", "control-center", "new-conversation", "running-conversations", "bob-master-settings"]) }),
+    z.strictObject({ kind: z.literal("bob"), target: z.literal("navigate"), value: z.string().min(1).max(600).regex(/^[^\p{Cc}]+$/u) }),
+  ]),
   z.strictObject({ kind: z.literal("press"), target: bundleId, control: label, ifMissing: label.optional() }),
   z.strictObject({ kind: z.literal("set"), target: bundleId, control: label, value: fieldValue, ifMissing: label.optional() }),
   z.strictObject({ kind: z.literal("expect"), target: bundleId, control: label, value: fieldValue.optional() }),
@@ -331,6 +334,43 @@ function directAction(text: string, prior?: BrowserStep): Step | undefined {
   if (parsed.success) return { kind: "open", target: parsed.data };
 }
 
+// Resolve identity in the signed-in page. Neither a model nor a saved screen coordinate picks a project.
+function jointBobRequest(text: string): z.infer<typeof replySchema> | undefined {
+  const prefix = /^(?:(?:in|on|using) )?joint bob(?:['’]s)?(?:,? |$)/i;
+  const suffix = / (?:in|on|using) joint bob$/i;
+  const verb = /^(?:open|go to|take me to|bring up|show(?: me)?|pull up|view|display|check|find|look for|search(?: for)?|switch to) /i;
+  const subject = text.replace(prefix, "").replace(suffix, "")
+    .replace(/^((?:show me )?(?:which|what|how many) (?:of )?(?:my )?)joint bob (?=projects?|conversations?|teams?|automations?)/i, "$1")
+    .replace(/^please /i, "");
+  const destination = subject.replace(verb, "").replace(/^(?:my|the) /i, "");
+  const explicit = subject !== text || prefix.test(destination);
+  if (!explicit && / (?:in|on|using|with) /i.test(destination) && !/worked on (?:today|yesterday)$/i.test(destination)) return;
+  const value = destination.replace(prefix, "").replace(/^(?:my|the) /i, "")
+    .replace(/^for (?=.+)/i, match => prefix.test(destination) ? "" : match);
+  const local = value.toLowerCase();
+  const action = (target: "control-center" | "running-conversations" | "bob-master-settings" | "home") =>
+    ({ steps: [{ kind: "bob" as const, target }] });
+  const createConversation = /^(?:open|start) (?:a )?new (?:joint bob )?conversation$/i.test(subject);
+  if (explicit && !createConversation && /(?:^|, | and (?:then )?| then )(?:send|submit|delete|remove|buy|purchase|pay|post|run|pause|cancel|start|stop|save|rename|move|create|assign)\b/i.test(subject)) {
+    return { reply: "I can show you the item in Joint Bob. Review and confirm changes there." };
+  }
+  if (verb.test(subject) || explicit) {
+    if (/^(?:bob )?control cent(?:er|re)$/.test(local)) return action("control-center");
+    if (/^(?:bob )?running (?:tasks|conversations)$/.test(local)) return action("running-conversations");
+    if (local === "bob master settings") return action("bob-master-settings");
+    if (explicit && (!local || local === "home" || local === "master")) return action("home");
+    if (explicit && local === "master settings") return action("bob-master-settings");
+  }
+  if (createConversation) {
+    return { steps: [{ kind: "bob", target: "new-conversation" }] };
+  }
+  const status = /^(?:what(?:'s| is) (?:running|waiting for me)|what needs (?:me|my attention)|which (?:scheduled tasks|automations) failed)(?: and what needs me| today)?$/i;
+  const place = /^(?:(?:recent|latest|last|most recent|running) )?(?:projects?|conversations?|automations?|pending reviews|team .+|control center|bob master settings)\b/i;
+  if (!explicit && !status.test(value) && !(verb.test(subject) && place.test(value))) return;
+  if (!value || value.length > 600 || /[\p{Cc}]/u.test(value)) return { reply: "Name a Joint Bob destination." };
+  return { steps: [{ kind: "bob", target: "navigate", value }] };
+}
+
 function directSteps(text: string, prior?: BrowserStep): Step[] | undefined {
   text = text.replace(/^(open|visit|launch) (.+?),? (search |look for |find )/i, (match, verb, site, action) =>
     webAddress(site) ? verb + " " + site + " and " + action : match);
@@ -568,6 +608,8 @@ export async function resolveMasterRequest(
   const names = [normalize(request), normalize(text), normalize(text.replace(/^(?:run|start) /i, ""))];
   const exact = config.workflows.find(workflow => [workflow.name, ...workflow.aliases].some(alias => names.includes(normalize(alias))));
   if (exact) return workflowPlan(exact);
+  const navigation = jointBobRequest(text);
+  if (navigation) return navigation;
   let prior: BrowserStep | undefined;
   for (const message of history) {
     if (message.role === "user") prior = browserAction(spokenCommand(message.text), prior);
@@ -648,6 +690,7 @@ export async function resolveMasterRequest(
   progress?.("Waiting for " + (config.planner.model || config.planner.provider) + "…");
   const unsupported = "The model could not turn that request into a supported action. Try a shorter command.";
   function validate(step: Step) {
+    if (step.kind === "bob" && step.target === "navigate") throw new Error(unsupported);
     if (step.kind === "exportLinks" || step.kind === "shortcut" || step.kind === "inbox" || step.kind === "readWindow") throw new Error(unsupported);
     if (step.kind === "browser" && !browserActions.some(option =>
       option.kind === "browser" && option.target === step.target && option.browser === step.browser && option.goal === step.goal)) throw new Error(unsupported);

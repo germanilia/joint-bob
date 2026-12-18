@@ -136,7 +136,7 @@ document.querySelector('#controlTabs').before(sidebarSection);
 const workspaceBar = makeNode('nav', 'team-workspace-tabs');
 workspaceBar.dataset.testid = 'team-workspace-tabs';
 workspaceBar.hidden = true;
-const TAB_DEFS = [
+export const TAB_DEFS = [
   ['live', 'Chat'],
   ['threads', 'Conversations'],
   ['assistants', 'Members & Work'],
@@ -313,15 +313,19 @@ function selectTeamById(teamId, preferredTab = 'live') {
   switchTeamTab(preferredTab);
 }
 
-export async function openTeamPicker() {
+export async function openTeamPicker(name = '', tab = 'live') {
   await loadTeams(true, { fresh: false });
-  const teams = [...hubTeams.values()];
+  const all = [...hubTeams.values()];
+  const matches = all.filter(item => (item.name || item.clusterName).toLowerCase().includes(name.toLowerCase()));
+  const exact = matches.filter(item => (item.name || item.clusterName).toLowerCase() === name.toLowerCase());
+  const teams = exact.length ? exact : matches;
+  if (name && !teams.length) { toast('No matching team. Check the team name.'); return; }
   if (!teams.length) { toast('No teams yet. Tap + and choose Team to create one.'); return; }
-  const teamId = teams.length === 1 ? teams[0].id : await chooseOption({
+  const teamId = teams.length === 1 && (!name || exact.length) ? teams[0].id : await chooseOption({
     eyebrow: 'Teams', title: 'Open a team', confirmLabel: 'Open',
     options: teams.map(item => ({ value: item.id, label: item.name || item.clusterName, hint: item.local ? '' : `Hosted on ${item.hostName}` })),
   });
-  if (teamId) selectTeamById(teamId);
+  if (teamId && hubTeams.has(teamId)) selectTeamById(teamId, tab);
 }
 
 const readAtOf = teamId => { try { return localStorage.getItem(TEAM_READ_KEY + teamId); } catch { return null; } };

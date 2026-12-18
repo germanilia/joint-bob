@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.378.48 — 2026-12-18
+
+- Say “Show the Joint Bob map” in Bob Master to browse the pages, Team views and settings available to your account.
+- Find projects and conversations by name, open a team's memory and check current activity or recent automation failures. Joint Bob shows a choice when names overlap.
+- Include older conversations in workspace searches and avoid scanning transcripts for project names.
+
 ## 2.378.47 — 2026-12-18
 
 - Browse and search the Bob Master workflow library by app and tag. Completed workflows can teach this Mac how to reuse a control sequence with a different input.
