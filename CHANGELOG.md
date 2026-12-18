@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.378.54 — 2026-12-18
+
+- Open running conversations at the newest available message. Show existing progress together when the conversation opens, then stream new messages as they arrive.
+
 ## 2.378.53 — 2026-12-18
 
 - Scheduled tasks and webhooks keep their original instructions when a long run resumes after a restart. The agent can check what already happened before continuing.
