@@ -1,3 +1,4 @@
+import { flowCatalog } from "../../bob-master/flows.js";
 import { deleteMasterSession, masterHistory, masterSessions } from "../../bob-master/history.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -31,6 +32,12 @@ function installedShortcutStatus() {
 
 app.get("/api/bob-master/settings", requireAdmin, (_request, response) => {
   response.json({ available: process.platform === "darwin", bundled: bundledMasterAvailable(), shortcut: installedShortcutStatus(), settings: masterSettings() });
+});
+
+app.get("/api/bob-master/flows", requireAdmin, (request, response) => {
+  const query = z.string().max(160).safeParse(request.query.q ?? "");
+  if (!query.success) { sendError(response, 400, "Invalid flow search."); return; }
+  response.set("Cache-Control", "no-store").json({ flows: flowCatalog(masterSettings(), query.data) });
 });
 
 app.get("/api/bob-master/sources", requireAdmin, (_request, response) => {

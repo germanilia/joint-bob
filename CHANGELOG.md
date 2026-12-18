@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.378.47 — 2026-12-18
+
+- Browse and search the Bob Master workflow library by app and tag. Completed workflows can teach this Mac how to reuse a control sequence with a different input.
+- Use shared spreadsheet and field templates on any installation. Private app routes stay encrypted on this Mac. Each desktop input still needs confirmation.
+- Keep search topics intact when they contain action words such as “make” or “write”.
+
 ## 2.378.46 — 2026-12-18
 
 - Bob Master asks for fresh confirmation before each desktop input, shortcut or spreadsheet export. Saved workflows and older approvals cannot skip this check. Bob rechecks visible controls before acting.

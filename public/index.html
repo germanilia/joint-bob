@@ -2051,6 +2051,13 @@
             <p>Turn this off to use only the apps you select with Bob → Allow an app… in the Mac menu bar. Bob asks before sharing window text with your models. On macOS 14 or later, say “Read the visible text in Calendar” to try local text recognition. Screen Recording permission is required.</p>
           </fieldset>
           <fieldset class="settings-fieldset">
+            <legend>Workflow library</legend>
+            <label class="master-checkbox"><input type="checkbox" id="master-learn-flows" /> Learn and reuse successful workflows on this Mac</label>
+            <p>Local workflows stay encrypted on this Mac. Turning learning off also stops local reuse. Shared templates come with Joint Bob. Every desktop action still requires confirmation.</p>
+            <label>Search by app or tag <input type="search" id="master-flow-query" maxlength="160" /></label>
+            <ul id="master-flow-results" aria-live="polite"></ul>
+          </fieldset>
+          <fieldset class="settings-fieldset">
             <legend>Saved workflows</legend>
             <label>Workflow definitions <textarea id="master-workflows" rows="12" spellcheck="false"></textarea></label>
             <button class="ghost" type="button" id="master-example">Add example</button>

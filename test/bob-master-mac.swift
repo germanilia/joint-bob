@@ -282,6 +282,12 @@ extension Desktop {
         let learned = try await run("In \(appName), save draft Blue")
         let first = try String(contentsOf: draft, encoding: .utf8)
         precondition(first == "Blue" && writes == 1 && learned.route?.count == 2)
+        var success = MasterTurn(sessionId: UUID(), request: "Synthetic draft", planner: "fixture")
+        success.status = "completed"
+        _ = try await bridge.request(.init(op: "record", steps: [learned], turn: success))
+        let apps = [DesktopApp(id: Self.target, name: appName, active: true)]
+        let recalled = try await bridge.request(.init(op: "plan", text: "Save draft Gold in \(appName)", apps: apps))
+        precondition(recalled.steps?.first?.route == learned.route && recalled.steps?.first?.value == "Gold")
         _ = try await bridge.request(.init(op: "remember", text: "Draft", steps: [learned]))
         field.stringValue = ""
         status.stringValue = "Ready"

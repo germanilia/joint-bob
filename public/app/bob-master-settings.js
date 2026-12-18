@@ -215,6 +215,25 @@ function showAppList() {
 }
 field("all-apps").addEventListener("change", showAppList);
 
+let flowRevision = 0;
+async function showFlows() {
+  const revision = ++flowRevision;
+  const results = field("flow-results");
+  try {
+    const { flows } = await api("/api/bob-master/flows?q=" + encodeURIComponent(field("flow-query").value));
+    if (revision !== flowRevision) return;
+    results.replaceChildren(...flows.map(flow => {
+      const item = document.createElement("li");
+      item.textContent = [flow.title, flow.source, flow.tags.map(tag => "#" + tag).join(" ")].join(" · ");
+      return item;
+    }));
+    if (!flows.length) results.textContent = "No matching workflows.";
+  } catch (error) {
+    if (revision === flowRevision) results.textContent = error.message;
+  }
+}
+field("flow-query").addEventListener("input", showFlows);
+
 export async function loadBobMasterSettings() {
   save.disabled = true;
   const [view, catalog] = await Promise.all([api("/api/bob-master/settings"), api("/api/bob-master/sources")]);
@@ -234,6 +253,8 @@ export async function loadBobMasterSettings() {
   for (const id of ["voice", "language"]) field(id).value = settings[id];
   field("speak").checked = settings.speak;
   field("read-inbox").checked = settings.readInbox;
+  field("learn-flows").checked = settings.learnFlows;
+  void showFlows();
   for (const id of ["show", "mute", "kill"]) field(id).value = settings.shortcuts[id];
   field("all-apps").checked = settings.allowAllApps;
   showAppList();
@@ -259,6 +280,7 @@ function requestBody() {
     planner: planner.get(), decision: decision.get(),
     voice: field("voice").value, language: field("language").value.trim(), speak: field("speak").checked, readInbox: field("read-inbox").checked,
     shortcuts: Object.fromEntries(["show", "mute", "kill"].map(id => [id, field(id).value.trim().toLowerCase()])),
+    learnFlows: field("learn-flows").checked,
     allowAllApps: field("all-apps").checked,
     allowedApps: field("allowed-apps").value.split(/[\n,]/).map(id => id.trim()).filter(Boolean),
     workflows: JSON.parse(field("workflows").value || "[]"),
@@ -269,6 +291,7 @@ save.addEventListener("click", async () => {
   save.disabled = true;
   try {
     await api("/api/bob-master/settings", { method: "PUT", body: JSON.stringify(requestBody()) });
+    void showFlows();
     status.textContent = "Saved. Reopen the Bob Master panel to refresh its voice and shortcut settings.";
   } catch (error) { status.textContent = error.message; }
   finally { save.disabled = false; }

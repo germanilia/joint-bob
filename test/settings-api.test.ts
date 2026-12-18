@@ -45,6 +45,13 @@ test("settings API persists runtime choices without returning secrets", async ()
   try {
     node = await startNode(root);
     const headers = await authenticatedHeaders(node.baseUrl);
+    const flows = await fetch(node.baseUrl + "/api/bob-master/flows?q=youtube", { headers });
+    assert.equal(flows.status, 200);
+    assert.equal(flows.headers.get("cache-control"), "no-store");
+    const library = (await flows.json()).flows;
+    assert.ok(library.some((item: {title: string}) => item.title === "Run YouTube links Excel with <topic>"));
+    assert.ok(library.every((item: {source: string}) => item.source === "Shared"));
+    assert.doesNotMatch(JSON.stringify(library), /route|goal|steps|https:/);
     const initialSettings = await (await fetch(`${node.baseUrl}/api/settings`, { headers })).json();
     assert.equal(initialSettings.strictResourceIsolation, true);
     assert.equal(initialSettings.newConversationWorktree, true, "new conversations default to their own worktree");

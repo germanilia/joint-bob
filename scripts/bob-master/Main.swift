@@ -147,9 +147,10 @@ import UniformTypeIdentifiers
     }
 
     private func saveTurn(_ entry: MasterTurn) {
+        let completed = entry.status == "completed" && !lastRun.isEmpty ? lastRun : nil
         Task {
             do {
-                _ = try await bridge.request(.init(op: "record", turn: entry))
+                _ = try await bridge.request(.init(op: "record", steps: completed, turn: entry))
                 historyWarning = ""
             } catch { historyWarning = "Could not save this turn in Master Bob." }
         }

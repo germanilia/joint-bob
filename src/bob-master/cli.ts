@@ -1,3 +1,4 @@
+import { flowLibrary, learnFlow } from "./flows.js";
 import { historyTurn, recordTurn } from "./history.js";
 import { text } from "node:stream/consumers";
 import { loadEnvFile } from "node:process";
@@ -9,7 +10,7 @@ import { bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, h
 
 const inputSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("config") }),
-  z.strictObject({ op: z.literal("record"), turn: historyTurn }),
+  z.strictObject({ op: z.literal("record"), turn: historyTurn, steps: masterStepsSchema.optional() }),
   z.strictObject({ op: z.literal("allowApp"), text: bundleId }),
   z.strictObject({ op: z.literal("selectLinks"), text: z.string().trim().min(1).max(6000), limit: z.int().min(1).max(50).optional(),
     linkTitles: z.array(z.string().min(1).max(500)).min(1).max(120), plannerKey: z.string().length(64) }),
@@ -34,7 +35,11 @@ process.once("SIGTERM", () => stop.abort());
 async function run() {
   const input = inputSchema.parse(JSON.parse(await text(process.stdin)));
   signal = AbortSignal.any([stop.signal, AbortSignal.timeout(input.op === "plan" ? 12_000 : 25_000)]);
-  if (input.op === "record") { recordTurn(input.turn); return {}; }
+  if (input.op === "record") {
+    recordTurn(input.turn);
+    if (input.steps && masterSettings().learnFlows) learnFlow(input.turn.status, input.steps);
+    return {};
+  }
   const settings = masterSettings();
   if (input.op === "allowApp" && !settings.allowedApps.includes(input.text)) {
     settings.allowedApps.push(input.text);
@@ -79,7 +84,7 @@ async function run() {
   if (streamId) frame({ progress: "Matching command…" });
   return { ...await resolveMasterRequest(input.text, settings, input.history, undefined, signal, input.lastBrowser, input.apps, input.lastApp,
     progress => { if (streamId) frame({ progress }); },
-    streamId && process.argv.includes("--steps") ? step => frame({ earlyStep: step, config }) : undefined), config };
+    streamId && process.argv.includes("--steps") ? step => frame({ earlyStep: step, config }) : undefined, flowLibrary(settings)), config };
 }
 
 try {

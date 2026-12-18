@@ -92,6 +92,7 @@ export const masterSettingsSchema = z.strictObject({
   language: z.string().regex(/^[a-z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/).default("en-US"),
   speak: z.boolean().default(false),
   readInbox: z.boolean().default(false),
+  learnFlows: z.boolean().default(true),
   shortcuts: z.strictObject({
     show: shortcut.default(shortcutsDefault.show),
     mute: shortcut.default(shortcutsDefault.mute),
@@ -372,20 +373,35 @@ function appNames(name: string) {
   return short.length >= 3 && short !== full ? [full, short] : [full];
 }
 
-function savedRoute(text: string, target: string, workflows: Workflow[]) {
+function appInstruction(text: string, app: string) {
+  for (const alias of appNames(app)) {
+    const lower = text.toLowerCase();
+    for (const start of ["in " + alias + ", ", "in " + alias + " ", "use " + alias + " to "]) {
+      if (lower.startsWith(start)) text = text.slice(start.length);
+    }
+    if (lower.endsWith(" in " + alias)) text = text.slice(0, -alias.length - 4);
+  }
+  return text.replace(/^(?:search for|look for|find) /i, "find ");
+}
+
+function savedRoute(text: string, target: string, workflows: Workflow[], app?: string) {
+  const request = app ? appInstruction(text, app) : text;
   const matches = workflows.flatMap(({ steps }) => {
     const step = steps[0];
     if (steps.length !== 1 || step.kind !== "operate" || step.target !== target || !step.route) return [];
     if (step.value === undefined) return normalize(step.goal) === normalize(text) ? [{ ...step, goal: text }] : [];
-    const parts = step.goal.split("{{input}}");
+    const parts = (app ? appInstruction(step.goal, app) : step.goal).split("{{input}}");
     if (parts.length !== 2 || step.value !== "{{input}}" || !step.route.some(action => action.kind === "set")) return [];
     const [before, after] = parts;
-    if (!before.trim() || !text.toLowerCase().startsWith(before.toLowerCase()) || !text.toLowerCase().endsWith(after.toLowerCase())) return [];
-    const value = text.slice(before.length, text.length - after.length);
+    if (!before.trim() || !request.toLowerCase().startsWith(before.toLowerCase()) || !request.toLowerCase().endsWith(after.toLowerCase())) return [];
+    const value = request.slice(before.length, request.length - after.length);
     if (!value.trim() || value.length > 4000 || /[;\n]|\b(?:and then|then|afterwards)\b/i.test(value)) return [];
     return [{ ...step, goal: text, value }];
   });
-  if (matches.length === 1) return matches[0];
+  // Several learned phrasings may resolve to the same action. Conflicting routes still abstain.
+  if (matches.length === 1 || (app && matches.length && matches.every(step => JSON.stringify(step) === JSON.stringify(matches[0])))) {
+    return matches[0];
+  }
 }
 
 function desktopTarget(text: string, apps: z.infer<typeof desktopAppsSchema>, lastApp?: string) {
@@ -444,14 +460,16 @@ function namedDestinations(phrase: string, apps: z.infer<typeof desktopAppsSchem
   }));
 }
 
+const resultWords = /\b(links?|results?|videos?|articles?|rows?|them|those|these|urls?)\b/i;
 const tableFormat = /\b(?:spreadsheet|sheet|workbook|table|list|csv)\b/i;
 
 function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, previous?: BrowserStep): z.infer<typeof replySchema> | undefined {
-  const action = /(?:^|,? (?:and then |then |and )?)(?:put|export|save|copy|take|add|make|create|write|send|paste) (.+)$/i.exec(text);
+  const outputAction = /(?:^|,? (?:and then |then |and )?)(?:put|export|save|copy|take|add|make|create|write|send|paste) (.+)$/i;
+  const action = outputAction.exec(text);
   // Prefer a clause boundary over words inside a topic such as "how to make pottery".
   const split = [...text.matchAll(/,? (?:and then|then|and) /gi)].reverse().find(part => {
     const tail = text.slice(part.index + part[0].length);
-    return tableFormat.test(tail) && !tableFormat.test(text.slice(0, part.index)) && namedDestinations(tail, apps).length;
+    return (tableFormat.test(tail) || (resultWords.test(tail) && outputAction.exec(tail)?.index === 0)) && !tableFormat.test(text.slice(0, part.index)) && namedDestinations(tail, apps).length;
   });
   // Keep a quantity attached to an earlier instruction ("take ten and put them ...").
   const counted = action && split && linkCount(text.slice(action.index, split.index)) !== undefined;
@@ -459,7 +477,7 @@ function resultExport(text: string, apps: z.infer<typeof desktopAppsSchema>, pre
   if (!boundary) return;
   const requested = (action && boundary.index === action.index ? action[1] : text.slice(boundary.index))
     .replace(/,? one (?:link |result )?per row$/i, "");
-  if (!tableFormat.test(requested) && !/\b(links?|results?|videos?|articles?|rows?|them|those|these|urls?)\b/i.test(requested)) return;
+  if (!tableFormat.test(requested) && !resultWords.test(requested)) return;
   let source = text.slice(0, boundary.index).trim()
     .replace(/^go to (.+?),? (?:and |then )?search for /i, (match, site) => webAddress(site) ? "search " + site + " for " : match);
   const matches = namedDestinations(requested, apps);
@@ -541,7 +559,7 @@ export async function resolveMasterRequest(
   request: string, config: MasterSettings, history: z.infer<typeof historySchema> = [],
   services?: { plan: typeof askPlanner; rank: typeof rankCandidates }, signal?: AbortSignal, lastBrowser?: BrowserStep,
   apps: z.infer<typeof desktopAppsSchema> = [], lastApp?: string, progress?: (message: string) => void,
-  onStep?: (step: Step) => void,
+  onStep?: (step: Step) => void, memory: Workflow[] = [],
 ): Promise<z.infer<typeof replySchema>> {
   const withValue = /^(.+?) with (.+)$/is.exec(request.trim());
   const text = withValue && /^(?:run|start) /i.test(spokenCommand(withValue[1]))
@@ -562,6 +580,23 @@ export async function resolveMasterRequest(
     : config.allowedApps.includes(app.id));
   const allowedApps = config.allowAllApps ? desktopApps.map(app => app.id) : config.allowedApps;
   const destinations = config.allowAllApps ? apps : desktopApps;
+  const run = /^(?:run|start) (.+?) with (.+)$/i.exec(text);
+  if (run && !config.workflows.some(w => [w.name, ...w.aliases].some(name => normalize(name) === normalize(run[1])))) {
+    const field = /^(.+) in (.+)$/i.exec(run[1]);
+    const recipe = field && memory.find(w => w.steps[0].target === "app.placeholder" && normalize(w.name) === normalize(field[1]));
+    if (field && recipe) {
+      const apps = destinations.filter(app => !app.browser && appNames(app.name).includes(normalize(field[2])));
+      if (apps.length !== 1) return { reply: "Name one installed app with desktop access." };
+      const result = workflowPlan(recipe, run[2]);
+      result.steps![0].target = apps[0].id;
+      return result;
+    }
+    const flow = memory.find(w => w.steps[1]?.kind === "exportLinks" && normalize(w.name) === normalize(run[1]));
+    if (flow) {
+      if (!destinations.some(app => app.id === flow.steps[1].target)) return { reply: "Install and allow the spreadsheet app before using this workflow." };
+      return workflowPlan(flow, run[2]);
+    }
+  }
   const collection = resultExport(text, destinations, lastBrowser ?? prior);
   if (collection) return collection;
   if (tableFormat.test(text) && /\b(?:you ?tube|google|web|online|videos?|articles?)\b/i.test(text)) {
@@ -590,7 +625,8 @@ export async function resolveMasterRequest(
   if (target && /^read (?:the )?visible text (?:in|on) /i.test(text)) return { steps: [{ kind: "readWindow", target }] };
   if (target && !steps?.some(step => step.kind === "inbox" || step.kind === "shortcut" || step.kind === "bob")) {
     if (config.planner.provider === "local") return { reply: "Choose a planning model in Settings → Bob Master to work inside apps." };
-    const route = savedRoute(text, target, config.workflows);
+    const route = savedRoute(text, target, config.workflows)
+      ?? savedRoute(text, target, memory, desktopApps.find(app => app.id === target)?.name);
     return { steps: [route ?? { kind: "operate", target, goal: text }] };
   }
   if (steps && (!previous || steps.every(step => step.kind === "open" || step.kind === "browser"))) {

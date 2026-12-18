@@ -474,6 +474,14 @@ For interactive tasks, the planner can request a visual check when Accessibility
 
 Try **Click New Layer in Sketch Book** with the name of your app and an exact button label. A unique match skips the planning call for that action. Saved tasks can reuse a sequence of native actions by matching each control’s role, label and state again. A mismatch returns control to the planner. Bob saves the goal alone for visual clicks. For a learned field value, use **Run art search with rivers** to supply a new value.
 
+### Workflow library
+
+Search **Settings → Bob Master → Workflow library** by app or tag. Try **Run YouTube links Excel with glass blowing** or **Run Search field in Notes with glass blowing**. Only installed, permitted apps are eligible. Every desktop input still needs confirmation. A field template needs an unambiguous matching control.
+
+The Mac learns from completed, reusable actions. It can substitute one input into a verified sequence in the same app and recognize similar search requests. It skips failed and interrupted runs, visual clicks, keyboard submissions, ambiguous input and unsupported routes. Disable **Learn and reuse successful workflows on this Mac** to stop local learning and reuse. This leaves existing files in place.
+
+Bob Master uses the topic files, index and search code used by Teams, in a separate folder under the node data directory, `bob-master/flows`. Local steps are encrypted. The release includes generic templates in `scripts/bob-master/flows`. To regenerate them in a checkout, run `npm run build` and `node scripts/bob-master/share-flows.mjs`. The generator works from a closed list of public app and field capabilities. It never reads conversation history or local workflows. GitHub releases distribute reviewed templates. Installed nodes never upload a user's workflows.
+
 Name a completed run in the panel and choose **Save as workflow**. Bob Master turns a single repeated field value into an input parameter. You can also use **Add example** in the settings workflow editor to create a named sequence. A decision provider can choose a saved sequence for a paraphrased request. Steps stay in their saved order. Running apps are skipped on launch steps, and `ifMissing` on an Accessibility action skips that action if the named control already exists. `expect` checks a control's presence or exact text. A workflow can ask for one value with `{{input}}` and accept it when you say `Run <workflow name> with <value>`. Desktop input uses exact Accessibility labels in enabled apps and asks before each press or text change. Use Joint Bob’s managed browser for interactions within a page and sign-in. Bob Master can open a website in Safari but cannot select a Safari profile or fill a website from a desktop workflow.
 
 ## Saved commands
