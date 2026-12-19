@@ -87,7 +87,7 @@ const providerSchema = z.strictObject({
   if (config.thinkingLevel && config.provider !== "joint-bob") fail("thinkingLevel", "Choose reasoning effort on a saved connection or pool");
   if (config.provider === "openai-realtime") {
     if (!config.secretAccountId) fail("secretAccountId", "Choose an OpenAI Realtime secret");
-    if (!config.model || !["gpt-realtime-2.1", "gpt-realtime-2", "gpt-realtime", "gpt-realtime-mini"].includes(config.model)) fail("model", "Choose a Realtime model");
+    if (!config.model || !["gpt-realtime-2.1", "gpt-realtime-2.1-mini", "gpt-realtime-2", "gpt-realtime", "gpt-realtime-mini"].includes(config.model)) fail("model", "Choose a Realtime model");
     if (config.keyEnv || config.endpoint || config.source) fail("provider", "Realtime uses the selected secret and the OpenAI endpoint");
   } else if (config.secretAccountId && (config.provider !== "jev" || config.keyEnv)) fail("secretAccountId", "Choose one Jev credential source");
   if (config.provider === "joint-bob" && !(config.source && config.harnessId && config.modelProvider && config.model)) fail("model", "Choose a connection or pool and a model");

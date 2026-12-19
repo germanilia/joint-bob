@@ -340,6 +340,7 @@ test("Realtime is opt-in, planner-only and pinned to a typed secret and an OpenA
   const planner = { provider: "openai-realtime", model: "gpt-realtime", secretAccountId: "live" };
   assert.equal(masterSettingsSchema.parse({}).planner.provider, "local");
   assert.deepEqual(masterSettingsSchema.parse({ planner }).planner, planner);
+  assert.equal(masterSettingsSchema.parse({ planner: { ...planner, model: "gpt-realtime-2.1-mini" } }).planner.model, "gpt-realtime-2.1-mini");
   for (const override of [{ model: "other" }, { secretAccountId: undefined }, { endpoint: "https://example.com" }, { keyEnv: "OPENAI_API_KEY" }]) {
     assert.equal(masterSettingsSchema.safeParse({ planner: { ...planner, ...override } }).success, false);
   }
