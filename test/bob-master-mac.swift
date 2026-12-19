@@ -20,6 +20,39 @@ extension Desktop {
     }
 }
 
+// A button whose press comes back to its sender as failed and is carried out a moment later, as with an app that is
+// slow to open a window.
+final class LateButton: NSView {
+    var opened = false
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? { opened ? "Draft opened" : "New draft" }
+    override func accessibilityPerformPress() -> Bool {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.opened = true }
+        // The sender of the press gets an error for a handler that raises.
+        NSException(name: .genericException, reason: "late", userInfo: nil).raise()
+        return true
+    }
+}
+
+// A button whose app cannot be read for a moment after the press, as with an app that is busy opening a window.
+final class BusyButton: NSView {
+    var pressed = false
+    var readableFrom = Date.distantPast
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? {
+        // A reader gets an error for a label that raises.
+        if Date() < readableFrom { NSException(name: .genericException, reason: "busy", userInfo: nil).raise() }
+        return pressed ? "Report ready" : "New report"
+    }
+    override func accessibilityPerformPress() -> Bool {
+        pressed = true
+        readableFrom = Date().addingTimeInterval(0.4)
+        return true
+    }
+}
+
 @MainActor final class Fixture: NSObject {
     static let target = "org.fixture." + UUID().uuidString
     let appName = "Desk" + UUID().uuidString.prefix(6)
@@ -273,6 +306,22 @@ extension Desktop {
         precondition(refreshes == [1] && status.stringValue == "Work updated")
     }
 
+    func verifyLatePress() async throws {
+        let late = LateButton(frame: NSRect(x: 330, y: 190, width: 150, height: 30))
+        window.contentView!.addSubview(late)
+        _ = try await run("In \(appName), start a draft")
+        precondition(late.opened)
+        late.removeFromSuperview()
+    }
+
+    func verifyBusyApp() async throws {
+        let busy = BusyButton(frame: NSRect(x: 330, y: 190, width: 150, height: 30))
+        window.contentView!.addSubview(busy)
+        _ = try await run("In \(appName), start a report")
+        precondition(busy.pressed)
+        busy.removeFromSuperview()
+    }
+
     @objc func pickProfile(_ button: NSButton) { button.title = "Active profile" }
 
     func verifyBrowser() async throws {
@@ -388,6 +437,8 @@ extension Desktop {
         _ = try await run("In \(appName), extend the message with World")
         precondition(composer.string == "Hello World", "Added text replaced the selection: \(composer.string)")
         composer.removeFromSuperview()
+        try await verifyLatePress()
+        try await verifyBusyApp()
         try await verifySections()
         try await verifyPage()
         try await verifyBrowser()

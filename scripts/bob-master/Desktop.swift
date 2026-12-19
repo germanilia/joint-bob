@@ -213,6 +213,11 @@ struct SavedApprovals {
     func reset() { defaults.removeObject(forKey: key) }
 }
 
+// The app gave no answer to an accessibility request. An app that is busy answers again a moment later.
+struct AppUnreadable: LocalizedError {
+    var errorDescription: String? { "Could not verify the app’s accessibility state. No further action was taken." }
+}
+
 struct PasswordRequired: Error {
     let field: AXUIElement
 }
@@ -649,7 +654,7 @@ struct PasswordRequired: Error {
         case .noValue, .attributeUnsupported: return nil
         // A plain NSTextView reports failure for its missing description and identifier.
         case .failure where textAreaMetadata: return nil
-        default: throw MasterError("Could not verify the app’s accessibility state. No further action was taken.")
+        default: throw AppUnreadable()
         }
     }
 
