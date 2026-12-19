@@ -70,6 +70,11 @@ test("the flow of each request shows what Bob heard, how it read the request and
       { at: -10, kind: "heard", text: "End of the request", detail: "Quiet for 1.3 s after the last phrase. Bob waits 1.3 s." },
       { at: 0, kind: "route", text: "Reading the request", detail: "Stopped before it finished", ms: 890, failed: true },
       { at: 880, kind: "heard", text: "More words came, so the request starts again", detail: "Stamp" }] },
+    { request: "Put this on the left half of the screen", status: "completed", durationMs: 560, result: "Moved the Notes window.", actions: ["Moving the window…"], trace: [
+      { at: -900, kind: "heard", text: "First words", detail: "Put" },
+      { at: 0, kind: "route", text: "Standard actions, chosen by Jev", detail: "Standard actions, chosen by Jev\nStep: window · front · left", ms: 410 },
+      { at: 415, kind: "step", text: "Moving the window…", detail: "Moved the Notes window.", ms: 120 },
+      { at: 540, kind: "reply", text: "Moved the Notes window.", detail: "Shown in the panel" }] },
   ];
   for (const [index, turn] of turns.entries()) {
     const stored = { id: randomUUID(), sessionId, result: "", planner: "fixture model", actions: [],
@@ -90,7 +95,7 @@ test("the flow of each request shows what Bob heard, how it read the request and
   await dialog.getByText("Open the calculator", { exact: true }).click();
   await dialog.getByText("Send the report to Dana", { exact: true }).waitFor();
   assert.match(await dialog.getByRole("status").innerText(),
-    /4 turns · 1 done · 1 failed · 1 interrupted · 1 not acted on · 1 read by built-in rules in 0\.4 s on average · 1 read by the model in 5\.7 s on average/);
+    /5 turns · 2 done · 1 failed · 1 interrupted · 1 not acted on · 1 read by built-in rules in 0\.4 s on average · 1 read by Jev in 0\.4 s on average · 1 read by the model in 5\.7 s on average/);
   assert.deepEqual(await dialog.locator(".master-flow-broke").allInnerTexts(), [
     "Missed at hearing: Sound without words — About 1.6 s of sound and the recognizer returned no words (and 1 more like it)",
     "Broke at acting: Running action in com.apple.mail… — Mail did not show a Send button.",

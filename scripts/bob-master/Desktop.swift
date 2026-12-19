@@ -31,11 +31,15 @@ struct Step: Codable, Equatable {
 
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
 
+    // What every Mac offers whichever app is open: the window in front, the sound, a page of System Settings, a folder,
+    // and hiding or quitting an app.
+    static let macActions = ["window", "settings", "volume", "folder", "quit", "hide"]
+
     // Looking at an app the person allowed, moving its view, or saving the new file they asked for takes no question.
-    // Neither does a menu command the person named, unless it sends, deletes or buys.
+    // Neither does a menu command the person named, unless it sends, deletes or buys, nor a standard Mac action.
     var asksFirst: Bool {
         if kind == "menu" { return Self.commits(control ?? "") }
-        return !["inspect", "look", "readPage", "readWindow", "exportLinks", "scrollDown", "scrollUp", "showMenu", "scroll"].contains(kind)
+        return !(["inspect", "look", "readPage", "readWindow", "exportLinks", "scrollDown", "scrollUp", "showMenu", "scroll"] + Self.macActions).contains(kind)
     }
 
     // The words are English. On a Mac that shows its menus in another language every menu command asks first.
@@ -77,11 +81,26 @@ struct Step: Codable, Equatable {
         }
     }
 
-    // Bringing an app or a place in Joint Bob forward a second time changes nothing.
-    var repeatable: Bool { kind == "open" || (kind == "bob" && target != "new-conversation") || (kind == "browser" && target == "default") }
+    // Doing it a second time changes nothing: bringing an app, a place in Joint Bob, a page or a folder forward,
+    // giving a window its place, setting the sound to a level.
+    var repeatable: Bool {
+        switch kind {
+        case "open", "settings", "folder", "hide": return true
+        case "bob": return target != "new-conversation"
+        case "browser": return target == "default"
+        case "window": return !["larger", "smaller", "minimize", "restore", "close"].contains(value ?? "")
+        case "volume": return !["up", "down"].contains(value ?? "")
+        default: return false
+        }
+    }
+
+    // Bob starts on it as soon as it is decided, before the plan is complete.
+    var startsEarly: Bool { (["open", "browser", "bob"] + Self.macActions).contains(kind) && goal == nil }
 
     // Whether the step works inside a window, where the person's mouse would get in its way.
-    var usesWindow: Bool { !["open", "bob", "shortcut", "inbox", "menu", "scroll"].contains(kind) && (kind != "browser" || goal != nil) }
+    var usesWindow: Bool {
+        !(["open", "bob", "shortcut", "inbox", "menu", "scroll"] + Self.macActions).contains(kind) && (kind != "browser" || goal != nil)
+    }
 
     // The step as the planner issued it, for the flow view.
     var summary: String {
@@ -102,6 +121,12 @@ struct Step: Codable, Equatable {
             let host = URL(string: target)?.host ?? target
             return browser.map { "Opening \(host) in \($0.rawValue.capitalized)…" } ?? "Opening \(host)…"
         }
+        if kind == "window" { return "Moving the window…" }
+        if kind == "settings" { return "Opening \(value ?? "System Settings")…" }
+        if kind == "volume" { return "Changing the volume…" }
+        if kind == "folder" { return "Opening \(target)…" }
+        if kind == "quit" { return "Quitting \(target)…" }
+        if kind == "hide" { return "Hiding \(target)…" }
         let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target)?.deletingPathExtension().lastPathComponent ?? target
         if kind == "menu" { return "Choosing \(control ?? "a menu command") in \(app)…" }
         if kind == "scroll" { return "Scrolling in \(app)…" }
@@ -260,9 +285,21 @@ struct PasswordRequired: Error {
         return url
     }
 
-    func execute(_ step: Step, reused: (Step.Browser) -> Void = { _ in }, approve: @MainActor (Step) async -> Bool) async throws -> String {
+    // `previous` is the step this one follows in the plan: a window step acts on the app that step opened.
+    func execute(_ step: Step, after previous: Step? = nil, reused: (Step.Browser) -> Void = { _ in },
+                 approve: @MainActor (Step) async -> Bool) async throws -> String {
         try await checkpoint()
         switch step.kind {
+        case "window":
+            return try await moveWindow(step.value ?? "", after: previous)
+        case "settings":
+            return try openSettings(step)
+        case "volume":
+            return try volume(step.value ?? "")
+        case "folder":
+            return try openFolder(step.target)
+        case "quit", "hide":
+            return try await leave(step)
         case "open":
             return try await open(step.target)
         case "browser":

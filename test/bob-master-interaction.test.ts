@@ -75,8 +75,8 @@ test("the model cannot invent actions, fields, targets or report success after a
 });
 
 test("companion CLI routes a new app through a loopback model and stops on revocation", async () => {
-  async function send(input: object) {
-    const child = spawn(process.execPath, ["--import", "tsx", "src/bob-master/cli.ts"], {
+  async function send(input: object, flags: string[] = []) {
+    const child = spawn(process.execPath, ["--import", "tsx", "src/bob-master/cli.ts", ...flags], {
       env: { ...process.env, JOINT_BOB_DATA_DIR: resolveDataDirectory() },
     });
     const done = once(child, "exit");
@@ -113,7 +113,8 @@ test("companion CLI routes a new app through a loopback model and stops on revoc
     assert.equal((await send({ op: "plan", text: "Tell me something nice", probe: true })).steps, undefined);
     assert.equal(calls, 0);
     const request = { op: "interact", interaction: { ...state, plannerKey: plan.config.plannerKey } };
-    assert.deepEqual((await send(request)).decision, { kind: "set", index: 0, value: "boats" });
+    // The Mac app starts the planner ahead of a request and has it load the model code meanwhile. It answers the same.
+    assert.deepEqual((await send(request, ["--warm"])).decision, { kind: "set", index: 0, value: "boats" });
     saveMasterSettings(masterSettingsSchema.parse({ planner, allowAllApps: false }));
     assert.match((await send(request)).error, /revoked/);
     assert.equal(calls, 1);

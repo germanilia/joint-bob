@@ -291,7 +291,12 @@ extension Desktop {
 
     func verifyStreaming() async throws {
         var issued: [Step] = []
-        let request = MasterRequest(op: "plan", text: "Bring up Notes followed by Calendar")
+        var request = MasterRequest(op: "plan", text: "Bring up Notes followed by Calendar")
+        // What the app tells the planner about this Mac passes the planner's own checks.
+        request.front = DesktopApp.front
+        request.named = await DesktopApp.available(nil, text: "Bring up Notes followed by Calendar", lastApp: nil).named
+        request.systemApps = SystemApp.all
+        precondition(Set(["Notes", "Calendar"]).isSubset(of: request.named ?? []) && request.systemApps?.contains { $0.name == "Calendar" } == true)
         let response = try await bridge.request(request, onStep: { [self] step, _ in
             issued.append(step)
             if issued.count == 1 {

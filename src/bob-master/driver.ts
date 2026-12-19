@@ -1,0 +1,242 @@
+// Jev drives the standard Mac actions: it decides one step at a time, and Bob carries a step out only when Jev is sure.
+// Anything else goes to the language model, together with what has been done so far.
+import type { Step } from "./core.js";
+import { actions, numbersIn, panes, refusals, sites, stepQuestions, thresholds } from "./driver-questions.js";
+import type { Action, App, Family, JevAnswer, JevQuestion, Options, Routine, RoutineSlot, SlotValue } from "./driver-questions.js";
+
+export type AskJev = (state: unknown, questions: Record<string, JevQuestion>) => Promise<Record<string, JevAnswer>>;
+
+export interface Drive {
+  steps: Step[];
+  // The same steps in words, for the language model that takes over.
+  done: string[];
+  finished: boolean;
+  // The app Bob works in after the steps.
+  app: string;
+  reply?: string;
+  // The next step uses the app's own window.
+  inside?: boolean;
+  // The person wants Bob to do something in the place the steps led to.
+  act?: boolean;
+  // Jev's view of the rules' reading that the whole request is work inside one app.
+  within?: boolean;
+  // Why Jev stopped, for the flow view.
+  why?: string;
+}
+
+interface Choice { value: unknown; confidence: number; probabilities: Record<string, number>; values: Record<string, unknown> }
+type Reading = Record<string, Choice | number>;
+type Verdict = { steps: Step[]; did: string; app: string } | { finished: true } | { reply: string } | { why: string; inside?: boolean; act?: boolean };
+
+type Browser = "safari" | "chrome" | "firefox" | "edge" | "brave";
+// The browsers Bob can open a page in, by the name of their app.
+export const browsers: Record<string, Browser> = {
+  safari: "safari", "google chrome": "chrome", firefox: "firefox", "microsoft edge": "edge", "brave browser": "brave",
+};
+
+// Each answer in a form code can use: what the chosen option stands for (undefined for `none`) and how sure Jev was.
+function readings(questions: Record<string, JevQuestion>, lists: Record<string, Options>, answers: Record<string, JevAnswer>): Reading {
+  const read: Reading = {};
+  for (const id of Object.keys(questions)) {
+    const answer = answers[id];
+    if ("noul" in answer) { read[id] = answer.noul; continue; }
+    const values = lists[id]?.values ?? {};
+    read[id] = { value: id in lists ? values[answer.choice] : answer.choice, confidence: answer.confidence,
+      probabilities: answer.probabilities, values };
+  }
+  return read;
+}
+
+const choice = (read: Reading, id: string) => read[id] as Choice;
+const within = (words: string, phrase: string) => (" " + phrase.toLowerCase() + " ").includes(" " + words.toLowerCase() + " ");
+
+// The words a step needs. A shorter or longer run of the same words ("dogs", "videos about dogs") is the same answer,
+// so their chances count together.
+function words(reading: Choice): string | undefined {
+  const picked = reading.value as string | undefined;
+  if (picked === undefined) return;
+  let chance = 0;
+  for (const [option, probability] of Object.entries(reading.probabilities)) {
+    const other = reading.values[option] as string | undefined;
+    if (other !== undefined && (within(other, picked) || within(picked, other))) chance += probability;
+  }
+  return Math.max(chance, reading.confidence) >= thresholds.slot ? picked : undefined;
+}
+
+function sure<Value>(reading: Choice): Value | undefined {
+  return reading.value !== undefined && reading.confidence >= thresholds.slot ? reading.value as Value : undefined;
+}
+
+function slotValue(slot: RoutineSlot, reading: Choice): SlotValue | undefined {
+  if (slot.kind === "text") return words(reading);
+  const picked = sure<SlotValue>(reading);
+  if (picked !== undefined || slot.otherwise === undefined) return picked;
+  // "The request does not say" and the value that then applies are the same answer, so their chances count together.
+  let chance = 0;
+  for (const [option, probability] of Object.entries(reading.probabilities)) {
+    if (option === "none" || reading.values[option] === slot.otherwise) chance += probability;
+  }
+  return chance >= thresholds.slot ? slot.otherwise : undefined;
+}
+
+const fill = (template: string, values: Record<string, string>) => template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => values[name]);
+
+// The site the person named, when the app Jev picked only shares a word with it: "google maps" is not the Maps app.
+function namedSite(request: string, app: App): string | undefined {
+  return Object.keys(sites).find(site => within(site, request.replace(/[^\p{L}\p{N}]+/gu, " ")) && site !== app.name && within(app.name, site));
+}
+
+function webStep(target: string, app: string): Step {
+  const browser = browsers[app.toLowerCase()];
+  return browser ? { kind: "browser", target, browser } : { kind: "browser", target };
+}
+
+function actionSteps(action: Action, read: Reading, request: string, app: string): Verdict {
+  const [group, name] = action.id.split(".");
+  const did = (values: Record<string, string>) => fill(action.did, { window: app, ...values });
+  if (group === "window") {
+    if (!app) return { why: "No app is in front, so there is no window to act on" };
+    return { steps: [{ kind: "window", target: "front", value: name as Extract<Step, { kind: "window" }>["value"] }], did: did({}), app };
+  }
+  if (group === "volume") {
+    if (name !== "set") return { steps: [{ kind: "volume", target: "output", value: name }], did: did({}), app };
+    const [percent, ...others] = numbersIn(request);
+    if (percent === undefined || others.length || percent > 100 || !Number.isInteger(percent)) return { why: "The request gives no single volume level" };
+    return { steps: [{ kind: "volume", target: "output", value: String(percent) }], did: did({ percent: String(percent) }), app };
+  }
+  if (group === "app") {
+    const picked = sure<App>(choice(read, "app"));
+    if (!picked) return { why: "Jev is not sure which app" };
+    const site = name === "open" ? namedSite(request, picked) : undefined;
+    if (site) return { steps: [webStep(sites[site].home, app)], did: "Opened the website " + site + " in the browser", app: browsers[app.toLowerCase()] ? app : "the web browser" };
+    return { steps: [{ kind: name as "open" | "quit" | "hide", target: picked.name }], did: did({ app: picked.name }), app: name === "open" ? picked.name : "" };
+  }
+  if (group === "settings") {
+    const pane = sure<string>(choice(read, "pane"));
+    if (!pane) return { why: "Jev is not sure which settings page" };
+    return { steps: [{ kind: "settings", target: panes[pane], value: pane }], did: did({ pane }), app: "System Settings" };
+  }
+  if (group === "folder") {
+    const folder = sure<Extract<Step, { kind: "folder" }>["target"]>(choice(read, "folder"));
+    if (!folder) return { why: "Jev is not sure which folder" };
+    return { steps: [{ kind: "folder", target: folder }], did: did({ folder }), app: "Finder" };
+  }
+  // A search that names no website is a web search.
+  const site = name === "search" && choice(read, "site").value === undefined ? "Google" : sure<string>(choice(read, "site"));
+  if (!site) return { why: "Jev is not sure which website" };
+  if (site === "other") return { why: "The website is not one Bob knows by name" };
+  const browser = browsers[app.toLowerCase()] ? app : "the web browser";
+  if (name === "open") return { steps: [webStep(sites[site].home, app)], did: did({ site }), app: browser };
+  const said = words(choice(read, "query"));
+  if (!said) return { why: "Jev is not sure what to search for" };
+  // "google pasta recipes" searches for the recipes.
+  const query = said.toLowerCase().startsWith(site.toLowerCase() + " ") ? said.slice(site.length + 1) : said;
+  const address = sites[site].search;
+  if (!address) return { why: "Bob has no search address for " + site };
+  // Spaces become "+", the way Bob's rules write a search address, so the same search is the same page.
+  const encoded = new URLSearchParams({ q: query }).toString().slice(2);
+  return { steps: [webStep(address.replace("{{query}}", encoded), app)], did: did({ site, query }), app: browser };
+}
+
+// A family with one action needs no pick: the family already says which.
+function standardSteps(family: Family, read: Reading, request: string, app: string): Verdict {
+  const members = actions.filter(action => action.family === family);
+  const picked = members.length > 1 ? choice(read, "pick." + family) : { value: members[0], confidence: 1 };
+  if (!picked.value) return { why: "No standard action fits" };
+  // Both decisions have to be right: what the step is about, and which action it is.
+  if (choice(read, "family").confidence * picked.confidence < thresholds.action) return { why: "Jev is not sure which action" };
+  return actionSteps(picked.value as Action, read, request, app);
+}
+
+// A routine goes first when Jev picks it, says on its own that it fits, and every value it needs is clear.
+function routineSteps(read: Reading, request: string, app: string): Verdict | undefined {
+  const picked = choice(read, "routine"), routine = picked.value as Routine | undefined;
+  if (!routine || picked.confidence < thresholds.pick || (read["fits." + routine.id] as number) < thresholds.fits) return;
+  const values: Record<string, SlotValue> = {};
+  for (const [name, slot] of Object.entries(routine.slots)) {
+    if (slot.kind === "number") {
+      // How many is optional: "the top results" names no number. With several numbers, which one is not Jev's call.
+      const [count, ...others] = numbersIn(request);
+      if (others.length) return;
+      if (count !== undefined) values[name] = count;
+      continue;
+    }
+    const value = slotValue(slot, choice(read, "flow." + routine.id + "." + name));
+    if (value === undefined) return;
+    values[name] = value;
+  }
+  const plan = routine.plan(values, app);
+  if (plan.reply) return { reply: plan.reply };
+  if (!plan.steps) return;
+  const filled = Object.entries(values).map(([name, value]) => name + " = " + (typeof value === "object" ? value.name : value)).join(", ");
+  return { steps: plan.steps, did: "Ran the saved routine: " + routine.say + " (" + filled + ")", app: plan.working ?? app };
+}
+
+function decide(read: Reading, request: string, done: string[], app: string): Verdict {
+  if (done.length && (read.finished as number) >= thresholds.finished) return { finished: true };
+  const routine = routineSteps(read, request, app);
+  if (routine) return routine;
+  const about = choice(read, "family"), family = about.value as Family;
+  // Once the steps led somewhere, whether the person wants Bob to act there or to carry on themselves.
+  const act = done.length ? (choice(read, "next").probabilities.act ?? 0) >= thresholds.act : undefined;
+  if (family === "think") return { why: "Jev says this takes thinking", act };
+  if (family === "finished") return { why: "Jev is not sure anything is left to do" };
+  if (family === "inside") {
+    if (about.confidence < (done.length ? thresholds.inside : thresholds.front)) return { why: "Jev is not sure what the next step is about" };
+    return act === false ? { finished: true } : { why: "The next step is inside " + app, inside: true, act };
+  }
+  const refusal = refusals[family];
+  if (refusal) return about.confidence >= thresholds.refuse ? { reply: refusal } : { why: "Jev is not sure what the next step is about" };
+  if (family === "media") return { why: "Bob has no standard action for playback or screenshots" };
+  return standardSteps(family, read, request, app);
+}
+
+// Decides step after step without waiting for the Mac: each standard step is taken to succeed. `emit` gets every step
+// as soon as it is decided, so Bob can start on it while Jev looks at what comes next.
+// `browser` is the browser the request names, for a page opened while Bob is not working in one.
+export async function drive(input: { request: string; app: string; apps: App[]; routines: Routine[]; within?: string; browser?: Browser },
+  ask: AskJev, emit: (step: Step) => void = () => {}): Promise<Drive> {
+  const steps: Step[] = [], done: string[] = [];
+  let app = input.app, within: boolean | undefined;
+  const stopped = (rest: Partial<Drive>): Drive => ({ steps, done, finished: false, app, within, ...rest });
+  while (done.length < thresholds.maxSteps) {
+    const { state, questions, lists } = stepQuestions({ ...input, done, app });
+    let answers: Record<string, JevAnswer>;
+    // Jev is a service on the network. When it does not answer, the language model takes over.
+    try { answers = await ask(state, questions); }
+    catch (error) { return stopped({ why: "Jev did not answer: " + (error instanceof Error ? error.message : String(error)) }); }
+    const read = readings(questions, lists, answers);
+    if ("within" in read) within = (read.within as number) >= thresholds.within;
+    const verdict = decide(read, input.request, done, app);
+    if ("finished" in verdict) return stopped({ finished: true });
+    if ("reply" in verdict) return stopped({ finished: true, reply: verdict.reply });
+    if ("why" in verdict) return stopped(verdict);
+    if (done.at(-1) === verdict.did) return stopped({ why: "Jev picked the step that was just taken" });
+    for (const step of verdict.steps) {
+      const placed = step.kind === "browser" && !step.browser && input.browser ? { ...step, browser: input.browser } : step;
+      steps.push(placed);
+      emit(placed);
+    }
+    done.push(verdict.did);
+    app = verdict.app;
+  }
+  return stopped({ why: "The request takes more steps than Jev may decide" });
+}
+
+// Two routines every Mac has. The others come from the flows Bob already knows.
+export function standardRoutines(): Routine[] {
+  const window = (value: "left" | "right" | "fullscreen"): Step => ({ kind: "window", target: "front", value });
+  return [
+    { id: "side-by-side", say: "Put two apps next to each other, one on the left half of the screen and the other on the right half",
+      slots: {
+        left: { kind: "app", say: "Which app goes on the left? When the person gives no sides, the app they name first." },
+        right: { kind: "app", say: "Which app goes on the right? When the person gives no sides, the app they name second." },
+      },
+      plan: ({ left, right }) => ({ working: (right as App).name, steps: [
+        { kind: "open", target: (left as App).name }, window("left"), { kind: "open", target: (right as App).name }, window("right")] }) },
+    { id: "present", say: "Get ready to present or share the screen: open an app, make it full screen and mute the sound",
+      slots: { app: { kind: "app", say: "Which app will the person present from?" } },
+      plan: ({ app }) => ({ working: (app as App).name, steps: [
+        { kind: "open", target: (app as App).name }, window("fullscreen"), { kind: "volume", target: "output", value: "mute" }] }) },
+  ];
+}

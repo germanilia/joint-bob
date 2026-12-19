@@ -125,7 +125,6 @@ private struct WindowGrip: NSViewRepresentable {
                 Divider().frame(height: 22)
                 control("record.circle", "Record for review (⌃⌥R)", model.recordForReview)
                     .disabled(model.busy || model.reviewingVoice)
-                control(model.speakReplies ? "speaker.wave.2" : "speaker.slash", model.speakReplies ? "Turn spoken replies off" : "Read replies aloud", model.toggleSpeech)
             }
             .padding(.vertical, 5)
             .padding(.horizontal, 6)

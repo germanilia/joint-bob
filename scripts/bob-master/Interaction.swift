@@ -41,12 +41,14 @@ struct DesktopApp: Encodable {
         return urls
     }
 
-    // Filter locally. A model never needs an inventory of installed software.
-    static func available(_ config: MasterConfig?, text: String, lastApp: String?) async -> [DesktopApp] {
+    // Filter locally. A model never needs an inventory of installed software. `named` is every installed app the
+    // request names, also the ones Bob does not work inside: their names only.
+    static func available(_ config: MasterConfig?, text: String, lastApp: String?) async -> (apps: [DesktopApp], named: [String]) {
         let workspace = NSWorkspace.shared
         // The app the person works in. While they type to Bob, Bob is frontmost and that app still owns the menu bar.
         let front = workspace.menuBarOwningApplication?.bundleIdentifier
         let all = config?.allowAllApps ?? true
+        let mentioned = installedApps(in: text)
         var urls = (config?.allowedApps ?? []).compactMap { workspace.urlForApplication(withBundleIdentifier: $0) }
         if all {
             for browser in Step.Browser.allCases where text.localizedCaseInsensitiveContains(browser.rawValue) {
@@ -54,9 +56,11 @@ struct DesktopApp: Encodable {
             }
             urls += workspace.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.bundleURL)
             if let lastApp, let url = workspace.urlForApplication(withBundleIdentifier: lastApp) { urls.append(url) }
-            urls += installedApps(in: text)
+            urls += mentioned
         }
-        return matching(urls, text: text, front: front, lastApp: lastApp, all: all)
+        var seen = Set<String>()
+        let names = mentioned.map { $0.deletingPathExtension().lastPathComponent }.filter { $0.utf16.count <= 160 && seen.insert($0).inserted }
+        return (matching(urls, text: text, front: front, lastApp: lastApp, all: all), Array(names.prefix(40)))
     }
 
     static func matching(_ urls: [URL], text: String, front: String?, lastApp: String?, all: Bool) -> [DesktopApp] {

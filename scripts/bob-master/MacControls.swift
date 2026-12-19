@@ -1,0 +1,280 @@
+import AppKit
+import ApplicationServices
+import AudioToolbox
+
+// An app that comes with macOS, the same on every Mac. Bob may work inside the ones that carry their identifier.
+struct SystemApp: Encodable {
+    let name: String
+    let id: String?
+
+    // A request carries 200 of them at most.
+    static let all: [SystemApp] = Array(["/System/Applications", "/System/Applications/Utilities"].flatMap { folder -> [SystemApp] in
+        let entries = (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil)) ?? []
+        return entries.filter { $0.pathExtension == "app" }.compactMap { url in
+            let name = url.deletingPathExtension().lastPathComponent
+            guard name.utf16.count <= 160 else { return nil }
+            guard let id = Bundle(url: url)?.bundleIdentifier, id.utf16.count <= 150,
+                  id.wholeMatch(of: #/[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+/#) != nil,
+                  (try? Desktop.checkApp(id, url: url)) != nil else { return SystemApp(name: name, id: nil) }
+            return SystemApp(name: name, id: id)
+        }
+    }.prefix(200))
+}
+
+extension DesktopApp {
+    // The app the person works in, by name. While they type to Bob, that app still owns the menu bar.
+    static var front: String? {
+        guard let app = NSWorkspace.shared.menuBarOwningApplication, app.processIdentifier != getpid(),
+              let name = app.bundleURL?.deletingPathExtension().lastPathComponent, name.utf16.count <= 160 else { return nil }
+        return name
+    }
+}
+
+// What every Mac offers whichever app is open: the window in front, the sound, a page of System Settings, a folder,
+// and hiding or quitting an app. None of these sends, deletes or buys, so Bob does them without a question.
+extension Desktop {
+    // Each place as a part of the usable screen: left edge, top edge, width and height, in fractions of it.
+    private static let parts: [String: [CGFloat]] = [
+        "fill": [0, 0, 1, 1], "left": [0, 0, 0.5, 1], "right": [0.5, 0, 0.5, 1], "top": [0, 0, 1, 0.5], "bottom": [0, 0.5, 1, 0.5],
+        "top-left": [0, 0, 0.5, 0.5], "top-right": [0.5, 0, 0.5, 0.5], "bottom-left": [0, 0.5, 0.5, 0.5], "bottom-right": [0.5, 0.5, 0.5, 0.5],
+        "left-third": [0, 0, 1 / 3, 1], "middle-third": [1 / 3, 0, 1 / 3, 1], "right-third": [2 / 3, 0, 1 / 3, 1],
+        "left-two-thirds": [0, 0, 2 / 3, 1], "right-two-thirds": [1 / 3, 0, 2 / 3, 1]]
+
+    // Where a window goes within the usable area of its screen. A size change keeps the window's middle where it is.
+    static func region(_ place: String, in area: CGRect, current: CGRect) -> CGRect? {
+        if let part = parts[place] {
+            return CGRect(x: area.minX + part[0] * area.width, y: area.minY + part[1] * area.height,
+                          width: part[2] * area.width, height: part[3] * area.height)
+        }
+        if place == "center" {
+            return CGRect(x: area.midX - current.width / 2, y: area.midY - current.height / 2, width: current.width, height: current.height)
+        }
+        guard let factor: CGFloat = ["larger": 1.25, "smaller": 0.8][place] else { return nil }
+        let width = min(area.width, current.width * factor), height = min(area.height, current.height * factor)
+        return CGRect(x: min(max(area.minX, current.midX - width / 2), area.maxX - width),
+                      y: min(max(area.minY, current.midY - height / 2), area.maxY - height), width: width, height: height)
+    }
+
+    // The part of a screen that windows may use, the way Accessibility measures it: from the top left of the main display.
+    private static func usableArea(around point: CGPoint) -> CGRect? {
+        guard let main = NSScreen.screens.first else { return nil }
+        func flipped(_ rect: CGRect) -> CGRect {
+            CGRect(x: rect.minX, y: main.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
+        }
+        let screen = NSScreen.screens.first { flipped($0.frame).contains(point) } ?? main
+        return flipped(screen.visibleFrame)
+    }
+
+    private static func value(_ item: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(item, name as CFString, &value) == .success ? value : nil
+    }
+
+    // The window a request means: the one the person works in, or the one that sits in the Dock.
+    private static func window(of app: AXUIElement, minimized: Bool) -> AXUIElement? {
+        let windows = value(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        if minimized { return windows.first { value($0, kAXMinimizedAttribute) as? Bool == true } }
+        for name in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            if let window = value(app, name), CFGetTypeID(window) == AXUIElementGetTypeID() {
+                return unsafeBitCast(window, to: AXUIElement.self)
+            }
+        }
+        return windows.first
+    }
+
+    // The app a step brings forward, by its identifier or name.
+    private static func opened(by step: Step?) -> String? {
+        switch step?.kind {
+        case "open": return step?.target
+        case "settings": return "com.apple.systempreferences"
+        case "folder": return "com.apple.finder"
+        case "browser":
+            if let browser = step?.browser { return browser.bundleID }
+            return URL(string: "https://example.com").flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) }
+                .flatMap { Bundle(url: $0)?.bundleIdentifier }
+        default: return nil
+        }
+    }
+
+    // The app whose window a step is about: the one the step before it opened, however long that app takes to come
+    // forward, and otherwise the app in front.
+    private func windowOwner(after previous: Step?) async throws -> NSRunningApplication {
+        if let wanted = Self.opened(by: previous) {
+            for _ in 0..<30 {
+                let running = NSWorkspace.shared.runningApplications.first { app in
+                    guard !app.isTerminated, app.activationPolicy == .regular, let url = app.bundleURL else { return false }
+                    return app.bundleIdentifier == wanted || Self.matches(wanted, app: url)
+                }
+                if let running { return running }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        guard let front = NSWorkspace.shared.menuBarOwningApplication, front.processIdentifier != getpid() else {
+            throw MasterError("No app is in front. Open one first.")
+        }
+        return front
+    }
+
+    func moveWindow(_ place: String, after previous: Step?) async throws -> String {
+        guard AXIsProcessTrusted() else {
+            throw MasterError("Enable Bob Master in System Settings → Privacy & Security → Accessibility to move windows.")
+        }
+        let app = try await windowOwner(after: previous)
+        let name = app.localizedName ?? "the app"
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.5)
+        // What was just opened shows a moment later: in Finder the window of the folder, and an app's first window,
+        // which a large app takes several seconds to show.
+        let folder = previous?.kind == "folder" ? Self.folder(previous?.target ?? "").map { FileManager.default.displayName(atPath: $0.path) } : nil
+        func ready(_ window: AXUIElement?) -> Bool {
+            guard let window else { return false }
+            return folder == nil || Self.value(window, kAXTitleAttribute) as? String == folder
+        }
+        let patience: TimeInterval = folder != nil ? 2 : Self.opened(by: previous) != nil ? 10 : 0
+        let deadline = Date().addingTimeInterval(patience)
+        var found = Self.window(of: root, minimized: place == "restore")
+        while place != "restore", !ready(found), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+            found = Self.window(of: root, minimized: false)
+        }
+        guard let window = found else {
+            throw MasterError(place == "restore" ? "\(name) has no minimized window." : "\(name) has no window open.")
+        }
+        func turn(_ attribute: String, _ on: Bool) -> Bool {
+            AXUIElementSetAttributeValue(window, attribute as CFString, on as CFBoolean) == .success
+        }
+        switch place {
+        case "minimize", "restore":
+            guard turn(kAXMinimizedAttribute, place == "minimize") else { throw MasterError("\(name) did not accept that for its window.") }
+            return place == "minimize" ? "Minimized the \(name) window." : "Brought the \(name) window back."
+        case "fullscreen", "exit-fullscreen":
+            guard turn("AXFullScreen", place == "fullscreen") else { throw MasterError("\(name) has no full screen mode for this window.") }
+            return place == "fullscreen" ? "\(name) is in full screen." : "\(name) left full screen."
+        case "close":
+            guard let button = try attribute(window, kAXCloseButtonAttribute), CFGetTypeID(button) == AXUIElementGetTypeID(),
+                  AXUIElementPerformAction(unsafeBitCast(button, to: AXUIElement.self), kAXPressAction as CFString) == .success else {
+                throw MasterError("Could not close the \(name) window.")
+            }
+            return "Closed the \(name) window."
+        default:
+            return try arrange(window, place, name: name)
+        }
+    }
+
+    private func arrange(_ window: AXUIElement, _ place: String, name: String) throws -> String {
+        guard try attribute(window, "AXFullScreen") as? Bool != true else {
+            throw MasterError("\(name) is in full screen. Ask to leave full screen first.")
+        }
+        let current = try bounds(window)
+        guard let area = Self.usableArea(around: CGPoint(x: current.midX, y: current.midY)),
+              let wanted = Self.region(place, in: area, current: current) else { throw MasterError("Unknown place for a window.") }
+        // A window of a fixed size, such as Calculator's, only moves.
+        var resizable = DarwinBoolean(false)
+        AXUIElementIsAttributeSettable(window, kAXSizeAttribute as CFString, &resizable)
+        let sizing = ["larger", "smaller"].contains(place)
+        guard resizable.boolValue || !sizing else { throw MasterError("The \(name) window has a fixed size.") }
+        var origin = wanted.origin, size = wanted.size
+        guard let point = AXValueCreate(.cgPoint, &origin), let extent = AXValueCreate(.cgSize, &size) else {
+            throw MasterError("Could not place the \(name) window.")
+        }
+        // An app can limit the size by the old position, so both are set twice.
+        var placed = false
+        for _ in 0..<2 {
+            placed = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, point) == .success
+            if resizable.boolValue { placed = AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, extent) == .success && placed }
+        }
+        guard placed else { throw MasterError("\(name) did not let its window move.") }
+        if sizing { return "Made the \(name) window \(place)." }
+        return resizable.boolValue ? "Moved the \(name) window." : "Moved the \(name) window. Its size is fixed."
+    }
+
+    func openSettings(_ step: Step) throws -> String {
+        // A saved workflow can hold anything, so the page's identifier is checked again here.
+        guard step.target.wholeMatch(of: #/com\.apple\.[A-Za-z0-9.-]{1,120}/#) != nil,
+              let page = URL(string: "x-apple.systempreferences:" + step.target), NSWorkspace.shared.open(page) else {
+            throw MasterError("Could not open that page of System Settings.")
+        }
+        return "Opened \(step.value ?? "the page") in System Settings."
+    }
+
+    // The folders Bob opens by name. No other path reaches Finder.
+    private static func folder(_ name: String) -> URL? {
+        let places: [String: FileManager.SearchPathDirectory] = [
+            "Downloads": .downloadsDirectory, "Documents": .documentDirectory, "Desktop": .desktopDirectory,
+            "Pictures": .picturesDirectory, "Movies": .moviesDirectory, "Music": .musicDirectory]
+        let files = FileManager.default
+        if name == "Home" { return files.homeDirectoryForCurrentUser }
+        if name == "Applications" { return URL(fileURLWithPath: "/Applications") }
+        return places[name].flatMap { files.urls(for: $0, in: .userDomainMask).first }
+    }
+
+    func openFolder(_ name: String) throws -> String {
+        guard let folder = Self.folder(name), NSWorkspace.shared.open(folder) else { throw MasterError("Could not open the folder \(name).") }
+        return "Opened \(name) in Finder."
+    }
+
+    // Quitting asks the app to quit, as its own menu does: an app with unsaved work still asks the person about it.
+    func leave(_ step: Step) async throws -> String {
+        let name = step.target, quit = step.kind == "quit"
+        let running = NSWorkspace.shared.runningApplications.filter { app in
+            guard !app.isTerminated, app.activationPolicy == .regular, let url = app.bundleURL else { return false }
+            return app.bundleIdentifier == name || Self.matches(name, app: url)
+        }
+        guard let app = running.first else { return "\(name) is not open." }
+        guard running.count == 1 else { throw MasterError("Several apps match \(name). Bring the intended one forward and try again.") }
+        guard app.processIdentifier != getpid(), app.bundleIdentifier != "com.apple.finder" else {
+            throw MasterError("Bob does not \(step.kind) \(name).")
+        }
+        // macOS can report a refusal for a request the app carries out, so Bob looks at the app itself.
+        _ = quit ? app.terminate() : app.hide()
+        for _ in 0..<15 where !(quit ? app.isTerminated : app.isHidden) { try await Task.sleep(for: .milliseconds(100)) }
+        if quit { return app.isTerminated ? "Quit \(name)." : "Asked \(name) to quit. It may be asking about unsaved work." }
+        guard app.isHidden else { throw MasterError("\(name) did not hide.") }
+        return "Hid \(name)."
+    }
+
+    private static func soundProperty(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+    }
+
+    // The sound output the Mac plays through now.
+    private static func soundOutput() throws -> AudioDeviceID {
+        var device = AudioDeviceID(kAudioObjectUnknown), size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+                                                 mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr,
+              device != kAudioObjectUnknown else { throw MasterError("This Mac has no sound output.") }
+        return device
+    }
+
+    private static func setMuted(_ device: AudioDeviceID, _ muted: Bool) -> Bool {
+        var address = soundProperty(kAudioDevicePropertyMute), value: UInt32 = muted ? 1 : 0
+        return AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value) == noErr
+    }
+
+    // "up" and "down" move the level by about two presses of the volume key. A number is a percentage.
+    func volume(_ value: String) throws -> String {
+        let device = try Self.soundOutput()
+        if value == "mute" || value == "unmute" {
+            guard Self.setMuted(device, value == "mute") else { throw MasterError("This sound output has no mute switch.") }
+            return value == "mute" ? "Muted the sound." : "Turned the sound back on."
+        }
+        var address = Self.soundProperty(kAudioHardwareServiceDeviceProperty_VirtualMainVolume)
+        var current = Float32(0), size = UInt32(MemoryLayout<Float32>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &current) == noErr else {
+            throw MasterError("This sound output has no volume control. Use its own buttons.")
+        }
+        let change: Float32? = value == "up" ? 0.12 : value == "down" ? -0.12 : nil
+        // A level is a whole percentage. Anything else is no level, however it got here.
+        let percent = Int(value).flatMap { (0...100).contains($0) ? Float32($0) / 100 : nil }
+        guard let wanted = change.map({ current + $0 }) ?? percent else { throw MasterError("Unknown volume level.") }
+        var level = min(1, max(0, wanted))
+        guard AudioObjectSetPropertyData(device, &address, 0, nil, size, &level) == noErr else {
+            throw MasterError("The volume did not change.")
+        }
+        // Asking for sound turns it back on. An output without a mute switch is never muted.
+        var mute = Self.soundProperty(kAudioDevicePropertyMute)
+        if value != "down", level > 0, AudioObjectHasProperty(device, &mute) { _ = Self.setMuted(device, false) }
+        return "Volume \(Int((level * 100).rounded()))%."
+    }
+}
