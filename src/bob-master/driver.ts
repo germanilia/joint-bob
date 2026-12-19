@@ -127,6 +127,9 @@ function actionSteps(action: Action, read: Reading, request: string, app: string
   const site = name === "search" && choice(read, "site").value === undefined ? "Google" : sure<string>(choice(read, "site"));
   if (!site) return { why: "Jev is not sure which website" };
   if (site === "other") return { why: "The website is not one Bob knows by name" };
+  // Jev also offers the website that fits best, such as a shop for something to buy. Only one the person said counts.
+  const letters = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  if (choice(read, "site").value !== undefined && !letters(request).includes(letters(site))) return { why: "The person named no website" };
   const browser = browsers[app.toLowerCase()] ? app : "the web browser";
   if (name === "open") return { steps: [webStep(sites[site].home, app)], did: did({ site }), app: browser };
   const said = words(choice(read, "query"));

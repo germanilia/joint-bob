@@ -335,7 +335,9 @@ function navigationAction(phrase: string, prior?: BrowserStep): BrowserStep | un
 
 // The planner can only select a destination supplied by this turn, never a generated URL.
 function requestedWebsites(text: string): Step[] {
-  const browser = new RegExp("\\b" + browserPattern.source + "\\b", "i").exec(text)?.[1];
+  // "The browser" names none: it is the one this Mac opens pages in.
+  const named = new RegExp("\\b" + browserPattern.source + "\\b", "i").exec(text);
+  const browser = named?.[1];
   const phrase = normalize(text).replace(/\byou tube\b/g, "youtube");
   const destinations = new Set<string>();
   for (const token of phrase.split(" ")) {
@@ -347,7 +349,7 @@ function requestedWebsites(text: string): Step[] {
     const url = webAddress(token.replace(/,$/, ""));
     if (url) destinations.add(url);
   }
-  if (browser && !destinations.size) destinations.add("default");
+  if (named && !destinations.size) destinations.add("default");
   return Array.from(destinations, target => browserStep(target, browser));
 }
 
@@ -1092,7 +1094,13 @@ export async function resolveMasterRequest(
   // website and says which, so the rules alone do not answer it.
   const pageSearch = mac?.site !== undefined && !namedBrowser(text) && (browser || !target) && steps?.length === 1 && steps[0].kind === "browser"
     && /^(?:search for|look for) /i.test(text) && !requestedWebsites(text).length && !/ (?:in|on) the web$/i.test(text);
-  if (browser && !pageSearch && steps?.some(step => step.kind === "browser")) return via("A page in the open browser", { steps });
+  // A search of many words may hold a further instruction: "search for GPUs and pick one that seems right". The rules
+  // alone do not answer that one: Jev reads it, and behind Jev the planning model. Asked ahead of the full request,
+  // the rules leave it to that request.
+  const searched = steps?.length === 1 && steps[0].kind === "browser" ? URL.parse(steps[0].target)?.searchParams : undefined;
+  const wordy = (searched?.get("q") ?? searched?.get("search_query") ?? "").split(" ").length > 5
+    && (config.planner.provider !== "local" || mac?.rules === true || mac?.ahead === true);
+  if (browser && !pageSearch && !wordy && steps?.some(step => step.kind === "browser")) return via("A page in the open browser", { steps });
   if (target && /\b(?:link|links|urls?)\b/i.test(text) && /\b(?:rows?|spreadsheet|table|csv)\b/i.test(text)
       && /\b(?:those|these|results|from (?:the |this )?page)\b/i.test(text)) {
     route?.("Links from the open page");
@@ -1113,7 +1121,7 @@ export async function resolveMasterRequest(
   // Opening one app after another is not work inside the first.
   const launches = steps?.every(step => step.kind === "open" || (step.kind === "browser" && step.target === "default"));
   const inApp = target !== undefined && !launches && !pageSearch && !steps?.some(step => step.kind === "inbox" || step.kind === "shortcut" || step.kind === "bob");
-  const builtIn = !inApp && !unnamed && steps !== undefined && (!previous || steps.every(step => step.kind === "open" || step.kind === "browser"));
+  const builtIn = !inApp && !unnamed && !wordy && steps !== undefined && (!previous || steps.every(step => step.kind === "open" || step.kind === "browser"));
   // "Open wifi settings" reads like an app to open. When this Mac has no app of that name, Jev says what was meant.
   const installed = [...apps, ...(mac?.systemApps ?? [])].map(app => app.name).concat(mac?.named ?? []).flatMap(appNames);
   const misread = builtIn && steps.some(step => step.kind === "open" && !installed.includes(normalize(step.target)));

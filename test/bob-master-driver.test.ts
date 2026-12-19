@@ -79,6 +79,11 @@ test("the values a step needs come from closed lists and from the words of the r
   // The browser Bob is working in is the one that gets the page. A search with no site is a web search.
   assert.deepEqual(await one("google pasta recipes", { family: "web", "pick.web": search, query: "google pasta recipes" }, "Google Chrome"),
     [{ kind: "browser", target: "https://www.google.com/search?q=pasta+recipes", browser: "chrome" }]);
+  // A website counts only when the person said its name, in one word or two. Jev also offers the one that fits
+  // best, such as a shop for something to buy: that request goes on to the planning model.
+  assert.deepEqual(await one("search you tube for pasta recipes", { family: "web", "pick.web": search, site: "YouTube", query: "pasta recipes" }),
+    [{ kind: "browser", target: "https://www.youtube.com/results?search_query=pasta+recipes" }]);
+  assert.deepEqual(await one("search for a graphics card and put it in my basket", { family: "web", "pick.web": search, site: "Amazon", query: "a graphics card" }), []);
   // "Google Maps" is the website, not the Maps app.
   assert.deepEqual(await one("open google maps", { family: "app", "pick.app": "Open an app, or switch to it when it is already open", app: "Maps" }),
     [{ kind: "browser", target: "https://www.google.com/maps" }]);
@@ -484,10 +489,26 @@ test("with a web page in front, Jev says whether a request is for that website",
     { steps: [{ kind: "browser", target: "https://www.google.com/search?q=dog+videos" }], calls: 0 });
   assert.deepEqual(await ask("search for dog videos in chrome", [], page, shop),
     { steps: [{ kind: "browser", target: "https://www.google.com/search?q=dog+videos", browser: "chrome" }], calls: 0 });
-  // A browser whose page Bob cannot read: the rules answer alone, and Jev is not told any website.
+  // A browser whose page Bob cannot read: Jev is not told any website. A search of many words may hold a further
+  // instruction, so the rules do not answer it alone: Jev searches for the thing itself and places the rest in the
+  // page that opens.
   const goesOn = "search for milk and add it to the basket";
-  const whole = [{ kind: "browser", target: "https://www.google.com/search?q=milk+and+add+it+to+the+basket" }];
-  assert.deepEqual(await ask(goesOn, [], page, { front: "Google Chrome", browser: chrome }), { steps: whole, calls: 0 });
+  const unread = { front: "Google Chrome", browser: chrome };
+  const milk = { kind: "browser", target: "https://www.google.com/search?q=milk", browser: "chrome" };
+  assert.deepEqual((await ask(goesOn, [web("milk"), { family: "inside", next: "act" }], page, unread, [])).steps,
+    [milk, { kind: "operate", target: chrome, goal: goesOn }]);
+  assert.ok(states.slice(-2).every(state => state.website === undefined));
+  // Jev is not sure: the planning model reads the request, and a search of all its words never opens.
+  assert.deepEqual((await ask(goesOn, [{ family: "think" }], page, unread, [{ kind: "operate", target: chrome, goal: "anything" }])).steps,
+    [{ kind: "operate", target: chrome, goal: goesOn }]);
+  // A search of a few words is the rules' own, and so is a long one where no model can read it.
+  assert.deepEqual(await ask("search for milk chocolate", [], page, unread),
+    { steps: [{ kind: "browser", target: "https://www.google.com/search?q=milk+chocolate" }], calls: 0 });
+  const rulesOnly = masterSettingsSchema.parse({ planner: { provider: "local" }, decision: { provider: "local" } });
+  assert.deepEqual(await ask(goesOn, [], page, unread, undefined, undefined, rulesOnly),
+    { steps: [{ kind: "browser", target: "https://www.google.com/search?q=milk+and+add+it+to+the+basket" }], calls: 0 });
+  // Asked while the person may still be speaking, the rules leave a long search to the full request.
+  assert.equal((await ask(goesOn, [], page, { ...unread, rules: true }, undefined, undefined, rulesOnly)).steps, undefined);
   assert.equal((await ask("add it to the basket", [{ family: "inside", within: 0.9 }], page, { front: "Google Chrome", browser: chrome })).calls, 1);
   // Without a planning model Bob cannot work in a page, so the search opens on the web.
   const jevOnly = masterSettingsSchema.parse({ planner: { provider: "local" }, decision: { provider: "jev" } });
@@ -506,6 +527,6 @@ test("with a web page in front, Jev says whether a request is for that website",
   const one = { kind: "browser", target: "https://www.google.com/search?q=a+phone+case" };
   const after = [web("a phone case"), { family: "inside", next: "act" }] as Parameters<typeof jev>;
   assert.deepEqual((await ask(cart, after, [notes, behind], { front: "Notes", browser: chrome }, [])).steps, [one, { kind: "operate", target: chrome, goal: cart }]);
-  // Without a browser to work in, the search is all Bob does.
-  assert.deepEqual((await ask(cart, after, [notes, behind], { front: "Notes" })).steps, [one]);
+  // Without a browser to work in, the planning model has nothing to add and the search is all Bob does.
+  assert.deepEqual((await ask(cart, after, [notes, behind], { front: "Notes" }, [])).steps, [one]);
 });
