@@ -36,5 +36,8 @@
 #organizeRulesForm label { display: grid; gap: .3rem; min-width: 0; }
 #organizeRulesProject { max-width: min(18rem, 65vw); }
 #organizeRulesDays { width: 7rem; }
-#organizeRulesStatus:empty, #organizeRulesReport:empty { display: none; }
+#organizeRulesStatus:empty, #organizeRulesContent:empty { display: none; }
 #organizeRulesDialog .learning-rule { overflow-wrap: anywhere; }
+#organizeRulesContent > ul { list-style: none; margin: .5rem 0; padding: 0; }
+#organizeRulesContent li { border-bottom: 1px solid var(--line); padding: .35rem 0; }
+#organizeRulesContent li > button { text-align: start; }

@@ -2,6 +2,7 @@ import { renderMarkdown } from "../markdown.js";
 import { api } from "./api.js";
 import { formatDateTime, formatDuration } from "./chat-time.js";
 import { elements } from "./elements.js";
+import { openProjectKnowledge } from "./organize-rules.js";
 import { isNodeAdmin } from "./node-admin.js";
 import { toast } from "./shell.js";
 import { state } from "./state.js";
@@ -319,15 +320,14 @@ export function activityStatsChanged() {
 }
 
 /**
- * The project's pending rule proposals and every rule learning installed: the project's own and Joint Bob's general
- * ones. They live in knowledge folders, so every machine sharing the project sees the same.
+ * The project's pending suggestions and the General rules installed with Joint Bob. Open the project index for its rules.
  */
 const rules = { proposals: [], learned: [], generalRemovable: false, requestId: 0 };
 
 /** Newest first, so what learning just added is on top. */
 function learnedRules(body) {
   const flatten = (subjects, scope) => subjects.flatMap((subject) => subject.rules.map((rule) => ({ ...rule, subject: subject.slug, scope })));
-  return [...flatten(body.subjects, "project"), ...flatten(body.general, "general")].sort((left, right) => (right.added || "").localeCompare(left.added || ""));
+  return flatten(body.general, "general").sort((left, right) => (right.added || "").localeCompare(left.added || ""));
 }
 
 function showKnowledge(body) {
@@ -456,12 +456,16 @@ function ruleCard(proposal) {
 
 function renderRules() {
   elements.activityRulesStatus.textContent = rules.proposals.length ? String(rules.proposals.length) : "";
-  if (!rules.proposals.length && !rules.learned.length) {
-    elements.activityRulesBody.replaceChildren(placeholder(state.activeConversationId ? "Nothing learned in this project yet." : "Rules appear once a conversation is open."));
+  if (!state.activeConversationId) {
+    elements.activityRulesBody.replaceChildren(placeholder("Rules appear once a conversation is open."));
     return;
   }
-  const learned = rules.learned.length ? [Object.assign(document.createElement("p"), { className: "activity-rules-heading", textContent: `Learned (${rules.learned.length})` }), ...rules.learned.map(learnedCard)] : [];
-  elements.activityRulesBody.replaceChildren(...rules.proposals.map(ruleCard), ...learned);
+  const browse = document.createElement("button");
+  Object.assign(browse, { type: "button", className: "ghost", textContent: "Project knowledge" });
+  browse.dataset.testid = "activity-project-knowledge";
+  browse.addEventListener("click", () => openProjectKnowledge());
+  const learned = rules.learned.length ? [Object.assign(document.createElement("p"), { className: "activity-rules-heading", textContent: "General rules" }), ...rules.learned.map(learnedCard)] : [];
+  elements.activityRulesBody.replaceChildren(browse, ...rules.proposals.map(ruleCard), ...learned);
 }
 
 /** The open group, if the main thread has not moved past its marker. */

@@ -27,6 +27,10 @@ test("knowledge routes list, accept and dismiss proposals", { timeout: 120_000 }
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const scanProject = created.body.project;
     const scanBase = `/projects/${scanProject.id}/knowledge`;
+    const setup = await api<{ guideLinked: boolean; topics: unknown[] }>(node, auth, "POST", `${scanBase}/index`, {});
+    assert.equal(setup.status, 200);
+    assert.deepEqual(setup.body, { guideLinked: true, topics: [] });
+    assert.match(readFileSync(path.join(scanProject.path, "AGENTS.md"), "utf8"), /Rule organizer fixture[\s\S]*\.agents\/knowledge\/INDEX\.md/);
     const survivor = addRule(scanProject.path, { subject: "backups", text: "Verify backups before restoring.", evidence: "" });
     const duplicate = addRule(scanProject.path, { subject: "restores", text: survivor.text, evidence: "" });
     const pin = (pinned: boolean) => api(node, auth, "POST", `${scanBase}/rules/pin`, { subject: "restores", ruleId: duplicate.id, pinned });

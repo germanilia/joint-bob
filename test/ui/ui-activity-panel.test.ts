@@ -80,13 +80,15 @@ console.log(JSON.stringify({ type: "result", is_error: false }));
 async function writeTranscript(): Promise<void> {
   const project = projectNamed(node, PROJECT_NAME);
   const directory = claudeProjectDir(project.path, path.join(environment.home, ".claude", "projects"));
+  const now = Date.now();
+  const liveAt = (seconds: number) => new Date(now - 86_400_000 + seconds * 1_000).toISOString();
   await writeFile(path.join(directory, `${LIVE_ID}.jsonl`), `${[
-    { type: "ai-title", aiTitle: LIVE_TITLE, cwd: project.path, timestamp: "2026-09-02T10:00:00.000Z" },
-    { type: "user", uuid: `${LIVE_ID}-0`, cwd: project.path, timestamp: "2026-09-02T10:00:00.000Z", message: { role: "user", content: [{ type: "text", text: "Run the database migration" }] } },
-    { type: "assistant", uuid: `${LIVE_ID}-1`, cwd: project.path, timestamp: "2026-09-02T10:00:05.000Z", message: { role: "assistant", content: [{ type: "text", text: "Migration 42 is running." }] } },
+    { type: "ai-title", aiTitle: LIVE_TITLE, cwd: project.path, timestamp: liveAt(0) },
+    { type: "user", uuid: `${LIVE_ID}-0`, cwd: project.path, timestamp: liveAt(0), message: { role: "user", content: [{ type: "text", text: "Run the database migration" }] } },
+    { type: "assistant", uuid: `${LIVE_ID}-1`, cwd: project.path, timestamp: liveAt(0), message: { role: "assistant", content: [{ type: "text", text: "Migration 42 is running." }] } },
   ].map((entry) => JSON.stringify(entry)).join("\n")}\n`);
   const transcript = path.join(directory, `${CONVERSATION_ID}.jsonl`);
-  const at = (index: number) => new Date(Date.parse("2026-09-01T10:00:00Z") + index * 2_000).toISOString();
+  const at = (index: number) => new Date(now - 2 * 86_400_000 + index * 2_000).toISOString();
   const record = (role: "user" | "assistant", index: number, content: unknown[]) => ({ type: role, uuid: `${CONVERSATION_ID}-${index}`, cwd: project.path, timestamp: at(index), message: { role, content } });
   const records = [
     { type: "ai-title", aiTitle: CONVERSATION_TITLE, cwd: project.path, timestamp: at(0) },
@@ -126,6 +128,13 @@ export default async (input) => {
     claude: { executable: fake, configPath: current.claude.configPath, sessionPath: current.claude.sessionPath },
   });
   assert.equal(configured.status, 200, JSON.stringify(configured.body));
+  const learning = await api(node, admin, "PUT", "/learning/settings", { contributes: true });
+  assert.equal(learning.status, 200, JSON.stringify(learning.body));
+  const listing = await api<{ sessions: Array<{ id: string; title: string }> }>(node, admin, "GET", `/projects/${project.id}/sessions`);
+  assert.equal(listing.status, 200, JSON.stringify(listing.body));
+  assert.ok(listing.body.sessions.some(session => session.id === CONVERSATION_ID),
+    `Activity fixture missing from the conversation list: ${JSON.stringify(listing.body.sessions.map(({ id, title }) => ({ id, title })))}`);
+
 
   browser = await launchChrome({ headless: process.env.HEADED !== "1", env: { ...process.env, HOME: environment.home } });
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
@@ -149,14 +158,42 @@ async function waitFrames(): Promise<void> {
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
+async function loginActivityFixture(target: Page): Promise<void> {
+  await target.goto(node.url, { waitUntil: "domcontentloaded" });
+  await target.locator("#loginDialog[open]").waitFor({ timeout: 20_000 });
+  await target.getByTestId("login-username-input").fill(environment.username);
+  await target.getByTestId("login-password-input").fill(environment.password);
+  const signedIn = target.waitForResponse(response => response.url().endsWith("/api/auth/login") && response.request().method() === "POST");
+  await target.getByTestId("login-submit-button").click();
+  assert.equal((await signedIn).status(), 200);
+  await target.locator("#loginDialog").waitFor({ state: "hidden" });
+}
+async function openActivityFixture(target: Page): Promise<void> {
+  await target.locator(".project-card", { hasText: PROJECT_NAME }).first().waitFor({ state: "attached" });
+  await target.waitForFunction(() => !document.body.classList.contains("booting"));
+  await target.evaluate(async (projectId) => {
+    const { selectProject } = await import("/app/project-selection.js" as string);
+    await selectProject(projectId);
+  }, projectNamed(node, PROJECT_NAME).id);
+  await target.locator(".session-card", { hasText: CONVERSATION_TITLE }).first().click();
+}
+
+async function suppressSummaryRefresh(target: Page): Promise<() => void> {
+  let suppress = true;
+  const socketPath = /\/ws\?/;
+  await target.routeWebSocket(socketPath, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      if (!suppress || typeof message !== "string" || JSON.parse(message).type !== "refreshDigest") server.send(message);
+    });
+  });
+  return () => { suppress = false; };
+}
+
 test("activity panel width is draggable and survives browser reopen", async () => {
-  await page.goto(node.url, { waitUntil: "domcontentloaded" });
-  await page.locator("#loginDialog[open]").waitFor({ timeout: 20_000 });
-  await page.getByTestId("login-username-input").fill(environment.username);
-  await page.getByTestId("login-password-input").fill(environment.password);
-  await page.getByTestId("login-submit-button").click();
-  await page.locator(".project-card", { hasText: PROJECT_NAME }).first().press("Enter");
-  await page.locator(".session-card", { hasText: CONVERSATION_TITLE }).first().click();
+  const undoRouting = await suppressSummaryRefresh(page);
+  await loginActivityFixture(page);
+  await openActivityFixture(page);
   const panel = page.getByTestId("activity-panel");
   // The panel starts collapsed below 1920 px.
   await page.getByTestId("chat-activity-toggle").click();
@@ -187,9 +224,9 @@ test("activity panel width is draggable and survives browser reopen", async () =
   await reopened.addInitScript(() => localStorage.setItem("joint-bob-start-view", "last"));
   try {
     const fresh = await reopened.newPage();
+    await suppressSummaryRefresh(fresh);
     await fresh.goto(node.url, { waitUntil: "domcontentloaded" });
-    await fresh.locator(".project-card", { hasText: PROJECT_NAME }).first().press("Enter");
-    await fresh.locator(".session-card", { hasText: CONVERSATION_TITLE }).first().click();
+    await openActivityFixture(fresh);
     // A reopened page starts with the details collapsed below 1920 px; their button in the header shows them.
     await fresh.locator("body.view-chat").waitFor();
     await fresh.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -202,17 +239,13 @@ test("activity panel width is draggable and survives browser reopen", async () =
     await reopened.close();
     await page.evaluate(() => localStorage.removeItem("joint-bob-activity-width"));
     await context.clearCookies();
+    undoRouting();
   }
 });
 
 test("tool calls live in the activity panel, the thread keeps a marker, and the summary shows", async () => {
-  await page.goto(node.url, { waitUntil: "domcontentloaded" });
-  await page.locator("#loginDialog[open]").waitFor({ timeout: 20_000 });
-  await page.getByTestId("login-username-input").fill(environment.username);
-  await page.getByTestId("login-password-input").fill(environment.password);
-  await page.getByTestId("login-submit-button").click();
-  await page.locator(".project-card", { hasText: PROJECT_NAME }).first().click();
-  await page.locator(".session-card", { hasText: CONVERSATION_TITLE }).first().click();
+  await loginActivityFixture(page);
+  await openActivityFixture(page);
   await page.locator("#messages").getByText("Rotated staging.pem.").waitFor({ timeout: 20_000 });
   await waitFrames();
 
@@ -236,6 +269,11 @@ test("tool calls live in the activity panel, the thread keeps a marker, and the 
   assert.equal(await skillsChip.evaluate((chip) => chip.previousElementSibling?.getAttribute("data-testid")), "assistant-attribution");
 
   // The panel starts collapsed below 1920 px; opened on a wide window it sits beside the thread, not over it.
+  // Landing on an idle conversation that has no summary spends no model call; the next answer writes one.
+  await page.getByTestId("activity-summary-text").getByText("The summary is written after the agent's next answer.").waitFor({ state: "attached", timeout: 15_000 });
+  assert.equal((await summaryCalls()).length, 0, "no summary is written just because the conversation opened");
+  assert.equal(await page.getByTestId("activity-summary-model").textContent(), "Writer: automatic");
+  await page.getByTestId("activity-summary-refresh").filter({ hasText: "Write summary" }).waitFor({ state: "attached" });
   const panel = page.getByTestId("activity-panel");
   await page.getByTestId("chat-activity-toggle").click();
   await panel.waitFor({ state: "visible" });
@@ -253,7 +291,7 @@ test("tool calls live in the activity panel, the thread keeps a marker, and the 
   assert.deepEqual(await stats.locator(".activity-stat").evaluateAll((boxes) => boxes.map((box) => box.textContent)), ["1turn", "3steps", "0failed", "10sagent time"]);
   assert.deepEqual(await page.getByTestId("activity-stats-tools").getByTestId("activity-usage-row").evaluateAll((rows) => rows.map((row) => row.querySelector(".activity-usage-name")?.textContent + " " + row.querySelector(".activity-usage-count")?.textContent)), ["Bash 1", "Read 1", "Skill 1"]);
   assert.deepEqual(await page.getByTestId("activity-stats-skills").getByTestId("activity-usage-row").evaluateAll((rows) => rows.map((row) => row.querySelector(".activity-usage-name")?.textContent)), ["cert-tools"]);
-  assert.equal(await page.getByTestId("activity-rules-body").innerText(), "Nothing learned in this project yet.");
+  assert.equal(await page.getByTestId("activity-rules-body").innerText(), "Project knowledge");
   // Steps can still collapse and reopen.
   await page.getByTestId("activity-steps-toggle").click();
   assert.equal(await page.getByTestId("activity-list").isVisible(), false);
@@ -264,14 +302,6 @@ test("tool calls live in the activity panel, the thread keeps a marker, and the 
   assert.ok(messagesBox && panelBox && messagesBox.x + messagesBox.width <= panelBox.x + 1, `thread (${JSON.stringify(messagesBox)}) ends where the panel (${JSON.stringify(panelBox)}) begins`);
   assert.ok(panelBox.width >= 280, `panel is readable (${panelBox.width}px)`);
 
-  // Landing on an idle conversation that has no summary spends no model call; the next answer writes one.
-  await page.getByTestId("activity-summary-text").getByText("The summary is written after the agent's next answer.").waitFor({ timeout: 15_000 });
-  assert.equal((await summaryCalls()).length, 0, "no summary is written just because the conversation opened");
-  assert.equal(await page.getByTestId("activity-summary-model").innerText(), "Writer: automatic");
-  await page.getByTestId("activity-summary-refresh").filter({ hasText: "Write summary" }).waitFor();
-  // Opening the panel yourself is asking to see the summary, so it is written.
-  await page.getByTestId("chat-activity-toggle").click();
-  await page.getByTestId("chat-activity-toggle").click();
   await page.getByTestId("activity-summary-text").locator("strong", { hasText: "Goal" }).waitFor({ timeout: 15_000 });
   const [firstCall] = await summaryCalls();
   assert.equal(firstCall.material, "User: Rotate the staging certificates\n\nAssistant: Checking the certificates first.\n\nAssistant: Rotated staging.pem.", "the writer reads what was said, not the tool output");
@@ -280,20 +310,27 @@ test("tool calls live in the activity panel, the thread keeps a marker, and the 
   assert.match(await page.getByTestId("activity-summary-text").innerText(), /Rotate the staging certificates/);
   assert.match(await page.getByTestId("activity-summary-status").innerText(), /1 turn/);
   // Headings and long code wrap inside the panel: nothing scrolls sideways.
-  // The writer's rule is installed without a person and listed in its own section, with the evidence behind it.
-  const rule = page.getByTestId("activity-learned-rule");
-  await rule.first().waitFor();
-  assert.equal(await rule.count(), 1);
-  assert.match(await rule.innerText(), /Project[\s\S]*certs[\s\S]*Renew staging certificates with the renew script, not by hand[\s\S]*two conversations repeated the steps/i);
+  // The writer installs the rule in its topic and Activity links to the index.
+  const browse = page.getByTestId("activity-project-knowledge");
+  await browse.waitFor();
+  assert.equal(await page.getByTestId("activity-learned-rule").count(), 0);
   assert.equal(await page.getByTestId("activity-rules-status").innerText(), "", "nothing waits for a person");
-  const knowledgeFile = path.join(projectNamed(node, PROJECT_NAME).path, ".agents/knowledge/certs.md");
+  const projectPath = projectNamed(node, PROJECT_NAME).path;
+  const knowledgeFile = path.join(projectPath, ".agents/knowledge/certs.md");
   assert.match(await readFile(knowledgeFile, "utf8"), /Renew staging certificates with the renew script, not by hand/);
-  assert.match(await readFile(path.join(projectNamed(node, PROJECT_NAME).path, ".agents/knowledge/INDEX.md"), "utf8"), /\[certs\]\(certs\.md\)/);
-  // Remove undoes it, and the lesson is remembered so it is not learned again.
-  await rule.getByTestId("activity-learned-remove").click();
-  await page.getByTestId("activity-rules-body").getByText("Nothing learned in this project yet.").waitFor();
+  assert.match(await readFile(path.join(projectPath, ".agents/knowledge/INDEX.md"), "utf8"), /\[certs\]\(certs\.md\)/);
+  assert.match(await readFile(path.join(projectPath, "AGENTS.md"), "utf8"), /\.agents\/knowledge\/INDEX\.md/);
+
+  await browse.click();
+  const knowledge = page.getByTestId("organize-rules-dialog");
+  await knowledge.getByRole("button", { name: "certs", exact: true }).click();
+  const rule = knowledge.locator("article");
+  assert.match(await rule.innerText(), /Renew staging certificates with the renew script, not by hand[\s\S]*two conversations repeated the steps/i);
+  await rule.getByRole("button", { name: "Remove rule" }).click();
+  await knowledge.getByText("Rule removed.", { exact: true }).waitFor();
+  await knowledge.getByRole("button", { name: "Close", exact: true }).click();
   await assert.rejects(readFile(knowledgeFile), { code: "ENOENT" });
-  assert.match(await readFile(path.join(projectNamed(node, PROJECT_NAME).path, ".agents/knowledge/removed-rules.json"), "utf8"), /renew staging certificates with the renew script, not by hand/);
+  assert.match(await readFile(path.join(projectPath, ".agents/knowledge/removed-rules.json"), "utf8"), /renew staging certificates with the renew script, not by hand/);
   // Statistics and rule suggestions collapse to their headers like the summary.
   await page.getByTestId("activity-stats-toggle").click();
   assert.equal(await stats.isVisible(), false);
@@ -585,11 +622,14 @@ test("tool calls live in the activity panel, the thread keeps a marker, and the 
   const close = await page.getByTestId("activity-panel-close").boundingBox();
   assert.ok(close && phonePanel && close.y >= phonePanel.y && close.y + close.height <= phonePanel.y + 60, `close stays at the top (${JSON.stringify(close)})`);
 
-  assert.deepEqual(consoleErrors, []);
   assert.deepEqual(failedResponses, []);
+  assert.deepEqual(consoleErrors, []);
 });
 
-test("the instructions section shows both AGENTS.md files and creates and edits them in the file editor", async () => {
+test("the instructions section shows and edits both AGENTS.md files", async () => {
+  const admin = await signIn(environment, node);
+  const projectId = projectNamed(node, PROJECT_NAME).id;
+  assert.equal((await api(node, admin, "POST", `/projects/${projectId}/knowledge/index`, {})).status, 200);
   // A page of its own: the first test leaves its page mid-conversation on a phone-sized window.
   const own = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
   await own.addInitScript(() => localStorage.setItem("joint-bob-start-view", "last"));
@@ -599,16 +639,11 @@ test("the instructions section shows both AGENTS.md files and creates and edits 
   page.on("response", (response) => {
     if (response.status() >= 400) failedResponses.push(`${response.status()} ${response.request().method()} ${new URL(response.url()).pathname}`);
   });
-  await page.goto(node.url, { waitUntil: "domcontentloaded" });
-  await page.locator("#loginDialog[open]").waitFor({ timeout: 20_000 });
-  await page.getByTestId("login-username-input").fill(environment.username);
-  await page.getByTestId("login-password-input").fill(environment.password);
-  await page.getByTestId("login-submit-button").click();
-  await page.locator(".project-card", { hasText: PROJECT_NAME }).first().click();
-  await page.locator(".session-card", { hasText: CONVERSATION_TITLE }).first().click();
+  await loginActivityFixture(page);
+  await openActivityFixture(page);
   // The section fills in once the conversation's node says it is ready.
-  await page.getByTestId("activity-instructions-project").waitFor({ timeout: 20_000 });
   if (await page.getByTestId("chat-activity-toggle").getAttribute("aria-expanded") !== "true") await page.getByTestId("chat-activity-toggle").click();
+  await page.getByTestId("activity-instructions-project").waitFor({ timeout: 20_000 });
   const section = page.getByTestId("activity-instructions");
   await section.waitFor({ state: "visible" });
   assert.equal(await section.evaluate((details: HTMLDetailsElement) => details.open), true);
@@ -616,9 +651,9 @@ test("the instructions section shows both AGENTS.md files and creates and edits 
   const project = page.getByTestId("activity-instructions-project");
   await project.waitFor();
   assert.match(await global.innerText(), /All projects\s+None yet\./);
-  assert.match(await project.innerText(), /This project · AGENTS\.md\s+None yet\./);
+  assert.match(await project.innerText(), /This project · AGENTS\.md[\s\S]*Project overview/);
 
-  // Creating the project's file: the editor opens empty, and saving writes it into the project folder.
+  // The project file was created with its knowledge index. The editor can save project instructions.
   const save = async (text: string) => {
     await page.getByTestId("file-action-dialog").waitFor({ state: "visible" });
     await page.locator("#fileEditorView .CodeMirror").first().waitFor();
@@ -629,7 +664,7 @@ test("the instructions section shows both AGENTS.md files and creates and edits 
   await page.getByTestId("activity-instructions-project-edit").click();
   await save("# Infra rules\n\nNever rotate production on a Friday.\n");
   const projectFile = path.join(projectNamed(node, PROJECT_NAME).path, "AGENTS.md");
-  assert.equal(await readFile(projectFile, "utf8"), "# Infra rules\n\nNever rotate production on a Friday.\n");
+  assert.match(await readFile(projectFile, "utf8"), /^# Infra rules\n\nNever rotate production on a Friday\.[\s\S]*\.agents\/knowledge\/INDEX\.md/);
   await page.waitForFunction(() => document.querySelector("[data-testid='activity-instructions-project'] .activity-instructions-preview")?.textContent?.includes("Never rotate"));
   assert.equal(await page.getByTestId("activity-instructions-project-edit").innerText(), "Edit");
 
@@ -637,7 +672,6 @@ test("the instructions section shows both AGENTS.md files and creates and edits 
   await page.getByTestId("activity-instructions-global-edit").click();
   await save("Answer in short sentences.\n");
   await page.waitForFunction(() => document.querySelector("[data-testid='activity-instructions-global'] .activity-instructions-preview")?.textContent === "Answer in short sentences.");
-  const admin = await signIn(environment, node);
   assert.equal((await api<{ content: string }>(node, admin, "GET", "/instructions/global/content")).body.content, "Answer in short sentences.\n");
 
   // Viewing opens the same editor read-only.
@@ -648,6 +682,6 @@ test("the instructions section shows both AGENTS.md files and creates and edits 
   await rm(projectFile);
   await own.close();
 
-  assert.deepEqual(consoleErrors, []);
   assert.deepEqual(failedResponses, []);
+  assert.deepEqual(consoleErrors, []);
 });

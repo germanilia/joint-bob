@@ -219,7 +219,7 @@ function drawTopBar() {
   borrow(systemStrip, end);
   borrow(more, end);
   borrow(create, end);
-  end.append(accountButton(() => [...pick(["home", "automations", "costs", "settings"])(), appearance]));
+  end.append(accountButton(() => [...pick(["home", "automations", "project-knowledge", "costs", "settings"])(), appearance]));
 }
 
 function drawCommandBar() {

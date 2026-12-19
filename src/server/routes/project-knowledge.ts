@@ -1,8 +1,9 @@
 import type { AuthSession } from "../../auth.js";
 import { z } from "zod";
 import {
-  KnowledgeError, addRule, deleteProposal, forgetRule, listProposals, normalizedRuleText, projectShelf, readNotes, readProposal, readSubject, readSubjects, readSubjectsIn, removeRule, setRulePinned, writeNote,
+  KnowledgeError, addRule, deleteProposal, forgetRule, listProposals, normalizedRuleText, projectGuideHasIndex, projectShelf, rebuildIndex, readNotes, readProposal, readSubject, readSubjects, readSubjectsIn, removeRule, setRulePinned, writeNote,
 } from "../../project-knowledge.js";
+import { topicLinks } from "../../control-center/memory-store.js";
 import { generalShelf, installedGeneralSubjects } from "../../general-knowledge.js";
 import { jointBobSourceProject } from "../conversation-closeout.js";
 import { getProject, projectVisible } from "../../store.js";
@@ -10,6 +11,7 @@ import type { ProjectRecord } from "../../types.js";
 import { sendError } from "../http-auth.js";
 import { assertProjectEditable, ProjectLockedError } from "../projects.js";
 import { app } from "../state.js";
+import { instructionsChanged } from "../realtime.js";
 import { GitReviewRunError } from "../git-review-run.js";
 import { DEFAULT_RULE_INACTIVITY_DAYS, MAX_RULE_INACTIVITY_DAYS, scanProjectRules, type ScannedRule } from "../knowledge-cleanup.js";
 
@@ -54,6 +56,39 @@ function sendKnowledgeError(response: Parameters<typeof sendError>[0], error: un
 app.get("/api/projects/:projectId/knowledge", async (request, response, next) => {
   try {
     response.json(await knowledgeView((await visibleProject(request.params.projectId)).path));
+  } catch (error) { if (!sendKnowledgeError(response, error)) next(error); }
+});
+
+function knowledgeIndex(root: string) {
+  return {
+    topics: readSubjects(root).filter(subject => subject.rules.length).map(({ slug, description, rules }) => ({ slug, description, count: rules.length })),
+    guideLinked: projectGuideHasIndex(root),
+  };
+}
+
+app.get("/api/projects/:projectId/knowledge/index", async (request, response, next) => {
+  try {
+    const project = await visibleProject(request.params.projectId);
+    response.json(knowledgeIndex(project.path));
+  } catch (error) { if (!sendKnowledgeError(response, error)) next(error); }
+});
+
+app.post("/api/projects/:projectId/knowledge/index", async (request, response, next) => {
+  try {
+    const project = await visibleProject(request.params.projectId);
+    await assertProjectEditable(project);
+    rebuildIndex(project.path, project.name);
+    instructionsChanged();
+    response.json(knowledgeIndex(project.path));
+  } catch (error) { if (!sendKnowledgeError(response, error)) next(error); }
+});
+
+app.get("/api/projects/:projectId/knowledge/topics/:slug", async (request, response, next) => {
+  try {
+    const project = await visibleProject(request.params.projectId);
+    const topic = readSubject(project.path, request.params.slug);
+    if (!topic) throw new KnowledgeError(404, "Topic not found");
+    response.json({ ...topic, links: topicLinks(topic.rules.map(rule => rule.text).join("\n")).filter(slug => slug !== topic.slug) });
   } catch (error) { if (!sendKnowledgeError(response, error)) next(error); }
 });
 
