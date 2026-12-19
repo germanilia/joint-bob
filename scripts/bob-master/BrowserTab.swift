@@ -4,7 +4,8 @@ import ApplicationServices
 // The tab Bob opens pages in. Bob takes a tab as its own when it steers that tab to an address or opens it, and from
 // then on opens the next page there, whatever site the tab shows.
 @MainActor final class OwnTab {
-    // The button of the tab in its window's tab strip. It stays the same while the tab lives.
+    // The button of the tab in its window's tab strip, or the window where it shows no tab strip. It stays the same
+    // while the tab lives.
     var mark: AXUIElement?
     // The address Bob opened in a new tab and when, until Bob has seen that tab.
     var opened: (address: URL, at: Date)?
@@ -20,8 +21,8 @@ import ApplicationServices
 
 // The tab in front of a browser window, read and steered through Accessibility alone. It needs no macOS Automation
 // access, so no system prompt can come up. Other tabs are never looked at here. Chrome, Edge and Brave name the page of
-// the tab in front on their window. Safari does not, so a page of the person's would pass for a tab with no page, and
-// Firefox is not read: in both a page opens the way it did before.
+// the tab in front on their window, Safari on the page's own part. Firefox is not read: there a page opens the way it
+// did before.
 extension Desktop {
     // The browser a page opens in: the one the step names, else the one the person works in, else this Mac's own.
     private func tabBrowser(_ step: Step, for url: URL) -> (Step.Browser, NSRunningApplication)? {
@@ -29,7 +30,7 @@ extension Desktop {
         let front = (workspace.menuBarOwningApplication ?? workspace.frontmostApplication)?.bundleIdentifier
         let usual = workspace.urlForApplication(toOpen: url).flatMap { Bundle(url: $0)?.bundleIdentifier }
         let known = { (id: String?) in Step.Browser.allCases.first { $0.bundleID == id } }
-        guard let browser = step.browser ?? known(front) ?? known(usual), ![.firefox, .safari].contains(browser),
+        guard let browser = step.browser ?? known(front) ?? known(usual), browser != .firefox,
               permits(browser.bundleID) else { return nil }
         let running = workspace.runningApplications.filter { $0.bundleIdentifier == browser.bundleID && !$0.isTerminated }
         return running.count == 1 ? (browser, running[0]) : nil
@@ -42,7 +43,29 @@ extension Desktop {
         guard let focused = try attribute(root, kAXFocusedWindowAttribute) ?? attribute(root, kAXMainWindowAttribute),
               CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
         let window = unsafeBitCast(focused, to: AXUIElement.self)
-        return (window, (try attribute(window, kAXDocumentAttribute) as? String).flatMap { URL(string: $0) })
+        return (window, try shownAddress(in: window, safari: app.bundleIdentifier == Step.Browser.safari.bundleID))
+    }
+
+    // The address of the page a window shows. Safari names it on the page's own part. Its start page has no such part
+    // and an empty address field, and is told here by the name Safari itself has for that page.
+    private func shownAddress(in window: AXUIElement, safari: Bool) throws -> URL? {
+        guard safari else { return (try attribute(window, kAXDocumentAttribute) as? String).flatMap { URL(string: $0) } }
+        var field: AXUIElement?
+        var queue = [(window, false)], index = 0
+        while index < queue.count, index < 400 {
+            let (item, inToolbar) = queue[index]
+            index += 1
+            let role = try attribute(item, kAXRoleAttribute) as? String
+            if role == "AXWebArea" {
+                let address = try attribute(item, kAXURLAttribute)
+                return address as? URL ?? (address as? String).flatMap { URL(string: $0) }
+            }
+            if inToolbar, role == "AXTextField", field == nil { field = item }
+            let children = try attribute(item, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            queue.append(contentsOf: children.prefix(400 - queue.count).map { ($0, inToolbar || role == "AXToolbar") })
+        }
+        guard let field, (try attribute(field, kAXValueAttribute) as? String)?.isEmpty == true else { return nil }
+        return URL(string: "favorites://")
     }
 
     // The field a browser shows its address in: the first text field of its toolbar. The page itself is not searched.
@@ -98,6 +121,7 @@ extension Desktop {
     // the tab went somewhere. A tab that stays where it was gets its address back.
     private func go(_ app: NSRunningApplication, window: AXUIElement, from shown: URL?, to url: URL) async throws -> Bool {
         guard let field = try addressField(in: window) else { return false }
+        let safari = app.bundleIdentifier == Step.Browser.safari.bundleID
         let before = try attribute(field, kAXValueAttribute) as? String
         try await Self.activate(app)
         guard AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
@@ -116,8 +140,7 @@ extension Desktop {
         if ready, (try? sendInput("returnKey", window: window, element: field, visual: nil)) != nil {
             for _ in 0..<50 {
                 try await Task.sleep(for: .milliseconds(100))
-                let now = ((try? attribute(window, kAXDocumentAttribute)) as? String).flatMap { URL(string: $0) }
-                if let now, now != shown, !Self.blankTab(now) { return true }
+                if let now = try? shownAddress(in: window, safari: safari), now != shown, !Self.blankTab(now) { return true }
             }
         }
         if let before { _ = AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, before as CFString) }
@@ -138,9 +161,10 @@ extension Desktop {
             return (browser, false)
         }
         let here = tab.address.map { Self.sameHost($0, url) } == true
-        let button = try tabButton(in: tab.window)
+        // Safari shows no tab strip for a window with one tab. That window then stands for its tab.
+        let button = try tabButton(in: tab.window) ?? tab.window
         // The tab Bob steered last, or the one that shows what Bob opened in a new tab.
-        let mine = button.flatMap { now in ownTab.mark.map { CFEqual($0, now) } } == true
+        let mine = ownTab.mark.map { CFEqual($0, button) } == true
             || tab.address.flatMap { shown in
                 ownTab.opened.map { OwnTab.shows(shown, opened: $0.address, age: Date().timeIntervalSince($0.at)) }
             } == true
