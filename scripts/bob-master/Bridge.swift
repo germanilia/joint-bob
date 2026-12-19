@@ -31,6 +31,8 @@ struct MasterResponse: Decodable {
     let route: [String]?
     // Where Jev sees a control in a picture of the window.
     let place: Sight.Place?
+    // The whole request, when the words carry on the one before them: that request and the words said after it.
+    var request: String? = nil
 }
 
 // One thing that happened to a request, for the flow view in Joint Bob.

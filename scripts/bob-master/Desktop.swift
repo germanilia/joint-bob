@@ -48,25 +48,74 @@ struct Step: Codable, Equatable {
     // Reading mail and running an Apple shortcut ask too: one shows private mail, the other can do anything.
     // Everything else runs at once. The person stops it by saying "stop" or by taking the mouse.
     var asksFirst: Bool {
-        if ["shortcut", "inbox", "visibleInbox"].contains(kind) { return true }
+        if ["shortcut", "inbox", "visibleInbox", "allow"].contains(kind) { return true }
         // No model reads a menu command the person named, so one in another alphabet asks.
-        if kind == "menu" { return Self.commits(control ?? "") || Self.foreign(control ?? "") }
+        if kind == "menu" { return approvalFamily != nil || Self.foreign(control ?? "") }
         // The planner's mark counts for everything Bob does to a control, also for text it adds.
         if irreversible == true { return true }
         guard Self.windowActions.contains(kind) else { return false }
-        // On a page that places or pays for an order, any button can be the one that buys. Typing commits nothing.
-        if paying == true, kind != "set" { return true }
-        // A control found in a window arrives as its role and its label.
-        let parts = (control ?? "").components(separatedBy: " · ")
-        let role = parts.count > 1 ? parts[0] : "", name = parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : parts[0]
+        let (role, name) = controlParts
         // A place found in a picture has no name to read.
-        if role == "Sight" { return true }
-        let field = ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"].contains(role)
-        if kind == "returnKey" || (kind == "confirm" && field) { return Self.sendsOnReturn(role: role, name: name) }
-        if kind == "set" { return replaces == true }
+        if role == "Sight" || approvalFamily != nil { return true }
         // A press from a saved workflow comes as a bare name that no model has looked at.
-        return ["press", "click", "confirm"].contains(kind) && (Self.commits(name) || (role.isEmpty && Self.foreign(name)))
+        return ["press", "click", "confirm"].contains(kind) && role.isEmpty && Self.foreign(name)
     }
+
+    // A control found in a window arrives as its role and its label.
+    private var controlParts: (role: String, name: String) {
+        let parts = (control ?? "").components(separatedBy: " · ")
+        return parts.count > 1 ? (parts[0], parts.dropFirst().joined(separator: " · ")) : ("", parts[0])
+    }
+
+    // A tab shows another view, whatever its title says.
+    static let tabRoles = ["AXRadioButton", "AXTabButton"]
+
+    // The kinds of thing Bob asks about that one answer can cover for a whole request.
+    static let requestFamilies = ["send", "delete", "money"]
+
+    // What the question is about, by kind: "send", "delete", "money" or "replace", and "other" where no word can be
+    // read. One answer then stands for the kind, for the request or for good. nil for an action that commits nothing.
+    var approvalFamily: String? {
+        if kind == "menu" {
+            return (control ?? "").components(separatedBy: " → ").lazy.compactMap { Self.commitFamily($0) }.first
+        }
+        guard Self.windowActions.contains(kind) else { return nil }
+        // On a page that places or pays for an order, any button can be the one that buys. Typing commits nothing.
+        if paying == true, kind != "set" { return "money" }
+        let (role, name) = controlParts
+        if role == "Sight" { return nil }
+        let field = ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"].contains(role)
+        if kind == "returnKey" || (kind == "confirm" && field) {
+            guard Self.sendsOnReturn(role: role, name: name) else { return nil }
+            // In another language every Return asks, and none of them is known to send.
+            return Locale.preferredLanguages.first?.hasPrefix("en") == true ? "send" : "other"
+        }
+        if kind == "set" { return replaces == true ? "replace" : nil }
+        guard ["press", "click", "confirm"].contains(kind), !Self.tabRoles.contains(role) else { return nil }
+        return Self.commitFamily(name)
+    }
+
+    // The kinds a request asks for in its own words, for the one question before Bob starts on it.
+    static func asked(in request: String, language: String? = Locale.preferredLanguages.first) -> [String] {
+        guard language?.hasPrefix("en") == true else { return [] }
+        // "In order to" orders nothing, and "check out" is one word here.
+        let said = request.lowercased().replacingOccurrences(of: "in order", with: " ").replacingOccurrences(of: "check out", with: "checkout")
+        let words = Set(said.split { !$0.isLetter }.map(String.init))
+        let named: [(String, Set<String>)] = [
+            ("send", ["send", "post", "publish", "submit", "reply", "forward"]),
+            ("delete", ["delete", "remove", "erase", "trash", "discard", "uninstall"]),
+            ("money", ["buy", "purchase", "pay", "order", "checkout", "subscribe", "donate"]),
+        ]
+        return named.filter { !words.isDisjoint(with: $0.1) }.map(\.0)
+    }
+
+    // The question Bob asks once, before it starts on a request that asks for one of these kinds.
+    static func allowing(_ kinds: [String], request: String) -> Step {
+        Step(kind: "allow", target: "request", control: kinds.joined(separator: ","), value: nil, ifMissing: nil, goal: request)
+    }
+
+    // The kinds a question before the request covers.
+    var allowedKinds: [String] { kind == "allow" ? (control ?? "").components(separatedBy: ",") : [] }
 
     // Return sends what a message box holds. A search field or an address field only looks something up, and a list
     // opens its row. The words are English: on a Mac in another language every Return asks first.
@@ -77,13 +126,23 @@ struct Step: Codable, Equatable {
         return !words.isDisjoint(with: ["message", "messages", "imessage", "reply", "chat", "comment", "post", "compose", "write"])
     }
 
-    // The words are English. On a Mac that shows its menus in another language every menu command asks first.
-    static func commits(_ command: String, language: String? = Locale.preferredLanguages.first) -> Bool {
-        guard language?.hasPrefix("en") == true else { return true }
-        let words = Set(command.lowercased().split { !$0.isLetter }.map(String.init))
-        return !words.isDisjoint(with: ["send", "post", "publish", "submit", "delete", "remove", "erase", "clear", "empty", "trash", "bin", "discard",
-                                        "revert", "reset", "replace", "uninstall", "buy", "purchase", "pay", "order", "transfer", "subscribe",
-                                        "checkout", "donate"])
+    // The words that say a command does something for good, and the kind of thing it does.
+    static let commitWords: [String: String] = [
+        "send": "send", "post": "send", "publish": "send", "submit": "send",
+        "delete": "delete", "remove": "delete", "erase": "delete", "clear": "delete", "empty": "delete", "trash": "delete",
+        "bin": "delete", "discard": "delete", "revert": "delete", "reset": "delete", "replace": "delete", "uninstall": "delete",
+        "buy": "money", "purchase": "money", "pay": "money", "order": "money", "transfer": "money", "subscribe": "money",
+        "checkout": "money", "donate": "money",
+    ]
+
+    // The kind of thing a command does for good, or nil when it commits nothing. A short name commits when one of
+    // its words does: "Send", "Move to Trash", "Buy it now". A long one is the title of a page, a row or a link that
+    // only carries such a word, unless it starts with it: "Delete the conversation with …". The words are English.
+    // On a Mac that shows its menus in another language none can be read, so every command counts.
+    static func commitFamily(_ command: String, language: String? = Locale.preferredLanguages.first) -> String? {
+        guard language?.hasPrefix("en") == true else { return "other" }
+        let words = command.lowercased().split { !$0.isLetter }.map(String.init)
+        return (words.count <= 4 ? words : Array(words.prefix(2))).lazy.compactMap { commitWords[$0] }.first
     }
 
     // A page where an order is placed or paid for says so in its address: "/checkout", "pay.example.com". A part of
@@ -105,8 +164,21 @@ struct Step: Codable, Equatable {
     // A menu command's own name, without the menus it sits in. Short enough to say aloud.
     var commandName: String { (control ?? "").components(separatedBy: " → ").last! }
 
-    // Reading mail can be allowed for good. Even Return or an unnamed button can commit an irreversible action.
-    var canRememberApproval: Bool { ["visibleInbox", "inbox"].contains(kind) }
+    // Reading mail can be allowed for good, and so can sending, deleting and replacing a text. Spending money asks
+    // every time, and so does an action with no name to go by, such as an unnamed button the planner marked.
+    var canRememberApproval: Bool {
+        if ["visibleInbox", "inbox"].contains(kind) { return true }
+        let kinds = kind == "allow" ? allowedKinds : [approvalFamily].compactMap { $0 }
+        return !kinds.isEmpty && kinds.allSatisfy { ["send", "delete", "replace"].contains($0) }
+    }
+
+    // What the button that allows it for good says.
+    var rememberLabel: String {
+        let names = ["send": "sending", "delete": "deleting", "replace": "replacing text"]
+        let kinds = kind == "allow" ? allowedKinds : [approvalFamily].compactMap { $0 }
+        let named = kinds.compactMap { names[$0] }
+        return named.isEmpty ? "Always allow" : "Always allow " + named.joined(separator: " and ")
+    }
 
     // Short enough to say aloud, and it names what Bob is about to touch.
     var approvalQuestion: String {
@@ -116,6 +188,11 @@ struct Step: Codable, Equatable {
         if kind == "shortcut" { return "Run Apple shortcut “\(target)”?" }
         if kind == "inbox" {
             return "Read senders and subjects across all \(target == "outlook" ? "Outlook" : "Apple Mail") inboxes?"
+        }
+        if kind == "allow" {
+            let names = ["send": "sending", "delete": "deleting", "money": "buying or paying"]
+            let named = allowedKinds.compactMap { names[$0] }
+            return "Allow " + (named.dropLast().isEmpty ? "" : named.dropLast().joined(separator: ", ") + " and ") + (named.last ?? "") + " for this request?"
         }
         let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target)?.deletingPathExtension().lastPathComponent ?? target
         // A control found in a window arrives as its role and its label.
@@ -222,22 +299,26 @@ struct SavedApprovals {
     private var key: String { "approvedSteps." + directory }
 
     // Match the exact step without persisting dictated values. Inbox access covers both recent and unread headers.
-    private func fingerprint(_ step: Step) -> String {
+    // Sending, deleting and replacing a text are allowed by kind, whichever control it is.
+    private func fingerprints(_ step: Step) -> [String] {
+        if step.kind == "allow" { return step.allowedKinds.map { "kind:" + $0 } }
+        if let family = step.approvalFamily { return ["kind:" + family] }
         var scope = step
         if scope.kind == "inbox" { scope.unread = nil }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        return Data(SHA256.hash(data: try! encoder.encode(scope))).base64EncodedString()
+        return [Data(SHA256.hash(data: try! encoder.encode(scope))).base64EncodedString()]
     }
 
     func contains(_ step: Step) -> Bool {
-        step.canRememberApproval && defaults.stringArray(forKey: key)?.contains(fingerprint(step)) == true
+        guard step.canRememberApproval, let saved = defaults.stringArray(forKey: key) else { return false }
+        return fingerprints(step).allSatisfy(saved.contains)
     }
 
     func allow(_ step: Step) {
         guard step.canRememberApproval else { return }
         let saved = defaults.stringArray(forKey: key) ?? []
-        defaults.set(saved + [fingerprint(step)], forKey: key)
+        defaults.set(saved + fingerprints(step).filter { !saved.contains($0) }, forKey: key)
     }
 
     func reset() { defaults.removeObject(forKey: key) }

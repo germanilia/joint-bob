@@ -641,6 +641,46 @@ extension Desktop {
         return try holds()
     }
 
+    // How typing as keys ends when the field does not go along.
+    private static let noFocus = MasterError("The field did not take the keyboard focus. Click in it and ask again.")
+    private static let notTyped = MasterError("Bob typed the text and the field does not show it. Check the field before retrying.")
+
+    // Whether a field holds the keyboard focus of its app. That shows a moment after the focus is given.
+    private func hasKeys(_ element: AXUIElement) async throws -> Bool {
+        let app = AXUIElementCreateApplication(try processID(element))
+        return try await settles(page: true) { try attribute(app, kAXFocusedUIElementAttribute).map { CFEqual($0, element) } == true }
+    }
+
+    // Gives a field the keyboard focus with a real click in it, for one that takes none through Accessibility.
+    private func clickInto(_ element: AXUIElement) async throws -> Bool {
+        guard let window = try attribute(element, kAXWindowAttribute), let place = frame(element) else { return false }
+        try sendInput("click", window: window as! AXUIElement, element: element, visual: VisualLabel(text: "", frame: place))
+        return try await hasKeys(element)
+    }
+
+    // Types `text` over what a field holds, as keys, for a field that takes no text through Accessibility.
+    private func typeOver(_ element: AXUIElement, with text: String) async throws {
+        let failed = MasterError("Could not verify the text change.")
+        guard !text.isEmpty else { throw failed }
+        _ = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        var ready = try await hasKeys(element)
+        if !ready { ready = try await clickInto(element) }
+        guard ready else { throw Self.noFocus }
+        let held = { (try self.attribute(element, kAXValueAttribute) as? String) ?? "" }
+        let existing = try held()
+        if !existing.isEmpty {
+            // What the field holds is selected first, so that the keys take its place.
+            var all = CFRange(location: 0, length: existing.utf16.count)
+            guard let range = AXValueCreate(.cfRange, &all),
+                  AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, range) == .success,
+                  try selectedRange(of: element)?.length == all.length else { throw failed }
+        }
+        try await typeText(text, into: element)
+        // A field may correct what is typed, so it has to hold about as much as the text, and not what it held.
+        let fits = { (now: String) in now != existing && abs(now.utf16.count - text.utf16.count) <= max(2, text.utf16.count / 4) }
+        guard try await settles(page: true, { let now = try held(); return now == text || fits(now) }) else { throw Self.notTyped }
+    }
+
     private func perform(_ decision: AppDecision, on element: AXUIElement, page: Bool) async throws -> Bool {
         try Task.checkCancellation()
         switch decision.kind {
@@ -651,20 +691,23 @@ extension Desktop {
                     throw MasterError("Could not focus the text area.")
                 }
             }
-            guard let value = decision.value,
-                  AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFString) == .success,
-                  try await settles(page: page, { try attribute(element, kAXValueAttribute) as? String == value }) else {
-                throw MasterError("Could not verify the text change.")
-            }
+            guard let value = decision.value else { throw MasterError("Could not verify the text change.") }
+            // A field that refuses the change, or says yes and shows none, gets the text typed as keys.
+            var shows = AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFString) == .success
+            if shows { shows = try await settles(page: page, { try attribute(element, kAXValueAttribute) as? String == value }) }
+            if !shows { try await typeOver(element, with: value) }
             // The next look at the page then finds the field in focus and can offer Return in it.
             if page { _ = try await settles(page: true) { try attribute(element, kAXFocusedAttribute) as? Bool != false } }
         case "add":
             guard let value = decision.value, !value.isEmpty else { throw MasterError("Could not verify the text change.") }
             let existing = try attribute(element, kAXValueAttribute) as? String ?? ""
-            // The person's own caret is kept. A field Bob has to focus first gets the text at its end.
-            if try attribute(element, kAXFocusedAttribute) as? Bool != true {
+            // The person's own caret is kept. A field Bob has to focus first gets the text at its end, or at its top
+            // when it starts with an empty line: a new message, with a signature or the mail it answers below.
+            let place = existing.hasPrefix("\n") ? 0 : existing.utf16.count
+            let own = try attribute(element, kAXFocusedAttribute) as? Bool == true
+            if !own {
                 _ = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-                moveCaret(in: element, to: existing.utf16.count)
+                moveCaret(in: element, to: place)
             } else if let selection = try selectedRange(of: element), selection.length > 0 {
                 moveCaret(in: element, to: selection.location + selection.length)
             }
@@ -672,9 +715,24 @@ extension Desktop {
             guard try existing.isEmpty || selectedRange(of: element)?.length == 0 else {
                 throw MasterError("Could not place the caret in the text. Click where the text should go and ask again.")
             }
-            guard AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, value as CFString) == .success,
-                  try await settles(page: page, { (try attribute(element, kAXValueAttribute) as? String)?.contains(value) == true }) else {
-                throw MasterError("Could not verify the text change.")
+            let held = { (try self.attribute(element, kAXValueAttribute) as? String) ?? "" }
+            _ = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, value as CFString)
+            if try await settles(page: true, { try held().contains(value) }) { break }
+            // An editor can say yes to the change and show none: the body of a mail in Outlook does. The text is then
+            // typed as keys. The editor may correct what is typed, a quote mark or a capital, so what counts is that
+            // the field has grown by the better part of the text.
+            if try await !hasKeys(element) {
+                // A click gives the focus and leaves the caret where it landed: it goes back to where the text belongs.
+                guard !own, try await clickInto(element) else { throw Self.noFocus }
+                moveCaret(in: element, to: place)
+                guard try existing.isEmpty || selectedRange(of: element).map({ $0.location == place && $0.length == 0 }) == true else {
+                    throw MasterError("Could not place the caret in the text. Click where the text should go and ask again.")
+                }
+            }
+            let before = try held().utf16.count
+            try await typeText(value, into: element)
+            guard try await settles(page: true, { try held().utf16.count - before >= max(1, value.utf16.count / 2) }) else {
+                throw Self.notTyped
             }
         case "select":
             guard AXUIElementSetAttributeValue(element, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success,
@@ -747,35 +805,47 @@ extension Desktop {
             }
         }
         let verified = ["select", "set", "add"].contains(decision.kind)
+        // Whether a picture showed the window as it was before the action.
+        var looksSame = false
         // An app that is busy with the action may give no answer for a moment. Bob looks again, for six seconds at most.
-        let waits = [80, 170, 350, 600, 900, 1500, 2500]
-        for delay in waits {
-            try await Task.sleep(for: .milliseconds(delay))
-            let next: AppWindow
-            do { next = try await observe(target, visual: visual) } catch is AppUnreadable where delay != waits.last { continue }
-            var changed = verified || !CFEqual(current.window, next.window) || next.controls != (before ?? current).controls
-                || next.whole != current.whole
-            // A window can show something new without changing its list of controls.
-            if !changed, let shot, let now = await picture(of: next.window, in: target) {
-                changed = Sight.difference(Sight.whole(shot), Sight.whole(now)) > Sight.noise
+        // An action the app did not confirm gets all of that time to show in the window.
+        func shown(confirmed: Bool) async throws -> (AppWindow, Bool) {
+            let waits = [80, 170, 350, 600, 900, 1500, 2500]
+            for delay in waits {
+                try await Task.sleep(for: .milliseconds(delay))
+                let next: AppWindow
+                do { next = try await observe(target, visual: visual) } catch is AppUnreadable where delay != waits.last { continue }
+                var changed = verified || !CFEqual(current.window, next.window) || next.controls != (before ?? current).controls
+                    || next.whole != current.whole
+                // A window can show something new without changing its list of controls.
+                if !changed, let shot, let now = await picture(of: next.window, in: target) {
+                    changed = Sight.difference(Sight.whole(shot), Sight.whole(now)) > Sight.noise
+                    looksSame = !changed
+                }
+                if changed || delay >= (confirmed ? 900 : waits.last!) { return (next, changed) }
             }
-            // A press the app did not confirm gets all of that time to show in the window.
-            if changed || delay >= (confirmed ? 900 : waits.last!) {
-                guard changed || confirmed else {
-                    throw MasterError("The app did not confirm the action. Check its window before retrying.")
-                }
-                var attempt = Interaction.Attempt(kind: decision.kind, label: control.label, changed: changed)
-                if ["set", "add"].contains(decision.kind), let value = decision.value, goal.contains(value) {
-                    attempt.verifiedInput = value
-                }
-                if decision.kind == "press", let i = next.elements.firstIndex(where: { CFEqual($0, element) }),
-                   next.controls[i].label != control.label {
-                    attempt.newLabel = next.controls[i].label
-                }
-                return (next, attempt)
-            }
+            throw MasterError("Could not verify this action.")
         }
-        throw MasterError("Could not verify this action.")
+        var (next, changed) = try await shown(confirmed: confirmed)
+        // A control that takes no notice of a press gets a real click at its place, once, and only when a picture shows
+        // the window as it was: a press can go through and change nothing in the list of controls. Never a control
+        // that sends, deletes or pays. Where no click can be sent, the press stands as it was.
+        if !changed, looksSame, decision.kind == "press", !action.asksFirst, let place = frame(element),
+           (try? sendInput("click", window: current.window, element: element, visual: VisualLabel(text: control.label, frame: place))) != nil {
+            (next, changed) = try await shown(confirmed: true)
+        }
+        guard changed || confirmed else {
+            throw MasterError("The app did not confirm the action. Check its window before retrying.")
+        }
+        var attempt = Interaction.Attempt(kind: decision.kind, label: control.label, changed: changed)
+        if ["set", "add"].contains(decision.kind), let value = decision.value, goal.contains(value) {
+            attempt.verifiedInput = value
+        }
+        if decision.kind == "press", let i = next.elements.firstIndex(where: { CFEqual($0, element) }),
+           next.controls[i].label != control.label {
+            attempt.newLabel = next.controls[i].label
+        }
+        return (next, attempt)
     }
 
     // Where Jev sees `wanted` in the window. One answer lands on a neighbouring control too often, so Jev looks twice:
@@ -838,12 +908,15 @@ extension Desktop {
         throw MasterError("Could not verify this action.")
     }
 
-    // A picture of a window for the planner, or nil where Bob takes none: a browser, a planner that reads no pictures,
-    // or a Mac that has not allowed Bob to take pictures of windows.
-    private func picture(of window: AXUIElement, in target: String) async -> CGImage? {
-        guard pictures, !Step.Browser.supports(target), CGPreflightScreenCaptureAccess(),
-              let pid = try? processID(window), let frame = try? bounds(window) else { return nil }
-        return try? await VisualLabel.capture(pid: pid, frame: frame)
+    // A picture of a window for the planner, a browser's window too, or nil where Bob takes none: a planner that reads
+    // no pictures, or a Mac that has not allowed Bob to take pictures of windows. `missing` hears why a picture the
+    // planner should have had is not there.
+    private func picture(of window: AXUIElement, in target: String, missing: ((String) -> Void)? = nil) async -> CGImage? {
+        guard pictures else { return nil }
+        do { return try await capture(pid: processID(window), frame: bounds(window)) } catch {
+            missing?(error.localizedDescription)
+            return nil
+        }
     }
 
     // The text a window shows, for a later step in another app: what its controls hold, or what a picture of it reads.
@@ -990,7 +1063,8 @@ extension Desktop {
                                               newVisibleText: Array(snapshot.controls.filter {
                                                   $0.role == "AXStaticText" && !initialLabels.contains($0.label)
                                               }.map(\.label).prefix(120)))
-                let shot = await picture(of: snapshot.window, in: target)
+                var unseen = "no picture"
+                let shot = await picture(of: snapshot.window, in: target, missing: { unseen += ": " + $0 })
                 interaction.image = shot.map { Sight.jpeg(Sight.whole($0)).base64EncodedString() }
                 interaction.site = snapshot.page?.host
                 interaction.holding = held.isEmpty ? nil : held
@@ -1003,7 +1077,7 @@ extension Desktop {
                 if let choice = response.decision {
                     let what = [choice.kind, choice.index.flatMap { snapshot.controls.indices.contains($0) ? snapshot.controls[$0].label : nil },
                                 choice.value.map { "“" + $0.prefix(80) + "”" }].compactMap { $0 }.joined(separator: " · ")
-                    decided(what, "\(planner) · \(snapshot.controls.count) controls · \(shot == nil ? "no picture" : "with a picture")", began)
+                    decided(what, "\(planner) · \(snapshot.controls.count) controls · \(shot == nil ? unseen : "with a picture")", began)
                 }
                 if try await checkpoint() {
                     snapshot = try await observe(target, visual: visual)
@@ -1019,7 +1093,8 @@ extension Desktop {
                 return (reply, learn(task, route: browser == nil ? route : [], inputs: inputs))
             }
             if decision.kind == "look" {
-                if browser != nil { throw MasterError("Nothing on this page or in the browser matches. Bob takes no pictures of a browser window.") }
+                // A page is read from its own controls and, with a planner that reads pictures, seen in a picture.
+                if browser != nil { throw MasterError("Nothing on this page or in the browser matches.") }
                 guard !visual else { throw MasterError("Already checked the window visually.") }
                 let scan = Step(kind: "look", target: target, control: models, value: nil, ifMissing: nil, goal: key)
                 guard await approve(scan) else { throw CancellationError() }

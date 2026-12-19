@@ -112,6 +112,10 @@ struct StoppedWork {
     private var turn: Task<Void, Never>?
     private var loading: Task<Void, Never>?
     private var approval: CheckedContinuation<Bool, Never>?
+    // The kinds of action the person allowed for the request in progress, before Bob started on it.
+    private var allowedNow: Set<String> = []
+    // Bob took its first picture since it opened.
+    private var tookFirstPicture = false
     private var voiceSession = UUID()
     private var boundary = SpeechBoundary()
     private var finishing: Task<Void, Never>?
@@ -228,6 +232,12 @@ struct StoppedWork {
         if !permissionStatus.isEmpty || ((settings.sight == true || settings.pictures == true) && !CGPreflightScreenCaptureAccess()) {
             checkPermissions()
         }
+        // macOS asks the person about an app that takes pictures of windows when the app takes its first one. Bob
+        // takes that one now, so that the question comes when Bob opens and not in the middle of a request.
+        if !tookFirstPicture, settings.sight == true || settings.pictures == true, CGPreflightScreenCaptureAccess() {
+            tookFirstPicture = true
+            Task { await VisualLabel.firstPicture() }
+        }
         plannerLabel = settings.planner ?? "Built-in commands"
         voiceEnabled = settings.voice != "off"
         if !voiceEnabled { bridge.discardPrepared(); conversation = false; stopVoice() }
@@ -287,6 +297,7 @@ struct StoppedWork {
         ahead = nil
         sentEarly = work
         working = nil
+        allowedNow = []
         turn = Task { await handle(text, planned: planned, early: work, carrying: stopped) }
     }
 
@@ -439,6 +450,10 @@ struct StoppedWork {
         var privateOutput = false
         // What Bob had done for the work this request carries on.
         var carriedOn: [String] = []
+        // The app Bob worked inside for this request, and what it did there.
+        var workedIn: String?, inside: [String] = []
+        // The request as Bob works on it: these words, together with the request they carry on.
+        var asked = text
         defer {
             entry.durationMs = max(0, Int(Date().timeIntervalSince(started) * 1000))
             entry.actions = work.steps.map(\.progress) + entry.actions
@@ -477,6 +492,7 @@ struct StoppedWork {
             if let stopped, stopped.resumes || !own {
                 let goal = stopped.resumes ? text : TurnText.join([stopped.request, text])
                 sentText = goal
+                asked = goal
                 carriedOn = stopped.did
                 let step = Step(kind: "operate", target: stopped.app, control: nil, value: nil, ifMissing: nil, goal: goal)
                 response = MasterResponse(linkIndices: nil, decision: nil, progress: nil, reply: nil, earlyStep: nil, steps: [step], error: nil,
@@ -513,6 +529,7 @@ struct StoppedWork {
                 }, onProgress: { if !Task.isCancelled { status = $0 } })
             }
             try Task.checkCancellation()
+            if let whole = response.request { asked = whole }
             try await checkpoint(false)
             // What Bob started during the speech finishes before the rest of the request.
             await work.task?.value
@@ -528,13 +545,14 @@ struct StoppedWork {
             func workInside(_ task: Step, then rest: [Step]) async throws -> (String, Step) {
                 let before = privateOutput ? [] : carriedOn + work.lines + lines
                 // Kept while the work runs, so that words which stop it can carry it on.
-                working = StoppedWork(request: sentText, app: task.target, did: before)
+                working = StoppedWork(request: asked, app: task.target, did: before)
+                workedIn = task.target
                 defer { if !Task.isCancelled { working = nil } }
                 return try await desktop.operate(task, config: response.config, history: history, holding: holding,
                                                  before: before, after: rest.map(\.outline),
                                                  bridge: bridge, approve: approve, hold: { self.holding = $0 },
                                                  decided: { self.flow.note("route", "Decided: " + $0, detail: $1, since: $2) },
-                                                 did: { self.working?.did.append($0) }) { status = $0 }
+                                                 did: { self.working?.did.append($0); inside.append($0) }) { status = $0 }
             }
             let read = (response.route ?? []) + steps.map { "Step: " + $0.summary } + (response.reply.map { ["Answer: " + $0] } ?? [])
             flow.note("route", response.route?.last ?? plannerLabel, detail: read.joined(separator: "\n"),
@@ -543,6 +561,12 @@ struct StoppedWork {
             guard steps.starts(with: issued) else { throw MasterError("The plan changed after an action ran. Stopped.") }
             if steps.isEmpty { try await waitForPause() }
             try await prepareAccess(steps)
+            // Sending, deleting and buying that the request asks for in its own words get one question, before Bob
+            // starts. Nothing of that kind then asks in the middle of the work.
+            let kinds = Step.asked(in: asked)
+            if !kinds.isEmpty, steps.contains(where: { ["operate", "menu", "exportLinks"].contains($0.kind) }) {
+                guard await approve(Step.allowing(kinds, request: asked)) else { throw CancellationError() }
+            }
             for (index, step) in steps.enumerated().dropFirst(issued.count) {
                 try Task.checkCancellation()
                 acted = true
@@ -627,13 +651,10 @@ struct StoppedWork {
                 if lastBrowser == nil { pageLinks.removeAll() }
             }
             if let task = steps.last(where: { $0.kind == "operate" }) {
-                // Preserve follow-up context without putting observations into other requests.
-                history += [.init(role: "user", text: String(text.prefix(1_000))),
-                            .init(role: "assistant", text: "Worked in \(task.target).")]
-                history = Array(history.suffix(8))
+                // What Bob did in the app and how it ended, so that the next words can lean on it.
+                recall(asked, (["Worked in \(task.target)."] + inside + (privateOutput ? [] : [result])).joined(separator: "\n"))
             } else if !steps.contains(where: { $0.kind == "inbox" || $0.kind == "readWindow" || ($0.kind == "bob" && $0.target == "navigate") || ($0.kind == "browser" && $0.goal != nil) }) {
-                history += [.init(role: "user", text: String(text.prefix(1_000))), .init(role: "assistant", text: String(result.prefix(1_000)))]
-                history = Array(history.suffix(8))
+                recall(asked, result)
             }
             status = "Ready"
             entry.status = "completed"
@@ -650,6 +671,12 @@ struct StoppedWork {
             if !Task.isCancelled { status = "Stopped" }
         } catch {
             if !Task.isCancelled {
+                // A request that failed stays in the conversation: the next words often correct it or say to try again.
+                if !privateOutput {
+                    let place = workedIn.map { ["Worked in \($0)."] } ?? []
+                    recall(asked, (place + inside + ["Stopped: " + error.localizedDescription]).joined(separator: "\n"))
+                }
+                if let workedIn { lastApp = workedIn }
                 entry.status = "failed"
                 entry.error = String(error.localizedDescription.prefix(2000))
                 if let doing { flow.note(doing.kind, doing.text, detail: entry.error, since: doing.start, failed: true) }
@@ -657,6 +684,13 @@ struct StoppedWork {
                 status = error.localizedDescription
             }
         }
+    }
+
+    // The conversation so far, for words that lean on it: what the person asked, with the request it carried on, and
+    // what became of it.
+    private func recall(_ request: String, _ outcome: String) {
+        history += [.init(role: "user", text: String(request.prefix(2_000))), .init(role: "assistant", text: String(outcome.prefix(1_500)))]
+        history = Array(history.suffix(8))
     }
 
     func remember() {
@@ -677,9 +711,16 @@ struct StoppedWork {
         }
     }
 
+    // What the person allowed before the request started covers every action of that kind in it, and an action the
+    // planner marked as final that has no name to go by.
+    private func covered(_ step: Step) -> Bool {
+        if let family = step.approvalFamily { return allowedNow.contains(family) }
+        return step.irreversible == true && Step.windowActions.contains(step.kind) && !allowedNow.isEmpty
+    }
+
     private func approve(_ step: Step) async -> Bool {
         do { try await checkpoint(false) } catch { return false }
-        if step.asksFirst && !approvals.contains(step) {
+        if step.asksFirst && !approvals.contains(step) && !covered(step) {
             if conversation, speakReplies { speak(step.approvalQuestion) }
             askedAt = Date()
             let allowed = await withCheckedContinuation { continuation in
@@ -691,6 +732,7 @@ struct StoppedWork {
             }
             if !allowed { return false }
         }
+        if step.kind == "allow" { allowedNow.formUnion(step.allowedKinds) }
         if step.kind == "inspect" || step.kind == "visibleInbox" {
             do { try await prepareAccess([step]) } catch { return false }
         }
@@ -1760,12 +1802,16 @@ struct StoppedWork {
                 VStack(spacing: 6) {
                     Text(pending.approvalQuestion)
                         .fontWeight(.semibold)
-                    if !pending.canRememberApproval {
+                    if pending.kind == "allow" {
+                        Text("Asked once, before Bob starts. Say yes or no, or choose below.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if !["visibleInbox", "inbox"].contains(pending.kind) {
                         Text("Check the recipient, item or amount in the app first. Say yes or no, or choose below.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    let request = pending.canRememberApproval ? nil : pending.goal
-                    let details = [pending.control, pending.value, request].compactMap { $0 }.map { String(reflecting: $0) }.joined(separator: " · ")
+                    let request = ["visibleInbox", "inbox"].contains(pending.kind) ? nil : pending.goal
+                    let shown = pending.kind == "allow" ? [request] : [pending.control, pending.value, request]
+                    let details = shown.compactMap { $0 }.map { String(reflecting: $0) }.joined(separator: " · ")
                     ViewThatFits(in: .vertical) {
                         Text(details).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         ScrollView { Text(details).textSelection(.enabled) }.frame(height: 100)
@@ -1774,8 +1820,8 @@ struct StoppedWork {
                         Button("Cancel") { model.resolveApproval(false) }
                         Button(pending.canRememberApproval ? "Allow once" : "Confirm once") { model.resolveApproval(true) }
                         if pending.canRememberApproval {
-                            Button("Always allow") { model.resolveApproval(true, remember: true) }
-                                .help("Remember this read permission. Reset from the Bob menu.")
+                            Button(pending.rememberLabel) { model.resolveApproval(true, remember: true) }
+                                .help("Bob stops asking about this. Reset from the Bob menu.")
                         }
                     }
                 }
@@ -2186,6 +2232,10 @@ struct StoppedWork {
           *sketch*)
             printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"operate","goal":"find boats","target":"com.test.Sketch"}],'"$config"'}'
             exit ;;
+          *mend*)
+            # Words that carry on a request to send something. The planner answers with that whole request.
+            printf 'BOB_MASTER %s %s\n' "$2" '{"request":"send the sketch to Dana\nThe person then said: mend it","steps":[{"kind":"operate","goal":"mend it","target":"com.test.Sketch"}],'"$config"'}'
+            exit ;;
           *tidy*)
             # The built-in rules leave it open. The planner then names a standard Mac action, and the whole plan follows
             # only once the test has seen that action carried out.
@@ -2248,6 +2298,16 @@ struct StoppedWork {
         precondition(call.pending == nil, "Looking at an allowed app asked a question: " + call.status)
         call.kill()
         precondition(call.pending == nil && !call.busy && call.lastRun.isEmpty)
+        // Words that carry on a request are asked about as that whole request, before Bob starts: it sends something.
+        call.draft = "mend"
+        call.send()
+        await settle { call.pending != nil || !call.busy }
+        precondition(call.pending?.kind == "allow" && call.pending?.allowedKinds == ["send"]
+                     && call.pending?.goal == "send the sketch to Dana\nThe person then said: mend it",
+                     "Carried-on words were not asked about with their request: \(String(describing: call.pending)) | \(call.status)")
+        call.resolveApproval(false)
+        await settle { !call.busy }
+        precondition(call.pending == nil && !call.busy)
         // A standard Mac action runs when the planner names it, before the plan is whole, and takes no question.
         call.draft = "tidy"
         call.send()
@@ -2538,12 +2598,34 @@ struct StoppedWork {
         let original = Step(kind: "set", target: "com.test", control: "note", value: "one", ifMissing: nil)
         approvals.allow(original)
         precondition(!approvals.contains(original), "A field change must ask again")
-        for (kind, label) in [("press", "Send"), ("press", "Delete"), ("click", "Buy"),
-                              ("returnKey", "Message"), ("confirm", "Continue"), ("shortcut", "Daily routine")] {
+        // Sending, deleting and replacing a text can be allowed for good, by kind: the next one asks nothing, whichever
+        // button and app it is. Money asks every time, and so does what has no name that says what it does.
+        let sending = Step(kind: "press", target: "com.test", control: "Send", value: nil, ifMissing: nil)
+        precondition(sending.asksFirst && sending.canRememberApproval && sending.rememberLabel == "Always allow sending" && !approvals.contains(sending))
+        approvals.allow(sending)
+        precondition(approvals.contains(sending)
+                     && approvals.contains(Step(kind: "press", target: "com.other", control: "AXButton · Send message", value: nil, ifMissing: nil))
+                     && approvals.contains(Step.allowing(["send"], request: "send it")), "Sending allowed for good asked again")
+        precondition(!approvals.contains(Step(kind: "press", target: "com.test", control: "Delete", value: nil, ifMissing: nil))
+                     && !approvals.contains(Step.allowing(["send", "delete"], request: "send it and delete the draft")), "Allowing one kind allowed another")
+        for (kind, label) in [("click", "Buy"), ("returnKey", "Message"), ("confirm", "Continue"), ("shortcut", "Daily routine")] {
             let action = Step(kind: kind, target: "com.test", control: label, value: nil, ifMissing: nil)
             approvals.allow(action)
             precondition(!approvals.contains(action), "An action approval was reused")
         }
+        // A request that asks in its own words to send, delete or buy gets one question before Bob starts on it.
+        precondition(Step.asked(in: "Send an email to Dana saying hello", language: "en-US") == ["send"])
+        precondition(Step.asked(in: "delete the draft, then check out and pay", language: "en-GB") == ["delete", "money"])
+        for request in ["open safari in order to read the news", "put the cheapest one in my basket", "write an email to Dana"] {
+            precondition(Step.asked(in: request, language: "en-US").isEmpty, request + " asked before it started")
+        }
+        precondition(Step.asked(in: "send it", language: "de-DE").isEmpty)
+        let allowing = Step.allowing(["send", "money"], request: "send it and buy one")
+        precondition(allowing.asksFirst && allowing.allowedKinds == ["send", "money"] && !allowing.canRememberApproval
+                     && allowing.approvalQuestion == "Allow sending and buying or paying for this request?", allowing.approvalQuestion)
+        let deleting = Step.allowing(["delete"], request: "delete it")
+        precondition(deleting.canRememberApproval && deleting.rememberLabel == "Always allow deleting"
+                     && deleting.approvalQuestion == "Allow deleting for this request?", deleting.approvalQuestion)
         precondition(!approvals.contains(Step(kind: "set", target: "com.test", control: "note", value: "two", ifMissing: nil)))
         // Looking at an allowed app, moving its view and saving the requested file take no question. Acting does.
         for kind in ["inspect", "look", "readPage", "readWindow", "exportLinks", "scrollDown", "scrollUp", "showMenu"] {
@@ -2564,7 +2646,12 @@ struct StoppedWork {
                      Step(kind: "inbox", target: "outlook", control: nil, value: nil, ifMissing: nil), .visibleOutlook] {
             precondition(step.asksFirst, step.summary + " did not ask")
         }
-        for step in [inWindow("press", "AXButton · New Email"), inWindow("click", "VisibleText · Inbox"), inWindow("set", "AXTextField · Search"),
+        // A tab shows another view, whatever its title says. A long name is a title that only carries such a word,
+        // unless it starts with it.
+        let title = "NVIDIA GPU - Buy NVIDIA GPU with free shipping on AliExpress"
+        precondition(inWindow("press", "AXLink · Delete the conversation with Dana").asksFirst && inWindow("press", "AXLink · Buy it now").asksFirst)
+        for step in [inWindow("press", "AXRadioButton · " + title), inWindow("press", "AXRadioButton · Send"), inWindow("press", "AXLink · " + title),
+                     inWindow("press", "AXButton · New Email"), inWindow("click", "VisibleText · Inbox"), inWindow("set", "AXTextField · Search"),
                      inWindow("add", "AXTextArea · Message body"), inWindow("select", "AXRow · DAK Dev Alerts"),
                      inWindow("returnKey", "AXTextField · Search"), inWindow("returnKey", "AXTable · Message list"),
                      inWindow("tabKey", "AXTextField · To"), inWindow("increment", "AXSlider · Zoom"), inWindow("confirm", "AXButton · Continue")] {
@@ -2574,7 +2661,7 @@ struct StoppedWork {
             precondition(Step.sendsOnReturn(role: role, name: "Search", language: "de"), "Return in another language ran without a question")
         }
         for name in ["File → Move to Bin", "Place Order", "Transfer"] {
-            precondition(Step.commits(name, language: "en-GB"), name + " ran without a question")
+            precondition(Step.commitFamily(name, language: "en-GB") != nil, name + " ran without a question")
         }
         // No model looks at a menu command or at a press from a saved workflow, so a name in another alphabet asks.
         precondition(Step(kind: "menu", target: "com.test", control: "קובץ → שלח", value: nil, ifMissing: nil).asksFirst)
@@ -2681,17 +2768,17 @@ struct StoppedWork {
         let mentioned = await DesktopApp.available(nil, text: "quit terminal and open the calculator", lastApp: nil).named
         precondition(mentioned.contains("Terminal") && mentioned.contains("Calculator"), "An installed app the request names was not found")
         for path in ["File → New Tab", "View → Reload Page", "File → Close Tab", "File → Print…", "Message → Reply", "Edit → Paste", "View → Enter Full Screen"] {
-            precondition(!Step.commits(path, language: "en-US"), path + " asked")
+            precondition(Step.commitFamily(path, language: "en-US") == nil, path + " asked")
         }
         for path in ["Message → Send", "Edit → Delete", "File → Move to Trash", "Finder → Empty Trash…", "History → Clear History…",
                      "File → Revert To → Last Opened", "Store → Buy Now", "File → Publish…"] {
-            precondition(Step.commits(path, language: "en-GB"), path + " did not ask")
+            precondition(Step.commitFamily(path, language: "en-GB") != nil, path + " did not ask")
         }
-        precondition(Step.commits("Ablage → Neuer Tab", language: "de-DE") && Step.commits("File → New Tab", language: nil),
+        precondition(Step.commitFamily("Ablage → Neuer Tab", language: "de-DE") != nil && Step.commitFamily("File → New Tab", language: nil) != nil,
                      "A menu in another language did not ask")
         let chosen = Step(kind: "menu", target: "com.test", control: "Edit → Delete", value: nil, ifMissing: nil)
         precondition(chosen.approvalQuestion == "Choose “Delete” in com.test?" && !chosen.usesWindow && !chosen.repeatable
-                     && !chosen.canRememberApproval, chosen.approvalQuestion)
+                     && chosen.canRememberApproval && chosen.rememberLabel == "Always allow deleting", chosen.approvalQuestion)
         // Pages a browser lists in its History menu share one action and are no commands. Commands that share one
         // dispatcher have shortcuts among them, and a command listed twice keeps its one name.
         func listed(_ path: String, _ action: String, shortcut: Bool = false) -> Desktop.MenuEntry {

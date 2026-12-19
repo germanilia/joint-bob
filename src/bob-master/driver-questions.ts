@@ -23,6 +23,8 @@ export const thresholds = {
   agree: 0.03,    // how far the close-up's place may lie from the first look's, as a share of the picture's longer side
   page: 0.9,      // a page of a website is in front and the request is carried out on that website. Asked with the options in
                   // both orders, and both have to say so: of 84 requests, 39 of the 40 for the website passed and no other one
+  follows: 0.85,  // the words lean on the request before them, so they are read with it and not as a new command. Measured on
+                  // 42 requests: leaning ones gave 0.90 or more in 19 of 20, and ones that stand alone 0.60 or less in 17 of 19
   maxSteps: 6,
 };
 
@@ -309,6 +311,25 @@ export function partQuestions(said: string, next: string) {
       } },
   };
   return { state: { said, next }, questions };
+}
+
+// Asked when the person speaks again after an earlier request of the same conversation. Read alone, "try searching just
+// for Dana" is a search. After "send an email to Danna" it corrects the recipient. `outcome` is what Bob did about the
+// earlier request and how that ended.
+export function followQuestions(earlier: string, outcome: string, words: string) {
+  const scene = "A person talks to an assistant that operates their Mac. `earlier` is what the person asked a moment ago and "
+    + "`outcome` is what the assistant did about it. `words` is what the person says now.";
+  const questions: Record<string, JevQuestion> = {
+    follows: { type: "noul", instructions: scene + " Do `words` lean on the earlier request, so that the assistant cannot carry "
+      + "them out properly without knowing it?",
+      criteria: {
+        true: "`words` correct or complete the earlier request, answer what the assistant asked, tell it to try again, go on or do "
+          + "it differently, or point at something from it with words such as \"that one\", \"it\", \"there\", \"instead\" or \"again\"",
+        false: "`words` are a complete request of their own and make full sense without the earlier one, also when they are about "
+          + "the same app or the same subject",
+      } },
+  };
+  return { state: { earlier, outcome, words }, questions };
 }
 
 // Asked while a page of a website is in front: where the request is carried out. "Search for phone cases" belongs on a

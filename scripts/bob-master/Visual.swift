@@ -60,6 +60,20 @@ struct VisualLabel {
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
 
+    // macOS confirms an app that takes pictures of windows in a dialog of its own, with the first picture and from
+    // time to time after it. This takes one and throws it away: eight dots a side of the desktop with every window
+    // left out. A menu bar app has no window of its own to take, and macOS refuses a picture that names nothing.
+    static func firstPicture() async {
+        guard #available(macOS 14, *), CGPreflightScreenCaptureAccess(),
+              let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
+              let display = content.displays.first else { return }
+        let config = SCStreamConfiguration()
+        config.width = 8
+        config.height = 8
+        let empty = SCContentFilter(display: display, excludingWindows: content.windows)
+        _ = try? await SCScreenshotManager.captureImage(contentFilter: empty, configuration: config)
+    }
+
     static func read(pid: pid_t, frame: CGRect) async throws -> [VisualLabel] {
         let image = try await capture(pid: pid, frame: frame)
         try Task.checkCancellation()
@@ -85,7 +99,8 @@ extension Desktop {
         return CGRect(origin: point, size: extent)
     }
 
-    // Never post global events. Stop if the window, focus or the hit-tested app has changed.
+    // A key goes to the app alone. A click goes through the screen, and only while its place belongs to this window.
+    // Stop if the window, focus or the hit-tested app has changed.
     func sendInput(_ kind: String, window: AXUIElement, element: AXUIElement, visual: VisualLabel?) throws {
         let pid = try processID(window)
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
@@ -96,9 +111,8 @@ extension Desktop {
         let down, up: CGEvent?
         if kind == "click", let visual {
             let point = CGPoint(x: visual.frame.midX, y: visual.frame.midY)
-            var hit: AXUIElement?
-            guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
-                  let hit, try processID(hit) == pid, let owner = try attribute(hit, kAXWindowAttribute), CFEqual(owner, window) else {
+            guard let hit = onScreen(at: point), try processID(hit) == pid, let owner = try attribute(hit, kAXWindowAttribute),
+                  CFEqual(owner, window) else {
                 throw MasterError("That place is covered or has moved. No click was sent.")
             }
             down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)
@@ -114,7 +128,49 @@ extension Desktop {
         try Task.checkCancellation()
         down.flags = []
         up.flags = []
-        down.postToPid(pid)
-        up.postToPid(pid)
+        post(down, to: pid)
+        post(up, to: pid)
+    }
+
+    // Types text as keys, for an editor that says yes to a text change and shows none. The keys go to the app only,
+    // and only while it is in front with this field holding the keyboard focus. One key event carries twenty UTF-16
+    // units at most. A line break is Shift+Return, which no message box takes for "send".
+    func typeText(_ text: String, into element: AXUIElement) async throws {
+        guard try attribute(element, kAXSubroleAttribute) as? String != "AXSecureTextField" else {
+            throw MasterError("Bob types nothing into a password field. That part is yours.")
+        }
+        let pid = try processID(element)
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.15)
+        let source = CGEventSource(stateID: .combinedSessionState)
+        func key(_ code: CGKeyCode, _ flags: CGEventFlags, _ units: [UniChar]) throws {
+            try Task.checkCancellation()
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+                throw MasterError("Bring the target app forward before using mouse or keyboard input.")
+            }
+            guard let focused = try attribute(app, kAXFocusedUIElementAttribute), CFEqual(focused, element) else {
+                throw MasterError("Keyboard focus changed. Bob stopped typing.")
+            }
+            for down in [true, false] {
+                guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else {
+                    throw MasterError("Could not create the requested input.")
+                }
+                event.flags = flags
+                if !units.isEmpty { event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units) }
+                post(event, to: pid)
+            }
+        }
+        for (index, line) in text.components(separatedBy: "\n").enumerated() {
+            if index > 0 { try key(36, .maskShift, []) }
+            var units = Array(line.utf16)
+            while !units.isEmpty {
+                // A character of two units is never cut in half.
+                var count = min(20, units.count)
+                if count < units.count, UTF16.isLeadSurrogate(units[count - 1]) { count -= 1 }
+                try key(0, [], Array(units.prefix(count)))
+                units.removeFirst(count)
+                try await Task.sleep(for: .milliseconds(12))
+            }
+        }
     }
 }

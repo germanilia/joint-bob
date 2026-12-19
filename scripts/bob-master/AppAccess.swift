@@ -42,4 +42,23 @@ extension Desktop {
         }
         return unsafeBitCast(window, to: AXUIElement.self)
     }
+
+    // What is on the screen at a point, whichever app it belongs to.
+    func onScreen(at point: CGPoint) -> AXUIElement? {
+        var hit: AXUIElement?
+        return AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success ? hit : nil
+    }
+
+    // Hands a key to one app, never to the whole session, where it would land wherever the keyboard focus is. A click
+    // goes through the screen to the window at its place: handed to one app it names no window and reaches no view
+    // there (measured on macOS 26, with and without the window fields set). So the caller checks first that the
+    // window at that place is the one it means.
+    func post(_ event: CGEvent, to pid: pid_t) {
+        if [.keyDown, .keyUp].contains(event.type) { event.postToPid(pid) } else { event.post(tap: .cgSessionEventTap) }
+    }
+
+    // A picture of one window of an app. Fails on a Mac that has not allowed Bob to take pictures of windows.
+    func capture(pid: pid_t, frame: CGRect) async throws -> CGImage {
+        try await VisualLabel.capture(pid: pid, frame: frame)
+    }
 }

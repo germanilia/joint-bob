@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.385.0 — 2026-12-20
+
+- Bob Master keeps the conversation. With Jev as the decision provider, words that correct, complete or answer the request before them are worked on together with that request, in the app or on the page it was about: after **Send an email to Dana**, **you misspelled it, try searching just for Dana** corrects the recipient and is no web search. A request that failed stays in the conversation with what Bob had done and why it stopped. The last four requests are kept until you stop Bob or quit it.
+- Bob Master asks before it starts, not in the middle of the work. A request that asks to send, delete or buy something in its own words gets one question before Bob’s first action, such as **Allow sending for this request?**, and every action of that kind in the request then runs without another. **Always allow sending** and **Always allow deleting** stop the question for that kind. Buying and paying are asked about for each request. A browser tab never asks, whatever its title says: a tab with **Buy** in its title used to stop a request in the middle.
+- When an app takes no notice of what Bob Master does through Accessibility, Bob falls back to the keyboard and the mouse. Text a field does not take is typed as keys, after a real click into the field when it takes no focus. The body of a new message in Outlook is such a field. A press that changes nothing gets one real click at the control’s place when a picture shows the window as it was. The click moves the pointer. Bob types nothing into a password field and sends no real click to a control that sends, deletes or pays.
+- A planner that reads pictures also gets a picture of a browser window. macOS confirms an app that takes pictures of windows in a dialog of its own, so Bob takes one small picture when it opens, and that dialog comes then and not in the middle of a request. When Bob cannot take a picture, the decision’s line in **Inbox → Master Bob** says why. Pictures need Screen Recording access from **Bob → Permissions**.
+- In Safari, Bob Master opens a page in the tab it already uses, as in Chrome, Edge and Brave. It used to open a new tab for every page there. Jev is told the website of the page in front in Safari too.
+- A search that goes on to a further instruction, such as **Search for a graphics card and pick one that seems right**, is no longer run as one long web search. Jev searches for the thing itself, and the rest is done on the page that opens. A website counts only when you said its name, and **Open the browser** opens the browser this Mac opens pages in.
+
 ## 2.384.0 — 2026-12-19
 
 - Open **Project knowledge** from the sidebar or project menu to browse rules by topic and review suggested merges and removals. Pinned rules stay protected, and changes require approval.

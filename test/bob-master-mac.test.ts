@@ -27,6 +27,21 @@ function choose({ goal, site, controls, completed }: Snapshot) {
     if (!field?.actions.includes("add")) return { kind: "blocked", reply: "Missing composer" };
     return completed.length ? { kind: "done", reply: "Verified" } : { kind: "add", index: field.index, value: " World" };
   }
+  if (goal.includes("write two lines")) {
+    const field = controls.find(c => c.label === "Unlabeled text area");
+    if (!field?.actions.includes("add")) return { kind: "blocked", reply: "Missing editor" };
+    return completed.length ? { kind: "done", reply: "Verified" } : { kind: "add", index: field.index, value: "First line\nSecond line" };
+  }
+  if (goal.includes("change the tag")) {
+    const field = controls.find(c => c.label === "Tag" && c.actions.includes("set"));
+    if (!field) return { kind: "blocked", reply: "Missing tag field" };
+    return completed.length ? { kind: "done", reply: "Verified" } : { kind: "set", index: field.index, value: "Amber" };
+  }
+  if (goal.includes("open the palette")) {
+    if (controls.some(c => c.label === "Palette open")) return { kind: "done", reply: "Verified" };
+    const button = controls.find(c => c.label === "Palette" && c.actions.includes("press"));
+    return button && !completed.length ? { kind: "press", index: button.index } : { kind: "blocked", reply: "No palette button or it did not open" };
+  }
   if (goal.includes("type a message")) {
     const field = controls.find(c => c.label === "Unlabeled text area");
     if (!field) return { kind: "blocked", reply: "Missing composer" };
