@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.383.0 — 2026-12-19
+
+- Bob Master works inside web pages. With a planning model and Accessibility access it reads the links, buttons and fields of the page in front in Chrome, Edge, Brave or Safari, presses them and types: **Open AliExpress and search for a phone case**, then **Add the first one to my cart**. A website Bob has no rule for opens by name. Bob decides one action at a time and looks at the page after each, for up to thirty actions. On a page whose address says it takes an order, such as /checkout, it asks before every press. It never types a password, a card number or a security code, and at a sign-in form it waits for you. The controls and text of that page go to your planning model. Real sites differ, so watch the first runs.
+- With Jev as the decision provider and a page in front in Chrome, Edge or Brave, Jev is told the name of that page’s website and says whether your request is for that website. **Search for phone cases** in a shop is typed into the shop’s own search, and **Search for the weather** still goes to the web. Of 84 made-up requests, 39 of the 40 for the website were placed there and no other one. Nothing else of the address is sent.
+- In Chrome, Edge and Brave, Bob Master opens a page in the tab it already uses: the tab in front when it shows the same site, shows no page yet, or is the tab Bob opened its last page in. It used to open a new tab for every page unless it had macOS Automation access. A page of yours on another site still gets a tab of its own. In Safari a page opens as before.
+- What you say while Bob Master works inside an app is added to that work. Such words used to cancel the task, so an email asked for in two breaths ended as an empty draft. Bob now goes back to the same app with the earlier request and the new words together, and is told what it already did there. **Okay** or **um** lets the work go on, **no** or **wait** leaves it stopped, and a complete command of its own, such as **Open Notes**, replaces it.
+- When your OpenAI account has no credit left, Bob Master says so and names the billing settings. It used to report that OpenAI Realtime rejected the request.
+
 ## 2.382.0 — 2026-12-19
 
 - Bob Master can plan with **GPT Realtime 2.1 Mini**: choose it in Settings → Bob Master → Planning → OpenAI Realtime (API). It costs less than GPT Realtime 2.1. On our made-up test tasks a decision took the same time and it made more mistakes, so GPT Realtime 2.1 stays the default.

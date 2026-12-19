@@ -184,6 +184,8 @@ test("Realtime WebSocket uses text only, accepts split deltas and stops on cance
       assert.equal(input.content[0].type, "input_text");
       if (input.content[0].text === "cancel") return;
       if (input.content[0].text === "drop") return client.terminate();
+      if (input.content[0].text === "broke") return client.send(JSON.stringify({ type: "error", error: { type: "insufficient_quota", code: "credit_balance_exhausted" } }));
+      if (input.content[0].text === "refused") return client.send(JSON.stringify({ type: "error", error: { type: "invalid_request_error" } }));
       assert.equal(input.content[0].text, "hello");
       for (const delta of ['{"reply":"re', 'ady"}']) client.send(JSON.stringify({ type: "response.function_call_arguments.delta", delta }));
     });
@@ -193,6 +195,9 @@ test("Realtime WebSocket uses text only, accepts split deltas and stops on cance
     await assert.rejects(realtimeAnswer(new WebSocket(url), "cancel", AbortSignal.timeout(100)), /timeout/i);
     // A connection that drops in the middle of an answer fails the request at once, not when its time is up.
     await assert.rejects(realtimeAnswer(new WebSocket(url), "drop", AbortSignal.timeout(5000)), /disconnected/);
+    // An account without credit is named as the cause. Any other refusal points at the secret and the model.
+    await assert.rejects(realtimeAnswer(new WebSocket(url), "broke", AbortSignal.timeout(2000)), /no credits left/);
+    await assert.rejects(realtimeAnswer(new WebSocket(url), "refused", AbortSignal.timeout(2000)), /rejected the request/);
   } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
 });
 
