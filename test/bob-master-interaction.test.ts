@@ -210,16 +210,17 @@ test("a configured verifier receives evidence only after a change and can veto a
   const input = interactionSchema.parse({ ...state, plannerKey: plannerKey(config), completed });
   const done = async () => ({ kind: "done", reply: "Found boats" });
   assert.notEqual(input.plannerKey, state.plannerKey);
-  for (const verdict of [false, undefined]) {
-    await assert.rejects(decideInteraction(config, input, done, undefined, async (provider, question, evidence) => {
-      assert.equal(provider.provider, "jev");
-      assert.match(question, /goal/);
-      assert.match(evidence, /Find/);
-      assert.doesNotMatch(evidence, /plannerKey/);
-      return verdict;
-    }), /verify/);
+  await assert.rejects(decideInteraction(config, input, done, undefined, async (provider, question, evidence) => {
+    assert.equal(provider.provider, "jev");
+    assert.match(question, /goal/);
+    assert.match(evidence, /Find/);
+    assert.doesNotMatch(evidence, /plannerKey/);
+    return false;
+  }), /verify/);
+  // The planner called the goal done from the same evidence, so a decision model that is unsure does not overrule it.
+  for (const verdict of [true, undefined]) {
+    assert.deepEqual(await decideInteraction(config, input, done, undefined, async () => verdict), await done());
   }
-  assert.deepEqual(await decideInteraction(config, input, done, undefined, async () => true), await done());
 });
 
 test("a picture, held text and the steps around it reach the planner, and added text keeps what is there", async () => {
@@ -406,6 +407,14 @@ test("a full saved replay with a verified input and new text still requires posi
   for (const verdict of [false, undefined]) {
     await assert.rejects(decideInteraction(config, input, noModels.plan, undefined, async () => verdict), /verify/);
   }
+  // A picture does not stand in for the check: no planner looked at this replay.
+  await assert.rejects(decideInteraction(config, { ...input, image: "aGVsbG8=" }, noModels.plan, undefined, async () => undefined), /verify/);
+  // As one part of a longer request the replay goes to the planner, which knows what follows.
+  let planned = 0;
+  const part = async () => { planned++; return { kind: "done", reply: "Found boats" }; };
+  const unasked = async () => assert.fail("The decision model was asked to confirm a part of a request");
+  assert.deepEqual(await decideInteraction(config, { ...input, after: ["Work inside Notes"] }, part, undefined, unasked), { kind: "done", reply: "Found boats" });
+  assert.equal(planned, 1);
   const blocked = async () => ({ kind: "blocked", reply: "No result" });
   assert.deepEqual(await decideInteraction(config, { ...input, newVisibleText: [] }, blocked), await blocked());
   assert.deepEqual(await decideInteraction(config, { ...input, replayed: false }, blocked), await blocked());
