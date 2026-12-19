@@ -23,6 +23,35 @@ test("knowledge routes list, accept and dismiss proposals", { timeout: 120_000 }
     assert.deepEqual([empty.status, empty.body.subjects, empty.body.proposals], [200, [], []], "a project without the folder has nothing");
     assert.equal((empty.body as Knowledge & { generalRemovable: boolean }).generalRemovable, false, "a seeded node holds no Joint Bob source");
 
+    const created = await api<{ project: { id: string; path: string } }>(node, auth, "POST", "/projects", { name: "Rule organizer fixture", path: path.join(environment.home, "rule-organizer") });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const scanProject = created.body.project;
+    const scanBase = `/projects/${scanProject.id}/knowledge`;
+    const survivor = addRule(scanProject.path, { subject: "backups", text: "Verify backups before restoring.", evidence: "" });
+    const duplicate = addRule(scanProject.path, { subject: "restores", text: survivor.text, evidence: "" });
+    const pin = (pinned: boolean) => api(node, auth, "POST", `${scanBase}/rules/pin`, { subject: "restores", ruleId: duplicate.id, pinned });
+    type Report = { id: string; days: number; changes: Array<{ id: string; rule: { id: string }; target: { id: string } }> };
+    const scan = await api<Report>(node, auth, "POST", `${scanBase}/scan`, {});
+    assert.equal(scan.status, 200, JSON.stringify(scan.body));
+    assert.equal(scan.body.days, 90);
+    const [change] = scan.body.changes;
+    assert.deepEqual([change.rule.id, change.target.id], [duplicate.id, survivor.id]);
+    assert.ok(existsSync(path.join(knowledgeDirectory(scanProject.path), "restores.md")), "scanning leaves the duplicate in place");
+    const approve = () => api(node, auth, "POST", `${scanBase}/scan/${scan.body.id}/approve`, { changeId: change.id });
+    assert.equal((await pin(true)).status, 200);
+    assert.equal((await approve()).status, 409, "pinning after the scan protects the rule");
+    assert.equal((await api(node, auth, "POST", `${scanBase}/rules/remove`, { scope: "project", subject: "restores", ruleId: duplicate.id })).status, 409);
+    const pinnedScan = await api<Report>(node, auth, "POST", `${scanBase}/scan`, { days: 30 });
+    assert.equal(pinnedScan.status, 200, JSON.stringify(pinnedScan.body));
+    assert.equal(pinnedScan.body.days, 30);
+    assert.deepEqual(pinnedScan.body.changes.map(item => [item.rule.id, item.target.id]), [[survivor.id, duplicate.id]], "a pinned duplicate is the survivor");
+    assert.equal((await pin(false)).status, 200);
+    const rescan = await api<Report>(node, auth, "POST", `${scanBase}/scan`, {});
+    assert.equal((await api(node, auth, "POST", `${scanBase}/scan/${rescan.body.id}/approve`, { changeId: rescan.body.changes[0].id })).status, 200);
+    assert.ok(!existsSync(path.join(knowledgeDirectory(scanProject.path), "restores.md")));
+    assert.equal((await api(node, auth, "POST", `${scanBase}/rules/remove`, { scope: "project", subject: "backups", ruleId: survivor.id })).status, 200);
+    assert.equal((await api(node, auth, "POST", `${scanBase}/scan`, { days: 0 })).status, 400);
+
     writeProposal(project.path, proposal("p1", {}));
     writeProposal(project.path, proposal("p2", { text: "Dismiss me" }));
     writeNote(project.path, { conversationId: "conv-1", updatedAt: new Date().toISOString(), problems: [], dismissed: [] });
@@ -69,6 +98,61 @@ test("knowledge routes list, accept and dismiss proposals", { timeout: 120_000 }
     assert.deepEqual(JSON.parse(readFileSync(path.join(knowledgeDirectory(project.path), "removed-rules.json"), "utf8")), ["wait for the lock before deploying"]);
     assert.equal((await api(node, auth, "POST", `${base}/rules/remove`, { scope: "project", subject: "deploys", ruleId: learned.id })).status, 404);
     assert.equal((await api(node, auth, "POST", `${base}/rules/remove`, { scope: "general", subject: "deploys", ruleId: learned.id })).status, 409, "general rules are removed where Joint Bob's source is");
+  } finally {
+    await stopDevNode(server);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the scan uses observed conversation activity to apply the configured inactivity window", { timeout: 120_000 }, async () => {
+  const { mkdir } = await import("node:fs/promises");
+  const { randomUUID } = await import("node:crypto");
+  const { claudeProjectDir } = await import("../src/session-paths.js");
+  const { openNodeDatabase } = await import("../src/node-database.js");
+  const { save } = await import("../src/settings-store.js");
+  const { systemAiDefaults } = await import("../src/system-ai-config.js");
+  const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-rule-history-"));
+  const environment = await seedDevEnvironment(root, 1);
+  const node = environment.nodes[0];
+  const config = systemAiDefaults();
+  config.operations.knowledge = { harnessId: "claude", provider: "claude", modelId: "sonnet", thinkingLevel: "low" };
+  const db = openNodeDatabase(path.join(node.dataDir, "node.db"));
+  try { save(db, "systemAI", JSON.stringify(config)); }
+  finally { db.close(); }
+  const server = await startDevNode(environment, node, {
+    JOINT_BOB_TEST_ENGINE_LOG: path.join(root, "reviewer.log"),
+    JOINT_BOB_TEST_ENGINE_DETAIL_LOG: path.join(root, "reviewer-detail.log"),
+    JOINT_BOB_TEST_ENGINE_REPLY: '{"used":[{"ruleIndex":0,"messageIndex":1}],"uncertain":[]}',
+  });
+  try {
+    const auth = await signIn(environment, node);
+    const created = await api<{ project: { id: string; path: string } }>(node, auth, "POST", "/projects", { name: "Usage fixture", path: path.join(environment.home, "usage-fixture") });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const project = created.body.project;
+    const rule = addRule(project.path, { subject: "backups", text: "Verify backups before restoring.", evidence: "" }, "2020-01-01");
+    const folder = claudeProjectDir(project.path, path.join(environment.home, ".claude", "projects"));
+    await mkdir(folder, { recursive: true });
+    const day = 86_400_000;
+    const date = (age: number) => new Date(Date.now() - age * day).toISOString();
+    const observed = date(45);
+    for (const [timestamp, answer] of [[observed, "Verified the backup checksum before restoring."], [date(120), "Updated the documentation."]]) {
+      const sessionId = randomUUID();
+      const messages = [["user", "Finish the maintenance task."], ["assistant", answer]].map(([role, text]) => ({
+        type: role, uuid: randomUUID(), timestamp, cwd: project.path, sessionId, message: { role, content: [{ type: "text", text }] },
+      }));
+      writeFileSync(path.join(folder, sessionId + ".jsonl"), messages.map(message => JSON.stringify(message)).join("\n") + "\n");
+    }
+    type Report = { days: number; historyComplete: boolean; rules: Array<{ lastUsed: string }>; changes: Array<{ rule: { id: string }; action: string }> };
+    const base = `/projects/${project.id}/knowledge/scan`;
+    const normal = await api<Report>(node, auth, "POST", base, {});
+    assert.equal(normal.status, 200, JSON.stringify(normal.body));
+    assert.equal(normal.body.historyComplete, true);
+    assert.equal(normal.body.rules[0].lastUsed, observed);
+    assert.deepEqual(normal.body.changes, []);
+    const short = await api<Report>(node, auth, "POST", base, { days: 30 });
+    assert.equal(short.status, 200, JSON.stringify(short.body));
+    assert.deepEqual(short.body.changes.map(change => [change.rule.id, change.action]), [[rule.id, "remove"]], JSON.stringify(short.body));
+    assert.match(readFileSync(path.join(root, "reviewer-detail.log"), "utf8"), /Verified the backup checksum before restoring/);
   } finally {
     await stopDevNode(server);
     await rm(root, { recursive: true, force: true });

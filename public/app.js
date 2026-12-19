@@ -45,6 +45,7 @@ import "./app/teams-view.js";
 import "./app/project-explorer.js";
 import "./app/git-review.js";
 import "./app/activity-overview.js";
+import "./app/organize-rules.js";
 import "./app/api.js";
 import "./app/auth.js";
 import "./app/settings.js";

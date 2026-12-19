@@ -124,7 +124,7 @@ import { recoverAutoResponders } from "./server/auto-respond-recovery.js";
 import { recoverWebhookRuns } from "./server/automation-recovery.js";
 import { resumeQueuedWebhookRuns } from "./server/webhooks.js";
 import { startConversationDigests } from "./server/conversation-digest-runner.js";
-import { startKnowledgeCleanupScheduler } from "./server/knowledge-cleanup.js";
+import { startKnowledgePruneScheduler } from "./server/knowledge-cleanup.js";
 import { startConversationCloseoutScheduler } from "./server/conversation-closeout.js";
 import { startQuickNoteScheduler } from "./server/quick-note-dispatch.js";
 import { resumeTransferredAutomationCleanup, startAutomaticPlans } from "./server/routes/automations.js";
@@ -208,7 +208,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     startDeliveryAlerts();
     startUpdateScheduler();
     startHarnessUpdateScheduler();
-    startKnowledgeCleanupScheduler();
+    startKnowledgePruneScheduler();
     startConversationCloseoutScheduler();
     void loadHarnessVersions().catch((error) => console.warn("Harness versions could not be read", error));
     // An installed node runs a newly installed Pi harness after restarting, once nothing is running.
