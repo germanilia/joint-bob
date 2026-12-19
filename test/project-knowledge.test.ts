@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { readTopic } from "../src/control-center/memory-store.js";
 import {
   KnowledgeError, addRule, deleteProposal, knowledgeDirectory, listProposals, normalizedRuleText, pruneOld, readNotes, readSubject,
   readSubjects, rebuildIndex, removeRule, writeNote, writeProposal,
@@ -17,7 +18,17 @@ const DAY = 24 * 3_600_000;
 test("addRule creates the subject file and the index", () => {
   const root = projectRoot();
   try {
+    const instructions = path.join(root, "AGENTS.md");
+    writeFileSync(instructions, "# Project overview\n\nKeep this project guide.\n");
     addRule(root, { subject: "database-access", description: "How agents reach the project's databases", text: "Use the tunnel on 5433.", evidence: "3 conversations" }, "2026-11-04");
+    const topic = readTopic(knowledgeDirectory(root), "database-access");
+    assert.equal(topic?.description, "How agents reach the project's databases");
+    assert.match(topic?.body ?? "", /Use the tunnel on 5433\./);
+    const guide = readFileSync(instructions, "utf8");
+    assert.ok(guide.startsWith("# Project overview\n\nKeep this project guide.\n"));
+    assert.match(guide, /\[.*?\]\(\.agents\/knowledge\/INDEX\.md\)/);
+    addRule(root, { subject: "tests", text: "Run the unit tests.", evidence: "" });
+    assert.equal(readFileSync(instructions, "utf8"), guide, "later rules reuse the existing link");
     const subject = readSubject(root, "database-access");
     assert.equal(subject?.rules.length, 1);
     assert.equal(subject?.rules[0].text, "Use the tunnel on 5433.");

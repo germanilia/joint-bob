@@ -8,6 +8,7 @@ const PLACES = [
   { id: "projects", label: "Projects", source: "#workspaceProjectsButton" },
   { id: "bob", label: "Bob", source: "#openControlCenterButton", badge: "#openControlCenterButton .control-icon-badge" },
   { id: "automations", label: "Automations", source: "#workspaceAutomationsButton" },
+  { id: "project-knowledge", label: "Project knowledge", source: "#workspaceProjectKnowledgeButton" },
   { id: "costs", label: "Costs", source: ".ws-places > [data-usage-open]" },
   { id: "settings", label: "Settings", source: "#settingsButton" },
 ];
@@ -21,7 +22,7 @@ function countOf(node) {
 function place({ id, label, source, badge }) {
   const button = document.querySelector(source);
   return button && {
-    id, label,
+    id, label, picture: id === "project-knowledge" ? "file" : id,
     badge: badge ? countOf(document.querySelector(badge)) : "",
     active: button.classList.contains("on"),
     run: () => button.click(),
@@ -53,6 +54,6 @@ export function teamDestinations() {
 
 /** Every place, in the column's order. */
 export function navDestinations() {
-  const [home, inbox, projects, bob, automations, costs, settings] = PLACES.map(place);
-  return [home, inbox, projects, bob, automations, ...tabPlaces(), costs, settings].filter(Boolean);
+  const [home, inbox, projects, bob, automations, knowledge, costs, settings] = PLACES.map(place);
+  return [home, inbox, projects, bob, automations, ...tabPlaces(), knowledge, costs, settings].filter(Boolean);
 }

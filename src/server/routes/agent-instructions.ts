@@ -1,10 +1,11 @@
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 import type { Request, Response } from "express";
 import { z } from "zod";
 import { getClusterNode } from "../../cluster.js";
 import { ABSENT_VERSION, INSTRUCTIONS_LIMIT, InstructionsConflict, instructionsVersion, readGlobalInstructions, readOptionalText, saveGlobalInstructions, writeTextAtomically } from "../../global-instructions.js";
+import { knowledgeDirectory, linkProjectKnowledgeIndex } from "../../project-knowledge.js";
 import { projectInstructionFile, projectInstructionSources } from "../../project-folder-resources.js";
 import { getProjectWorktree } from "../../project-worktrees.js";
 import { getProject } from "../../store.js";
@@ -55,7 +56,6 @@ async function projectInstructions(projectId: string, where: Where) {
 async function saveProjectInstructions(projectId: string, where: Where, update: Update) {
   const { project, root } = await instructionsRoot(projectId, where);
   await assertProjectEditable(project);
-  if (Buffer.byteLength(update.content) > INSTRUCTIONS_LIMIT) throw new RangeError("AGENTS.md is too large");
   const current = projectInstructionFile(root);
   if (instructionsVersion(current ? readOptionalText(current) : undefined) !== update.version) {
     throw new InstructionsConflict(update.version === ABSENT_VERSION ? "The project got an AGENTS.md since this was opened" : `${path.basename(current ?? "AGENTS.md")} changed since it was opened`);
@@ -63,9 +63,14 @@ async function saveProjectInstructions(projectId: string, where: Where, update: 
   // A linked file is written where it points, which must still be inside the project.
   const target = current ? realpathSync(current) : path.join(root, "AGENTS.md");
   if (!target.startsWith(root + path.sep)) throw new ProjectFileError(403, "The instructions file points outside the project");
-  writeTextAtomically(target, update.content);
+  const name = path.basename(current ?? target);
+  const content = name === "AGENTS.md" && existsSync(path.join(knowledgeDirectory(root), "INDEX.md"))
+    ? linkProjectKnowledgeIndex(update.content)
+    : update.content;
+  if (Buffer.byteLength(content) > INSTRUCTIONS_LIMIT) throw new RangeError("AGENTS.md is too large");
+  writeTextAtomically(target, content);
   instructionsChanged();
-  return { path: path.basename(current ?? target), version: instructionsVersion(update.content) };
+  return { path: name, version: instructionsVersion(content) };
 }
 
 function where(request: Request): Where {

@@ -226,6 +226,7 @@ function syncView() {
   syncMenuLayout();
   context.replaceChildren();
   if (view === "projects") proxyAction("New project", elements.newProjectButton, "folder");
+  if (view === "projects" || view === "sessions") proxyAction("Project knowledge", document.querySelector("#workspaceProjectKnowledgeButton"), "file");
   if (view === "sessions") {
     const rowMenu = document.querySelector(`[data-project-id="${CSS.escape(state.activeProjectId || "")}"] [data-testid="project-menu-button"]`);
     if (rowMenu) proxyAction("Project actions", rowMenu, "sliders");

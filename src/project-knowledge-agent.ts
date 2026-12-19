@@ -15,9 +15,12 @@ A project may keep rules learned from earlier conversations in \`.agents/knowled
 - \`INDEX.md\` lists the subjects. One file per subject, \`<subject>.md\` (a short kebab-case slug), holds its rules in this format:
 
 \`\`\`markdown
-# database-access
+---
+name: database-access
+description: How agents reach the project's databases.
+---
 
-How agents reach the project's databases.
+# database-access
 
 ## r-k3Jd9
 

@@ -1,7 +1,8 @@
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { customAlphabet } from "nanoid";
-import { writeTextAtomically } from "./global-instructions.js";
+import { parseTopic, readTopicText, topicText, TOPIC_NAME, writeTopicText } from "./control-center/memory-store.js";
+import { readOptionalText, writeTextAtomically } from "./global-instructions.js";
 
 /**
  * A project's knowledge base: rules agents learned, grouped by subject, in `.agents/knowledge/`
@@ -27,7 +28,7 @@ export class KnowledgeError extends Error {
   }
 }
 
-const SLUG = /^[a-z0-9][a-z0-9-]{0,59}$/;
+const SLUG = TOPIC_NAME;
 const FILE_ID = /^[A-Za-z0-9_-]{1,120}$/;
 const INDEX = "INDEX.md";
 const LOG = "CLEANUP-LOG.md";
@@ -58,10 +59,10 @@ export function knowledgeDirectory(root: string): string {
 }
 
 /** A folder of subject files and the index derived from them. */
-export interface KnowledgeShelf { directory: string; title: string; intro: string }
+export interface KnowledgeShelf { directory: string; title: string; intro: string; projectRoot?: string }
 
 export function projectShelf(root: string): KnowledgeShelf {
-  return { directory: knowledgeDirectory(root), title: "Project knowledge", intro: "Rules agents learned in this project. Read a subject's file when the task touches it." };
+  return { directory: knowledgeDirectory(root), projectRoot: root, title: "Project knowledge", intro: "Rules agents learned in this project. Read a subject's file when the task touches it." };
 }
 
 export function isKnowledgeSlug(value: string): boolean {
@@ -82,12 +83,9 @@ export function normalizedRuleText(text: string): string {
   return text.toLowerCase().replace(/\s+/g, " ").trim().replace(/[.!?;:,\s]+$/, "");
 }
 
-function subjectFile(directory: string, slug: string): string {
-  return path.join(directory, `${slugged(slug)}.md`);
-}
-
 function parseSubject(slug: string, content: string): KnowledgeSubject {
-  const lines = content.split("\n");
+  const topic = parseTopic(slug, content);
+  const lines = topic.body.split("\n");
   const firstRule = lines.findIndex((line) => /^## \S/.test(line));
   const header = (firstRule < 0 ? lines : lines.slice(0, firstRule)).filter((line) => line.trim() && !line.startsWith("#"));
   const rules: KnowledgeRule[] = [];
@@ -112,7 +110,7 @@ function parseSubject(slug: string, content: string): KnowledgeSubject {
     }
     finish();
   }
-  return { slug, description: header.join(" ").trim(), rules: rules.filter((rule) => rule.text) };
+  return { slug, description: topic.description || header.join(" ").trim(), rules: rules.filter((rule) => rule.text) };
 }
 
 function renderSubject(subject: KnowledgeSubject): string {
@@ -120,7 +118,10 @@ function renderSubject(subject: KnowledgeSubject): string {
     `## ${rule.id}`, ...(rule.pinned ? ["<!-- pinned -->"] : []), "", rule.text, "",
     `Evidence: ${rule.evidence}${rule.added ? ` · Added ${rule.added}` : ""}`.trimEnd(), "",
   ].join("\n"));
-  return [`# ${subject.slug}`, "", ...(subject.description ? [subject.description, ""] : []), ...rules].join("\n").trimEnd() + "\n";
+  return topicText({
+    name: subject.slug, description: subject.description.replace(/\s+/g, " ").trim(),
+    body: [`# ${subject.slug}`, "", ...rules].join("\n").trimEnd(), project: null,
+  });
 }
 
 function jsonFiles(directory: string): string[] {
@@ -141,10 +142,8 @@ export function readSubject(root: string, slug: string): KnowledgeSubject | null
 }
 
 function readSubjectIn(directory: string, slug: string): KnowledgeSubject | null {
-  const base = path.resolve(directory);
-  const file = path.resolve(subjectFile(directory, slug));
-  if (!file.startsWith(`${base}${path.sep}`)) throw new KnowledgeError(400, "Invalid knowledge subject");
-  return existsSync(file) ? parseSubject(slug, readFileSync(file, "utf8")) : null;
+  const content = readTopicText(directory, slugged(slug));
+  return content === null ? null : parseSubject(slug, content);
 }
 
 export function readSubjects(root: string): KnowledgeSubject[] {
@@ -157,18 +156,67 @@ export function readSubjectsIn(directory: string): KnowledgeSubject[] {
     .filter((name) => name.endsWith(".md") && SLUG.test(name.slice(0, -3)) && statSync(path.join(directory, name)).isFile())
     .map((name) => name.slice(0, -3))
     .sort()
-    .map((slug) => parseSubject(slug, readFileSync(path.join(directory, `${slug}.md`), "utf8")));
+    .map((slug) => readSubjectIn(directory, slug))
+    .filter((subject) => subject !== null);
+}
+
+const GUIDE_INDEX = ".agents/knowledge/INDEX.md";
+
+export function linkProjectKnowledgeIndex(content: string): string {
+  if (content.includes(GUIDE_INDEX)) return content;
+  const separator = !content || content.endsWith("\n\n") ? "" : content.endsWith("\n") ? "\n" : "\n\n";
+  return `${content}${separator}## Project knowledge\n\nRead the [knowledge index](${GUIDE_INDEX}) and open the topics that apply to the task.\n`;
+}
+
+function projectGuidePath(root: string): string | null {
+  const guide = path.join(root, "AGENTS.md");
+  if (!lstatSync(guide, { throwIfNoEntry: false })?.isSymbolicLink()) return guide;
+  if (!existsSync(guide)) return null;
+  const target = realpathSync(guide);
+  return target.startsWith(realpathSync(root) + path.sep) ? target : null;
+}
+
+export function projectGuideHasIndex(root: string): boolean {
+  const guide = projectGuidePath(root);
+  return guide !== null && Boolean(readOptionalText(guide)?.includes(GUIDE_INDEX));
+}
+
+/** Add the index pointer once, preserving the project's existing guide and prose. */
+function maintainProjectGuide(root: string, projectName = path.basename(root)): void {
+  const guide = projectGuidePath(root);
+  if (guide === null) return;
+  const existing = readOptionalText(guide);
+  if (existing?.includes(GUIDE_INDEX)) return;
+  const overview = existing?.trim() ? existing : [
+    "# Project overview", "", `Project: ${projectName.replace(/\s+/g, " ")}.`,
+    ...(existsSync(path.join(root, "README.md")) ? ["", "See [README.md](README.md) for the project overview and setup."] : []),
+  ].join("\n");
+  writeTextAtomically(guide, linkProjectKnowledgeIndex(overview));
 }
 
 /** The index is derived from the subject files, so a hand-edited or broken one heals on the next write. */
-export function rebuildIndex(root: string): void {
+export function rebuildIndex(root: string, projectName?: string): void {
   rebuildIndexIn(projectShelf(root));
+  maintainProjectGuide(root, projectName);
 }
 
 function rebuildIndexIn(shelf: KnowledgeShelf): void {
   const subjects = readSubjectsIn(shelf.directory).filter((subject) => subject.rules.length);
   const lines = subjects.map((subject) => `- [${subject.slug}](${subject.slug}.md) — ${subject.description || subject.slug} (${subject.rules.length} ${subject.rules.length === 1 ? "rule" : "rules"})`);
   writeTextAtomically(path.join(shelf.directory, INDEX), [`# ${shelf.title}`, "", shelf.intro, "", ...lines].join("\n") + "\n");
+}
+
+function saveSubject(shelf: KnowledgeShelf, subject: KnowledgeSubject): void {
+  // Project files keep the permissions of normal project content. Teams files use the private default.
+  writeTopicText(shelf.directory, subject.slug, subject.rules.length ? renderSubject(subject) : null, { directory: 0o777, file: 0o666 });
+  rebuildIndexIn(shelf);
+  if (!shelf.projectRoot) return;
+  try { maintainProjectGuide(shelf.projectRoot); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "EACCES" && code !== "EPERM" && code !== "EROFS") throw error;
+    console.warn(`Could not update the project knowledge link in AGENTS.md for ${shelf.projectRoot}`, error);
+  }
 }
 
 export function addRule(root: string, input: { subject: string; description?: string; text: string; evidence: string }, today = new Date().toISOString().slice(0, 10)): KnowledgeRule {
@@ -182,8 +230,7 @@ export function addRuleIn(shelf: KnowledgeShelf, input: { subject: string; descr
   const subject: KnowledgeSubject = existing ?? { slug, description: input.description?.trim() ?? "", rules: [] };
   if (existing && !existing.description && input.description?.trim()) subject.description = input.description.trim();
   subject.rules.push(rule);
-  writeTextAtomically(subjectFile(shelf.directory, slug), renderSubject(subject));
-  rebuildIndexIn(shelf);
+  saveSubject(shelf, subject);
   return rule;
 }
 
@@ -193,7 +240,7 @@ export function editRule(root: string, slug: string, ruleId: string, text: strin
   const rule = subject?.rules.find((entry) => entry.id === ruleId);
   if (!subject || !rule) return null;
   rule.text = text;
-  writeTextAtomically(subjectFile(shelf.directory, slug), renderSubject(subject));
+  saveSubject(shelf, subject);
   return rule;
 }
 
@@ -203,7 +250,7 @@ export function setRulePinned(root: string, slug: string, ruleId: string, pinned
   if (!subject || !rule) throw new KnowledgeError(404, "Rule not found");
   if (Boolean(rule.pinned) === pinned) return;
   rule.pinned = pinned;
-  writeTextAtomically(subjectFile(knowledgeDirectory(root), slug), renderSubject(subject));
+  saveSubject(projectShelf(root), subject);
 }
 
 export function removeRule(root: string, slug: string, ruleId: string): boolean {
@@ -217,9 +264,7 @@ function removeRuleIn(shelf: KnowledgeShelf, slug: string, ruleId: string): Know
   if (!subject || !removed) return null;
   if (removed.pinned) throw new KnowledgeError(409, "Unpin this rule before removing it");
   subject.rules = subject.rules.filter((rule) => rule.id !== ruleId);
-  if (subject.rules.length) writeTextAtomically(subjectFile(shelf.directory, slug), renderSubject(subject));
-  else rmSync(subjectFile(shelf.directory, slug), { force: true });
-  rebuildIndexIn(shelf);
+  saveSubject(shelf, subject);
   return removed;
 }
 

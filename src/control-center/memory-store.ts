@@ -91,13 +91,16 @@ function topicFile(root: string, name: string): string {
   return resolved;
 }
 
-function writeAtomically(root: string, file: string, content: string): void {
+type FileModes = { directory: number; file: number };
+const privateModes: FileModes = { directory: 0o700, file: 0o600 };
+
+function writeAtomically(root: string, file: string, content: string, modes = privateModes): void {
   const base = path.resolve(root);
   const target = path.resolve(file);
   if (!target.startsWith(`${base}${path.sep}`)) throw new Error("Invalid memory file path");
-  mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+  mkdirSync(path.dirname(target), { recursive: true, mode: modes.directory });
   const temporary = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
-  try { writeFileSync(temporary, content, { flag: "wx", mode: 0o600 }); renameSync(temporary, target); }
+  try { writeFileSync(temporary, content, { flag: "wx", mode: modes.file }); renameSync(temporary, target); }
   finally { rmSync(temporary, { force: true }); }
 }
 
@@ -145,13 +148,17 @@ export function indexText(topics: Array<{ name: string; description: string }>):
   return `# Bob's memory\n\n${lines.join("\n")}${lines.length ? "\n" : ""}`;
 }
 
+/** Writes a topic file using the storage format shared with Teams and project knowledge. */
+export function writeTopicText(root: string, name: string, text: string | null, modes?: FileModes): void {
+  const file = topicFile(root, name);
+  if (text === null) rmSync(file, { force: true });
+  else writeAtomically(root, file, text, modes);
+}
+
 /** Writes or removes one topic file and rebuilds the index. Used directly when a topic arrives from another machine. */
 export function applyTopicText(root: string, name: string, text: string | null): void {
-  const base = path.resolve(root);
-  const file = topicFile(base, name);
-  if (!file.startsWith(`${base}${path.sep}`)) throw new Error("Invalid memory topic path");
-  if (text === null) rmSync(file, { force: true }); else writeAtomically(base, file, text);
-  rebuildIndex(base);
+  writeTopicText(root, name, text);
+  rebuildIndex(root);
 }
 
 const appliedListeners = new Set<(accountId: string, name: string, text: string | null) => void>();
