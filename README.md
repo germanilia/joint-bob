@@ -466,7 +466,7 @@ If Bob pauses before a page read, choose **Open Accessibility**. Enable **Bob Ma
 
 For a ranked list, try **Search YouTube for cat videos and export the ten most viewed videos to Excel with links and view counts**. Bob requests YouTube’s view-count sort and ranks the video links with readable counts on the loaded results page. These are displayed figures such as 1.2M. Check the titles in the saved file. Bob stops if too few results have counts.
 
-Try **Open the browser and search for videos about pottery and create an Excel list for me with those videos**. Bob identifies the installed app in the output instructions. If the phrasing is unclear, the planner can extract search terms and a quantity from your words. Bob builds the search URL and checks the destination on your Mac.
+Try **Open the browser and search for videos about pottery and create an Excel list for me with those videos**. Bob identifies the installed app in the output instructions. When your words seem to name several apps, the one you name as the place is used: in **Put them into an Excel sheet with the view counter**, that is Excel. If the phrasing is unclear, the planner can extract search terms and a quantity from your words. Bob builds the search URL and checks the destination on your Mac.
 
 Paste with **Command-V** or the clipboard button. After a search and export, name the run and choose **Save workflow**. For example, save it as **Research** and type **Run Research with watercolor painting**. Bob runs a new search with the saved destination and count. With Jev or Laya selected, Bob shares result titles with that decision provider to choose the links. Bob saves the file without asking and names it in its reply.
 

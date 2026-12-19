@@ -632,6 +632,17 @@ function namedDestinations(phrase: string, apps: z.infer<typeof desktopAppsSchem
   const request = words(phrase);
   const candidates = apps.filter(app => !app.browser);
   const exact = candidates.filter(app => appNames(app.name).some(name => request.includes(words(name))));
+  if (exact.length > 1) {
+    // The last word of an app's name can be an everyday word: "the view counter" does not name Desk View. Of
+    // several names, the ones said as a place win: "into an Excel sheet", "to Numbers", "in Tables or Excel".
+    let marked = request;
+    for (const [index, app] of exact.entries()) {
+      for (const name of appNames(app.name)) marked = marked.replaceAll(words(name), " @" + index + " ");
+    }
+    const article = "(?: (?:a|an|the|my))?";
+    const placed = exact.filter((_, index) => new RegExp(" (?:in|into|inside|using|to|on)" + article + "(?: new)?(?: @\\d+ (?:or|and)" + article + ")* @" + index + " ").test(marked));
+    if (placed.length) return placed;
+  }
   if (exact.length || compactLetters(request) === request) return exact;
   return candidates.filter(app => appNames(app.name).some(name => {
     const compact = compactLetters(name);

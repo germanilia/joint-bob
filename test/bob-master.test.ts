@@ -394,6 +394,31 @@ test("one request binds a clean search, count and installed export app before an
   assert.match((await resolveMasterRequest(goal, blocked, [], noModels, undefined, prior, [other])).reply!, /app|access/i);
 });
 
+test("of several apps a request seems to name, the one named as the place for the links is used", async () => {
+  const excel = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
+  const notes = { id: "com.apple.Notes", name: "Notes", active: false };
+  const numbers = { id: "com.apple.iWork.Numbers", name: "Numbers", active: false };
+  // "View" is the last word of this app's name and an everyday word.
+  const deskView = { id: "com.apple.DeskView", name: "Desk View", active: false };
+  const shown = { kind: "browser", browser: "chrome", target: "https://www.youtube.com/results?search_query=foxes" } as const;
+  const apps = [deskView, excel, notes, numbers];
+  for (const [text, target] of [
+    ["take the first 10 links and put them into an Excel spreadsheet and I want to see the view counter and age as well", excel.id],
+    ["Save the top five results to Numbers, including the view count", numbers.id],
+    ["Put a list of the first ten links in Notes with the view count", notes.id],
+    ["put the 10 top links in excel spreadsheet with view count", excel.id],
+  ] as const) {
+    const output = (await resolveMasterRequest(text, withModels, [], noModels, undefined, shown, apps)).steps?.at(-1);
+    assert.ok(output?.kind === "exportLinks" && output.target === target, text + " → " + JSON.stringify(output));
+  }
+  const first = (await resolveMasterRequest("take the first 10 links and put them into an Excel spreadsheet and I want to see the view counter and age as well",
+    withModels, [], noModels, undefined, shown, apps)).steps;
+  assert.ok(first?.length === 1 && first[0].kind === "exportLinks" && first[0].limit === 10 && first[0].includeViews === true);
+  // Two places are still a question for the person.
+  assert.equal((await resolveMasterRequest("Put the first ten links in Excel and in Numbers", withModels, [], noModels, undefined, shown, apps)).reply,
+    "Name one app to open the table.");
+});
+
 test("typed export handles repeated letters and a unique dropped letter in a count", async () => {
   const excel = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
   const tables = { id: "org.example.Tables", name: "Tables", active: false };
