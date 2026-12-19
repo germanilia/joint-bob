@@ -251,8 +251,17 @@ export async function loadBobMasterSettings() {
   planner.load(settings.planner);
   decision.load(settings.decision);
   for (const id of ["voice", "language"]) field(id).value = settings[id];
+  const listening = field("voice-secret");
+  listening.replaceChildren(new Option(realtimeAccounts.length ? "Choose a saved secret" : "Add an OpenAI key in Settings → Secrets", ""),
+    ...realtimeAccounts.map(account => new Option(account.label, account.id)));
+  if (settings.voiceSecretAccountId && !realtimeAccounts.some(account => account.id === settings.voiceSecretAccountId)) {
+    listening.add(new Option("Saved secret unavailable", settings.voiceSecretAccountId));
+  }
+  listening.value = settings.voiceSecretAccountId ?? "";
+  showVoiceSecret();
   field("speak").checked = settings.speak;
   field("read-inbox").checked = settings.readInbox;
+  field("sight").checked = settings.sight;
   field("learn-flows").checked = settings.learnFlows;
   void showFlows();
   for (const id of ["show", "mute", "kill"]) field(id).value = settings.shortcuts[id];
@@ -275,12 +284,23 @@ field("open").addEventListener("click", async () => {
   finally { button.disabled = false; }
 });
 
+// Listening through OpenAI needs one of the saved OpenAI keys.
+function showVoiceSecret() {
+  const live = field("voice").value === "openai-live";
+  field("voice-secret").closest("label").hidden = !live;
+  field("voice-hint").hidden = !live;
+}
+field("voice").addEventListener("change", showVoiceSecret);
+
 function requestBody() {
+  const listening = field("voice").value === "openai-live" && field("voice-secret").value;
   return {
     planner: planner.get(), decision: decision.get(),
+    ...(listening ? { voiceSecretAccountId: listening } : {}),
     voice: field("voice").value, language: field("language").value.trim(), speak: field("speak").checked, readInbox: field("read-inbox").checked,
     shortcuts: Object.fromEntries(["show", "mute", "kill"].map(id => [id, field(id).value.trim().toLowerCase()])),
     learnFlows: field("learn-flows").checked,
+    sight: field("sight").checked,
     allowAllApps: field("all-apps").checked,
     allowedApps: field("allowed-apps").value.split(/[\n,]/).map(id => id.trim()).filter(Boolean),
     workflows: JSON.parse(field("workflows").value || "[]"),

@@ -86,6 +86,20 @@ async function send(input: object, flags: string[] = [], env: Record<string, str
   return JSON.parse(output);
 }
 
+test("the companion CLI leaves once it has answered, whatever it still holds open", { timeout: 30_000 }, async () => {
+  // A connection opened ahead of a request that never used it kept the process alive. A timer stands in for it.
+  const child = spawn(process.execPath, ["--import", "data:text/javascript,setInterval(()=>{},1e9)", "--import", "tsx", "src/bob-master/cli.ts"], {
+    env: { ...process.env, JOINT_BOB_DATA_DIR: resolveDataDirectory() },
+  });
+  try {
+    const done = once(child, "exit");
+    child.stdin.end(JSON.stringify({ op: "config" }));
+    const output = await text(child.stdout);
+    assert.equal((await done)[0], 0, await text(child.stderr));
+    assert.ok(JSON.parse(output).config);
+  } finally { child.kill(); }
+});
+
 test("companion CLI routes a new app through a loopback model and stops on revocation", async () => {
   let calls = 0;
   const server = createServer(async (req, res) => {
@@ -208,6 +222,62 @@ test("a configured verifier receives evidence only after a change and can veto a
   assert.deepEqual(await decideInteraction(config, input, done, undefined, async () => true), await done());
 });
 
+test("a picture, held text and the steps around it reach the planner, and added text keeps what is there", async () => {
+  const draft = interactionSchema.parse({
+    ...state, image: "aGVsbG8=", holding: "Dogs\nhttps://example.org/dogs", before: ["Took 1 links from the page."], after: ["Work inside Notes"],
+    controls: [{ role: "AXTextArea", label: "Message body", actions: ["set", "add"] }],
+  });
+  let seen = "", picture: string | undefined;
+  const added = await decideInteraction(settings, draft, async (_config, prompt, _signal, _stream, _onStep, image) => {
+    seen = prompt;
+    picture = image;
+    return { kind: "add", index: 0, value: "Links:\n{{holding}}" };
+  });
+  assert.deepEqual(added, { kind: "add", index: 0, value: "Links:\nDogs\nhttps://example.org/dogs" });
+  // Held text goes in as it is, also where it reads like a pattern of a text replacement.
+  const priced = interactionSchema.parse({ ...draft, holding: "Costs $& and $$5" });
+  assert.deepEqual(await decideInteraction(settings, priced, async () => ({ kind: "add", index: 0, value: "{{holding}}" })),
+    { kind: "add", index: 0, value: "Costs $& and $$5" });
+  assert.equal(picture, "aGVsbG8=");
+  assert.match(seen, /The picture shows this window/);
+  assert.match(seen, /"before":\["Took 1 links from the page\."\]/);
+  assert.match(seen, /"after":\["Work inside Notes"\]/);
+  assert.match(seen, /"holding":"Dogs\\nhttps:\/\/example\.org\/dogs"/);
+  assert.doesNotMatch(seen, /aGVsbG8=/);
+  // A window without a picture or held text gets neither instruction.
+  await decideInteraction(settings, state, async (_config, prompt, _signal, _stream, _onStep, image) => {
+    assert.equal(image, undefined);
+    assert.doesNotMatch(prompt, /The picture shows|\{\{holding\}\}/);
+    return { kind: "set", index: 0, value: "boats" };
+  });
+  // The planner can mark a press that cannot be taken back, so Bob asks first whatever the control is called.
+  const press = interactionSchema.parse({ ...state, controls: [{ role: "AXButton", label: "Arrow", actions: ["press"] }] });
+  assert.deepEqual(await decideInteraction(settings, press, async (_config, prompt) => {
+    assert.match(prompt, /"irreversible":true/);
+    return { kind: "press", index: 0, irreversible: true };
+  }), { kind: "press", index: 0, irreversible: true });
+  // The text of a window is collected once, and adding needs its text and a control that offers it.
+  assert.deepEqual(await decideInteraction(settings, draft, async () => ({ kind: "collect" })), { kind: "collect" });
+  const collected = interactionSchema.parse({ ...draft, completed: [{ kind: "collect", label: "Window text", changed: true }] });
+  await assert.rejects(decideInteraction(settings, collected, async () => ({ kind: "collect" })), /same text twice/);
+  await assert.rejects(decideInteraction(settings, draft, async () => ({ kind: "add", index: 0 })), /unsupported action/);
+  await assert.rejects(decideInteraction(settings, state, async () => ({ kind: "add", index: 0, value: "boats" })), /cannot perform/);
+  // One window shows only its own part of a request that goes on elsewhere, and a planner that saw the window judged
+  // the result itself. Neither waits for Jev to confirm the whole request.
+  const config = masterSettingsSchema.parse({ ...settings, decision: { provider: "jev" } });
+  const done = async () => ({ kind: "done", reply: "Collected the note" });
+  const part = { ...state, plannerKey: plannerKey(config), completed: [{ kind: "collect", label: "Window text", changed: true }] };
+  const unasked = async () => assert.fail("Jev was asked to confirm a part of a request");
+  assert.deepEqual(await decideInteraction(config, interactionSchema.parse({ ...part, after: ["Work inside Notes"] }), done, undefined, unasked), await done());
+  assert.deepEqual(await decideInteraction(config, interactionSchema.parse({ ...part, image: "aGVsbG8=" }), done, undefined, unasked), await done());
+  await assert.rejects(decideInteraction(config, interactionSchema.parse(part), done, undefined, async () => false), /verify/);
+});
+
+test("listening through OpenAI needs a saved secret", () => {
+  assert.equal(masterSettingsSchema.safeParse({ voice: "openai-live" }).success, false);
+  assert.equal(masterSettingsSchema.parse({ voice: "openai-live", voiceSecretAccountId: "account-1" }).voiceSecretAccountId, "account-1");
+});
+
 test("saved routes preserve exact controls and parameterize the learned field without storing its value", async () => {
   const route = [{ kind: "set", role: "AXTextField", label: "Find" }, { kind: "confirm", role: "AXTextField", label: "Find" }];
   const learned = { ...step, value: "boats", route };
@@ -216,6 +286,9 @@ test("saved routes preserve exact controls and parameterize the learned field wi
   const again = await resolveMasterRequest("run art search with rivers", config, [], noModels);
   assert.deepEqual(again.steps, [{ ...learned, goal: "Search for rivers in Sketch Book", value: "rivers" }]);
   assert.throws(() => rememberMasterWorkflow(settings, "bad", [{ ...learned, route: [{ ...route[0], kind: "shell" }] }]));
+  // The planner's mark stays with the route, so a replay asks again before a press that cannot be taken back.
+  const marked = [{ ...route[0], irreversible: false }, { kind: "press", role: "AXButton", label: "Arrow up", irreversible: true }];
+  assert.match(JSON.stringify(rememberMasterWorkflow(settings, "art post", [{ ...learned, route: marked }]).workflows), /"label":"Arrow up","irreversible":true/);
   const planned = await resolveMasterRequest("find a boat", settings, [], { ...noModels, plan: async () => ({ steps: [learned] }) });
   assert.deepEqual(planned.steps, [{ ...step, goal: "find a boat" }]);
 });

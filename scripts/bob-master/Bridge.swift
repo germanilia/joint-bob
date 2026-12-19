@@ -12,6 +12,10 @@ struct MasterConfig: Decodable {
     let speak, readInbox: Bool
     // Jev decides the standard Mac actions, so a request can be read ahead of the pause.
     let jev: Bool?
+    // The person lets Jev look at a picture of the window Bob works in.
+    let sight: Bool?
+    // The planner reads a picture of the window with each decision.
+    let pictures: Bool?
 }
 
 struct MasterResponse: Decodable {
@@ -25,6 +29,8 @@ struct MasterResponse: Decodable {
     let config: MasterConfig?
     // The rules that read the request, in order. The last one answered it.
     let route: [String]?
+    // Where Jev sees a control in a picture of the window.
+    let place: Sight.Place?
 }
 
 // One thing that happened to a request, for the flow view in Joint Bob.
@@ -159,11 +165,18 @@ struct MasterRequest: Encodable {
     var front: String? = nil
     var named: [String]? = nil
     var systemApps: [SystemApp]? = nil
+    // The apps that are open and that Bob can work inside, for the planning model.
+    var open: [DesktopApp]? = nil
     // A probe that can wait a moment for Jev. Only a whole plan counts, and nothing starts early.
     var ahead: Bool? = nil
     // Asked in the middle of a sentence: the words that follow `text`. Its plan counts only once Jev is sure the
     // person has gone on to a further instruction.
     var rest: String? = nil
+    // A picture of the window Bob works in, a PNG in base64, for Jev to find the control `wanted` describes in it.
+    // A close-up comes with the first look.
+    var wanted: String? = nil
+    var image: String? = nil
+    var first: Sight.FirstLook? = nil
 }
 
 struct MasterError: LocalizedError {
@@ -238,10 +251,10 @@ struct MasterError: LocalizedError {
         let rulesOnly = value.probe == true && value.ahead != true
         var ready: Worker?
         if rulesOnly { (ready, rulesWorker) = (rulesWorker, nil) }
-        else if ["plan", "interact", "config"].contains(value.op) { (ready, modelWorker) = (modelWorker, nil) }
+        else if ["plan", "interact", "config", "locate"].contains(value.op) { (ready, modelWorker) = (modelWorker, nil) }
         let worker = try ready.flatMap { $0.process.isRunning ? $0 : nil } ?? start()
-        // The request that follows a probe finds its worker ready.
-        if value.probe == true { try prepare() }
+        // The request that follows a probe finds its worker ready, and so does the one that follows a look at a window.
+        if value.probe == true || value.op == "locate" { try prepare() }
         let process = worker.process, input = worker.input, output = worker.output, prefix = worker.prefix
         let encoded = try JSONEncoder().encode(value)
         return try await withTaskCancellationHandler {
@@ -253,7 +266,7 @@ struct MasterError: LocalizedError {
                 else { stream.continuation.yield(chunk) }
             }
             let deadline = Task {
-                do { try await Task.sleep(for: .seconds(value.op == "plan" ? 14 : ["interact", "readPage", "selectLinks"].contains(value.op) ? 30 : 8)) }
+                do { try await Task.sleep(for: .seconds(value.op == "plan" ? 14 : ["interact", "readPage", "selectLinks", "locate"].contains(value.op) ? 30 : 8)) }
                 catch { return }
                 stream.continuation.finish(throwing: MasterError("Bob Master stopped waiting for Joint Bob. Try again."))
                 await Self.stop(process)

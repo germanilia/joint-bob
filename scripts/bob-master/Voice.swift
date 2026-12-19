@@ -106,6 +106,8 @@ private actor SpeechConverter {
 struct TurnText {
     private var phrases: [String] = []
     private var open = ""
+    // The words that last counted as new.
+    private var counted = ""
 
     init(_ earlier: String = "") {
         if !earlier.isEmpty { phrases = [earlier] }
@@ -116,14 +118,19 @@ struct TurnText {
     var last: String { open.isEmpty ? phrases.last ?? "" : open }
     // Every phrase heard so far is closed and nothing new has started.
     var settled: Bool { open.isEmpty && !phrases.isEmpty }
-    // A request that ends in a connecting word is waiting for the rest.
+    // A request that ends in a connecting word is waiting for the rest. A question may end in "about" or "for".
     var unfinished: Bool {
         let words = text.lowercased().trimmingCharacters(in: .whitespaces)
-        return words.hasSuffix(",") || words.trimmingCharacters(in: .punctuationCharacters)
-            .contains(#/(?:^| )(?:and|then|or|but|so|because|the|a|an|my|to|i want|i need|i would like|can you|could you|called|named)$/#)
+        let bare = words.trimmingCharacters(in: .punctuationCharacters)
+        return words.hasSuffix(",")
+            || bare.contains(#/(?:^| )(?:and|then|or|but|so|because|the|a|an|my|your|their|our|to|i want|i need|i would like|can you|could you|called|named)$/#)
+            || (bare.contains(#/ (?:about|for|with|of|from|into|onto)$/#) && !bare.contains(#/^(?:what|who|whom|whose|which|where)\b/#))
     }
 
-    mutating func accept(_ words: String, final: Bool) {
+    // Takes what the recognizer makes of the phrase now, and says whether it brought new words. The recognizer reads
+    // a phrase again as it goes: a full stop, or a word it cuts short for a moment, is no new word.
+    @discardableResult
+    mutating func accept(_ words: String, final: Bool) -> Bool {
         let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
         if final {
             if !words.isEmpty { phrases.append(words) }
@@ -131,6 +138,10 @@ struct TurnText {
         } else {
             open = words
         }
+        let heard = text.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+        guard !counted.hasPrefix(heard) else { return false }
+        counted = heard
+        return true
     }
 
     // The recognizer did not close the phrase itself.
@@ -383,6 +394,14 @@ final class VoiceFeed {
     private var current: SFSpeechAudioBufferRecognitionRequest?
     private var pending: [AVAudioPCMBuffer]?
     private var stream: AsyncStream<AVAudioPCMBuffer>.Continuation?
+    // The line to OpenAI takes the same samples the Mac's recognizer would.
+    private var line: ((AVAudioPCMBuffer) -> Void)?
+
+    func send(to line: ((AVAudioPCMBuffer) -> Void)?) {
+        lock.lock()
+        self.line = line
+        lock.unlock()
+    }
 
     func startStream() -> AsyncStream<AVAudioPCMBuffer> {
         let pair = AsyncStream.makeStream(of: AVAudioPCMBuffer.self)
@@ -414,6 +433,7 @@ final class VoiceFeed {
         pending?.append(buffer)
         stream?.yield(buffer)
         current?.append(buffer)
+        line?(buffer)
         lock.unlock()
     }
 }

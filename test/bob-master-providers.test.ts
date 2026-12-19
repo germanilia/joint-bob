@@ -183,6 +183,7 @@ test("Realtime WebSocket uses text only, accepts split deltas and stops on cance
       assert.equal(event.response.tools[0].type, "function");
       assert.equal(input.content[0].type, "input_text");
       if (input.content[0].text === "cancel") return;
+      if (input.content[0].text === "drop") return client.terminate();
       assert.equal(input.content[0].text, "hello");
       for (const delta of ['{"reply":"re', 'ady"}']) client.send(JSON.stringify({ type: "response.function_call_arguments.delta", delta }));
     });
@@ -190,6 +191,32 @@ test("Realtime WebSocket uses text only, accepts split deltas and stops on cance
   try {
     assert.deepEqual(await realtimeAnswer(new WebSocket(url), "hello", AbortSignal.timeout(2000)), { reply: "ready" });
     await assert.rejects(realtimeAnswer(new WebSocket(url), "cancel", AbortSignal.timeout(100)), /timeout/i);
+    // A connection that drops in the middle of an answer fails the request at once, not when its time is up.
+    await assert.rejects(realtimeAnswer(new WebSocket(url), "drop", AbortSignal.timeout(5000)), /disconnected/);
+  } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
+});
+
+test("Realtime gets a picture of the window beside the question, and nothing from an earlier question", async () => {
+  const { WebSocket, WebSocketServer } = await import("ws");
+  const { realtimeAnswer } = await import("../src/bob-master/realtime.js");
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  server.on("connection", client => {
+    client.once("message", data => {
+      const { response } = JSON.parse(data.toString());
+      assert.equal(response.conversation, "none");
+      assert.deepEqual(response.input[0].content, [{ type: "input_text", text: "which control" },
+        { type: "input_image", image_url: "data:image/jpeg;base64,aGk=" }]);
+      client.send(JSON.stringify({ type: "response.function_call_arguments.done", arguments: '{"kind":"press","index":2}' }));
+    });
+    // The question waits for the session, as it does on a connection opened ahead of it.
+    setTimeout(() => client.send(JSON.stringify({ type: "session.created" })), 30);
+  });
+  try {
+    const answer = await realtimeAnswer(new WebSocket("ws://127.0.0.1:" + address.port), "which control", AbortSignal.timeout(2000), undefined, "aGk=");
+    assert.deepEqual(answer, { kind: "press", index: 2 });
   } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
 });
 

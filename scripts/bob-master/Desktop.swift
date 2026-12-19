@@ -28,6 +28,10 @@ struct Step: Codable, Equatable {
     var route: [RouteAction]? = nil
     var unread: Bool? = nil
     var browser: Browser? = nil
+    // The field already holds a text of its own, and typing into it replaces that text.
+    var replaces: Bool? = nil
+    // The planner marked the action as one that cannot be taken back.
+    var irreversible: Bool? = nil
 
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
 
@@ -35,19 +39,52 @@ struct Step: Codable, Equatable {
     // and hiding or quitting an app.
     static let macActions = ["window", "settings", "volume", "folder", "quit", "hide"]
 
-    // Looking at an app the person allowed, moving its view, or saving the new file they asked for takes no question.
-    // Neither does a menu command the person named, unless it sends, deletes or buys, nor a standard Mac action.
+    // What Bob does to a control inside a window.
+    static let windowActions = ["press", "click", "set", "select", "confirm", "increment", "decrement", "returnKey", "tabKey", "downKey", "upKey"]
+
+    // Bob asks before what cannot be taken back: sending, deleting, buying, and replacing a text that is already there.
+    // Reading mail and running an Apple shortcut ask too: one shows private mail, the other can do anything.
+    // Everything else runs at once. The person stops it by saying "stop" or by taking the mouse.
     var asksFirst: Bool {
-        if kind == "menu" { return Self.commits(control ?? "") }
-        return !(["inspect", "look", "readPage", "readWindow", "exportLinks", "scrollDown", "scrollUp", "showMenu", "scroll"] + Self.macActions).contains(kind)
+        if ["shortcut", "inbox", "visibleInbox"].contains(kind) { return true }
+        // No model reads a menu command the person named, so one in another alphabet asks.
+        if kind == "menu" { return Self.commits(control ?? "") || Self.foreign(control ?? "") }
+        // The planner's mark counts for everything Bob does to a control, also for text it adds.
+        if irreversible == true { return true }
+        guard Self.windowActions.contains(kind) else { return false }
+        // A control found in a window arrives as its role and its label.
+        let parts = (control ?? "").components(separatedBy: " · ")
+        let role = parts.count > 1 ? parts[0] : "", name = parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : parts[0]
+        // A place found in a picture has no name to read.
+        if role == "Sight" { return true }
+        let field = ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"].contains(role)
+        if kind == "returnKey" || (kind == "confirm" && field) { return Self.sendsOnReturn(role: role, name: name) }
+        if kind == "set" { return replaces == true }
+        // A press from a saved workflow comes as a bare name that no model has looked at.
+        return ["press", "click", "confirm"].contains(kind) && (Self.commits(name) || (role.isEmpty && Self.foreign(name)))
+    }
+
+    // Return sends what a message box holds. A search field or an address field only looks something up, and a list
+    // opens its row. The words are English: on a Mac in another language every Return asks first.
+    static func sendsOnReturn(role: String, name: String, language: String? = Locale.preferredLanguages.first) -> Bool {
+        guard role != "AXTextArea", language?.hasPrefix("en") == true else { return true }
+        guard ["AXTextField", "AXComboBox", "AXSearchField"].contains(role) else { return false }
+        let words = Set(name.lowercased().split { !$0.isLetter }.map(String.init))
+        return !words.isDisjoint(with: ["message", "messages", "imessage", "reply", "chat", "comment", "post", "compose", "write"])
     }
 
     // The words are English. On a Mac that shows its menus in another language every menu command asks first.
     static func commits(_ command: String, language: String? = Locale.preferredLanguages.first) -> Bool {
         guard language?.hasPrefix("en") == true else { return true }
         let words = Set(command.lowercased().split { !$0.isLetter }.map(String.init))
-        return !words.isDisjoint(with: ["send", "post", "publish", "submit", "delete", "remove", "erase", "clear", "empty", "trash", "discard",
-                                        "revert", "reset", "replace", "uninstall", "buy", "purchase", "pay", "subscribe", "checkout", "donate"])
+        return !words.isDisjoint(with: ["send", "post", "publish", "submit", "delete", "remove", "erase", "clear", "empty", "trash", "bin", "discard",
+                                        "revert", "reset", "replace", "uninstall", "buy", "purchase", "pay", "order", "transfer", "subscribe",
+                                        "checkout", "donate"])
+    }
+
+    // A name in another alphabet says nothing to the English words above.
+    static func foreign(_ name: String) -> Bool {
+        name.unicodeScalars.contains { $0.properties.isAlphabetic && !$0.isASCII }
     }
 
     // A menu command's own name, without the menus it sits in. Short enough to say aloud.
@@ -69,8 +106,11 @@ struct Step: Codable, Equatable {
         // A control found in a window arrives as its role and its label.
         let parts = (control ?? "").components(separatedBy: " · ")
         let name = "“" + String((parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : parts[0]).prefix(120)) + "”"
+        // A place Jev found in a picture of the window has no label of its own. Bob rings it on the screen.
+        if parts[0] == "Sight" { return "Press the place ringed on the screen in \(app)? It should be \(name)." }
         switch kind {
-        case "set": return "Type “\((value ?? "").prefix(120))” into \(name) in \(app)?"
+        case "set": return replaces == true ? "Replace the text in \(name) in \(app) with “\((value ?? "").prefix(120))”?"
+                                            : "Type “\((value ?? "").prefix(120))” into \(name) in \(app)?"
         case "returnKey": return "Press Return in \(name) in \(app)?"
         case "tabKey": return "Press Tab in \(name) in \(app)?"
         case "downKey", "upKey": return "Press the \(kind == "downKey" ? "down" : "up") arrow in \(name) in \(app)?"
@@ -112,6 +152,13 @@ struct Step: Codable, Equatable {
                        rankByViews == true ? "most viewed first" : nil, rankByDate == true ? "newest first" : nil,
                        route.map { "a learned route of \($0.count)" }]
         return ([kind, target] + options.compactMap { $0 }).joined(separator: " · ")
+    }
+
+    // What the step does, for a planner that works on another part of the same request.
+    var outline: String {
+        guard kind == "operate" else { return progress }
+        let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target)?.deletingPathExtension().lastPathComponent ?? target
+        return "Work inside \(app)"
     }
 
     var progress: String {
@@ -242,6 +289,10 @@ struct PasswordRequired: Error {
     var chooseTab: (@MainActor (String) async throws -> Bool)?
     var navigate: (@MainActor (Step) async throws -> String)?
     var handoff: (@MainActor (Bool) async throws -> Bool)?
+    // Set while the person lets Jev look at a picture of the window Bob works in.
+    var sight: Sight?
+    // The planner reads a picture of the window with each decision.
+    var pictures = false
 
     @discardableResult func checkpoint() async throws -> Bool {
         try Task.checkCancellation()
@@ -585,6 +636,12 @@ struct PasswordRequired: Error {
         }
     }
 
+    // Typing over a text the field already holds replaces it, and that takes a yes.
+    func holdsText(_ field: AXUIElement) throws -> Bool {
+        guard let text = try attribute(field, kAXValueAttribute) as? String else { return false }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).count > 40
+    }
+
     func attribute(_ element: AXUIElement, _ name: String, textAreaMetadata: Bool = false) throws -> CFTypeRef? {
         var value: CFTypeRef?
         switch AXUIElementCopyAttributeValue(element, name as CFString, &value) {
@@ -730,7 +787,9 @@ struct PasswordRequired: Error {
             }
             return "Verified \(control)."
         }
-        guard await approve(step) else { throw CancellationError() }
+        var change = step
+        if step.kind == "set", try holdsText(element) { change.replaces = true }
+        guard await approve(change) else { throw CancellationError() }
         try Task.checkCancellation()
         let (currentWindow, updated) = try await observeAfterSignIn {
             let current = try self.window(for: step.target)

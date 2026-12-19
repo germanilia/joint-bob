@@ -216,8 +216,42 @@ test("in the place Jev led to, Bob goes on only when the person wants it to act 
     { rank: async () => undefined, plan: async () => ({ steps: [] }), jev: jev(search, { family: "inside", next: "act" }) });
   assert.deepEqual(page, { steps: [{ kind: "browser", target: "https://www.youtube.com/results?search_query=dog+videos", browser: "chrome" }],
     reply: "The rest is inside the web page, and that part is yours." });
-  // Nothing done yet and Jev places the request in the app in front: Bob works there without asking the planning model.
-  assert.deepEqual((await ask("make the heading stand out", { family: "inside" })).steps, [{ kind: "operate", target: "com.apple.Notes", goal: "make the heading stand out" }]);
+  // Nothing done yet and Jev places the whole request in the app in front: Bob works there without asking the planning model.
+  assert.deepEqual((await ask("make the heading stand out", { family: "inside", within: 0.9 })).steps,
+    [{ kind: "operate", target: "com.apple.Notes", goal: "make the heading stand out" }]);
+});
+
+test("the planning model also works in apps that are open, and orders a request that goes on in another app", async () => {
+  const notes = { id: "com.apple.Notes", name: "Notes", active: true };
+  const outlook = { id: "com.microsoft.Outlook", name: "Microsoft Outlook", active: false };
+  const excel = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
+  const safari = { id: "com.apple.Safari", name: "Safari", active: false, browser: true };
+  const contexts: { desktopApps: { id: string }[]; allowedApps: string[] }[] = [];
+  // As the Mac app sends them: the app in front, and beside it the apps that are only open.
+  const ask = (text: string, turn: Parameters<typeof jev>[0], steps: object[], open = [outlook, safari]) => resolveMasterRequest(text, settings, [],
+    { rank: async () => undefined, jev: jev(turn), plan: async (_config: unknown, prompt: string) => { contexts.push(JSON.parse(prompt.split("\n").at(-1)!)); return { steps }; } },
+    undefined, undefined, [notes], undefined, undefined, undefined, [], undefined, undefined, { front: "Notes", open });
+  // "An email" names no app. The model is told the open mail app and may work in it. An open browser is left out.
+  const mail = "write an email to dana saying the build passed";
+  assert.deepEqual((await ask(mail, { family: "think" }, [{ kind: "operate", target: outlook.id, goal: "x" }])).steps, [{ kind: "operate", target: outlook.id, goal: mail }]);
+  assert.deepEqual(contexts[0].desktopApps.map(app => app.id), [notes.id, outlook.id]);
+  assert.deepEqual(contexts[0].allowedApps, [notes.id, outlook.id]);
+  // An app that is neither open nor named stays out of reach.
+  await assert.rejects(ask(mail, { family: "think" }, [{ kind: "operate", target: outlook.id, goal: "x" }], []), /installed, supported app/);
+  // Jev places the next step in the app in front and says the request does not end there: the model orders both apps.
+  const said = "copy what is written here into a new email";
+  const both = await ask(said, { family: "inside", within: 0.2 }, [{ kind: "operate", target: notes.id, goal: "x" }, { kind: "operate", target: outlook.id, goal: "y" }]);
+  assert.deepEqual(both.steps, [{ kind: "operate", target: notes.id, goal: said }, { kind: "operate", target: outlook.id, goal: said }]);
+  // Results that go to a kind of app the request does not name are the model's to place, and a page it names twice opens once.
+  const search = "search youtube for dogs and put the top ten in a spreadsheet";
+  const collect = { kind: "collect", site: "youtube", query: "dogs", app: excel.id, order: "shown", count: 10 };
+  const table = await ask(search, { family: "think" }, [{ kind: "search", site: "youtube", query: "dogs" }, collect], [excel]);
+  assert.deepEqual(table.steps!.map(step => step.kind), ["browser", "exportLinks"]);
+  assert.equal(table.steps![1].target, excel.id);
+  // With no such app open, Bob asks for a name and the model is not asked.
+  const asked = contexts.length;
+  assert.match((await ask(search, { family: "think" }, [], [])).reply!, /^Name one installed app/);
+  assert.equal(contexts.length, asked);
 });
 
 test("a request that names no installed app is not opened as one", async () => {
@@ -254,10 +288,13 @@ test("the planning model gets what Jev did and adds only what is left", async ()
   // Nothing left for the model: Jev's steps are the plan.
   const nothing = await resolve("put this on the left somehow", { rank: async () => undefined, plan: async () => ({ steps: [] }), jev: jev(window, { family: "think" }) });
   assert.deepEqual(nothing.steps, [{ kind: "window", target: "front", value: "left" }]);
-  // Work inside an app can only end a plan.
-  await assert.rejects(resolve("tidy my note and then put this on the left", { rank: async () => undefined, jev: jev({ family: "think" }),
-    plan: async () => ({ steps: [{ kind: "operate", target: "com.apple.Notes", goal: "x" }, { kind: "window", target: "front", value: "left" }] }) }),
-    /one app at a time/);
+  // Work inside an app gets the whole request wherever it stands in the plan, and one request can work in several apps.
+  const said = "copy my note into a new sheet in excel and then put this on the left";
+  const chain = await resolve(said, { rank: async () => undefined, jev: jev({ family: "think" }),
+    plan: async () => ({ steps: [{ kind: "operate", target: "com.apple.Notes", goal: "x" }, { kind: "operate", target: "com.microsoft.Excel", goal: "y" },
+      { kind: "window", target: "front", value: "left" }] }) });
+  assert.deepEqual(chain.steps, [{ kind: "operate", target: "com.apple.Notes", goal: said }, { kind: "operate", target: "com.microsoft.Excel", goal: said },
+    { kind: "window", target: "front", value: "left" }]);
 });
 
 test("the planning model names a search into a spreadsheet by its parts", async () => {

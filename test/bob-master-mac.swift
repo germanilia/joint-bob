@@ -383,6 +383,10 @@ extension Desktop {
         window.contentView!.addSubview(composer)
         let draft = try await run("In \(appName), type a message Hello")
         precondition(composer.string == "Hello" && draft.route == nil)
+        // Text Bob adds never takes the place of what the person has selected.
+        composer.selectAll(nil)
+        _ = try await run("In \(appName), extend the message with World")
+        precondition(composer.string == "Hello World", "Added text replaced the selection: \(composer.string)")
         composer.removeFromSuperview()
         try await verifySections()
         try await verifyPage()

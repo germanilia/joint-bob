@@ -1,5 +1,5 @@
 import { ModelOutput } from "./output.js";
-import { askRealtime } from "./realtime.js";
+import { askRealtime, prepareRealtime } from "./realtime.js";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import type { HarnessId } from "../types.js";
 import type { MasterSource } from "./connections.js";
-import { jevModel, type JevQuestion } from "./driver-questions.js";
+import { jevModel, type JevQuestion, type SightQuestion } from "./driver-questions.js";
 import { systemSecretAccounts, systemSecretVariable } from "../secrets.js";
 import { systemAiSettings } from "../system-ai-config.js";
 import { systemDecisionKey } from "../system-ai.js";
@@ -101,12 +101,13 @@ async function streamedAction(reader: ReadableStreamDefaultReader<Uint8Array>, o
   } finally { await reader.cancel(); }
 }
 
-async function post(config: ProviderConfig, url: string, body: object, signal?: AbortSignal, streamAction = false, output?: ModelOutput): Promise<unknown> {
+async function post(config: ProviderConfig, url: string, body: object, signal?: AbortSignal, streamAction = false, output?: ModelOutput,
+  extra: Record<string, string> = {}): Promise<unknown> {
   const apiKey = credential(config);
   const deadline = AbortSignal.timeout(timeout);
   const response = await fetch(url, {
     method: "POST", redirect: "error", signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
-    headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
+    headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}), ...extra },
     body: JSON.stringify(body),
   });
   if (!response.ok) {
@@ -163,7 +164,14 @@ async function askAws(config: ProviderConfig, prompt: string, signal?: AbortSign
   }
 }
 
-export async function askPlanner(config: ProviderConfig, prompt: string, signal?: AbortSignal, streamAction = false, onStep?: (step: unknown) => void): Promise<unknown> {
+// A planner that answers over a connection of its own has it opened while the process waits for its request.
+export function warmPlanner(config: ProviderConfig) {
+  if (config.provider === "openai-realtime" && config.model && config.secretAccountId) prepareRealtime(config.model, config.secretAccountId);
+}
+
+// `image` is a JPEG in base64, a picture of the window the prompt is about. Only a planner that reads pictures gets it.
+export async function askPlanner(config: ProviderConfig, prompt: string, signal?: AbortSignal, streamAction = false, onStep?: (step: unknown) => void,
+  image?: string): Promise<unknown> {
   const output = new ModelOutput(onStep);
   const text = onStep ? prompt : `${prompt}\nReturn one valid JSON value, without Markdown.`;
   if (config.provider === "joint-bob") {
@@ -172,7 +180,7 @@ export async function askPlanner(config: ProviderConfig, prompt: string, signal?
     return runMasterModel(config.source, { harnessId: config.harnessId, provider: config.modelProvider, id: config.model }, text, signal, config.thinkingLevel, output);
   }
   if (config.provider === "openai-realtime" && config.model && config.secretAccountId) {
-    return askRealtime(config.model, config.secretAccountId, text, output, signal);
+    return askRealtime(config.model, config.secretAccountId, text, output, signal, image);
   }
   const messages = [{ role: "user", content: text }];
   if (config.provider === "bedrock" || config.provider === "sagemaker") return askAws(config, text, signal);
@@ -221,6 +229,20 @@ export async function askJev(config: ProviderConfig, state: unknown, questions: 
   const base = process.env.JOINT_BOB_TYPESAFE_ENDPOINT?.replace(/\/v1\/systemone$/, "") ?? "https://api.typesafe.ai";
   const result = await post(config, urlFor(base, "/v1/systemone"), { state, model: config.model ?? jevModel, questions }, signal);
   return jevAnswers.parse(result).answers;
+}
+
+const sightAnswers = z.object({ answers: z.object({
+  visible: z.object({ noul: probability }),
+  where: z.object({ box: z.object({ left: probability, top: probability, right: probability, bottom: probability }) }),
+}) });
+
+// Jev looks at one picture, a PNG in base64 that goes by the name `picture` in the questions. Pictures are a feature
+// the service keeps off until a request asks for it in this header.
+export async function askSight(config: ProviderConfig, state: unknown, questions: Record<string, SightQuestion>, picture: string, png: string, signal?: AbortSignal) {
+  const base = process.env.JOINT_BOB_TYPESAFE_ENDPOINT?.replace(/\/v1\/systemone$/, "") ?? "https://api.typesafe.ai";
+  const result = await post(config, urlFor(base, "/v1/systemone"), { state, model: config.model ?? jevModel, questions,
+    assets: { [picture]: { type: "image", format: "png", data_base64: png } } }, signal, false, undefined, { "TypeSafe-Danger-Zone-Images": "true" });
+  return sightAnswers.parse(result).answers;
 }
 
 export async function checkCandidate(config: ProviderConfig, question: string, evidence: string, signal?: AbortSignal): Promise<boolean | undefined> {

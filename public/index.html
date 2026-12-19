@@ -1999,7 +1999,7 @@
                 <option value="gpt-realtime-mini">GPT Realtime Mini</option>
               </select></label>
               <label hidden>OpenAI Realtime secret <select id="master-planner-secret"></select></label>
-              <p id="master-realtime-hint" hidden>Choose a saved OpenAI key or add an OpenAI Realtime key in Settings → Secrets. API usage is billed separately. This planner receives text. Voice settings stay the same.</p>
+              <p id="master-realtime-hint" hidden>Choose a saved OpenAI key or add an OpenAI Realtime key in Settings → Secrets. API usage is billed separately. While Bob works inside an app, this planner also gets a picture of that app’s window with each step, never of a browser. That takes Screen Recording, which you allow from Bob → Permissions in the Mac menu bar.</p>
               <label hidden>Connection or pool <select id="master-planner-source"></select></label>
               <label hidden>Model <select id="master-planner-choice"></select></label>
               <label hidden>Reasoning effort <select id="master-planner-reasoning"></select></label>
@@ -2032,7 +2032,9 @@
           </div>
           <fieldset class="settings-fieldset">
             <legend>Voice</legend>
-            <label>Speech recognition <select id="master-voice"><option value="off">Off</option><option value="on-device">On this Mac</option><option value="system">macOS Speech (may use Apple servers)</option></select></label>
+            <label>Speech recognition <select id="master-voice"><option value="off">Off</option><option value="on-device">On this Mac</option><option value="system">macOS Speech (may use Apple servers)</option><option value="openai-live">OpenAI live voice model (your voice goes to OpenAI)</option></select></label>
+            <label hidden>OpenAI secret for listening <select id="master-voice-secret"></select></label>
+            <p id="master-voice-hint" hidden>Bob sends the microphone to OpenAI while it listens and gets each word back as you say it. The line rests after 15 seconds without words. OpenAI bills the open line by the minute. If the line fails, Bob listens on this Mac for the rest of the call.</p>
             <label>Language <input id="master-language" type="text" placeholder="en-US" /></label>
             <label class="master-checkbox"><input type="checkbox" id="master-speak" disabled /> Read replies aloud</label>
             <p>Off for now. Bob writes what it heard and its answers in its panel, so it never hears itself.</p>
@@ -2050,7 +2052,9 @@
             <p>Read senders and subjects across Outlook and Apple Mail accounts on this Mac. macOS may ask for Automation access.</p>
             <label class="master-checkbox"><input type="checkbox" id="master-all-apps" /> Allow all supported Mac apps</label>
             <label>Apps allowed for Accessibility <textarea id="master-allowed-apps" rows="3" placeholder="com.example.app"></textarea></label>
-            <p>Turn this off to use only the apps you select with Bob → Allow an app… in the Mac menu bar. During a task, Bob shares window text from an allowed app with your models without asking each time. It asks before it presses a control or types. On macOS 14 or later, say “Read the visible text in Calendar” to try local text recognition. Grant Screen Recording from Bob → Permissions.</p>
+            <p>Turn this off to use only the apps you select with Bob → Allow an app… in the Mac menu bar. During a task, Bob shares window text from an allowed app with your models without asking each time. It asks before it sends, deletes or buys something, and before it replaces a text that is already there. On macOS 14 or later, say “Read the visible text in Calendar” to try local text recognition. Grant Screen Recording from Bob → Permissions.</p>
+            <label class="master-checkbox"><input type="checkbox" id="master-sight" /> Let Jev look at the window Bob works in (experimental)</label>
+            <p>For a control that has no label Bob can read, such as an icon the app draws itself. Bob sends a picture of that app’s window, with everything visible in it, to TypeSafe, and Jev finds the control in the picture. Jev’s reading of pictures is not production-ready and can point at the wrong place, so Bob rings the place on the screen and asks before it presses there. Browser windows are never sent. Needs Jev chosen above for workflow matching and verification, and Screen Recording from Bob → Permissions.</p>
           </fieldset>
           <fieldset class="settings-fieldset">
             <legend>Workflow library</legend>

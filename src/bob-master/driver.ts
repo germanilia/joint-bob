@@ -1,8 +1,8 @@
 // Jev drives the standard Mac actions: it decides one step at a time, and Bob carries a step out only when Jev is sure.
 // Anything else goes to the language model, together with what has been done so far.
 import type { Step } from "./core.js";
-import { actions, numbersIn, panes, partQuestions, refusals, sites, stepQuestions, thresholds } from "./driver-questions.js";
-import type { Action, App, Family, JevAnswer, JevQuestion, Options, Routine, RoutineSlot, SlotValue } from "./driver-questions.js";
+import { actions, numbersIn, panes, partQuestions, refusals, sightQuestions, sites, stepQuestions, thresholds } from "./driver-questions.js";
+import type { Action, App, Box, Family, JevAnswer, JevQuestion, Options, Routine, RoutineSlot, SightQuestion, SlotValue } from "./driver-questions.js";
 
 export type AskJev = (state: unknown, questions: Record<string, JevQuestion>) => Promise<Record<string, JevAnswer>>;
 
@@ -229,6 +229,29 @@ export async function goneOn(said: string, next: string, ask: AskJev): Promise<b
   const { state, questions } = partQuestions(said, next);
   const { further } = await ask(state, questions);
   return (further as { noul: number }).noul >= thresholds.further;
+}
+
+// Jev's answers about a picture. `ask` gets the questions and the name the picture goes by in them.
+export type AskSight = (state: unknown, questions: Record<string, SightQuestion>, picture: string) =>
+  Promise<{ visible: { noul: number }; where: { box: Box } }>;
+// The first look's place, the part of the whole picture the close-up shows, and the whole picture's size in pixels.
+export interface FirstLook { box: Box; cut: Box; width: number; height: number }
+
+// Where a control the person asked for is in a picture of the window, as shares of the whole picture. The first look
+// takes the whole window. The second takes a close-up around the first look's place, and counts only when it lands
+// near that place: on its own, one look lands on a neighbouring control too often to click on.
+export async function locate(wanted: string, picture: string, ask: AskSight, first?: FirstLook): Promise<{ seen: boolean; box: Box }> {
+  const { state, questions } = sightQuestions(wanted, picture);
+  const { visible, where } = await ask(state, questions, picture);
+  const seen = visible.noul >= thresholds.seen;
+  if (!first) return { seen, box: where.box };
+  const { cut, width, height } = first;
+  const across = cut.right - cut.left, down = cut.bottom - cut.top;
+  const box = { left: cut.left + where.box.left * across, right: cut.left + where.box.right * across,
+    top: cut.top + where.box.top * down, bottom: cut.top + where.box.bottom * down };
+  const apart = Math.hypot((box.left + box.right - first.box.left - first.box.right) / 2 * width,
+    (box.top + box.bottom - first.box.top - first.box.bottom) / 2 * height);
+  return { seen: seen && apart <= thresholds.agree * Math.max(width, height), box };
 }
 
 // Two routines every Mac has. The others come from the flows Bob already knows.
