@@ -114,6 +114,8 @@ struct StoppedWork {
     private var approval: CheckedContinuation<Bool, Never>?
     // The kinds of action the person allowed for the request in progress, before Bob started on it.
     private var allowedNow: Set<String> = []
+    // Bob took its first picture since it opened.
+    private var tookFirstPicture = false
     private var voiceSession = UUID()
     private var boundary = SpeechBoundary()
     private var finishing: Task<Void, Never>?
@@ -229,6 +231,12 @@ struct StoppedWork {
         // A picture of a window takes Screen Recording. What is missing shows before a request needs it.
         if !permissionStatus.isEmpty || ((settings.sight == true || settings.pictures == true) && !CGPreflightScreenCaptureAccess()) {
             checkPermissions()
+        }
+        // macOS asks the person about an app that takes pictures of windows when the app takes its first one. Bob
+        // takes that one now, so that the question comes when Bob opens and not in the middle of a request.
+        if !tookFirstPicture, settings.sight == true || settings.pictures == true, CGPreflightScreenCaptureAccess() {
+            tookFirstPicture = true
+            Task { await VisualLabel.firstPicture() }
         }
         plannerLabel = settings.planner ?? "Built-in commands"
         voiceEnabled = settings.voice != "off"

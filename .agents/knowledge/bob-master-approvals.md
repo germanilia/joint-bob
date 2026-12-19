@@ -14,6 +14,12 @@ A request must never raise a macOS permission prompt, and Bob Master must not as
 
 Evidence: user reported it "keeps asking permisosins mid turn", "im not hjere to approve popups" and "preferably we don't ask them after each reinstall" · Added 2026-12-18
 
+## r-bmFirst
+
+macOS confirms an app that takes pictures of windows in a dialog of its own, at the app's first picture and again from time to time. The dialog comes to the front, and Bob Master sends no key or click while another app is in front. So Bob Master takes one picture when it opens and throws it away (`VisualLabel.firstPicture` in `scripts/bob-master/Visual.swift`, called from `refreshConfig` in `scripts/bob-master/Main.swift`), and the dialog comes then, not in the middle of a request. Keep that first picture when the way pictures are taken changes. A test or probe program never takes a picture of the screen through ScreenCaptureKit from a new program path: it raises the same dialog on the person's screen. It draws its own window in place of that, through `capture(pid:frame:)` in `scripts/bob-master/AppAccess.swift`.
+
+Evidence: user said "it must ask for all of them in adnvance, not mid turn". On 2026-12-20 a test program signed as Bob Master took its first picture while the user was away, macOS raised the dialog on their screen, and every key and click of that run was refused · Added 2026-12-20
+
 ## r-bmHand
 
 When the person clicks or drags while Bob Master works inside a window, automation pauses until they resume. Moving the pointer or scrolling does not pause it. Bob Master never types a password: at a secure field it waits for the person to sign in, then continues. That holds in a web page too: fields for a password, a card number or a security code are not listed for the model (`AppControl.sensitive` in `scripts/bob-master/Interaction.swift`), and a sign-in form in view makes Bob Master wait.

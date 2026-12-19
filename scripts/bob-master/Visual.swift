@@ -60,6 +60,20 @@ struct VisualLabel {
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
 
+    // macOS confirms an app that takes pictures of windows in a dialog of its own, with the first picture and from
+    // time to time after it. This takes one and throws it away: eight dots a side of the desktop with every window
+    // left out. A menu bar app has no window of its own to take, and macOS refuses a picture that names nothing.
+    static func firstPicture() async {
+        guard #available(macOS 14, *), CGPreflightScreenCaptureAccess(),
+              let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
+              let display = content.displays.first else { return }
+        let config = SCStreamConfiguration()
+        config.width = 8
+        config.height = 8
+        let empty = SCContentFilter(display: display, excludingWindows: content.windows)
+        _ = try? await SCScreenshotManager.captureImage(contentFilter: empty, configuration: config)
+    }
+
     static func read(pid: pid_t, frame: CGRect) async throws -> [VisualLabel] {
         let image = try await capture(pid: pid, frame: frame)
         try Task.checkCancellation()

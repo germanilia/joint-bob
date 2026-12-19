@@ -838,12 +838,15 @@ extension Desktop {
         throw MasterError("Could not verify this action.")
     }
 
-    // A picture of a window for the planner, or nil where Bob takes none: a browser, a planner that reads no pictures,
-    // or a Mac that has not allowed Bob to take pictures of windows.
-    private func picture(of window: AXUIElement, in target: String) async -> CGImage? {
-        guard pictures, !Step.Browser.supports(target), CGPreflightScreenCaptureAccess(),
-              let pid = try? processID(window), let frame = try? bounds(window) else { return nil }
-        return try? await VisualLabel.capture(pid: pid, frame: frame)
+    // A picture of a window for the planner, a browser's window too, or nil where Bob takes none: a planner that reads
+    // no pictures, or a Mac that has not allowed Bob to take pictures of windows. `missing` hears why a picture the
+    // planner should have had is not there.
+    private func picture(of window: AXUIElement, in target: String, missing: ((String) -> Void)? = nil) async -> CGImage? {
+        guard pictures else { return nil }
+        do { return try await capture(pid: processID(window), frame: bounds(window)) } catch {
+            missing?(error.localizedDescription)
+            return nil
+        }
     }
 
     // The text a window shows, for a later step in another app: what its controls hold, or what a picture of it reads.
@@ -990,7 +993,8 @@ extension Desktop {
                                               newVisibleText: Array(snapshot.controls.filter {
                                                   $0.role == "AXStaticText" && !initialLabels.contains($0.label)
                                               }.map(\.label).prefix(120)))
-                let shot = await picture(of: snapshot.window, in: target)
+                var unseen = "no picture"
+                let shot = await picture(of: snapshot.window, in: target, missing: { unseen += ": " + $0 })
                 interaction.image = shot.map { Sight.jpeg(Sight.whole($0)).base64EncodedString() }
                 interaction.site = snapshot.page?.host
                 interaction.holding = held.isEmpty ? nil : held
@@ -1003,7 +1007,7 @@ extension Desktop {
                 if let choice = response.decision {
                     let what = [choice.kind, choice.index.flatMap { snapshot.controls.indices.contains($0) ? snapshot.controls[$0].label : nil },
                                 choice.value.map { "“" + $0.prefix(80) + "”" }].compactMap { $0 }.joined(separator: " · ")
-                    decided(what, "\(planner) · \(snapshot.controls.count) controls · \(shot == nil ? "no picture" : "with a picture")", began)
+                    decided(what, "\(planner) · \(snapshot.controls.count) controls · \(shot == nil ? unseen : "with a picture")", began)
                 }
                 if try await checkpoint() {
                     snapshot = try await observe(target, visual: visual)
@@ -1019,7 +1023,8 @@ extension Desktop {
                 return (reply, learn(task, route: browser == nil ? route : [], inputs: inputs))
             }
             if decision.kind == "look" {
-                if browser != nil { throw MasterError("Nothing on this page or in the browser matches. Bob takes no pictures of a browser window.") }
+                // A page is read from its own controls and, with a planner that reads pictures, seen in a picture.
+                if browser != nil { throw MasterError("Nothing on this page or in the browser matches.") }
                 guard !visual else { throw MasterError("Already checked the window visually.") }
                 let scan = Step(kind: "look", target: target, control: models, value: nil, ifMissing: nil, goal: key)
                 guard await approve(scan) else { throw CancellationError() }

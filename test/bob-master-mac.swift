@@ -18,6 +18,15 @@ extension Desktop {
         guard let focused = try attribute(app, kAXFocusedWindowAttribute) else { throw MasterError("No fixture window") }
         return focused as! AXUIElement
     }
+
+    // A test program may take no picture of a window. It draws its own window's content instead.
+    func capture(pid: pid_t, frame: CGRect) async throws -> CGImage {
+        guard let view = NSApp.keyWindow?.contentView, let drawn = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            throw MasterError("No window to draw")
+        }
+        view.cacheDisplay(in: view.bounds, to: drawn)
+        return drawn.cgImage!
+    }
 }
 
 // A button whose press comes back to its sender as failed and is carried out a moment later, as with an app that is

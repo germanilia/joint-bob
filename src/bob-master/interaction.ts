@@ -91,7 +91,7 @@ const inPage = ' This window is a web browser showing a page of `site`. The brow
   'use returnKey on that field once it offers it. Suggestions that open under a field are listed as controls: press the one that ' +
   'matches. A long page is listed in parts: when what the goal needs is not listed, use "More of this page, further down" or ' +
   '"More of this page, further up" to read on. When the page is still loading or says it is working, return {"kind":"wait"} and ' +
-  'Bob looks again a moment later. Stay on this site. Never type a password, a payment card number or a security code. ' +
+  'Bob looks again a moment later. Never return look on a page. Stay on this site. Never type a password, a payment card number or a security code. ' +
   'Return blocked when the page asks for one of those, for a sign-in or for proof of being human: the person does that part. ' +
   'Put things in a cart or a list when the goal asks for them. Never place an order, pay or confirm a purchase unless the goal asks ' +
   'for that in its own words, and mark that action irreversible.';
