@@ -10,4 +10,4 @@
 - [bob-master-approvals](bob-master-approvals.md) — When Bob Master asks the person first, and how it keeps macOS permissions (4 rules)
 - [bob-master-timing](bob-master-timing.md) — Work starts as soon as a part of a request is workable, and words said during or after work are added to it (3 rules)
 - [bob-master-browser](bob-master-browser.md) — A page opens in the tab Bob Master already uses, not in a new tab each time (1 rule)
-- [bob-master-window-work](bob-master-window-work.md) — The planning model gets a picture of the window Bob Master works in (1 rule)
+- [bob-master-window-work](bob-master-window-work.md) — Bob Master sees the window in a picture and falls back to real keys and clicks (2 rules)

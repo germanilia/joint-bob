@@ -19,6 +19,16 @@ extension Desktop {
         return focused as! AXUIElement
     }
 
+    // The test window is transparent, and macOS finds nothing at a point in a transparent window. What is there is
+    // some part of the test window, when the point lies in it.
+    func onScreen(at point: CGPoint) -> AXUIElement? {
+        let place = NSPoint(x: point.x, y: NSScreen.screens[0].frame.height - point.y)
+        guard NSApp.keyWindow?.frame.contains(place) == true,
+              let window = try? attribute(AXUIElementCreateApplication(getpid()), kAXFocusedWindowAttribute),
+              let parts = try? attribute(window as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] else { return nil }
+        return parts.first
+    }
+
     // A test program may take no picture of a window. It draws its own window's content instead.
     func capture(pid: pid_t, frame: CGRect) async throws -> CGImage {
         guard let view = NSApp.keyWindow?.contentView, let drawn = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
@@ -26,6 +36,19 @@ extension Desktop {
         }
         view.cacheDisplay(in: view.bounds, to: drawn)
         return drawn.cgImage!
+    }
+
+    // macOS lets only a trusted app send input, which a test program is not. Its keys and clicks go into its own
+    // queue of events, as they would arrive.
+    func post(_ event: CGEvent, to pid: pid_t) {
+        precondition(pid == getpid())
+        guard let window = NSApp.keyWindow, var made = NSEvent(cgEvent: event) else { return }
+        if [.leftMouseDown, .leftMouseUp].contains(made.type) {
+            let place = window.convertPoint(fromScreen: NSPoint(x: event.location.x, y: NSScreen.screens[0].frame.height - event.location.y))
+            made = NSEvent.mouseEvent(with: made.type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        NSApp.postEvent(made, atStart: false)
     }
 }
 
@@ -62,6 +85,29 @@ final class BusyButton: NSView {
     }
 }
 
+// An editor that says yes to a text change through Accessibility and shows none, as the body of a mail that a web
+// view draws does.
+final class DeafEditor: NSTextView {
+    override func setAccessibilitySelectedText(_ accessibilitySelectedText: String?) {}
+}
+
+// A field that says yes to a new value and to the keyboard focus through Accessibility and takes neither. A click
+// gives it the focus, and it takes what is typed.
+final class DeafField: NSTextView {
+    override func setAccessibilityValue(_ accessibilityValue: Any?) {}
+    override func setAccessibilityFocused(_ accessibilityFocused: Bool) {}
+}
+
+// A button that says yes to a press through Accessibility and does nothing. A real click opens it.
+final class DeafButton: NSView {
+    var opened = false
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? { opened ? "Palette open" : "Palette" }
+    override func accessibilityPerformPress() -> Bool { true }
+    override func mouseDown(with event: NSEvent) { opened = true }
+}
+
 // A link or a button inside a page. A browser that serves assistive software lets it be pressed.
 final class PagePart: NSView {
     var role = NSAccessibility.Role.button, label = "", pressed: () -> Void = {}
@@ -82,7 +128,7 @@ final class PagePart: NSView {
     let submit = NSButton(title: "Save draft", target: nil, action: nil)
     let bridge = MasterBridge(node: CommandLine.arguments[1], script: CommandLine.arguments[2],
                               dataDirectory: CommandLine.arguments[3])
-    let desktop = Desktop(bobURL: URL(string: "http://localhost")!, allowedApps: [], allowAllApps: true)
+    var desktop = Desktop(bobURL: URL(string: "http://localhost")!, allowedApps: [], allowAllApps: true)
     var writes = 0
     // The page a browser would show, once the fixture has one.
     var page: NSView?
@@ -358,6 +404,45 @@ final class PagePart: NSView {
         crowd.removeFromSuperview()
     }
 
+    // Apps that take no notice of what Bob does through Accessibility: Bob types as keys and clicks for real.
+    func verifyKeysAndMouse() async throws {
+        var failures: [String] = []
+        func attempt(_ request: String, _ view: NSView, _ holds: () -> String?) async {
+            let state = { "first responder \(self.window.firstResponder === view), key window \(self.window.isKeyWindow), active \(NSApp.isActive)" }
+            do {
+                _ = try await run("In \(appName), " + request)
+                if let wrong = holds() { failures.append("\(request): \(wrong) | \(state())") }
+            } catch { failures.append("\(request): \(error.localizedDescription) | \(holds() ?? "as wanted") | \(state())") }
+        }
+        // An editor that takes no text through Accessibility gets it typed as keys, with its line break.
+        let deaf = DeafEditor(frame: NSRect(x: 0, y: 0, width: 180, height: 40))
+        window.contentView!.addSubview(deaf)
+        await attempt("write two lines", deaf) {
+            deaf.string.replacingOccurrences(of: "\u{2028}", with: "\n") == "First line\nSecond line" ? nil : "editor holds “\(deaf.string)”"
+        }
+        deaf.removeFromSuperview()
+        // A field that takes neither a value nor the focus through Accessibility is clicked into, and the new text
+        // is typed over what it holds.
+        let tag = DeafField(frame: NSRect(x: 330, y: 100, width: 150, height: 30))
+        tag.string = "Old"
+        tag.setAccessibilityTitle("Tag")
+        window.contentView!.addSubview(tag)
+        await attempt("change the tag to Amber", tag) { tag.string == "Amber" ? nil : "field holds “\(tag.string)”" }
+        tag.removeFromSuperview()
+        // A button that takes no notice of a press keeps it without a picture of the window: Bob cannot see that
+        // nothing happened. With pictures it gets a real click.
+        let palette = DeafButton(frame: NSRect(x: 330, y: 140, width: 150, height: 30))
+        window.contentView!.addSubview(palette)
+        if (try? await run("In \(appName), open the palette")) != nil || palette.opened {
+            failures.append("open the palette: clicked without a picture of the window")
+        }
+        desktop.pictures = true
+        await attempt("open the palette", palette) { palette.opened ? nil : "the click did not reach the button" }
+        desktop.pictures = false
+        palette.removeFromSuperview()
+        guard failures.isEmpty else { throw MasterError(failures.joined(separator: "\n")) }
+    }
+
     @objc func pickProfile(_ button: NSButton) { button.title = "Active profile" }
 
     func verifyBrowser() async throws {
@@ -520,6 +605,7 @@ final class PagePart: NSView {
         _ = try await run("In \(appName), extend the message with World")
         precondition(composer.string == "Hello World", "Added text replaced the selection: \(composer.string)")
         composer.removeFromSuperview()
+        try await verifyKeysAndMouse()
         try await verifyLatePress()
         try await verifyBusyApp()
         try await verifyLateField()
