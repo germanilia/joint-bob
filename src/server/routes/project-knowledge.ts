@@ -1,14 +1,17 @@
+import type { AuthSession } from "../../auth.js";
 import { z } from "zod";
 import {
-  KnowledgeError, addRule, deleteProposal, forgetRule, listProposals, normalizedRuleText, projectShelf, readNotes, readProposal, readSubject, readSubjects, readSubjectsIn, removeRule, writeNote,
+  KnowledgeError, addRule, deleteProposal, forgetRule, listProposals, normalizedRuleText, projectShelf, readNotes, readProposal, readSubject, readSubjects, readSubjectsIn, removeRule, setRulePinned, writeNote,
 } from "../../project-knowledge.js";
 import { generalShelf, installedGeneralSubjects } from "../../general-knowledge.js";
 import { jointBobSourceProject } from "../conversation-closeout.js";
 import { getProject, projectVisible } from "../../store.js";
 import type { ProjectRecord } from "../../types.js";
 import { sendError } from "../http-auth.js";
-import { assertProjectEditable } from "../projects.js";
+import { assertProjectEditable, ProjectLockedError } from "../projects.js";
 import { app } from "../state.js";
+import { GitReviewRunError } from "../git-review-run.js";
+import { DEFAULT_RULE_INACTIVITY_DAYS, MAX_RULE_INACTIVITY_DAYS, scanProjectRules, type ScannedRule } from "../knowledge-cleanup.js";
 
 const acceptSchema = z.object({
   subject: z.string().trim().min(1).max(60).optional(),
@@ -41,7 +44,8 @@ async function knowledgeView(root: string) {
 }
 
 function sendKnowledgeError(response: Parameters<typeof sendError>[0], error: unknown): boolean {
-  if (error instanceof KnowledgeError) { sendError(response, error.status, error.message); return true; }
+  if (error instanceof KnowledgeError || error instanceof GitReviewRunError) { sendError(response, error.status, error.message); return true; }
+  if (error instanceof ProjectLockedError) { sendError(response, 409, error.message); return true; }
   if (error instanceof z.ZodError) { sendError(response, 400, error.message); return true; }
   return false;
 }
@@ -107,5 +111,76 @@ app.post("/api/projects/:projectId/knowledge/rules/remove", async (request, resp
     }
     if (!removed) throw new KnowledgeError(404, "Rule not found");
     response.json(await knowledgeView(project.path));
+  } catch (error) { if (!sendKnowledgeError(response, error)) next(error); }
+});
+
+const pinSchema = removeSchema.omit({ scope: true }).extend({ pinned: z.boolean() });
+const scanSchema = z.object({ days: z.number().int().min(1).max(MAX_RULE_INACTIVITY_DAYS).default(DEFAULT_RULE_INACTIVITY_DAYS) }).strict();
+const approvalSchema = z.object({ changeId: z.string().uuid() }).strict();
+const REPORT_LIFETIME_MS = 30 * 60_000;
+type RuleReport = Awaited<ReturnType<typeof scanProjectRules>>;
+const activeScans = new Set<string>();
+const reports = new Map<string, RuleReport>();
+
+function scanKey(auth: AuthSession, project: ProjectRecord): string {
+  return JSON.stringify([auth.accountId, project.id, project.path]);
+}
+
+app.post("/api/projects/:projectId/knowledge/rules/pin", async (request, response, next) => {
+  try {
+    const target = pinSchema.parse(request.body);
+    const project = await visibleProject(request.params.projectId);
+    await assertProjectEditable(project);
+    setRulePinned(project.path, target.subject, target.ruleId, target.pinned);
+    response.json({ pinned: target.pinned });
+  } catch (error) { if (!sendKnowledgeError(response, error)) next(error); }
+});
+
+app.post("/api/projects/:projectId/knowledge/scan", async (request, response, next) => {
+  try {
+    const { days } = scanSchema.parse(request.body ?? {});
+    const project = await visibleProject(request.params.projectId);
+    await assertProjectEditable(project);
+    const key = scanKey(response.locals.authSession, project);
+    if (activeScans.has(key)) throw new KnowledgeError(409, "A rule scan is already running");
+    activeScans.add(key);
+    const controller = new AbortController();
+    const disconnected = () => controller.abort();
+    response.once("close", disconnected);
+    try {
+      const report = await scanProjectRules(project, days, controller.signal);
+      reports.set(key, report);
+      setTimeout(() => { if (reports.get(key) === report) reports.delete(key); }, REPORT_LIFETIME_MS).unref();
+      response.json(report);
+    } finally {
+      response.off("close", disconnected);
+      activeScans.delete(key);
+    }
+  } catch (error) { if (!sendKnowledgeError(response, error)) next(error); }
+});
+
+function assertUnchangedRule(root: string, scanned: ScannedRule): void {
+  const current = readSubject(root, scanned.subject)?.rules.find(rule => rule.id === scanned.id);
+  if (!current || current.text !== scanned.text) throw new KnowledgeError(409, "A rule changed since the scan. Run the scan again.");
+}
+
+app.post("/api/projects/:projectId/knowledge/scan/:id/approve", async (request, response, next) => {
+  try {
+    const { changeId } = approvalSchema.parse(request.body);
+    const project = await visibleProject(request.params.projectId);
+    await assertProjectEditable(project);
+    const report = reports.get(scanKey(response.locals.authSession, project));
+    if (report?.id !== request.params.id) throw new KnowledgeError(409, "This report has expired. Run the scan again.");
+    const change = report.changes.find(item => item.id === changeId);
+    if (!change) throw new KnowledgeError(404, "Suggestion not found");
+    assertUnchangedRule(project.path, change.rule);
+    if (change.target) {
+      assertUnchangedRule(project.path, change.target);
+      removeRule(project.path, change.rule.subject, change.rule.id);
+    } else {
+      forgetRule(projectShelf(project.path), change.rule.subject, change.rule.id);
+    }
+    report.changes = report.changes.filter(item => item.id !== changeId);
+    response.json({ applied: true });
   } catch (error) { if (!sendKnowledgeError(response, error)) next(error); }
 });

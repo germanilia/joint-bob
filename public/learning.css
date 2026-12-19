@@ -31,3 +31,10 @@
   .learning-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .learning-columns { grid-template-columns: minmax(0, 1fr); }
 }
+
+#organizeRulesDialog .dialog-card { width: min(42rem, calc(100vw - 24px)); }
+#organizeRulesForm label { display: grid; gap: .3rem; min-width: 0; }
+#organizeRulesProject { max-width: min(18rem, 65vw); }
+#organizeRulesDays { width: 7rem; }
+#organizeRulesStatus:empty, #organizeRulesReport:empty { display: none; }
+#organizeRulesDialog .learning-rule { overflow-wrap: anywhere; }

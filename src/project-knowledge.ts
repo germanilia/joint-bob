@@ -9,7 +9,7 @@ import { writeTextAtomically } from "./global-instructions.js";
  * problem notes, rule proposals waiting for a person, and the log of what cleanup did.
  * Joint Bob's general knowledge (src/general-knowledge.ts) uses the same subject files in another folder.
  */
-export interface KnowledgeRule { id: string; text: string; evidence: string; /** YYYY-MM-DD */ added: string }
+export interface KnowledgeRule { id: string; text: string; evidence: string; /** YYYY-MM-DD */ added: string; pinned?: boolean }
 export interface KnowledgeSubject { slug: string; description: string; rules: KnowledgeRule[] }
 export interface KnowledgeProblem { subject: string; text: string }
 export interface ConversationNote { conversationId: string; updatedAt: string; problems: KnowledgeProblem[]; /** Normalized rule texts a person dismissed. */ dismissed: string[] }
@@ -98,11 +98,12 @@ function parseSubject(slug: string, content: string): KnowledgeSubject {
       const text: string[] = [];
       let evidence = "";
       let added = "";
-      for (const line of current.body) {
-        const found = /^Evidence:\s*(.*?)(?:\s+·\s+Added (\d{4}-\d{2}-\d{2}))?\s*$/.exec(line);
+      const pinned = current.body[0] === "<!-- pinned -->";
+      for (const line of current.body.slice(pinned ? 1 : 0)) {
+        const found = /^Evidence:\s*(.*?)(?:\s*·\s+Added (\d{4}-\d{2}-\d{2}))?\s*$/.exec(line);
         if (found) { evidence = evidence || found[1]; added = added || found[2] || ""; } else text.push(line);
       }
-      rules.push({ id: current.id, text: text.join("\n").trim(), evidence, added });
+      rules.push({ id: current.id, text: text.join("\n").trim(), evidence, added, ...(pinned ? { pinned } : {}) });
     };
     for (const line of lines.slice(firstRule)) {
       // A hand-written heading with several words keeps its first word as the id and the rest as the start of the rule.
@@ -116,7 +117,7 @@ function parseSubject(slug: string, content: string): KnowledgeSubject {
 
 function renderSubject(subject: KnowledgeSubject): string {
   const rules = subject.rules.map((rule) => [
-    `## ${rule.id}`, "", rule.text, "",
+    `## ${rule.id}`, ...(rule.pinned ? ["<!-- pinned -->"] : []), "", rule.text, "",
     `Evidence: ${rule.evidence}${rule.added ? ` · Added ${rule.added}` : ""}`.trimEnd(), "",
   ].join("\n"));
   return [`# ${subject.slug}`, "", ...(subject.description ? [subject.description, ""] : []), ...rules].join("\n").trimEnd() + "\n";
@@ -196,6 +197,15 @@ export function editRule(root: string, slug: string, ruleId: string, text: strin
   return rule;
 }
 
+export function setRulePinned(root: string, slug: string, ruleId: string, pinned: boolean): void {
+  const subject = readSubject(root, slug);
+  const rule = subject?.rules.find((entry) => entry.id === ruleId);
+  if (!subject || !rule) throw new KnowledgeError(404, "Rule not found");
+  if (Boolean(rule.pinned) === pinned) return;
+  rule.pinned = pinned;
+  writeTextAtomically(subjectFile(knowledgeDirectory(root), slug), renderSubject(subject));
+}
+
 export function removeRule(root: string, slug: string, ruleId: string): boolean {
   return removeRuleIn(projectShelf(root), slug, ruleId) !== null;
 }
@@ -205,6 +215,7 @@ function removeRuleIn(shelf: KnowledgeShelf, slug: string, ruleId: string): Know
   const subject = readSubjectIn(shelf.directory, slug);
   const removed = subject?.rules.find((rule) => rule.id === ruleId);
   if (!subject || !removed) return null;
+  if (removed.pinned) throw new KnowledgeError(409, "Unpin this rule before removing it");
   subject.rules = subject.rules.filter((rule) => rule.id !== ruleId);
   if (subject.rules.length) writeTextAtomically(subjectFile(shelf.directory, slug), renderSubject(subject));
   else rmSync(subjectFile(shelf.directory, slug), { force: true });

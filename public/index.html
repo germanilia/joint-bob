@@ -186,6 +186,7 @@
           <button class="ghost ws-place" id="workspaceInboxButton" type="button" data-place="inbox" aria-pressed="false" title="What needs you, what runs and what waits for review, in every project" data-testid="workspace-inbox-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13h4l1.6 2.5h4.8L16 13h4"/><path d="M4 13 6.4 5.6A2 2 0 0 1 8.3 4.2h7.4a2 2 0 0 1 1.9 1.4L20 13v4.3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span class="ws-place-label">Inbox</span><i class="ws-place-note" id="workspaceInboxNote" data-testid="workspace-inbox-note"></i></button>
           <button class="ghost ws-place" id="workspaceProjectsButton" type="button" data-place="projects" aria-pressed="false" title="Choose a project, then its conversations and notes" data-testid="workspace-projects-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg><span class="ws-place-label">Projects</span><i class="ws-place-note" id="workspaceProjectNote"></i></button>
           <button class="ghost ws-place" id="workspaceAutomationsButton" type="button" data-place="automations" title="Scheduled runs, webhooks and triggers, in Bob's control center" data-testid="workspace-automations-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg><span class="ws-place-label">Automations</span></button>
+          <button class="ghost ws-place" type="button" data-organize-rules-open aria-label="Organize rules" title="Organize rules" data-testid="organize-rules-open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 1.5 1.5L8 5m3 2h9M4 12l1.5 1.5L8 11m3 2h9M4 18h4m3 0h9"/></svg><span class="ws-place-label">Organize rules</span></button>
           <button class="ghost icon-button ws-place usage-open" type="button" data-usage-open data-place="costs" data-shortcut-hint="costs" data-testid="usage-open" aria-label="Costs" title="Costs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15 8.5h-4.5a2 2 0 0 0 0 4h3a2 2 0 0 1 0 4H9M12 6.5v11"/></svg><span class="ws-place-label">Costs</span><kbd class="shortcut-hint" aria-hidden="true"></kbd></button>
         </nav>
       </aside>
@@ -1247,7 +1248,7 @@
             </label>
             <div id="settingsBackgroundAgentModel"></div>
             <output id="settingsBackgroundAgentStatus" class="engine-readiness" data-testid="settings-background-agent-status"></output>
-            <p class="settings-hint">The agent Joint Bob uses for its own work on this node: Bob, conversation summaries when the conversation's agent cannot write them, titles, icons, knowledge cleanup, and the sync check and dashboards unless they have their own choice. Automatic uses the first agent that is installed and signed in here (Pi, then Claude, then Kiro) at its default model and effort from the agent settings above. Choose an agent to set its model and effort yourself.</p>
+            <p class="settings-hint">The agent Joint Bob uses for its own work on this node: Bob, conversation summaries when the conversation's agent cannot write them, titles, icons, rule scans, and the sync check and dashboards unless they have their own choice. Automatic uses the first agent that is installed and signed in here (Pi, then Claude, then Kiro) at its default model and effort from the agent settings above. Choose an agent to set its model and effort yourself.</p>
           </fieldset>
           <fieldset class="phase-settings" data-testid="settings-sync-check" data-admin-only>
             <legend>Sync check</legend>
@@ -2596,6 +2597,28 @@
         <div class="dialog-actions">
           <button class="ghost" type="button" id="closeRecentSessionsButton" data-testid="recent-sessions-close-button">Close</button>
         </div>
+      </div>
+    </dialog>
+
+    <dialog id="organizeRulesDialog" aria-labelledby="organizeRulesTitle" data-testid="organize-rules-dialog">
+      <div class="dialog-card dialog-scroll-layout">
+        <h2 id="organizeRulesTitle">Organize rules</h2>
+        <div class="dialog-body">
+          <form id="organizeRulesForm" class="learning-toolbar">
+            <label>Project <select id="organizeRulesProject" required></select></label>
+            <label>Days without use <input id="organizeRulesDays" type="number" min="1" max="3650" value="90" required /></label>
+            <button class="primary" type="submit" id="organizeRulesScan">Scan rules</button>
+          </form>
+          <p id="organizeRulesStatus" role="status"></p>
+          <div id="organizeRulesReport"></div>
+          <details id="organizeRulesAll">
+            <summary>Project rules</summary>
+            <div id="organizeRulesList"></div>
+          </details>
+        </div>
+        <form class="dialog-actions" method="dialog">
+          <button class="ghost" type="submit">Close</button>
+        </form>
       </div>
     </dialog>
 
