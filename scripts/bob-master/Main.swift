@@ -88,6 +88,7 @@ import UniformTypeIdentifiers
     private var history: [MasterRequest.Message] = []
     private var lastApp: String?
     private var lastBrowser: Step?
+    private let ownTab = OwnTab()
     private var pageLinks: [PageExcerpt.Link] = []
     // Text Bob took from a page or a window during this call, for a later step in another app.
     private var holding = ""
@@ -269,7 +270,7 @@ import UniformTypeIdentifiers
     private func desktop(_ config: MasterConfig?) -> Desktop {
         Desktop(bobURL: bobURL, allowedApps: config?.allowedApps ?? [], allowAllApps: config?.allowAllApps == true,
                 readInbox: config?.readInbox == true, useVisibleOutlook: approvals.contains(.visibleOutlook),
-                chooseTab: chooseTab, navigate: navigateJointBob, handoff: checkpoint,
+                chooseTab: chooseTab, navigate: navigateJointBob, handoff: checkpoint, ownTab: ownTab,
                 sight: config?.sight == true ? Sight(mark: ring.show) : nil, pictures: config?.pictures == true)
     }
 

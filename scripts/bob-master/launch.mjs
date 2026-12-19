@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const { version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
 const sources = fileURLToPath(new URL(".", import.meta.url));
-const swift = ["Bridge.swift", "Desktop.swift", "AppAccess.swift", "BrowserPage.swift", "LinkWorkbook.swift", "Interaction.swift", "Visual.swift", "Sight.swift", "MacActions.swift", "MacControls.swift", "Voice.swift", "Ears.swift", "VoicePanel.swift", "Main.swift"];
+const swift = ["Bridge.swift", "Desktop.swift", "AppAccess.swift", "BrowserTab.swift", "BrowserPage.swift", "LinkWorkbook.swift", "Interaction.swift", "Visual.swift", "Sight.swift", "MacActions.swift", "MacControls.swift", "Voice.swift", "Ears.swift", "VoicePanel.swift", "Main.swift"];
 const icon = path.resolve(sources, "../../public/icon.svg");
 const archive = path.join(sources, "BobMaster.zip");
 const execute = promisify(execFile);

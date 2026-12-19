@@ -294,6 +294,8 @@ struct PasswordRequired: Error {
     var chooseTab: (@MainActor (String) async throws -> Bool)?
     var navigate: (@MainActor (Step) async throws -> String)?
     var handoff: (@MainActor (Bool) async throws -> Bool)?
+    // The tab Bob opens pages in, kept from one request to the next.
+    var ownTab = OwnTab()
     // Set while the person lets Jev look at a picture of the window Bob works in.
     var sight: Sight?
     // The planner reads a picture of the window with each decision.
@@ -505,10 +507,6 @@ struct PasswordRequired: Error {
             }
             if webApps.count > 1 { throw MasterError("Several web apps match. Select the intended window or name a browser.") }
         }
-        if let existing = try await reusePage(url, step: step) {
-            reused(existing)
-            return "Switched to the open \(host) tab in \(existing.rawValue.capitalized)."
-        }
         let site = Self.searchSite(url)
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQueryItems?
             .first { $0.name == (site == "YouTube" ? "search_query" : "q") }?.value?
@@ -516,6 +514,18 @@ struct PasswordRequired: Error {
         let action: String
         if let site, let query { action = "Opened a search on \(site) for “\(query)”" }
         else { action = "Opened \(host)" }
+        if let (used, went) = try await useFrontTab(url, step: step) {
+            reused(used)
+            let name = used.rawValue.capitalized
+            return went ? "\(action) in the open \(name) tab." : "Switched to the open \(host) tab in \(name)."
+        }
+        if let existing = try await reusePage(url, step: step) {
+            reused(existing)
+            return "Switched to the open \(host) tab in \(existing.rawValue.capitalized)."
+        }
+        // The page gets a tab of its own, which is the tab Bob opens the next page in.
+        ownTab.mark = nil
+        ownTab.opened = (url, Date())
         if let browser {
             let app = try browserApplication(browser)
             let configuration = NSWorkspace.OpenConfiguration()
