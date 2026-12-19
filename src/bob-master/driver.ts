@@ -1,7 +1,7 @@
 // Jev drives the standard Mac actions: it decides one step at a time, and Bob carries a step out only when Jev is sure.
 // Anything else goes to the language model, together with what has been done so far.
 import type { Step } from "./core.js";
-import { actions, numbersIn, panes, partQuestions, placeQuestions, refusals, sightQuestions, sites, stepQuestions, thresholds } from "./driver-questions.js";
+import { actions, followQuestions, numbersIn, panes, partQuestions, placeQuestions, refusals, sightQuestions, sites, stepQuestions, thresholds } from "./driver-questions.js";
 import type { Action, App, Box, Family, JevAnswer, JevQuestion, Options, Routine, RoutineSlot, SightQuestion, SlotValue } from "./driver-questions.js";
 
 export type AskJev = (state: unknown, questions: Record<string, JevQuestion>) => Promise<Record<string, JevAnswer>>;
@@ -245,6 +245,13 @@ export async function goneOn(said: string, next: string, ask: AskJev): Promise<b
   const { state, questions } = partQuestions(said, next);
   const { further } = await ask(state, questions);
   return (further as { noul: number }).noul >= thresholds.further;
+}
+
+// Whether what the person says now leans on the request before it in the same conversation.
+export async function leansOn(earlier: string, outcome: string, words: string, ask: AskJev): Promise<boolean> {
+  const { state, questions } = followQuestions(earlier, outcome, words);
+  const { follows } = await ask(state, questions);
+  return (follows as { noul: number }).noul >= thresholds.follows;
 }
 
 // Jev's answers about a picture. `ask` gets the questions and the name the picture goes by in them.

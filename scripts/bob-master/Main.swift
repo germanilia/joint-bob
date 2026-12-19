@@ -439,6 +439,10 @@ struct StoppedWork {
         var privateOutput = false
         // What Bob had done for the work this request carries on.
         var carriedOn: [String] = []
+        // The app Bob worked inside for this request, and what it did there.
+        var workedIn: String?, inside: [String] = []
+        // The request as Bob works on it: these words, together with the request they carry on.
+        var asked = text
         defer {
             entry.durationMs = max(0, Int(Date().timeIntervalSince(started) * 1000))
             entry.actions = work.steps.map(\.progress) + entry.actions
@@ -477,6 +481,7 @@ struct StoppedWork {
             if let stopped, stopped.resumes || !own {
                 let goal = stopped.resumes ? text : TurnText.join([stopped.request, text])
                 sentText = goal
+                asked = goal
                 carriedOn = stopped.did
                 let step = Step(kind: "operate", target: stopped.app, control: nil, value: nil, ifMissing: nil, goal: goal)
                 response = MasterResponse(linkIndices: nil, decision: nil, progress: nil, reply: nil, earlyStep: nil, steps: [step], error: nil,
@@ -513,6 +518,7 @@ struct StoppedWork {
                 }, onProgress: { if !Task.isCancelled { status = $0 } })
             }
             try Task.checkCancellation()
+            if let whole = response.request { asked = whole }
             try await checkpoint(false)
             // What Bob started during the speech finishes before the rest of the request.
             await work.task?.value
@@ -528,13 +534,14 @@ struct StoppedWork {
             func workInside(_ task: Step, then rest: [Step]) async throws -> (String, Step) {
                 let before = privateOutput ? [] : carriedOn + work.lines + lines
                 // Kept while the work runs, so that words which stop it can carry it on.
-                working = StoppedWork(request: sentText, app: task.target, did: before)
+                working = StoppedWork(request: asked, app: task.target, did: before)
+                workedIn = task.target
                 defer { if !Task.isCancelled { working = nil } }
                 return try await desktop.operate(task, config: response.config, history: history, holding: holding,
                                                  before: before, after: rest.map(\.outline),
                                                  bridge: bridge, approve: approve, hold: { self.holding = $0 },
                                                  decided: { self.flow.note("route", "Decided: " + $0, detail: $1, since: $2) },
-                                                 did: { self.working?.did.append($0) }) { status = $0 }
+                                                 did: { self.working?.did.append($0); inside.append($0) }) { status = $0 }
             }
             let read = (response.route ?? []) + steps.map { "Step: " + $0.summary } + (response.reply.map { ["Answer: " + $0] } ?? [])
             flow.note("route", response.route?.last ?? plannerLabel, detail: read.joined(separator: "\n"),
@@ -627,13 +634,10 @@ struct StoppedWork {
                 if lastBrowser == nil { pageLinks.removeAll() }
             }
             if let task = steps.last(where: { $0.kind == "operate" }) {
-                // Preserve follow-up context without putting observations into other requests.
-                history += [.init(role: "user", text: String(text.prefix(1_000))),
-                            .init(role: "assistant", text: "Worked in \(task.target).")]
-                history = Array(history.suffix(8))
+                // What Bob did in the app and how it ended, so that the next words can lean on it.
+                recall(asked, (["Worked in \(task.target)."] + inside + (privateOutput ? [] : [result])).joined(separator: "\n"))
             } else if !steps.contains(where: { $0.kind == "inbox" || $0.kind == "readWindow" || ($0.kind == "bob" && $0.target == "navigate") || ($0.kind == "browser" && $0.goal != nil) }) {
-                history += [.init(role: "user", text: String(text.prefix(1_000))), .init(role: "assistant", text: String(result.prefix(1_000)))]
-                history = Array(history.suffix(8))
+                recall(asked, result)
             }
             status = "Ready"
             entry.status = "completed"
@@ -650,6 +654,12 @@ struct StoppedWork {
             if !Task.isCancelled { status = "Stopped" }
         } catch {
             if !Task.isCancelled {
+                // A request that failed stays in the conversation: the next words often correct it or say to try again.
+                if !privateOutput {
+                    let place = workedIn.map { ["Worked in \($0)."] } ?? []
+                    recall(asked, (place + inside + ["Stopped: " + error.localizedDescription]).joined(separator: "\n"))
+                }
+                if let workedIn { lastApp = workedIn }
                 entry.status = "failed"
                 entry.error = String(error.localizedDescription.prefix(2000))
                 if let doing { flow.note(doing.kind, doing.text, detail: entry.error, since: doing.start, failed: true) }
@@ -657,6 +667,13 @@ struct StoppedWork {
                 status = error.localizedDescription
             }
         }
+    }
+
+    // The conversation so far, for words that lean on it: what the person asked, with the request it carried on, and
+    // what became of it.
+    private func recall(_ request: String, _ outcome: String) {
+        history += [.init(role: "user", text: String(request.prefix(2_000))), .init(role: "assistant", text: String(outcome.prefix(1_500)))]
+        history = Array(history.suffix(8))
     }
 
     func remember() {
