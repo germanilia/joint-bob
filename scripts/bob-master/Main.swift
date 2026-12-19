@@ -5,6 +5,44 @@ import Speech
 import SwiftUI
 import UniformTypeIdentifiers
 
+// What Bob carries out for a request while the person is still saying it.
+@MainActor final class EarlyWork {
+    private(set) var steps: [Step] = []
+    private(set) var lines: [String] = []
+    // The question to the planner about a part of the request, and the steps being carried out now.
+    var asking: Task<Void, Never>?
+    var task: Task<Void, Never>?
+    var failed = false
+    // The words Bob looked at last, how many words followed each part when Bob asked about it, and how many words
+    // the longest part Bob started on has.
+    var weighed = ""
+    var asked: [String: Int] = [:]
+    var reached = 0
+    private var counted: Set<Int> = []
+
+    func add(_ step: Step, _ line: String) {
+        steps.append(step)
+        // Two steps can do the same thing, such as bringing the browser forward. Bob says it once.
+        if lines.last != line { lines.append(line) }
+    }
+
+    // Where a step was carried out, each place counted once: "bigger, and bigger again" asks for a step twice.
+    func place(of step: Step, besides used: Set<Int>) -> Int? {
+        steps.indices.first { steps[$0] == step && !used.contains($0) }
+    }
+
+    // A request that runs again finds everything still done.
+    func recount() { counted = [] }
+
+    // Whether a step was carried out during the speech, once that is over.
+    func did(_ step: Step) async -> Bool {
+        await task?.value
+        guard let place = place(of: step, besides: counted) else { return false }
+        counted.insert(place)
+        return true
+    }
+}
+
 @MainActor final class MasterModel: ObservableObject {
     @Published var draft = "" {
         // The planner starts while the person types, as it does on the first spoken words.
@@ -99,6 +137,9 @@ import UniformTypeIdentifiers
     private(set) var ahead: (words: String, plan: Planned)?
     // The request sent last started before the pause was over.
     private var ranEarly = false
+    // What Bob carries out while the person is still speaking, for the request being heard and for the one sent last.
+    private var early = EarlyWork()
+    private var sentEarly = EarlyWork()
     private var echoCancelled = false
     private var echoFailed = false
     // What happens to each request, for the flow view in Joint Bob.
@@ -179,6 +220,10 @@ import UniformTypeIdentifiers
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, turn == nil else { return }
         guard text.count <= 4_000 else { status = "Use 4,000 characters or fewer."; return }
+        // What Bob started while these words were said belongs to this request alone.
+        let work = early
+        work.asking?.cancel()
+        early = EarlyWork()
         if VoiceCommand(text) == .start {
             if !conversation { toggleConversation() }
             return
@@ -195,7 +240,7 @@ import UniformTypeIdentifiers
             return
         }
         lastRun = []
-        result = ""
+        result = work.lines.joined(separator: "\n")
         busy = true
         status = "Working…"
         sentText = text
@@ -203,7 +248,8 @@ import UniformTypeIdentifiers
         acted = false
         ranEarly = false
         ahead = nil
-        turn = Task { await handle(text, planned: planned) }
+        sentEarly = work
+        turn = Task { await handle(text, planned: planned, early: work) }
     }
 
     private func desktop(_ config: MasterConfig?) -> Desktop {
@@ -342,7 +388,7 @@ import UniformTypeIdentifiers
         return paused
     }
 
-    private func handle(_ text: String, planned: Planned?) async {
+    private func handle(_ text: String, planned: Planned?, early work: EarlyWork) async {
         // An offscreen panel test drives takeover itself and must ignore the user's input.
         let mouse = !(NSApp.delegate is MasterApp) ? nil : NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel]) { [weak self] event in
             if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) {
@@ -357,10 +403,13 @@ import UniformTypeIdentifiers
         // The part in progress, so a failure names it.
         var doing: (kind: String, text: String, start: Date)? = ("route", "Reading the request", started)
         var lines: [String] = []
+        // What Bob did while the person was still speaking comes first.
+        func done() -> String { (work.lines + lines).joined(separator: "\n") }
         var privateOutput = false
         defer {
             entry.durationMs = max(0, Int(Date().timeIntervalSince(started) * 1000))
-            entry.result = privateOutput ? "Private window or inbox output omitted." : String(lines.joined(separator: "\n").prefix(6000))
+            entry.actions = work.steps.map(\.progress) + entry.actions
+            entry.result = privateOutput ? "Private window or inbox output omitted." : String(done().prefix(6000))
             if !Task.isCancelled {
                 pauseReason = nil
                 inWindow = false
@@ -379,6 +428,7 @@ import UniformTypeIdentifiers
             }
         }
         do {
+            work.recount()
             var issued: [Step] = []
             let response: MasterResponse
             // Typed words and a single spoken command were not read ahead of the pause.
@@ -393,8 +443,13 @@ import UniformTypeIdentifiers
                 let request = planRequest(text, apps: apps, named: named)
                 response = try await bridge.request(request, onStep: { [self] step, config in
                     acted = true
-                    entry.actions.append(step.progress)
                     entry.planner = config.planner ?? "Built-in commands"
+                    // Carried out while the person was still speaking.
+                    if await work.did(step) {
+                        issued.append(step)
+                        return
+                    }
+                    entry.actions.append(step.progress)
                     status = step.progress
                     let began = Date()
                     doing = ("step", step.progress, began)
@@ -405,7 +460,7 @@ import UniformTypeIdentifiers
                     doing = ("route", "Reading the request", started)
                     issued.append(step)
                     lines.append(line)
-                    result = lines.joined(separator: "\n")
+                    result = done()
                     lastBrowser = step.kind == "browser" ? actual : nil
                     lastApp = nil
                     pageLinks.removeAll()
@@ -413,6 +468,8 @@ import UniformTypeIdentifiers
             }
             try Task.checkCancellation()
             try await checkpoint(false)
+            // What Bob started during the speech finishes before the rest of the request.
+            await work.task?.value
             plannerLabel = response.config?.planner ?? "Built-in commands"
             entry.planner = plannerLabel
             let desktop = self.desktop(response.config)
@@ -428,6 +485,8 @@ import UniformTypeIdentifiers
             for (index, step) in steps.enumerated().dropFirst(issued.count) {
                 try Task.checkCancellation()
                 acted = true
+                // Carried out while the person was still speaking.
+                if await work.did(step) { continue }
                 entry.actions.append(step.progress)
                 if ["readWindow", "inbox"].contains(step.kind) { privateOutput = true }
                 status = steps.count > 1 ? "\(index + 1) of \(steps.count) · \(step.progress)" : step.progress
@@ -475,13 +534,13 @@ import UniformTypeIdentifiers
                     }
                 }
                 try await checkpoint(false)
-                result = lines.joined(separator: "\n")
+                result = done()
                 flow.note("step", step.progress, detail: privateOutput ? nil : lines[said...].joined(separator: "\n"), since: began)
                 doing = nil
                 inWindow = false
             }
             try Task.checkCancellation()
-            result = lines.joined(separator: "\n")
+            result = done()
             if let last = steps.last {
                 lastRun = last.kind == "exportLinks" && steps.first?.kind != "browser" ? [] : steps
                 lastApp = ["operate", "menu", "scroll"].contains(last.kind) ? last.target : nil
@@ -578,8 +637,15 @@ import UniformTypeIdentifiers
         continuation?.resume(returning: approved)
     }
 
-    private func interrupt() {
+    // Words that carry the request on leave what Bob started for it running: the request runs again with that done.
+    private func interrupt(carryingOn: Bool = false) {
         bridge.discardPrepared()
+        early.asking?.cancel()
+        if !carryingOn {
+            early.task?.cancel()
+            sentEarly.task?.cancel()
+        }
+        early = EarlyWork()
         if let pending { flow.note("ask", pending.approvalQuestion, detail: "Stopped before an answer", since: askedAt, failed: true) }
         pauseReason = nil
         inWindow = false
@@ -903,6 +969,10 @@ import UniformTypeIdentifiers
             heardOverBob = false
             probed = ""
             ahead = nil
+            // What Bob started for words that were never sent, such as a stray "um", belongs to no request.
+            early.asking?.cancel()
+            early.task?.cancel()
+            early = EarlyWork()
             if conversation { startTurn(phrase) }
             flow.firstWords(phrase)
         }
@@ -930,8 +1000,10 @@ import UniformTypeIdentifiers
         if acted && addsOn && !goesOn { return }
         let earlier = goesOn || (!acted && (addsOn || sinceSent < 5)) ? sentText : ""
         flow.note("heard", earlier.isEmpty ? "New words replaced this request" : "More words came, so the request starts again", detail: words)
-        if turn != nil { interrupt() } else { result = "" }
+        if turn != nil { interrupt(carryingOn: !earlier.isEmpty) } else { result = "" }
         heard = TurnText(earlier)
+        // The parts of it Bob has carried out stay done.
+        if !earlier.isEmpty { early = sentEarly }
         if !earlier.isEmpty { flow.note("heard", "Carries on the request before it", detail: earlier) }
         status = "Listening…"
     }
@@ -972,6 +1044,7 @@ import UniformTypeIdentifiers
             answer(goOn, words)
             return
         }
+        startPart()
         let pause = heard.unfinished ? 4 : conversation ? 1.3 : 1.6
         if heard.text.isEmpty {
             if !conversation && sinceWords >= 9 { noTranscript() }
@@ -1083,6 +1156,96 @@ import UniformTypeIdentifiers
         draft = text
         send(planned: ready)
         ranEarly = turn != nil
+    }
+
+    // A long request does not wait for its end. Once the person has gone on to a further instruction, Bob starts on
+    // the ones before it. Jev says whether they have, so this takes Jev.
+    private func startPart() {
+        let text = heard.text, work = early
+        guard config?.jev == true, turn == nil, pending == nil, pauseReason == nil, work.asking == nil, work.task == nil,
+              !work.failed, text != work.weighed else { return }
+        work.weighed = text
+        // The last place the person may have gone on from. Bob asks again about a place only when the words after it
+        // have doubled.
+        guard let cut = TurnText.cuts(text).last(where: { cut in
+            let follow = cut.next.split(separator: " ").count
+            return cut.said.split(separator: " ").count > work.reached && work.asked[cut.said].map { follow / 2 >= $0 } ?? true
+        }) else { return }
+        work.asked[cut.said] = cut.next.split(separator: " ").count
+        let began = Date()
+        work.asking = Task {
+            defer {
+                work.asking = nil
+                work.weighed = ""
+            }
+            do {
+                let (apps, named) = await DesktopApp.available(config, text: cut.said, lastApp: lastApp)
+                var request = planRequest(cut.said, apps: apps, named: named)
+                request.probe = true
+                request.ahead = true
+                request.rest = cut.next
+                let plan = try await bridge.request(request)
+                // The request may be over by now, and the recognizer may have changed the words.
+                guard !Task.isCancelled, work === early, let steps = plan.steps, !steps.isEmpty, let settings = plan.config,
+                      (Self.wordsOnly(heard.text) + " ").hasPrefix(Self.wordsOnly(cut.said) + " ") else { return }
+                work.reached = cut.said.split(separator: " ").count
+                let read = ["Said so far: " + cut.said] + (plan.route ?? []) + steps.map { "Step: " + $0.summary }
+                flow.note("route", "A finished part of the request", detail: read.joined(separator: "\n"), since: began)
+                carryOut(steps, config: settings, work: work)
+            } catch is CancellationError {
+            } catch {
+                flow.note("heard", "Could not read a part of the request", detail: error.localizedDescription)
+            }
+        }
+    }
+
+    // Carries out the steps of a finished part while the person speaks on, as far as they open or place something.
+    // A step that asks first, closes or quits waits for the whole request, and so does everything after it.
+    private func carryOut(_ steps: [Step], config: MasterConfig, work: EarlyWork) {
+        work.task = Task {
+            defer {
+                work.task = nil
+                if work === early, turn == nil, recording { status = "Listening…" }
+            }
+            // Nothing asks the person a question in the middle of their sentence. A page with several open tabs to
+            // choose from fails here, and the whole request asks.
+            var desktop = desktop(config)
+            desktop.chooseTab = nil
+            var done: Set<Int> = [], previous: Step?
+            for step in steps {
+                defer { previous = step }
+                if let place = work.place(of: step, besides: done) {
+                    done.insert(place)
+                    continue
+                }
+                // Moving a window takes Accessibility. Without it the whole request asks for it, as it always does.
+                guard step.startsMidSpeech, step.kind != "window" || AXIsProcessTrusted() else { return }
+                let began = Date()
+                status = step.progress
+                do {
+                    var actual = step
+                    let line = try await desktop.execute(step, after: previous, reused: { actual.browser = $0 }, approve: { _ in false })
+                    try Task.checkCancellation()
+                    work.add(step, line)
+                    done.insert(work.steps.count - 1)
+                    if step.kind == "browser" {
+                        lastBrowser = actual
+                        lastApp = nil
+                        pageLinks.removeAll()
+                    }
+                    flow.note("step", step.progress, detail: line, since: began)
+                    // Once the request is sent, it shows these lines itself.
+                    if work === early { result = work.lines.joined(separator: "\n") }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    // The whole request tries it again and says what went wrong.
+                    work.failed = true
+                    flow.note("step", step.progress, detail: error.localizedDescription, since: began, failed: true)
+                    return
+                }
+            }
+        }
     }
 
     // Bob's last reply was a question, so a bare yes or no answers it.
@@ -1309,6 +1472,9 @@ import UniformTypeIdentifiers
         heard = TurnText()
         probe?.cancel()
         ahead = nil
+        early.asking?.cancel()
+        early.task?.cancel()
+        early = EarlyWork()
         feed.replace(nil)
         utterance = UUID()
         recognition?.cancel()
@@ -1814,6 +1980,11 @@ import UniformTypeIdentifiers
         config='"config":{"planner":"fixture","plannerKey":"test","voice":"off","language":"en-US","allowAllApps":false,"allowedApps":["com.test.Sketch"],"speak":false,"readInbox":false,"shortcuts":{"show":"ctrl+option+b","mute":"ctrl+option+m","kill":"ctrl+option+escape"}}'
         probe=
         case "$input" in *'"probe":true'*) probe=1 ;; esac
+        # A question about a part of a sentence names the words that follow it.
+        part=
+        case "$input" in *'"rest":'*) part=1 ;; esac
+        listening='"config":{"planner":"fixture","plannerKey":"test","voice":"system","language":"en-US","allowAllApps":false,"allowedApps":["com.test.Sketch"],"speak":false,"readInbox":false,"jev":true,"shortcuts":{"show":"ctrl+option+b","mute":"ctrl+option+m","kill":"ctrl+option+escape"}}'
+        case "$input" in *'"op":"config"'*) printf 'BOB_MASTER %s {%s}\n' "$2" "$listening"; exit ;; esac
         # An app such as Preview or an earlier request must not select the review shortcut.
         case "$input" in
           *'"op":"plan"'*) input=$(printf '%s' "$input" | /usr/bin/plutil -extract text raw -o - -) || exit 1 ;;
@@ -1841,6 +2012,27 @@ import UniformTypeIdentifiers
             tries=0
             while [ ! -e "$0.plan" ] && [ "$tries" -lt 400 ]; do sleep 0.05; tries=$((tries + 1)); done
             printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"quit","target":"com.test.Absent"}]}'
+            exit ;;
+          *shelve*)
+            # A long request. Its first part is asked about in the middle of the sentence, and the whole of it at the end.
+            if [ -n "$part" ]; then
+              printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"hide","target":"com.test.Absent"}],'"$listening"'}'
+              exit
+            fi
+            if [ -n "$probe" ]; then printf 'BOB_MASTER %s {"reply":"Nothing yet"}\n' "$2"; exit; fi
+            printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"hide","target":"com.test.Absent"},{"kind":"quit","target":"com.test.Other"}],'"$listening"'}'
+            exit ;;
+          *stow*)
+            # The answer to the whole request leaves out what its first part asked for.
+            if [ -n "$part" ]; then
+              printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"hide","target":"com.test.Absent"}],'"$listening"'}'
+              exit
+            fi
+            reply="That is all" ;;
+          *linger*)
+            # The person has not gone on to anything else, so the part has no plan yet.
+            if [ -n "$part" ]; then : > "$0.asked"; fi
+            printf 'BOB_MASTER %s {%s}\n' "$2" "$listening"
             exit ;;
           *slow*) sleep 0.5; reply=Late ;;
           *) reply=Fresh ;;
@@ -2013,6 +2205,52 @@ import UniformTypeIdentifiers
         precondition(line.result == "Fresh" && line.pending == nil && !line.busy, "A new request did not replace the waiting one")
         line.hear("Stop listening.", final: true)
         precondition(!line.conversation)
+        // A long request starts before it ends. Once the person goes on to a further instruction, Bob carries out the
+        // one before it, and the whole request does not carry it out a second time.
+        let long = MasterModel(bridge: MasterBridge(node: "/bin/sh", script: script.path, dataDirectory: ""), bobURL: URL(string: "http://localhost")!)
+        long.refresh()
+        await settle { long.plannerLabel == "fixture" }
+        precondition(long.plannerLabel == "fixture", "The companion did not read its settings: " + long.status)
+        var shown: [String] = []
+        let watch = long.$status.sink { shown.append($0) }
+        long.conversation = true
+        long.trackTurn((level: 0.2, seconds: 0.5))
+        long.hear("shelve the notes", final: false)
+        long.trackTurn((level: 0.2, seconds: 0.2))
+        long.hear("shelve the notes and gather", final: false)
+        long.trackTurn((level: 0.2, seconds: 0.2))
+        await settle { long.result == "com.test.Absent is not open." }
+        precondition(!long.busy && long.result == "com.test.Absent is not open.",
+                     "A finished part waited for the end of the request: \(long.result) | \(long.status)")
+        long.hear("shelve the notes and gather the rest.", final: true)
+        long.trackTurn((level: 0, seconds: 1.4))
+        precondition(long.busy, "The whole request was not sent")
+        await settle { !long.busy }
+        precondition(long.result == "com.test.Absent is not open.\ncom.test.Other is not open.", "The rest of the request did not follow: " + long.result)
+        precondition(shown.filter { $0.contains("Hiding com.test.Absent") }.count == 1, "A part carried out during the speech ran again: \(shown)")
+        // What Bob did during the speech stays in the answer when the plan for the whole request leaves it out.
+        long.trackTurn((level: 0, seconds: 6))
+        long.trackTurn((level: 0.2, seconds: 0.5))
+        long.hear("stow the notes and say", final: false)
+        long.trackTurn((level: 0.2, seconds: 0.2))
+        await settle { long.result == "com.test.Absent is not open." }
+        long.hear("stow the notes and say done.", final: true)
+        long.trackTurn((level: 0, seconds: 1.4))
+        await settle { !long.busy && long.result.contains("That is all") }
+        precondition(long.result == "com.test.Absent is not open.\nThat is all", "What Bob did during the speech left the answer: " + long.result)
+        // Words that may still belong to the instruction before them start nothing.
+        long.trackTurn((level: 0, seconds: 6))
+        long.trackTurn((level: 0.2, seconds: 0.5))
+        long.hear("linger a while and a day", final: false)
+        long.trackTurn((level: 0.2, seconds: 0.2))
+        defer { try? FileManager.default.removeItem(atPath: script.path + ".asked") }
+        await settle { FileManager.default.fileExists(atPath: script.path + ".asked") }
+        precondition(FileManager.default.fileExists(atPath: script.path + ".asked"), "Bob did not ask about a part of the sentence")
+        try! await Task.sleep(for: .milliseconds(200))
+        precondition(!long.busy && long.result.isEmpty, "Bob started on words the person had not finished: " + long.result)
+        long.hear("Stop listening.", final: true)
+        precondition(!long.conversation)
+        watch.cancel()
         window.cancelOperation(nil)
         precondition(closed)
         window.orderOut(nil)
@@ -2154,6 +2392,23 @@ import UniformTypeIdentifiers
         }
         precondition(!Step(kind: "browser", target: "https://example.com", control: nil, value: nil, ifMissing: nil, goal: "read").startsEarly,
                      "Reading a page started before the plan was complete")
+        // While the person is still speaking Bob opens and places things. It closes and quits nothing, and stays out of Joint Bob.
+        for step in [mac("window", "left"), mac("window", "larger"), mac("volume", "up"), mac("settings", "Wi-Fi"), mac("folder"), mac("hide"),
+                     mac("open"), mac("browser")] {
+            precondition(step.startsMidSpeech, step.summary + " waited for the end of the request")
+        }
+        for step in [mac("quit"), mac("window", "close"), mac("bob"), mac("press"), mac("exportLinks"), scrolling] {
+            precondition(!step.startsMidSpeech, step.summary + " started in the middle of the request")
+        }
+        // A step carried out during the speech counts once for the request, and again when the request runs again.
+        let work = EarlyWork(), larger = mac("window", "larger")
+        work.add(larger, "Made it larger.")
+        work.add(mac("window", "left"), "Made it larger.")
+        let once = await work.did(larger), twice = await work.did(larger)
+        work.recount()
+        let rerun = await work.did(larger), other = await work.did(mac("window", "smaller"))
+        precondition(once && !twice && rerun && !other && work.lines == ["Made it larger."],
+                     "A step carried out during the speech was not counted once")
         // A window takes its part of the usable screen. A size change keeps its middle and stays on the screen.
         let area = CGRect(x: 0, y: 25, width: 1200, height: 800), placed = CGRect(x: 900, y: 500, width: 400, height: 300)
         precondition(Desktop.region("left", in: area, current: placed) == CGRect(x: 0, y: 25, width: 600, height: 800))
@@ -2365,6 +2620,20 @@ import UniformTypeIdentifiers
         leftOpen.close()
         precondition(leftOpen.settled && leftOpen.text == "Can you show me the project? Stamp")
         precondition(TurnText.addsOn("And then open Excel") && TurnText.addsOn(" Then Excel") && !TurnText.addsOn("Android settings"))
+        // The places where a request may go from one instruction to the next, each with the words that follow it.
+        precondition(TurnText.cuts("open chrome and search youtube for dogs and put the")
+                     == [.init(said: "open chrome", next: "and search youtube for dogs"),
+                         .init(said: "open chrome and search youtube for dogs", next: "and put the")], "A request was not cut at its joining words")
+        precondition(TurnText.cuts("Open the calculator, then put it") == [.init(said: "Open the calculator", next: "then put it")]
+                     && TurnText.cuts("Mute the sound. Open Spotify") == [.init(said: "Mute the sound", next: "Open Spotify")],
+                     "A request was not cut at its sentence marks")
+        precondition(TurnText.cuts("search youtube for dogs and").isEmpty && TurnText.cuts("open chrome and then").isEmpty
+                     && TurnText.cuts("open and close the window").isEmpty && TurnText.cuts("I want to and then open chrome").isEmpty
+                     && TurnText.cuts("open my downloads folder").isEmpty && TurnText.cuts("In Pages, select the whole document").isEmpty,
+                     "Words were cut where no instruction can end")
+        // "Once that's done," leads into the next instruction, so it stays out of the words Bob starts on.
+        precondition(TurnText.cuts("Open Safari. Once that's done, go to GitHub")
+                     == [.init(said: "Open Safari", next: "Once that's done, go to GitHub")], "A lead-in was taken for the end of an instruction")
         precondition(VoiceCommand.asksNothing("Hey.") && VoiceCommand.asksNothing("Um, Bob") && !VoiceCommand.asksNothing("Hey, open Excel"))
         // A yes, a no or a thank-you asks for something only after Bob asked.
         precondition(VoiceCommand.asksNothing("Okay.") && VoiceCommand.asksNothing("Yes, please.") && VoiceCommand.asksNothing("Thank you.")

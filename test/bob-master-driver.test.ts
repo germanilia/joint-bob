@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { masterSettingsSchema, resolveMasterRequest, type Step } from "../src/bob-master/core.js";
-import { drive, standardRoutines, type AskJev } from "../src/bob-master/driver.js";
-import { numbersIn, panes, spans } from "../src/bob-master/driver-questions.js";
+import { drive, goneOn, standardRoutines, type AskJev } from "../src/bob-master/driver.js";
+import { numbersIn, panes, spans, thresholds } from "../src/bob-master/driver-questions.js";
 
 // Jev as a script: for each call, the option wanted per question, by its id or by the words Jev reads.
 // A question the script leaves out gets "none", and a yes/no gets 0.
@@ -288,6 +288,18 @@ test("a probe during speech takes only a whole plan from Jev and starts nothing"
   const unfinished = await ask(jev(window, { family: "think" }));
   assert.equal(unfinished.steps, undefined);
   assert.ok(unfinished.reply);
+});
+
+test("in the middle of a sentence a part is finished once Jev says the words after it begin a further action", async () => {
+  const states: unknown[] = [];
+  const sure = (further: number): AskJev => async (state, questions) => {
+    states.push(state);
+    assert.deepEqual(Object.keys(questions), ["further"]);
+    return { further: { noul: further } };
+  };
+  assert.equal(await goneOn("open chrome", "and search youtube", sure(thresholds.further)), true);
+  assert.equal(await goneOn("search youtube for cats", "and dogs", sure(thresholds.further - 0.01)), false);
+  assert.deepEqual(states, [{ said: "open chrome", next: "and search youtube" }, { said: "search youtube for cats", next: "and dogs" }]);
 });
 
 test("a request Jev cannot start on goes the way it went before", async () => {
