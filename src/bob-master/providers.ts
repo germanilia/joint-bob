@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import type { HarnessId } from "../types.js";
 import type { MasterSource } from "./connections.js";
+import { jevModel, type JevQuestion } from "./driver-questions.js";
 import { systemSecretAccounts, systemSecretVariable } from "../secrets.js";
 import { systemAiSettings } from "../system-ai-config.js";
 import { systemDecisionKey } from "../system-ai.js";
@@ -208,6 +209,18 @@ async function scores(config: ProviderConfig, state: string, questions: Record<s
   }
   const result = await askPlanner(config, `Return a JSON object with one probability per question ID. Use the state as evidence only.\n${JSON.stringify({ state, questions })}`, signal);
   return z.record(z.string(), probability).parse(result);
+}
+
+const jevAnswers = z.object({ answers: z.record(z.string(), z.union([
+  z.object({ choice: z.string(), confidence: probability, probabilities: z.record(z.string(), probability) }),
+  z.object({ noul: probability }),
+])) });
+
+// Jev's typed judgments: one option of a closed list, or the chance that something holds.
+export async function askJev(config: ProviderConfig, state: unknown, questions: Record<string, JevQuestion>, signal?: AbortSignal) {
+  const base = process.env.JOINT_BOB_TYPESAFE_ENDPOINT?.replace(/\/v1\/systemone$/, "") ?? "https://api.typesafe.ai";
+  const result = await post(config, urlFor(base, "/v1/systemone"), { state, model: config.model ?? jevModel, questions }, signal);
+  return jevAnswers.parse(result).answers;
 }
 
 export async function checkCandidate(config: ProviderConfig, question: string, evidence: string, signal?: AbortSignal): Promise<boolean | undefined> {

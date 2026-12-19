@@ -1,0 +1,306 @@
+// Everything Bob asks Jev about a request, and every number Bob acts on, in one place for review.
+// Jev answers each question on its own, so one call carries all of them: many small decisions instead of one big one.
+import type { Step } from "./core.js";
+
+export type JevQuestion = { type: "choice"; instructions: string; criteria: Record<string, string> } | { type: "noul"; instructions: string };
+export type JevAnswer = { choice: string; confidence: number; probabilities: Record<string, number> } | { noul: number };
+
+// How sure Jev must be before Bob acts without the language model. Measured on requests written by someone else.
+export const thresholds = {
+  action: 0.55,   // a standard action: the chance that "what the step is about" and "which action" are both right
+  inside: 0.5,    // after the steps so far, the next one is inside the app, so Bob works in its window
+  front: 0.75,    // with nothing done yet, the request is work inside the app in front; "make this bigger" scored up to 0.68
+  refuse: 0.7,    // the step is one Bob does not offer, so Bob says so at once
+  pick: 0.7,      // which routine
+  slot: 0.6,      // each value a step needs (which app, which settings page, which words)
+  fits: 0.7,      // a routine's own yes/no: is it what the person asks for
+  finished: 0.5,  // "nothing is left to do": when something was left, Jev never put this above 0.1
+  within: 0.7,    // the whole request is work inside the one app the rules read it as
+  act: 0.6,       // once in the right place, the person wants Bob to do something there, not to carry on themselves
+  maxSteps: 6,
+};
+
+// Thresholds hold for the version they were measured on. An alias moves when a new version ships.
+export const jevModel = "jev-1.14.0";
+
+export interface App { name: string; id?: string; browser?: boolean }
+
+const windowPlaces = {
+  fill: "fill the whole screen without going full screen (maximize)",
+  left: "take the left half of the screen",
+  right: "take the right half of the screen",
+  top: "take the top half of the screen",
+  bottom: "take the bottom half of the screen",
+  "top-left": "take the top left quarter of the screen",
+  "top-right": "take the top right quarter of the screen",
+  "bottom-left": "take the bottom left quarter of the screen",
+  "bottom-right": "take the bottom right quarter of the screen",
+  "left-third": "take the left third of the screen",
+  "middle-third": "take the middle third of the screen",
+  "right-third": "take the right third of the screen",
+  "left-two-thirds": "take the left two thirds of the screen",
+  "right-two-thirds": "take the right two thirds of the screen",
+  center: "move to the middle of the screen, keeping its size",
+  larger: "get somewhat bigger",
+  smaller: "get somewhat smaller",
+};
+export const windowValues = [...Object.keys(windowPlaces), "minimize", "restore", "fullscreen", "exit-fullscreen", "close"] as const;
+
+// What a step can be about. Jev first picks one of these, and in the same call picks within each, so every list stays short.
+// Bob has no standard action for `system` and `media`: naming them keeps such a request from landing on a near miss.
+export const families = {
+  app: "Open an app, bring an app to the front, hide an app, or quit an app.",
+  window: "Change the window itself: move it, resize it, snap it to a side or a corner, minimize it, make it fill the screen, go full screen, or close it.",
+  settings: "Open System Settings to look at or change something about the Mac, such as Wi-Fi, Bluetooth, the display, the battery, the wallpaper, notifications or a printer.",
+  sound: "Change how loud the Mac is: louder, quieter, a given level, mute or unmute.",
+  folder: "Open a folder of files, such as Downloads, Documents or the Desktop.",
+  web: "Open a website, or search the web or a particular website for something.",
+  system: "Lock the screen, put the Mac to sleep, restart it, shut it down, or empty the Trash.",
+  media: "Play, pause or skip the music or video that is playing, or take a screenshot.",
+  inside: "Use something the app named in `app` offers inside its own window: one of its menu commands, a button, a tab, a row in a list, or a text field.",
+  think: "Something that takes thinking rather than a click: writing or rewording text, answering a question, reading or summarizing what is on screen, or doing a job across several files or apps.",
+  finished: "Nothing: the steps in `done` already cover everything the person asked for.",
+};
+export type Family = keyof typeof families;
+
+// What Bob says at once to a request it does not carry out.
+export const refusals: Partial<Record<Family, string>> = {
+  system: "I can't lock, sleep, restart or shut down the Mac, or empty the Trash, yet.",
+};
+
+// `say` is what Jev reads. `did` goes into the list of finished steps that Jev reads on the next turn.
+export interface Action { id: string; family: Family; say: string; did: string; slots?: ("app" | "pane" | "folder" | "site" | "query" | "percent")[] }
+export const actions: Action[] = [
+  { id: "app.open", family: "app", say: "Open an app, or switch to it when it is already open", slots: ["app"], did: "Opened the app {{app}}" },
+  { id: "app.quit", family: "app", say: "Quit an app completely", slots: ["app"], did: "Quit the app {{app}}" },
+  { id: "app.hide", family: "app", say: "Hide an app's windows without quitting it", slots: ["app"], did: "Hid the app {{app}}" },
+  ...Object.entries(windowPlaces).map(([place, words]): Action => ({ id: "window." + place, family: "window",
+    say: "Make the current window " + words, did: "Made the {{window}} window " + words })),
+  { id: "window.minimize", family: "window", say: "Minimize the current window into the Dock", did: "Minimized the {{window}} window into the Dock" },
+  { id: "window.restore", family: "window", say: "Bring the minimized window back out of the Dock", did: "Brought the {{window}} window back out of the Dock" },
+  { id: "window.fullscreen", family: "window", say: "Put the current window into full screen mode", did: "Put the {{window}} window into full screen mode" },
+  { id: "window.exit-fullscreen", family: "window", say: "Take the current window out of full screen mode", did: "Took the {{window}} window out of full screen mode" },
+  { id: "window.close", family: "window", say: "Close the current window", did: "Closed the {{window}} window" },
+  { id: "settings.open", family: "settings", say: "Open a page of System Settings, for example to look at or change a setting of the Mac", slots: ["pane"],
+    did: "Opened the {{pane}} page of System Settings" },
+  { id: "volume.set", family: "sound", say: "Set the sound volume to a given level", slots: ["percent"], did: "Set the sound volume to {{percent}} percent" },
+  { id: "volume.up", family: "sound", say: "Make the sound louder", did: "Made the sound louder" },
+  { id: "volume.down", family: "sound", say: "Make the sound quieter", did: "Made the sound quieter" },
+  { id: "volume.mute", family: "sound", say: "Mute the sound", did: "Muted the sound" },
+  { id: "volume.unmute", family: "sound", say: "Turn the sound back on after it was muted", did: "Turned the sound back on" },
+  { id: "folder.open", family: "folder", say: "Open one of the person's folders in Finder", slots: ["folder"], did: "Opened the {{folder}} folder in Finder" },
+  { id: "web.open", family: "web", say: "Open a website in the browser", slots: ["site"], did: "Opened the website {{site}} in the browser" },
+  { id: "web.search", family: "web", say: "Search a website or the web for something", slots: ["site", "query"], did: "Searched {{site}} for “{{query}}”" },
+];
+
+// The pages of System Settings: the name people use, then the page's identifier on macOS 15 and 26.
+export const panes: Record<string, string> = {
+  "Wi-Fi": "com.apple.wifi-settings-extension",
+  Bluetooth: "com.apple.BluetoothSettings",
+  Network: "com.apple.Network-Settings.extension",
+  VPN: "com.apple.NetworkExtensionSettingsUI.NESettingsUIExtension",
+  Battery: "com.apple.Battery-Settings.extension",
+  General: "com.apple.systempreferences.GeneralSettings",
+  "About this Mac": "com.apple.SystemProfiler.AboutExtension",
+  "Software Update": "com.apple.Software-Update-Settings.extension",
+  Storage: "com.apple.settings.Storage",
+  "AirDrop & Handoff": "com.apple.AirDrop-Handoff-Settings.extension",
+  "Login Items": "com.apple.LoginItems-Settings.extension",
+  "Language & Region": "com.apple.Localization-Settings.extension",
+  "Date & Time": "com.apple.Date-Time-Settings.extension",
+  Sharing: "com.apple.Sharing-Settings.extension",
+  "Time Machine": "com.apple.Time-Machine-Settings.extension",
+  "Transfer or Reset": "com.apple.Transfer-Reset-Settings.extension",
+  "Startup Disk": "com.apple.Startup-Disk-Settings.extension",
+  Accessibility: "com.apple.Accessibility-Settings.extension",
+  Appearance: "com.apple.Appearance-Settings.extension",
+  "Control Center": "com.apple.ControlCenter-Settings.extension",
+  "Desktop & Dock": "com.apple.Desktop-Settings.extension",
+  Displays: "com.apple.Displays-Settings.extension",
+  Siri: "com.apple.Siri-Settings.extension",
+  Spotlight: "com.apple.Spotlight-Settings.extension",
+  Wallpaper: "com.apple.Wallpaper-Settings.extension",
+  Notifications: "com.apple.Notifications-Settings.extension",
+  Sound: "com.apple.Sound-Settings.extension",
+  Focus: "com.apple.Focus-Settings.extension",
+  "Screen Time": "com.apple.Screen-Time-Settings.extension",
+  "Lock Screen": "com.apple.Lock-Screen-Settings.extension",
+  "Privacy & Security": "com.apple.settings.PrivacySecurity.extension",
+  "Touch ID & Password": "com.apple.Touch-ID-Settings.extension",
+  "Users & Groups": "com.apple.Users-Groups-Settings.extension",
+  "Internet Accounts": "com.apple.Internet-Accounts-Settings.extension",
+  "Game Center": "com.apple.Game-Center-Settings.extension",
+  "Wallet & Apple Pay": "com.apple.WalletSettingsExtension",
+  Keyboard: "com.apple.Keyboard-Settings.extension",
+  Mouse: "com.apple.Mouse-Settings.extension",
+  Trackpad: "com.apple.Trackpad-Settings.extension",
+  "Printers & Scanners": "com.apple.Print-Scan-Settings.extension",
+  "Apple Account": "com.apple.systempreferences.AppleIDSettings",
+  Family: "com.apple.Family-Settings.extension",
+};
+
+export const folders = ["Downloads", "Documents", "Desktop", "Applications", "Home", "Pictures", "Movies", "Music"] as const;
+
+// Where a named site lives and, when it has one, its search address. {{query}} is filled in, already encoded.
+export const sites: Record<string, { home: string; search?: string }> = {
+  Google: { home: "https://www.google.com/", search: "https://www.google.com/search?q={{query}}" },
+  YouTube: { home: "https://www.youtube.com/", search: "https://www.youtube.com/results?search_query={{query}}" },
+  Wikipedia: { home: "https://www.wikipedia.org/", search: "https://en.wikipedia.org/w/index.php?search={{query}}" },
+  "Google Maps": { home: "https://www.google.com/maps", search: "https://www.google.com/maps/search/{{query}}" },
+  Amazon: { home: "https://www.amazon.com/", search: "https://www.amazon.com/s?k={{query}}" },
+  GitHub: { home: "https://github.com/", search: "https://github.com/search?q={{query}}" },
+  Gmail: { home: "https://mail.google.com/" },
+  "Google Calendar": { home: "https://calendar.google.com/" },
+  LinkedIn: { home: "https://www.linkedin.com/" },
+  Reddit: { home: "https://www.reddit.com/", search: "https://www.reddit.com/search/?q={{query}}" },
+  "Hacker News": { home: "https://news.ycombinator.com/" },
+  Netflix: { home: "https://www.netflix.com/" },
+  "Stack Overflow": { home: "https://stackoverflow.com/", search: "https://stackoverflow.com/search?q={{query}}" },
+};
+
+// A whole job done in one go. Jev picks one, says on its own whether it fits, and picks each value it needs.
+export type SlotValue = string | number | App;
+// `otherwise` is the value of a choice the request does not have to make.
+export interface RoutineSlot { kind: "app" | "text" | "choice" | "number"; say: string; values?: Record<string, string>; otherwise?: string }
+export interface Routine {
+  id: string;
+  say: string;
+  slots: Record<string, RoutineSlot>;
+  // The steps with the values put in, or what to tell the person when they cannot be carried out. `app` is the app
+  // Bob is working in when the routine starts, and `working` names the app its steps end in.
+  plan(values: Record<string, SlotValue>, app: string): { steps?: Step[]; reply?: string; working?: string };
+}
+
+// `within` names the app when the rules read the whole request as work inside one app.
+export interface Situation { request: string; done: string[]; app: string; apps: App[]; routines: Routine[]; within?: string }
+
+const scene = "A person said `request` to an assistant that operates their Mac for them. `done` lists the steps the assistant has "
+  + "already carried out for this request, in order; an empty list means nothing has been done yet. `app` is the app the assistant is working in.";
+
+export interface Options<Value = unknown> { criteria: Record<string, string>; values: Record<string, Value> }
+
+// Option ids are short and carry no meaning; `values` maps each back to what it stands for.
+function listed<Value>(prefix: string, entries: [Value, string][], none: string): Options<Value> {
+  const criteria: Record<string, string> = {}, values: Record<string, Value> = {};
+  entries.slice(0, 250).forEach(([value, words], index) => {
+    criteria[prefix + index] = words;
+    values[prefix + index] = value;
+  });
+  criteria.none = none;
+  return { criteria, values };
+}
+
+// Every run of up to ten words in the request: Jev selects the words a step needs, it never writes them.
+export function spans(request: string): string[] {
+  const words = request.split(/\s+/).map(word => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter(Boolean).slice(-21);
+  const found = new Set<string>();
+  for (let start = 0; start < words.length; start++) {
+    for (let end = start + 1; end <= Math.min(words.length, start + 10); end++) found.add(words.slice(start, end).join(" "));
+  }
+  return [...found];
+}
+
+const ones: Record<string, number> = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 };
+const tens: Record<string, number> = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+
+// Arithmetic and counting stay in code: every number the request holds. One number is the number a step needs;
+// with several, which one is left to the language model.
+// Spoken numbers come as words: "twenty five", "forty", "a hundred", "half". "one" alone is too common a word to count.
+export function numbersIn(request: string): number[] {
+  const digits = request.match(/\d+(?:\.\d+)?/g);
+  if (digits) return digits.map(Number);
+  const words = request.toLowerCase().split(/[^a-z]+/), found: number[] = [];
+  for (let index = 0; index < words.length; index++) {
+    const word = words[index], following = ones[words[index + 1]];
+    if (word in tens) found.push(tens[word] + (following > 0 && following < 10 ? ones[words[++index]] : 0));
+    else if (word in ones && word !== "one") found.push(ones[word]);
+    else if (word === "hundred") found.push(100);
+    else if (word === "half") found.push(50);
+  }
+  return found;
+}
+
+function slotList(slot: RoutineSlot, apps: App[], textSpans: string[]): Options {
+  if (slot.kind === "app") return listed("a", apps.map(app => [app, app.name]), "The request does not say, or the app is not in this list");
+  if (slot.kind === "choice") return listed("v", Object.entries(slot.values!), "The request does not say");
+  return listed("s", textSpans.map(text => [text, text]), "The request does not say");
+}
+
+// The values a standard action can need. Each is asked whether or not the step turns out to need it.
+function slotQuestions(apps: App[], textSpans: string[]) {
+  const lists: Record<string, Options> = {
+    app: listed("a", apps.map(app => [app, app.name]), "The next step involves no app from this list"),
+    pane: listed("p", Object.keys(panes).map(name => [name, name]), "The next step opens no settings page"),
+    folder: listed("f", folders.map(name => [name, name]), "The next step opens no folder from this list"),
+    site: listed("w", [...Object.keys(sites).map((name): [string, string] => [name, name]), ["other", "A website that is not in this list"]], "The next step involves no website"),
+    query: listed("s", textSpans.map(text => [text, text]), "The next step searches for nothing"),
+  };
+  const questions: Record<string, JevQuestion> = {
+    app: { type: "choice", instructions: scene + " If the next step opens, switches to, hides or quits an app, which app is it? Judge by "
+      + "what the person wants to do as well as by the name they used.", criteria: lists.app.criteria },
+    pane: { type: "choice", instructions: scene + " If the next step opens a page of System Settings, which page is the right one for "
+      + "what the person wants?", criteria: lists.pane.criteria },
+    folder: { type: "choice", instructions: scene + " If the next step opens a folder, which folder?", criteria: lists.folder.criteria },
+    site: { type: "choice", instructions: scene + " If the next step opens a website or searches one, which website?", criteria: lists.site.criteria },
+    query: { type: "choice", instructions: scene + " If the next step searches for something, which of these word groups taken from "
+      + "`request` is exactly the thing to search for, complete and with no extra words?", criteria: lists.query.criteria },
+  };
+  return { lists, questions };
+}
+
+// Routines: which one, a yes/no on each of its own, and the values each one needs.
+function routineQuestions(routines: Routine[], apps: App[], textSpans: string[]) {
+  const lists: Record<string, Options> = {
+    routine: listed("r", routines.map(routine => [routine, routine.say]), "No saved routine does what the person asked for"),
+  };
+  const questions: Record<string, JevQuestion> = {
+    routine: { type: "choice", instructions: scene + " The person has saved routines that each do a whole job in one go. Which one, if "
+      + "any, does what the person asked for? Choose `none` when no routine matches.", criteria: lists.routine.criteria },
+  };
+  for (const routine of routines) {
+    questions["fits." + routine.id] = { type: "noul", instructions: scene + " One of the person's saved routines does this: " + routine.say
+      + ". Is that what the person is asking for now?" };
+    for (const [name, slot] of Object.entries(routine.slots)) {
+      if (slot.kind === "number") continue;
+      const id = "flow." + routine.id + "." + name;
+      lists[id] = slotList(slot, apps, textSpans);
+      questions[id] = { type: "choice", instructions: scene + " The person may want this saved routine: " + routine.say + ". " + slot.say,
+        criteria: lists[id].criteria };
+    }
+  }
+  return { lists, questions };
+}
+
+// One call: what the next step is about, which action within each family, whether a routine fits, and every value such a
+// step could need. Nothing here needs the screen.
+export function stepQuestions({ request, done, app, apps, routines, within }: Situation) {
+  const textSpans = spans(request);
+  const slots = slotQuestions(apps, textSpans), saved = routineQuestions(routines, apps, textSpans);
+  const lists: Record<string, Options> = { ...slots.lists, ...saved.lists };
+  // With no app being worked in there is nothing to be "inside" of, so that answer is not offered.
+  const about = Object.fromEntries(Object.entries(families).filter(([family]) => app || family !== "inside"));
+  const questions: Record<string, JevQuestion> = {
+    family: { type: "choice", instructions: scene + " What is the next step about?", criteria: about },
+    ...slots.questions, ...saved.questions,
+  };
+  for (const family of Object.keys(families) as Family[]) {
+    const members = actions.filter(action => action.family === family);
+    if (members.length < 2) continue;
+    lists["pick." + family] = listed("o", members.map(action => [action, action.say]), "None of these");
+    questions["pick." + family] = { type: "choice", instructions: scene + " Suppose the next step is this: " + families[family]
+      + " Which one of these is it exactly?", criteria: lists["pick." + family].criteria };
+  }
+  if (done.length) {
+    questions.finished = { type: "noul", instructions: scene + " Do the steps in `done` already cover everything the person asked for?" };
+    // "Let me see my photos" ends with Photos open. "Remind me to call mom" goes on inside Reminders.
+    questions.next = { type: "choice", instructions: scene + " The steps in `done` brought the person to the app named in `app`. What does the person want next?",
+      criteria: { self: "To look around or work there themselves",
+        act: "The assistant to carry out something specific there for them, such as adding, sending, searching for, changing or typing something",
+        nothing: "Nothing more: being there was all they asked for" } };
+  } else if (within) {
+    // "… and put the top ten in Excel" ends like work inside Excel and is not.
+    questions.within = { type: "noul", instructions: scene + " Does everything the person asks for happen inside the window of the app " + within + "?" };
+  }
+  return { state: { request, done, app }, questions, lists };
+}

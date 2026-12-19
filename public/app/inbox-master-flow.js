@@ -147,9 +147,10 @@ export function callSummary(turns) {
   // A reading that failed or was stopped says nothing about how long reading takes.
   const read = turns.flatMap(turn => (turn.trace ?? []).filter(event => event.kind === "route" && event.ms !== undefined && !event.failed));
   const average = events => seconds(events.reduce((sum, event) => sum + event.ms, 0) / events.length);
-  const byModel = read.filter(event => /\bmodel\b/i.test(event.text));
-  const byRule = read.filter(event => !byModel.includes(event));
-  if (byRule.length) parts.push(byRule.length + " read by built-in rules in " + average(byRule) + " on average");
-  if (byModel.length) parts.push(byModel.length + " read by the model in " + average(byModel) + " on average");
+  const reader = event => /\bJev\b/.test(event.text) ? "Jev" : /\bmodel\b/i.test(event.text) ? "the model" : "built-in rules";
+  for (const who of ["built-in rules", "Jev", "the model"]) {
+    const events = read.filter(event => reader(event) === who);
+    if (events.length) parts.push(events.length + " read by " + who + " in " + average(events) + " on average");
+  }
   return parts.join(" · ");
 }

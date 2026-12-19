@@ -10,6 +10,8 @@ struct MasterConfig: Decodable {
     let allowedApps: [String]
     func permits(_ id: String) -> Bool { allowAllApps || allowedApps.contains(id) }
     let speak, readInbox: Bool
+    // Jev decides the standard Mac actions, so a request can be read ahead of the pause.
+    let jev: Bool?
 }
 
 struct MasterResponse: Decodable {
@@ -153,6 +155,12 @@ struct MasterRequest: Encodable {
     var probe: Bool? = nil
     // The commands in the menus of the app in front, for a request that names one.
     var menu: [String]? = nil
+    // The app in front by name, the installed apps the request names, and the apps that come with macOS.
+    var front: String? = nil
+    var named: [String]? = nil
+    var systemApps: [SystemApp]? = nil
+    // A probe that can wait a moment for Jev. Only a whole plan counts, and nothing starts early.
+    var ahead: Bool? = nil
 }
 
 struct MasterError: LocalizedError {
@@ -170,31 +178,44 @@ struct MasterError: LocalizedError {
         let output: Pipe
         let prefix: String
     }
-    private var prepared: Worker?
+    private var rulesWorker: Worker?
+    private var modelWorker: Worker?
+    private let idleLimit: Duration
+    private var idle: Task<Void, Never>?
 
-    init(node: String, script: String, dataDirectory: String) {
+    init(node: String, script: String, dataDirectory: String, idleLimit: Duration = .seconds(120)) {
         self.node = node
         self.script = script
         self.dataDirectory = dataDirectory
+        self.idleLimit = idleLimit
     }
 
-    // Start loading the CLI on partial speech. No request or action is sent until the pause.
+    // Start loading the CLI on partial speech. No request or action is sent until the pause. One worker answers from
+    // the built-in rules, which come first. The other takes the request the rules leave open, and loads the model code
+    // while it waits, which takes half a second.
     func prepare() throws {
-        if prepared == nil { prepared = try start() }
+        if rulesWorker == nil { rulesWorker = try start() }
+        if modelWorker == nil { modelWorker = try start(warm: true) }
+        // Workers nobody asked in time leave, so the model code does not stay in memory.
+        idle?.cancel()
+        idle = Task { [weak self, idleLimit] in
+            do { try await Task.sleep(for: idleLimit) } catch { return }
+            self?.discardPrepared()
+        }
     }
 
     func discardPrepared() {
-        guard let worker = prepared else { return }
-        prepared = nil
-        worker.input.fileHandleForWriting.closeFile()
+        for worker in [rulesWorker, modelWorker] { worker?.input.fileHandleForWriting.closeFile() }
+        rulesWorker = nil
+        modelWorker = nil
     }
 
-    private func start() throws -> Worker {
+    private func start(warm: Bool = false) throws -> Worker {
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: node)
         let streamId = UUID().uuidString.lowercased()
         let prefix = "BOB_MASTER \(streamId) "
-        process.arguments = [script, "--stream", streamId, "--steps"]
+        process.arguments = [script, "--stream", streamId, "--steps"] + (warm ? ["--warm"] : [])
         var environment = ProcessInfo.processInfo.environment
         environment["JOINT_BOB_DATA_DIR"] = dataDirectory
         environment["PATH"] = (environment["PATH"] ?? "/usr/bin:/bin") + ":/opt/homebrew/bin:/usr/local/bin"
@@ -210,15 +231,14 @@ struct MasterError: LocalizedError {
                  onStep: (@MainActor (Step, MasterConfig) async throws -> Void)? = nil,
                  onProgress: (String) -> Void = { _ in }) async throws -> MasterResponse {
         try Task.checkCancellation()
-        let worker: Worker
-        if ["plan", "interact", "config"].contains(value.op), let ready = prepared, ready.process.isRunning {
-            prepared = nil
-            worker = ready
-            // The request that follows a probe finds a planner ready again.
-            if value.probe == true { try prepare() }
-        } else {
-            worker = try start()
-        }
+        // Only the rules answer a plain probe. The worker that holds the model code stays for the request that follows.
+        let rulesOnly = value.probe == true && value.ahead != true
+        var ready: Worker?
+        if rulesOnly { (ready, rulesWorker) = (rulesWorker, nil) }
+        else if ["plan", "interact", "config"].contains(value.op) { (ready, modelWorker) = (modelWorker, nil) }
+        let worker = try ready.flatMap { $0.process.isRunning ? $0 : nil } ?? start()
+        // The request that follows a probe finds its worker ready.
+        if value.probe == true { try prepare() }
         let process = worker.process, input = worker.input, output = worker.output, prefix = worker.prefix
         let encoded = try JSONEncoder().encode(value)
         return try await withTaskCancellationHandler {
@@ -262,8 +282,7 @@ struct MasterError: LocalizedError {
                     if let error = response.error { throw MasterError(error) }
                     if let progress = response.progress { onProgress(progress); continue }
                     if let step = response.earlyStep {
-                        guard value.op == "plan", let config = response.config, let onStep,
-                              ["open", "browser", "bob"].contains(step.kind), step.goal == nil else {
+                        guard value.op == "plan", let config = response.config, let onStep, step.startsEarly else {
                             await Self.stop(process)
                             throw MasterError("Unexpected early action from Joint Bob.")
                         }

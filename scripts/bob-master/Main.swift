@@ -6,7 +6,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor final class MasterModel: ObservableObject {
-    @Published var draft = ""
+    @Published var draft = "" {
+        // The planner starts while the person types, as it does on the first spoken words.
+        didSet {
+            guard typing, !draft.isEmpty, draft != oldValue else { return }
+            do { try bridge.prepare() }
+            catch { status = "Could not prepare Joint Bob. \(error.localizedDescription)" }
+        }
+    }
     @Published var result = ""
     @Published var status = "Ready" {
         didSet { if status != oldValue { flow.note("status", status) } }
@@ -23,7 +30,8 @@ import UniformTypeIdentifiers
     @Published var openingMic = false
     @Published var conversation = false
     @Published var audioLevel: Float = 0
-    @Published var speakReplies = false
+    // Bob answers in writing for now. Nothing is read aloud, so Bob never hears itself.
+    let speakReplies = false
     @Published var typing = false
     @Published var muted = false
     @Published var busy = false
@@ -49,7 +57,6 @@ import UniformTypeIdentifiers
     private var voiceSession = UUID()
     private var boundary = SpeechBoundary()
     private var finishing: Task<Void, Never>?
-    private var speechOverride: Bool?
     private var speechRecognizer: SFSpeechRecognizer?
     private var localLocale: Locale?
     private var installedLocale: Locale?
@@ -146,7 +153,6 @@ import UniformTypeIdentifiers
         if !permissionStatus.isEmpty { checkPermissions() }
         plannerLabel = settings.planner ?? "Built-in commands"
         voiceEnabled = settings.voice != "off"
-        speakReplies = speechOverride ?? settings.speak
         if !voiceEnabled { bridge.discardPrepared(); conversation = false; stopVoice() }
         onConfig?(settings)
     }
@@ -305,7 +311,7 @@ import UniformTypeIdentifiers
     // Check the whole plan before launching a search. A previous release's grant can be stale.
     func prepareAccess(_ steps: [Step], trusted: () -> Bool = AXIsProcessTrusted) async throws {
         guard steps.contains(where: {
-            ["exportLinks", "inspect", "visibleInbox", "press", "set", "expect", "menu", "scroll"].contains($0.kind) ||
+            ["exportLinks", "inspect", "visibleInbox", "press", "set", "expect", "menu", "scroll", "window"].contains($0.kind) ||
             ($0.kind == "browser" && $0.goal != nil)
         }) else { return }
         try await checkpoint(false)
@@ -382,9 +388,9 @@ import UniformTypeIdentifiers
             if quick.steps?.isEmpty == false {
                 response = quick
             } else {
-                let apps = await DesktopApp.available(config, text: text, lastApp: lastApp)
+                let (apps, named) = await DesktopApp.available(config, text: text, lastApp: lastApp)
                 try Task.checkCancellation()
-                let request = MasterRequest(op: "plan", text: text, history: history, apps: apps, lastApp: lastApp, lastBrowser: lastBrowser)
+                let request = planRequest(text, apps: apps, named: named)
                 response = try await bridge.request(request, onStep: { [self] step, config in
                     acted = true
                     entry.actions.append(step.progress)
@@ -393,7 +399,7 @@ import UniformTypeIdentifiers
                     let began = Date()
                     doing = ("step", step.progress, began)
                     var actual = step
-                    let line = try await self.desktop(config).execute(step, reused: { actual.browser = $0 }, approve: approve)
+                    let line = try await self.desktop(config).execute(step, after: issued.last, reused: { actual.browser = $0 }, approve: approve)
                     try Task.checkCancellation()
                     flow.note("step", step.progress, detail: line, since: began)
                     doing = ("route", "Reading the request", started)
@@ -452,7 +458,8 @@ import UniformTypeIdentifiers
                     lines.append(reply)
                 } else {
                     var actual = step
-                    lines.append(try await desktop.execute(step, reused: { actual.browser = $0 }, approve: approve))
+                    lines.append(try await desktop.execute(step, after: index > 0 ? steps[index - 1] : nil,
+                                                           reused: { actual.browser = $0 }, approve: approve))
                     if step.kind == "browser" {
                         try Task.checkCancellation()
                         lastBrowser = actual
@@ -628,17 +635,6 @@ import UniformTypeIdentifiers
         if muted { bridge.discardPrepared(); stopVoice() }
         if !busy { status = muted ? "Microphone muted" : "Ready" }
         if !muted && conversation { startVoiceCommand() }
-    }
-
-    func toggleSpeech() {
-        speakReplies.toggle()
-        speechOverride = speakReplies
-        if !speakReplies { speaker.stopSpeaking(at: .immediate) }
-        // Echo cancellation follows spoken replies. Reopen the line to switch it.
-        if conversation && recording && pauseReason == nil && pending == nil {
-            stopVoice()
-            startVoiceCommand()
-        }
     }
 
     func recordForReview() {
@@ -1022,7 +1018,7 @@ import UniformTypeIdentifiers
         let began = Date()
         probe = Task {
             do {
-                let plan = try await quickPlan(text)
+                let plan = try await quickPlan(text, ahead: true)
                 guard !Task.isCancelled else { return }
                 ahead = (words, (plan, began, Date()))
                 startAhead()
@@ -1033,22 +1029,39 @@ import UniformTypeIdentifiers
         }
     }
 
+    // A plan request with what the Mac knows about its apps: the one in front, the installed ones the words name,
+    // and the ones every Mac has.
+    private func planRequest(_ text: String, apps: [DesktopApp], named: [String]) -> MasterRequest {
+        var request = MasterRequest(op: "plan", text: text, history: history, apps: apps, lastApp: lastApp, lastBrowser: lastBrowser)
+        request.front = DesktopApp.front
+        request.named = named
+        request.systemApps = SystemApp.all
+        return request
+    }
+
     // What the built-in rules make of the words and, when they find nothing to do, whether the words name a command
-    // in the menus of the app in front. Neither waits for a model.
-    private func quickPlan(_ text: String) async throws -> MasterResponse {
-        let apps = await DesktopApp.available(config, text: text, lastApp: lastApp)
-        var request = MasterRequest(op: "plan", text: text, history: history, apps: apps, lastApp: lastApp, lastBrowser: lastBrowser, probe: true)
-        let plan = try await bridge.request(request)
+    // in the menus of the app in front. Neither waits for a model. Ahead of the pause there is a moment to spare,
+    // so Jev is asked too when it decides the standard actions.
+    private func quickPlan(_ text: String, ahead: Bool = false) async throws -> MasterResponse {
+        let (apps, named) = await DesktopApp.available(config, text: text, lastApp: lastApp)
+        var request = planRequest(text, apps: apps, named: named)
+        request.probe = true
+        var plan = try await bridge.request(request)
         // A menu names its commands in a few words.
-        guard plan.steps?.isEmpty != false, text.split(separator: " ").count <= 8, AXIsProcessTrusted(),
-              let front = NSWorkspace.shared.menuBarOwningApplication,
-              apps.contains(where: { $0.active && $0.id == front.bundleIdentifier }) else { return plan }
-        let pid = front.processIdentifier
-        // The second question finds its worker ready once the menus are read.
-        try bridge.prepare()
-        let menu = await Task.detached { Desktop.menuTitles(pid: pid) }.value
-        guard !menu.isEmpty else { return plan }
-        request.menu = menu
+        if plan.steps?.isEmpty != false, text.split(separator: " ").count <= 8, AXIsProcessTrusted(),
+           let front = NSWorkspace.shared.menuBarOwningApplication,
+           apps.contains(where: { $0.active && $0.id == front.bundleIdentifier }) {
+            let pid = front.processIdentifier
+            // The second question finds its worker ready once the menus are read.
+            try bridge.prepare()
+            let menu = await Task.detached { Desktop.menuTitles(pid: pid) }.value
+            if !menu.isEmpty {
+                request.menu = menu
+                plan = try await bridge.request(request)
+            }
+        }
+        guard ahead, plan.steps?.isEmpty != false, plan.config?.jev == true else { return plan }
+        request.ahead = true
         return try await bridge.request(request)
     }
 
@@ -1798,6 +1811,9 @@ import UniformTypeIdentifiers
         defer { try? FileManager.default.removeItem(at: script) }
         let fixture = #"""
         read -r input || :
+        config='"config":{"planner":"fixture","plannerKey":"test","voice":"off","language":"en-US","allowAllApps":false,"allowedApps":["com.test.Sketch"],"speak":false,"readInbox":false,"shortcuts":{"show":"ctrl+option+b","mute":"ctrl+option+m","kill":"ctrl+option+escape"}}'
+        probe=
+        case "$input" in *'"probe":true'*) probe=1 ;; esac
         # An app such as Preview or an earlier request must not select the review shortcut.
         case "$input" in
           *'"op":"plan"'*) input=$(printf '%s' "$input" | /usr/bin/plutil -extract text raw -o - -) || exit 1 ;;
@@ -1815,7 +1831,16 @@ import UniformTypeIdentifiers
             printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"shortcut","target":"Fixture only"}]}'
             exit ;;
           *sketch*)
-            printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"operate","goal":"find boats","target":"com.test.Sketch"}],"config":{"planner":"fixture","plannerKey":"test","voice":"off","language":"en-US","allowAllApps":false,"allowedApps":["com.test.Sketch"],"speak":false,"readInbox":false,"shortcuts":{"show":"ctrl+option+b","mute":"ctrl+option+m","kill":"ctrl+option+escape"}}}'
+            printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"operate","goal":"find boats","target":"com.test.Sketch"}],'"$config"'}'
+            exit ;;
+          *tidy*)
+            # The built-in rules leave it open. The planner then names a standard Mac action, and the whole plan follows
+            # only once the test has seen that action carried out.
+            if [ -n "$probe" ]; then printf 'BOB_MASTER %s {"reply":"Nothing yet"}\n' "$2"; exit; fi
+            printf 'BOB_MASTER %s %s\n' "$2" '{"earlyStep":{"kind":"quit","target":"com.test.Absent"},'"$config"'}'
+            tries=0
+            while [ ! -e "$0.plan" ] && [ "$tries" -lt 400 ]; do sleep 0.05; tries=$((tries + 1)); done
+            printf 'BOB_MASTER %s %s\n' "$2" '{"steps":[{"kind":"quit","target":"com.test.Absent"}]}'
             exit ;;
           *slow*) sleep 0.5; reply=Late ;;
           *) reply=Fresh ;;
@@ -1849,6 +1874,16 @@ import UniformTypeIdentifiers
         precondition(call.pending == nil, "Looking at an allowed app asked a question: " + call.status)
         call.kill()
         precondition(call.pending == nil && !call.busy && call.lastRun.isEmpty)
+        // A standard Mac action runs when the planner names it, before the plan is whole, and takes no question.
+        call.draft = "tidy"
+        call.send()
+        await settle { call.result == "com.test.Absent is not open." || !call.busy }
+        precondition(call.busy && call.pending == nil && call.result == "com.test.Absent is not open.",
+                     "A standard action waited for the whole plan: \(call.result) | \(call.status)")
+        FileManager.default.createFile(atPath: script.path + ".plan", contents: nil)
+        defer { try? FileManager.default.removeItem(atPath: script.path + ".plan") }
+        await settle { !call.busy }
+        precondition(call.pending == nil && call.result == "com.test.Absent is not open.", "A standard action asked or failed: \(call.status)")
         for _ in 0..<2 {
             call.draft = "review"
             call.send()
@@ -2103,6 +2138,34 @@ import UniformTypeIdentifiers
         // Scrolling never asks. A menu command the person named asks only when it sends, deletes or buys.
         let scrolling = Step(kind: "scroll", target: "com.test", control: nil, value: "down", ifMissing: nil)
         precondition(!scrolling.asksFirst && !scrolling.usesWindow && !scrolling.repeatable, "Scrolling asked or ran ahead of the pause")
+        // The standard Mac actions never ask and start as soon as they are decided. Only the ones that change nothing
+        // a second time start before the pause is over.
+        func mac(_ kind: String, _ value: String? = nil) -> Step { Step(kind: kind, target: "front", control: nil, value: value, ifMissing: nil) }
+        for step in [mac("window", "left"), mac("window", "close"), mac("settings", "Wi-Fi"), mac("volume", "40"), mac("volume", "up"),
+                     mac("folder"), mac("hide"), mac("quit")] {
+            precondition(!step.asksFirst && !step.usesWindow && step.startsEarly, step.summary + " asked or waited for the plan")
+        }
+        for step in [mac("window", "left"), mac("window", "fullscreen"), mac("volume", "mute"), mac("volume", "40"), mac("settings"),
+                     mac("folder"), mac("hide")] {
+            precondition(step.repeatable, step.summary + " waited for the pause")
+        }
+        for step in [mac("window", "larger"), mac("window", "close"), mac("window", "minimize"), mac("volume", "up"), mac("quit")] {
+            precondition(!step.repeatable, step.summary + " could run twice")
+        }
+        precondition(!Step(kind: "browser", target: "https://example.com", control: nil, value: nil, ifMissing: nil, goal: "read").startsEarly,
+                     "Reading a page started before the plan was complete")
+        // A window takes its part of the usable screen. A size change keeps its middle and stays on the screen.
+        let area = CGRect(x: 0, y: 25, width: 1200, height: 800), placed = CGRect(x: 900, y: 500, width: 400, height: 300)
+        precondition(Desktop.region("left", in: area, current: placed) == CGRect(x: 0, y: 25, width: 600, height: 800))
+        precondition(Desktop.region("bottom-right", in: area, current: placed) == CGRect(x: 600, y: 425, width: 600, height: 400))
+        precondition(Desktop.region("center", in: area, current: placed) == CGRect(x: 400, y: 275, width: 400, height: 300))
+        precondition(Desktop.region("larger", in: area, current: placed) == CGRect(x: 700, y: 450, width: 500, height: 375))
+        precondition(Desktop.region("elsewhere", in: area, current: placed) == nil)
+        // Bob may work inside Calculator and never inside System Settings. Both are named, so neither reads as a missing app.
+        precondition(SystemApp.all.contains { $0.name == "Calculator" && $0.id == "com.apple.calculator" }, "Calculator is not among the apps of macOS")
+        precondition(SystemApp.all.contains { $0.name == "System Settings" && $0.id == nil }, "System Settings is open to Bob")
+        let mentioned = await DesktopApp.available(nil, text: "quit terminal and open the calculator", lastApp: nil).named
+        precondition(mentioned.contains("Terminal") && mentioned.contains("Calculator"), "An installed app the request names was not found")
         for path in ["File → New Tab", "View → Reload Page", "File → Close Tab", "File → Print…", "Message → Reply", "Edit → Paste", "View → Enter Full Screen"] {
             precondition(!Step.commits(path, language: "en-US"), path + " asked")
         }
@@ -2135,7 +2198,7 @@ import UniformTypeIdentifiers
         precondition(!send.usesWindow == false && !Step(kind: "open", target: "Notes", control: nil, value: nil, ifMissing: nil).usesWindow)
         approvals.reset()
         precondition(!approvals.contains(outlook) && !approvals.contains(original))
-        let discovered = await DesktopApp.available(nil, text: "Read the visible text in Calendar", lastApp: nil)
+        let discovered = await DesktopApp.available(nil, text: "Read the visible text in Calendar", lastApp: nil).apps
         precondition(discovered.contains { $0.id == "com.apple.iCal" }, "Could not discover Calendar")
         let audioFormat = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
         let buffer = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: 1024)!
@@ -2367,17 +2430,30 @@ import UniformTypeIdentifiers
             precondition(matches.count == 1 && matches[0].browser, "Browser toolbar unavailable")
             let script = directory.appendingPathComponent("fixture.sh")
             let fixture = #"""
-            cat >/dev/null
+            input=$(cat)
+            # A worker sent away before any request leaves a mark.
+            [ -n "$input" ] || : > "$0.left"
             printf '%s\n' 'harness diagnostics' 'BOB_MASTER {"reply":"diagnostic"}'
-            printf 'BOB_MASTER %s %s\n' "$2" '{"progress":"Planning…"}' "$2" '{"reply":"Ready"}'
+            printf 'BOB_MASTER %s %s\n' "$2" '{"progress":"Planning…"}' "$2" "{\"reply\":\"Ready ${4:-cold}\"}"
             """#
             try fixture.write(to: script, atomically: true, encoding: .utf8)
             let bridge = MasterBridge(node: "/bin/sh", script: script.path, dataDirectory: directory.path)
             try bridge.prepare()
             try await Task.sleep(for: .milliseconds(150))
+            // Only the rules answer a probe. The worker that has loaded the model code stays for the request that follows.
+            let probe = try await bridge.request(.init(op: "plan", text: "Open a browser", probe: true))
+            precondition(probe.reply == "Ready cold", "A probe took the worker that holds the model code")
             var progress: [String] = []
             let reply = try await bridge.request(.init(op: "plan", text: "Open a browser"), onProgress: { progress.append($0) })
-            precondition(reply.reply == "Ready" && progress == ["Planning…"])
+            precondition(reply.reply == "Ready --warm" && progress == ["Planning…"])
+            // Workers nobody asked in time leave, and the next request starts its own.
+            let brief = MasterBridge(node: "/bin/sh", script: script.path, dataDirectory: directory.path, idleLimit: .milliseconds(100))
+            try brief.prepare()
+            for _ in 0..<500 where !FileManager.default.fileExists(atPath: script.path + ".left") {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let late = try await brief.request(.init(op: "plan", text: "Open a browser"))
+            precondition(late.reply == "Ready cold", "A worker stayed past its time")
             try "cat >/dev/null; sleep 10 & wait".write(to: script, atomically: true, encoding: .utf8)
             let started = ContinuousClock.now
             do {

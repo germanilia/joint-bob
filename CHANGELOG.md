@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.379.0 — 2026-12-19
+
+- With Jev as the decision provider, Bob Master carries out standard Mac actions without waiting for the planning model, and the first one usually starts in about half a second. Place, size, minimize or close the window in front, go full screen, put two apps side by side, change or mute the volume, open a page of System Settings or a folder, and hide or quit an app. Say it in your own words, such as “put this on the left half” or “turn it down a little”.
+- Jev decides one step at a time and Bob starts each step as soon as it is decided. When Jev is not sure, the planning model takes the rest and is told what was already done. A dictated request such as “open Chrome, search YouTube for dogs and put the top ten in Excel” is read as a search whose results go into the spreadsheet, not as work inside the app in front.
+- In a conversation, Bob asks Jev at your pause, so a request that is safe to repeat starts before the pause is over.
+- Bob Master answers in writing. The panel shows what it heard and its replies, and nothing is read aloud for now, so Bob never hears itself. “Read replies aloud” is switched off in Settings.
+- Standard Mac actions take no question. Bob still asks before it presses a control, types or runs a shortcut. Quitting asks the app to quit, so an app with unsaved work still asks you. Bob does not lock, sleep, restart or shut down the Mac and does not empty the Trash.
+- Bob Master prepares its planner while you are still speaking or typing, so the first action starts sooner.
+- Call history counts the requests Jev read separately from those read by built-in rules and by the model.
+- Return control hands the browser back to the agent after a redirect or a tab change, also when sign-in is not finished, and works when the viewer stream has dropped.
+
 ## 2.378.54 — 2026-12-18
 
 - Open running conversations at the newest available message. Show existing progress together when the conversation opens, then stream new messages as they arrive.

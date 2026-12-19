@@ -8,6 +8,7 @@ import { resolveDataDirectory } from "../data-directory.js";
 import { decideInteraction, interactionSchema, plannerKey } from "./interaction.js";
 import { bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, historySchema, masterSettings, masterStepsSchema, menuSchema, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings } from "./core.js";
 
+const appLabel = z.string().min(1).max(160);
 const inputSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("config") }),
   z.strictObject({ op: z.literal("navigate"), steps: masterStepsSchema.length(1) }),
@@ -20,9 +21,24 @@ const inputSchema = z.discriminatedUnion("op", [
     page: z.array(z.string().min(1).max(500)).min(1).max(120), plannerKey: z.string().length(64) }),
   z.strictObject({ op: z.literal("interact"), interaction: interactionSchema }),
   z.strictObject({ op: z.literal("plan"), apps: desktopAppsSchema.optional(), lastApp: bundleId.optional(), text: z.string().trim().min(1).max(6000), history: historySchema.optional(), lastBrowser: browserStepSchema.optional(),
-    probe: z.boolean().optional(), menu: menuSchema.optional() }),
+    probe: z.boolean().optional(), menu: menuSchema.optional(), front: appLabel.optional(), ahead: z.boolean().optional(),
+    named: z.array(appLabel).max(40).optional(), systemApps: z.array(z.strictObject({ name: appLabel, id: bundleId.optional() })).max(200).optional() }),
   z.strictObject({ op: z.literal("remember"), text: z.string().trim().min(1).max(160), steps: masterStepsSchema }),
 ]);
+
+function loadEnvironment() {
+  try { loadEnvFile(path.join(resolveDataDirectory(), "env")); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+}
+
+// The Mac app starts this process on the person's first words. Loading the model code while it waits for the request
+// takes that half second off the request. The service's environment comes first, as it does in a request. A failure
+// shows when the request itself reaches the same step.
+async function warm() {
+  loadEnvironment();
+  await import("./providers.js");
+}
+if (process.argv.includes("--warm")) void warm().catch(() => undefined);
 
 const stop = new AbortController();
 const streamFlag = process.argv.indexOf("--stream");
@@ -55,14 +71,13 @@ async function run() {
   const config = { voice, language, speak, readInbox, shortcuts, allowAllApps, allowedApps,
     planner: settings.planner.model ? settings.planner.provider + " · " + settings.planner.model : undefined,
     verifier: settings.decision.provider === "local" ? undefined : [settings.decision.provider, settings.decision.model].filter(Boolean).join(" · "),
-    plannerKey: plannerKey(settings) };
+    jev: settings.decision.provider === "jev", plannerKey: plannerKey(settings) };
   if (input.op === "config" || input.op === "allowApp") return { config };
   if (input.op === "remember") {
     saveMasterSettings(rememberMasterWorkflow(settings, input.text, input.steps));
     return { reply: `Saved workflow "${input.text}".` };
   }
-  try { loadEnvFile(path.join(resolveDataDirectory(), "env")); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  loadEnvironment();
   if (input.op === "readPage" || input.op === "selectLinks") {
     if (input.plannerKey !== config.plannerKey) throw new Error("Planner changed. Ask again before sharing page text.");
     const { askPlanner, matchingLinks } = await import("./providers.js");
@@ -88,18 +103,21 @@ async function run() {
   }
   if (input.op === "interact") return { decision: await decideInteraction(settings, input.interaction, undefined, signal) };
   const route: string[] = [];
-  // A probe asks while the person may still be speaking. Only the built-in rules answer it, so it never waits for a model.
+  const mac = { front: input.front, named: input.named, systemApps: input.systemApps, ahead: input.ahead, rules: input.probe && !input.ahead };
+  // A probe asks while the person may still be speaking. The built-in rules answer it, and Jev when the probe is one
+  // that can wait a moment, so it never waits for a language model.
   if (input.probe) {
-    const rules = masterSettingsSchema.parse({ ...settings, planner: { provider: "local" }, decision: { provider: "local" } });
+    const decision = input.ahead && settings.decision.provider === "jev" ? settings.decision : { provider: "local" };
+    const rules = masterSettingsSchema.parse({ ...settings, planner: { provider: "local" }, decision });
     const plan = await resolveMasterRequest(input.text, rules, input.history, undefined, signal, input.lastBrowser, input.apps, input.lastApp,
-      undefined, undefined, flowLibrary(settings), name => route.push(name), input.menu);
+      undefined, undefined, flowLibrary(settings), name => route.push(name), input.menu, mac);
     return { ...plan, route, config };
   }
   if (streamId) frame({ progress: "Matching command…" });
   const plan = await resolveMasterRequest(input.text, settings, input.history, undefined, signal, input.lastBrowser, input.apps, input.lastApp,
     progress => { if (streamId) frame({ progress }); },
     streamId && process.argv.includes("--steps") ? step => frame({ earlyStep: step, config }) : undefined, flowLibrary(settings),
-    name => route.push(name), input.menu);
+    name => route.push(name), input.menu, mac);
   return { ...plan, route, config };
 }
 

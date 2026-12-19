@@ -111,7 +111,7 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
         <key>CFBundleIdentifier</key><string>org.fixture.workflow-${process.pid}</string>
         <key>CFBundlePackageType</key><string>APPL</string>
         </dict></plist>`);
-      const files = ["Desktop", "BrowserPage", "LinkWorkbook", "Bridge", "Interaction", "Visual", "MacActions", "Voice"];
+      const files = ["Desktop", "BrowserPage", "LinkWorkbook", "Bridge", "Interaction", "Visual", "MacActions", "MacControls", "Voice"];
       await promisify(execFile)("xcrun", ["swiftc", "-swift-version", "5", "-parse-as-library", "-o", binary,
         ...files.map(f => "scripts/bob-master/" + f + ".swift"), "test/bob-master-mac.swift"]);
       const { stdout } = await promisify(execFile)(binary,

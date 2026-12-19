@@ -4,9 +4,9 @@ When Bob Master, the Mac voice and computer-use companion, asks the person first
 
 ## r-bmAsk
 
-Bob Master confirms with the person before any action that sends, deletes or buys, and before it presses a control or types. These approvals are never saved. Only opening an app or a page, reading, scrolling and a menu command the person named themselves may run without a question, and such a menu command still asks when its name says it sends, deletes or buys (`Step.asksFirst` and `Step.commits` in `scripts/bob-master/Desktop.swift`).
+Bob Master confirms with the person before any action that sends, deletes or buys, and before it presses a control or types. These approvals are never saved. Only opening an app or a page, reading, scrolling, a standard Mac action and a menu command the person named themselves may run without a question, and such a menu command still asks when its name says it sends, deletes or buys (`Step.asksFirst`, `Step.macActions` and `Step.commits` in `scripts/bob-master/Desktop.swift`). The standard Mac actions are placing, sizing, minimizing or closing the window in front, changing the volume, opening a page of System Settings or a folder, and hiding or quitting an app. Locking, sleep, restart, shutdown and emptying the Trash are not among them, and Bob Master does not do them.
 
-Evidence: user said "we need to have confirtmaotn form the user before any send/delete/buy actoin" and "we need to ask for permissions before we click any button" · Added 2026-12-18
+Evidence: user said "we need to have confirtmaotn form the user before any send/delete/buy actoin" and "we need to ask for permissions before we click any button"; for the standard Mac actions the user asked that "the code will execute it" · Added 2026-12-18 · Changed 2026-12-19
 
 ## r-bmPerm
 
