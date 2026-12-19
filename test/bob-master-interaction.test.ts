@@ -74,17 +74,19 @@ test("the model cannot invent actions, fields, targets or report success after a
   }
 });
 
+// One request to the planner the way the Mac app sends it: a process of its own, the request on its input.
+async function send(input: object, flags: string[] = [], env: Record<string, string> = {}) {
+  const child = spawn(process.execPath, ["--import", "tsx", "src/bob-master/cli.ts", ...flags], {
+    env: { ...process.env, JOINT_BOB_DATA_DIR: resolveDataDirectory(), ...env },
+  });
+  const done = once(child, "exit");
+  child.stdin.end(JSON.stringify(input));
+  const output = await text(child.stdout);
+  assert.equal((await done)[0], 0, await text(child.stderr));
+  return JSON.parse(output);
+}
+
 test("companion CLI routes a new app through a loopback model and stops on revocation", async () => {
-  async function send(input: object, flags: string[] = []) {
-    const child = spawn(process.execPath, ["--import", "tsx", "src/bob-master/cli.ts", ...flags], {
-      env: { ...process.env, JOINT_BOB_DATA_DIR: resolveDataDirectory() },
-    });
-    const done = once(child, "exit");
-    child.stdin.end(JSON.stringify(input));
-    const output = await text(child.stdout);
-    assert.equal((await done)[0], 0, await text(child.stderr));
-    return JSON.parse(output);
-  }
   let calls = 0;
   const server = createServer(async (req, res) => {
     const body = JSON.parse(await text(req));
@@ -118,6 +120,39 @@ test("companion CLI routes a new app through a loopback model and stops on revoc
     saveMasterSettings(masterSettingsSchema.parse({ planner, allowAllApps: false }));
     assert.match((await send(request)).error, /revoked/);
     assert.equal(calls, 1);
+  } finally {
+    saveMasterSettings(original);
+    server.close();
+    await once(server, "close");
+  }
+});
+
+test("companion CLI plans a finished part of a sentence only once Jev says the person has gone on", async () => {
+  const asked: { state: unknown; questions: object }[] = [];
+  let further = 0.9;
+  const server = createServer(async (req, res) => {
+    asked.push(JSON.parse(await text(req)));
+    res.end(JSON.stringify({ answers: { further: { noul: further } } }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const original = masterSettings();
+  try {
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    const jev = { JOINT_BOB_TYPESAFE_ENDPOINT: "http://127.0.0.1:" + address.port, TYPESAFE_API_KEY: "test", TYPESAFE_AI_API_KEY: "test" };
+    const part = { op: "plan", text: "Open Bob Master settings", rest: "and then turn", probe: true, ahead: true };
+    saveMasterSettings(masterSettingsSchema.parse({ decision: { provider: "jev" } }));
+    assert.deepEqual((await send(part, [], jev)).steps, [{ kind: "bob", target: "bob-master-settings" }]);
+    assert.deepEqual(asked.map(call => [call.state, Object.keys(call.questions)]), [[{ said: part.text, next: part.rest }, ["further"]]]);
+    // Words that may still belong to the instruction before them start nothing.
+    further = 0.4;
+    const waiting = await send({ ...part, rest: "page" }, [], jev);
+    assert.deepEqual([waiting.steps, waiting.route], [undefined, ["The person may still be saying this part"]]);
+    // Without Jev nobody says whether the person has gone on, so the part waits for the end of the request.
+    saveMasterSettings(masterSettingsSchema.parse({}));
+    assert.equal((await send(part, [], jev)).steps, undefined);
+    assert.equal(asked.length, 2);
   } finally {
     saveMasterSettings(original);
     server.close();

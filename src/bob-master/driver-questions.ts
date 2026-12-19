@@ -2,7 +2,8 @@
 // Jev answers each question on its own, so one call carries all of them: many small decisions instead of one big one.
 import type { Step } from "./core.js";
 
-export type JevQuestion = { type: "choice"; instructions: string; criteria: Record<string, string> } | { type: "noul"; instructions: string };
+export type JevQuestion = { type: "choice"; instructions: string; criteria: Record<string, string> }
+  | { type: "noul"; instructions: string; criteria?: { true: string; false: string } };
 export type JevAnswer = { choice: string; confidence: number; probabilities: Record<string, number> } | { noul: number };
 
 // How sure Jev must be before Bob acts without the language model. Measured on requests written by someone else.
@@ -17,6 +18,7 @@ export const thresholds = {
   finished: 0.5,  // "nothing is left to do": when something was left, Jev never put this above 0.1
   within: 0.7,    // the whole request is work inside the one app the rules read it as
   act: 0.6,       // once in the right place, the person wants Bob to do something there, not to carry on themselves
+  further: 0.7,   // in the middle of a sentence: the words that follow begin a further action, so the ones before can start
   maxSteps: 6,
 };
 
@@ -270,6 +272,24 @@ function routineQuestions(routines: Routine[], apps: App[], textSpans: string[])
     }
   }
   return { lists, questions };
+}
+
+// Asked in the middle of a sentence. `said` holds the person's words up to a place where they may have gone from one
+// instruction to the next, and `next` the words that follow it. "Search for dogs" is not finished when "and cats" follows.
+export function partQuestions(said: string, next: string) {
+  const place = "A person is telling an assistant that operates their Mac what to do, and is still speaking. `said` holds their words "
+    + "up to one point, and `next` holds the words that came right after that point.";
+  const questions: Record<string, JevQuestion> = {
+    further: { type: "noul", instructions: place + " Do the words in `next` begin a further action for the assistant to carry out, one "
+      + "that comes after the actions `said` asks for?",
+      criteria: {
+        true: "`next` begins another step for the assistant, such as opening, searching, moving, typing or closing something, even "
+          + "when that step uses what `said` produced",
+        false: "`next` is still part of the last action in `said`: it goes on naming what that action opens, searches for, sends or "
+          + "acts on, or says when or how to do it",
+      } },
+  };
+  return { state: { said, next }, questions };
 }
 
 // One call: what the next step is about, which action within each family, whether a routine fits, and every value such a

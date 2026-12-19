@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.380.0 — 2026-12-19
+
+- Bob Master starts on a long spoken request before you finish it. With Jev as the decision provider, each time you go on to a further instruction, at a word such as “and” or “then” or at the end of a sentence, Bob starts on the instructions before it while you keep speaking. In “open Chrome and search YouTube for dogs and put the top ten in Excel”, Chrome opens while you say the search and the results load while you say the rest.
+- Only what opens or places something starts this way: an app, a page, a folder, a page of System Settings, the place or size of a window, the volume, or hiding an app. Anything that asks you first, quits or closes, works inside a window or needs the planning model waits for the whole request, which skips what is already done.
+- If you change your mind in the middle of the sentence, the whole request decides what happens. What Bob already opened stays open.
+- Inbox → Master Bob shows each part Bob started on while you were speaking, and when.
+
 ## 2.379.0 — 2026-12-19
 
 - With Jev as the decision provider, Bob Master carries out standard Mac actions without waiting for the planning model, and the first one usually starts in about half a second. Place, size, minimize or close the window in front, go full screen, put two apps side by side, change or mute the volume, open a page of System Settings or a folder, and hide or quit an app. Say it in your own words, such as “put this on the left half” or “turn it down a little”.

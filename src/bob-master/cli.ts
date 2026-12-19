@@ -7,6 +7,7 @@ import { z } from "zod";
 import { resolveDataDirectory } from "../data-directory.js";
 import { decideInteraction, interactionSchema, plannerKey } from "./interaction.js";
 import { bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, historySchema, masterSettings, masterStepsSchema, menuSchema, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings } from "./core.js";
+import { goneOn } from "./driver.js";
 
 const appLabel = z.string().min(1).max(160);
 const inputSchema = z.discriminatedUnion("op", [
@@ -22,6 +23,7 @@ const inputSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("interact"), interaction: interactionSchema }),
   z.strictObject({ op: z.literal("plan"), apps: desktopAppsSchema.optional(), lastApp: bundleId.optional(), text: z.string().trim().min(1).max(6000), history: historySchema.optional(), lastBrowser: browserStepSchema.optional(),
     probe: z.boolean().optional(), menu: menuSchema.optional(), front: appLabel.optional(), ahead: z.boolean().optional(),
+    rest: z.string().trim().min(1).max(600).optional(),
     named: z.array(appLabel).max(40).optional(), systemApps: z.array(z.strictObject({ name: appLabel, id: bundleId.optional() })).max(200).optional() }),
   z.strictObject({ op: z.literal("remember"), text: z.string().trim().min(1).max(160), steps: masterStepsSchema }),
 ]);
@@ -109,9 +111,28 @@ async function run() {
   if (input.probe) {
     const decision = input.ahead && settings.decision.provider === "jev" ? settings.decision : { provider: "local" };
     const rules = masterSettingsSchema.parse({ ...settings, planner: { provider: "local" }, decision });
-    const plan = await resolveMasterRequest(input.text, rules, input.history, undefined, signal, input.lastBrowser, input.apps, input.lastApp,
-      undefined, undefined, flowLibrary(settings), name => route.push(name), input.menu, mac);
-    return { ...plan, route, config };
+    const unneeded = new AbortController();
+    const plan = resolveMasterRequest(input.text, rules, input.history, undefined, AbortSignal.any([signal, unneeded.signal]), input.lastBrowser,
+      input.apps, input.lastApp, undefined, undefined, flowLibrary(settings), name => route.push(name), input.menu, mac);
+    // In the middle of a sentence, `rest` holds the words that follow. The words before them are planned only once Jev
+    // is sure the person has gone on to a further instruction. Both are asked at once.
+    if (input.rest !== undefined) {
+      plan.catch(() => undefined);
+      const { text: said, rest } = input;
+      let finished = false, why = "The person may still be saying this part";
+      if (settings.decision.provider === "jev") {
+        const { askJev } = await import("./providers.js");
+        const patience = AbortSignal.any([signal, AbortSignal.timeout(2_500)]);
+        // Jev is a service on the network. When it does not answer, the part waits for the end of the request.
+        try { finished = await goneOn(said, rest, (state, questions) => askJev(settings.decision, state, questions, patience)); }
+        catch (error) { why = "Jev did not answer: " + (error instanceof Error ? error.message : String(error)); }
+      }
+      if (!finished) {
+        unneeded.abort();
+        return { route: [why], config };
+      }
+    }
+    return { ...(await plan), route, config };
   }
   if (streamId) frame({ progress: "Matching command…" });
   const plan = await resolveMasterRequest(input.text, settings, input.history, undefined, signal, input.lastBrowser, input.apps, input.lastApp,

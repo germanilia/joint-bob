@@ -161,6 +161,9 @@ struct MasterRequest: Encodable {
     var systemApps: [SystemApp]? = nil
     // A probe that can wait a moment for Jev. Only a whole plan counts, and nothing starts early.
     var ahead: Bool? = nil
+    // Asked in the middle of a sentence: the words that follow `text`. Its plan counts only once Jev is sure the
+    // person has gone on to a further instruction.
+    var rest: String? = nil
 }
 
 struct MasterError: LocalizedError {

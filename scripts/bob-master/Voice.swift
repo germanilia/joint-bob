@@ -143,6 +143,26 @@ struct TurnText {
         return ["and", "then", "also", "plus", "next", "after", "afterwards", "finally"].contains(first)
     }
 
+    // A place where the person may have gone from one instruction to the next: before a word that adds on, or after the
+    // end of a sentence. A comma is no such place: it also ends "after that," and every name in a list. `said` holds the
+    // words before the place, and `next` the ones that follow as far as the place after it.
+    struct Cut: Equatable { let said, next: String }
+
+    static func cuts(_ text: String) -> [Cut] {
+        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        let places = words.indices.dropFirst().filter { place in
+            (addsOn(words[place]) && !addsOn(words[place - 1])) || ".;!?".contains(words[place - 1].last!)
+        }
+        return places.enumerated().compactMap { index, place in
+            let next = words[place..<(index + 1 < places.count ? places[index + 1] : words.count)]
+            var said = words[..<place].joined(separator: " ")
+            while let last = said.last, ".,;!?".contains(last) { said.removeLast() }
+            // Two words make the shortest instruction, and "and then" alone goes on to nothing yet.
+            guard place >= 2, next.contains(where: { !addsOn($0) }), !TurnText(said).unfinished else { return nil }
+            return Cut(said: said, next: next.joined(separator: " "))
+        }
+    }
+
     // A pause puts a full stop in the middle of a sentence. Remove it when the
     // next phrase carries the sentence on.
     static func join(_ parts: [String]) -> String {

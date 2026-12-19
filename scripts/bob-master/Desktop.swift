@@ -97,6 +97,10 @@ struct Step: Codable, Equatable {
     // Bob starts on it as soon as it is decided, before the plan is complete.
     var startsEarly: Bool { (["open", "browser", "bob"] + Self.macActions).contains(kind) && goal == nil }
 
+    // Bob starts on it while the person is still saying the rest of the request. Nothing that closes or quits, and
+    // nothing in Joint Bob, where a missing sign-in stops the microphone.
+    var startsMidSpeech: Bool { startsEarly && !["quit", "bob"].contains(kind) && !(kind == "window" && value == "close") }
+
     // Whether the step works inside a window, where the person's mouse would get in its way.
     var usesWindow: Bool {
         !(["open", "bob", "shortcut", "inbox", "menu", "scroll"] + Self.macActions).contains(kind) && (kind != "browser" || goal != nil)

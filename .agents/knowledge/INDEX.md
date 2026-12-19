@@ -8,3 +8,4 @@
 - [conversation-ownership](conversation-ownership.md) — The node running a conversation wins an ownership conflict automatically (1 rule)
 - [project-ownership](project-ownership.md) — Ownership moves only by an explicit hand-over to a cluster member; the old owner keeps a copy (1 rule)
 - [bob-master-approvals](bob-master-approvals.md) — When Bob Master asks the person first, and how it keeps macOS permissions (3 rules)
+- [bob-master-timing](bob-master-timing.md) — Work on a spoken request starts as soon as a part of it is workable, not at the end of the speech (1 rule)

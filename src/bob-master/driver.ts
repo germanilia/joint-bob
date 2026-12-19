@@ -1,7 +1,7 @@
 // Jev drives the standard Mac actions: it decides one step at a time, and Bob carries a step out only when Jev is sure.
 // Anything else goes to the language model, together with what has been done so far.
 import type { Step } from "./core.js";
-import { actions, numbersIn, panes, refusals, sites, stepQuestions, thresholds } from "./driver-questions.js";
+import { actions, numbersIn, panes, partQuestions, refusals, sites, stepQuestions, thresholds } from "./driver-questions.js";
 import type { Action, App, Family, JevAnswer, JevQuestion, Options, Routine, RoutineSlot, SlotValue } from "./driver-questions.js";
 
 export type AskJev = (state: unknown, questions: Record<string, JevQuestion>) => Promise<Record<string, JevAnswer>>;
@@ -221,6 +221,14 @@ export async function drive(input: { request: string; app: string; apps: App[]; 
     app = verdict.app;
   }
   return stopped({ why: "The request takes more steps than Jev may decide" });
+}
+
+// In the middle of a sentence: whether the person has finished saying `said` and gone on to a further instruction,
+// so Bob can start on `said` while they speak. `next` holds the words that followed it.
+export async function goneOn(said: string, next: string, ask: AskJev): Promise<boolean> {
+  const { state, questions } = partQuestions(said, next);
+  const { further } = await ask(state, questions);
+  return (further as { noul: number }).noul >= thresholds.further;
 }
 
 // Two routines every Mac has. The others come from the flows Bob already knows.
