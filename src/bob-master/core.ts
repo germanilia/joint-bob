@@ -1085,14 +1085,18 @@ export async function resolveMasterRequest(
   // "Open wifi settings" reads like an app to open. When this Mac has no app of that name, Jev says what was meant.
   const installed = [...apps, ...(mac?.systemApps ?? [])].map(app => app.name).concat(mac?.named ?? []).flatMap(appNames);
   const misread = builtIn && steps.some(step => step.kind === "open" && !installed.includes(normalize(step.target)));
+  // A search that names no website and no browser may be meant for the app in front, when that is no browser: "search
+  // for the emails from Dana" in a mail app. Jev says which, so the rules alone do not answer it.
+  const openSearch = builtIn && steps.length === 1 && steps[0].kind === "browser" && /^(?:search for|look for) /i.test(text)
+    && !requestedWebsites(text).length && front !== undefined && !front.browser;
   // Words that are no request by themselves answer the question Bob asked last.
   const last = history.at(-1);
   const completed = !inApp && !builtIn && last?.role === "assistant" && text.split(" ").length <= 8 ? completion(last.text, text) : undefined;
   // Jev decides the standard Mac actions and the flows Bob knows, a step at a time, and Bob starts on each at once.
   // What Jev is not sure of goes on: to the rules below when nothing was done yet, otherwise to the app's own window
   // or to the planning model, which is told what has been done.
-  let taken: Drive | undefined, elsewhere = false;
-  if (mac && config.decision.provider === "jev" && (!builtIn || misread) && !completed) {
+  let taken: Drive | undefined, elsewhere = false, inFront = false;
+  if (mac && config.decision.provider === "jev" && (!builtIn || misread || openSearch) && !completed) {
     // Jev answers in a fraction of a second. A drive that takes longer is given up, and the planning model decides.
     const patience = AbortSignal.timeout(2_500), waiting = signal ? AbortSignal.any([signal, patience]) : patience;
     const ask = services?.jev ?? (async (state, questions) => (await import("./providers.js")).askJev(config.decision, state, questions, waiting));
@@ -1104,13 +1108,16 @@ export async function resolveMasterRequest(
     if (drove.finished) {
       return via("Standard actions, chosen by Jev", { ...(drove.steps.length ? { steps: drove.steps } : {}), ...(drove.reply ? { reply: drove.reply } : {}) });
     }
+    // The rules read the request as one search, so a search Jev started is all of it.
+    if (openSearch && drove.steps.length) return via("Standard actions, chosen by Jev", { steps: drove.steps });
     route?.("Jev passed it on: " + drove.why);
     if (drove.steps.length && !mac.ahead) taken = drove;
     // A request that only ends like work inside an app is for the planning model.
     elsewhere = drove.within === false;
+    inFront = !drove.steps.length && drove.inside === true && front !== undefined && !inApp && !elsewhere;
     // Jev places the whole request inside the app in front, and the rules named no other app. A request that goes on
     // in another app, such as "take the links from this sheet and put them in an email", is for the planning model.
-    if (!drove.steps.length && drove.inside && front && !inApp && !builtIn && !elsewhere && config.planner.provider !== "local") {
+    if (inFront && front && (!builtIn || openSearch) && config.planner.provider !== "local") {
       route?.("Work inside " + front.name + ", the app in front");
       const learned = savedRoute(text, front.id, config.workflows) ?? savedRoute(text, front.id, memory, front.name);
       return learned ? via("A route learned earlier", { steps: [learned] }) : { steps: [{ kind: "operate", target: front.id, goal: text }] };
@@ -1137,7 +1144,8 @@ export async function resolveMasterRequest(
     const learned = savedRoute(text, target, config.workflows) ?? savedRoute(text, target, memory, inside?.name);
     return learned ? via("A route learned earlier", { steps: [learned] }) : { steps: [{ kind: "operate", target, goal: text }] };
   }
-  if (builtIn && !taken && !(misread && mac?.rules)) {
+  // Asked ahead of the full request, the rules leave what Jev has to read, and a search Jev placed in the app in front.
+  if (builtIn && !taken && !((misread || openSearch) && mac?.rules) && !(openSearch && inFront && mac?.ahead)) {
     for (const step of steps) {
       if (step.kind !== "open") continue;
       const matches = desktopApps.filter(({ name }) => appNames(name).includes(normalize(step.target)));

@@ -270,6 +270,37 @@ test("a request that names no installed app is not opened as one", async () => {
   assert.deepEqual((await resolve("google calendar in the browser", { ...noModel, jev: jev() })).steps, [{ kind: "browser", target: "https://calendar.google.com/" }]);
 });
 
+test("a search that names no website is Jev's to place while an app that is no browser is in front", async () => {
+  const stays = "search for my shopping list";
+  // Notes is in front. Jev places the search inside it and says all of it happens there: Bob works in Notes.
+  assert.deepEqual((await resolve(stays, { ...noModel, jev: jev({ family: "inside", within: 0.9 }) })).steps,
+    [{ kind: "operate", target: "com.apple.Notes", goal: stays }]);
+  // Jev reads a web search: the page the rules open too, started as soon as Jev has said so.
+  const early: Step[] = [];
+  const search = { family: "web", "pick.web": "Search a website or the web for something", query: "cheap flights to Rome" };
+  const page = [{ kind: "browser", target: "https://www.google.com/search?q=cheap+flights+to+Rome" }];
+  assert.deepEqual((await resolve("search for cheap flights to Rome", { ...noModel, jev: jev(search, { finished: 0.95 }) }, { onStep: step => early.push(step) })).steps, page);
+  assert.deepEqual(early, page);
+  // The rules read one search, so Jev's search is the whole plan also when Jev is not sure nothing is left.
+  assert.deepEqual((await resolve("search for cheap flights to Rome", { ...noModel, jev: jev(search, { family: "think" }) })).steps, page);
+  // Jev is not sure, or says the request does not stay in the app: the rule stands.
+  for (const turn of [{ family: ["inside", 0.5] as [string, number] }, { family: "inside", within: 0.2 }, { family: "think" }]) {
+    assert.deepEqual((await resolve("search for foxes", { ...noModel, jev: jev(turn) })).steps, [{ kind: "browser", target: "https://www.google.com/search?q=foxes" }]);
+  }
+  // A named website needs no second reading.
+  const unasked = jev();
+  assert.deepEqual((await resolve("search for foxes on youtube", { ...noModel, jev: unasked })).steps,
+    [{ kind: "browser", target: "https://www.youtube.com/results?search_query=foxes" }]);
+  assert.equal(unasked.calls, 0);
+  // Asked while the person may still be speaking, the rules alone leave it for Jev, and work inside the app for the full request.
+  const probe = (decision: "local" | "jev", mac: { rules?: boolean; ahead?: boolean }, ask?: AskJev) => resolveMasterRequest(stays,
+    masterSettingsSchema.parse({ planner: { provider: "local" }, decision: { provider: decision } }), [], { ...noModel, jev: ask }, undefined, undefined, desktop,
+    undefined, undefined, () => assert.fail("a step started early"), [], undefined, undefined, { front: "Notes", ...mac });
+  assert.equal((await probe("local", { rules: true })).steps, undefined);
+  assert.equal((await probe("jev", { ahead: true }, jev({ family: "inside", within: 0.9 }))).steps, undefined);
+  assert.deepEqual((await probe("jev", { ahead: true }, jev({ family: "think" }))).steps, [{ kind: "browser", target: "https://www.google.com/search?q=my+shopping+list" }]);
+});
+
 test("the planning model gets what Jev did and adds only what is left", async () => {
   const early: Step[] = [];
   const window = { family: "window", "pick.window": left };
