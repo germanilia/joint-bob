@@ -924,11 +924,11 @@ extension Desktop {
     }
 
     // `holding` is text Bob collected earlier, `before` what it already did for this request and `after` what it does
-    // next elsewhere. `hold` keeps text this window gives for a later step, and `decided` records each decision for
-    // the flow view.
+    // next elsewhere. `hold` keeps text this window gives for a later step, `decided` records each decision for
+    // the flow view, and `did` gets each action once it is carried out, for work that is stopped and carried on.
     func operate(_ task: Step, config: MasterConfig?, history: [MasterRequest.Message], holding: String? = nil, before: [String] = [],
                  after: [String] = [], bridge: MasterBridge, approve: @MainActor (Step) async -> Bool, hold: @MainActor (String) -> Void = { _ in },
-                 decided: @MainActor (String, String, Date) -> Void = { _, _, _ in },
+                 decided: @MainActor (String, String, Date) -> Void = { _, _, _ in }, did: @MainActor (String) -> Void = { _ in },
                  progress: (String) -> Void) async throws -> (String, Step) {
         guard let goal = task.goal, let key = config?.plannerKey, let planner = config?.planner else {
             throw MasterError("Choose a planning model in Settings → Bob Master.")
@@ -1084,6 +1084,8 @@ extension Desktop {
                                irreversible: decision.irreversible))
             if let value = decision.value { inputs.insert(value) }
             completed.append(attempt)
+            did("Done in this app: " + [decision.kind, control.label, decision.value.map { "“" + $0.prefix(80) + "”" }].compactMap { $0 }
+                .joined(separator: " · "))
             snapshot = next
             // A page may change under each action, so each one gets its own second look and its own waits.
             if next.page != nil { (refreshed, waits) = (false, 0) }

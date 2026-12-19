@@ -43,6 +43,23 @@ import UniformTypeIdentifiers
     }
 }
 
+// Work inside an app that the person's words stopped: what was asked, the app, and what Bob had done for it.
+struct StoppedWork {
+    let request, app: String
+    var did: [String]
+    // The words that stopped it asked for nothing, so it goes on as it was.
+    var resumes = false
+
+    // What words said during the work do to it once they are complete: "no" or "wait" leave it stopped, a sound that
+    // asks for nothing lets it go on, and anything else is added to it.
+    enum Spoken { case stops, resumes, adds }
+
+    static func spoken(_ text: String) -> Spoken {
+        if VoiceCommand.answer(text) == false { return .stops }
+        return VoiceCommand.asksNothing(text) ? .resumes : .adds
+    }
+}
+
 @MainActor final class MasterModel: ObservableObject {
     @Published var draft = "" {
         // The planner starts while the person types, as it does on the first spoken words.
@@ -139,6 +156,10 @@ import UniformTypeIdentifiers
     private var sinceSent = 0.0
     private var acted = false
     private var later = ""
+    // Work inside an app: the one in progress, and the one the person's words stopped, kept until those words are
+    // complete and say what becomes of it.
+    private var working: StoppedWork?
+    private var carried: StoppedWork?
     // The words Bob asked the built-in rules about before the pause was over, that question while it is open,
     // and what they made of the words.
     private var probed = ""
@@ -235,10 +256,11 @@ import UniformTypeIdentifiers
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, turn == nil else { return }
         guard text.count <= 4_000 else { status = "Use 4,000 characters or fewer."; return }
-        // What Bob started while these words were said belongs to this request alone.
-        let work = early
+        // What Bob started while these words were said belongs to this request alone, and so does work they stopped.
+        let work = early, stopped = carried
         work.asking?.cancel()
         early = EarlyWork()
+        carried = nil
         if VoiceCommand(text) == .start {
             if !conversation { toggleConversation() }
             return
@@ -264,7 +286,8 @@ import UniformTypeIdentifiers
         ranEarly = false
         ahead = nil
         sentEarly = work
-        turn = Task { await handle(text, planned: planned, early: work) }
+        working = nil
+        turn = Task { await handle(text, planned: planned, early: work, carrying: stopped) }
     }
 
     private func desktop(_ config: MasterConfig?) -> Desktop {
@@ -398,7 +421,7 @@ import UniformTypeIdentifiers
         return paused
     }
 
-    private func handle(_ text: String, planned: Planned?, early work: EarlyWork) async {
+    private func handle(_ text: String, planned: Planned?, early work: EarlyWork, carrying stopped: StoppedWork? = nil) async {
         // An offscreen panel test drives takeover itself and must ignore the user's input.
         let mouse = !(NSApp.delegate is MasterApp) ? nil : NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .leftMouseDragged]) { [weak self] event in
             if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) { self?.mouseTakeover() }
@@ -414,6 +437,8 @@ import UniformTypeIdentifiers
         // What Bob did while the person was still speaking comes first.
         func done() -> String { (work.lines + lines).joined(separator: "\n") }
         var privateOutput = false
+        // What Bob had done for the work this request carries on.
+        var carriedOn: [String] = []
         defer {
             entry.durationMs = max(0, Int(Date().timeIntervalSince(started) * 1000))
             entry.actions = work.steps.map(\.progress) + entry.actions
@@ -441,9 +466,22 @@ import UniformTypeIdentifiers
             let response: MasterResponse
             // Typed words and a single spoken command were not read ahead of the pause.
             let quick: MasterResponse
-            if let planned { quick = planned.plan } else { quick = try await quickPlan(text) }
+            if let planned { quick = planned.plan }
+            else if stopped?.resumes == true { quick = try await bridge.request(.init(op: "config")) }
+            else { quick = try await quickPlan(text, ahead: stopped != nil) }
             try Task.checkCancellation()
-            if quick.steps?.isEmpty == false {
+            // What the person said while Bob worked inside an app is added to that work: Bob goes back to the app with
+            // what was asked before and the new words together. A command of its own is not: one the rules or Jev read
+            // whole, or one Bob already started on while it was said.
+            let own = quick.steps?.isEmpty == false || !work.steps.isEmpty
+            if let stopped, stopped.resumes || !own {
+                let goal = stopped.resumes ? text : TurnText.join([stopped.request, text])
+                sentText = goal
+                carriedOn = stopped.did
+                let step = Step(kind: "operate", target: stopped.app, control: nil, value: nil, ifMissing: nil, goal: goal)
+                response = MasterResponse(linkIndices: nil, decision: nil, progress: nil, reply: nil, earlyStep: nil, steps: [step], error: nil,
+                                          config: quick.config, route: ["The work these words stopped, carried on"], place: nil)
+            } else if quick.steps?.isEmpty == false {
                 response = quick
             } else {
                 let (apps, named, open) = await DesktopApp.available(config, text: text, lastApp: lastApp)
@@ -488,10 +526,15 @@ import UniformTypeIdentifiers
             var pageBrowser: String?
             // Work inside one app, told what Bob did before it and what follows. Each decision shows in the flow view.
             func workInside(_ task: Step, then rest: [Step]) async throws -> (String, Step) {
-                try await desktop.operate(task, config: response.config, history: history, holding: holding,
-                                          before: privateOutput ? [] : work.lines + lines, after: rest.map(\.outline),
-                                          bridge: bridge, approve: approve, hold: { self.holding = $0 },
-                                          decided: { self.flow.note("route", "Decided: " + $0, detail: $1, since: $2) }) { status = $0 }
+                let before = privateOutput ? [] : carriedOn + work.lines + lines
+                // Kept while the work runs, so that words which stop it can carry it on.
+                working = StoppedWork(request: sentText, app: task.target, did: before)
+                defer { if !Task.isCancelled { working = nil } }
+                return try await desktop.operate(task, config: response.config, history: history, holding: holding,
+                                                 before: before, after: rest.map(\.outline),
+                                                 bridge: bridge, approve: approve, hold: { self.holding = $0 },
+                                                 decided: { self.flow.note("route", "Decided: " + $0, detail: $1, since: $2) },
+                                                 did: { self.working?.did.append($0) }) { status = $0 }
             }
             let read = (response.route ?? []) + steps.map { "Step: " + $0.summary } + (response.reply.map { ["Answer: " + $0] } ?? [])
             flow.note("route", response.route?.last ?? plannerLabel, detail: read.joined(separator: "\n"),
@@ -685,6 +728,8 @@ import UniformTypeIdentifiers
         if let pending { flow.note("ask", pending.approvalQuestion, detail: "Stopped before an answer", since: askedAt, failed: true) }
         pauseReason = nil
         inWindow = false
+        working = nil
+        carried = nil
         // What happens from here leads up to the next request.
         flow.release()
         turn?.cancel()
@@ -1093,8 +1138,12 @@ import UniformTypeIdentifiers
         let addsOn = TurnText.addsOn(words)
         if acted && addsOn && !goesOn { return }
         let earlier = goesOn || (!acted && (addsOn || sinceSent < 5)) ? sentText : ""
-        flow.note("heard", earlier.isEmpty ? "New words replaced this request" : "More words came, so the request starts again", detail: words)
+        // Work inside an app is stopped, not dropped: these words say what becomes of it once they are complete.
+        let stopped = earlier.isEmpty ? working : nil
+        flow.note("heard", !earlier.isEmpty ? "More words came, so the request starts again"
+                  : stopped == nil ? "New words replaced this request" : "New words stopped the work inside the app", detail: words)
         if turn != nil { interrupt(carryingOn: !earlier.isEmpty) } else { result = "" }
+        carried = stopped
         heard = TurnText(earlier)
         // The parts of it Bob has carried out stay done.
         if !earlier.isEmpty { early = sentEarly }
@@ -1363,6 +1412,20 @@ import UniformTypeIdentifiers
         let text = heard.text
         heard = TurnText()
         guard !text.isEmpty else { noTranscript(); return }
+        // Words that stopped work inside an app: "no" leaves it stopped, and a sound that asks for nothing lets it go
+        // on as it was. Anything else is added to it when the request is sent.
+        if var stopped = carried, turn == nil, StoppedWork.spoken(text) != .adds {
+            let goesOn = StoppedWork.spoken(text) == .resumes
+            flow.note("heard", goesOn ? "These words ask for nothing, so the work goes on" : "You said no, so the work stays stopped", detail: text)
+            carried = nil
+            draft = ""
+            guard goesOn else { return }
+            stopped.resumes = true
+            carried = stopped
+            draft = stopped.request
+            send()
+            return
+        }
         // An open line picks up a stray "hey" or "um". It asks for nothing.
         if conversation && VoiceCommand.asksNothing(text, asked: bobAsked) {
             flow.note("heard", "Ignored, these words ask for nothing", detail: text, failed: true)
@@ -1373,9 +1436,11 @@ import UniformTypeIdentifiers
         if reviewingVoice {
             reviewTranscript()
         } else if turn != nil, pending != nil || pauseReason != nil {
-            // The task in progress waits for an answer. These words are a new request and replace it.
-            flow.note("heard", "A new request replaced this one while it waited", detail: text)
+            // The task in progress waits for an answer. These words replace it, and work inside an app goes on with them.
+            let stopped = working
+            flow.note("heard", stopped == nil ? "A new request replaced this one while it waited" : "New words stopped the work inside the app", detail: text)
             interrupt()
+            carried = stopped
             flow.note("heard", "Said while Bob waited for an answer", detail: text)
             send()
         } else if turn != nil {
@@ -1579,6 +1644,9 @@ import UniformTypeIdentifiers
         recording = false
         audioLevel = 0
         heard = TurnText()
+        // With the words that stopped work inside an app gone, nothing says what becomes of that work. It stays stopped
+        // and is not added to a later request.
+        carried = nil
         probe?.cancel()
         ahead = nil
         early.asking?.cancel()
@@ -2757,6 +2825,14 @@ import UniformTypeIdentifiers
         precondition(MasterModel.nameToRemember("Remember that as Study time.") == "Study time")
         precondition(MasterModel.nameToRemember("Open Notes") == nil)
         precondition(VoiceCommand("Stop!") == .interrupt)
+        // Words said while Bob works inside an app: "no" leaves the work stopped, a sound that asks for nothing lets
+        // it go on, and anything else is added to it.
+        precondition(StoppedWork.spoken("no wait") == .stops && StoppedWork.spoken("Don't") == .stops)
+        precondition(StoppedWork.spoken("okay") == .resumes && StoppedWork.spoken("um") == .resumes && StoppedWork.spoken("Thanks!") == .resumes)
+        precondition(StoppedWork.spoken("But you need to fill the address bar") == .adds)
+        precondition(StoppedWork.spoken("no, send it to Dana instead") == .adds)
+        precondition(TurnText.join(["Open my Outlook, and I want to write an email to Dana", "But you need to fill the address bar"])
+                     == "Open my Outlook, and I want to write an email to Dana but you need to fill the address bar")
         precondition(VoiceCommand("Stop listening.") == .end)
         precondition(VoiceCommand("Start conversation mode") == .start)
         precondition(VoiceCommand("Stopwatch") == .request)
