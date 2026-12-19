@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.384.0 — 2026-12-19
+
+- Open **Project knowledge** from the sidebar or project menu to browse rules by topic and review suggested merges and removals. Pinned rules stay protected, and changes require approval.
+- Existing projects move to the shared knowledge format automatically when their owning node starts after the update. The migration links the topic index from `AGENTS.md` and preserves existing instructions, rules, pins, and proposals.
+
 ## 2.383.0 — 2026-12-19
 
 - Bob Master works inside web pages. With a planning model and Accessibility access it reads the links, buttons and fields of the page in front in Chrome, Edge, Brave or Safari, presses them and types: **Open AliExpress and search for a phone case**, then **Add the first one to my cart**. A website Bob has no rule for opens by name. Bob decides one action at a time and looks at the page after each, for up to thirty actions. On a page whose address says it takes an order, such as /checkout, it asks before every press. It never types a password, a card number or a security code, and at a sign-in form it waits for you. The controls and text of that page go to your planning model. Real sites differ, so watch the first runs.
