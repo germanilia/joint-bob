@@ -419,3 +419,30 @@ test("a full saved replay with a verified input and new text still requires posi
   assert.deepEqual(await decideInteraction(config, { ...input, newVisibleText: [] }, blocked), await blocked());
   assert.deepEqual(await decideInteraction(config, { ...input, replayed: false }, blocked), await blocked());
 });
+
+test("work in a web page gets its own guidance, more actions and a moment to wait", async () => {
+  const page = { ...state, site: "shop.example", controls: [{ role: "AXButton", label: "Add Milk 1L to basket", actions: ["press"] }] };
+  const press = { kind: "press", index: 0 };
+  let seen = "";
+  assert.deepEqual(await decideInteraction(settings, interactionSchema.parse(page), async (_config, prompt) => { seen = prompt; return press; }), press);
+  assert.match(seen, /This window is a web browser showing a page of `site`/);
+  assert.match(seen, /"site":"shop\.example"/);
+  assert.match(seen, /Never type a password, a payment card number or a security code/);
+  assert.match(seen, /Never place an order, pay or confirm a purchase unless the goal asks/);
+  // An app's window gets none of it, and cannot be waited for.
+  const typed = { kind: "set", index: 0, value: "boats" };
+  await decideInteraction(settings, state, async (_config, prompt) => {
+    assert.doesNotMatch(prompt, /web browser|"site"/);
+    return typed;
+  });
+  const wait = { kind: "wait" };
+  assert.deepEqual(await decideInteraction(settings, interactionSchema.parse(page), async () => wait), wait);
+  await assert.rejects(decideInteraction(settings, state, async () => wait), /only a web page/);
+  await assert.rejects(decideInteraction(settings, interactionSchema.parse(page), async () => ({ ...wait, index: 0 })), /unsupported action/);
+  // A form on a page takes more actions than an app's window: thirty, not eight.
+  const actions = (count: number) => Array(count).fill({ kind: "press", label: "Next", changed: true });
+  assert.deepEqual(await decideInteraction(settings, interactionSchema.parse({ ...page, completed: actions(29) }), async () => press), press);
+  await assert.rejects(decideInteraction(settings, interactionSchema.parse({ ...page, completed: actions(30) }), async () => press), /thirty actions/);
+  await assert.rejects(decideInteraction(settings, interactionSchema.parse({ ...state, completed: actions(8) }), async () => typed), /eight actions/);
+  assert.throws(() => interactionSchema.parse({ ...page, completed: actions(31) }));
+});

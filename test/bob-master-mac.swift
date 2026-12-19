@@ -53,6 +53,15 @@ final class BusyButton: NSView {
     }
 }
 
+// A link or a button inside a page. A browser that serves assistive software lets it be pressed.
+final class PagePart: NSView {
+    var role = NSAccessibility.Role.button, label = "", pressed: () -> Void = {}
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { role }
+    override func accessibilityLabel() -> String? { label }
+    override func accessibilityPerformPress() -> Bool { pressed(); return true }
+}
+
 @MainActor final class Fixture: NSObject {
     static let target = "org.fixture." + UUID().uuidString
     let appName = "Desk" + UUID().uuidString.prefix(6)
@@ -66,6 +75,8 @@ final class BusyButton: NSView {
                               dataDirectory: CommandLine.arguments[3])
     let desktop = Desktop(bobURL: URL(string: "http://localhost")!, allowedApps: [], allowAllApps: true)
     var writes = 0
+    // The page a browser would show, once the fixture has one.
+    var page: NSView?
     var draft: URL { URL(fileURLWithPath: bridge.dataDirectory).appendingPathComponent("draft.txt") }
 
     @objc func apply() {
@@ -116,11 +127,11 @@ final class BusyButton: NSView {
         nested.setAccessibilityElement(true)
         nested.setAccessibilityRole(.init(rawValue: "AXWebArea"))
         nested.setAccessibilityChildren([NSTextField(labelWithString: "Embedded text")])
-        let link = NSView()
-        link.setAccessibilityElement(true)
-        link.setAccessibilityRole(.init(rawValue: "AXLink"))
-        link.setAccessibilityLabel("Orchid guide")
+        let link = PagePart()
+        link.role = .link
+        link.label = "Orchid guide"
         link.setAccessibilityURL(URL(string: "https://unfamiliar.example/guide")!)
+        self.page = page
         for view in [title, count, privateField, nested, link] as [NSView] { page.addSubview(view) }
         page.setAccessibilityChildren([title, count, privateField, nested, link])
         window.contentView!.addSubview(page)
@@ -352,6 +363,53 @@ final class BusyButton: NSView {
             $0.kind == "inspect" || ($0.kind == "press" && $0.control?.contains("Gilman") == true)
         }, progress: { print($0) })
         precondition(reply == "Verified" && profile.title == "Active profile")
+        // Work in the page itself: Bob reads the page's own controls, presses one and sees what the page says then.
+        let page = self.page!
+        let total = NSTextField(labelWithString: "In the basket: 0")
+        total.frame = NSRect(x: 25, y: 110, width: 180, height: 22)
+        let basket = PagePart(frame: NSRect(x: 25, y: 80, width: 150, height: 26))
+        basket.label = "Add to basket"
+        basket.pressed = { total.stringValue = "In the basket: " + String(Int(total.stringValue.suffix(1))! + 1) }
+        for view in [total, basket] as [NSView] { page.addSubview(view) }
+        page.setAccessibilityChildren((page.accessibilityChildren() ?? []) + [basket, total])
+        let work = { (goal: String) in Step(kind: "operate", target: Step.Browser.chrome.bundleID, control: nil, value: nil, ifMissing: nil, goal: goal) }
+        let (added, learned) = try await desktop.operate(work("add the orchid to the basket"), config: response.config, history: [], bridge: bridge,
+                                                         approve: { _ in true }, progress: { print($0) })
+        // A page changes from visit to visit, so no route is kept for it.
+        precondition(added == "Verified" && total.stringValue == "In the basket: 1" && learned.route == nil)
+        // On a page that takes payment a press asks first, whatever the control is called, and "no" leaves the page as it was.
+        page.setAccessibilityURL(URL(string: "https://unfamiliar.example/checkout")!)
+        var asked: [Step] = []
+        do {
+            _ = try await desktop.operate(work("add one more orchid to the basket"), config: response.config, history: [], bridge: bridge,
+                                          approve: { asked.append($0); return $0.kind != "press" }, progress: { print($0) })
+            throw MasterError("A press on a paying page went ahead")
+        } catch is CancellationError {}
+        precondition(asked.contains { $0.kind == "press" && $0.paying == true } && total.stringValue == "In the basket: 1")
+        // A page that goes on to an address that takes payment after Bob chose its press: Bob looks again and asks.
+        page.setAccessibilityURL(URL(string: "https://unfamiliar.example/basket")!)
+        asked = []
+        do {
+            _ = try await desktop.operate(work("add one more orchid to the basket"), config: response.config, history: [], bridge: bridge, approve: { step in
+                asked.append(step)
+                guard step.kind == "press" else { return true }
+                if step.paying == true { return false }
+                page.setAccessibilityURL(URL(string: "https://unfamiliar.example/checkout")!)
+                return true
+            }, progress: { print($0) })
+            throw MasterError("A press went ahead on a page that had gone on to payment")
+        } catch is CancellationError {}
+        precondition(asked.last?.paying == true && total.stringValue == "In the basket: 1")
+        // A password field in the page is the person's: Bob lists nothing of that page and waits for them.
+        let password = NSSecureTextField(frame: NSRect(x: 25, y: 40, width: 180, height: 26))
+        page.addSubview(password)
+        page.setAccessibilityChildren((page.accessibilityChildren() ?? []) + [password])
+        do {
+            _ = try await desktop.operate(work("add the orchid to the basket"), config: response.config, history: [], bridge: bridge,
+                                          approve: { _ in true }, progress: { print($0) })
+            throw MasterError("Worked in a page that asks for a password")
+        } catch let error as MasterError where error.message.contains("Sign in") {}
+        precondition(total.stringValue == "In the basket: 1")
     }
 
     func verifyStreaming() async throws {

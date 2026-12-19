@@ -48,6 +48,11 @@ export function askRealtime(model: string, accountId: string, prompt: string, ou
   return realtimeAnswer(line.socket, prompt, signal ? AbortSignal.any([signal, timeout]) : timeout, output, image, line.session);
 }
 
+// An account that has run out of credit refuses every request, so Bob names that cause and not the secret or the model.
+const noCredit = (error?: { type?: unknown; code?: unknown }) =>
+  [error?.type, error?.code].some(kind => kind === "insufficient_quota" || kind === "credit_balance_exhausted");
+const outOfCredit = "Your OpenAI account has no credits left. Add credits in its billing settings, or choose another planning model in Settings → Bob Master.";
+
 export async function realtimeAnswer(socket: WebSocket, prompt: string, signal: AbortSignal, output = new ModelOutput(),
   image?: string, session = sessionReady(socket)) {
   let text = "";
@@ -77,11 +82,14 @@ export async function realtimeAnswer(socket: WebSocket, prompt: string, signal: 
         } else if (event.type === "response.function_call_arguments.done") {
           resolve(output.finish(event.arguments ?? text));
         } else if (event.type === "response.done") {
-          if (event.response?.status === "failed") throw new Error("OpenAI Realtime could not answer. Check the model access and usage limits of the saved secret.");
+          if (event.response?.status === "failed") {
+            throw new Error(noCredit(event.response.status_details?.error) ? outOfCredit
+              : "OpenAI Realtime could not answer. Check the model access and usage limits of the saved secret.");
+          }
           // The smaller models can answer in plain text where a function call was asked for.
           resolve(output.finish(text || spoken(event.response)));
         } else if (event.type === "error") {
-          reject(new Error("OpenAI Realtime rejected the request. Check the saved secret and model access."));
+          reject(new Error(noCredit(event.error) ? outOfCredit : "OpenAI Realtime rejected the request. Check the saved secret and model access."));
         } else return;
       } catch (error) { reject(error); }
       socket.off("message", receive);

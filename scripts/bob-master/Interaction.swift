@@ -92,13 +92,20 @@ struct AppControl: Encodable, Equatable {
     static let unlabeledArea = "Unlabeled text area"
     // The most controls of one window that go to the planner.
     static let most = 160
+    // A browser's own buttons and tabs take at most this many places. The page it shows gets the rest.
+    static let browserOwn = 40
+    // The controls at the top of a page stay listed wherever the page is scrolled to: a site keeps its search there.
+    static let pageTop = 15
+    // The most actions in one piece of work: in an app's window, and in a web page, where a form takes many.
+    static let mostActions = 8, mostPageActions = 30
+    static let moreBelow = "More of this page, further down", moreAbove = "More of this page, further up"
 
     static let commands = ["press": "AXPress", "confirm": "AXConfirm", "showMenu": "AXShowMenu",
                            "increment": "AXIncrement", "decrement": "AXDecrement",
                            "scrollDown": "AXScrollDownByPage", "scrollUp": "AXScrollUpByPage"]
 
     static func sensitive(_ labels: [String]) -> Bool {
-        labels.contains { $0.range(of: #"password|passcode|secret|api[_ -]?key|token|verification code|credit card|security code"#,
+        labels.contains { $0.range(of: #"password|passcode|secret|api[_ -]?key|token|verification code|credit card|card number|security code|\bcvv\b|\bcvc\b"#,
                                    options: [.regularExpression, .caseInsensitive]) != nil }
     }
 }
@@ -143,6 +150,8 @@ struct Interaction: Encodable {
     var before: [String]? = nil
     // What Bob does for this request after the work in this window, in other places.
     var after: [String]? = nil
+    // The site of the web page the controls are on, when the window is a browser's.
+    var site: String? = nil
 }
 
 struct AppDecision: Decodable {
@@ -166,6 +175,10 @@ private struct AppWindow {
     var labels: [VisualLabel] = []
     var visualAllowed = true
     var excluded: [CGRect] = []
+    // The address of the web page a browser window shows, once Bob has read the page's controls.
+    var page: URL?
+    // Everything that page holds, also what the list leaves out: an action often shows far from where it was taken.
+    var whole: [AppControl] = []
 
     func visualLabel(_ index: Int) -> VisualLabel? {
         let offset = index - (controls.count - labels.count)
@@ -175,6 +188,12 @@ private struct AppWindow {
     // The control at this place in the list is still the one that was chosen. Two controls may share a label.
     func holds(_ control: AppControl, at index: Int, element: AXUIElement) -> Bool {
         controls.indices.contains(index) && controls[index] == control && CFEqual(elements[index], element)
+    }
+
+    // A web page moves its list between two looks: a banner turns, a result loads. The chosen control only has to be
+    // listed still, as it was.
+    func lists(_ control: AppControl, element: AXUIElement) -> Bool {
+        elements.indices.contains { CFEqual(elements[$0], element) && controls[$0] == control }
     }
 }
 
@@ -205,12 +224,16 @@ extension Desktop {
         return labels
     }
 
-    private func describe(_ item: AXUIElement, role: String, section: String? = nil) throws -> AppControl? {
+    // `page` is set for a control of a web page: a site often leaves a field without a name, and a list to choose
+    // from says what is chosen.
+    private func describe(_ item: AXUIElement, role: String, section: String? = nil, page: Bool = false) throws -> AppControl? {
         var labels = try names(item, role: role)
         if role == "AXStaticText", let text = try attribute(item, kAXValueAttribute) as? String, !text.isEmpty {
             labels.insert(text, at: 0)
         }
-        let unlabeled = role == "AXTextArea" && labels.isEmpty
+        // A page keeps its parts apart with text that holds only spaces.
+        if page { labels.removeAll { $0.allSatisfy(\.isWhitespace) } }
+        let unlabeled = (role == "AXTextArea" || page && ["AXTextField", "AXComboBox"].contains(role)) && labels.isEmpty
         if unlabeled { labels.append(AppControl.unlabeledArea) }
         guard var label = labels.first, !AppControl.sensitive(labels) else { return nil }
         var actions: [String] = []
@@ -219,6 +242,8 @@ extension Desktop {
             var names: CFArray?
             if AXUIElementCopyActionNames(item, &names) == .success, let names = names as? [String] {
                 actions = AppControl.commands.keys.filter { names.contains(AppControl.commands[$0]!) }.sorted()
+                // A browser offers its own menu on every part of a page.
+                if page { actions.removeAll { $0 == "showMenu" } }
             }
             if ["AXTextField", "AXTextArea", "AXComboBox"].contains(role), writable(item, kAXValueAttribute) {
                 if try !unlabeled || attribute(item, kAXValueAttribute) as? String == "" {
@@ -231,13 +256,17 @@ extension Desktop {
                try attribute(item, kAXFocusedAttribute) as? Bool == true {
                 actions += ["returnKey", "tabKey", "downKey", "upKey"]
             }
-            if let selected = try attribute(item, kAXSelectedAttribute) as? Bool {
+            // Every part of a page says that it is not selected, which tells nothing. A page's choices are pressed.
+            if let selected = try attribute(item, kAXSelectedAttribute) as? Bool, selected || !page {
                 state = selected ? "selected" : "unselected"
                 if !selected, writable(item, kAXSelectedAttribute) { actions.append("select") }
             }
         } else { state = "disabled" }
         if ["AXCheckBox", "AXRadioButton", "AXSlider"].contains(role),
            let number = try attribute(item, kAXValueAttribute) as? NSNumber { state = number.stringValue }
+        if page, role == "AXPopUpButton", let chosen = try attribute(item, kAXValueAttribute) as? String, !chosen.isEmpty {
+            state = String(decoding: chosen.utf16.prefix(80), as: UTF16.self)
+        }
         guard !actions.isEmpty || state != nil || role == "AXStaticText" || role == "AXWindow" else { return nil }
         if let section, !actions.isEmpty, section != label { label = "\(section) → \(label)" }
         if label.utf16.count > 320 {
@@ -298,6 +327,13 @@ extension Desktop {
         if browser && visual { throw MasterError("Use a native browser menu or toolbar label. Page clicks and screenshots are disabled.") }
         let window = try window(for: target)
         var result = AppWindow(window: window, menu: nil)
+        // While a browser has a list of choices open it answers for nothing else, so the choices are all there is.
+        if browser, let choices = try openChoices(in: window) {
+            result.controls = choices.map(\.control)
+            result.elements = choices.map(\.element)
+            result.page = (try attribute(window, kAXDocumentAttribute) as? String).flatMap { URL(string: $0) }
+            return result
+        }
         let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(3))
         // An app built on a web engine lists what is in its window only once it is asked to.
         if !browser {
@@ -316,7 +352,7 @@ extension Desktop {
                 if result.controls.count > menuItems { break }
                 throw MasterError("The app took too long to expose its controls.")
             }
-            let full = result.controls.count >= AppControl.most
+            let full = result.controls.count >= (browser ? AppControl.browserOwn : AppControl.most)
             if full, !visual {
                 readOnUntil = readOnUntil ?? index + 400
                 guard !browser, index < readOnUntil! else { break }
@@ -326,7 +362,8 @@ extension Desktop {
             if index.isMultiple(of: 8) { await Task.yield() }
             guard let role = try attribute(item, kAXRoleAttribute) as? String,
                   try attribute(item, "AXHidden") as? Bool != true else { continue }
-            // A web page in a browser stays unread. An app that draws its own window with a web engine is read like any other.
+            // A browser's page is read after the browser's own controls, in the order of the page. An app that draws
+            // its own window with a web engine is read like any other.
             if role == "AXWebArea", browser { continue }
             if try role == "AXSecureTextField" || attribute(item, kAXSubroleAttribute) as? String == "AXSecureTextField" {
                 // Past the list Bob looks only for fields it may type in, and a password field is never one.
@@ -360,9 +397,182 @@ extension Desktop {
                 queue.append(contentsOf: children.prefix(1200 - queue.count).map { ($0, name) })
             }
         }
+        if browser, let area = try pageArea(in: window) { try await readPage(area, into: &result) }
         nameDuplicates(in: &result)
         if visual { try await addVisualText(to: &result, target: target) }
         return result
+    }
+
+    // The choices of a list that a page has opened, such as the options of a select box, or nil when none is open.
+    // The list is a menu of the browser's own and lies outside the window: the choice in focus leads to it.
+    private func openChoices(in window: AXUIElement) throws -> [(control: AppControl, element: AXUIElement)]? {
+        let app = AXUIElementCreateApplication(try processID(window))
+        guard let focused = try attribute(app, kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        let current = unsafeBitCast(focused, to: AXUIElement.self)
+        guard try attribute(current, kAXRoleAttribute) as? String == "AXMenuItem",
+              let parent = try attribute(current, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+        let menu = unsafeBitCast(parent, to: AXUIElement.self)
+        guard try attribute(menu, kAXRoleAttribute) as? String == "AXMenu",
+              let choices = try attribute(menu, kAXChildrenAttribute) as? [AXUIElement] else { return nil }
+        return try choices.prefix(AppControl.most).compactMap { choice in
+            let names = try [kAXTitleAttribute, kAXValueAttribute].compactMap { try attribute(choice, $0) as? String }
+            guard let name = names.first(where: { !$0.allSatisfy(\.isWhitespace) }), name.utf16.count <= 320,
+                  !AppControl.sensitive([name]) else { return nil }
+            return (AppControl(role: "AXMenuItem", label: name, actions: ["press"], state: CFEqual(choice, current) ? "selected" : nil), choice)
+        }
+    }
+
+    // The page a browser window shows: the first web area in the window.
+    private func pageArea(in window: AXUIElement) throws -> AXUIElement? {
+        var queue = [window], index = 0
+        while index < queue.count, index < 1500 {
+            let item = queue[index]
+            index += 1
+            if try attribute(item, kAXRoleAttribute) as? String == "AXWebArea" { return item }
+            if let children = try attribute(item, kAXChildrenAttribute) as? [AXUIElement] {
+                queue.append(contentsOf: children.prefix(1500 - queue.count))
+            }
+        }
+        return nil
+    }
+
+    // Where a part of a page lies: in the part the window shows, above it, below it, or out of sight another way.
+    enum PagePlace { case shown, above, below, aside }
+
+    // A browser cuts what is outside the view down to a line at the view's edge, or reports it where it would be on
+    // a taller screen. Either way its place says whether it is above or below.
+    nonisolated static func place(_ frame: CGRect, in view: CGRect) -> PagePlace {
+        if frame.width >= 2, frame.height >= 2, frame.intersects(view) { return .shown }
+        if frame.maxY <= view.minY + 1 { return .above }
+        if frame.minY >= view.maxY - 1 { return .below }
+        return .aside
+    }
+
+    private struct PageControl {
+        let control: AppControl
+        let element: AXUIElement
+        let place: PagePlace
+        // Text or a picture that nothing can be done to: it says what the controls around it are about.
+        let plain: Bool
+    }
+
+    // Where a control is on the screen, also when it is cut down to a line.
+    private func frame(_ item: AXUIElement) -> CGRect? {
+        guard let origin = try? attribute(item, kAXPositionAttribute), let size = try? attribute(item, kAXSizeAttribute),
+              CFGetTypeID(origin) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero, extent = CGSize.zero
+        guard AXValueGetValue(origin as! AXValue, .cgPoint, &point), AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
+        return CGRect(origin: point, size: extent)
+    }
+
+    // A page often makes a button of its own out of a plain block: it takes a press, has no name, and holds nothing
+    // but a little text or a picture, none of which takes a press itself. It goes by that text.
+    private func ownButton(_ block: AXUIElement) -> String? {
+        func pressable(_ part: AXUIElement) -> Bool {
+            var actions: CFArray?
+            return AXUIElementCopyActionNames(part, &actions) == .success && (actions as? [String])?.contains(kAXPressAction) == true
+        }
+        guard pressable(block) else { return nil }
+        var parts = [block], index = 0, words: [String] = []
+        while index < parts.count {
+            let part = parts[index]
+            index += 1
+            if index > 1 {
+                guard let role = (try? attribute(part, kAXRoleAttribute)) as? String, ["AXStaticText", "AXImage", "AXGroup"].contains(role),
+                      !pressable(part) else { return nil }
+                let text = (try? attribute(part, role == "AXStaticText" ? kAXValueAttribute : kAXDescriptionAttribute)) as? String ?? ""
+                if !text.allSatisfy(\.isWhitespace) { words.append(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            }
+            parts += ((try? attribute(part, kAXChildrenAttribute)) as? [AXUIElement]) ?? []
+            guard parts.count <= 12 else { return nil }
+        }
+        let name = words.joined(separator: " ")
+        return name.isEmpty || name.utf16.count > 120 || AppControl.sensitive([name]) ? nil : name
+    }
+
+    // Every control and line of text of a page in the order of the page, and whether its links still wait to be made pressable.
+    // A frame inside the page holds another site, such as an advertisement or a payment form, and stays unread.
+    private func pageControls(_ area: AXUIElement) async throws -> (items: [PageControl], unarmed: Bool) {
+        let view = try bounds(area)
+        var items: [PageControl] = [], stack: [(AXUIElement, String?)] = [(area, nil)], visited = 0, links = 0, pressable = 0
+        let leaves: Set = ["AXLink", "AXButton", "AXTextField", "AXTextArea", "AXComboBox", "AXPopUpButton", "AXMenuButton", "AXCheckBox",
+                           "AXRadioButton", "AXStaticText", "AXImage", "AXSlider", "AXIncrementor"]
+        while let (item, section) = stack.popLast(), visited < 4000, items.count < 800 {
+            try Task.checkCancellation()
+            visited += 1
+            if visited.isMultiple(of: 16) { await Task.yield() }
+            // A part of the page that goes away while Bob reads it is left out.
+            guard let role = (try? attribute(item, kAXRoleAttribute)) as? String,
+                  (try? attribute(item, "AXHidden")) as? Bool != true, role != "AXWebArea" || CFEqual(item, area) else { continue }
+            let place = frame(item).map { Self.place($0, in: view) } ?? .aside
+            if role == "AXSecureTextField" || (try? attribute(item, kAXSubroleAttribute)) as? String == "AXSecureTextField" {
+                // A password is the person's to type. Bob waits at a sign-in form that is in view.
+                if place == .shown { throw PasswordRequired(field: item) }
+                continue
+            }
+            if role == "AXLink" || role == "AXButton" { links += 1 }
+            if let control = try? describe(item, role: role, section: section, page: true) {
+                if control.actions.contains("press") { pressable += 1 }
+                items.append(.init(control: control, element: item, place: place, plain: control.actions.isEmpty))
+            } else if !leaves.contains(role), let name = ownButton(item) {
+                pressable += 1
+                items.append(.init(control: .init(role: role, label: name, actions: ["press"], state: nil), element: item, place: place, plain: false))
+                continue
+            }
+            if !leaves.contains(role), let children = (try? attribute(item, kAXChildrenAttribute)) as? [AXUIElement] {
+                let name = (try? sectionName(item, role: role, parent: section)) ?? section
+                stack.append(contentsOf: children.reversed().map { ($0, name) })
+            }
+        }
+        return (items, links > 0 && pressable == 0)
+    }
+
+    // Adds the controls of the page to the browser's own. When the page holds more than the list takes, what is in view
+    // comes first, with the top of the page and what follows below; the rest can be asked for.
+    private func readPage(_ area: AXUIElement, into result: inout AppWindow) async throws {
+        let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(8))
+        // A page that is still loading is read once it has loaded.
+        while try attribute(area, "AXLoaded") as? Bool == false, clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        var found = try await pageControls(area)
+        // A browser lets a page's links and buttons be pressed only once it is asked to serve assistive software. One
+        // that already does is not waited for: a page whose links take no press then stays that way.
+        let browser = AXUIElementCreateApplication(try processID(area))
+        if found.unarmed, (try? attribute(browser, "AXEnhancedUserInterface")) as? Bool != true {
+            _ = AXUIElementSetAttributeValue(browser, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+            while found.unarmed, clock.now < deadline {
+                try await Task.sleep(for: .milliseconds(250))
+                found = try await pageControls(area)
+            }
+        }
+        let items = found.items, room = AppControl.most - result.controls.count
+        result.whole = items.map(\.control)
+        var keep = Array(items.indices), above: Int?, below: Int?
+        if items.count > room {
+            let acting = items.indices.filter { !items[$0].plain }
+            let lower = items.indices.filter { items[$0].place == .below }, upper = items.indices.filter { items[$0].place == .above }
+            var chosen = Set(acting.prefix(AppControl.pageTop))
+            // What is in view comes first, then what follows below it with its text, then what lies above.
+            for index in items.indices.filter({ items[$0].place == .shown }) + lower + upper.reversed() + acting where chosen.count < room - 2 {
+                chosen.insert(index)
+            }
+            keep = chosen.sorted()
+            below = lower.first { !chosen.contains($0) }
+            above = upper.last { !chosen.contains($0) }
+        }
+        for index in keep {
+            result.controls.append(items[index].control)
+            result.elements.append(items[index].element)
+        }
+        // Going to a control that was left out brings that part of the page into view.
+        for (index, label, action) in [(above, AppControl.moreAbove, "scrollUp"), (below, AppControl.moreBelow, "scrollDown")] {
+            guard let index else { continue }
+            result.controls.append(.init(role: "AXWebArea", label: label, actions: [action], state: nil))
+            result.elements.append(items[index].element)
+        }
+        let address = try attribute(area, kAXURLAttribute)
+        result.page = address as? URL ?? (address as? String).flatMap { URL(string: $0) }
     }
 
     // Controls that share a role and a label get the part of the window they sit in added to the label, so the planner
@@ -422,20 +632,32 @@ extension Desktop {
     }
 
     // Returns whether the app confirmed the action. A change of text or selection is read back here, or it throws.
-    private func perform(_ decision: AppDecision, on element: AXUIElement) throws -> Bool {
+    // A web page takes a change a moment after it is made, so what it holds is read again for a second and a half.
+    private func settles(page: Bool, _ holds: () throws -> Bool) async throws -> Bool {
+        for _ in 0..<(page ? 15 : 0) {
+            if try holds() { return true }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return try holds()
+    }
+
+    private func perform(_ decision: AppDecision, on element: AXUIElement, page: Bool) async throws -> Bool {
         try Task.checkCancellation()
         switch decision.kind {
         case "set":
-            if try attribute(element, kAXRoleAttribute) as? String == "AXTextArea", writable(element, kAXFocusedAttribute) {
+            // A page's field is given the focus as well: the page then takes Return in it.
+            if try page || attribute(element, kAXRoleAttribute) as? String == "AXTextArea", writable(element, kAXFocusedAttribute) {
                 guard AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
                     throw MasterError("Could not focus the text area.")
                 }
             }
             guard let value = decision.value,
                   AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFString) == .success,
-                  try attribute(element, kAXValueAttribute) as? String == value else {
+                  try await settles(page: page, { try attribute(element, kAXValueAttribute) as? String == value }) else {
                 throw MasterError("Could not verify the text change.")
             }
+            // The next look at the page then finds the field in focus and can offer Return in it.
+            if page { _ = try await settles(page: true) { try attribute(element, kAXFocusedAttribute) as? Bool != false } }
         case "add":
             guard let value = decision.value, !value.isEmpty else { throw MasterError("Could not verify the text change.") }
             let existing = try attribute(element, kAXValueAttribute) as? String ?? ""
@@ -451,7 +673,7 @@ extension Desktop {
                 throw MasterError("Could not place the caret in the text. Click where the text should go and ask again.")
             }
             guard AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, value as CFString) == .success,
-                  (try attribute(element, kAXValueAttribute) as? String)?.contains(value) == true else {
+                  try await settles(page: page, { (try attribute(element, kAXValueAttribute) as? String)?.contains(value) == true }) else {
                 throw MasterError("Could not verify the text change.")
             }
         case "select":
@@ -460,6 +682,11 @@ extension Desktop {
                 throw MasterError("Could not verify the selection.")
             }
         default:
+            // A page shows another part of itself once a control of that part is brought into view. A browser
+            // says yes to scrolling by pages and does nothing.
+            if page, decision.kind.hasPrefix("scroll") {
+                return AXUIElementPerformAction(element, "AXScrollToVisible" as CFString) == .success
+            }
             guard let command = AppControl.commands[decision.kind] else { throw MasterError("Invalid app action.") }
             // An app that takes long over a press, such as one that opens a window, answers late or with an error
             // and still carries it out. What its window shows afterwards decides.
@@ -481,15 +708,20 @@ extension Desktop {
         var action = Step(kind: decision.kind, target: target, control: "\(control.role) · \(control.label)",
                           value: decision.value, ifMissing: nil, goal: goal)
         action.irreversible = decision.irreversible
+        if Step.pays(on: snapshot.page) { action.paying = true }
         if decision.kind == "set", try holdsText(element) { action.replaces = true }
         guard try await approve(action) else { throw CancellationError() }
         try Task.checkCancellation()
         let before = snapshot.menu != nil ? try await observe(target, visual: visual) : nil
         let current = try await observe(target, menu: snapshot.menu, visual: visual)
-        guard CFEqual(snapshot.window, current.window), current.controls == snapshot.controls,
-              current.holds(control, at: index, element: element) else {
-            throw ObservationError.stale
-        }
+        // A page can go on to an address that takes an order without loading anew. Bob then looks again and asks.
+        if action.paying != true, Step.pays(on: current.page) { throw ObservationError.stale }
+        // An app's window has to show the same list as when the planner chose. A web page changes by itself, so
+        // there the chosen control has to be listed still, as it was.
+        let page = snapshot.page != nil
+        let same = page ? current.lists(control, element: element)
+            : current.controls == snapshot.controls && current.holds(control, at: index, element: element)
+        guard CFEqual(snapshot.window, current.window), same else { throw ObservationError.stale }
         let shot = await picture(of: current.window, in: target)
         if control.label.hasSuffix(AppControl.unlabeledArea), decision.kind.hasSuffix("Key") {
             guard let text = try attribute(element, kAXValueAttribute) as? String, !text.isEmpty, goal.contains(text) else {
@@ -504,7 +736,15 @@ extension Desktop {
         if decision.kind == "click" || decision.kind.hasSuffix("Key") {
             try sendInput(decision.kind, window: current.window, element: element, visual: label)
         } else {
-            confirmed = try perform(decision, on: element)
+            confirmed = try await perform(decision, on: element, page: page)
+            // A press only marks a choice in a list the page opened. Return takes it and closes the list.
+            if page, snapshot.menu == nil, control.role == "AXMenuItem", decision.kind == "press" {
+                let app = AXUIElementCreateApplication(try processID(current.window))
+                guard try await settles(page: true, { try attribute(app, kAXFocusedUIElementAttribute).map { CFEqual($0, element) } == true }) else {
+                    throw MasterError("Could not mark that choice. Check the page before retrying.")
+                }
+                try sendInput("returnKey", window: current.window, element: element, visual: nil)
+            }
         }
         let verified = ["select", "set", "add"].contains(decision.kind)
         // An app that is busy with the action may give no answer for a moment. Bob looks again, for six seconds at most.
@@ -514,6 +754,7 @@ extension Desktop {
             let next: AppWindow
             do { next = try await observe(target, visual: visual) } catch is AppUnreadable where delay != waits.last { continue }
             var changed = verified || !CFEqual(current.window, next.window) || next.controls != (before ?? current).controls
+                || next.whole != current.whole
             // A window can show something new without changing its list of controls.
             if !changed, let shot, let now = await picture(of: next.window, in: target) {
                 changed = Sight.difference(Sight.whole(shot), Sight.whole(now)) > Sight.noise
@@ -683,11 +924,11 @@ extension Desktop {
     }
 
     // `holding` is text Bob collected earlier, `before` what it already did for this request and `after` what it does
-    // next elsewhere. `hold` keeps text this window gives for a later step, and `decided` records each decision for
-    // the flow view.
+    // next elsewhere. `hold` keeps text this window gives for a later step, `decided` records each decision for
+    // the flow view, and `did` gets each action once it is carried out, for work that is stopped and carried on.
     func operate(_ task: Step, config: MasterConfig?, history: [MasterRequest.Message], holding: String? = nil, before: [String] = [],
                  after: [String] = [], bridge: MasterBridge, approve: @MainActor (Step) async -> Bool, hold: @MainActor (String) -> Void = { _ in },
-                 decided: @MainActor (String, String, Date) -> Void = { _, _, _ in },
+                 decided: @MainActor (String, String, Date) -> Void = { _, _, _ in }, did: @MainActor (String) -> Void = { _ in },
                  progress: (String) -> Void) async throws -> (String, Step) {
         guard let goal = task.goal, let key = config?.plannerKey, let planner = config?.planner else {
             throw MasterError("Choose a planning model in Settings → Bob Master.")
@@ -701,6 +942,13 @@ extension Desktop {
         try bridge.prepare()
         defer { if !Task.isCancelled { bridge.discardPrepared() } }
         try await openForTask(target)
+        // Bob asks a browser to let the page be pressed (see readPage) and takes that back when the work is done,
+        // unless something else, such as VoiceOver, had asked before.
+        let browser = Step.Browser.supports(target) ? AXUIElementCreateApplication(try processID(window(for: target))) : nil
+        let assisted = browser.map { (try? attribute($0, "AXEnhancedUserInterface")) as? Bool == true } ?? true
+        defer {
+            if let browser, !assisted { _ = AXUIElementSetAttributeValue(browser, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) }
+        }
         var snapshot = try await observe(target)
         let initialLabels = Set(snapshot.controls.map(\.label))
         var completed: [Interaction.Attempt] = [], route: [RouteAction] = []
@@ -708,7 +956,7 @@ extension Desktop {
         // The text Bob holds for the planner: what it came with, or what it collected in this window.
         var held = holding ?? ""
         let appName = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target)?.deletingPathExtension().lastPathComponent
-        var visual = false, refreshed = false
+        var visual = false, refreshed = false, waits = 0
         // Jev never gets a picture of a browser window.
         let looks = sight != nil && !Step.Browser.supports(target)
         // The person's answer counts only while Bob may still work in the app with the same models.
@@ -744,6 +992,7 @@ extension Desktop {
                                               }.map(\.label).prefix(120)))
                 let shot = await picture(of: snapshot.window, in: target)
                 interaction.image = shot.map { Sight.jpeg(Sight.whole($0)).base64EncodedString() }
+                interaction.site = snapshot.page?.host
                 interaction.holding = held.isEmpty ? nil : held
                 // The helper counts in UTF-16 units.
                 interaction.before = before.isEmpty ? nil : before.suffix(16).map { String(decoding: $0.utf16.prefix(600), as: UTF16.self) }
@@ -766,10 +1015,11 @@ extension Desktop {
                 decision = choice
             }
             if decision.kind == "done", let reply = decision.reply {
-                return (reply, learn(task, route: route, inputs: inputs))
+                // A page is decided anew each time: the same words lead to other controls on another day.
+                return (reply, learn(task, route: browser == nil ? route : [], inputs: inputs))
             }
             if decision.kind == "look" {
-                if Step.Browser.supports(target) { throw MasterError("No matching native browser control. Try the browser’s menu name. Page clicks and screenshots are disabled.") }
+                if browser != nil { throw MasterError("Nothing on this page or in the browser matches. Bob takes no pictures of a browser window.") }
                 guard !visual else { throw MasterError("Already checked the window visually.") }
                 let scan = Step(kind: "look", target: target, control: models, value: nil, ifMissing: nil, goal: key)
                 guard await approve(scan) else { throw CancellationError() }
@@ -782,8 +1032,17 @@ extension Desktop {
                 continue
             }
             if decision.kind == "blocked", let reply = decision.reply { throw MasterError(reply) }
+            if decision.kind == "wait" {
+                // A page that loads its results after a press is looked at again, a few times at most.
+                guard snapshot.page != nil, waits < 3 else { throw MasterError("The page is still working. Check it before continuing.") }
+                waits += 1
+                progress("Waiting for the page…")
+                try await Task.sleep(for: .milliseconds(1500))
+                snapshot = try await observe(target)
+                continue
+            }
             let invalid = MasterError("Stopped before an invalid or excess action.")
-            guard completed.count < 8 else { throw invalid }
+            guard completed.count < (snapshot.page == nil ? AppControl.mostActions : AppControl.mostPageActions) else { throw invalid }
             if decision.kind == "collect" {
                 // The text of a web page is read by the page reader, under its own rules.
                 guard !Step.Browser.supports(target) else {
@@ -825,7 +1084,11 @@ extension Desktop {
                                irreversible: decision.irreversible))
             if let value = decision.value { inputs.insert(value) }
             completed.append(attempt)
+            did("Done in this app: " + [decision.kind, control.label, decision.value.map { "“" + $0.prefix(80) + "”" }].compactMap { $0 }
+                .joined(separator: " · "))
             snapshot = next
+            // A page may change under each action, so each one gets its own second look and its own waits.
+            if next.page != nil { (refreshed, waits) = (false, 0) }
         }
     }
 }

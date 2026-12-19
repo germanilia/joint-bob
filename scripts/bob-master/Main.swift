@@ -43,6 +43,23 @@ import UniformTypeIdentifiers
     }
 }
 
+// Work inside an app that the person's words stopped: what was asked, the app, and what Bob had done for it.
+struct StoppedWork {
+    let request, app: String
+    var did: [String]
+    // The words that stopped it asked for nothing, so it goes on as it was.
+    var resumes = false
+
+    // What words said during the work do to it once they are complete: "no" or "wait" leave it stopped, a sound that
+    // asks for nothing lets it go on, and anything else is added to it.
+    enum Spoken { case stops, resumes, adds }
+
+    static func spoken(_ text: String) -> Spoken {
+        if VoiceCommand.answer(text) == false { return .stops }
+        return VoiceCommand.asksNothing(text) ? .resumes : .adds
+    }
+}
+
 @MainActor final class MasterModel: ObservableObject {
     @Published var draft = "" {
         // The planner starts while the person types, as it does on the first spoken words.
@@ -88,6 +105,7 @@ import UniformTypeIdentifiers
     private var history: [MasterRequest.Message] = []
     private var lastApp: String?
     private var lastBrowser: Step?
+    private let ownTab = OwnTab()
     private var pageLinks: [PageExcerpt.Link] = []
     // Text Bob took from a page or a window during this call, for a later step in another app.
     private var holding = ""
@@ -138,6 +156,10 @@ import UniformTypeIdentifiers
     private var sinceSent = 0.0
     private var acted = false
     private var later = ""
+    // Work inside an app: the one in progress, and the one the person's words stopped, kept until those words are
+    // complete and say what becomes of it.
+    private var working: StoppedWork?
+    private var carried: StoppedWork?
     // The words Bob asked the built-in rules about before the pause was over, that question while it is open,
     // and what they made of the words.
     private var probed = ""
@@ -234,10 +256,11 @@ import UniformTypeIdentifiers
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, turn == nil else { return }
         guard text.count <= 4_000 else { status = "Use 4,000 characters or fewer."; return }
-        // What Bob started while these words were said belongs to this request alone.
-        let work = early
+        // What Bob started while these words were said belongs to this request alone, and so does work they stopped.
+        let work = early, stopped = carried
         work.asking?.cancel()
         early = EarlyWork()
+        carried = nil
         if VoiceCommand(text) == .start {
             if !conversation { toggleConversation() }
             return
@@ -263,13 +286,14 @@ import UniformTypeIdentifiers
         ranEarly = false
         ahead = nil
         sentEarly = work
-        turn = Task { await handle(text, planned: planned, early: work) }
+        working = nil
+        turn = Task { await handle(text, planned: planned, early: work, carrying: stopped) }
     }
 
     private func desktop(_ config: MasterConfig?) -> Desktop {
         Desktop(bobURL: bobURL, allowedApps: config?.allowedApps ?? [], allowAllApps: config?.allowAllApps == true,
                 readInbox: config?.readInbox == true, useVisibleOutlook: approvals.contains(.visibleOutlook),
-                chooseTab: chooseTab, navigate: navigateJointBob, handoff: checkpoint,
+                chooseTab: chooseTab, navigate: navigateJointBob, handoff: checkpoint, ownTab: ownTab,
                 sight: config?.sight == true ? Sight(mark: ring.show) : nil, pictures: config?.pictures == true)
     }
 
@@ -397,7 +421,7 @@ import UniformTypeIdentifiers
         return paused
     }
 
-    private func handle(_ text: String, planned: Planned?, early work: EarlyWork) async {
+    private func handle(_ text: String, planned: Planned?, early work: EarlyWork, carrying stopped: StoppedWork? = nil) async {
         // An offscreen panel test drives takeover itself and must ignore the user's input.
         let mouse = !(NSApp.delegate is MasterApp) ? nil : NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .leftMouseDragged]) { [weak self] event in
             if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) { self?.mouseTakeover() }
@@ -413,6 +437,8 @@ import UniformTypeIdentifiers
         // What Bob did while the person was still speaking comes first.
         func done() -> String { (work.lines + lines).joined(separator: "\n") }
         var privateOutput = false
+        // What Bob had done for the work this request carries on.
+        var carriedOn: [String] = []
         defer {
             entry.durationMs = max(0, Int(Date().timeIntervalSince(started) * 1000))
             entry.actions = work.steps.map(\.progress) + entry.actions
@@ -440,9 +466,22 @@ import UniformTypeIdentifiers
             let response: MasterResponse
             // Typed words and a single spoken command were not read ahead of the pause.
             let quick: MasterResponse
-            if let planned { quick = planned.plan } else { quick = try await quickPlan(text) }
+            if let planned { quick = planned.plan }
+            else if stopped?.resumes == true { quick = try await bridge.request(.init(op: "config")) }
+            else { quick = try await quickPlan(text, ahead: stopped != nil) }
             try Task.checkCancellation()
-            if quick.steps?.isEmpty == false {
+            // What the person said while Bob worked inside an app is added to that work: Bob goes back to the app with
+            // what was asked before and the new words together. A command of its own is not: one the rules or Jev read
+            // whole, or one Bob already started on while it was said.
+            let own = quick.steps?.isEmpty == false || !work.steps.isEmpty
+            if let stopped, stopped.resumes || !own {
+                let goal = stopped.resumes ? text : TurnText.join([stopped.request, text])
+                sentText = goal
+                carriedOn = stopped.did
+                let step = Step(kind: "operate", target: stopped.app, control: nil, value: nil, ifMissing: nil, goal: goal)
+                response = MasterResponse(linkIndices: nil, decision: nil, progress: nil, reply: nil, earlyStep: nil, steps: [step], error: nil,
+                                          config: quick.config, route: ["The work these words stopped, carried on"], place: nil)
+            } else if quick.steps?.isEmpty == false {
                 response = quick
             } else {
                 let (apps, named, open) = await DesktopApp.available(config, text: text, lastApp: lastApp)
@@ -482,12 +521,20 @@ import UniformTypeIdentifiers
             let desktop = self.desktop(response.config)
             if let reply = response.reply { lines.append(reply) }
             var steps = response.steps ?? []
+            // The browser a page of this request opened in. Work inside that page goes there, whichever browser the
+            // plan expected.
+            var pageBrowser: String?
             // Work inside one app, told what Bob did before it and what follows. Each decision shows in the flow view.
             func workInside(_ task: Step, then rest: [Step]) async throws -> (String, Step) {
-                try await desktop.operate(task, config: response.config, history: history, holding: holding,
-                                          before: privateOutput ? [] : work.lines + lines, after: rest.map(\.outline),
-                                          bridge: bridge, approve: approve, hold: { self.holding = $0 },
-                                          decided: { self.flow.note("route", "Decided: " + $0, detail: $1, since: $2) }) { status = $0 }
+                let before = privateOutput ? [] : carriedOn + work.lines + lines
+                // Kept while the work runs, so that words which stop it can carry it on.
+                working = StoppedWork(request: sentText, app: task.target, did: before)
+                defer { if !Task.isCancelled { working = nil } }
+                return try await desktop.operate(task, config: response.config, history: history, holding: holding,
+                                                 before: before, after: rest.map(\.outline),
+                                                 bridge: bridge, approve: approve, hold: { self.holding = $0 },
+                                                 decided: { self.flow.note("route", "Decided: " + $0, detail: $1, since: $2) },
+                                                 did: { self.working?.did.append($0) }) { status = $0 }
             }
             let read = (response.route ?? []) + steps.map { "Step: " + $0.summary } + (response.reply.map { ["Answer: " + $0] } ?? [])
             flow.note("route", response.route?.last ?? plannerLabel, detail: read.joined(separator: "\n"),
@@ -500,7 +547,10 @@ import UniformTypeIdentifiers
                 try Task.checkCancellation()
                 acted = true
                 // Carried out while the person was still speaking.
-                if await work.did(step) { continue }
+                if await work.did(step) {
+                    if step.kind == "browser" { pageBrowser = lastBrowser?.opensIn }
+                    continue
+                }
                 entry.actions.append(step.progress)
                 if ["readWindow", "inbox"].contains(step.kind) { privateOutput = true }
                 status = steps.count > 1 ? "\(index + 1) of \(steps.count) · \(step.progress)" : step.progress
@@ -538,7 +588,8 @@ import UniformTypeIdentifiers
                         lines.append(try await workInside(task, then: Array(steps[(index + 1)...])).0)
                     }
                 } else if step.kind == "operate" {
-                    let (reply, learned) = try await workInside(step, then: Array(steps[(index + 1)...]))
+                    let inPage = Step.Browser.supports(step.target) ? pageBrowser : nil
+                    let (reply, learned) = try await workInside(inPage.map { step.moved(to: $0) } ?? step, then: Array(steps[(index + 1)...]))
                     steps[index] = learned
                     lines.append(reply)
                 } else {
@@ -547,6 +598,7 @@ import UniformTypeIdentifiers
                                                            reused: { actual.browser = $0 }, approve: approve))
                     if step.kind == "browser" {
                         try Task.checkCancellation()
+                        pageBrowser = actual.opensIn
                         lastBrowser = actual
                         lastApp = nil
                         pageLinks.removeAll()
@@ -676,6 +728,8 @@ import UniformTypeIdentifiers
         if let pending { flow.note("ask", pending.approvalQuestion, detail: "Stopped before an answer", since: askedAt, failed: true) }
         pauseReason = nil
         inWindow = false
+        working = nil
+        carried = nil
         // What happens from here leads up to the next request.
         flow.release()
         turn?.cancel()
@@ -1084,8 +1138,12 @@ import UniformTypeIdentifiers
         let addsOn = TurnText.addsOn(words)
         if acted && addsOn && !goesOn { return }
         let earlier = goesOn || (!acted && (addsOn || sinceSent < 5)) ? sentText : ""
-        flow.note("heard", earlier.isEmpty ? "New words replaced this request" : "More words came, so the request starts again", detail: words)
+        // Work inside an app is stopped, not dropped: these words say what becomes of it once they are complete.
+        let stopped = earlier.isEmpty ? working : nil
+        flow.note("heard", !earlier.isEmpty ? "More words came, so the request starts again"
+                  : stopped == nil ? "New words replaced this request" : "New words stopped the work inside the app", detail: words)
         if turn != nil { interrupt(carryingOn: !earlier.isEmpty) } else { result = "" }
+        carried = stopped
         heard = TurnText(earlier)
         // The parts of it Bob has carried out stay done.
         if !earlier.isEmpty { early = sentEarly }
@@ -1194,7 +1252,32 @@ import UniformTypeIdentifiers
         request.named = named
         request.systemApps = SystemApp.all
         request.open = open
+        request.browser = workingBrowser(text)
+        request.site = request.browser.flatMap(siteInFront)
         return request
+    }
+
+    // The website of the page in front, when that page is in the browser Bob works in. Jev and the planning model use
+    // it to tell a request for that website from one for the web or for another app. Joint Bob's own page is left
+    // out: Bob finds its way there by itself.
+    private func siteInFront(_ browser: String) -> String? {
+        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.menuBarOwningApplication, app.bundleIdentifier == browser,
+              let address = (try? desktop(config).frontTab(of: app))?.address, address.host != bobURL.host else { return nil }
+        return Desktop.site(address)
+    }
+
+    // The browser a web page of this request is in: the one the words name, the one the person works in, the one Bob
+    // used last, or the one this Mac opens pages in. Bob reads no page in Firefox.
+    private func workingBrowser(_ text: String) -> String? {
+        let workspace = NSWorkspace.shared
+        let named = Step.Browser.allCases.first {
+            text.range(of: "\\b\($0.rawValue)\\b", options: [.regularExpression, .caseInsensitive]) != nil
+        }?.bundleID
+        let usual = Step(kind: "browser", target: "default", control: nil, value: nil, ifMissing: nil).opensIn
+        return [named, workspace.menuBarOwningApplication?.bundleIdentifier, lastBrowser?.opensIn, lastApp, usual].compactMap { $0 }.first {
+            Step.Browser.supports($0) && $0 != Step.Browser.firefox.bundleID && config?.permits($0) != false
+                && workspace.urlForApplication(withBundleIdentifier: $0) != nil
+        }
     }
 
     // What the built-in rules make of the words and, when they find nothing to do, whether the words name a command
@@ -1329,6 +1412,20 @@ import UniformTypeIdentifiers
         let text = heard.text
         heard = TurnText()
         guard !text.isEmpty else { noTranscript(); return }
+        // Words that stopped work inside an app: "no" leaves it stopped, and a sound that asks for nothing lets it go
+        // on as it was. Anything else is added to it when the request is sent.
+        if var stopped = carried, turn == nil, StoppedWork.spoken(text) != .adds {
+            let goesOn = StoppedWork.spoken(text) == .resumes
+            flow.note("heard", goesOn ? "These words ask for nothing, so the work goes on" : "You said no, so the work stays stopped", detail: text)
+            carried = nil
+            draft = ""
+            guard goesOn else { return }
+            stopped.resumes = true
+            carried = stopped
+            draft = stopped.request
+            send()
+            return
+        }
         // An open line picks up a stray "hey" or "um". It asks for nothing.
         if conversation && VoiceCommand.asksNothing(text, asked: bobAsked) {
             flow.note("heard", "Ignored, these words ask for nothing", detail: text, failed: true)
@@ -1339,9 +1436,11 @@ import UniformTypeIdentifiers
         if reviewingVoice {
             reviewTranscript()
         } else if turn != nil, pending != nil || pauseReason != nil {
-            // The task in progress waits for an answer. These words are a new request and replace it.
-            flow.note("heard", "A new request replaced this one while it waited", detail: text)
+            // The task in progress waits for an answer. These words replace it, and work inside an app goes on with them.
+            let stopped = working
+            flow.note("heard", stopped == nil ? "A new request replaced this one while it waited" : "New words stopped the work inside the app", detail: text)
             interrupt()
+            carried = stopped
             flow.note("heard", "Said while Bob waited for an answer", detail: text)
             send()
         } else if turn != nil {
@@ -1545,6 +1644,9 @@ import UniformTypeIdentifiers
         recording = false
         audioLevel = 0
         heard = TurnText()
+        // With the words that stopped work inside an app gone, nothing says what becomes of that work. It stays stopped
+        // and is not added to a later request.
+        carried = nil
         probe?.cancel()
         ahead = nil
         early.asking?.cancel()
@@ -2486,6 +2588,50 @@ import UniformTypeIdentifiers
         added.irreversible = true
         precondition(added.asksFirst, "Text the planner marked as final was added without a question")
         precondition(inWindow("set", "AXTextArea · Body", replaces: true).approvalQuestion == "Replace the text in “Body” in com.test with “text”?")
+        // On a web page where an order is placed or paid for, every press asks first and typing does not.
+        for address in ["https://shop.example/checkout", "https://pay.shop.example/basket", "https://shop.example/cart/payment?step=2",
+                        "https://air.example/booking/passengers", "https://www.shop.example/p/trade/confirm.html", "https://shop.example/gp/buy/spc"] {
+            precondition(Step.pays(on: URL(string: address)), address + " was not read as a page that takes an order")
+        }
+        for address in ["https://www.booking.com/hotel/it/rome.html", "https://shop.example/product/order-of-the-phoenix",
+                        "https://www.shop.example/shop/buy-phone/model", "https://shop.example/cart", "https://shop.example/"] {
+            precondition(!Step.pays(on: URL(string: address)), address + " was read as a page that takes an order")
+        }
+        precondition(!Step.pays(on: nil))
+        var onward = inWindow("press", "AXButton · Continue")
+        precondition(!onward.asksFirst)
+        onward.paying = true
+        precondition(onward.asksFirst, "A press on a page that takes an order ran without a question")
+        var typed = inWindow("set", "AXTextField · Full name")
+        typed.paying = true
+        precondition(!typed.asksFirst, "Typing on a page that takes an order asked")
+        // A password, a card number and a security code are never listed, so no model can ask to type one.
+        for label in ["Card number", "CVV", "CVC", "Security code", "Password"] {
+            precondition(AppControl.sensitive([label]), label + " would be listed")
+        }
+        precondition(!AppControl.sensitive(["Full name", "Street", "Passenger name"]))
+        // A tab that shows no page yet is Bob's to use, one whose address is not known is not, and a site is the same
+        // with or without "www.".
+        for address in ["chrome://newtab/", "chrome://new-tab-page/", "edge://newtab/", "about:blank"] {
+            precondition(Desktop.blankTab(URL(string: address)), address + " was not read as a tab without a page")
+        }
+        precondition(!Desktop.blankTab(nil) && !Desktop.blankTab(URL(string: "https://example.org/")) && !Desktop.blankTab(URL(string: "https://newtab/")))
+        // The tab Bob opened is known by its site for a while, afterwards only by the very address it opened.
+        let opened = URL(string: "https://www.example.org/")!, further = URL(string: "https://example.org/watch")!
+        precondition(OwnTab.shows(further, opened: opened, age: OwnTab.recent) && !OwnTab.shows(further, opened: opened, age: OwnTab.recent + 1))
+        precondition(OwnTab.shows(opened, opened: opened, age: 86_400) && !OwnTab.shows(URL(string: "https://example.com/")!, opened: opened, age: 0))
+        precondition(Desktop.sameHost(URL(string: "https://www.example.org/a")!, URL(string: "https://example.org/b")!))
+        precondition(!Desktop.sameHost(URL(string: "https://example.org/")!, URL(string: "https://mail.example.org/")!))
+        // Only the host of a web page is passed on as its website: no path, no sign-in name, and nothing for a local page.
+        precondition(Desktop.site(URL(string: "https://user:secret@shop.example.org:8443/cart?id=7")!) == "shop.example.org")
+        precondition(Desktop.site(URL(string: "file:///Users/me/notes.html")!) == nil && Desktop.site(URL(string: "chrome://settings/")!) == nil)
+        // What a browser cuts down to a line at the edge of the view lies above or below it.
+        let view = CGRect(x: 0, y: 100, width: 800, height: 600)
+        precondition(Desktop.place(CGRect(x: 10, y: 300, width: 80, height: 20), in: view) == .shown)
+        precondition(Desktop.place(CGRect(x: 10, y: 100, width: 80, height: 1), in: view) == .above)
+        precondition(Desktop.place(CGRect(x: 10, y: 699, width: 80, height: 1), in: view) == .below)
+        precondition(Desktop.place(CGRect(x: 10, y: 2400, width: 80, height: 20), in: view) == .below)
+        precondition(Desktop.place(CGRect(x: 10, y: 300, width: 0, height: 0), in: view) == .aside)
         // Scrolling never asks. A menu command the person named asks only when it sends, deletes or buys.
         let scrolling = Step(kind: "scroll", target: "com.test", control: nil, value: "down", ifMissing: nil)
         precondition(!scrolling.asksFirst && !scrolling.usesWindow && !scrolling.repeatable, "Scrolling asked or ran ahead of the pause")
@@ -2679,6 +2825,14 @@ import UniformTypeIdentifiers
         precondition(MasterModel.nameToRemember("Remember that as Study time.") == "Study time")
         precondition(MasterModel.nameToRemember("Open Notes") == nil)
         precondition(VoiceCommand("Stop!") == .interrupt)
+        // Words said while Bob works inside an app: "no" leaves the work stopped, a sound that asks for nothing lets
+        // it go on, and anything else is added to it.
+        precondition(StoppedWork.spoken("no wait") == .stops && StoppedWork.spoken("Don't") == .stops)
+        precondition(StoppedWork.spoken("okay") == .resumes && StoppedWork.spoken("um") == .resumes && StoppedWork.spoken("Thanks!") == .resumes)
+        precondition(StoppedWork.spoken("But you need to fill the address bar") == .adds)
+        precondition(StoppedWork.spoken("no, send it to Dana instead") == .adds)
+        precondition(TurnText.join(["Open my Outlook, and I want to write an email to Dana", "But you need to fill the address bar"])
+                     == "Open my Outlook, and I want to write an email to Dana but you need to fill the address bar")
         precondition(VoiceCommand("Stop listening.") == .end)
         precondition(VoiceCommand("Start conversation mode") == .start)
         precondition(VoiceCommand("Stopwatch") == .request)

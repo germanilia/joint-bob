@@ -1,7 +1,7 @@
 // Jev drives the standard Mac actions: it decides one step at a time, and Bob carries a step out only when Jev is sure.
 // Anything else goes to the language model, together with what has been done so far.
 import type { Step } from "./core.js";
-import { actions, numbersIn, panes, partQuestions, refusals, sightQuestions, sites, stepQuestions, thresholds } from "./driver-questions.js";
+import { actions, numbersIn, panes, partQuestions, placeQuestions, refusals, sightQuestions, sites, stepQuestions, thresholds } from "./driver-questions.js";
 import type { Action, App, Box, Family, JevAnswer, JevQuestion, Options, Routine, RoutineSlot, SightQuestion, SlotValue } from "./driver-questions.js";
 
 export type AskJev = (state: unknown, questions: Record<string, JevQuestion>) => Promise<Record<string, JevAnswer>>;
@@ -20,6 +20,8 @@ export interface Drive {
   act?: boolean;
   // Jev's view of the rules' reading that the whole request is work inside one app.
   within?: boolean;
+  // A page of a website is in front, and the request is carried out on that website.
+  onPage?: boolean;
   // Why Jev stopped, for the flow view.
   why?: string;
 }
@@ -191,22 +193,33 @@ function decide(read: Reading, request: string, done: string[], app: string): Ve
   return standardSteps(family, read, request, app);
 }
 
+// Jev places the request on the website in front, whichever of the options it read first.
+function onWebsite(answers: Record<string, JevAnswer>) {
+  const chance = (answer: JevAnswer) => "probabilities" in answer ? answer.probabilities.website ?? 0 : 0;
+  return Math.min(chance(answers.forward), chance(answers.backward)) >= thresholds.page;
+}
+
 // Decides step after step without waiting for the Mac: each standard step is taken to succeed. `emit` gets every step
 // as soon as it is decided, so Bob can start on it while Jev looks at what comes next.
-// `browser` is the browser the request names, for a page opened while Bob is not working in one.
-export async function drive(input: { request: string; app: string; apps: App[]; routines: Routine[]; within?: string; browser?: Browser },
+// `browser` is the browser the request names, for a page opened while Bob is not working in one. `site` is the website
+// of the page in front, when Bob can read that page: a request Jev places on that website is work in the page.
+export async function drive(input: { request: string; app: string; apps: App[]; routines: Routine[]; within?: string; browser?: Browser; site?: string },
   ask: AskJev, emit: (step: Step) => void = () => {}): Promise<Drive> {
   const steps: Step[] = [], done: string[] = [];
   let app = input.app, within: boolean | undefined;
   const stopped = (rest: Partial<Drive>): Drive => ({ steps, done, finished: false, app, within, ...rest });
   while (done.length < thresholds.maxSteps) {
     const { state, questions, lists } = stepQuestions({ ...input, done, app });
-    let answers: Record<string, JevAnswer>;
-    // Jev is a service on the network. When it does not answer, the language model takes over.
-    try { answers = await ask(state, questions); }
+    // Before any step led elsewhere, the page of the website is what is in front.
+    const place = input.site && !done.length ? placeQuestions(input.request, input.site) : undefined;
+    let answers: Record<string, JevAnswer>, placed: Record<string, JevAnswer> | undefined;
+    // Jev is a service on the network. When it does not answer, the language model takes over. When only the placing
+    // gets no answer, the request is not taken to be for the website and the steps stand.
+    try { [answers, placed] = await Promise.all([ask(state, questions), place && ask(place.state, place.questions).catch(() => undefined)]); }
     catch (error) { return stopped({ why: "Jev did not answer: " + (error instanceof Error ? error.message : String(error)) }); }
     const read = readings(questions, lists, answers);
     if ("within" in read) within = (read.within as number) >= thresholds.within;
+    if (placed && onWebsite(placed)) return stopped({ why: "The request is for the website in front", onPage: true });
     const verdict = decide(read, input.request, done, app);
     if ("finished" in verdict) return stopped({ finished: true });
     if ("reply" in verdict) return stopped({ finished: true, reply: verdict.reply });
