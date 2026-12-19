@@ -483,6 +483,9 @@ import UniformTypeIdentifiers
             let desktop = self.desktop(response.config)
             if let reply = response.reply { lines.append(reply) }
             var steps = response.steps ?? []
+            // The browser a page of this request opened in. Work inside that page goes there, whichever browser the
+            // plan expected.
+            var pageBrowser: String?
             // Work inside one app, told what Bob did before it and what follows. Each decision shows in the flow view.
             func workInside(_ task: Step, then rest: [Step]) async throws -> (String, Step) {
                 try await desktop.operate(task, config: response.config, history: history, holding: holding,
@@ -501,7 +504,10 @@ import UniformTypeIdentifiers
                 try Task.checkCancellation()
                 acted = true
                 // Carried out while the person was still speaking.
-                if await work.did(step) { continue }
+                if await work.did(step) {
+                    if step.kind == "browser" { pageBrowser = lastBrowser?.opensIn }
+                    continue
+                }
                 entry.actions.append(step.progress)
                 if ["readWindow", "inbox"].contains(step.kind) { privateOutput = true }
                 status = steps.count > 1 ? "\(index + 1) of \(steps.count) · \(step.progress)" : step.progress
@@ -539,7 +545,8 @@ import UniformTypeIdentifiers
                         lines.append(try await workInside(task, then: Array(steps[(index + 1)...])).0)
                     }
                 } else if step.kind == "operate" {
-                    let (reply, learned) = try await workInside(step, then: Array(steps[(index + 1)...]))
+                    let inPage = Step.Browser.supports(step.target) ? pageBrowser : nil
+                    let (reply, learned) = try await workInside(inPage.map { step.moved(to: $0) } ?? step, then: Array(steps[(index + 1)...]))
                     steps[index] = learned
                     lines.append(reply)
                 } else {
@@ -548,6 +555,7 @@ import UniformTypeIdentifiers
                                                            reused: { actual.browser = $0 }, approve: approve))
                     if step.kind == "browser" {
                         try Task.checkCancellation()
+                        pageBrowser = actual.opensIn
                         lastBrowser = actual
                         lastApp = nil
                         pageLinks.removeAll()
@@ -1195,7 +1203,32 @@ import UniformTypeIdentifiers
         request.named = named
         request.systemApps = SystemApp.all
         request.open = open
+        request.browser = workingBrowser(text)
+        request.site = request.browser.flatMap(siteInFront)
         return request
+    }
+
+    // The website of the page in front, when that page is in the browser Bob works in. Jev and the planning model use
+    // it to tell a request for that website from one for the web or for another app. Joint Bob's own page is left
+    // out: Bob finds its way there by itself.
+    private func siteInFront(_ browser: String) -> String? {
+        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.menuBarOwningApplication, app.bundleIdentifier == browser,
+              let address = (try? desktop(config).frontTab(of: app))?.address, address.host != bobURL.host else { return nil }
+        return Desktop.site(address)
+    }
+
+    // The browser a web page of this request is in: the one the words name, the one the person works in, the one Bob
+    // used last, or the one this Mac opens pages in. Bob reads no page in Firefox.
+    private func workingBrowser(_ text: String) -> String? {
+        let workspace = NSWorkspace.shared
+        let named = Step.Browser.allCases.first {
+            text.range(of: "\\b\($0.rawValue)\\b", options: [.regularExpression, .caseInsensitive]) != nil
+        }?.bundleID
+        let usual = Step(kind: "browser", target: "default", control: nil, value: nil, ifMissing: nil).opensIn
+        return [named, workspace.menuBarOwningApplication?.bundleIdentifier, lastBrowser?.opensIn, lastApp, usual].compactMap { $0 }.first {
+            Step.Browser.supports($0) && $0 != Step.Browser.firefox.bundleID && config?.permits($0) != false
+                && workspace.urlForApplication(withBundleIdentifier: $0) != nil
+        }
     }
 
     // What the built-in rules make of the words and, when they find nothing to do, whether the words name a command
@@ -2487,6 +2520,50 @@ import UniformTypeIdentifiers
         added.irreversible = true
         precondition(added.asksFirst, "Text the planner marked as final was added without a question")
         precondition(inWindow("set", "AXTextArea · Body", replaces: true).approvalQuestion == "Replace the text in “Body” in com.test with “text”?")
+        // On a web page where an order is placed or paid for, every press asks first and typing does not.
+        for address in ["https://shop.example/checkout", "https://pay.shop.example/basket", "https://shop.example/cart/payment?step=2",
+                        "https://air.example/booking/passengers", "https://www.shop.example/p/trade/confirm.html", "https://shop.example/gp/buy/spc"] {
+            precondition(Step.pays(on: URL(string: address)), address + " was not read as a page that takes an order")
+        }
+        for address in ["https://www.booking.com/hotel/it/rome.html", "https://shop.example/product/order-of-the-phoenix",
+                        "https://www.shop.example/shop/buy-phone/model", "https://shop.example/cart", "https://shop.example/"] {
+            precondition(!Step.pays(on: URL(string: address)), address + " was read as a page that takes an order")
+        }
+        precondition(!Step.pays(on: nil))
+        var onward = inWindow("press", "AXButton · Continue")
+        precondition(!onward.asksFirst)
+        onward.paying = true
+        precondition(onward.asksFirst, "A press on a page that takes an order ran without a question")
+        var typed = inWindow("set", "AXTextField · Full name")
+        typed.paying = true
+        precondition(!typed.asksFirst, "Typing on a page that takes an order asked")
+        // A password, a card number and a security code are never listed, so no model can ask to type one.
+        for label in ["Card number", "CVV", "CVC", "Security code", "Password"] {
+            precondition(AppControl.sensitive([label]), label + " would be listed")
+        }
+        precondition(!AppControl.sensitive(["Full name", "Street", "Passenger name"]))
+        // A tab that shows no page yet is Bob's to use, one whose address is not known is not, and a site is the same
+        // with or without "www.".
+        for address in ["chrome://newtab/", "chrome://new-tab-page/", "edge://newtab/", "about:blank"] {
+            precondition(Desktop.blankTab(URL(string: address)), address + " was not read as a tab without a page")
+        }
+        precondition(!Desktop.blankTab(nil) && !Desktop.blankTab(URL(string: "https://example.org/")) && !Desktop.blankTab(URL(string: "https://newtab/")))
+        // The tab Bob opened is known by its site for a while, afterwards only by the very address it opened.
+        let opened = URL(string: "https://www.example.org/")!, further = URL(string: "https://example.org/watch")!
+        precondition(OwnTab.shows(further, opened: opened, age: OwnTab.recent) && !OwnTab.shows(further, opened: opened, age: OwnTab.recent + 1))
+        precondition(OwnTab.shows(opened, opened: opened, age: 86_400) && !OwnTab.shows(URL(string: "https://example.com/")!, opened: opened, age: 0))
+        precondition(Desktop.sameHost(URL(string: "https://www.example.org/a")!, URL(string: "https://example.org/b")!))
+        precondition(!Desktop.sameHost(URL(string: "https://example.org/")!, URL(string: "https://mail.example.org/")!))
+        // Only the host of a web page is passed on as its website: no path, no sign-in name, and nothing for a local page.
+        precondition(Desktop.site(URL(string: "https://user:secret@shop.example.org:8443/cart?id=7")!) == "shop.example.org")
+        precondition(Desktop.site(URL(string: "file:///Users/me/notes.html")!) == nil && Desktop.site(URL(string: "chrome://settings/")!) == nil)
+        // What a browser cuts down to a line at the edge of the view lies above or below it.
+        let view = CGRect(x: 0, y: 100, width: 800, height: 600)
+        precondition(Desktop.place(CGRect(x: 10, y: 300, width: 80, height: 20), in: view) == .shown)
+        precondition(Desktop.place(CGRect(x: 10, y: 100, width: 80, height: 1), in: view) == .above)
+        precondition(Desktop.place(CGRect(x: 10, y: 699, width: 80, height: 1), in: view) == .below)
+        precondition(Desktop.place(CGRect(x: 10, y: 2400, width: 80, height: 20), in: view) == .below)
+        precondition(Desktop.place(CGRect(x: 10, y: 300, width: 0, height: 0), in: view) == .aside)
         // Scrolling never asks. A menu command the person named asks only when it sends, deletes or buys.
         let scrolling = Step(kind: "scroll", target: "com.test", control: nil, value: "down", ifMissing: nil)
         precondition(!scrolling.asksFirst && !scrolling.usesWindow && !scrolling.repeatable, "Scrolling asked or ran ahead of the pause")

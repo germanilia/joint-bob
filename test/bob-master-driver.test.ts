@@ -383,3 +383,129 @@ test("a request Jev cannot start on goes the way it went before", async () => {
     jev: async () => { throw new Error("offline"); } });
   assert.equal(planned.reply, "Paris.");
 });
+
+test("Bob works inside a web page, in the browser the Mac names", async () => {
+  const chrome = "com.google.Chrome";
+  const notes = { id: "com.apple.Notes", name: "Notes", active: true };
+  const behind = { id: chrome, name: "Google Chrome", active: false, browser: true };
+  const page = [{ ...behind, active: true }];
+  const readable = { front: "Google Chrome", browser: chrome };
+  const contexts: { browser?: string; done?: string[] }[] = [];
+  // `steps` is what the planning model answers. Without it the model must not be asked.
+  const ask = (text: string, steps: object[] | undefined, turns: Parameters<typeof jev> = [{ family: "think" }],
+    apps: typeof desktop = [notes, behind], mac: { front: string; browser?: string } = { front: "Notes", browser: chrome }) =>
+    resolveMasterRequest(text, settings, [], { rank: async () => undefined, jev: jev(...turns),
+      plan: async (_config: unknown, prompt: string) => {
+        if (!steps) assert.fail("the planning model was asked");
+        contexts.push(JSON.parse(prompt.split("\n").at(-1)!));
+        return { steps };
+      } }, undefined, undefined, apps, undefined, undefined, undefined, [], undefined, undefined, mac);
+  // The model names a site the person said and the work in its page. The address is checked here, the model is told
+  // which browser Bob reads, and the work gets the whole request.
+  const inPage = { kind: "operate", target: chrome, goal: "anything" };
+  const said = "find me a flight to rome on sky scanner next friday";
+  const flight = await ask(said, [{ kind: "site", address: "https://www.skyscanner.net/" }, inPage]);
+  assert.deepEqual(flight.steps, [{ kind: "browser", target: "https://www.skyscanner.net/" }, { kind: "operate", target: chrome, goal: said }]);
+  assert.equal(contexts.at(-1)!.browser, chrome);
+  // A name said in two words, and an address that ends in two labels no one site owns.
+  const cart = await ask("open ali express and put a phone case in my cart", [{ kind: "site", address: "https://www.aliexpress.com/" }, inPage]);
+  assert.equal(cart.steps![0].target, "https://www.aliexpress.com/");
+  const groceries = await ask("order milk and eggs from shufersal", [{ kind: "site", address: "https://www.shufersal.co.il/" }, inPage]);
+  assert.equal(groceries.steps![0].target, "https://www.shufersal.co.il/");
+  // Only the front page of a site the person named: no other site, no inner page, no port, no sign-in and no plain http.
+  for (const address of ["https://www.kayak.com/", "https://www.skyscanner.net/flights", "http://www.skyscanner.net/", "https://www.skyscanner.net:8443/",
+    "https://me@www.skyscanner.net/", "https://sky.net/", "https://deals.skyscanner.net/", "skyscanner"]) {
+    await assert.rejects(ask("find me a flight to rome on skyscanner", [{ kind: "site", address }]), /could not turn that request/);
+  }
+  // A part of a site with a name of its own counts when the person said that name as well.
+  const outage = await ask("open the acme status page and find the last outage", [{ kind: "site", address: "https://status.acme.com/" }, inPage]);
+  assert.equal(outage.steps![0].target, "https://status.acme.com/");
+  // Without a browser Bob can read there is no work inside a page.
+  await assert.rejects(ask("find me a flight to rome on skyscanner", [inPage], undefined, [notes], { front: "Notes" }), /installed, supported app/);
+  // Jev places the whole request in the page in front: Bob works there and the planning model is not asked.
+  const basket = "add two cartons of milk to the basket";
+  assert.deepEqual((await ask(basket, undefined, [{ family: "inside", within: 0.9 }], page, readable)).steps, [{ kind: "operate", target: chrome, goal: basket }]);
+  // Jev opened a page and placed what is left inside it. The model adds nothing, so the rest is work in that page.
+  const videos = { family: "web", "pick.web": "Search a website or the web for something", site: "YouTube", query: "dog videos" };
+  const funniest = "dog videos on youtube, play the funniest one in chrome";
+  assert.deepEqual((await ask(funniest, [], [videos, { family: "inside", next: "act" }])).steps,
+    [{ kind: "browser", target: "https://www.youtube.com/results?search_query=dog+videos", browser: "chrome" }, { kind: "operate", target: chrome, goal: funniest }]);
+  assert.deepEqual(contexts.at(-1)!.done, ["Searched YouTube for “dog videos”"]);
+});
+
+test("with a web page in front, Jev says whether a request is for that website", async () => {
+  const chrome = "com.google.Chrome";
+  const notes = { id: "com.apple.Notes", name: "Notes", active: true };
+  const behind = { id: chrome, name: "Google Chrome", active: false, browser: true };
+  const page = [{ ...behind, active: true }];
+  const web = (query: string) => ({ family: "web", "pick.web": "Search a website or the web for something", query });
+  // The website is asked about in a call of its own, at the same time as the first step.
+  const onSite = { forward: "website", backward: "website" }, elsewhere = {};
+  type Mac = { front: string; browser?: string; site?: string; rules?: boolean; ahead?: boolean };
+  const states: { website?: string }[] = [];
+  // `steps` is what the planning model answers. Without it the model must not be asked.
+  const ask = (text: string, turns: Parameters<typeof jev>, apps: typeof desktop, mac: Mac, steps?: object[], lastApp?: string, config = settings) => {
+    const scripted = jev(...turns);
+    const asked: AskJev = (state, questions) => { states.push(state as { website?: string }); return scripted(state, questions); };
+    return resolveMasterRequest(text, config, [], { rank: async () => undefined, jev: asked,
+      plan: async () => steps ? { steps } : assert.fail("the planning model was asked") },
+      undefined, undefined, apps, lastApp, undefined, undefined, [], undefined, undefined, mac).then(result => ({ steps: result.steps, calls: scripted.calls }));
+  };
+  const shop = { front: "Google Chrome", browser: chrome, site: "www.shop.example.org" };
+  const inPage = (goal: string) => [{ kind: "operate", target: chrome, goal }];
+  const cases = "search for phone cases";
+  const found = [{ kind: "browser", target: "https://www.google.com/search?q=phone+cases" }], byJev = [{ ...found[0], browser: "chrome" }];
+  // Jev is told the website and places the search there: Bob works in that page, and no web search opens.
+  assert.deepEqual(await ask(cases, [web("phone cases"), onSite], page, shop), { steps: inPage(cases), calls: 2 });
+  assert.deepEqual(states.at(-1), { request: cases, website: "shop.example.org" });
+  // The step questions are asked as they are without a page: the website would colour their answers.
+  assert.equal(states.at(-2)!.website, undefined);
+  // The same after Bob worked in that browser, and for a request the rules misread as an app to open.
+  assert.deepEqual((await ask(cases, [web("phone cases"), onSite], page, shop, undefined, chrome)).steps, inPage(cases));
+  const third = "open third result here";
+  assert.deepEqual((await ask(third, [{ family: "think" }, onSite], page, shop)).steps, inPage(third));
+  // Jev does not place it on the website: the search opens on the web, as before.
+  assert.deepEqual((await ask(cases, [web("phone cases"), elsewhere, { finished: 0.95 }], page, shop)).steps, byJev);
+  // The placing gets no answer while the step does: the request is not taken to be for the website.
+  const stepsOnly = jev(web("phone cases"), { finished: 0.95 });
+  const unplaced: AskJev = (state, questions) => "website" in (state as object) ? Promise.reject(new Error("timed out")) : stepsOnly(state, questions);
+  const alone = await resolveMasterRequest(cases, settings, [], { rank: async () => undefined, jev: unplaced,
+    plan: async () => assert.fail("the planning model was asked") },
+    undefined, undefined, page, undefined, undefined, undefined, [], undefined, undefined, shop);
+  assert.deepEqual(alone.steps, byJev);
+  // Jev leans toward the option it reads first, so one order of the options alone is not enough.
+  assert.deepEqual((await ask(cases, [web("phone cases"), { forward: "website", backward: "web" }, { finished: 0.95 }], page, shop)).steps, byJev);
+  // Jev is not sure of anything: the rules' search stands.
+  assert.deepEqual((await ask(cases, [{ family: "think" }], page, shop)).steps, found);
+  // A search that names its website, the web or a browser is that search, and Jev is not asked.
+  assert.deepEqual(await ask("search youtube for dog videos", [], page, shop),
+    { steps: [{ kind: "browser", target: "https://www.youtube.com/results?search_query=dog+videos" }], calls: 0 });
+  assert.deepEqual(await ask("search for dog videos on the web", [], page, shop),
+    { steps: [{ kind: "browser", target: "https://www.google.com/search?q=dog+videos" }], calls: 0 });
+  assert.deepEqual(await ask("search for dog videos in chrome", [], page, shop),
+    { steps: [{ kind: "browser", target: "https://www.google.com/search?q=dog+videos", browser: "chrome" }], calls: 0 });
+  // A browser whose page Bob cannot read: the rules answer alone, and Jev is not told any website.
+  const goesOn = "search for milk and add it to the basket";
+  const whole = [{ kind: "browser", target: "https://www.google.com/search?q=milk+and+add+it+to+the+basket" }];
+  assert.deepEqual(await ask(goesOn, [], page, { front: "Google Chrome", browser: chrome }), { steps: whole, calls: 0 });
+  assert.equal((await ask("add it to the basket", [{ family: "inside", within: 0.9 }], page, { front: "Google Chrome", browser: chrome })).calls, 1);
+  // Without a planning model Bob cannot work in a page, so the search opens on the web.
+  const jevOnly = masterSettingsSchema.parse({ planner: { provider: "local" }, decision: { provider: "jev" } });
+  assert.deepEqual((await ask(cases, [web("phone cases"), onSite], page, shop, undefined, undefined, jevOnly)).steps, found);
+  // While the person may still be speaking: the rules alone decide nothing, and a search Jev places on the website
+  // waits for the full request. One that Jev sends to the web can start.
+  const noModel = masterSettingsSchema.parse({ planner: { provider: "local" }, decision: { provider: "local" } });
+  assert.equal((await ask(cases, [], page, { ...shop, rules: true }, undefined, undefined, noModel)).steps, undefined);
+  assert.equal((await ask(cases, [web("phone cases"), onSite], page, { ...shop, ahead: true }, undefined, undefined, jevOnly)).steps, undefined);
+  assert.deepEqual((await ask(cases, [web("phone cases"), elsewhere, { finished: 0.95 }], page, { ...shop, ahead: true }, undefined, undefined, jevOnly)).steps, byJev);
+  // "Open the third result" reads like an app to open. Jev says it is work in what is in front, and that stands.
+  const result = "open the third result";
+  assert.deepEqual((await ask(result, [{ family: "inside", within: 0.9 }, elsewhere], page, shop)).steps, inPage(result));
+  // Another app is in front. Jev searches for the thing itself and places the rest in the page that opens.
+  const cart = "search for a phone case and add the first one to my cart";
+  const one = { kind: "browser", target: "https://www.google.com/search?q=a+phone+case" };
+  const after = [web("a phone case"), { family: "inside", next: "act" }] as Parameters<typeof jev>;
+  assert.deepEqual((await ask(cart, after, [notes, behind], { front: "Notes", browser: chrome }, [])).steps, [one, { kind: "operate", target: chrome, goal: cart }]);
+  // Without a browser to work in, the search is all Bob does.
+  assert.deepEqual((await ask(cart, after, [notes, behind], { front: "Notes" })).steps, [one]);
+});

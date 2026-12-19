@@ -15,12 +15,13 @@ import { resolveDataDirectory } from "../src/data-directory.js";
 
 type Snapshot = {
   goal: string;
+  site?: string;
   controls: { index: number; label: string; actions: string[]; state?: string }[];
   completed: { kind: string; newLabel?: string }[];
 };
 
 // Only the model is scripted. It must find each target in the latest real AX snapshot.
-function choose({ goal, controls, completed }: Snapshot) {
+function choose({ goal, site, controls, completed }: Snapshot) {
   if (goal.includes("extend the message")) {
     const field = controls.find(c => c.label === "Unlabeled text area");
     if (!field?.actions.includes("add")) return { kind: "blocked", reply: "Missing composer" };
@@ -51,8 +52,20 @@ function choose({ goal, controls, completed }: Snapshot) {
     const field = controls.find(c => c.label === "Unlabeled text area" && c.actions.includes("set"));
     return field ? { kind: "set", index: field.index, value: "Late" } : { kind: "blocked", reply: "No field to type in" };
   }
+  if (goal.includes("to the basket")) {
+    // The model is told the website of the page, and the page's own button is one it can press.
+    assert.equal(site, "unfamiliar.example");
+    const more = goal.includes("one more");
+    if (!more && controls.some(c => c.label === "In the basket: 1")) return { kind: "done", reply: "Verified" };
+    const button = controls.find(c => c.label === "Add to basket" && c.actions.includes("press"));
+    return button && !completed.length ? { kind: "press", index: button.index } : { kind: "blocked", reply: "No basket button or nothing added" };
+  }
   if (goal.includes("Gilman")) {
-    assert(!controls.some(c => c.actions.includes("set") || /Orchids|42 results|private field/.test(c.label)));
+    // Bob reads the page of a browser: its text follows the browser's own controls. A frame inside the page is left
+    // out, and what a field holds is not its name.
+    const text = controls.findIndex(c => c.label === "Orchids"), own = controls.findIndex(c => ["Gilman", "Active profile"].includes(c.label));
+    assert(own >= 0 && text > own, "The page's text must follow the browser's own controls");
+    assert(!controls.some(c => /Embedded text|private field/.test(c.label)));
     const profile = controls.find(c => c.label === "Gilman");
     if (profile) return { kind: "press", index: profile.index };
     if (controls.some(c => c.label === "Active profile")) {
@@ -136,9 +149,10 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
       const files = ["Desktop", "BrowserTab", "BrowserPage", "LinkWorkbook", "Bridge", "Interaction", "Visual", "Sight", "MacActions", "MacControls", "Voice"];
       await promisify(execFile)("xcrun", ["swiftc", "-swift-version", "5", "-parse-as-library", "-o", binary,
         ...files.map(f => "scripts/bob-master/" + f + ".swift"), "test/bob-master-mac.swift"]);
+      // The fixture takes about eighty seconds on a Mac that is doing other work.
       const { stdout } = await promisify(execFile)(binary,
         [process.execPath, resolve("src/bob-master/cli.ts"), resolveDataDirectory()],
-        { timeout: 90_000, env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import tsx"].filter(Boolean).join(" ") } })
+        { timeout: 150_000, env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import tsx"].filter(Boolean).join(" ") } })
         .catch(error => { throw new Error(error.stdout + error.message + (error.killed ? ' (fixture timed out)' : '')); });
       const filename = /^Workbook: (Bob Links [A-F0-9]+\.xlsx)$/m.exec(stdout)?.[1];
       assert.ok(filename);

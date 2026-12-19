@@ -18,7 +18,9 @@ export const interactionSchema = desktopTaskSchema.pick({ target: true, goal: tr
   newVisibleText: z.array(label).max(120).optional(),
   completed: z.array(z.strictObject({
     kind: z.union([verb, z.literal("collect")]), label, changed: z.boolean(), newLabel: label.optional(), verifiedInput: z.string().max(8000).optional(),
-  })).max(8),
+  })).max(30),
+  // The site of the web page in the window, when the window is a browser's. Work in a page takes more actions.
+  site: z.string().max(253).optional(),
   // A picture of the window as it is now, a JPEG in base64, for a planner that reads pictures.
   image: z.string().min(1).max(4_000_000).optional(),
   // Text Bob collected earlier for this person, such as the links of a page, to enter here.
@@ -31,6 +33,8 @@ export const interactionSchema = desktopTaskSchema.pick({ target: true, goal: tr
 const choiceSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("look") }),
   z.strictObject({ kind: z.literal("collect") }),
+  // A web page that is still loading, or says it is working: Bob looks again a moment later.
+  z.strictObject({ kind: z.literal("wait") }),
   z.strictObject({ kind: z.literal("find"), value: z.string().trim().min(1).max(160) }),
   z.strictObject({ kind: z.literal("done"), reply: z.string().trim().min(1).max(2000) }),
   z.strictObject({ kind: z.literal("blocked"), reply: z.string().trim().min(1).max(2000) }),
@@ -66,6 +70,16 @@ const collecting = ' When the goal takes text from this window to another place,
   'whole text of the window and keeps it for the next step. Do not select or copy that text yourself. ' +
   '`before` lists what Bob already did for this request, and `after` what Bob does next in other places. ' +
   'When `after` is given, do only the part of the goal that belongs in this app and return done once that part is complete.';
+// The window is a browser's and shows a web page.
+const inPage = ' This window is a web browser showing a page of `site`. The browser\'s own controls come first, then the controls and ' +
+  'text of the page from its top. To search or fill in a form, set the field, then press the page\'s own search or submit button, or ' +
+  'use returnKey on that field once it offers it. Suggestions that open under a field are listed as controls: press the one that ' +
+  'matches. A long page is listed in parts: when what the goal needs is not listed, use "More of this page, further down" or ' +
+  '"More of this page, further up" to read on. When the page is still loading or says it is working, return {"kind":"wait"} and ' +
+  'Bob looks again a moment later. Stay on this site. Never type a password, a payment card number or a security code. ' +
+  'Return blocked when the page asks for one of those, for a sign-in or for proof of being human: the person does that part. ' +
+  'Put things in a cart or a list when the goal asks for them. Never place an order, pay or confirm a purchase unless the goal asks ' +
+  'for that in its own words, and mark that action irreversible.';
 // Offered only while the person lets Jev look at the window.
 const findByDescription = ' When sight is true and the control the goal needs is in no list, for example an icon or a button the app draws ' +
   'itself, return {"kind":"find","value":"a few words saying what it shows or does"}. It is located in a picture of the window ' +
@@ -100,8 +114,9 @@ export async function decideInteraction(settings: MasterSettings, input: z.infer
   const direct = directControl(input);
   if (direct) return direct;
   const { target, goal, history, controls, completed, holding, before, after, image } = input;
-  const evidence = { target, goal, completed, newVisibleText: input.newVisibleText, visual: input.visual === true, controls: controls.map((c, index) => ({ index, ...c })) };
-  const prompt = instructions + collecting + (image ? withPicture : "") + (holding ? withHolding : "") + (input.sight ? findByDescription : "") + "\n" +
+  const evidence = { target, goal, ...(input.site ? { site: input.site } : {}), completed, newVisibleText: input.newVisibleText,
+    visual: input.visual === true, controls: controls.map((c, index) => ({ index, ...c })) };
+  const prompt = instructions + collecting + (input.site ? inPage : "") + (image ? withPicture : "") + (holding ? withHolding : "") + (input.sight ? findByDescription : "") + "\n" +
     JSON.stringify({ ...evidence, ...(before?.length ? { before } : {}), ...(after?.length ? { after } : {}), ...(holding ? { holding } : {}),
       ...(input.sight ? { sight: true } : {}), history });
   // A saved route that ran in full is judged by the decision model alone. As one part of a longer request it goes to
@@ -121,6 +136,10 @@ export async function decideInteraction(settings: MasterSettings, input: z.infer
     return choice;
   }
   if (choice.kind === "blocked") return choice;
+  if (choice.kind === "wait") {
+    if (!input.site) throw new Error("The model asked to wait, which only a web page needs.");
+    return choice;
+  }
   if (choice.kind === "done") {
     if (last?.kind === "inspectMenu") throw new Error("Only inspected the menu. No command was executed.");
     if (last && !last.changed) throw new Error("Could not verify the last action. Check the app before trying again.");
@@ -139,7 +158,10 @@ export async function decideInteraction(settings: MasterSettings, input: z.infer
     }
     return choice;
   }
-  if (completed.length >= 8) throw new Error("Stopped after eight actions. Check the app before continuing.");
+  // The person follows every action on the screen, and a page takes more of them than an app's window.
+  if (completed.length >= (input.site ? 30 : 8)) {
+    throw new Error("Stopped after " + (input.site ? "thirty" : "eight") + " actions. Check the " + (input.site ? "page" : "app") + " before continuing.");
+  }
   if (choice.kind === "collect") {
     if (last?.kind === "collect") throw new Error("Stopped before collecting the same text twice.");
     return choice;

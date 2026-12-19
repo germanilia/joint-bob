@@ -32,6 +32,8 @@ struct Step: Codable, Equatable {
     var replaces: Bool? = nil
     // The planner marked the action as one that cannot be taken back.
     var irreversible: Bool? = nil
+    // The control is on a web page where an order is placed or paid for.
+    var paying: Bool? = nil
 
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
 
@@ -52,6 +54,8 @@ struct Step: Codable, Equatable {
         // The planner's mark counts for everything Bob does to a control, also for text it adds.
         if irreversible == true { return true }
         guard Self.windowActions.contains(kind) else { return false }
+        // On a page that places or pays for an order, any button can be the one that buys. Typing commits nothing.
+        if paying == true, kind != "set" { return true }
         // A control found in a window arrives as its role and its label.
         let parts = (control ?? "").components(separatedBy: " · ")
         let role = parts.count > 1 ? parts[0] : "", name = parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : parts[0]
@@ -80,6 +84,17 @@ struct Step: Codable, Equatable {
         return !words.isDisjoint(with: ["send", "post", "publish", "submit", "delete", "remove", "erase", "clear", "empty", "trash", "bin", "discard",
                                         "revert", "reset", "replace", "uninstall", "buy", "purchase", "pay", "order", "transfer", "subscribe",
                                         "checkout", "donate"])
+    }
+
+    // A page where an order is placed or paid for says so in its address: "/checkout", "pay.example.com". A part of
+    // the path or of the host has to be the word itself, so a product called "order-of-the-phoenix" makes no such
+    // page, and neither does "booking.com", whose own name is left out.
+    static func pays(on address: URL?) -> Bool {
+        guard let address, let host = address.host else { return false }
+        let parts = host.split(separator: ".").dropLast(2).map(String.init)
+            + address.pathComponents.map { ($0 as NSString).deletingPathExtension }
+        return parts.contains { ["checkout", "checkouts", "payment", "payments", "pay", "billing", "purchase", "buy", "order", "orders",
+                                 "confirm", "confirmation", "book", "booking", "bookings"].contains($0.lowercased()) }
     }
 
     // A name in another alphabet says nothing to the English words above.
@@ -144,6 +159,21 @@ struct Step: Codable, Equatable {
     // Whether the step works inside a window, where the person's mouse would get in its way.
     var usesWindow: Bool {
         !(["open", "bob", "shortcut", "inbox", "menu", "scroll"] + Self.macActions).contains(kind) && (kind != "browser" || goal != nil)
+    }
+
+    // The browser a page step opens in, by its identifier: the one it names or found the page in, else the one this
+    // Mac opens pages in.
+    var opensIn: String? {
+        if let browser { return browser.bundleID }
+        return URL(string: target == "default" ? "https://example.com" : target)
+            .flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) }.flatMap { Bundle(url: $0)?.bundleIdentifier }
+    }
+
+    // The same work in another app's window.
+    func moved(to app: String) -> Step {
+        var step = Step(kind: kind, target: app, control: control, value: value, ifMissing: ifMissing, goal: goal)
+        step.route = route
+        return step
     }
 
     // The step as the planner issued it, for the flow view.

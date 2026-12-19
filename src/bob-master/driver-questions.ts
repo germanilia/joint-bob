@@ -21,6 +21,8 @@ export const thresholds = {
   further: 0.7,   // in the middle of a sentence: the words that follow begin a further action, so the ones before can start
   seen: 0.5,      // in a picture of the window: the control the person asked for is there. Both looks have to say so
   agree: 0.03,    // how far the close-up's place may lie from the first look's, as a share of the picture's longer side
+  page: 0.9,      // a page of a website is in front and the request is carried out on that website. Asked with the options in
+                  // both orders, and both have to say so: of 84 requests, 39 of the 40 for the website passed and no other one
   maxSteps: 6,
 };
 
@@ -307,6 +309,26 @@ export function partQuestions(said: string, next: string) {
       } },
   };
   return { state: { said, next }, questions };
+}
+
+// Asked while a page of a website is in front: where the request is carried out. "Search for phone cases" belongs on a
+// shop's own pages and "search for the weather" does not. Jev leans toward the option that comes first, so the options
+// are asked in both orders. It is a call of its own: with the website in the state of the step questions, it coloured
+// their answers, and "check online how many grams are in a cup" became a search of the shop in front.
+const places = {
+  website: "On that website's own pages: the person searches for, opens, chooses, changes or fills in something this website itself "
+    + "holds, lists or sells, such as its products, its cart, flights or rooms on a travel site, messages in a mail site, videos on a video site.",
+  web: "With a web search engine: the person looks for general information that this website does not hold, such as the weather, a "
+    + "fact, a how-to, the news or a recipe.",
+  other: "Somewhere else: in another app or on another website the person names, in the computer's own settings, windows, files or "
+    + "sound, or it is a question or a remark and not a task for a website.",
+};
+export function placeQuestions(request: string, website: string) {
+  const instructions = "`request` is what a person asked their assistant to do while a page of the website named in `website` is open "
+    + "in front of them. Where is this request carried out?";
+  const questions: Record<string, JevQuestion> = { forward: { type: "choice", instructions, criteria: places },
+    backward: { type: "choice", instructions, criteria: Object.fromEntries(Object.entries(places).reverse()) } };
+  return { state: { request, website }, questions };
 }
 
 // One call: what the next step is about, which action within each family, whether a routine fits, and every value such a

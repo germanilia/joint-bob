@@ -81,6 +81,14 @@ extension Desktop {
             || address.host == "newtab" || address.host?.hasPrefix("new-tab-page") == true
     }
 
+    // The website a page belongs to: the host of a web address, and nothing for a file, a settings page or a host
+    // written in a way a name is not.
+    nonisolated static func site(_ address: URL) -> String? {
+        guard ["http", "https"].contains(address.scheme ?? ""), let host = address.host,
+              host.range(of: "^[A-Za-z0-9.-]{1,253}$", options: .regularExpression) != nil else { return nil }
+        return host
+    }
+
     nonisolated static func sameHost(_ a: URL, _ b: URL) -> Bool {
         let bare = { (url: URL) in url.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } }
         return bare(a) != nil && bare(a) == bare(b)
