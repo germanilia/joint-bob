@@ -306,12 +306,20 @@ extension Desktop {
         try menus(in: &result, selected: menu)
         let menuItems = result.controls.count
         var queue: [(AXUIElement, String?)] = [(window, nil)], index = 0
-        while index < queue.count, index < 1200, visual || result.controls.count < AppControl.most {
+        // With its list full, Bob reads a little further, only for fields to type in: the text of a draft often lies
+        // deeper in a window than the list reaches.
+        var readOnUntil: Int?, lateFields = 0
+        while index < queue.count, index < 1200 {
             try Task.checkCancellation()
             // A large window is read as far as the time allows.
             guard clock.now < deadline else {
                 if result.controls.count > menuItems { break }
                 throw MasterError("The app took too long to expose its controls.")
+            }
+            let full = result.controls.count >= AppControl.most
+            if full, !visual {
+                readOnUntil = readOnUntil ?? index + 400
+                guard !browser, index < readOnUntil! else { break }
             }
             let (item, section) = queue[index]
             index += 1
@@ -320,8 +328,9 @@ extension Desktop {
                   try attribute(item, "AXHidden") as? Bool != true else { continue }
             // A web page in a browser stays unread. An app that draws its own window with a web engine is read like any other.
             if role == "AXWebArea", browser { continue }
-            if role == "AXSecureTextField" { throw PasswordRequired(field: item) }
-            if try attribute(item, kAXSubroleAttribute) as? String == "AXSecureTextField" {
+            if try role == "AXSecureTextField" || attribute(item, kAXSubroleAttribute) as? String == "AXSecureTextField" {
+                // Past the list Bob looks only for fields it may type in, and a password field is never one.
+                if full, !visual { continue }
                 throw PasswordRequired(field: item)
             }
             if browser && ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXLink"].contains(role) { continue }
@@ -329,9 +338,20 @@ extension Desktop {
                 result.excluded.append(try bounds(item))
             }
             let nativeButton = ["AXButton", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXCheckBox", "AXRadioButton"].contains(role)
-            if result.controls.count < AppControl.most, (!browser || nativeButton), let control = try describe(item, role: role, section: section) {
-                result.controls.append(control)
-                result.elements.append(item)
+            let field = ["AXTextField", "AXTextArea", "AXComboBox"].contains(role)
+            if !full || field, !browser || nativeButton, let control = try describe(item, role: role, section: section) {
+                if !full {
+                    result.controls.append(control)
+                    result.elements.append(item)
+                } else if lateFields < 12, control.actions.contains(where: { ["set", "add"].contains($0) }),
+                          let spare = result.controls.lastIndex(where: { $0.role == "AXStaticText" }) {
+                    // A field to type in takes the place of a line of plain text.
+                    result.controls.remove(at: spare)
+                    result.elements.remove(at: spare)
+                    result.controls.append(control)
+                    result.elements.append(item)
+                    lateFields += 1
+                }
             }
             if queue.count < 1200, let children = try attribute(item, kAXVisibleChildrenAttribute) as? [AXUIElement]
                 ?? attribute(item, kAXChildrenAttribute) as? [AXUIElement] {

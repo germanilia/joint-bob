@@ -322,6 +322,22 @@ final class BusyButton: NSView {
         busy.removeFromSuperview()
     }
 
+    // A window with more controls than Bob lists and a field to type in after them, as with the text of a mail draft.
+    func verifyLateField() async throws {
+        let crowd = NSView(frame: window.contentView!.bounds)
+        for index in 0..<170 {
+            let line = NSTextField(labelWithString: "Line \(index)")
+            line.frame = NSRect(x: 0, y: 0, width: 60, height: 14)
+            crowd.addSubview(line)
+        }
+        let remark = NSTextView(frame: NSRect(x: 0, y: 0, width: 180, height: 20))
+        crowd.addSubview(remark)
+        window.contentView!.addSubview(crowd)
+        _ = try await run("In \(appName), fill in the remark Late")
+        precondition(remark.string == "Late")
+        crowd.removeFromSuperview()
+    }
+
     @objc func pickProfile(_ button: NSButton) { button.title = "Active profile" }
 
     func verifyBrowser() async throws {
@@ -439,6 +455,7 @@ final class BusyButton: NSView {
         composer.removeFromSuperview()
         try await verifyLatePress()
         try await verifyBusyApp()
+        try await verifyLateField()
         try await verifySections()
         try await verifyPage()
         try await verifyBrowser()
