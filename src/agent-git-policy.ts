@@ -5,7 +5,7 @@ import { resolveDataDirectory } from "./data-directory.js";
 
 export const agentGitPolicyInstructions = `# Joint Bob git policy
 
-Agents never create git branches or git worktrees. The \`git\` on PATH refuses \`git branch <new>\`, \`git branch -m/-M/-c/-C\`, \`git checkout -b/-B/--orphan\`, \`git switch -c/-C/--orphan\`, \`git stash branch\` and \`git worktree add/move\`, including through aliases and tools that call git. The guard also refuses \`git clone\`, \`git init\` and \`git init-db\`. Existing checkouts remain available for ongoing work. Do not work around it with another git binary, a different branch name, or a copied repository.
+Agents never create git branches or git worktrees. The \`git\` on PATH refuses \`git branch <new>\`, \`git branch -m/-M/-c/-C\`, \`git checkout -b/-B/--orphan\`, \`git switch -c/-C/--orphan\`, \`git stash branch\` and \`git worktree add/move\`, including through aliases and tools that call git. The guard also refuses \`git clone\`. Agents may use \`git init\` in the assigned project when it has no Git repository. Existing checkouts remain available for ongoing work. Do not work around it with another git binary, a different branch name, or a copied repository.
 
 A refused command is not a reason to isolate the work some other way, even when the refusal itself suggests a worktree: keep working in the folder this conversation runs in. Isolation is a Joint Bob worktree, a synced copy of the project's code and text that every node sharing the project receives, shown in its own color in the conversation list, and whether work gets one is the user's decision. Create one with the Joint Bob worktree CLI only when the user asks for a worktree (see Joint Bob worktrees). When a task cannot be done without a new branch, tell the user it needs a worktree; they create one from the project's Worktrees section or ask you to. Inside a worktree, edit files in place; it has no \`.git\`, and its changes return through a pull request opened with the worktree CLI, or through Merge to project when the user does it.
 
@@ -38,7 +38,7 @@ refuse() {
 check() {
   sub=$1; shift
   case "$sub" in
-    clone|init|init-db)
+    clone)
       echo "Joint Bob: agents may not create git repositories (git $sub)." >&2
       echo "Keep working in the assigned folder or an existing checkout. Use a Joint Bob worktree when the user asks for one." >&2
       exit 1 ;;
@@ -83,7 +83,7 @@ inspect() {
   [ "$#" -gt 0 ] || return 0
   sub=$1; shift
   case "$sub" in
-    branch|checkout|switch|worktree|stash|clone|init|init-db) check "$sub" "$@"; return 0 ;;
+    branch|checkout|switch|worktree|stash|clone) check "$sub" "$@"; return 0 ;;
     status|diff|log|show|add|rm|mv|commit|push|pull|fetch|merge|rebase|reset|restore|rev-parse|rev-list|ls-files|ls-tree|cat-file|blame|grep|config|remote|tag|describe|cherry-pick|revert|apply|am|clean|for-each-ref|show-ref|symbolic-ref|update-index|hash-object|diff-tree|diff-index|merge-base|name-rev|shortlog|reflog|gc|count-objects|var|version|help|--*) return 0 ;;
   esac
   expanded=$("$real" config --get "alias.$sub" 2>/dev/null) || return 0

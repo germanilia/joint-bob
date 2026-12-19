@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { catchUpGitHead, refreshCheckoutFiles } from "../src/git-catch-up.js";
+import { catchUpGitHead, fastForwardProjectGit, refreshCheckoutFiles } from "../src/git-catch-up.js";
 
 const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
 
@@ -12,21 +12,32 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...identity, ...args], { encoding: "utf8" }).trim();
 }
 
-/** Two clones of one origin; `laptop` and `server` stand in for two synced nodes. */
+function emptyCheckout(cwd: string): void {
+  const gitDir = path.join(cwd, ".git");
+  mkdirSync(path.join(gitDir, "objects"), { recursive: true });
+  mkdirSync(path.join(gitDir, "refs"));
+  writeFileSync(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+}
+
+/** Two checkouts of one local origin. */
 function cluster(t: test.TestContext): { origin: string; laptop: string; server: string } {
   const root = mkdtempSync(path.join(os.tmpdir(), "git-catch-up-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const origin = path.join(root, "origin.git");
-  execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+  const origin = path.join(root, "origin");
   const laptop = path.join(root, "laptop");
-  execFileSync("git", ["clone", "-q", origin, laptop]);
+  const server = path.join(root, "server");
+  for (const cwd of [origin, laptop, server]) emptyCheckout(cwd);
+  git(origin, "config", "core.bare", "true");
+  git(laptop, "remote", "add", "origin", path.join(origin, ".git"));
   writeFileSync(path.join(laptop, "app.txt"), "v1\n");
   writeFileSync(path.join(laptop, "old.txt"), "old\n");
   git(laptop, "add", ".");
   git(laptop, "commit", "-q", "-m", "first");
-  git(laptop, "push", "-q", "origin", "main");
-  const server = path.join(root, "server");
-  execFileSync("git", ["clone", "-q", origin, server]);
+  git(laptop, "push", "-q", "-u", "origin", "main");
+  git(server, "remote", "add", "origin", path.join(origin, ".git"));
+  git(server, "fetch", "-q", "origin");
+  git(server, "merge", "-q", "--ff-only", "origin/main");
+  git(server, "branch", "--set-upstream-to=origin/main");
   return { origin, laptop, server };
 }
 
@@ -231,4 +242,49 @@ test("a branch without an upstream is left alone", async (t) => {
   const { server } = cluster(t);
   git(server, "checkout", "-q", "--detach");
   assert.equal(await catchUpGitHead(server, {}), "no-upstream");
+});
+
+test("background sync updates an idle main checkout and preserves unrelated local edits", async (t) => {
+  const { laptop, server } = cluster(t);
+  const pushed = pushChange(laptop);
+  writeFileSync(path.join(server, "notes.txt"), "local notes\n");
+  assert.equal(await fastForwardProjectGit(server, {}, () => true), "moved");
+  assert.equal(git(server, "rev-parse", "HEAD"), pushed);
+  assert.equal(git(server, "status", "--porcelain"), "?? notes.txt");
+  assert.equal(readFileSync(path.join(server, "app.txt"), "utf8"), "v2\n");
+});
+
+test("background sync defers when work starts during fetch", async (t) => {
+  const { laptop, server } = cluster(t);
+  const before = git(server, "rev-parse", "HEAD");
+  const pushed = pushChange(laptop);
+  assert.equal(await fastForwardProjectGit(server, {}, () => false), "busy");
+  assert.equal(git(server, "rev-parse", "origin/main"), pushed);
+  assert.equal(git(server, "rev-parse", "HEAD"), before);
+});
+
+test("background sync leaves conflicting files and local commits in place", async (t) => {
+  const { laptop, server } = cluster(t);
+  pushChange(laptop);
+  const before = git(server, "rev-parse", "HEAD");
+  writeFileSync(path.join(server, "app.txt"), "my edit\n");
+  assert.equal(await fastForwardProjectGit(server, {}, () => true), "files-not-synced");
+  assert.equal(git(server, "rev-parse", "HEAD"), before);
+  assert.equal(readFileSync(path.join(server, "app.txt"), "utf8"), "my edit\n");
+  git(server, "add", "app.txt");
+  assert.equal(await fastForwardProjectGit(server, {}, () => true), "staged-changes");
+  git(server, "commit", "-q", "-m", "local");
+  const local = git(server, "rev-parse", "HEAD");
+  assert.equal(await fastForwardProjectGit(server, {}, () => true), "local-commits");
+  assert.equal(git(server, "rev-parse", "HEAD"), local);
+});
+
+test("background sync uses origin/main without branch tracking and skips a repository without a remote", async (t) => {
+  const { laptop, server } = cluster(t);
+  git(server, "config", "--unset", "branch.main.merge");
+  const pushed = pushChange(laptop);
+  assert.equal(await fastForwardProjectGit(server, {}, () => true), "moved");
+  assert.equal(git(server, "rev-parse", "HEAD"), pushed);
+  git(server, "remote", "remove", "origin");
+  assert.equal(await fastForwardProjectGit(server, {}, () => true), "no-upstream");
 });
