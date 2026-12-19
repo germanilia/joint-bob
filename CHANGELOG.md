@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.382.0 — 2026-12-19
+
+- Bob Master can plan with **GPT Realtime 2.1 Mini**: choose it in Settings → Bob Master → Planning → OpenAI Realtime (API). It costs less than GPT Realtime 2.1. On our made-up test tasks a decision took the same time and it made more mistakes, so GPT Realtime 2.1 stays the default.
+- Bob Master no longer stops with “The app did not confirm the action” when an app carries out a press and reports it as failed, as Outlook does for **New Mail**. Bob now goes by what the window shows after the press, and it no longer stops with “Could not verify the app’s accessibility state” while the app is busy with that action: it looks again for up to six seconds.
+- Bob Master can type into a field that lies behind more than 160 other controls, such as the text of a draft in Outlook’s main window. It listed the first 160 controls only, so such a field was out of reach.
+- A request that puts results into an app no longer asks “Name one app to open the table” because one of its words is also the last word of another app’s name. **Put them into an Excel spreadsheet and show the view counter** goes to Excel, also when **Desk View** is installed.
+- With Jev as the decision provider, a search that names no website, such as **Search for the emails from Dana**, goes to the app in front when Jev reads it as a search inside that app. Such a search often opened a web search instead.
+
 ## 2.381.1 — 2026-12-19
 
 - Bob Master no longer says “The decision model could not verify the result” after it finished a task of several parts, such as an email with a recipient, a subject and a text. When Bob works without a picture of the window, the decision model still checks the result before Bob reports it, and now stops it only when it clearly sees that the request is not done. An unsure answer used to stop it too, and for a finished task of several parts the answer was usually unsure.

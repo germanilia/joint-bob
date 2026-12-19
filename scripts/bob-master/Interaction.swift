@@ -306,12 +306,20 @@ extension Desktop {
         try menus(in: &result, selected: menu)
         let menuItems = result.controls.count
         var queue: [(AXUIElement, String?)] = [(window, nil)], index = 0
-        while index < queue.count, index < 1200, visual || result.controls.count < AppControl.most {
+        // With its list full, Bob reads a little further, only for fields to type in: the text of a draft often lies
+        // deeper in a window than the list reaches.
+        var readOnUntil: Int?, lateFields = 0
+        while index < queue.count, index < 1200 {
             try Task.checkCancellation()
             // A large window is read as far as the time allows.
             guard clock.now < deadline else {
                 if result.controls.count > menuItems { break }
                 throw MasterError("The app took too long to expose its controls.")
+            }
+            let full = result.controls.count >= AppControl.most
+            if full, !visual {
+                readOnUntil = readOnUntil ?? index + 400
+                guard !browser, index < readOnUntil! else { break }
             }
             let (item, section) = queue[index]
             index += 1
@@ -320,8 +328,9 @@ extension Desktop {
                   try attribute(item, "AXHidden") as? Bool != true else { continue }
             // A web page in a browser stays unread. An app that draws its own window with a web engine is read like any other.
             if role == "AXWebArea", browser { continue }
-            if role == "AXSecureTextField" { throw PasswordRequired(field: item) }
-            if try attribute(item, kAXSubroleAttribute) as? String == "AXSecureTextField" {
+            if try role == "AXSecureTextField" || attribute(item, kAXSubroleAttribute) as? String == "AXSecureTextField" {
+                // Past the list Bob looks only for fields it may type in, and a password field is never one.
+                if full, !visual { continue }
                 throw PasswordRequired(field: item)
             }
             if browser && ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXLink"].contains(role) { continue }
@@ -329,9 +338,20 @@ extension Desktop {
                 result.excluded.append(try bounds(item))
             }
             let nativeButton = ["AXButton", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXCheckBox", "AXRadioButton"].contains(role)
-            if result.controls.count < AppControl.most, (!browser || nativeButton), let control = try describe(item, role: role, section: section) {
-                result.controls.append(control)
-                result.elements.append(item)
+            let field = ["AXTextField", "AXTextArea", "AXComboBox"].contains(role)
+            if !full || field, !browser || nativeButton, let control = try describe(item, role: role, section: section) {
+                if !full {
+                    result.controls.append(control)
+                    result.elements.append(item)
+                } else if lateFields < 12, control.actions.contains(where: { ["set", "add"].contains($0) }),
+                          let spare = result.controls.lastIndex(where: { $0.role == "AXStaticText" }) {
+                    // A field to type in takes the place of a line of plain text.
+                    result.controls.remove(at: spare)
+                    result.elements.remove(at: spare)
+                    result.controls.append(control)
+                    result.elements.append(item)
+                    lateFields += 1
+                }
             }
             if queue.count < 1200, let children = try attribute(item, kAXVisibleChildrenAttribute) as? [AXUIElement]
                 ?? attribute(item, kAXChildrenAttribute) as? [AXUIElement] {
@@ -401,7 +421,8 @@ extension Desktop {
         }
     }
 
-    private func perform(_ decision: AppDecision, on element: AXUIElement) throws {
+    // Returns whether the app confirmed the action. A change of text or selection is read back here, or it throws.
+    private func perform(_ decision: AppDecision, on element: AXUIElement) throws -> Bool {
         try Task.checkCancellation()
         switch decision.kind {
         case "set":
@@ -439,11 +460,12 @@ extension Desktop {
                 throw MasterError("Could not verify the selection.")
             }
         default:
-            guard let command = AppControl.commands[decision.kind],
-                  AXUIElementPerformAction(element, command as CFString) == .success else {
-                throw MasterError("The app did not confirm the action. Check its window before retrying.")
-            }
+            guard let command = AppControl.commands[decision.kind] else { throw MasterError("Invalid app action.") }
+            // An app that takes long over a press, such as one that opens a window, answers late or with an error
+            // and still carries it out. What its window shows afterwards decides.
+            return AXUIElementPerformAction(element, command as CFString) == .success
         }
+        return true
     }
 
     private func apply(_ decision: AppDecision, in snapshot: AppWindow, visual: Bool, goal: String, target: String,
@@ -478,21 +500,29 @@ extension Desktop {
         if decision.kind == "click", label?.matches(current.labels) != true {
             throw ObservationError.stale
         }
+        var confirmed = true
         if decision.kind == "click" || decision.kind.hasSuffix("Key") {
             try sendInput(decision.kind, window: current.window, element: element, visual: label)
         } else {
-            try perform(decision, on: element)
+            confirmed = try perform(decision, on: element)
         }
         let verified = ["select", "set", "add"].contains(decision.kind)
-        for delay in [80, 170, 350, 600, 900] {
+        // An app that is busy with the action may give no answer for a moment. Bob looks again, for six seconds at most.
+        let waits = [80, 170, 350, 600, 900, 1500, 2500]
+        for delay in waits {
             try await Task.sleep(for: .milliseconds(delay))
-            let next = try await observe(target, visual: visual)
+            let next: AppWindow
+            do { next = try await observe(target, visual: visual) } catch is AppUnreadable where delay != waits.last { continue }
             var changed = verified || !CFEqual(current.window, next.window) || next.controls != (before ?? current).controls
             // A window can show something new without changing its list of controls.
             if !changed, let shot, let now = await picture(of: next.window, in: target) {
                 changed = Sight.difference(Sight.whole(shot), Sight.whole(now)) > Sight.noise
             }
-            if changed || delay == 900 {
+            // A press the app did not confirm gets all of that time to show in the window.
+            if changed || delay >= (confirmed ? 900 : waits.last!) {
+                guard changed || confirmed else {
+                    throw MasterError("The app did not confirm the action. Check its window before retrying.")
+                }
                 var attempt = Interaction.Attempt(kind: decision.kind, label: control.label, changed: changed)
                 if ["set", "add"].contains(decision.kind), let value = decision.value, goal.contains(value) {
                     attempt.verifiedInput = value

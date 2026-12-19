@@ -34,6 +34,23 @@ function choose({ goal, controls, completed }: Snapshot) {
     assert(field.actions.includes("returnKey"));
     return { kind: "done", reply: "Verified" };
   }
+  if (goal.includes("start a draft")) {
+    if (controls.some(c => c.label === "Draft opened")) return { kind: "done", reply: "Verified" };
+    const button = controls.find(c => c.label === "New draft" && c.actions.includes("press"));
+    return button && !completed.length ? { kind: "press", index: button.index } : { kind: "blocked", reply: "No draft button or no draft" };
+  }
+  if (goal.includes("start a report")) {
+    if (controls.some(c => c.label === "Report ready")) return { kind: "done", reply: "Verified" };
+    const button = controls.find(c => c.label === "New report" && c.actions.includes("press"));
+    return button && !completed.length ? { kind: "press", index: button.index } : { kind: "blocked", reply: "No report button or no report" };
+  }
+  if (goal.includes("fill in the remark")) {
+    if (completed.length) return { kind: "done", reply: "Verified" };
+    // The field lies behind more controls than the list holds. It is offered, and the list has not grown for it.
+    assert.equal(controls.length, 160);
+    const field = controls.find(c => c.label === "Unlabeled text area" && c.actions.includes("set"));
+    return field ? { kind: "set", index: field.index, value: "Late" } : { kind: "blocked", reply: "No field to type in" };
+  }
   if (goal.includes("Gilman")) {
     assert(!controls.some(c => c.actions.includes("set") || /Orchids|42 results|private field/.test(c.label)));
     const profile = controls.find(c => c.label === "Gilman");
