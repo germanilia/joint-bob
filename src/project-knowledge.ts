@@ -200,10 +200,48 @@ export function rebuildIndex(root: string, projectName?: string): void {
   maintainProjectGuide(root, projectName);
 }
 
+/** Put legacy Markdown subjects in the shared topic format without rewriting their rule bodies. */
+export function migrateProjectKnowledge(root: string, projectName: string): void {
+  const realRoot = realpathSync(root);
+  const directory = knowledgeDirectory(realRoot);
+  for (const folder of [path.dirname(directory), directory]) {
+    if (lstatSync(folder, { throwIfNoEntry: false }) && !realpathSync(folder).startsWith(realRoot + path.sep)) {
+      throw new Error("Project knowledge folder points outside the project");
+    }
+  }
+  if (projectGuidePath(realRoot) === null) throw new Error("AGENTS.md does not point to a file inside the project");
+  if (lstatSync(path.join(directory, INDEX), { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new Error("Project knowledge index is a symbolic link");
+  }
+  if (existsSync(directory)) {
+    const topics = readdirSync(directory, { withFileTypes: true })
+      .filter(entry => entry.name.endsWith(".md") && isKnowledgeSlug(entry.name.slice(0, -3)));
+    for (const entry of topics) {
+      const file = path.join(directory, entry.name);
+      if (entry.isSymbolicLink() && !realpathSync(file).startsWith(realRoot + path.sep)) {
+        throw new Error(`Project knowledge topic ${entry.name} points outside the project`);
+      }
+      if (!entry.isFile()) continue;
+      const body = readFileSync(file, "utf8");
+      if (/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.test(body)) continue;
+      const slug = entry.name.slice(0, -3);
+      const description = parseSubject(slug, body).description;
+      // The writer adds a final newline. Keep the original body including its original line ending.
+      const topic = topicText({ name: slug, description, body, project: null }).slice(0, -1);
+      writeTopicText(directory, slug, topic, { directory: 0o777, file: statSync(file).mode & 0o777 });
+    }
+  }
+  rebuildIndex(realRoot, projectName);
+}
+
 function rebuildIndexIn(shelf: KnowledgeShelf): void {
   const subjects = readSubjectsIn(shelf.directory).filter((subject) => subject.rules.length);
   const lines = subjects.map((subject) => `- [${subject.slug}](${subject.slug}.md) — ${subject.description || subject.slug} (${subject.rules.length} ${subject.rules.length === 1 ? "rule" : "rules"})`);
-  writeTextAtomically(path.join(shelf.directory, INDEX), [`# ${shelf.title}`, "", shelf.intro, "", ...lines].join("\n") + "\n");
+  const index = path.join(shelf.directory, INDEX);
+  const content = [`# ${shelf.title}`, "", shelf.intro, "", ...lines].join("\n") + "\n";
+  if (lstatSync(index, { throwIfNoEntry: false })?.isSymbolicLink() || readOptionalText(index) !== content) {
+    writeTextAtomically(index, content);
+  }
 }
 
 function saveSubject(shelf: KnowledgeShelf, subject: KnowledgeSubject): void {
