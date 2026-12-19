@@ -2,6 +2,8 @@ import { failStaleConversationWork, listUnfinishedConversationWork, refreshConve
 import { activeWaitConversationIds } from "../conversation-waits.js";
 import { reconcileAgentResources } from "../agent-resources.js";
 import { consolidateAgentInstructions } from "../instruction-migration.js";
+import { asNode } from "../account-context.js";
+import { migrateProjectKnowledge } from "../project-knowledge.js";
 import { getClusterNode } from "../cluster.js";
 import { claimConflictForRunningNode, getConversationOwnership } from "../conversation-ownership.js";
 import { abandonedShellReason, backgroundTaskConversationId, readActiveBackgroundTaskIdentities, readImplicitShellTasks } from "../background-tasks.js";
@@ -26,6 +28,8 @@ import type { HarnessId } from "../types.js";
 import { announceConversationsChanged, broadcastSessionsChangedToAllProjects, instructionsChanged, scheduleReviewNotifications, scheduleReviewNotificationsFor, wakeQueuedConversations } from "./realtime.js";
 import { replicationReceiptSchema } from "./schemas.js";
 import { dropZombieHarnessSessions, harnessSessions, harnessTurnBusy, harnessTurnWorking, reapInactiveHarnessSessions } from "./harness-sessions.js";
+import { assertProjectEditable } from "./projects.js";
+import { resolutionRoot } from "./routes/project-files.js";
 import { flags } from "./state.js";
 import { measureOperation } from "./performance-diagnostics.js";
 
@@ -42,12 +46,28 @@ export async function reconcileManagedAgentResources(): Promise<void> {
   catch (error) { console.warn("Selective skill refresh failed", error); }
 }
 
+async function migrateExistingProjectKnowledge(): Promise<void> {
+  await asNode(async () => {
+    for (const project of await listProjects()) {
+      if (project.locallyOwned === false) continue;
+      try {
+        await assertProjectEditable(project);
+        const root = await resolutionRoot(project.id, project.path);
+        migrateProjectKnowledge(root, project.name);
+      } catch (error) {
+        console.warn(`Project knowledge migration could not finish for ${project.id}`, error);
+      }
+    }
+  });
+}
+
 /** Returns true only on the attempt that makes the node ready. */
 export async function initializeStartupReadiness(): Promise<boolean> {
   if (flags.startupReady || flags.startupReadinessInProgress) return false;
   flags.startupReadinessInProgress = true;
   try {
     await measureOperation("startup.agentResources", () => reconcileManagedAgentResources());
+    await measureOperation("startup.projectKnowledge", migrateExistingProjectKnowledge);
     flags.startupReady = true;
     flags.startupError = undefined;
     console.log("Startup reconciliation completed.");

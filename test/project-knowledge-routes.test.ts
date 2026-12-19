@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -161,4 +161,63 @@ test("the scan uses observed conversation activity to apply the configured inact
     await stopDevNode(server);
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("startup migrates existing project knowledge and resumes safely on another start", { timeout: 120_000 }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "joint-bob-knowledge-migration-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const environment = await seedDevEnvironment(root, 1);
+  const [node] = environment.nodes;
+  const legacy = projectNamed(node, "Infra Scripts");
+  const empty = projectNamed(node, "Joint Bob");
+  const directory = knowledgeDirectory(legacy.path);
+  mkdirSync(directory, { recursive: true });
+
+  const guide = path.join(legacy.path, "AGENTS.md");
+  const index = path.join(directory, "INDEX.md");
+  const topic = path.join(directory, "deploys.md");
+  const existingGuide = "# Infra Scripts\n\nInfrastructure setup instructions.\n";
+  const originalTopic = "# deploys\n\nDeployment rules.\n\n## r-legacy\n<!-- pinned -->\n\nCheck the lock.\n\nEvidence: two conversations · Added 2026-09-01\n";
+  const proposal: KnowledgeProposal = { id: "keep", action: "remove", subject: "deploys", ruleId: "r-legacy", text: "Check the lock.", evidence: "", created: new Date().toISOString(), source: "cleanup" };
+  writeFileSync(guide, existingGuide);
+  writeFileSync(index, "# Old index\n");
+  writeFileSync(topic, originalTopic);
+  writeProposal(legacy.path, proposal);
+  writeFileSync(path.join(empty.path, "README.md"), "# Joint Bob\n");
+  const emptyGuide = path.join(empty.path, "AGENTS.md");
+  const outsideGuide = path.join(root, "outside.md");
+  writeFileSync(outsideGuide, "Leave this file alone.\n");
+  symlinkSync(outsideGuide, emptyGuide);
+
+  const server = await startDevNode(environment, node);
+  try {
+    const migrated = readFileSync(topic, "utf8");
+    assert.match(migrated, /^---\nname: deploys\ndescription: Deployment rules\.\n---\n\n/);
+    assert.ok(migrated.endsWith(originalTopic));
+    assert.match(readFileSync(index, "utf8"), /\[deploys\]\(deploys\.md\).*\(1 rule\)/);
+    assert.ok(readFileSync(guide, "utf8").startsWith(existingGuide));
+    assert.match(readFileSync(guide, "utf8"), /\.agents\/knowledge\/INDEX\.md/);
+    assert.deepEqual(listProposals(legacy.path), [proposal]);
+
+    const auth = await signIn(environment, node);
+    const opened = await api(node, auth, "GET", `/projects/${legacy.id}/knowledge/topics/deploys`);
+    assert.equal(opened.status, 200);
+    assert.deepEqual(opened.body, {
+      slug: "deploys", description: "Deployment rules.", links: [],
+      rules: [{ id: "r-legacy", text: "Check the lock.", evidence: "two conversations", added: "2026-09-01", pinned: true }],
+    });
+    assert.equal(readFileSync(outsideGuide, "utf8"), "Leave this file alone.\n");
+    assert.ok(!existsSync(knowledgeDirectory(empty.path)));
+  } finally { await stopDevNode(server); }
+
+  unlinkSync(emptyGuide);
+  const files = [guide, index, topic];
+  const past = new Date("2026-10-01T00:00:00Z");
+  for (const file of files) utimesSync(file, past, past);
+  const restarted = await startDevNode(environment, node);
+  try {
+    assert.deepEqual(files.map(file => statSync(file).mtimeMs), files.map(() => past.getTime()));
+    assert.match(readFileSync(emptyGuide, "utf8"), /Joint Bob[\s\S]*\[README.md\]\(README.md\)[\s\S]*\.agents\/knowledge\/INDEX\.md/);
+    assert.ok(existsSync(path.join(knowledgeDirectory(empty.path), "INDEX.md")));
+  } finally { await stopDevNode(restarted); }
 });
