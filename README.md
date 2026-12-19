@@ -372,6 +372,8 @@ Because `.git` stays on each node, a commit pushed from one node would leave the
 
 ### Project Git and issues
 
+Joint Bob checks idle project folders for upstream Git changes every five minutes. It fast-forwards the checked-out main branch when Git can update it safely. Staged changes, local commits, and conflicting files stay in place for you to resolve.
+
 The worktree pull-request tool uploads UTF-8 files together in tree requests, using a 4 MiB JSON payload budget rather than one request per file. Larger sets use chained batches and still produce one commit. Binary files and text files too large for a batch use base64 blob uploads. Upload requests are spaced 7.5 seconds apart to reduce GitHub content-rate-limit errors; other activity on the same account can still exhaust its quota. File modes, deletions and the pull request's base are preserved. Binary-heavy pull requests can still take a long time and remain subject to the configured Git PR timeout.
 
 Open a project's row menu and choose **Git repositories**, without opening a conversation. Pick a machine and repository to inspect changes, diffs, history, saved reviews, pull requests, and pipelines. Joint Bob discovers repositories at the project root and in nested folders, including Git files used by submodules. Dependency and build folders are skipped, symlink directories are not scanned, and incomplete scans show a warning. Git data stays on the selected machine.

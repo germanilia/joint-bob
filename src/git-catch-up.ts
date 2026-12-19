@@ -251,13 +251,54 @@ async function catchUp(root: string, env: NodeJS.ProcessEnv): Promise<GitCatchUp
   return headIsAncestor ? "moved" : "reconciled";
 }
 
+type ProjectGitSync = GitCatchUp | "busy" | "other-branch";
 const inFlight = new Map<string, Promise<GitCatchUp>>();
+const projectSyncs = new Map<string, Promise<ProjectGitSync>>();
+
+async function fastForward(root: string, env: NodeJS.ProcessEnv, canUpdate: () => boolean): Promise<ProjectGitSync> {
+  const currentBranch = () => run(root, env, ["symbolic-ref", "--quiet", "HEAD"]);
+  const ref = (await currentBranch()).stdout.trim();
+  const remoteHead = (await run(root, env, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])).stdout.trim();
+  if (!ref || (ref !== "refs/heads/main" && ref !== "refs/heads/master" && remoteHead !== ref.replace("refs/heads/", "refs/remotes/origin/"))) {
+    return "other-branch";
+  }
+  const tracking = await run(root, env, ["rev-parse", "--symbolic-full-name", "@{upstream}"]);
+  const upstreamRef = tracking.code === 0 ? tracking.stdout.trim() : ref.replace("refs/heads/", "refs/remotes/origin/");
+  if (!upstreamRef.startsWith("refs/remotes/") || (tracking.code !== 0 && (await run(root, env, ["config", "--get", "remote.origin.url"])).code !== 0)) {
+    return "no-upstream";
+  }
+  await git(root, env, ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", ...(tracking.code === 0 ? [] : ["origin"])]);
+  const target = await run(root, env, ["rev-parse", "--verify", "--quiet", upstreamRef]);
+  if (target.code !== 0) return "no-upstream";
+  const upstream = target.stdout.trim();
+  const head = (await git(root, env, ["rev-parse", "HEAD"])).trim();
+  if (head === upstream) return "current";
+  if ((await run(root, env, ["merge-base", "--is-ancestor", head, upstream])).code !== 0) return "local-commits";
+  if ((await run(root, env, ["diff", "--cached", "--quiet"])).code !== 0) return "staged-changes";
+  if ((await currentBranch()).stdout.trim() !== ref || !canUpdate()) return "busy";
+  // Git checks for files it would overwrite and takes the index lock while installing the update.
+  const merged = await run(root, env, ["-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false",
+    "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--quiet", upstream]);
+  return merged.code === 0 ? "moved" : "files-not-synced";
+}
+
+/** Idle project polling only advances history by fast-forward, even when local files match upstream. */
+export async function fastForwardProjectGit(cwd: string, env: NodeJS.ProcessEnv, canUpdate: () => boolean): Promise<ProjectGitSync> {
+  const top = await run(cwd, env, ["rev-parse", "--show-toplevel"]);
+  if (top.code !== 0 || top.stdout.trim() !== await fs.realpath(cwd)) return "not-repository";
+  const root = top.stdout.trim();
+  if (inFlight.has(root) || projectSyncs.has(root)) return "busy";
+  const pending = fastForward(root, env, canUpdate).finally(() => projectSyncs.delete(root));
+  projectSyncs.set(root, pending);
+  return pending;
+}
 
 /** Conversations sharing one repository share one catch-up instead of racing on its index lock. */
 export async function catchUpGitHead(cwd: string, env: NodeJS.ProcessEnv): Promise<GitCatchUp> {
   const top = await run(cwd, env, ["rev-parse", "--show-toplevel"]);
   if (top.code !== 0) return "not-repository";
   const root = top.stdout.trim();
+  await projectSyncs.get(root)?.catch(() => undefined);
   const running = inFlight.get(root);
   if (running) return running;
   const pending = catchUp(root, env).finally(() => inFlight.delete(root));

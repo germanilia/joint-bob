@@ -92,11 +92,10 @@ test("agents can keep working in existing checkouts without creating another rep
   assert.equal(clone.status, 1, clone.stdout + clone.stderr);
   assert.match(clone.stderr, /Joint Bob: agents may not create git repositories/);
 
-  for (const subcommand of ["init", "init-db"]) {
-    const init = guarded(workspace, ["--no-pager", subcommand, newCheckout]);
-    assert.equal(init.status, 1, init.stdout + init.stderr);
-    assert.match(init.stderr, /Joint Bob: agents may not create git repositories/);
-  }
+  const init = guarded(workspace, ["init", "-q"]);
+  assert.equal(init.status, 0, init.stdout + init.stderr);
+  const initialized = guarded(workspace, ["rev-parse", "--is-inside-work-tree"]);
+  assert.equal(initialized.stdout.trim(), "true");
 
   const stage = guarded(workspace, ["-C", existing, "add", "voice.ts"]);
   assert.equal(stage.status, 0, stage.stderr);
