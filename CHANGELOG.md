@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.381.1 — 2026-12-19
+
+- Bob Master no longer says “The decision model could not verify the result” after it finished a task of several parts, such as an email with a recipient, a subject and a text. When Bob works without a picture of the window, the decision model still checks the result before Bob reports it, and now stops it only when it clearly sees that the request is not done. An unsure answer used to stop it too, and for a finished task of several parts the answer was usually unsure.
+- A saved workflow that Bob repeats without the planning model is checked by the decision model again when Bob has a picture of the window; 2.381.0 skipped that check. As one part of a longer request, a saved workflow now goes to the planning model, which knows what follows in the other apps.
+
 ## 2.381.0 — 2026-12-19
 
 - Bob Master asks less while it works inside an app. It asks before it presses a control whose name says it sends, deletes or buys, before an action the planning model marks as final, before it replaces a text a field already holds, before Return in a message box, before it presses a place it found only in a picture, before it reads mail and before it runs an Apple shortcut. Bob keeps the model's marks with a route it learns, so it asks again each time it repeats that route. Every other press, selection and typed text inside a window now runs at once. Say “stop”, press Control–Option–Escape or click in the app to halt it. On a Mac whose language is not English, Bob still asks before every press and every Return.
