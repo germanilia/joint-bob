@@ -32,11 +32,12 @@ struct VisualLabel {
         }
     }
 
-    static func read(pid: pid_t, frame: CGRect) async throws -> [VisualLabel] {
-        guard #available(macOS 14, *) else { throw MasterError("Window text recognition needs macOS 14 or later.") }
+    // A picture of one window, without its shadow or the pointer, at up to two pixels a point.
+    static func capture(pid: pid_t, frame: CGRect) async throws -> CGImage {
+        guard #available(macOS 14, *) else { throw MasterError("Reading a window from a picture of it needs macOS 14 or later.") }
         // macOS would ask in the middle of the request. The person allows it from Bob → Permissions.
         guard CGPreflightScreenCaptureAccess() else {
-            throw MasterError("This window has no labels Bob can read. Choose Bob → Permissions → Let Bob read windows without labels, then ask again.")
+            throw MasterError("Bob may not take a picture of this window yet. Choose Bob → Permissions → Let Bob read windows without labels, then ask again.")
         }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         let matches = content.windows.filter { window in
@@ -56,7 +57,11 @@ struct VisualLabel {
         config.showsCursor = false
         config.ignoreShadowsSingleWindow = true
         try Task.checkCancellation()
-        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+
+    static func read(pid: pid_t, frame: CGRect) async throws -> [VisualLabel] {
+        let image = try await capture(pid: pid, frame: frame)
         try Task.checkCancellation()
         return try recognize(image, window: frame)
     }
@@ -94,7 +99,7 @@ extension Desktop {
             var hit: AXUIElement?
             guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
                   let hit, try processID(hit) == pid, let owner = try attribute(hit, kAXWindowAttribute), CFEqual(owner, window) else {
-                throw MasterError("The visible text is covered or moved. No click was sent.")
+                throw MasterError("That place is covered or has moved. No click was sent.")
             }
             down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)
             up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)

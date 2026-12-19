@@ -21,6 +21,11 @@ type Snapshot = {
 
 // Only the model is scripted. It must find each target in the latest real AX snapshot.
 function choose({ goal, controls, completed }: Snapshot) {
+  if (goal.includes("extend the message")) {
+    const field = controls.find(c => c.label === "Unlabeled text area");
+    if (!field?.actions.includes("add")) return { kind: "blocked", reply: "Missing composer" };
+    return completed.length ? { kind: "done", reply: "Verified" } : { kind: "add", index: field.index, value: " World" };
+  }
   if (goal.includes("type a message")) {
     const field = controls.find(c => c.label === "Unlabeled text area");
     if (!field) return { kind: "blocked", reply: "Missing composer" };
@@ -111,7 +116,7 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
         <key>CFBundleIdentifier</key><string>org.fixture.workflow-${process.pid}</string>
         <key>CFBundlePackageType</key><string>APPL</string>
         </dict></plist>`);
-      const files = ["Desktop", "BrowserPage", "LinkWorkbook", "Bridge", "Interaction", "Visual", "MacActions", "MacControls", "Voice"];
+      const files = ["Desktop", "BrowserPage", "LinkWorkbook", "Bridge", "Interaction", "Visual", "Sight", "MacActions", "MacControls", "Voice"];
       await promisify(execFile)("xcrun", ["swiftc", "-swift-version", "5", "-parse-as-library", "-o", binary,
         ...files.map(f => "scripts/bob-master/" + f + ".swift"), "test/bob-master-mac.swift"]);
       const { stdout } = await promisify(execFile)(binary,

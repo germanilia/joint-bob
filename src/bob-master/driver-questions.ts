@@ -19,6 +19,8 @@ export const thresholds = {
   within: 0.7,    // the whole request is work inside the one app the rules read it as
   act: 0.6,       // once in the right place, the person wants Bob to do something there, not to carry on themselves
   further: 0.7,   // in the middle of a sentence: the words that follow begin a further action, so the ones before can start
+  seen: 0.5,      // in a picture of the window: the control the person asked for is there. Both looks have to say so
+  agree: 0.03,    // how far the close-up's place may lie from the first look's, as a share of the picture's longer side
   maxSteps: 6,
 };
 
@@ -272,6 +274,21 @@ function routineQuestions(routines: Routine[], apps: App[], textSpans: string[])
     }
   }
   return { lists, questions };
+}
+
+// The four edges of a place in a picture, each as a share of the picture's width or height, measured from the top left.
+export interface Box { left: number; top: number; right: number; bottom: number }
+export type SightQuestion = JevQuestion | { type: "box"; instructions: string };
+
+// Asked about a picture of the window Bob works in, sent as `window`. `wanted` describes a control the person asked
+// for that Bob cannot find by its label. Jev's reading of pictures is not production-ready: one answer alone lands on
+// a neighbouring control too often, so Bob asks twice (the whole window, then a close-up) and acts only when both agree.
+export function sightQuestions(wanted: string, window: string) {
+  const questions: Record<string, SightQuestion> = {
+    visible: { type: "noul", instructions: "`window` is a picture of an app window on a person's Mac. Is the control described in `wanted` visible in `window`?" },
+    where: { type: "box", instructions: "the control in `window` that `wanted` describes" },
+  };
+  return { state: { window, wanted }, questions };
 }
 
 // Asked in the middle of a sentence. `said` holds the person's words up to a place where they may have gone from one

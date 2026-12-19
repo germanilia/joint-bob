@@ -75,6 +75,8 @@ test("a portable field recipe strips app identity and binds only to a named, per
   const generic = publicFlow(safe);
   assert.ok(generic);
   assert.doesNotMatch(topicText(generic), /Canvas|org.test|private-marker/);
+  // The Mac app keeps the planner's mark with each action of a route. The shared recipe is the same with it.
+  assert.deepEqual(publicFlow(masterStepsSchema.parse([{ ...task, route: [{ ...route[0], irreversible: false }] }])), generic);
   for (const label of ["Search for Sam", "alice@example.org", "Password", "Buy", "Delete", "Send"]) {
     const action = { ...route[0], label };
     assert.equal(publicFlow(masterStepsSchema.parse([{ ...task, route: [action] }])), undefined);

@@ -291,6 +291,13 @@ extension Desktop {
         throw MasterError("Could not verify or read \(host). Keep the requested tab selected and check for redirects or sign-in.")
     }
 
+    // An app that opens a table file. An email, a note or a document takes links as text instead.
+    static func opensTables(_ target: String) -> Bool {
+        ["xlsx", "csv"].compactMap { UTType(filenameExtension: $0) }.contains { type in
+            NSWorkspace.shared.urlsForApplications(toOpen: type).contains { Bundle(url: $0)?.bundleIdentifier == target }
+        }
+    }
+
     func exportLinks(_ links: [PageExcerpt.Link], to target: String, bridge: MasterBridge,
                      approve: @MainActor (Step) async -> Bool) async throws -> String {
         guard !links.isEmpty else { throw MasterError("No matching links were exposed. Ask Bob to list the results on the selected page first.") }

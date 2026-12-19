@@ -36,9 +36,9 @@ function stageTimes(trace) {
   if (firstWords) times.heard = -firstWords.at;
   else if (of("heard").length) times.heard = 0;
   if (of("route").length) times.route = total(of("route"));
-  // A step also counts the time it waited for the person. Take that out.
+  // A step also counts the time it waited for the person and for each decision inside a window. Take those out.
   const steps = of("step");
-  const inside = of("wait").filter(wait => steps.some(step => wait.at >= step.at && wait.at <= step.at + (step.ms ?? 0)));
+  const inside = [...of("wait"), ...of("route")].filter(part => steps.some(step => part.at >= step.at && part.at <= step.at + (step.ms ?? 0)));
   if (steps.length) times.step = Math.max(0, total(steps) - total(inside));
   if (of("wait").length) times.wait = total(of("wait"));
   if (of("reply").length) times.reply = 0;

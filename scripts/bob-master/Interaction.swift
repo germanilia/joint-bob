@@ -42,25 +42,31 @@ struct DesktopApp: Encodable {
     }
 
     // Filter locally. A model never needs an inventory of installed software. `named` is every installed app the
-    // request names, also the ones Bob does not work inside: their names only.
-    static func available(_ config: MasterConfig?, text: String, lastApp: String?) async -> (apps: [DesktopApp], named: [String]) {
+    // request names, also the ones Bob does not work inside: their names only. `open` is the apps that are open and
+    // that Bob can work inside, for the planning model: "put it in an email" names no app.
+    static func available(_ config: MasterConfig?, text: String, lastApp: String?) async -> (apps: [DesktopApp], named: [String], open: [DesktopApp]) {
         let workspace = NSWorkspace.shared
         // The app the person works in. While they type to Bob, Bob is frontmost and that app still owns the menu bar.
         let front = workspace.menuBarOwningApplication?.bundleIdentifier
         let all = config?.allowAllApps ?? true
         let mentioned = installedApps(in: text)
+        let running = workspace.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.bundleURL)
         var urls = (config?.allowedApps ?? []).compactMap { workspace.urlForApplication(withBundleIdentifier: $0) }
         if all {
             for browser in Step.Browser.allCases where text.localizedCaseInsensitiveContains(browser.rawValue) {
                 if let app = workspace.urlForApplication(withBundleIdentifier: browser.bundleID) { urls.append(app) }
             }
-            urls += workspace.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.bundleURL)
+            urls += running
             if let lastApp, let url = workspace.urlForApplication(withBundleIdentifier: lastApp) { urls.append(url) }
             urls += mentioned
         }
         var seen = Set<String>()
         let names = mentioned.map { $0.deletingPathExtension().lastPathComponent }.filter { $0.utf16.count <= 160 && seen.insert($0).inserted }
-        return (matching(urls, text: text, front: front, lastApp: lastApp, all: all), Array(names.prefix(40)))
+        let apps = matching(urls, text: text, front: front, lastApp: lastApp, all: all)
+        // Every open app Bob can work inside, without the ones already listed and without browsers.
+        let open = all ? matching(running, text: text, front: front, lastApp: lastApp, all: false)
+            .filter { app in !app.browser && !apps.contains { $0.id == app.id } } : []
+        return (apps, Array(names.prefix(40)), open)
     }
 
     static func matching(_ urls: [URL], text: String, front: String?, lastApp: String?, all: Bool) -> [DesktopApp] {
@@ -84,6 +90,8 @@ struct AppControl: Encodable, Equatable {
     let state: String?
 
     static let unlabeledArea = "Unlabeled text area"
+    // The most controls of one window that go to the planner.
+    static let most = 160
 
     static let commands = ["press": "AXPress", "confirm": "AXConfirm", "showMenu": "AXShowMenu",
                            "increment": "AXIncrement", "decrement": "AXDecrement",
@@ -98,17 +106,23 @@ struct AppControl: Encodable, Equatable {
 struct RouteAction: Codable, Equatable {
     let kind, role, label: String
     let state: String?
+    // The planner's mark for the action, kept so that a replay asks the person again where the planner asked.
+    var irreversible: Bool? = nil
 
     func resolve(_ controls: [AppControl], value: String?) -> AppDecision? {
+        // A route kept before the mark existed may hold a press that cannot be taken back. The planner decides it anew.
+        guard irreversible != nil || !["press", "confirm", "returnKey"].contains(kind) else { return nil }
         let matches = controls.indices.filter { controls[$0].role == role && controls[$0].label == label }
         guard matches.count == 1, let index = matches.first, controls[index].state == state,
-              controls[index].actions.contains(kind), kind != "set" || value != nil else { return nil }
-        return AppDecision(kind: kind, index: index, value: kind == "set" ? value : nil, reply: nil)
+              controls[index].actions.contains(kind), !["set", "add"].contains(kind) || value != nil else { return nil }
+        return AppDecision(kind: kind, index: index, value: ["set", "add"].contains(kind) ? value : nil, reply: nil, irreversible: irreversible)
     }
 }
 
 struct Interaction: Encodable {
     let visual: Bool
+    // Jev may look at a picture of this window, so the model may ask for a control by a description of it.
+    let sight: Bool?
     let appName: String?
     struct Attempt: Encodable {
         let kind, label: String
@@ -122,12 +136,21 @@ struct Interaction: Encodable {
     let completed: [Attempt]
     let replayed: Bool
     let newVisibleText: [String]
+    // A picture of the window as it is now, a JPEG in base64, for a planner that reads pictures.
+    var image: String? = nil
+    // Text Bob holds from earlier, such as the links of a page, and what Bob already did for this request.
+    var holding: String? = nil
+    var before: [String]? = nil
+    // What Bob does for this request after the work in this window, in other places.
+    var after: [String]? = nil
 }
 
 struct AppDecision: Decodable {
     let kind: String
     let index: Int?
     let value, reply: String?
+    // The planner says the action sends, deletes, pays or submits for good.
+    var irreversible: Bool? = nil
 }
 
 private enum ObservationError: LocalizedError {
@@ -149,10 +172,9 @@ private struct AppWindow {
         return labels.indices.contains(offset) ? labels[offset] : nil
     }
 
-    func match(_ control: AppControl, element: AXUIElement) -> Bool {
-        let indices = controls.indices.filter { controls[$0].role == control.role && controls[$0].label == control.label }
-        guard indices.count == 1, let index = indices.first else { return false }
-        return controls[index] == control && CFEqual(elements[index], element)
+    // The control at this place in the list is still the one that was chosen. Two controls may share a label.
+    func holds(_ control: AppControl, at index: Int, element: AXUIElement) -> Bool {
+        controls.indices.contains(index) && controls[index] == control && CFEqual(elements[index], element)
     }
 }
 
@@ -162,7 +184,8 @@ extension Desktop {
         return AXUIElementIsAttributeSettable(item, name as CFString, &flag) == .success && flag.boolValue
     }
 
-    private func describe(_ item: AXUIElement, role: String, section: String? = nil) throws -> AppControl? {
+    // What a control goes by: its title, description, placeholder and identifier, and for a field the label linked to it.
+    private func names(_ item: AXUIElement, role: String) throws -> [String] {
         var labels = try [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXIdentifierAttribute]
             .compactMap { key -> String? in
                 let metadata = role == "AXTextArea" && [kAXDescriptionAttribute, kAXIdentifierAttribute].contains(key)
@@ -179,6 +202,11 @@ extension Desktop {
                 labels.insert(text, at: 0)
             }
         }
+        return labels
+    }
+
+    private func describe(_ item: AXUIElement, role: String, section: String? = nil) throws -> AppControl? {
+        var labels = try names(item, role: role)
         if role == "AXStaticText", let text = try attribute(item, kAXValueAttribute) as? String, !text.isEmpty {
             labels.insert(text, at: 0)
         }
@@ -196,6 +224,8 @@ extension Desktop {
                 if try !unlabeled || attribute(item, kAXValueAttribute) as? String == "" {
                     actions.append("set")
                 }
+                // Adding leaves the text that is there, so it is offered for a field that already holds some.
+                if writable(item, kAXSelectedTextAttribute) { actions.append("add") }
             }
             if ["AXTextField", "AXTextArea", "AXComboBox", "AXList", "AXTable", "AXOutline"].contains(role),
                try attribute(item, kAXFocusedAttribute) as? Bool == true {
@@ -268,21 +298,28 @@ extension Desktop {
         if browser && visual { throw MasterError("Use a native browser menu or toolbar label. Page clicks and screenshots are disabled.") }
         let window = try window(for: target)
         var result = AppWindow(window: window, menu: nil)
-        let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(2))
+        let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(3))
+        // An app built on a web engine lists what is in its window only once it is asked to.
+        if !browser {
+            _ = AXUIElementSetAttributeValue(AXUIElementCreateApplication(try processID(window)), "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        }
         try menus(in: &result, selected: menu)
+        let menuItems = result.controls.count
         var queue: [(AXUIElement, String?)] = [(window, nil)], index = 0
-        while index < queue.count, index < 400, visual || result.controls.count < 80 {
+        while index < queue.count, index < 1200, visual || result.controls.count < AppControl.most {
             try Task.checkCancellation()
-            guard clock.now < deadline else { throw MasterError("The app took too long to expose its controls.") }
+            // A large window is read as far as the time allows.
+            guard clock.now < deadline else {
+                if result.controls.count > menuItems { break }
+                throw MasterError("The app took too long to expose its controls.")
+            }
             let (item, section) = queue[index]
             index += 1
             if index.isMultiple(of: 8) { await Task.yield() }
             guard let role = try attribute(item, kAXRoleAttribute) as? String,
                   try attribute(item, "AXHidden") as? Bool != true else { continue }
-            if role == "AXWebArea" {
-                if visual { result.excluded.append(try bounds(item)) }
-                continue
-            }
+            // A web page in a browser stays unread. An app that draws its own window with a web engine is read like any other.
+            if role == "AXWebArea", browser { continue }
             if role == "AXSecureTextField" { throw PasswordRequired(field: item) }
             if try attribute(item, kAXSubroleAttribute) as? String == "AXSecureTextField" {
                 throw PasswordRequired(field: item)
@@ -292,19 +329,44 @@ extension Desktop {
                 result.excluded.append(try bounds(item))
             }
             let nativeButton = ["AXButton", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXCheckBox", "AXRadioButton"].contains(role)
-            if result.controls.count < 80, (!browser || nativeButton), let control = try describe(item, role: role, section: section) {
+            if result.controls.count < AppControl.most, (!browser || nativeButton), let control = try describe(item, role: role, section: section) {
                 result.controls.append(control)
                 result.elements.append(item)
             }
-            if queue.count < 400, let children = try attribute(item, kAXVisibleChildrenAttribute) as? [AXUIElement]
+            if queue.count < 1200, let children = try attribute(item, kAXVisibleChildrenAttribute) as? [AXUIElement]
                 ?? attribute(item, kAXChildrenAttribute) as? [AXUIElement] {
-                if children.count + queue.count >= 400 { result.visualAllowed = false }
+                if children.count + queue.count >= 1200 { result.visualAllowed = false }
                 let name = try sectionName(item, role: role, parent: section)
-                queue.append(contentsOf: children.prefix(400 - queue.count).map { ($0, name) })
+                queue.append(contentsOf: children.prefix(1200 - queue.count).map { ($0, name) })
             }
         }
+        nameDuplicates(in: &result)
         if visual { try await addVisualText(to: &result, target: target) }
         return result
+    }
+
+    // Controls that share a role and a label get the part of the window they sit in added to the label, so the planner
+    // can name the one it means: "Search · top right".
+    private func nameDuplicates(in result: inout AppWindow) {
+        guard let frame = try? bounds(result.window) else { return }
+        let named = result.controls.indices.filter { index in
+            let control = result.controls[index]
+            return !control.actions.isEmpty && !control.role.hasPrefix("AXMenu") && !control.label.hasSuffix(AppControl.unlabeledArea)
+        }
+        for indices in Dictionary(grouping: named, by: { result.controls[$0].role + "\n" + result.controls[$0].label }).values where indices.count > 1 {
+            var used: [String: Int] = [:]
+            for index in indices {
+                guard let place = try? bounds(result.elements[index]) else { continue }
+                let column = ["left", "center", "right"][min(2, max(0, Int((place.midX - frame.minX) / frame.width * 3)))]
+                let row = ["top", "middle", "bottom"][min(2, max(0, Int((place.midY - frame.minY) / frame.height * 3)))]
+                var part = row + " " + column
+                used[part, default: 0] += 1
+                if used[part]! > 1 { part += " \(used[part]!)" }
+                let control = result.controls[index], label = control.label + " · " + part
+                guard label.utf16.count <= 320 else { continue }
+                result.controls[index] = AppControl(role: control.role, label: label, actions: control.actions, state: control.state)
+            }
+        }
     }
 
     private func addVisualText(to result: inout AppWindow, target: String) async throws {
@@ -325,6 +387,20 @@ extension Desktop {
         }
     }
 
+    private func selectedRange(of field: AXUIElement) throws -> CFRange? {
+        guard let value = try attribute(field, kAXSelectedTextRangeAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var range = CFRange()
+        return AXValueGetValue(unsafeBitCast(value, to: AXValue.self), .cfRange, &range) ? range : nil
+    }
+
+    // Moves the caret to a place in a field's text, with nothing selected. Not every field takes it.
+    private func moveCaret(in field: AXUIElement, to location: Int) {
+        var caret = CFRange(location: location, length: 0)
+        if let place = AXValueCreate(.cfRange, &caret) {
+            _ = AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, place)
+        }
+    }
+
     private func perform(_ decision: AppDecision, on element: AXUIElement) throws {
         try Task.checkCancellation()
         switch decision.kind {
@@ -337,6 +413,24 @@ extension Desktop {
             guard let value = decision.value,
                   AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFString) == .success,
                   try attribute(element, kAXValueAttribute) as? String == value else {
+                throw MasterError("Could not verify the text change.")
+            }
+        case "add":
+            guard let value = decision.value, !value.isEmpty else { throw MasterError("Could not verify the text change.") }
+            let existing = try attribute(element, kAXValueAttribute) as? String ?? ""
+            // The person's own caret is kept. A field Bob has to focus first gets the text at its end.
+            if try attribute(element, kAXFocusedAttribute) as? Bool != true {
+                _ = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                moveCaret(in: element, to: existing.utf16.count)
+            } else if let selection = try selectedRange(of: element), selection.length > 0 {
+                moveCaret(in: element, to: selection.location + selection.length)
+            }
+            // Text is added, never put in the place of what is selected: the field has to show a bare caret first.
+            guard try existing.isEmpty || selectedRange(of: element)?.length == 0 else {
+                throw MasterError("Could not place the caret in the text. Click where the text should go and ask again.")
+            }
+            guard AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, value as CFString) == .success,
+                  (try attribute(element, kAXValueAttribute) as? String)?.contains(value) == true else {
                 throw MasterError("Could not verify the text change.")
             }
         case "select":
@@ -357,22 +451,24 @@ extension Desktop {
         guard let index = decision.index, snapshot.controls.indices.contains(index),
               snapshot.controls[index].actions.contains(decision.kind) else { throw MasterError("Invalid app action.") }
         let control = snapshot.controls[index], element = snapshot.elements[index]
-        guard snapshot.match(control, element: element) else { throw MasterError("Multiple controls match \(control.label). Please narrow the request.") }
         if decision.kind == "inspectMenu" {
             let next = try await observe(target, menu: element, visual: visual)
             guard next.menu != nil, CFEqual(snapshot.window, next.window) else { throw MasterError("The app menu changed.") }
             return (next, .init(kind: decision.kind, label: control.label, changed: true))
         }
-        let action = Step(kind: decision.kind, target: target, control: "\(control.role) · \(control.label)",
+        var action = Step(kind: decision.kind, target: target, control: "\(control.role) · \(control.label)",
                           value: decision.value, ifMissing: nil, goal: goal)
+        action.irreversible = decision.irreversible
+        if decision.kind == "set", try holdsText(element) { action.replaces = true }
         guard try await approve(action) else { throw CancellationError() }
         try Task.checkCancellation()
         let before = snapshot.menu != nil ? try await observe(target, visual: visual) : nil
         let current = try await observe(target, menu: snapshot.menu, visual: visual)
         guard CFEqual(snapshot.window, current.window), current.controls == snapshot.controls,
-              current.match(control, element: element) else {
+              current.holds(control, at: index, element: element) else {
             throw ObservationError.stale
         }
+        let shot = await picture(of: current.window, in: target)
         if control.label.hasSuffix(AppControl.unlabeledArea), decision.kind.hasSuffix("Key") {
             guard let text = try attribute(element, kAXValueAttribute) as? String, !text.isEmpty, goal.contains(text) else {
                 throw MasterError("Review the draft before sending. The text does not match your request.")
@@ -387,14 +483,18 @@ extension Desktop {
         } else {
             try perform(decision, on: element)
         }
-        let verified = ["select", "set"].contains(decision.kind)
+        let verified = ["select", "set", "add"].contains(decision.kind)
         for delay in [80, 170, 350, 600, 900] {
             try await Task.sleep(for: .milliseconds(delay))
             let next = try await observe(target, visual: visual)
-            let changed = verified || !CFEqual(current.window, next.window) || next.controls != (before ?? current).controls
+            var changed = verified || !CFEqual(current.window, next.window) || next.controls != (before ?? current).controls
+            // A window can show something new without changing its list of controls.
+            if !changed, let shot, let now = await picture(of: next.window, in: target) {
+                changed = Sight.difference(Sight.whole(shot), Sight.whole(now)) > Sight.noise
+            }
             if changed || delay == 900 {
                 var attempt = Interaction.Attempt(kind: decision.kind, label: control.label, changed: changed)
-                if decision.kind == "set", let value = decision.value, goal.contains(value) {
+                if ["set", "add"].contains(decision.kind), let value = decision.value, goal.contains(value) {
                     attempt.verifiedInput = value
                 }
                 if decision.kind == "press", let i = next.elements.firstIndex(where: { CFEqual($0, element) }),
@@ -405,6 +505,123 @@ extension Desktop {
             }
         }
         throw MasterError("Could not verify this action.")
+    }
+
+    // Where Jev sees `wanted` in the window. One answer lands on a neighbouring control too often, so Jev looks twice:
+    // at the whole window, then at a close-up of the place it named. The second look has to agree with the first.
+    private func locate(_ wanted: String, with sight: Sight, in window: AXUIElement, key: String,
+                        bridge: MasterBridge) async throws -> (frame: CGRect, cut: Sight.Box, closeUp: CGImage, box: Sight.Box) {
+        try bridge.prepare()
+        let frame = try bounds(window)
+        let shot = try await sight.picture(processID(window), frame)
+        let whole = Sight.whole(shot)
+        guard Sight.sides.contains(whole.width), Sight.sides.contains(whole.height) else {
+            throw MasterError("This window is too small or too narrow for Jev to look at.")
+        }
+        func ask(_ picture: CGImage, _ first: Sight.FirstLook?) async throws -> Sight.Place {
+            let image = Sight.png(picture).base64EncodedString()
+            let reply = try await bridge.request(.init(op: "locate", plannerKey: key, wanted: wanted, image: image, first: first))
+            guard let place = reply.place else { throw MasterError("No place returned.") }
+            return place
+        }
+        let rough = try await ask(whole, nil)
+        guard rough.seen else { throw MasterError("Jev does not see “\(wanted)” in this window.") }
+        let cut = Sight.cut(around: rough.box, in: frame.size)
+        let closeUp = Sight.closeUp(shot, cut)
+        let place = try await ask(closeUp, .init(box: rough.box, cut: cut, width: whole.width, height: whole.height))
+        guard place.seen else { throw MasterError("Jev is not sure where “\(wanted)” is. Nothing was pressed.") }
+        return (frame, cut, closeUp, place.box)
+    }
+
+    // Presses a control the app draws itself, at the place Jev finds for it in a picture of the window. The person sees
+    // the place ringed on the screen and confirms it first.
+    private func press(_ wanted: String, with sight: Sight, in snapshot: AppWindow, visual: Bool, goal: String, target: String,
+                       key: String, bridge: MasterBridge,
+                       approve: @MainActor (Step) async throws -> Bool) async throws -> (AppWindow, Interaction.Attempt) {
+        let window = snapshot.window
+        let (frame, cut, seen, box) = try await locate(wanted, with: sight, in: window, key: key, bridge: bridge)
+        let spot = box.rect(in: frame)
+        let action = Step(kind: "click", target: target, control: "Sight · \(wanted)", value: nil, ifMissing: nil, goal: goal)
+        func confirmed() async throws -> Bool {
+            sight.mark(spot)
+            defer { sight.mark(nil) }
+            return try await approve(action)
+        }
+        guard try await confirmed() else { throw CancellationError() }
+        try Task.checkCancellation()
+        // The window and the place in it have to be as they were when Jev looked.
+        let current = try await observe(target, visual: visual)
+        guard CFEqual(window, current.window), current.controls == snapshot.controls, try bounds(window) == frame else {
+            throw ObservationError.stale
+        }
+        let before = try await sight.picture(processID(window), frame)
+        guard Sight.difference(seen, Sight.closeUp(before, cut)) <= Sight.moved else { throw ObservationError.stale }
+        try sendInput("click", window: window, element: window, visual: VisualLabel(text: wanted, frame: spot))
+        for delay in [80, 170, 350, 600, 900] {
+            try await Task.sleep(for: .milliseconds(delay))
+            let next = try await observe(target, visual: visual)
+            var changed = !CFEqual(window, next.window) || next.controls != current.controls
+            if !changed { changed = try await Sight.changed(before, sight.picture(processID(window), bounds(window)), near: cut) }
+            if changed || delay == 900 { return (next, .init(kind: "click", label: wanted, changed: changed)) }
+        }
+        throw MasterError("Could not verify this action.")
+    }
+
+    // A picture of a window for the planner, or nil where Bob takes none: a browser, a planner that reads no pictures,
+    // or a Mac that has not allowed Bob to take pictures of windows.
+    private func picture(of window: AXUIElement, in target: String) async -> CGImage? {
+        guard pictures, !Step.Browser.supports(target), CGPreflightScreenCaptureAccess(),
+              let pid = try? processID(window), let frame = try? bounds(window) else { return nil }
+        return try? await VisualLabel.capture(pid: pid, frame: frame)
+    }
+
+    // The text a window shows, for a later step in another app: what its controls hold, or what a picture of it reads.
+    private func collectText(_ window: AXUIElement, in target: String) async throws -> String {
+        var lines: [String] = [], seen = Set<String>(), queue = [window], index = 0
+        let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(3))
+        func keep(_ text: String?) {
+            guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text.utf16.count <= 2000,
+                  !AppControl.sensitive([text]), seen.insert(text).inserted else { return }
+            lines.append(text)
+        }
+        while index < queue.count, index < 3000, lines.count < 400, clock.now < deadline {
+            try Task.checkCancellation()
+            let item = queue[index]
+            index += 1
+            if index.isMultiple(of: 8) { await Task.yield() }
+            guard let role = try attribute(item, kAXRoleAttribute) as? String, role != "AXSecureTextField",
+                  try attribute(item, kAXSubroleAttribute) as? String != "AXSecureTextField" else { continue }
+            // What a field named as a password or a key holds is never taken along.
+            if ["AXTextField", "AXTextArea"].contains(role), AppControl.sensitive(try names(item, role: role)) { continue }
+            if ["AXStaticText", "AXTextField", "AXTextArea", "AXCell", "AXLink", "AXHeading"].contains(role) {
+                keep(try attribute(item, kAXValueAttribute) as? String)
+                if role == "AXLink" {
+                    keep(try attribute(item, kAXTitleAttribute) as? String)
+                    keep((try attribute(item, kAXURLAttribute) as? URL)?.absoluteString)
+                }
+            }
+            if let children = try attribute(item, kAXVisibleChildrenAttribute) as? [AXUIElement] ?? attribute(item, kAXChildrenAttribute) as? [AXUIElement] {
+                queue.append(contentsOf: children.prefix(3000 - queue.count))
+            }
+        }
+        if lines.joined().count < 20, let shot = await picture(of: window, in: target), let frame = try? bounds(window) {
+            for label in try VisualLabel.recognize(shot, window: frame) { keep(label.text) }
+        }
+        guard !lines.isEmpty else { throw MasterError("This window shows no text Bob can read.") }
+        return Self.held(lines, separator: "\n").text
+    }
+
+    // The text Bob holds for the planner: as many whole entries as fit, and how many those are. The helper takes 6,000
+    // units and counts them as JavaScript does, in UTF-16.
+    nonisolated static func held(_ entries: [String], separator: String) -> (text: String, count: Int) {
+        var text = "", count = 0
+        for entry in entries {
+            let longer = count == 0 ? entry : text + separator + entry
+            guard longer.utf16.count <= 6000 else { break }
+            text = longer
+            count += 1
+        }
+        return (text, count)
     }
 
     func readWindow(_ target: String, approve: @MainActor (Step) async -> Bool) async throws -> String {
@@ -423,8 +640,9 @@ extension Desktop {
     private func learn(_ task: Step, route: [RouteAction], inputs: Set<String>) -> Step {
         var learned = task
         learned.route = nil
+        // A place read off a picture of the window is found anew each time.
         guard !route.isEmpty, inputs.count <= 1, !route.contains(where: {
-            $0.role == "VisibleText" || $0.label.hasSuffix(AppControl.unlabeledArea)
+            ["VisibleText", "Sight"].contains($0.role) || $0.label.hasSuffix(AppControl.unlabeledArea)
         }) else { return learned }
         if let value = inputs.first {
             guard !value.isEmpty, task.goal?.contains(value) == true else { return learned }
@@ -434,8 +652,13 @@ extension Desktop {
         return learned
     }
 
-    func operate(_ task: Step, config: MasterConfig?, history: [MasterRequest.Message], bridge: MasterBridge,
-                 approve: @MainActor (Step) async -> Bool, progress: (String) -> Void) async throws -> (String, Step) {
+    // `holding` is text Bob collected earlier, `before` what it already did for this request and `after` what it does
+    // next elsewhere. `hold` keeps text this window gives for a later step, and `decided` records each decision for
+    // the flow view.
+    func operate(_ task: Step, config: MasterConfig?, history: [MasterRequest.Message], holding: String? = nil, before: [String] = [],
+                 after: [String] = [], bridge: MasterBridge, approve: @MainActor (Step) async -> Bool, hold: @MainActor (String) -> Void = { _ in },
+                 decided: @MainActor (String, String, Date) -> Void = { _, _, _ in },
+                 progress: (String) -> Void) async throws -> (String, Step) {
         guard let goal = task.goal, let key = config?.plannerKey, let planner = config?.planner else {
             throw MasterError("Choose a planning model in Settings → Bob Master.")
         }
@@ -452,8 +675,22 @@ extension Desktop {
         let initialLabels = Set(snapshot.controls.map(\.label))
         var completed: [Interaction.Attempt] = [], route: [RouteAction] = []
         var inputs = Set<String>(), replay = task.route ?? []
+        // The text Bob holds for the planner: what it came with, or what it collected in this window.
+        var held = holding ?? ""
         let appName = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target)?.deletingPathExtension().lastPathComponent
         var visual = false, refreshed = false
+        // Jev never gets a picture of a browser window.
+        let looks = sight != nil && !Step.Browser.supports(target)
+        // The person's answer counts only while Bob may still work in the app with the same models.
+        func confirm(_ action: Step) async throws -> Bool {
+            guard await approve(action) else { return false }
+            let latest = try await bridge.request(.init(op: "config")).config
+            guard latest?.permits(target) == true, latest?.plannerKey == key else {
+                throw MasterError("App access or planner changed. Stopped before acting.")
+            }
+            try bridge.prepare()
+            return true
+        }
         while true {
             if try await checkpoint() {
                 snapshot = try await observe(target, visual: visual)
@@ -468,17 +705,34 @@ extension Desktop {
             } else {
                 replay.removeAll()
                 progress("Checking \(target) · \(snapshot.controls.count) controls…")
-                let interaction = Interaction(visual: visual, appName: appName, target: target, goal: goal, plannerKey: key, history: history,
+                let began = Date()
+                var interaction = Interaction(visual: visual, sight: looks ? true : nil, appName: appName, target: target, goal: goal,
+                                              plannerKey: key, history: history,
                                               controls: snapshot.controls, completed: completed, replayed: route == task.route,
-                                              newVisibleText: snapshot.controls.filter {
+                                              newVisibleText: Array(snapshot.controls.filter {
                                                   $0.role == "AXStaticText" && !initialLabels.contains($0.label)
-                                              }.map(\.label))
+                                              }.map(\.label).prefix(120)))
+                let shot = await picture(of: snapshot.window, in: target)
+                interaction.image = shot.map { Sight.jpeg(Sight.whole($0)).base64EncodedString() }
+                interaction.holding = held.isEmpty ? nil : held
+                // The helper counts in UTF-16 units.
+                interaction.before = before.isEmpty ? nil : before.suffix(16).map { String(decoding: $0.utf16.prefix(600), as: UTF16.self) }
+                interaction.after = after.isEmpty ? nil : after.prefix(16).map { String(decoding: $0.utf16.prefix(600), as: UTF16.self) }
                 let response = try await bridge.request(.init(op: "interact", interaction: interaction))
+                // The next decision finds its worker and its connection ready.
+                try bridge.prepare()
+                if let choice = response.decision {
+                    let what = [choice.kind, choice.index.flatMap { snapshot.controls.indices.contains($0) ? snapshot.controls[$0].label : nil },
+                                choice.value.map { "“" + $0.prefix(80) + "”" }].compactMap { $0 }.joined(separator: " · ")
+                    decided(what, "\(planner) · \(snapshot.controls.count) controls · \(shot == nil ? "no picture" : "with a picture")", began)
+                }
                 if try await checkpoint() {
                     snapshot = try await observe(target, visual: visual)
                     continue
                 }
-                guard let choice = response.decision else { throw MasterError("No action returned.") }
+                guard var choice = response.decision else { throw MasterError("No action returned.") }
+                // Every action the planner chose carries its mark, so the route Bob keeps says where to ask again.
+                choice.irreversible = choice.irreversible ?? false
                 decision = choice
             }
             if decision.kind == "done", let reply = decision.reply {
@@ -498,22 +752,33 @@ extension Desktop {
                 continue
             }
             if decision.kind == "blocked", let reply = decision.reply { throw MasterError(reply) }
-            guard completed.count < 8, let index = decision.index, snapshot.controls.indices.contains(index) else {
-                throw MasterError("Stopped before an invalid or excess action.")
+            let invalid = MasterError("Stopped before an invalid or excess action.")
+            guard completed.count < 8 else { throw invalid }
+            if decision.kind == "collect" {
+                // The text of a web page is read by the page reader, under its own rules.
+                guard !Step.Browser.supports(target) else {
+                    throw MasterError("Bob does not take text out of a browser window here. Ask it to read the page instead.")
+                }
+                progress("Reading this window…")
+                held = try await collectText(snapshot.window, in: target)
+                hold(held)
+                completed.append(.init(kind: "collect", label: "Window text", changed: true))
+                continue
             }
-            let control = snapshot.controls[index]
-            progress("\(decision.kind.capitalized) · \(control.label)")
-            try bridge.prepare()
-            let next: AppWindow, attempt: Interaction.Attempt
+            let control: AppControl, next: AppWindow, attempt: Interaction.Attempt
             do {
-                (next, attempt) = try await apply(decision, in: snapshot, visual: visual, goal: goal, target: target) { action in
-                    guard await approve(action) else { return false }
-                    let latest = try await bridge.request(.init(op: "config")).config
-                    guard latest?.permits(target) == true, latest?.plannerKey == key else {
-                        throw MasterError("App access or planner changed. Stopped before acting.")
-                    }
+                if decision.kind == "find" {
+                    guard looks, let sight, let wanted = decision.value else { throw invalid }
+                    control = .init(role: "Sight", label: wanted, actions: [], state: nil)
+                    progress("Looking for \(wanted)…")
+                    (next, attempt) = try await press(wanted, with: sight, in: snapshot, visual: visual, goal: goal, target: target,
+                                                      key: key, bridge: bridge, approve: confirm)
+                } else {
+                    guard let index = decision.index, snapshot.controls.indices.contains(index) else { throw invalid }
+                    control = snapshot.controls[index]
+                    progress("\(decision.kind.capitalized) · \(control.label)")
                     try bridge.prepare()
-                    return true
+                    (next, attempt) = try await apply(decision, in: snapshot, visual: visual, goal: goal, target: target, approve: confirm)
                 }
             } catch ObservationError.stale where !refreshed {
                 refreshed = true
@@ -522,8 +787,12 @@ extension Desktop {
                 snapshot = try await observe(target, visual: visual)
                 continue
             }
-            guard attempt.changed else { throw MasterError("No change after \(control.label). Check the app before retrying.") }
-            route.append(.init(kind: decision.kind, role: control.role, label: control.label, state: control.state))
+            // The planner sees that nothing changed and may choose another way, once.
+            guard attempt.changed || completed.last?.changed != false else {
+                throw MasterError("No change after \(control.label). Check the app before retrying.")
+            }
+            route.append(.init(kind: decision.kind, role: control.role, label: control.label, state: control.state,
+                               irreversible: decision.irreversible))
             if let value = decision.value { inputs.insert(value) }
             completed.append(attempt)
             snapshot = next

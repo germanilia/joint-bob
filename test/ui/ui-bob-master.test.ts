@@ -65,12 +65,21 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
     await panel.locator(`#master-${role}-reasoning`).selectOption("high");
   }
   await panel.locator("#master-show").selectOption("ctrl+shift+b");
+  // Listening through OpenAI asks for one of the saved OpenAI keys and says where the voice goes.
+  assert.equal(await panel.locator("#master-voice-secret").isVisible(), false);
+  await panel.locator("#master-voice").selectOption("openai-live");
+  await panel.locator("#master-voice-secret").waitFor();
+  await panel.locator("#master-voice-hint").getByText(/sends the microphone to OpenAI/).waitFor();
   await panel.locator("#master-voice").selectOption("off");
+  assert.equal(await panel.locator("#master-voice-secret").isVisible(), false);
   assert.equal(await panel.locator("#master-all-apps").isChecked(), true);
   assert.equal(await panel.locator("#master-allowed-apps").isVisible(), false);
   await panel.locator("#master-all-apps").uncheck();
   await panel.locator("#master-allowed-apps").fill("com.example.test");
   await panel.locator("#master-read-inbox").check();
+  // Letting Jev look at a window is off until the person turns it on.
+  assert.equal(await panel.locator("#master-sight").isChecked(), false);
+  await panel.locator("#master-sight").check();
   await panel.getByRole("button", { name: "Add example" }).click();
   await panel.getByRole("button", { name: "Save settings" }).click();
   await panel.getByRole("status").getByText(/^Saved/).waitFor();
@@ -100,6 +109,7 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
   assert.equal(await panel.locator("#master-all-apps").isChecked(), false);
   assert.equal(await panel.locator("#master-allowed-apps").inputValue(), "com.example.test");
   assert.equal(await panel.locator("#master-read-inbox").isChecked(), true);
+  assert.equal(await panel.locator("#master-sight").isChecked(), true);
   assert.equal(JSON.parse(await panel.locator("#master-workflows").inputValue())[0].name, "Start my day");
   assert.equal(await panel.locator("#master-planner-source").inputValue(), `connection:${connection}`);
   assert.equal(await panel.locator("#master-decision-source").inputValue(), `pool:${pool}`);

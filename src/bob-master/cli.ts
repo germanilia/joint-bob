@@ -7,9 +7,12 @@ import { z } from "zod";
 import { resolveDataDirectory } from "../data-directory.js";
 import { decideInteraction, interactionSchema, plannerKey } from "./interaction.js";
 import { bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, historySchema, masterSettings, masterStepsSchema, menuSchema, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings } from "./core.js";
-import { goneOn } from "./driver.js";
+import { goneOn, locate } from "./driver.js";
+import { randomUUID } from "node:crypto";
 
 const appLabel = z.string().min(1).max(160);
+const share = z.number().min(0).max(1);
+const boxSchema = z.strictObject({ left: share, top: share, right: share, bottom: share });
 const inputSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("config") }),
   z.strictObject({ op: z.literal("navigate"), steps: masterStepsSchema.length(1) }),
@@ -21,10 +24,16 @@ const inputSchema = z.discriminatedUnion("op", [
     linkTitles: z.array(z.string().min(1).max(500)).max(120).optional(),
     page: z.array(z.string().min(1).max(500)).min(1).max(120), plannerKey: z.string().length(64) }),
   z.strictObject({ op: z.literal("interact"), interaction: interactionSchema }),
+  // A picture of the window Bob works in, a PNG in base64, and the control to find in it. A close-up comes with the
+  // first look's place, the part of the whole picture it shows, and the whole picture's size.
+  z.strictObject({ op: z.literal("locate"), wanted: z.string().trim().min(1).max(160), image: z.string().min(1).max(12_000_000),
+    plannerKey: z.string().length(64),
+    first: z.strictObject({ box: boxSchema, cut: boxSchema, width: z.int().min(280).max(1568), height: z.int().min(280).max(1568) }).optional() }),
   z.strictObject({ op: z.literal("plan"), apps: desktopAppsSchema.optional(), lastApp: bundleId.optional(), text: z.string().trim().min(1).max(6000), history: historySchema.optional(), lastBrowser: browserStepSchema.optional(),
     probe: z.boolean().optional(), menu: menuSchema.optional(), front: appLabel.optional(), ahead: z.boolean().optional(),
     rest: z.string().trim().min(1).max(600).optional(),
-    named: z.array(appLabel).max(40).optional(), systemApps: z.array(z.strictObject({ name: appLabel, id: bundleId.optional() })).max(200).optional() }),
+    named: z.array(appLabel).max(40).optional(), systemApps: z.array(z.strictObject({ name: appLabel, id: bundleId.optional() })).max(200).optional(),
+    open: desktopAppsSchema.optional() }),
   z.strictObject({ op: z.literal("remember"), text: z.string().trim().min(1).max(160), steps: masterStepsSchema }),
 ]);
 
@@ -38,7 +47,8 @@ function loadEnvironment() {
 // shows when the request itself reaches the same step.
 async function warm() {
   loadEnvironment();
-  await import("./providers.js");
+  const { warmPlanner } = await import("./providers.js");
+  warmPlanner(masterSettings().planner);
 }
 if (process.argv.includes("--warm")) void warm().catch(() => undefined);
 
@@ -46,9 +56,9 @@ const stop = new AbortController();
 const streamFlag = process.argv.indexOf("--stream");
 const streamId = streamFlag < 0 ? undefined : z.uuid().parse(process.argv[streamFlag + 1]);
 let signal = stop.signal;
-function frame(data: object) {
+function frame(data: object, written?: () => void) {
   const json = JSON.stringify(data);
-  process.stdout.write(streamId ? `BOB_MASTER ${streamId} ${json}\n` : json);
+  process.stdout.write(streamId ? `BOB_MASTER ${streamId} ${json}\n` : json, written);
 }
 process.once("SIGTERM", () => stop.abort());
 
@@ -70,10 +80,12 @@ async function run() {
     saveMasterSettings(masterSettingsSchema.parse(settings));
   }
   const { voice, language, speak, readInbox, shortcuts, allowAllApps, allowedApps } = settings;
+  const jev = settings.decision.provider === "jev";
   const config = { voice, language, speak, readInbox, shortcuts, allowAllApps, allowedApps,
     planner: settings.planner.model ? settings.planner.provider + " · " + settings.planner.model : undefined,
     verifier: settings.decision.provider === "local" ? undefined : [settings.decision.provider, settings.decision.model].filter(Boolean).join(" · "),
-    jev: settings.decision.provider === "jev", plannerKey: plannerKey(settings) };
+    // Only Jev reads pictures to find a place in them. A Realtime planner reads a picture of the window with each decision.
+    jev, sight: jev && settings.sight, pictures: settings.planner.provider === "openai-realtime", plannerKey: plannerKey(settings) };
   if (input.op === "config" || input.op === "allowApp") return { config };
   if (input.op === "remember") {
     saveMasterSettings(rememberMasterWorkflow(settings, input.text, input.steps));
@@ -104,8 +116,17 @@ async function run() {
     return z.strictObject({ reply: z.string().trim().min(1).max(2000), linkIndices: z.array(z.int().nonnegative()).max(120).optional() }).parse(answer);
   }
   if (input.op === "interact") return { decision: await decideInteraction(settings, input.interaction, undefined, signal) };
+  if (input.op === "locate") {
+    if (!config.sight) throw new Error("Looking at windows is off. Turn it on in Settings → Bob Master.");
+    if (input.plannerKey !== config.plannerKey) throw new Error("Planner changed. Ask again before sharing a picture of the window.");
+    const { askSight } = await import("./providers.js");
+    // A new name for each picture, so no word of the request can stand for it by accident.
+    const place = await locate(input.wanted, randomUUID(),
+      (state, questions, picture) => askSight(settings.decision, state, questions, picture, input.image, signal), input.first);
+    return { place };
+  }
   const route: string[] = [];
-  const mac = { front: input.front, named: input.named, systemApps: input.systemApps, ahead: input.ahead, rules: input.probe && !input.ahead };
+  const mac = { front: input.front, named: input.named, systemApps: input.systemApps, open: input.open, ahead: input.ahead, rules: input.probe && !input.ahead };
   // A probe asks while the person may still be speaking. The built-in rules answer it, and Jev when the probe is one
   // that can wait a moment, so it never waits for a language model.
   if (input.probe) {
@@ -142,10 +163,24 @@ async function run() {
   return { ...plan, route, config };
 }
 
-try {
-  frame(await run());
-} catch (error) {
-  frame({ error: signal.aborted && !stop.signal.aborted
-    ? "The model took too long to answer. Try again or choose a different model."
-    : error instanceof Error ? error.message : "Bob Master could not process the request." });
+// The Mac app pipes the microphone to this process for as long as it listens.
+async function ears() {
+  loadEnvironment();
+  const settings = masterSettings();
+  if (settings.voice !== "openai-live" || !settings.voiceSecretAccountId) throw new Error("Listening through OpenAI is off. Choose it in Settings → Bob Master.");
+  const { listen } = await import("./ears.js");
+  await listen(settings.voiceSecretAccountId, process.stdin, frame);
+  return { ears: "closed" };
 }
+
+let answer: object;
+try {
+  answer = process.argv.includes("--ears") ? await ears() : await run();
+} catch (error) {
+  answer = { error: signal.aborted && !stop.signal.aborted
+    ? "The model took too long to answer. Try again or choose a different model."
+    : error instanceof Error ? error.message : "Bob Master could not process the request." };
+}
+// The answer is the last thing this process does. A connection opened ahead that the request never used would
+// otherwise keep the process, and its session with the model, open.
+frame(answer, () => process.exit());
