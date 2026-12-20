@@ -272,8 +272,8 @@ struct MasterError: LocalizedError {
         if rulesOnly { (ready, rulesWorker) = (rulesWorker, nil) }
         else if ["plan", "interact", "config", "locate"].contains(value.op) { (ready, modelWorker) = (modelWorker, nil) }
         let worker = try ready.flatMap { $0.process.isRunning ? $0 : nil } ?? start()
-        // The request that follows a probe finds its worker ready, and so does the one that follows a look at a window.
-        if value.probe == true || value.op == "locate" { try prepare() }
+        // Open the next connection while this decision is in flight. The next window is read only after the action.
+        if value.probe == true || value.op == "locate" || value.op == "interact" { try prepare() }
         let process = worker.process, input = worker.input, output = worker.output, prefix = worker.prefix
         let encoded = try JSONEncoder().encode(value)
         return try await withTaskCancellationHandler {

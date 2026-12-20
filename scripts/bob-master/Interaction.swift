@@ -101,6 +101,13 @@ struct AppControl: Encodable, Equatable {
     let actions: [String]
     let state: String?
 
+    // Native controls may advertise a search field only by its subrole, even under AXStaticText.
+    static func effectiveRole(_ role: String, subrole: String?) -> String {
+        if role == "AXSecureTextField" || subrole == "AXSecureTextField" { return "AXSecureTextField" }
+        return subrole == "AXSearchField" ? "AXSearchField" : role
+    }
+
+    static let fields = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
     static let unlabeledArea = "Unlabeled text area"
     // The most controls of one window that go to the planner.
     static let most = 160
@@ -205,6 +212,7 @@ struct Interaction: Encodable {
         let kind, label: String
         let changed: Bool
         var newLabel: String? = nil
+        var closedWindow: String? = nil
         var verifiedInput: String? = nil
         var appeared: [String]? = nil
 
@@ -246,6 +254,8 @@ struct Interaction: Encodable {
         }
     }
     var repeatedTest: Bool? = nil
+    var guidance: Bool? = nil
+    var focus: Int? = nil
     let target, goal, plannerKey: String
     let history: [MasterRequest.Message]
     let controls: [AppControl]
@@ -257,6 +267,7 @@ struct Interaction: Encodable {
     // Text Bob holds from earlier, such as the links of a page, and what Bob already did for this request.
     var holding: String? = nil
     var before: [String]? = nil
+    var searched: String? = nil
     // What Bob does for this request after the work in this window, in other places.
     var after: [String]? = nil
     // The site of the web page the controls are on, when the window is a browser's.
@@ -283,6 +294,7 @@ private struct AppWindow {
     var controls: [AppControl] = []
     var elements: [AXUIElement] = []
     var menu: AXUIElement?
+    var windows: [AXUIElement] = []
     var labels: [VisualLabel] = []
     var visualAllowed = true
     var excluded: [CGRect] = []
@@ -290,6 +302,10 @@ private struct AppWindow {
     var page: URL?
     // Everything that page holds, also what the list leaves out: an action often shows far from where it was taken.
     var whole: [AppControl] = []
+
+    func canRaise(_ other: AXUIElement) -> Bool {
+        controls.indices.contains { controls[$0].actions.contains("raise") && CFEqual(elements[$0], other) }
+    }
 
     func visualLabel(_ index: Int) -> VisualLabel? {
         let offset = index - (controls.count - labels.count)
@@ -313,7 +329,7 @@ extension Desktop {
     private func names(_ item: AXUIElement, role: String) throws -> [String] {
         var labels = try [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXIdentifierAttribute]
             .compactMap { try attribute(item, $0, optionalName: true) as? String }.filter { !$0.isEmpty }
-        if ["AXTextField", "AXTextArea", "AXComboBox"].contains(role),
+        if AppControl.fields.contains(role),
            let title = try attribute(item, kAXTitleUIElementAttribute), CFGetTypeID(title) == AXUIElementGetTypeID() {
             let linked = unsafeBitCast(title, to: AXUIElement.self)
             // AppKit may expose a linked title cell as AXUnknown instead of AXStaticText.
@@ -331,6 +347,7 @@ extension Desktop {
     // from says what is chosen.
     private func describe(_ item: AXUIElement, role: String, section: String? = nil, page: Bool = false) throws -> AppControl? {
         var labels = try names(item, role: role)
+        if role == "AXSearchField", labels.isEmpty { labels.append("Search") }
         if role == "AXStaticText", let text = try attribute(item, kAXValueAttribute) as? String, !text.isEmpty {
             labels.insert(text, at: 0)
         }
@@ -338,7 +355,11 @@ extension Desktop {
         if page { labels.removeAll { $0.allSatisfy(\.isWhitespace) } }
         let unlabeled = (role == "AXTextArea" || page && ["AXTextField", "AXComboBox"].contains(role)) && labels.isEmpty
         if unlabeled { labels.append(AppControl.unlabeledArea) }
-        guard var label = labels.first, !AppControl.sensitive(labels) else { return nil }
+        guard var label = labels.first else { return nil }
+        if AppControl.sensitive(labels) {
+            // A search field can have a private internal identifier. Only its role and location are safe to show.
+            return role == "AXSearchField" ? AppControl(role: role, label: "Search", actions: [], state: nil) : nil
+        }
         var actions: [String] = []
         var state: String?
         if try attribute(item, kAXEnabledAttribute) as? Bool != false {
@@ -348,7 +369,7 @@ extension Desktop {
                 // A browser offers its own menu on every part of a page.
                 if page { actions.removeAll { $0 == "showMenu" } }
             }
-            if ["AXTextField", "AXTextArea", "AXComboBox"].contains(role), writable(item, kAXValueAttribute) {
+            if AppControl.fields.contains(role), writable(item, kAXValueAttribute) {
                 if try !unlabeled || attribute(item, kAXValueAttribute) as? String == "" {
                     actions.append("set")
                 }
@@ -356,7 +377,7 @@ extension Desktop {
                 if writable(item, kAXSelectedTextAttribute) { actions.append("add") }
             }
             if role == "AXDateTimeArea", writable(item, kAXValueAttribute) { actions.append("set") }
-            if ["AXTextField", "AXTextArea", "AXComboBox", "AXList", "AXTable", "AXOutline"].contains(role),
+            if ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXList", "AXTable", "AXOutline"].contains(role),
                try attribute(item, kAXFocusedAttribute) as? Bool == true {
                 actions += ["returnKey", "tabKey", "downKey", "upKey"]
             }
@@ -368,6 +389,13 @@ extension Desktop {
         } else { state = "disabled" }
         if ["AXCheckBox", "AXRadioButton", "AXSlider"].contains(role),
            let number = try attribute(item, kAXValueAttribute) as? NSNumber { state = number.stringValue }
+        // A search with no matches can leave just the table. Count its rows without reading their contents.
+        if !page, role == "AXTable", state == nil {
+            var rows = 0
+            if AXUIElementGetAttributeValueCount(item, kAXRowsAttribute as CFString, &rows) == .success {
+                state = rows == 1 ? "1 row" : "\(rows) rows"
+            }
+        }
         // A date or time area says what it holds, the way Bob writes a date into it.
         if role == "AXDateTimeArea", state != "disabled", let held = try attribute(item, kAXValueAttribute) as? Date {
             state = AppControl.shown(held, parts: (try attribute(item, "AXDateTimeComponents") as? NSNumber)?.intValue)
@@ -375,7 +403,7 @@ extension Desktop {
         if page, role == "AXPopUpButton", let chosen = try attribute(item, kAXValueAttribute) as? String, !chosen.isEmpty {
             state = String(decoding: chosen.utf16.prefix(80), as: UTF16.self)
         }
-        guard !actions.isEmpty || state != nil || role == "AXStaticText" || role == "AXWindow" else { return nil }
+        guard !actions.isEmpty || state != nil || role == "AXStaticText" || role == "AXWindow" || role == "AXSearchField" else { return nil }
         if let section, !actions.isEmpty, section != label { label = "\(section) → \(label)" }
         if label.utf16.count > 320 {
             guard actions.isEmpty else { return nil }
@@ -496,24 +524,25 @@ extension Desktop {
             let (item, section) = queue[index]
             index += 1
             if index.isMultiple(of: 8) { await Task.yield() }
-            guard let role = try attribute(item, kAXRoleAttribute) as? String,
+            guard let raw = try attribute(item, kAXRoleAttribute) as? String,
                   try attribute(item, "AXHidden") as? Bool != true else { continue }
             // A browser's page is read after the browser's own controls, in the order of the page. An app that draws
             // its own window with a web engine is read like any other.
-            if role == "AXWebArea", browser { continue }
+            if raw == "AXWebArea", browser { continue }
             // A button cannot be a secure field. Some native buttons return AXError.failure for their subrole,
             // which otherwise makes the entire window unreadable. Keep the strict check for fields.
-            if try role == "AXSecureTextField" || (role != "AXButton" && attribute(item, kAXSubroleAttribute) as? String == "AXSecureTextField") {
+            let role = AppControl.effectiveRole(raw, subrole: raw == "AXButton" ? nil : try attribute(item, kAXSubroleAttribute) as? String)
+            if role == "AXSecureTextField" {
                 // Past the list Bob looks only for fields it may type in, and a password field is never one.
                 if full, !visual { continue }
                 throw PasswordRequired(field: item)
             }
             if browser && ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXLink"].contains(role) { continue }
-            if visual && ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) {
+            if visual && AppControl.fields.contains(role) {
                 result.excluded.append(try bounds(item))
             }
             let nativeButton = ["AXButton", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXCheckBox", "AXRadioButton"].contains(role)
-            let field = ["AXTextField", "AXTextArea", "AXComboBox"].contains(role)
+            let field = AppControl.fields.contains(role)
             if !full || field, !browser || nativeButton, let control = try describe(item, role: role, section: section) {
                 if !full {
                     result.controls.append(control)
@@ -536,7 +565,7 @@ extension Desktop {
             }
         }
         if browser, let area = try pageArea(in: window) { try await readPage(area, into: &result) }
-        if !browser { try otherWindows(of: window, into: &result) }
+        if !browser { try otherWindows(of: window, into: &result, at: menuItems) }
         nameDuplicates(in: &result)
         if visual { try await addVisualText(to: &result, target: target) }
         return result
@@ -544,32 +573,37 @@ extension Desktop {
 
     // The app's other windows, by their titles. Bob reads the window that has the keyboard, and what a request needs
     // may be in another one: the calendar behind a small window of reminders, a draft beside the list of mail.
-    private func otherWindows(of window: AXUIElement, into result: inout AppWindow) throws {
+    // Keep the window choices together near the top. Inserting them after the scan leaves the same room for fields.
+    private func otherWindows(of window: AXUIElement, into result: inout AppWindow, at start: Int) throws {
+        var position = start
         let app = AXUIElementCreateApplication(try processID(window))
-        for other in (try attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).prefix(12) where !CFEqual(other, window) {
+        guard let windows = try attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { return }
+        result.windows = windows
+        for other in windows.prefix(12) where !CFEqual(other, window) {
             guard try attribute(other, kAXMinimizedAttribute) as? Bool != true,
                   let title = try attribute(other, kAXTitleAttribute, optionalName: true) as? String, !title.isEmpty,
                   !AppControl.sensitive([title]) else { continue }
-            result.controls.append(.init(role: "AXWindow", label: AppControl.otherWindow + String(decoding: title.utf16.prefix(200), as: UTF16.self),
-                                         actions: ["raise"], state: nil))
-            result.elements.append(other)
+            result.controls.insert(.init(role: "AXWindow", label: AppControl.otherWindow + String(decoding: title.utf16.prefix(200), as: UTF16.self),
+                                         actions: ["raise"], state: nil), at: position)
+            result.elements.insert(other, at: position)
+            position += 1
         }
     }
 
     // Where work in an app begins. A window that came up by itself, such as a list of reminders, can hold the keyboard
     // while the person's work is in the app's main window. Bob begins in the main window, unless the window with the
     // keyboard asks for an answer, as a dialog does, or the person is typing in it.
-    func beginInMainWindow(_ target: String) async throws {
+    private func focusWorkWindow(_ target: String, returningTo source: AXUIElement? = nil) async throws {
         let app = AXUIElementCreateApplication(try processID(window(for: target)))
         func element(_ name: String) throws -> AXUIElement? {
             guard let found = try attribute(app, name), CFGetTypeID(found) == AXUIElementGetTypeID() else { return nil }
             return unsafeBitCast(found, to: AXUIElement.self)
         }
-        guard let key = try element(kAXFocusedWindowAttribute), let main = try element(kAXMainWindowAttribute), !CFEqual(key, main),
+        guard let key = try element(kAXFocusedWindowAttribute), let main = try source ?? element(kAXMainWindowAttribute), !CFEqual(key, main),
               try attribute(key, kAXModalAttribute) as? Bool != true,
               try !["AXDialog", "AXSystemDialog", "AXSheet"].contains(attribute(key, kAXSubroleAttribute) as? String ?? "") else { return }
-        if let typing = try element(kAXFocusedUIElementAttribute),
-           try ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(attribute(typing, kAXRoleAttribute) as? String ?? "") { return }
+        if let typing = try element(kAXFocusedUIElementAttribute), let role = try attribute(typing, kAXRoleAttribute) as? String,
+           try AppControl.fields.contains(role) || (role == "AXStaticText" && attribute(typing, kAXSubroleAttribute) as? String == "AXSearchField") { return }
         guard AXUIElementPerformAction(main, kAXRaiseAction as CFString) == .success else { return }
         _ = try await settles(page: true) { try element(kAXFocusedWindowAttribute).map { CFEqual($0, main) } == true }
     }
@@ -625,6 +659,21 @@ extension Desktop {
         let place: PagePlace
         // Text or a picture that nothing can be done to: it says what the controls around it are about.
         let plain: Bool
+    }
+
+    // A guide may describe a control, never act on it. Use its current position, only in the original window.
+    private func guidanceTarget(_ index: Int?, in snapshot: AppWindow, target: String) throws -> CGRect? {
+        let current = try window(for: target)
+        guard CFEqual(current, snapshot.window), try processID(current) == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+            throw ObservationError.stale
+        }
+        guard let index else { return nil }
+        guard snapshot.elements.indices.contains(index), !snapshot.controls[index].actions.contains("raise"),
+              let rect = frame(snapshot.elements[index]), !rect.isEmpty,
+              snapshot.controls[index].role == "AXMenuBarItem" || frame(current)?.contains(CGPoint(x: rect.midX, y: rect.midY)) == true else {
+            throw MasterError("That control is no longer visible. Ask again with it in view.")
+        }
+        return rect
     }
 
     // Where a control is on the screen, also when it is cut down to a line.
@@ -772,9 +821,10 @@ extension Desktop {
         guard let frame = try? bounds(result.window) else { return }
         let named = result.controls.indices.filter { index in
             let control = result.controls[index]
-            return !control.actions.isEmpty && !control.role.hasPrefix("AXMenu") && !control.label.hasSuffix(AppControl.unlabeledArea)
+            return (!control.actions.isEmpty || AppControl.fields.contains(control.role))
+                && !control.role.hasPrefix("AXMenu") && !control.label.hasSuffix(AppControl.unlabeledArea)
         }
-        for indices in Dictionary(grouping: named, by: { result.controls[$0].role + "\n" + result.controls[$0].label }).values where indices.count > 1 {
+        for indices in Dictionary(grouping: named, by: { result.controls[$0].role + "\n" + Self.plainTitle(result.controls[$0].label) }).values where indices.count > 1 {
             var used: [String: Int] = [:]
             for index in indices {
                 guard let place = try? bounds(result.elements[index]) else { continue }
@@ -1279,7 +1329,7 @@ extension Desktop {
     // next elsewhere. `hold` keeps text this window gives for a later step, `decided` records each decision for
     // the flow view, and `did` gets each action once it is carried out, for work that is stopped and carried on.
     func operate(_ task: Step, config: MasterConfig?, history: [MasterRequest.Message], holding: String? = nil, before: [String] = [],
-                 after: [String] = [], bridge: MasterBridge, approve: @MainActor (Step) async -> Bool, hold: @MainActor (String) -> Void = { _ in },
+                 after: [String] = [], typed: String? = nil, bridge: MasterBridge, approve: @MainActor (Step) async -> Bool, hold: @MainActor (String) -> Void = { _ in },
                  previousTest: Interaction.TestRun? = nil, tested: @MainActor (Interaction.TestRun) -> Void = { _ in },
                  decided: @MainActor (String, String, Date) -> Void = { _, _, _ in }, did: @MainActor (String) -> Void = { _ in },
                  progress: (String) -> Void) async throws -> (String, Step) {
@@ -1295,7 +1345,8 @@ extension Desktop {
         try bridge.prepare()
         defer { if !Task.isCancelled { bridge.discardPrepared() } }
         try await openForTask(target)
-        if !Step.Browser.supports(target) { try await beginInMainWindow(target) }
+        let guiding = task.kind == "guide"
+        if !guiding && !Step.Browser.supports(target) { try await focusWorkWindow(target) }
         // Bob asks a browser to let the page be pressed (see readPage) and takes that back when the work is done,
         // unless something else, such as VoiceOver, had asked before.
         let browser = Step.Browser.supports(target) ? AXUIElementCreateApplication(try processID(window(for: target))) : nil
@@ -1304,6 +1355,7 @@ extension Desktop {
             if let browser, !assisted { _ = AXUIElementSetAttributeValue(browser, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) }
         }
         var snapshot = try await observe(target)
+        var sourceWindow: AXUIElement?
         // A tab that has just come forward shows its page a moment later, and until then the window holds only the
         // browser's own controls: nothing of what the person asked for. Bob looks again a few times.
         if browser != nil {
@@ -1315,13 +1367,13 @@ extension Desktop {
         // A menu Bob opened on an item stays on the screen when the work stops short of an answer. Bob closes it.
         var answered = false
         defer {
-            if !answered, browser == nil, snapshot.menu == nil, let entry = snapshot.controls.firstIndex(where: { $0.role == "AXMenuItem" }) {
+            if !guiding, !answered, browser == nil, snapshot.menu == nil, let entry = snapshot.controls.firstIndex(where: { $0.role == "AXMenuItem" }) {
                 _ = AXUIElementPerformAction(snapshot.elements[entry], kAXCancelAction as CFString)
             }
         }
         let initialLabels = Set(snapshot.controls.map(\.label))
         var completed: [Interaction.Attempt] = [], route: [RouteAction] = []
-        var inputs = Set<String>(), replay = task.route ?? []
+        var inputs = Set<String>(), replay = guiding ? [] : task.route ?? []
         // The way through a web page belongs to its website: on a page of another site the work is decided anew.
         let site = snapshot.page?.host
         if browser != nil, task.site != site { replay.removeAll() }
@@ -1368,17 +1420,32 @@ extension Desktop {
                 var unseen = "no picture"
                 let shot = await picture(of: snapshot.window, in: target, missing: { unseen += ": " + $0 })
                 interaction.image = shot.map { Sight.jpeg(Sight.whole($0)).base64EncodedString() }
+                if guiding {
+                    interaction.guidance = true
+                    let app = AXUIElementCreateApplication(try processID(snapshot.window))
+                    if let focused = try attribute(app, kAXFocusedUIElementAttribute) {
+                        interaction.focus = snapshot.elements.firstIndex { CFEqual($0, focused) }
+                    }
+                }
                 interaction.site = snapshot.page?.host
                 if let previousTest, !completed.isEmpty {
                     interaction.repeatedTest = previousTest == Interaction.TestRun(target: target, site: interaction.site, completed: completed)
                 }
                 interaction.holding = held.isEmpty ? nil : held
                 // The helper counts in UTF-16 units.
+                // A built-in search may lead into work in this window. Tell the planner only what Bob typed
+                // and the app still confirms, never the contents of an unrelated search field.
+                if let typed, completed.isEmpty {
+                    for (control, field) in zip(snapshot.controls, snapshot.elements) where control.role == "AXSearchField" {
+                        if try Self.holds(attribute(field, kAXValueAttribute) as? String, typed) {
+                            interaction.searched = typed
+                            break
+                        }
+                    }
+                }
                 interaction.before = before.isEmpty ? nil : before.suffix(16).map { String(decoding: $0.utf16.prefix(600), as: UTF16.self) }
                 interaction.after = after.isEmpty ? nil : after.prefix(16).map { String(decoding: $0.utf16.prefix(600), as: UTF16.self) }
                 let response = try await bridge.request(.init(op: "interact", interaction: interaction))
-                // The next decision finds its worker and its connection ready.
-                try bridge.prepare()
                 if let choice = response.decision {
                     let what = [choice.kind, choice.index.flatMap { snapshot.controls.indices.contains($0) ? snapshot.controls[$0].label : nil },
                                 choice.value.map { "“" + $0.prefix(80) + "”" }].compactMap { $0 }.joined(separator: " · ")
@@ -1392,6 +1459,14 @@ extension Desktop {
                 // Every action the planner chose carries its mark, so the route Bob keeps says where to ask again.
                 choice.irreversible = choice.irreversible ?? false
                 decision = choice
+            }
+            if guiding {
+                guard decision.kind == "guide", let reply = decision.reply, let guide else {
+                    throw MasterError("No guidance available for this window.")
+                }
+                let rect = try guidanceTarget(decision.index, in: snapshot, target: target)
+                guide.show(rect, title: "Bob Master · Guidance", text: reply)
+                return (reply, task)
             }
             if decision.kind == "report", let reply = decision.reply {
                 // A test has to look at the result again next time. Never turn its actions into a shortcut.
@@ -1418,7 +1493,10 @@ extension Desktop {
                 visual = true
                 continue
             }
-            if decision.kind == "blocked", let reply = decision.reply { throw MasterError(reply) }
+            if decision.kind == "blocked", let reply = decision.reply {
+                if reply.utf16.count <= 240 { guide?.show(nil, title: "Bob Master · Paused", text: reply) }
+                throw MasterError(reply)
+            }
             if decision.kind == "wait" {
                 // Wait without repeating an action. A native view can briefly lose its labels while it updates.
                 guard waits < 3 else { throw MasterError("Still waiting for a result. Check the window before continuing.") }
@@ -1446,7 +1524,8 @@ extension Desktop {
                                        changed: true))
                 continue
             }
-            let control: AppControl, next: AppWindow
+            let control: AppControl
+            var next: AppWindow
             var attempt: Interaction.Attempt
             do {
                 if decision.kind == "find" {
@@ -1482,6 +1561,20 @@ extension Desktop {
             route.append(kept ?? .init(kind: decision.kind, role: control.role, label: control.label, state: control.state,
                                        irreversible: pressed.approvalFamily == nil ? decision.irreversible : true, value: typed))
             if let value = decision.value { inputs.insert(value) }
+            // Closing an editor can give the keyboard to a different background window. Verify the change
+            // in the window that opened the editor. Never raise it over a new dialog or an explicit switch.
+            if browser == nil, !CFEqual(snapshot.window, next.window) {
+                let closed = next.windows.contains { CFEqual($0, next.window) } && !next.windows.contains { CFEqual($0, snapshot.window) }
+                if closed, let index = snapshot.elements.firstIndex(where: { CFEqual($0, snapshot.window) }) {
+                    attempt.closedWindow = snapshot.controls[index].label
+                }
+                if closed, let sourceWindow, decision.kind != "raise", snapshot.canRaise(next.window),
+                   next.canRaise(sourceWindow), try await !checkpoint() {
+                    try await focusWorkWindow(target, returningTo: sourceWindow)
+                    next = try await observe(target, visual: visual)
+                }
+                sourceWindow = next.canRaise(snapshot.window) && !snapshot.canRaise(next.window) ? snapshot.window : nil
+            }
             if attempt.changed { attempt.recordChanges(from: snapshot.controls, to: next.controls) }
             completed.append(attempt)
             did("Done in this app: " + [decision.kind, control.label, decision.value.map { "“" + $0.prefix(80) + "”" }].compactMap { $0 }
@@ -1680,6 +1773,30 @@ extension Desktop {
         return "Pressed \(Step.shortcutName(chord)) in \(name)."
     }
 
+    // A command can toggle a second search bar while the first keeps the keyboard. Reuse the named
+    // editable search field if present. Never type into a different field merely because it has focus.
+    private func namedSearch(_ name: String, in target: String) async throws -> AXUIElement? {
+        let window = try await observe(target)
+        var match: AXUIElement?
+        for (control, item) in zip(window.controls, window.elements) where control.role == "AXSearchField" && control.actions.contains("set") {
+            guard let title = try names(item, role: control.role).first, Self.plainTitle(title) == name else { continue }
+            guard match == nil else { throw MasterError("Several search fields have that name. No text was entered.") }
+            match = item
+        }
+        return match
+    }
+
+    private func typeInFocusedField(_ text: String, field: AXUIElement, app: String) async throws {
+        if let old = try attribute(field, kAXValueAttribute) as? String, !old.isEmpty {
+            var all = CFRange(location: 0, length: old.utf16.count)
+            guard let range = AXValueCreate(.cfRange, &all),
+                  AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, range) == .success else {
+                throw FlowUnavailable(why: "Could not replace what the field in \(app) holds.")
+            }
+        }
+        try await typeText(text, into: field)
+    }
+
     // Types into the field a command puts the keyboard focus in: a search field, a quick switcher, a "go to" box.
     // Bob types only once the command has moved the focus into a field of one line, so the words never land in a
     // document or in a message. Return follows only where it looks something up.
@@ -1695,34 +1812,40 @@ extension Desktop {
             return unsafeBitCast(item, to: AXUIElement.self)
         }
         let before = focused()
-        if Shortcut.keys(via) != nil {
+        var found: (field: AXUIElement, role: String)?
+        if let label = step.searchField, let field = try await namedSearch(label, in: step.target) {
+            found = (field, "AXSearchField")
+        } else if Shortcut.keys(via) != nil {
             _ = try await pressKeys(via, in: app)
         } else {
             var command = Step(kind: "menu", target: step.target, control: via, value: nil, ifMissing: nil)
             command.options = step.options
             _ = try await chooseMenu(command, approve: approve)
         }
-        var found: (field: AXUIElement, role: String)?
-        for _ in 0..<20 where found == nil {
+        for _ in 0..<(step.searchField == nil ? 20 : 4) where found == nil {
             try Task.checkCancellation()
             try await Task.sleep(for: .milliseconds(100))
-            guard let now = focused(), let role = try? attribute(now, kAXRoleAttribute) as? String,
-                  ["AXTextField", "AXSearchField", "AXComboBox"].contains(role) else { continue }
-            let search = role == "AXSearchField" || (try? attribute(now, kAXSubroleAttribute) as? String) == "AXSearchField"
-            // The field that had the focus before the command counts only when it is a search field.
-            if search || before.map({ !CFEqual($0, now) }) != false { found = (now, role) }
+            if let label = step.searchField {
+                if let field = try await namedSearch(label, in: step.target) { found = (field, "AXSearchField") }
+                continue
+            }
+            guard let now = focused(), let raw = try? attribute(now, kAXRoleAttribute) as? String else { continue }
+            let role = AppControl.effectiveRole(raw, subrole: try attribute(now, kAXSubroleAttribute) as? String)
+            guard ["AXTextField", "AXSearchField", "AXComboBox"].contains(role) else { continue }
+            if role == "AXSearchField" || before.map({ !CFEqual($0, now) }) != false { found = (now, role) }
         }
         let shown = "“" + String(text.prefix(60)) + "”"
         guard let (field, role) = found else { throw FlowUnavailable(why: "\(name) showed no field to type \(shown) in.") }
-        // What the field already holds is selected, so the new words take its place.
-        if let old = try attribute(field, kAXValueAttribute) as? String, !old.isEmpty {
-            var all = CFRange(location: 0, length: old.utf16.count)
-            guard let range = AXValueCreate(.cfRange, &all),
-                  AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, range) == .success else {
-                throw FlowUnavailable(why: "Could not replace what the field in \(name) holds.")
+        if step.searchField != nil {
+            try await typeOver(field, with: text)
+        } else {
+            try await typeInFocusedField(text, field: field, app: name)
+        }
+        if role == "AXSearchField" {
+            guard try await settles(page: true, { try Self.holds(attribute(field, kAXValueAttribute) as? String, text) }) else {
+                throw Self.notTyped
             }
         }
-        try await typeText(text, into: field)
         guard step.submit == true else { return "Typed \(shown) in \(name)." }
         let label = ((try? names(field, role: role)) ?? []).joined(separator: " ")
         guard !Step.sendsOnReturn(role: role, name: label) else {

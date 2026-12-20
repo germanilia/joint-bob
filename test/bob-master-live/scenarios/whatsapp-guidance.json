@@ -1,0 +1,7 @@
+[
+  {"say": "Show all chats in WhatsApp", "expect": ["Chose Chats"]},
+  {"say": "In WhatsApp, point out the New Chat button", "expectGuide": "highlight"},
+  {"say": "Search WhatsApp for Harbor Orchid ZQX", "expect": ["Harbor Orchid ZQX"]},
+  {"say": "In WhatsApp, show me where the search field is", "expectGuide": "focus"},
+  {"say": "Show on screen: Review the recipient before writing.", "expectGuide": "message", "expect": ["Review the recipient before writing."]}
+]

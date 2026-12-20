@@ -26,7 +26,8 @@ const flowStep = z.union([
   z.strictObject({ menu: menuPaths, keys: chord.optional(), stay: z.literal(true).optional(), else: z.string().trim().min(3).max(160).optional() }),
   z.strictObject({ keys: chord }),
   // Text for the field that `via` puts the keyboard focus in: a search field, a quick switcher.
-  z.strictObject({ type: template, via: z.union([chord, menuPaths]), submit: z.literal(true).optional() }),
+  z.strictObject({ type: template, via: z.union([chord, menuPaths]), submit: z.literal(true).optional(),
+    searchField: z.string().trim().min(1).max(160).optional() }),
   z.strictObject({ link: template }),
   z.strictObject({ page: template }),
   z.strictObject({ open: z.literal(true) }),
@@ -365,7 +366,7 @@ function build(topic: FlowTopic, flow: Flow, values: Record<string, string>, pla
       else if ("type" in step) {
         const [first, ...others] = typeof step.via === "string" ? [step.via] : step.via;
         steps.push({ kind: "type", target, value: fill(step.type, values), control: first, ...(others.length ? { options: others } : {}),
-          ...(step.submit ? { submit: true } : {}) });
+          ...(step.searchField ? { searchField: step.searchField } : {}), ...(step.submit ? { submit: true } : {}) });
       } else if ("menu" in step) {
         // A switch asked one way: only the commands titled for it, and neither the shortcut nor the words for a
         // command that is missing, which may be missing because the switch is that way already.
@@ -501,6 +502,9 @@ export function appRoutines(request: string, context: FlowContext, used: (match:
     const near = named.has(topic) ? 0 : place.front ? 1 : place.last ? 2 : 3;
     // A flow that waits for the app's name is offered once the request names the app.
     return topic.flows.filter(flow => (near < 3 || flow.anywhere) && (near === 0 || flow.front !== false) && offeredIn(topic, flow, context))
+      // Command-W closes whichever document is in front. Keep exact commands in matchFlow and placedFlow,
+      // but a model matching by similarity must find the requested window before closing it.
+      .filter(flow => !flow.steps.some(step => "keys" in step && step.keys === "cmd+w"))
       .map(flow => ({ topic, flow, place, near }));
   });
   const same = new Set<string>();
@@ -517,7 +521,9 @@ export function appRoutines(request: string, context: FlowContext, used: (match:
   return ranked.map(({ topic: { entry: { topic, flow, place } } }) => {
     // Jev fills the values every wording of the flow has.
     const wordings = phrasesOf(flow).map(phrase => Object.keys(phrase.slots));
-    const needed = wordings[0].filter(name => wordings.every(slots => slots.includes(name)));
+    // A phrase can describe work to do in the window. Only fields used by a step need a value up front.
+    const steps = JSON.stringify(flow.steps);
+    const needed = wordings[0].filter(name => steps.includes("{{" + name + "}}") && wordings.every(slots => slots.includes(name)));
     const kinds = Object.assign({}, ...phrasesOf(flow).map(phrase => phrase.slots)) as Record<string, Kind>;
     // For a switch a command or a shortcut turns, Jev also says which way the person asked, in the flow's own words
     // for each way.

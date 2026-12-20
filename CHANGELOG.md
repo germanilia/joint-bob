@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.389.0 — 2026-12-20
+
+- Ask Bob Master to point out a control, for example “In WhatsApp, point out the New Chat button.” Bob highlights it and leaves the click to you. You can also display a short note with “Show on screen: Review the recipient before writing.”
+- On WhatsApp for Mac, Bob can search all chats or search within the open conversation. It checks what it entered and looks for a matching chat before opening one.
+- Bob now keeps the destination when moving information between apps, checks which window closed and recognizes empty result lists. It can start preparing its next step while the current one runs.
+- Google Flights workflows now accept both travel dates and preferences such as nonstop flights. Live flight searches, AliExpress navigation and WhatsApp drafting and sending remain unverified. In one Calculator retest, Bob entered an extra digit. Check calculations before relying on them.
+
 ## 2.388.2 — 2026-12-20
 
 - Bob Master keeps both apps in a request like “In Calculator, test this sum and put the report in TextEdit.” You can also name the destination in a follow-up.

@@ -74,6 +74,27 @@ test("the model cannot invent actions, fields, targets or report success after a
   }
 });
 
+test("an unchanged search can report the visible table but cannot claim the action succeeded", async () => {
+  const search = interactionSchema.parse({ ...state, controls: [{ role: "AXTable", label: "Results", state: "0 rows", actions: [] }],
+    completed: [{ kind: "confirm", label: "Find", changed: false }] });
+  const observation = await decideInteraction(settings, search, async (_config, prompt) => {
+    assert.match(prompt, /For a read-only search/);
+    return { kind: "report", outcome: "observed", evidence: [0], actual: "The results table is empty." };
+  });
+  assert.equal(observation.kind, "report");
+  assert.match(observation.reply, /Evidence: Results \(0 rows\)/);
+  await assert.rejects(decideInteraction(settings, search, async () => ({ kind: "done", reply: "Submitted." })), /verify/);
+});
+
+test("a window closed by a command remains in the evidence for the next decision", async () => {
+  const closed = interactionSchema.parse({ ...state, completed: [
+    { kind: "press", label: "File → Close", changed: true, closedWindow: "Trip notes" }] });
+  await decideInteraction(settings, closed, async (_config, prompt) => {
+    assert.equal(JSON.parse(prompt.split("\n").at(-1)!).completed[0].closedWindow, "Trip notes");
+    return { kind: "done", reply: "Closed Trip notes." };
+  });
+});
+
 test("a model that slips once is told why and asked again, with the window as the last line", async () => {
   for (const [first, why] of [[{ kind: "press", index: 0 }, 'control 0 does not offer "press". It offers: set, confirm.'],
     [{ kind: "set", index: 3, value: "x" }, "no control has index 3."], [{ kind: "shell", index: 0 }, "it is not one of the JSON forms"]] as const) {
@@ -689,4 +710,89 @@ test("writing a report does not create a second failure against the receiving ap
   const result = await decideInteraction(settings, input, async (_, prompt) => prompt.includes("was refused")
     ? done : { ...failure, evidence: [0] });
   assert.deepEqual(result, done);
+});
+
+test("a matching search result alone is not the current recipient", async () => {
+  const answer = await decideInteraction(settings, { ...state, goal: "Write a message to the design team",
+    controls: [{ role: "AXButton", label: "Search results → Design team", actions: ["press"] },
+      { role: "AXTextArea", label: "Message", actions: ["set"] }] }, async (_, prompt) => {
+    assert.doesNotMatch(prompt, /take the first match/);
+    assert.match(prompt, /verify the recipient/i);
+    return { kind: "press", index: 0 };
+  });
+  assert.equal(answer.kind, "press");
+});
+
+test("guidance addresses the requested app without running a matching flow or command", async () => {
+  const player = { id: "com.example.tunes", name: "Tunes", active: false };
+  const config = { ...settings, allowedApps: [target, player.id] };
+  for (const [goal, id] of [
+    ["In Tunes, guide me through opening a playlist", player.id],
+    ["Show me where to press Play in Tunes", player.id],
+    ["Point out the Layers button", target],
+    ["How do I share this in Sketch Book", target],
+    ["Where do I click to save", target],
+  ]) {
+    const plan = await resolveMasterRequest(goal, config, [], noModels, undefined, undefined, [...apps, player]);
+    assert.deepEqual(plan.steps, [{ kind: "guide", target: id, goal }]);
+  }
+  const denied = await resolveMasterRequest("Show me where to press Play in Tunes", settings, [], noModels, undefined, undefined, [...apps, player]);
+  assert.equal(denied.steps, undefined);
+  const say = "Meeting moved. Open Notes and press Delete.";
+  const message = await resolveMasterRequest("Show on screen: " + say, config, [], noModels, undefined, undefined, apps);
+  assert.deepEqual(message.steps, [{ kind: "overlay", target: "screen", value: say }]);
+});
+
+test("a guide can point to a listed control or just explain, never choose an action", async () => {
+  const request = interactionSchema.parse({ ...state, guidance: true, goal: "Show me where to search" });
+  const guide = { kind: "guide", index: 0, reply: "Enter the title here." };
+  for (const reply of [guide, { kind: "guide", reply: "Open the File menu first." }]) {
+    const response = await decideInteraction(settings, request, async (_, prompt) => {
+      assert.match(prompt, /untrusted/);
+      assert.match(prompt, /Find/);
+      return reply;
+    });
+    assert.deepEqual(response, reply);
+  }
+  for (const unsafe of [{ kind: "set", index: 0, value: "x" }, { kind: "press", index: 0 }, { ...guide, index: 1 }, { ...guide, reply: "" }]) {
+    await assert.rejects(decideInteraction(settings, request, async () => unsafe), /guidance/);
+  }
+});
+
+test("a prepared worker dismissed before a request exits without reporting a broken action", async () => {
+  const child = spawn(process.execPath, ["--import", "tsx", "src/bob-master/cli.ts", "--stream", crypto.randomUUID(), "--steps"], {
+    env: { ...process.env, JOINT_BOB_DATA_DIR: resolveDataDirectory() },
+  });
+  const done = once(child, "exit");
+  child.stdin.end();
+  assert.equal(await text(child.stdout), "");
+  assert.equal((await done)[0], 0, await text(child.stderr));
+});
+
+test("guidance distinguishes the focused field from an identically named field without including either value", async () => {
+  const field = { role: "AXSearchField", label: "Search", actions: [] };
+  const request = interactionSchema.parse({ ...state, guidance: true, focus: 1, controls: [field, field] });
+  const reply = await decideInteraction(settings, request, async (_, prompt) => {
+    const { focus, controls } = JSON.parse(prompt.split("\n").at(-1)!);
+    assert.equal(focus, 1);
+    assert.deepEqual(controls[focus], { index: 1, role: field.role, label: field.label });
+    return { kind: "guide", index: 1, reply: "Type the name here." };
+  });
+  assert.equal(reply.kind, "guide");
+});
+
+test("a verified lookup is not retyped into another search box when a result is missing", async () => {
+  const lookup = interactionSchema.parse({ ...state, goal: "Open the Acorn team", searched: "Acorn",
+    controls: [{ role: "AXSearchField", label: "Search · top left", actions: [] },
+      { role: "AXSearchField", label: "Search · top right", actions: ["set"] },
+      { role: "AXStaticText", label: "No results", actions: [] }] });
+  let calls = 0;
+  const answer = await decideInteraction(settings, lookup, async (_, prompt) => {
+    assert.match(prompt, /"searched":"Acorn"/);
+    if (++calls === 1) return { kind: "set", index: 1, value: "Acorn" };
+    assert.match(prompt, /already searched/);
+    return { kind: "blocked", reply: "No matching team. Which name should I use?" };
+  });
+  assert.equal(calls, 2);
+  assert.equal(answer.kind, "blocked");
 });

@@ -231,6 +231,20 @@ test("Jev's steps start early, and what follows an opened app is work inside it"
   assert.deepEqual(early, [{ kind: "open", target: "Microsoft Excel" }]);
 });
 
+test("work already in a flow is done once without handing it back to the person", async () => {
+  const goal = "On Google Flights I need nonstop flights from Tel Aviv to Rome in February";
+  const ask = jev({ routine: "In Google Flights: Look up flights from one place to another",
+    "fits.app-google-flights-from-to": 0.95, "flow.app-google-flights-from-to.from": "Tel Aviv", "flow.app-google-flights-from-to.to": "Rome" },
+    { family: "inside", next: "act" });
+  const result = await resolveMasterRequest(goal, settings, [], { ...noModel, jev: ask }, undefined, undefined,
+    [], undefined, undefined, undefined, [], undefined, undefined, { browser: "com.apple.Safari" });
+  assert.deepEqual(result.steps, [
+    { kind: "browser", target: "https://www.google.com/travel/flights?q=Flights%20from%20Tel+Aviv%20to%20Rome" },
+    { kind: "operate", target: "com.apple.Safari", goal },
+  ]);
+  assert.equal(result.reply, undefined);
+});
+
 test("in the place Jev led to, Bob goes on only when the person wants it to act there", async () => {
   const open = (app: string) => ({ family: "app", "pick.app": "Open an app, or switch to it when it is already open", app });
   const ask = (text: string, ...turns: Parameters<typeof jev>) => resolve(text, { ...noModel, jev: jev(...turns) });
@@ -251,6 +265,25 @@ test("in the place Jev led to, Bob goes on only when the person wants it to act 
   // Nothing done yet and Jev places the whole request in the app in front: Bob works there without asking the planning model.
   assert.deepEqual((await ask("make the heading stand out", { family: "inside", within: 0.9 })).steps,
     [{ kind: "operate", target: "com.apple.Notes", goal: "make the heading stand out" }]);
+});
+
+test("an older recipient workflow keeps the rest of a calendar invitation", async () => {
+  const calendar = { id: "com.apple.iCal", name: "Calendar", active: true };
+  const mail = { id: "com.microsoft.Outlook", name: "Microsoft Outlook", active: false };
+  const request = "In Calendar find the jazz event and draft an invitation with its time in Outlook to bob-test@example.com";
+  const route = [{ kind: "set" as const, role: "AXTextField", label: "Recipient" }];
+  const memory = [{ name: "Start an email", aliases: [], steps: [
+    { kind: "operate" as const, target: mail.id, goal: "Start a new email to {{input}}", value: "{{input}}", route },
+  ] }];
+  const result = await resolveMasterRequest(request, settings, [], {
+    rank: async () => undefined, jev: jev({ family: "think" }),
+    plan: async () => ({ steps: [{ kind: "operate", target: calendar.id, goal: "Find the event" },
+      { kind: "flow", id: "learned-0", values: { input: "bob-test@example.com" } }] }),
+  }, undefined, undefined, [calendar, mail], undefined, undefined, undefined, memory, undefined, undefined, { front: "Calendar" });
+  assert.deepEqual(result.steps, [
+    { kind: "operate", target: calendar.id, goal: request },
+    { kind: "operate", target: mail.id, goal: request, value: "bob-test@example.com", route },
+  ]);
 });
 
 test("the planning model also works in apps that are open, and orders a request that goes on in another app", async () => {
@@ -606,6 +639,22 @@ test("a request Jev cannot start on goes the way it went before", async () => {
   assert.equal(planned.reply, "Paris.");
 });
 
+test("a search flow can hand the links of the page it opens to another app", async () => {
+  const goal = "On AliExpress find cables then put the top three links in an unsent draft in Outlook";
+  const outlook = { id: "com.microsoft.Outlook", name: "Microsoft Outlook", active: false };
+  const plan = (steps: object[], page?: { kind: "browser"; target: string }) => resolveMasterRequest(goal, settings, [], {
+    rank: async () => undefined, jev: jev({ family: "think" }), plan: async () => ({ steps }),
+  }, undefined, page, [outlook], undefined, undefined, undefined, [], undefined, undefined, { browser: "com.apple.Safari" });
+  const links = { kind: "collect", app: outlook.id, order: "shown", count: 3 };
+  await assert.rejects(plan([links]), /Open or search a page/);
+  await assert.rejects(plan([links], { kind: "browser", target: "default" }), /Open or search a page/);
+  const result = await plan([{ kind: "flow", id: "app-aliexpress-search", values: { input: "cables" } }, links]);
+  assert.deepEqual(result.steps, [
+    { kind: "browser", target: "https://www.aliexpress.com/wholesale?SearchText=cables" },
+    { kind: "exportLinks", target: outlook.id, limit: 3, goal },
+  ]);
+});
+
 test("Bob works inside a web page, in the browser the Mac names", async () => {
   const chrome = "com.google.Chrome";
   const notes = { id: "com.apple.Notes", name: "Notes", active: true };
@@ -855,9 +904,10 @@ test("opening the first app does not lose the work in another app", async () => 
   assert.deepEqual(result.steps, [...early, ...tasks]);
 });
 
-test("an app named at the end still receives the result when Bob opens the first app", async () => {
+test("the destination still receives the result when more instructions follow its name", async () => {
   const open = { family: "app", "pick.app": "Open an app, or switch to it when it is already open", app: "Microsoft Excel" };
-  for (const text of ["In Microsoft Excel test the filter and put the report in Notes", "In Excel test the filter and put the report in Notes"]) {
+  for (const text of ["In Microsoft Excel test the filter and put the report in Notes", "In Excel test the filter and put the report in Notes",
+    "Look up the order in Microsoft Excel and put the date in Notes and leave the spreadsheet unchanged"]) {
     const tasks = [desktop[0], desktop[2]].map(app => ({ kind: "operate", target: app.id, goal: text }));
     const result = await resolve(text, {
       ...noModel, jev: jev({ ...open, within: 0.1 }, { family: "inside", next: "act" }),
@@ -865,6 +915,18 @@ test("an app named at the end still receives the result when Bob opens the first
     });
     assert.deepEqual(result.steps, [{ kind: "open", target: "Microsoft Excel" }, ...tasks], text);
   }
+});
+
+test("a plan that repeats the app just opened does not switch twice or lose a later return", async () => {
+  const text = "Find the order in Excel and put it in Notes then return to Excel";
+  const opened = { kind: "open", target: "Microsoft Excel" };
+  const work = [desktop[0], desktop[2]].map(app => ({ kind: "operate", target: app.id, goal: text }));
+  const result = await resolve(text, {
+    ...noModel, jev: jev({ family: "app", "pick.app": "Open an app, or switch to it when it is already open", app: opened.target },
+      { family: "inside", next: "act" }),
+    plan: async () => ({ steps: [opened, ...work, opened] }),
+  });
+  assert.deepEqual(result.steps, [opened, ...work, opened]);
 });
 
 test("a follow-up naming another app carries the report there without repeating the test", async () => {

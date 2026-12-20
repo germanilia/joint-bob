@@ -67,7 +67,10 @@ function frame(data: object, written?: () => void) {
 process.once("SIGTERM", () => stop.abort());
 
 async function run() {
-  const sent: unknown = JSON.parse(await text(process.stdin));
+  const raw = await text(process.stdin);
+  // The Mac closes an unused worker's pipe without ever sending it a request.
+  if (streamId && raw === "") process.exit(0);
+  const sent: unknown = JSON.parse(raw);
   const input = inputSchema.parse(sent);
   signal = AbortSignal.any([stop.signal, AbortSignal.timeout(input.op === "plan" ? 12_000 : 25_000)]);
   if (input.op === "navigate") {

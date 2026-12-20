@@ -192,6 +192,7 @@ struct StoppedWork {
     private let approvals: SavedApprovals
     private let bobURL: URL
     private let ring = SpotRing()
+    private let guide = ScreenGuide()
     var onConfig: ((MasterConfig) -> Void)?
 
     init(bridge: MasterBridge, bobURL: URL, microphone: VoiceSource = Microphone()) {
@@ -269,6 +270,7 @@ struct StoppedWork {
     func send(planned: Planned? = nil) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, turn == nil else { return }
+        guide.hide()
         guard text.count <= 4_000 else { status = "Use 4,000 characters or fewer."; return }
         // What Bob started while these words were said belongs to this request alone, and so does work they stopped.
         let work = early, stopped = carried
@@ -310,7 +312,7 @@ struct StoppedWork {
         Desktop(bobURL: bobURL, allowedApps: config?.allowedApps ?? [], allowAllApps: config?.allowAllApps == true,
                 readInbox: config?.readInbox == true, useVisibleOutlook: approvals.contains(.visibleOutlook),
                 navigate: navigateJointBob, handoff: checkpoint, ownTab: ownTab,
-                sight: config?.sight == true ? Sight(mark: ring.show) : nil, pictures: config?.pictures == true)
+                sight: config?.sight == true ? Sight(mark: ring.show) : nil, pictures: config?.pictures == true, guide: guide)
     }
 
     // A Safari web app and the default Safari profile use separate cookies.
@@ -394,7 +396,7 @@ struct StoppedWork {
     // Check the whole plan before launching a search. A previous release's grant can be stale.
     func prepareAccess(_ steps: [Step], trusted: () -> Bool = AXIsProcessTrusted) async throws {
         guard steps.contains(where: {
-            ["exportLinks", "inspect", "visibleInbox", "press", "set", "expect", "menu", "keys", "type", "media", "scroll", "window"].contains($0.kind) ||
+            ["exportLinks", "guide", "inspect", "visibleInbox", "press", "set", "expect", "menu", "keys", "type", "media", "scroll", "window"].contains($0.kind) ||
             ($0.kind == "browser" && $0.goal != nil)
         }) else { return }
         try await checkpoint(false)
@@ -539,7 +541,7 @@ struct StoppedWork {
             // plan expected.
             var pageBrowser: String?
             // Work inside one app, told what Bob did before it and what follows. Each decision shows in the flow view.
-            func workInside(_ task: Step, then rest: [Step]) async throws -> (String, Step) {
+            func workInside(_ task: Step, following previous: Step? = nil, then rest: [Step]) async throws -> (String, Step) {
                 let before = privateOutput ? [] : carriedOn + work.lines + lines
                 restarts = false
                 // Kept while the work runs, so that words which stop it can carry it on.
@@ -548,6 +550,7 @@ struct StoppedWork {
                 defer { if !Task.isCancelled { working = nil } }
                 return try await desktop.operate(task, config: response.config, history: history, holding: holding,
                                                  before: before, after: rest.map(\.outline),
+                                                 typed: previous?.kind == "type" && previous?.target == task.target ? previous?.value : nil,
                                                  bridge: bridge, approve: approve, hold: { self.holding = $0 },
                                                  previousTest: response.request == nil ? nil : lastTest, tested: { tested = $0 },
                                                  decided: { self.flow.note("route", "Decided: " + $0, detail: $1, since: $2) },
@@ -641,9 +644,13 @@ struct StoppedWork {
                             lines.append(try await workInside(task, then: Array(steps[(index + 1)...])).0)
                         }
                     }
-                } else if step.kind == "operate" {
+                } else if step.kind == "overlay", let message = step.value {
+                    guide.show(nil, title: "Bob Master", text: message)
+                    lines.append(message)
+                } else if step.kind == "operate" || step.kind == "guide" {
                     let inPage = Step.Browser.supports(step.target) ? pageBrowser : nil
-                    let (reply, learned) = try await workInside(inPage.map { step.moved(to: $0) } ?? step, then: Array(steps[(index + 1)...]))
+                    let (reply, learned) = try await workInside(inPage.map { step.moved(to: $0) } ?? step,
+                                                               following: index > 0 ? steps[index - 1] : nil, then: Array(steps[(index + 1)...]))
                     steps[index] = learned
                     lines.append(reply)
                 } else {
@@ -688,7 +695,7 @@ struct StoppedWork {
             result = done()
             if let last = steps.last {
                 lastRun = last.kind == "exportLinks" && steps.first?.kind != "browser" ? [] : steps
-                lastApp = ["operate", "menu", "keys", "type", "link", "scroll"].contains(last.kind) ? last.target : nil
+                lastApp = ["operate", "guide", "menu", "keys", "type", "link", "scroll"].contains(last.kind) ? last.target : nil
             }
             if let task = steps.last(where: { $0.kind == "operate" }) {
                 // What Bob did in the app and how it ended, so that the next words can lean on it.
@@ -853,6 +860,7 @@ struct StoppedWork {
 
     // Words that carry the request on leave what Bob started for it running: the request runs again with that done.
     private func interrupt(carryingOn: Bool = false) {
+        guide.hide()
         bridge.discardPrepared()
         early.asking?.cancel()
         if !carryingOn {
@@ -2692,6 +2700,21 @@ struct StoppedWork {
         precondition(Interaction.Attempt.entered("Looks OK, see you at ten", goal: "reply to her", holding: "OK") == "Looks OK, see you at ten"
                      && Interaction.Attempt.entered(longReply, goal: "reply to her", holding: "OK").hasPrefix("Looks OK to me."),
                      "A short text Bob held was taken for a part of what it typed")
+        // Screen guides use AppKit coordinates, including secondary displays above and left of the main one.
+        let screen = CGRect(x: -1200, y: 220, width: 1150, height: 820)
+        let card = CGSize(width: 336, height: 107)
+        for box in [CGRect(x: -1190, y: 230, width: 220, height: 52), CGRect(x: -280, y: 960, width: 210, height: 52),
+                    CGRect(x: -1180, y: 610, width: 1110, height: 39)] {
+            let placed = ScreenGuide.place(card, near: box, in: screen)
+            precondition(screen.contains(placed) && !box.intersects(placed), "A guide hides its control or leaves the screen")
+        }
+        precondition(screen.contains(ScreenGuide.place(card, near: nil, in: screen)))
+        // A native search field may be exposed as static text, even when it has the keyboard.
+        for role in ["AXStaticText", "AXTextField", "AXSearchField"] {
+            precondition(AppControl.effectiveRole(role, subrole: "AXSearchField") == "AXSearchField")
+        }
+        precondition(AppControl.effectiveRole("AXStaticText", subrole: nil) == "AXStaticText")
+        precondition(AppControl.effectiveRole("AXTextField", subrole: "AXSecureTextField") == "AXSecureTextField")
         // Typing over a field needs all of its text selected, but for the blank space at its end.
         precondition(Desktop.covers(CFRange(location: 0, length: 11), "Hello there") && Desktop.covers(CFRange(location: 0, length: 11), "Hello there\n")
                      && !Desktop.covers(CFRange(location: 0, length: 11), "\n\nHello there") && !Desktop.covers(CFRange(location: 2, length: 11), "\n\nHello there")
@@ -3410,6 +3433,11 @@ struct StoppedWork {
             }
             let late = try await brief.request(.init(op: "plan", text: "Open a browser"))
             precondition(late.reply == "Ready cold", "A worker stayed past its time")
+            // While one window decision is in flight, the bridge prepares the next worker.
+            _ = try await bridge.request(.init(op: "interact"))
+            let next = try await bridge.request(.init(op: "config"))
+            precondition(next.reply == "Ready --warm", "The next window decision would wait for a cold worker")
+            bridge.discardPrepared()
             try "cat >/dev/null; sleep 10 & wait".write(to: script, atomically: true, encoding: .utf8)
             let started = ContinuousClock.now
             do {

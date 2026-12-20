@@ -19,6 +19,8 @@ struct LiveStep: Decodable {
     var raise: Int?
     // Words only the test's own item carries. A delete is allowed when the item it touches carries them.
     var marker: String?
+    enum Guide: String, Decodable { case message, highlight, focus }
+    var expectGuide: Guide?
 }
 
 @MainActor final class LiveTest {
@@ -77,6 +79,10 @@ struct LiveStep: Decodable {
             if let text = step.say { await type(step, text) }
             else if let phrases = step.hear { await speak(step, phrases) }
             else if let app = step.probe { await probeWindows(app, raise: step.raise) }
+            if let guide = step.expectGuide {
+                guard checkGuide(guide) else { log("missing-guide"); break }
+                log("guide", guide.rawValue)
+            }
             if model.status == "Stopped" { break }
         }
         model.kill()
@@ -85,6 +91,30 @@ struct LiveStep: Decodable {
             log("front-again", before.localizedName ?? "")
         }
         log("done")
+    }
+
+    // Check the actual AppKit windows without a screenshot or a second copy of the result in the log.
+    private func checkGuide(_ expected: LiveStep.Guide) -> Bool {
+        let panels = NSApp.windows.filter { $0.identifier?.rawValue == "BobScreenGuide" && $0.isVisible }
+        guard !model.result.isEmpty, panels.count == (expected == .message ? 1 : 2),
+              panels.allSatisfy({ !$0.isKeyWindow && $0.ignoresMouseEvents && $0.styleMask.contains(.nonactivatingPanel) }),
+              let card = panels.first(where: { $0.contentView?.subviews.isEmpty == false }),
+              card.screen?.visibleFrame.contains(card.frame) == true,
+              let body = card.contentView?.subviews.compactMap({ $0 as? NSTextField }).last,
+              body.stringValue == model.result, body.bounds.height >= body.fittingSize.height else { return false }
+        guard let ring = panels.first(where: { $0 !== card }) else { return expected == .message }
+        guard !ring.frame.intersects(card.frame), (ring.contentView?.layer?.borderWidth ?? 0) > 0 else { return false }
+        guard expected == .focus else { return true }
+        guard let app = NSWorkspace.shared.frontmostApplication, let screen = NSScreen.screens.first,
+              let focused = Self.read(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedUIElementAttribute),
+              CFGetTypeID(focused) == AXUIElementGetTypeID(),
+              let position = Self.read(focused as! AXUIElement, kAXPositionAttribute),
+              let size = Self.read(focused as! AXUIElement, kAXSizeAttribute),
+              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return false }
+        var field = CGRect.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &field.origin),
+              AXValueGetValue(size as! AXValue, .cgSize, &field.size) else { return false }
+        return abs(ring.frame.midX - field.midX) <= 1 && abs(ring.frame.midY - (screen.frame.maxY - field.midY)) <= 1
     }
 
     private var deletedAt: ContinuousClock.Instant?

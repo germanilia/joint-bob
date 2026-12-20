@@ -289,6 +289,10 @@ To test handing a report to another app, open a new, empty temporary file named 
 
 For a follow-up, open a fresh empty file called `Bob-Deep-Journal.txt` in TextEdit. Bring a different disposable document to the front. Run `test/bob-master-live/scenarios/test-report-follow-up.json`. Four simulated speech updates ask Calculator to check 27 + 27 − 6. The next request puts the report in the named document. Check that the result is 48, the calculation ran once, the named file has the exact report and the other document is unchanged.
 
+Run `test/bob-master-live/scenarios/whatsapp-guidance.json` with the native Mac app already signed in and its search field free for testing. Bob selects Chats, points out New Chat, searches for a made-up name, highlights the search field and displays a note. It leaves the last query in the search field. Check the two highlighted controls in the private trace and verify that nothing was written in a conversation. A step with `expectGuide` checks that the actual card is visible on screen, contains the panel reply and takes no focus or clicks. Use `"message"` for a card alone, `"highlight"` for a card and an outline, or `"focus"` to check that the outline is centered on the control that has keyboard focus.
+
+With a conversation already open for testing, run `test/bob-master-live/scenarios/whatsapp-in-chat.json`. The first search opens the conversation's search bar. The second must reuse it. Check that each `type` uses the in-chat command, that the window keeps both search fields and that the outline follows the focused field in the conversation. The two queries contain made-up words and the last one stays in that search bar.
+
 What keeps a run safe:
 
 - The test copy is built from the checkout with `LiveTest.swift` (`-D LIVE_TEST`, never in a release)

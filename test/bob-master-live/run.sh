@@ -71,8 +71,14 @@ const steps = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const events = readFileSync(process.argv[3], "utf8").trim().split("\n").map(line => JSON.parse(line));
 const raw = events.filter(e => e.event === "result").map(e => e.detail);
 const results = raw.map(text => text.replace(/[\u200e\u200f]/g, ""));
-if (events.some(e => ["timeout", "system-dialog", "pause"].includes(e.event) || (e.event === "config" && e.detail !== "loaded"))) {
+if (events.some(e => ["timeout", "system-dialog", "pause", "missing-guide"].includes(e.event) || (e.event === "config" && e.detail !== "loaded"))) {
   throw new Error("Live test stopped. Check the event log.");
+}
+// The panel can still show the successful first step when work in the app failed.
+const tap = readFileSync(process.argv[4], "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
+const turns = tap.filter(row => row.request?.op === "record");
+if (turns.length < results.length || turns.some(row => row.request.turn.status !== "completed")) {
+  throw new Error("Bob Master did not complete every request. Check the event log.");
 }
 for (const [i, step] of steps.filter(s => s.say || s.hear).entries()) {
   if (!results[i]) throw new Error("No result in request " + (i + 1));
@@ -90,7 +96,6 @@ for (const [i, step] of steps.filter(s => s.say || s.hear).entries()) {
   }
   if (step.expectReportIn) {
     // The source app's report alone can look like success when the destination was skipped.
-    const tap = readFileSync(process.argv[4], "utf8").trim().split("\n").map(line => JSON.parse(line));
     const report = tap.map(row => row.frame?.decision).find(d => d?.kind === "report" && raw[i].includes(d.reply));
     const destination = new Map(tap.filter(row => row.request?.interaction?.target === step.expectReportIn)
       .map(row => [row.id, row.request.interaction]));

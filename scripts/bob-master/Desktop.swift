@@ -45,6 +45,7 @@ struct Step: Codable, Equatable {
     var stay: Bool? = nil
     // A built-in flow presses Return after the text it typed into a search field.
     var submit: Bool? = nil
+    var searchField: String? = nil
 
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
 
@@ -298,6 +299,8 @@ struct Step: Codable, Equatable {
     }
 
     var progress: String {
+        if kind == "overlay" { return "Showing a message on screen…" }
+        if kind == "guide" { return "Finding where to guide you…" }
         if kind == "open" { return "Opening \(target)…" }
         if kind == "bob" { return "Opening Joint Bob…" }
         if kind == "shortcut" { return "Running shortcut “\(target)”…" }
@@ -377,12 +380,17 @@ struct PasswordRequired: Error {
 }
 
 // No screen capture, keyboard focus or input handling. AX positions use a top-left origin.
-@MainActor final class SignInGuide {
+@MainActor final class ScreenGuide {
     private var panels: [NSPanel] = []
+    private var dismissal: Task<Void, Never>?
+    private let signIn: Bool
+
+    init(signIn: Bool = false) { self.signIn = signIn }
+
     private func panel(_ frame: CGRect) -> NSPanel {
         let window = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                              backing: .buffered, defer: false)
-        window.identifier = .init("BobSignInGuide")
+        window.identifier = .init(signIn ? "BobSignInGuide" : "BobScreenGuide")
         window.level = .floating
         window.hidesOnDeactivate = false
         window.ignoresMouseEvents = true
@@ -395,44 +403,68 @@ struct PasswordRequired: Error {
         return window
     }
 
-    func show(_ rect: CGRect?) {
+    nonisolated static func place(_ size: CGSize, near field: CGRect?, in area: CGRect) -> CGRect {
+        func fit(_ x: CGFloat, _ y: CGFloat) -> CGRect {
+            CGRect(x: max(area.minX, min(x, area.maxX - size.width)), y: max(area.minY, min(y, area.maxY - size.height)),
+                   width: size.width, height: size.height)
+        }
+        let top = fit(area.midX - size.width / 2, area.maxY - size.height)
+        guard let field else { return top }
+        let x = field.midX - size.width / 2, y = field.midY - size.height / 2
+        let avoid = field.insetBy(dx: -12, dy: -12)
+        let choices = [fit(field.maxX + 16, y), fit(field.minX - 16 - size.width, y),
+                       fit(x, field.minY - 16 - size.height), fit(x, field.maxY + 16)]
+        return choices.first { !$0.intersects(avoid) } ?? top
+    }
+
+    func show(_ rect: CGRect?, title: String, text: String) {
+        hide()
         guard let main = NSScreen.screens.first else { return }
         let field = rect.map { CGRect(x: $0.minX, y: main.frame.maxY - $0.maxY, width: $0.width, height: $0.height) }
-        let screen = NSScreen.screens.first { screen in field.map { screen.frame.intersects($0) } == true }
+        let screen = NSScreen.screens.first { screen in field.map { screen.frame.contains(CGPoint(x: $0.midX, y: $0.midY)) } == true }
         let area = (screen ?? NSScreen.main ?? main).visibleFrame.insetBy(dx: 16, dy: 16)
-        var origin = CGPoint(x: area.midX - 166, y: area.maxY - 64)
-        if let field, screen != nil {
-            let ring = panel(field.insetBy(dx: -6, dy: -6))
+        let target = screen == nil ? nil : field
+        if let target {
+            let ring = panel(target.insetBy(dx: -6, dy: -6))
             ring.contentView!.layer!.borderColor = NSColor.systemTeal.cgColor
             ring.contentView!.layer!.borderWidth = 3
             ring.orderFrontRegardless()
-            origin.x = min(area.maxX - 332, max(area.minX, field.midX - 166))
-            let right = field.maxX + 16, left = field.minX - 348
-            if right + 332 <= area.maxX || left >= area.minX {
-                origin.x = right + 332 <= area.maxX ? right : left
-                origin.y = min(area.maxY - 64, max(area.minY, field.midY - 32))
-            } else {
-                origin.y = field.maxY + 80 <= area.maxY ? field.maxY + 16 : field.minY - 80
-            }
         }
-        let card = panel(CGRect(origin: origin, size: CGSize(width: 332, height: 64)))
-        card.backgroundColor = .clear
+        let width = min(area.width, 350)
+        let note = NSTextField(wrappingLabelWithString: text)
+        note.font = .systemFont(ofSize: 14)
+        note.textColor = .white
+        note.preferredMaxLayoutWidth = width - 32
+        let height = min(area.height - 50, ceil(note.fittingSize.height))
+        let size = CGSize(width: width, height: height + 50)
+        let card = panel(Self.place(size, near: target, in: area))
         card.contentView!.layer!.backgroundColor = NSColor(calibratedWhite: 0.12, alpha: 0.97).cgColor
         card.hasShadow = true
-        let title = NSTextField(labelWithString: "Bob paused · Sign in directly in the app")
-        title.font = .boldSystemFont(ofSize: 14)
-        title.textColor = .systemTeal
-        title.frame = CGRect(x: 14, y: 34, width: 308, height: 20)
-        let note = NSTextField(labelWithString: "After signing in, choose Resume in Bob.")
-        note.font = .systemFont(ofSize: 13)
-        note.textColor = .white
-        note.frame = CGRect(x: 14, y: 10, width: 308, height: 20)
-        card.contentView!.addSubview(title)
+        let heading = NSTextField(labelWithString: title)
+        heading.font = .boldSystemFont(ofSize: 14)
+        heading.textColor = .systemTeal
+        heading.frame = CGRect(x: 14, y: height + 19, width: width - 28, height: 20)
+        note.frame = CGRect(x: 14, y: 13, width: width - 28, height: height)
+        card.contentView!.addSubview(heading)
         card.contentView!.addSubview(note)
         card.orderFrontRegardless()
+        if !signIn { dismissSoon() }
+    }
+
+    private func dismissSoon() {
+        let owner = NSWorkspace.shared.frontmostApplication
+        dismissal = Task { [weak self] in
+            for _ in 0..<60 {
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+                if owner != NSWorkspace.shared.frontmostApplication { break }
+            }
+            self?.hide()
+        }
     }
 
     func hide() {
+        dismissal?.cancel()
+        dismissal = nil
         for window in panels { window.orderOut(nil) }
         panels.removeAll()
     }
@@ -453,6 +485,7 @@ struct PasswordRequired: Error {
     var sight: Sight?
     // The planner reads a picture of the window with each decision.
     var pictures = false
+    var guide: ScreenGuide?
 
     @discardableResult func checkpoint() async throws -> Bool {
         try Task.checkCancellation()
@@ -476,8 +509,9 @@ struct PasswordRequired: Error {
                 try await Task.sleep(for: .milliseconds(250 * unanswered))
             } catch let prompt as PasswordRequired {
                 guard let handoff else { throw MasterError("Sign in to the app before continuing.") }
-                let guide = SignInGuide()
-                guide.show(try? bounds(prompt.field))
+                let guide = ScreenGuide(signIn: true)
+                guide.show(try? bounds(prompt.field), title: "Bob paused · Sign in directly in the app",
+                           text: "After signing in, choose Resume in Bob.")
                 defer { guide.hide() }
                 _ = try await handoff(true)
             }

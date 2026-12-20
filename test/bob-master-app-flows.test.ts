@@ -280,6 +280,36 @@ test("a phrase is words, (one|of these), [left out] and {a value}", () => {
   assert.throws(() => compilePhrase("{name} and {name}"), /twice/);
 });
 
+test("a generic close shortcut cannot stand in for finding a named document", () => {
+  const context = at([{ id: "com.apple.TextEdit", name: "TextEdit", active: true }]);
+  const request = "In TextEdit close only the saved document Concert.txt and leave the others alone";
+  const offered = appRoutines(request, context, () => {});
+  assert.equal(offered.some(routine => routine.id === "app-textedit-close-doc"), false);
+  assert.equal(matchFlow("In TextEdit close this document", context)?.steps?.[0].kind, "menu");
+});
+
+test("the search needs only the product name when the rest is work on the page", () => {
+  const goal = "On AliExpress find USB-C cables and sort by orders";
+  const safari = "com.apple.Safari";
+  const routine = appRoutines(goal, at([], { works: safari }), () => {}).find(r => r.id === "app-aliexpress-search-refine")!;
+  assert.deepEqual(Object.keys(routine.slots), ["input"]);
+  assert.deepEqual(routine.plan({ input: "USB-C cables" }).steps, [
+    { kind: "browser", target: "https://www.aliexpress.com/wholesale?SearchText=USB-C+cables" },
+    { kind: "operate", target: safari, goal },
+  ]);
+});
+
+test("a round trip opens with both dates and the requested fare and stop preferences", () => {
+  const page = at([], { works: "com.apple.Safari" });
+  for (const prefix of ["nonstop ", "direct ", "cheap ", "cheap nonstop ", ""]) {
+    const match = matchFlow("On Google Flights find " + prefix + "flights from Tel Aviv to Rome on February 16 2027 and return on February 23 2027", page);
+    assert.deepEqual(match?.steps?.map(step => step.kind), ["browser"]);
+    const address = new URL(match!.steps[0].target);
+    assert.equal(address.origin + address.pathname, "https://www.google.com/travel/flights");
+    assert.equal(address.searchParams.get("q"), prefix + "flights from Tel Aviv to Rome on February 16 2027 returning February 23 2027");
+  }
+});
+
 // The shipped library. Each app's topic is checked on its own, so one topic's mistake names that topic.
 
 const namesOf = (topic: FlowTopic) => [...new Set([topic.app.toLowerCase(), ...topic.names])];
@@ -530,4 +560,31 @@ test("Joint Bob's places are flows from any app, and its own rules keep the requ
   assert.deepEqual(named.route.slice(-1), ["A place in Joint Bob"]);
   // No flow starts something new for words that only point at something.
   assert.match((await plan("Open the conversation")).reply!, /^Which conversation\?/);
+});
+
+test("searches that filter chats leave matches for inspection before opening anything", () => {
+  const chat = { id: "net.whatsapp.WhatsApp", name: "WhatsApp", active: true };
+  for (const [request, query, menu, work] of [
+    ["Search WhatsApp for winter break", "winter break", "File → Search", false],
+    ["In WhatsApp open the chat with Field Team", "Field Team", "File → Search", true],
+    ["In WhatsApp search this chat for dinner plans", "dinner plans", "Chat → Search Chat", false],
+    ["Find train tickets in this chat in WhatsApp", "train tickets", "Chat → Search Chat", false],
+  ] as const) {
+    const result = matchFlow(request, at([chat]));
+    assert.deepEqual(result?.steps, [
+      { kind: "type", target: chat.id, value: query, control: menu, ...(menu.startsWith("Chat") ? { searchField: "Search" } : {}) },
+      ...(work ? [{ kind: "operate", target: chat.id, goal: request }] : []),
+    ], request);
+  }
+});
+
+test("a flow can name a search field when the previous field keeps the keyboard", () => {
+  const art = topic("art", { app: "Art", ids: ["org.test.Art"], flows: [
+    { id: "layers", say: "Filter layers by name", phrases: ["filter layers for {input}"],
+      steps: [{ type: "{{input}}", via: ["Layer → Filter"], searchField: "Layer names" }] }
+  ] });
+  const result = matchFlow("In Art filter layers for green", at([{ name: "Art", id: "org.test.Art", active: true }]), [art]);
+  assert.deepEqual(masterStepsSchema.parse(result?.steps), [
+    { kind: "type", target: "org.test.Art", control: "Layer → Filter", searchField: "Layer names", value: "green" }
+  ]);
 });

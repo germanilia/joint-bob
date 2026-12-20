@@ -1,0 +1,6 @@
+[
+  {"say":"In WhatsApp search this chat for Copper Petal JQY", "expect":["Copper Petal JQY"]},
+  {"say":"In WhatsApp, guide me to the field for searching the current conversation", "expectGuide":"focus"},
+  {"say":"In WhatsApp search this chat for Stone Harbor VWZ", "expect":["Stone Harbor VWZ"]},
+  {"say":"Point out the search box for this conversation in WhatsApp", "expectGuide":"focus"}
+]
