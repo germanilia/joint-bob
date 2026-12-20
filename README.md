@@ -543,7 +543,7 @@ A unique exact name can open directly. Pick from the list for partial matches or
 
 ### Workflow library
 
-Search **Settings → Bob Master → Workflow library** by app or tag. Try **Run YouTube links Excel with glass blowing** or **Run Search field in Notes with glass blowing**. Only installed, permitted apps are eligible. Every desktop input still needs confirmation. A field template needs an unambiguous matching control.
+Search **Settings → Bob Master → Workflow library** by app or tag. The list also names the apps with built-in flows, and a search shows what Bob does in an app. Try **Run YouTube links Excel with glass blowing** or **Run Search field in Notes with glass blowing**. Only installed, permitted apps are eligible. Every desktop input still needs confirmation. A field template needs an unambiguous matching control.
 
 The Mac learns from completed, reusable actions. It can substitute one input into a verified sequence in the same app and recognize similar search requests. It skips failed and interrupted runs, visual clicks, keyboard submissions, ambiguous input and unsupported routes. Disable **Learn and reuse successful workflows on this Mac** to stop local learning and reuse. This leaves existing files in place.
 
