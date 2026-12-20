@@ -548,7 +548,7 @@ test("work in a web page gets its own guidance, more actions and a moment to wai
   assert.match(seen, /"site":"shop\.example"/);
   assert.match(seen, /Never type a password, a payment card number or a security code/);
   assert.match(seen, /Never place an order, pay or confirm a purchase unless the goal asks/);
-  // An app's window gets none of it, and cannot be waited for.
+  // In a native window only a pending action can be waited for.
   const typed = { kind: "set", index: 0, value: "boats" };
   await decideInteraction(settings, state, async (_config, prompt) => {
     assert.doesNotMatch(prompt, /web browser|"site"/);
@@ -556,7 +556,9 @@ test("work in a web page gets its own guidance, more actions and a moment to wai
   });
   const wait = { kind: "wait" };
   assert.deepEqual(await decideInteraction(settings, interactionSchema.parse(page), async () => wait), wait);
-  await assert.rejects(decideInteraction(settings, state, async () => wait), /only a web page/);
+  await assert.rejects(decideInteraction(settings, state, async () => wait), /before an action/);
+  const busy = interactionSchema.parse({ ...state, completed: [{ kind: "press", label: "Start", changed: true }] });
+  assert.deepEqual(await decideInteraction(settings, busy, async () => wait), wait);
   await assert.rejects(decideInteraction(settings, interactionSchema.parse(page), async () => ({ ...wait, index: 0 })), /unsupported action/);
   // A form on a page takes more actions than an app's window: thirty, not eight.
   const actions = (count: number) => Array(count).fill({ kind: "press", label: "Next", changed: true });
@@ -564,4 +566,69 @@ test("work in a web page gets its own guidance, more actions and a moment to wai
   await assert.rejects(decideInteraction(settings, interactionSchema.parse({ ...page, completed: actions(30) }), async () => press), /thirty actions/);
   await assert.rejects(decideInteraction(settings, interactionSchema.parse({ ...state, completed: actions(8) }), async () => typed), /eight actions/);
   assert.throws(() => interactionSchema.parse({ ...page, completed: actions(31) }));
+});
+
+const testGoal = "In Sketch Book, test whether filtering by Ir shows only Iris";
+const filterCheck = {
+  ...state, goal: testGoal, appName: "Sketch Book",
+  completed: [{ kind: "set" as const, label: "Prefix", verifiedInput: "Ir", changed: true },
+    { kind: "press" as const, label: "Filter", changed: true, appeared: ["Iris", "Fern"] }],
+  controls: [{ role: "AXStaticText", label: "Iris", actions: [] },
+    { role: "AXStaticText", label: "Fern", actions: [], state: "selected" }],
+};
+const failure = { kind: "report", outcome: "fail", expected: "Only Iris", actual: "Fern is still listed", evidence: [1] };
+
+test("a test report quotes the real controls, keeps the sequence and carries earlier observations across screens", async () => {
+  assert.deepEqual((await resolveMasterRequest(testGoal, settings, [], noModels, undefined, undefined, apps)).steps,
+    [{ ...step, goal: testGoal }]);
+  const input = interactionSchema.parse({ ...filterCheck, site: "example.org", after: ["Work in Notes"] });
+  const report = await decideInteraction(settings, input, async (_, prompt) => {
+    assert.match(prompt, /"appeared":\["Iris","Fern"\]/);
+    assert.match(prompt, /"kind":"report"/);
+    return failure;
+  });
+  assert.equal(report.kind, "report");
+  assert.equal(report.reply, "FAIL · example.org\nExpected: Only Iris\nActual: Fern is still listed\nEvidence: Fern (selected)\nSteps: set Prefix → press Filter");
+  const draft = await decideInteraction(settings, { ...state, goal: "Draft the bug report", holding: report.reply },
+    async () => ({ kind: "set", index: 0, value: "{{holding}}" }));
+  assert.deepEqual(draft, { kind: "set", index: 0, value: report.reply });
+});
+
+test("test results require evidence from this run and cannot turn an unverified action into a pass", async () => {
+  const pass = { ...failure, outcome: "pass", actual: "Only Iris", evidence: [0] };
+  const input = interactionSchema.parse({ ...filterCheck, completed: [{ kind: "press", label: "Filter", changed: false }] });
+  for (const invalid of [pass, { ...failure, evidence: [2] }, { ...failure, evidence: [] }]) {
+    await assert.rejects(decideInteraction(settings, input, async () => invalid), /evidence|verify/i);
+  }
+  await assert.rejects(decideInteraction(settings, { ...state, goal: testGoal }, async () => pass), /verify/i);
+  const peek = interactionSchema.parse({ ...input, completed: [...input.completed, { kind: "inspectMenu", label: "View", changed: true }] });
+  await assert.rejects(decideInteraction(settings, peek, async () => pass), /verify/i);
+  const result = await decideInteraction(settings, input, async () => failure);
+  assert.equal(result.kind, "report");
+  assert.match(result.reply, /press Filter \(no change\)/);
+  const missing = await decideInteraction(settings, input, async () => ({
+    ...failure, outcome: "inconclusive", actual: "Results are hidden", evidence: [],
+  }));
+  assert.equal(missing.kind, "report");
+  assert.match(missing.reply, /^INCONCLUSIVE/);
+});
+
+test("an exploration can document an open menu, a retest must verify the result again", async () => {
+  const input = interactionSchema.parse({ ...filterCheck, completed: [{ kind: "inspectMenu", label: "View", changed: true }] });
+  const notes = await decideInteraction(settings, input, async () => ({
+    kind: "report", outcome: "observed", actual: "View offers a list", evidence: [0],
+  }));
+  assert.equal(notes.kind, "report");
+  assert.match(notes.reply, /^OBSERVED · Sketch Book/);
+  const pass = { ...failure, outcome: "pass", actual: "Only Iris", evidence: [0] };
+  const checked = masterSettingsSchema.parse({ ...settings, decision: { provider: "jev" } });
+  const fresh = interactionSchema.parse({ ...filterCheck, plannerKey: plannerKey(checked), controls: [filterCheck.controls[0]],
+    completed: [{ kind: "press", label: "Filter", changed: true }], history: [{ role: "assistant", text: "FAIL · Fern is still listed" }] });
+  const ok = await decideInteraction(checked, fresh, async () => pass, undefined, async () => true);
+  assert.equal(ok.kind, "report");
+  assert.match(ok.reply, /^PASS/);
+  assert.doesNotMatch(ok.reply, /Fern/);
+  const unsure = await decideInteraction(checked, fresh, async () => pass, undefined, async () => false);
+  assert.equal(unsure.kind, "report");
+  assert.match(unsure.reply, /^INCONCLUSIVE/);
 });

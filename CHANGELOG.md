@@ -2,6 +2,8 @@
 
 ## 2.388.0 — 2026-12-20
 
+- Bob Master can test a feature, show the expected and actual results, and quote the controls it saw. Ask it to retest after a fix, or explore a menu and describe how it works. A test report lists the steps Bob took.
+- Bob can wait for a busy app after a press, reads windows whose buttons have no accessible subrole, and checks again when the active record changes.
 - Links from a page now go into a mail, a note or a document as text, each with its title, its address, and the views and age the page showed. Before, they opened as a table in a text editor. This works in Gmail as well as in Outlook: **Search YouTube for canal boats, then put the top five links into a new Gmail message to dana@example.com** ends with the message written and not sent.
 - An e-mail address or a person in a request no longer picks the app: **using my Outlook, and address it to dana@example.com** goes to Outlook.
 - Bob Master takes the links of a page that is already open, the one it opened or the one you are looking at, without searching again: **Put the links on this page into a note**.

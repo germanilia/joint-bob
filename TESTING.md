@@ -283,6 +283,8 @@ sh test/bob-master-live/run.sh test/bob-master-live/scenarios/links-into-gmail.j
 node test/bob-master-live/read.mjs summary /tmp/bob-live-1
 ```
 
+To check reporting in a native app, use `test/bob-master-live/scenarios/test-calculator.json` in place of the Gmail scenario. It changes Calculator's display and history. Verify the first report passes with 5 and the second fails with 7 against an intentionally incorrect expectation of 8. The third request retests with the corrected expectation. The last one asks about the View menu. The driver checks each string in `expect` against the result in the panel. Check the final display in the interaction log as well.
+
 What keeps a run safe:
 
 - The test copy is built from the checkout with `LiveTest.swift` (`-D LIVE_TEST`, never in a release)
@@ -296,7 +298,7 @@ What keeps a run safe:
   `"approve": true`, no to anything that sends or buys, and yes to a delete only when the step has a
   `marker` and the item about to go carries it. Use a made-up recipient (`bob-test@example.com`) and a
   marker no real item has.
-- A question of macOS that comes up ends the run. A click of the person pauses Bob, as in the app.
+- A question of macOS that comes up ends the run. A click by the person pauses Bob and ends the live test.
 
 A scenario is a list of steps: `say` (a typed request) or `hear` (words as the recognizer hands them
 over, each with its time `at` in seconds and whether it is `final`), with `approve`, `marker` and

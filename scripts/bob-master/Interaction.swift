@@ -206,6 +206,19 @@ struct Interaction: Encodable {
         let changed: Bool
         var newLabel: String? = nil
         var verifiedInput: String? = nil
+        var appeared: [String]? = nil
+
+        // The next screen may hide the result of an earlier action. Keep a few new labels and states for
+        // this interaction only, using the same controls the planner can already see.
+        mutating func recordChanges(from before: [AppControl], to after: [AppControl]) {
+            let earlier = Set(before.map { [$0.role, $0.label, $0.state] })
+            let changes = after.lazy.filter { !earlier.contains([$0.role, $0.label, $0.state]) }
+                .prefix(4).map { control in
+                    let text = control.label + (control.state.map { " (\($0))" } ?? "")
+                    return String(decoding: text.utf16.prefix(120), as: UTF16.self)
+                }
+            if !changes.isEmpty { appeared = Array(changes) }
+        }
 
         // What the planner is told about a text that was put into a field: all of it when it is short or the
         // person's own words, else its start and its length. Without it the planner cannot tell that links Bob
@@ -474,7 +487,9 @@ extension Desktop {
             // A browser's page is read after the browser's own controls, in the order of the page. An app that draws
             // its own window with a web engine is read like any other.
             if role == "AXWebArea", browser { continue }
-            if try role == "AXSecureTextField" || attribute(item, kAXSubroleAttribute) as? String == "AXSecureTextField" {
+            // A button cannot be a secure field. Some native buttons return AXError.failure for their subrole,
+            // which otherwise makes the entire window unreadable. Keep the strict check for fields.
+            if try role == "AXSecureTextField" || (role != "AXButton" && attribute(item, kAXSubroleAttribute) as? String == "AXSecureTextField") {
                 // Past the list Bob looks only for fields it may type in, and a password field is never one.
                 if full, !visual { continue }
                 throw PasswordRequired(field: item)
@@ -968,6 +983,18 @@ extension Desktop {
         // for seconds after it opens.
         let page = snapshot.page != nil
         guard CFEqual(snapshot.window, current.window), current.lists(control, element: element) else { throw ObservationError.stale }
+        // A button can keep its name and identity while the record it acts on changes. New labels may
+        // arrive while the window fills, but a changed selection or existing caption needs a fresh decision.
+        if action.asksFirst && (snapshot.page != current.page || snapshot.controls != current.controls) {
+            throw ObservationError.stale
+        }
+        if !page && decision.kind == "press" {
+            for i in snapshot.controls.indices {
+                let old = snapshot.controls[i]
+                guard old.role == "AXStaticText" || old.state == "selected" else { continue }
+                if !current.lists(old, element: snapshot.elements[i]) { throw ObservationError.stale }
+            }
+        }
         let shot = await picture(of: current.window, in: target)
         if control.label.hasSuffix(AppControl.unlabeledArea), decision.kind.hasSuffix("Key") {
             guard let text = try attribute(element, kAXValueAttribute) as? String, !text.isEmpty, goal.contains(text) else {
@@ -1348,6 +1375,11 @@ extension Desktop {
                 choice.irreversible = choice.irreversible ?? false
                 decision = choice
             }
+            if decision.kind == "report", let reply = decision.reply {
+                // A test has to look at the result again next time. Never turn its actions into a shortcut.
+                if !after.isEmpty { hold(reply) }
+                return (reply, Step(kind: "operate", target: target, control: nil, value: nil, ifMissing: nil, goal: goal))
+            }
             if decision.kind == "done", let reply = decision.reply {
                 answered = true
                 // A way through a browser window is kept only with the website it belongs to.
@@ -1369,12 +1401,18 @@ extension Desktop {
             }
             if decision.kind == "blocked", let reply = decision.reply { throw MasterError(reply) }
             if decision.kind == "wait" {
-                // A page that loads its results after a press is looked at again, a few times at most.
-                guard snapshot.page != nil, waits < 3 else { throw MasterError("The page is still working. Check it before continuing.") }
+                // Wait without repeating an action. A native view can briefly lose its labels while it updates.
+                guard waits < 3 else { throw MasterError("Still waiting for a result. Check the window before continuing.") }
                 waits += 1
-                progress("Waiting for the page…")
+                progress(snapshot.page == nil ? "Waiting for the app…" : "Waiting for the page…")
                 try await Task.sleep(for: .milliseconds(1500))
-                snapshot = try await observe(target)
+                let next = try await observe(target, visual: visual)
+                if let last = completed.last, !last.changed, next.controls != snapshot.controls {
+                    var updated = Interaction.Attempt(kind: last.kind, label: last.label, changed: true)
+                    updated.recordChanges(from: snapshot.controls, to: next.controls)
+                    completed[completed.count - 1] = updated
+                }
+                snapshot = next
                 continue
             }
             let invalid = MasterError("Stopped before an invalid or excess action.")
@@ -1389,7 +1427,8 @@ extension Desktop {
                                        changed: true))
                 continue
             }
-            let control: AppControl, next: AppWindow, attempt: Interaction.Attempt
+            let control: AppControl, next: AppWindow
+            var attempt: Interaction.Attempt
             do {
                 if decision.kind == "find" {
                     guard looks, let sight, let wanted = decision.value else { throw invalid }
@@ -1424,12 +1463,14 @@ extension Desktop {
             route.append(kept ?? .init(kind: decision.kind, role: control.role, label: control.label, state: control.state,
                                        irreversible: pressed.approvalFamily == nil ? decision.irreversible : true, value: typed))
             if let value = decision.value { inputs.insert(value) }
+            if attempt.changed { attempt.recordChanges(from: snapshot.controls, to: next.controls) }
             completed.append(attempt)
             did("Done in this app: " + [decision.kind, control.label, decision.value.map { "“" + $0.prefix(80) + "”" }].compactMap { $0 }
                 .joined(separator: " · "))
             snapshot = next
             // A page may change under each action, so each one gets its own second look and its own waits.
-            if next.page != nil { (refreshed, waits) = (false, 0) }
+            waits = 0
+            if next.page != nil { refreshed = false }
         }
     }
 }

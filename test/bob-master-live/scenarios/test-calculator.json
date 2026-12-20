@@ -1,0 +1,6 @@
+[
+  {"say": "In Calculator, test addition by pressing only these four buttons in order: 2, plus, 3, equals. Verify the display reads 5 and report the result.", "limit": 90, "expect": ["PASS · Calculator", "Evidence: 5"]},
+  {"say": "In Calculator, test another sum by pressing only these four buttons in order: 3, plus, 4, equals. The test expects 8. Report any mismatch with steps.", "limit": 90, "expect": ["FAIL · Calculator", "Evidence: 7"]},
+  {"say": "Retest that last calculation with the same four button presses. This time the expected result is 7.", "limit": 90, "expect": ["PASS · Calculator", "Evidence: 7"]},
+  {"say": "In Calculator, explore the View menu and document the available modes. Do not select one.", "limit": 60, "expect": ["OBSERVED · Calculator", "Scientific"]}
+]

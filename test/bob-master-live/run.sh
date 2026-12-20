@@ -14,6 +14,8 @@
 # helper's plan. The file is renamed to FILE.used once it has served.
 set -u
 SCN=${1:?scenario file}; OUT=${2:?folder for the results}; WAIT=${3:-240}
+# LaunchServices starts the app outside the directory the test was invoked from.
+case "$SCN" in /*) ;; *) SCN="$PWD/$SCN" ;; esac
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
 [ -f "$SCN" ] || { echo "no scenario file at $SCN: not run"; exit 1; }
 /usr/bin/python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$SCN" || { echo "the scenario is not JSON: not run"; exit 1; }
@@ -57,6 +59,25 @@ printf '{"cli":"%s","log":"%s","plan":"%s"}\n' "$ROOT/dist/bob-master/cli.js" "$
 /usr/bin/open -n -g "$APP" --args --live-test "$NODE" "$OUT/bridge-tap.mjs" "$URL" "$DATA" "$SCN" "$OUT/events.jsonl"
 i=0
 while ! grep -q '"event":"done"' "$OUT/events.jsonl" 2>/dev/null && [ "$i" -lt $((WAIT * 2)) ]; do sleep 0.5; i=$((i + 1)); done
-grep -q '"event":"done"' "$OUT/events.jsonl" && echo "finished" || echo "(the test app did not finish in ${WAIT} s)"
-pkill -f "$APP/Contents/MacOS/BobMaster" 2>/dev/null
+if ! grep -q '"event":"done"' "$OUT/events.jsonl"; then
+  pkill -f "$APP/Contents/MacOS/BobMaster" 2>/dev/null
+  echo "the test app did not finish in ${WAIT} s"
+  exit 1
+fi
+# A completed driver can still mean a failed request. Compare the expected text with what the panel actually showed.
+"$NODE" --input-type=module - "$SCN" "$OUT/events.jsonl" <<'JS' || exit 1
+import { readFileSync } from "node:fs";
+const steps = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const events = readFileSync(process.argv[3], "utf8").trim().split("\n").map(line => JSON.parse(line));
+const results = events.filter(e => e.event === "result").map(e => e.detail.replace(/[\u200e\u200f]/g, ""));
+if (events.some(e => ["timeout", "system-dialog", "pause"].includes(e.event) || (e.event === "config" && e.detail !== "loaded"))) {
+  throw new Error("Live test stopped. Check the event log.");
+}
+for (const [i, step] of steps.filter(s => s.say || s.hear).entries()) {
+  for (const expected of step.expect ?? []) {
+    if (!results[i]?.includes(expected)) throw new Error("Missing expected result in request " + (i + 1));
+  }
+}
+JS
+echo "finished"
 echo "read it with: node test/bob-master-live/read.mjs summary $OUT"

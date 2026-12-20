@@ -58,7 +58,8 @@ function choose({ goal, site, controls, completed }: Snapshot) {
   if (goal.includes("start a report")) {
     if (controls.some(c => c.label === "Report ready")) return { kind: "done", reply: "Verified" };
     const button = controls.find(c => c.label === "New report" && c.actions.includes("press"));
-    return button && !completed.length ? { kind: "press", index: button.index } : { kind: "blocked", reply: "No report button or no report" };
+    if (completed.length) return { kind: "wait" };
+    return button ? { kind: "press", index: button.index } : { kind: "blocked", reply: "No report button" };
   }
   if (goal.includes("fill in the remark")) {
     if (completed.length) return { kind: "done", reply: "Verified" };
@@ -95,11 +96,16 @@ function choose({ goal, site, controls, completed }: Snapshot) {
     if (target && !completed.length) return { kind: "press", index: target.index };
     return { kind: "blocked", reply: "No matching refresh target or result" };
   }
+  if (goal.includes("test the filter") && completed.length === 2) {
+    const iris = controls.find(c => c.label === "Iris");
+    assert.ok(iris);
+    return { kind: "report", outcome: "fail", expected: "Fern", actual: "Iris", evidence: [iris.index] };
+  }
   const toggle = goal.includes("enable");
   const filter = goal.includes("filter");
   const done = controls.some(c => toggle ? c.label.startsWith("Compact") && c.state === "1"
     : c.label === (filter ? "Iris" : "Saved"));
-  if (done) return { kind: "done", reply: "Verified" };
+  if (done && !goal.includes("test the filter")) return { kind: "done", reply: "Verified" };
   const set = !toggle && !completed.length;
   const kind = set ? "set" : "press";
   const item = controls.find(c => c.actions.includes(kind) && (toggle ? c.label.startsWith("Compact")
@@ -126,7 +132,21 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
         res.end(JSON.stringify({ message: { content: '{"step":{"kind":"open","target":"Calendar"}}\n{"done":true}' } }) + "\n");
         return;
       }
-      const snapshot = JSON.parse(body.messages[0].content.split("\n")[1]);
+      const prompt = body.messages[0].content;
+      const snapshot = JSON.parse(prompt.split("\n").at(-2));
+      if (prompt.includes("Describe the job.")) {
+        assert.ok(snapshot.request.includes("Blue"));
+        const learned = { say: "Save a draft", values: { draft: { said: "Blue", ask: "What text should be saved?" } } };
+        res.end(JSON.stringify({ message: { content: JSON.stringify(learned) } }));
+        return;
+      }
+      if (snapshot.desktopApps) {
+        const draft = snapshot.flows.find((flow: { id: string }) => flow.id.startsWith("learned-"));
+        const step = snapshot.request.includes("Gold") ? { kind: "flow", id: draft.id, values: { draft: "Gold" } }
+          : { kind: "operate", target: snapshot.desktopApps[0].id, goal: snapshot.request };
+        res.end(JSON.stringify({ message: { content: JSON.stringify({ steps: [step] }) } }));
+        return;
+      }
       if (snapshot.links) {
         assert.equal(snapshot.count, 10);
         assert.equal(snapshot.page, undefined);

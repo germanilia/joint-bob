@@ -26,7 +26,6 @@ struct LiveStep: Decodable {
     private let out: FileHandle
     private let began = ContinuousClock.now
     private var shown = ""
-    private var resumed = 0
     private var front = ""
     private var ticks = 0
     // The programs macOS shows its own questions with. One that already has a window when the test begins is left out.
@@ -196,8 +195,7 @@ struct LiveStep: Decodable {
         }
     }
 
-    // Writes down what the panel shows when it changes, answers what Bob asks, and hands a task the mouse paused back
-    // to Bob. Says whether the step has to end here.
+    // Record the panel, answer approval requests and stop on human takeover.
     private var acted: [String] = []
     private func tend(_ step: LiveStep) -> Bool {
         let state = (model.busy ? "busy" : "idle") + " | " + model.status
@@ -236,14 +234,8 @@ struct LiveStep: Decodable {
         }
         guard let reason = model.pauseReason else { return false }
         log("pause", reason)
-        // The person clicked while Bob worked in a window. Anything else that pauses Bob needs the person.
-        guard reason.hasPrefix("Mouse control"), resumed < 5 else {
-            model.kill()
-            return true
-        }
-        resumed += 1
-        model.resumeAutomation()
-        return false
+        model.kill()
+        return true
     }
 
     private func type(_ step: LiveStep, _ text: String) async {
