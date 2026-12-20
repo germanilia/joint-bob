@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { save, settingsDatabase, value } from "../settings-store.js";
+import { appAliases, appRoutines, chord, linkSchemes, matchFlow, namedApps, placedFlow, type FlowContext, type FlowMatch } from "./app-flows.js";
 import { browsers, drive, leansOn, standardRoutines, type AskJev, type Drive } from "./driver.js";
 import { folders, panes, windowValues, type App, type Routine } from "./driver-questions.js";
 import type { askPlanner, rankCandidates, ProviderConfig } from "./providers.js";
@@ -9,6 +10,7 @@ const appName = z.string().trim().min(1).max(120).regex(/^[\p{L}\p{N}][\p{L}\p{N
 export const bundleId = z.string().max(150).regex(/^[a-z\d-]+(?:\.[a-z\d-]+)+$/i);
 const label = z.string().trim().min(1).max(160);
 const fieldValue = z.string().max(4000);
+const menuPath = z.string().trim().min(1).max(320);
 const browserName = z.enum(["safari", "chrome", "firefox", "edge", "brave"]);
 export const browserStepSchema = z.strictObject({
   kind: z.literal("browser"),
@@ -50,8 +52,21 @@ const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("press"), target: bundleId, control: label, ifMissing: label.optional() }),
   z.strictObject({ kind: z.literal("set"), target: bundleId, control: label, value: fieldValue, ifMissing: label.optional() }),
   z.strictObject({ kind: z.literal("expect"), target: bundleId, control: label, value: fieldValue.optional() }),
-  // A command the person named from the app's own menus, as the path the menu bar shows: "File → New Tab".
-  z.strictObject({ kind: z.literal("menu"), target: bundleId, control: z.string().trim().min(1).max(320) }),
+  // A command the person named from the app's own menus, as the path the menu bar shows: "File → New Tab". A built-in
+  // flow may name more paths in `options`, where the first one the app has counts, a shortcut in `value` to press
+  // when it has none of them, `stay` for a command that leaves the app where it is, behind the others, and in
+  // `ifMissing` what to say when the app has neither right now.
+  z.strictObject({ kind: z.literal("menu"), target: bundleId, control: menuPath, options: z.array(menuPath).max(7).optional(),
+    value: chord.optional(), stay: z.boolean().optional(), ifMissing: label.optional() }),
+  // The other steps of a built-in flow. Only the flows that ship with Bob make them, never a model: a shortcut, text
+  // for the field that the command in `control` puts the keyboard focus in, a link the app opens itself, and the
+  // keys that play, pause and skip whatever is playing.
+  z.strictObject({ kind: z.literal("keys"), target: bundleId, value: chord }),
+  z.strictObject({ kind: z.literal("type"), target: bundleId, value: fieldValue.min(1), control: menuPath,
+    options: z.array(menuPath).max(7).optional(), submit: z.boolean().optional() }),
+  z.strictObject({ kind: z.literal("link"), target: bundleId,
+    value: z.string().max(1000).regex(new RegExp("^(?:" + linkSchemes.join("|") + "):[^\\s\\p{Cc}]*$", "u")) }),
+  z.strictObject({ kind: z.literal("media"), target: z.literal("playback"), value: z.enum(["play", "pause", "toggle", "next", "previous"]) }),
   z.strictObject({ kind: z.literal("scroll"), target: bundleId, value: z.enum(["down", "up", "top", "bottom"]), limit: z.int().min(1).max(5).optional() }),
   // What every Mac offers, whichever app is open. The window is the one of the app in front.
   z.strictObject({ kind: z.literal("window"), target: z.literal("front"), value: z.enum(windowValues) }),
@@ -62,7 +77,7 @@ const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("hide"), target: appName }),
 ]);
 // A value that names one of a fixed set, not words the person said.
-const fixedValue = ["scroll", "window", "settings", "volume"];
+const fixedValue = ["scroll", "window", "settings", "volume", "menu", "keys", "link", "media"];
 export const menuSchema = z.array(z.string().min(1).max(320)).max(400);
 const workflowSchema = z.strictObject({
   name: label,
@@ -155,6 +170,9 @@ export const historySchema = z.array(z.strictObject({
 const replySchema = z.strictObject({
   reply: z.string().trim().min(1).max(2000).optional(),
   steps: z.array(stepSchema).max(16).optional(),
+  // A built-in flow answered: its name, and work in the app's own window for a Mac whose app lacks what the flow uses.
+  flow: z.string().max(240).optional(),
+  fallback: desktopTaskSchema.optional(),
 }).refine(result => Boolean(result.reply || result.steps?.length));
 
 export function masterSettings(): MasterSettings {
@@ -404,7 +422,7 @@ function directAction(text: string, prior?: BrowserStep, apps: DesktopApps = [])
   // "Bring up my calculator" and "switch to the Excel app" name an app this Mac has.
   const wanted = /^(?:open(?: up)?|launch|start|run|switch to|go to|bring up|pull up|show me|take me to) (?:(?:my|the) )?(.+?)(?: (?:app|application|program))?(?: for me)?$/i
     .exec(text.replace(/[.!?]+$/, ""))?.[1];
-  const known = wanted ? apps.filter(app => appNames(app.name).includes(normalize(wanted))) : [];
+  const known = wanted ? apps.filter(app => called(app).includes(normalize(wanted))) : [];
   if (known.length === 1 && appName.safeParse(known[0].name).success) return { kind: "open", target: known[0].name };
   const match = /^(?:open|launch|start) (.+?)[.!?]?$/iu.exec(text);
   // "Open a new tab" names something inside an app, not an app.
@@ -535,7 +553,7 @@ function directSteps(text: string, prior?: BrowserStep, apps: DesktopApps = []):
     if (!step) {
       // "Open Excel and Calculator" opens each app it names.
       const listed = /^(?:open|launch|start) (.+)$/i.exec(part)?.[1].split(/,? (?:and then|and|then) |, /)
-        .map(name => apps.filter(app => appNames(app.name).includes(normalize(name.replace(/^(?:my|the) /i, "").replace(/ (?:app|application|program)$/i, "")))));
+        .map(name => apps.filter(app => called(app).includes(normalize(name.replace(/^(?:my|the) /i, "").replace(/ (?:app|application|program)$/i, "")))));
       if (!listed || listed.length < 2 || listed.some(found => found.length !== 1)) return;
       steps.push(...listed.map(([app]) => ({ kind: "open" as const, target: app.name })));
       prior = undefined;
@@ -571,8 +589,13 @@ function appNames(name: string) {
   return short.length >= 3 && short !== full ? [full, short] : [full];
 }
 
-function appInstruction(text: string, app: string) {
-  for (const alias of appNames(app)) {
+// What people call an app: its name, the last word of it, and the names its built-in flows know it by, so that
+// "zoom" is zoom.us.
+let spoken: Record<string, string[]> | undefined;
+const called = (app: { id: string; name: string }) => [...new Set([...appNames(app.name), ...((spoken ??= appAliases())[app.id] ?? [])])];
+
+function appInstruction(text: string, app: string, names = appNames(app)) {
+  for (const alias of names) {
     const lower = text.toLowerCase();
     for (const start of ["in " + alias + ", ", "in " + alias + " ", "use " + alias + " to "]) {
       if (lower.startsWith(start)) text = text.slice(start.length);
@@ -612,7 +635,7 @@ function desktopTarget(text: string, apps: z.infer<typeof desktopAppsSchema>, la
     || command.startsWith("in " + app + ",") || command.startsWith("in " + app + " ")
     || command.startsWith("use " + app + " to ") || command.startsWith("open " + app + " and ");
   let named = apps.filter(({ name }) => matches(normalize(name)));
-  if (!named.length) named = apps.filter(({ name }) => appNames(name).some(matches));
+  if (!named.length) named = apps.filter(app => called(app).some(matches));
   if (named.length === 1) return named[0].id;
   if (named.length || !lastApp || !apps.some(app => app.active && app.id === lastApp)) return;
   if (/^(search for|look for|find|press|click|select) /.test(command) && !/\b(in|on|using|with) (?!there\b)/.test(command)) return lastApp;
@@ -943,8 +966,12 @@ export interface MacState {
   open?: DesktopApps;
   // The browser a web page of this request is in, by its identifier. Bob works inside the page there.
   browser?: string;
+  // The apps of the built-in flows that this Mac has, also when the request does not name them.
+  have?: { id: string; name: string }[];
   // The website of the page in front in that browser, by its host. Jev and the planning model are told.
   site?: string;
+  // The page in front in that browser is Joint Bob's own.
+  bobPage?: boolean;
   // Asked while the person may still be speaking: only a whole plan counts, and nothing starts early.
   ahead?: boolean;
   // Only the rules answer. An app they cannot find on this Mac is left for the full request, where Jev reads it.
@@ -1023,17 +1050,34 @@ export async function resolveMasterRequest(
   if (/^(?:i (?:want|need|would like) (?:you )?to|show(?: me)?|open|launch|take me to|go to|bring up|switch to)$/i.test(text)) {
     return via("A request without its destination", { reply: "I missed the destination. Which app or page should I open?" });
   }
-  const navigation = jointBobRequest(text);
-  if (navigation) return via("A place in Joint Bob", navigation);
+  // The apps of the built-in flows that this Mac has. One the request names, by any name people use for it, is
+  // among the apps the request is about.
+  const have = (mac?.have ?? []).filter(app => !apps.some(known => known.id === app.id)).map(app => ({ ...app, active: false }));
+  const mentioned = namedApps(text, have);
+  apps = [...apps, ...mentioned];
+  // What the app itself offers under a name: a built-in flow runs at once.
   let prior: BrowserStep | undefined;
   for (const message of history) {
     if (message.role === "user") prior = browserAction(spokenCommand(message.text), prior);
   }
+  // A page opens in the browser the request names, or else in the one used before, as a search does.
+  const places: FlowContext = { apps: [...apps, ...have.filter(app => !mentioned.includes(app))], front: mac?.front, lastApp,
+    site: mac?.site?.replace(/^www\./, ""), browser: namedBrowser(text) ?? (lastBrowser ?? prior)?.browser, works: mac?.browser, menu,
+    page: mac?.bobPage ? "Joint Bob" : undefined,
+    permits: id => config.allowAllApps || config.allowedApps.includes(id) };
+  const builtFlow = (flow: FlowMatch) => via("A built-in flow: " + flow.name,
+    { flow: flow.name, steps: flow.steps, ...(flow.fallback ? { fallback: flow.fallback } : {}) });
+  const asked = matchFlow(text, places);
+  const navigation = jointBobRequest(text);
+  // Where both read a place in Joint Bob, its own rules stand: they keep the person's words for the page to resolve.
+  const samePlace = navigation?.steps !== undefined && asked?.steps.every(step => step.kind === "bob");
+  if (asked && !samePlace) return builtFlow(asked);
+  if (navigation) return via("A place in Joint Bob", navigation);
   const previous = /^open it again$/i.test(text) ? [...history].reverse().find(message => message.role === "user") : undefined;
   const steps = /^run .+ with /i.test(text) ? undefined : directSteps(previous ? spokenCommand(previous.text) : text, lastBrowser ?? prior, apps);
   const command = normalize(text);
   const desktopApps = apps.filter(app => config.allowAllApps
-    ? app.active || app.id === lastApp || appNames(app.name).some(name => command.includes(name))
+    ? app.active || app.id === lastApp || called(app).some(name => command.includes(name))
     : config.allowedApps.includes(app.id));
   const allowedApps = config.allowAllApps ? desktopApps.map(app => app.id) : config.allowedApps;
   const destinations = config.allowAllApps ? apps : desktopApps;
@@ -1043,10 +1087,10 @@ export async function resolveMasterRequest(
     ? (mac?.open ?? []).filter(app => !app.browser && !apps.some(known => known.id === app.id)) : [];
   // "Excel" on its own is Microsoft Excel.
   const fullName = destinations.filter(app => normalize(app.name) === command);
-  const namedApps = fullName.length ? fullName : destinations.filter(app => appNames(app.name).includes(command));
-  if (namedApps.length > 1) return via("An app, by its name", { reply: "Several apps have that name. Use the bundle identifier." });
-  if (namedApps.length === 1 && appName.safeParse(namedApps[0].name).success) {
-    return via("An app, by its name", { steps: [{ kind: "open", target: namedApps[0].name }] });
+  const byName = fullName.length ? fullName : destinations.filter(app => called(app).includes(command));
+  if (byName.length > 1) return via("An app, by its name", { reply: "Several apps have that name. Use the bundle identifier." });
+  if (byName.length === 1 && appName.safeParse(byName[0].name).success) {
+    return via("An app, by its name", { steps: [{ kind: "open", target: byName[0].name }] });
   }
   const run = /^(?:run|start) (.+?) with (.+)$/i.exec(text);
   if (run && !config.workflows.some(w => [w.name, ...w.aliases].some(name => normalize(name) === normalize(run[1])))) {
@@ -1113,7 +1157,7 @@ export async function resolveMasterRequest(
   // Scrolling and the app's own menu commands need no model: they act on the app in front, or on the one the request names.
   const front = desktopApps.find(app => app.active);
   const place = desktopApps.find(app => app.id === (target ?? front?.id));
-  const inPlace = place ? normalize(appInstruction(text, place.name)) : "";
+  const inPlace = place ? normalize(appInstruction(text, place.name, called(place))) : "";
   const lastAsked = [...history].reverse().find(message => message.role === "user");
   const scroll = place && (scrollRequest(inPlace)
     ?? (scrollMore.test(inPlace) && lastAsked ? scrollRequest(normalize(appInstruction(spokenCommand(lastAsked.text), place.name))) : undefined));
@@ -1125,7 +1169,7 @@ export async function resolveMasterRequest(
   const inApp = target !== undefined && !launches && !pageSearch && !steps?.some(step => step.kind === "inbox" || step.kind === "shortcut" || step.kind === "bob");
   const builtIn = !inApp && !unnamed && !wordy && steps !== undefined && (!previous || steps.every(step => step.kind === "open" || step.kind === "browser"));
   // "Open wifi settings" reads like an app to open. When this Mac has no app of that name, Jev says what was meant.
-  const installed = [...apps, ...(mac?.systemApps ?? [])].map(app => app.name).concat(mac?.named ?? []).flatMap(appNames);
+  const installed = [...apps, ...(mac?.systemApps ?? [])].map(app => app.name).concat(mac?.named ?? []).flatMap(appNames).concat(apps.flatMap(called));
   const misread = builtIn && steps.some(step => step.kind === "open" && !installed.includes(normalize(step.target)));
   // A search that names no website and no browser may be meant for what is in front: "search for the emails from
   // Dana" in a mail app, or a search of the website whose page is in front. Jev says which, so the rules alone do not
@@ -1139,11 +1183,14 @@ export async function resolveMasterRequest(
   // What Jev is not sure of goes on: to the rules below when nothing was done yet, otherwise to the app's own window
   // or to the planning model, which is told what has been done.
   let taken: Drive | undefined, elsewhere = false, inFront = false, onPage = false, leans = false, whole: string | undefined;
+  // The built-in flow Jev filled in, when it picked one.
+  let picked: FlowMatch | undefined;
   if (mac && config.decision.provider === "jev" && (!builtIn || misread || openSearch) && !completed) {
     // Jev answers in a fraction of a second. A drive that takes longer is given up, and the planning model decides.
     const patience = AbortSignal.timeout(2_500), waiting = signal ? AbortSignal.any([signal, patience]) : patience;
     const ask = services?.jev ?? (async (state, questions) => (await import("./providers.js")).askJev(config.decision, state, questions, waiting));
-    const routines = [...standardRoutines(), ...flowRoutines(text, destinations, desktopApps, memory, lastBrowser ?? prior)];
+    const routines = [...standardRoutines(), ...flowRoutines(text, destinations, desktopApps, memory, lastBrowser ?? prior),
+      ...appRoutines(text, places, flow => { picked = flow; })];
     // The app in front that Bob can work inside: any app's window, and the page of a browser Bob reads.
     const front = desktopApps.find(app => app.active && (!app.browser || app.id === mac.browser));
     // Words that lean on the request before them are no command of their own: "try searching just for Dana" corrects
@@ -1182,7 +1229,10 @@ export async function resolveMasterRequest(
         { ...(whole ? { request: whole } : {}), steps: [{ kind: "operate", target: mac.browser!, goal: whole ?? text }] });
     }
     if (drove.finished && !leans) {
-      return via("Standard actions, chosen by Jev", { ...(drove.steps.length ? { steps: drove.steps } : {}), ...(drove.reply ? { reply: drove.reply } : {}) });
+      const flow = picked as FlowMatch | undefined;
+      return via(flow ? "A built-in flow, chosen by Jev: " + flow.name : "Standard actions, chosen by Jev",
+        { ...(drove.steps.length ? { steps: drove.steps } : {}), ...(drove.reply ? { reply: drove.reply } : {}),
+          ...(flow ? { flow: flow.name, ...(flow.fallback ? { fallback: flow.fallback } : {}) } : {}) });
     }
     // The rules read the request as one search, so a search Jev started is all of it, unless Jev places what is left
     // inside the page that search opened and Bob has a browser to work in.
@@ -1196,6 +1246,8 @@ export async function resolveMasterRequest(
     // in another app, such as "take the links from this sheet and put them in an email", is for the planning model.
     if (inFront && front && (!builtIn || openSearch || misread) && config.planner.provider !== "local") {
       route?.("Work inside " + front.name + ", the app in front");
+      const flow = placedFlow(text, front.id, places);
+      if (flow) return builtFlow(flow);
       const learned = savedRoute(text, front.id, config.workflows) ?? savedRoute(text, front.id, memory, front.name);
       return learned ? via("A route learned earlier", { steps: [learned] }) : { steps: [{ kind: "operate", target: front.id, goal: text }] };
     }
@@ -1219,6 +1271,8 @@ export async function resolveMasterRequest(
   if (inApp && !taken && !elsewhere) {
     const inside = desktopApps.find(app => app.id === target);
     route?.("Work inside " + (inside?.name ?? target) + (inside?.active ? ", the app in front" : ""));
+    const flow = placedFlow(text, target, places);
+    if (flow) return builtFlow(flow);
     if (config.planner.provider === "local") return { reply: "Choose a planning model in Settings → Bob Master to work inside apps." };
     const learned = savedRoute(text, target, config.workflows) ?? savedRoute(text, target, memory, inside?.name);
     return learned ? via("A route learned earlier", { steps: [learned] }) : { steps: [{ kind: "operate", target, goal: text }] };
@@ -1228,7 +1282,7 @@ export async function resolveMasterRequest(
   if (builtIn && !taken && !leans && !((misread || openSearch) && mac?.rules) && !(openSearch && (inFront || onPage) && mac?.ahead)) {
     for (const step of steps) {
       if (step.kind !== "open") continue;
-      const matches = desktopApps.filter(({ name }) => appNames(name).includes(normalize(step.target)));
+      const matches = desktopApps.filter(app => called(app).includes(normalize(step.target)));
       if (matches.length === 1 && appName.safeParse(matches[0].name).success) step.target = matches[0].name;
     }
     return via("A built-in command", { steps });
@@ -1301,7 +1355,7 @@ export async function resolveMasterRequest(
     if (step.kind === "shortcut" || step.kind === "inbox" || step.kind === "readWindow") throw new Error(unsupported);
     if (step.kind === "browser" && !searches.has(step.target) && !sites.has(step.target) && !browserActions.some(option =>
       option.kind === "browser" && option.target === step.target && option.browser === step.browser && option.goal === step.goal)) throw new Error(unsupported);
-    if (["press", "set", "expect", "menu", "scroll"].includes(step.kind)) throw new Error(unsupported);
+    if (["press", "set", "expect", "menu", "scroll", "keys", "type", "link", "media"].includes(step.kind)) throw new Error(unsupported);
     if (step.kind === "operate" && step.target !== mac?.browser && !allowedApps.includes(step.target) && !openApps.some(app => app.id === step.target)) {
       if (config.allowAllApps) throw new Error("Access requires an installed, supported app. Say its name or bring its window forward.");
       throw new Error(`Access to ${step.target} must be enabled in Settings → Bob Master.`);

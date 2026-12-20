@@ -323,7 +323,7 @@ test("existing settings default to every supported app, including Excel without 
   const excel = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: false };
   const open = await resolveMasterRequest("Open Excel", config, [], noModels, undefined, undefined, [excel]);
   assert.deepEqual(open.steps, [{ kind: "open", target: "Microsoft Excel" }]);
-  for (const text of ["Save the links in Excel", "In Microsoft Excel, add a sheet", "Use Excel to save the links"]) {
+  for (const text of ["Save the links in Excel", "In Microsoft Excel, tidy up the headers", "Use Excel to save the links"]) {
     const result = await resolveMasterRequest(text, config, [], noModels, undefined, undefined, [excel]);
     assert.deepEqual(result.steps, [{ kind: "operate", target: excel.id, goal: text }]);
   }

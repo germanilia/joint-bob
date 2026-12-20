@@ -508,6 +508,19 @@ For interactive tasks, the planner can request a visual check when Accessibility
 
 Try **Click New Layer in Sketch Book** with the name of your app and an exact button label. A unique match skips the planning call for that action. Saved tasks can reuse a sequence of native actions by matching each control’s role, label and state again. A mismatch returns control to the planner. Bob saves the goal alone for visual clicks. For a learned field value, use **Run art search with rivers** to supply a new value.
 
+### Built-in flows for your apps
+
+Bob Master comes with about 1,600 flows for more than 90 apps and websites, Joint Bob among them: Spotify, Apple Music, Excel, Word, PowerPoint, Outlook, Apple Mail, Gmail, Teams, Zoom, Slack, WhatsApp, Photos, Finder, Safari, Chrome, Bambu Studio, Onshape, Tinkercad and more. A flow is something the app already offers: a menu command, a shortcut, a search typed into the app's own search field, a link the app opens, or a page of a website. A request that matches a flow runs at once, without a model: **Play Miles Davis on Spotify**, **New tab**, **Insert a table** with Word in front, **Mute me** with Zoom in front, or **Show the costs** for Joint Bob.
+
+- The app in front needs no name: **New sheet** works with Excel in front. Name the app to reach another one: **In Outlook, flag this email**.
+- With Jev as the decision provider, other wordings find the same flows, such as **I want to hear something by Nina Simone**.
+- When the app has no such command at that moment, Bob works in the window as before, so a flow does no worse than no flow.
+- A switch goes the way you say. For **Mute me**, **Hide the sidebar** or **Turn off shuffle** Bob uses only a command the app titles for that way, such as **Mute Audio** or **Hide Sidebar**. Where an app has one command or one shortcut for both ways, Bob looks at the window first, which takes longer, so that **Mute me** never unmutes. **Toggle the sidebar**, or **Sidebar** alone, turns it over.
+- No flow sends, deletes or buys. A flow can start a new email or a search. Sending, deleting and paying stay with the work in the window and the questions it asks.
+- **Play**, **Pause** and **Next song** press the Mac's media keys, so they reach whatever is playing.
+
+Search **Settings → Bob Master → Workflow library** for an app or a word to see its flows. Each app is one topic file in `scripts/bob-master/flows/apps`, in the format of Joint Bob's memory topics, with an `INDEX.md` beside them. To add a flow, add a line to the app's topic and run `npm run test:file -- test/bob-master-app-flows.test.ts`, which checks every wording of every flow.
+
 ### Find your way around Joint Bob
 
 Say or type **Show the Joint Bob map** in Bob Master. The signed-in page lists its current destinations, Team tabs and available settings. Pick a row and choose **Open**. You can also name a destination directly. These lookups work with **Built-in commands only**.

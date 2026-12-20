@@ -1,10 +1,22 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 
 struct DesktopApp: Encodable {
     let id, name: String
     let active: Bool
     let browser: Bool
+
+    // An app of the built-in flows that this Mac has.
+    struct Known: Encodable { let id, name: String }
+
+    // The apps the built-in flows know that are installed here, so a flow can find its app by any name people use.
+    static func known(_ config: MasterConfig?) -> [Known] {
+        (config?.flowApps ?? []).compactMap { id in
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id), (try? Desktop.checkApp(id, url: url)) != nil else { return nil }
+            return Known(id: id, name: url.deletingPathExtension().lastPathComponent)
+        }
+    }
 
     init(id: String, name: String, active: Bool) {
         self.id = id
@@ -1223,6 +1235,14 @@ extension Desktop {
         return commands(found)
     }
 
+    // A menu title without the dots that mark a dialog, without the invisible marks some apps put before it, and with
+    // a plain apostrophe.
+    nonisolated static func plainTitle(_ title: String) -> String {
+        String(String.UnicodeScalarView(title.unicodeScalars.filter { $0.properties.generalCategory != .format }))
+            .replacingOccurrences(of: #"\s*(?:…|\.\.\.)$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: .whitespaces)
+    }
+
     // The command at a path, read at the moment of use: menus change with what is selected.
     private func menuEntry(_ path: String, pid: pid_t) throws -> AXUIElement? {
         let root = AXUIElementCreateApplication(pid)
@@ -1232,9 +1252,13 @@ extension Desktop {
         var holder = bar as! AXUIElement
         let names = path.components(separatedBy: " → ")
         for (depth, name) in names.enumerated() {
-            let named = try (attribute(holder, kAXChildrenAttribute) as? [AXUIElement] ?? []).filter {
-                try attribute($0, kAXTitleAttribute) as? String == name
-            }
+            let items = try attribute(holder, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            let exact = try items.filter { try attribute($0, kAXTitleAttribute) as? String == name }
+            // A built-in flow names a command the way it is said: "Settings" for "Settings…", "Mute Audio" for "Mute audio".
+            let said = Self.plainTitle(name).lowercased()
+            let named = exact.isEmpty ? try items.filter {
+                (try attribute($0, kAXTitleAttribute) as? String).map { Self.plainTitle($0).lowercased() } == said
+            } : exact
             // A menu can list a command twice, once for each state of the Option key.
             guard let found = try named.first(where: { try attribute($0, kAXEnabledAttribute) as? Bool != false }) ?? named.first else { return nil }
             guard let inner = (try attribute(found, kAXChildrenAttribute) as? [AXUIElement])?.first else {
@@ -1245,30 +1269,175 @@ extension Desktop {
         return nil
     }
 
+    // The running app a command reaches without coming forward.
+    private func behind(_ id: String) throws -> NSRunningApplication? {
+        guard permits(id) else { throw MasterError("Could not find the requested app. Check its name and desktop permissions.") }
+        guard AXIsProcessTrusted() else { throw MasterError("Grant Bob Master Accessibility access in System Settings.") }
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { !$0.isTerminated }
+        guard running.count == 1 else { return nil }
+        try Self.checkApp(id, url: running[0].bundleURL)
+        return running[0]
+    }
+
+    // The app in front and ready for a command. One that had to be started is given time to show its window: keys
+    // and menu commands sent before that are lost.
+    func ready(_ id: String) async throws -> NSRunningApplication {
+        let started = NSRunningApplication.runningApplications(withBundleIdentifier: id).allSatisfy(\.isTerminated)
+        let app = try await front(id)
+        guard started else { return app }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.15)
+        for _ in 0..<60 where (try? attribute(root, kAXFocusedWindowAttribute)) == nil {
+            try Task.checkCancellation()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await Task.sleep(for: .milliseconds(400))
+        return app
+    }
+
+    // Chooses a command from an app's menus. A built-in flow may name it under several paths, one for each version
+    // of the app, and the first one the app has counts. It may also name the shortcut to press when the menus hold
+    // none of them, what to say then, and that the command works with the app behind the others.
     func chooseMenu(_ step: Step, approve: @MainActor (Step) async -> Bool) async throws -> String {
-        guard let path = step.control else { throw MasterError("Name the menu command.") }
-        let app = try await front(step.target), name = app.localizedName ?? step.target, command = step.commandName
-        func entry() throws -> AXUIElement {
-            guard let entry = try menuEntry(path, pid: app.processIdentifier) else {
-                throw MasterError("\(name) has no “\(command)” in its menus right now.")
+        guard let first = step.control else { throw MasterError("Name the menu command.") }
+        let paths = [first] + (step.options ?? [])
+        let waiting = step.stay == true ? try behind(step.target) : nil
+        let app: NSRunningApplication
+        if let waiting { app = waiting } else { app = try await ready(step.target) }
+        let name = app.localizedName ?? step.target
+        // A command that is switched off counts only when no other path has one that is on.
+        func entry() throws -> (item: AXUIElement, path: String, enabled: Bool)? {
+            var off: (item: AXUIElement, path: String, enabled: Bool)?
+            for path in paths {
+                guard let item = try menuEntry(path, pid: app.processIdentifier) else { continue }
+                if try attribute(item, kAXEnabledAttribute) as? Bool != false { return (item, path, true) }
+                off = off ?? (item, path, false)
             }
-            guard try attribute(entry, kAXEnabledAttribute) as? Bool != false else {
-                throw MasterError("“\(command)” is not available in \(name) right now.")
-            }
-            return entry
+            return off
         }
         // An app that has just come forward enables its commands a moment later.
-        for _ in 0..<8 where (try? entry()) == nil { try await Task.sleep(for: .milliseconds(100)) }
-        _ = try entry()
-        guard await approve(step) else { throw CancellationError() }
+        if waiting == nil { for _ in 0..<8 where (try? entry())?.enabled != true { try await Task.sleep(for: .milliseconds(100)) } }
+        guard let found = try entry() else {
+            if let keys = step.value { return try await pressKeys(keys, in: waiting == nil ? app : try await front(step.target)) }
+            if let missing = step.ifMissing { return missing }
+            throw FlowUnavailable(why: "\(name) has no “\(step.commandName)” in its menus right now.")
+        }
+        let command = found.path.components(separatedBy: " → ").last!
+        let off = MasterError("“\(command)” is not available in \(name) right now.")
+        guard found.enabled else {
+            if let missing = step.ifMissing { return missing }
+            throw off
+        }
+        guard await approve(Step(kind: "menu", target: step.target, control: found.path, value: nil, ifMissing: nil)) else { throw CancellationError() }
         try Task.checkCancellation()
         // The menus may have changed while Bob waited for an answer.
-        switch AXUIElementPerformAction(try entry(), kAXPressAction as CFString) {
+        guard let now = try entry(), now.enabled else { throw off }
+        var result = AXUIElementPerformAction(now.item, kAXPressAction as CFString)
+        // An app that does not take the command from behind takes it in front.
+        if waiting != nil, result != .success, result != .cannotComplete {
+            _ = try await front(step.target)
+            guard let again = try entry(), again.enabled else { throw off }
+            result = AXUIElementPerformAction(again.item, kAXPressAction as CFString)
+        }
+        switch result {
         case .success: return "Chose \(command) in \(name)."
         // A command that opens a dialog answers only when the dialog closes.
         case .cannotComplete: return "Chose \(command) in \(name). \(name) has not finished it yet."
         default: throw MasterError("\(name) did not accept “\(command)”.")
         }
+    }
+
+    // Presses a shortcut in one app. The keys go to that app alone, and only while it is in front.
+    func pressKeys(_ chord: String, in app: NSRunningApplication) async throws -> String {
+        guard let keys = Shortcut.keys(chord) else { throw MasterError("Unknown shortcut.") }
+        let name = app.localizedName ?? "the app"
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
+            throw MasterError("Bring \(name) forward and ask again.")
+        }
+        try Task.checkCancellation()
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: keys.code, keyDown: down) else {
+                throw MasterError("Could not create the key press.")
+            }
+            event.flags = keys.flags
+            post(event, to: app.processIdentifier)
+        }
+        // Bob cannot see what a shortcut did, so it says what it pressed.
+        return "Pressed \(Step.shortcutName(chord)) in \(name)."
+    }
+
+    // Types into the field a command puts the keyboard focus in: a search field, a quick switcher, a "go to" box.
+    // Bob types only once the command has moved the focus into a field of one line, so the words never land in a
+    // document or in a message. Return follows only where it looks something up.
+    func typeInField(_ step: Step, approve: @MainActor (Step) async -> Bool) async throws -> String {
+        guard let text = step.value, !text.isEmpty, let via = step.control else { throw MasterError("Nothing to type.") }
+        let app = try await ready(step.target), name = app.localizedName ?? step.target
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.3)
+        // An app built on a web engine says where the keyboard focus is only once it is asked to.
+        _ = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        func focused() -> AXUIElement? {
+            guard let item = try? attribute(root, kAXFocusedUIElementAttribute), CFGetTypeID(item) == AXUIElementGetTypeID() else { return nil }
+            return unsafeBitCast(item, to: AXUIElement.self)
+        }
+        let before = focused()
+        if Shortcut.keys(via) != nil {
+            _ = try await pressKeys(via, in: app)
+        } else {
+            var command = Step(kind: "menu", target: step.target, control: via, value: nil, ifMissing: nil)
+            command.options = step.options
+            _ = try await chooseMenu(command, approve: approve)
+        }
+        var found: (field: AXUIElement, role: String)?
+        for _ in 0..<20 where found == nil {
+            try Task.checkCancellation()
+            try await Task.sleep(for: .milliseconds(100))
+            guard let now = focused(), let role = try? attribute(now, kAXRoleAttribute) as? String,
+                  ["AXTextField", "AXSearchField", "AXComboBox"].contains(role) else { continue }
+            let search = role == "AXSearchField" || (try? attribute(now, kAXSubroleAttribute) as? String) == "AXSearchField"
+            // The field that had the focus before the command counts only when it is a search field.
+            if search || before.map({ !CFEqual($0, now) }) != false { found = (now, role) }
+        }
+        let shown = "“" + String(text.prefix(60)) + "”"
+        guard let (field, role) = found else { throw FlowUnavailable(why: "\(name) showed no field to type \(shown) in.") }
+        // What the field already holds is selected, so the new words take its place.
+        if let old = try attribute(field, kAXValueAttribute) as? String, !old.isEmpty {
+            var all = CFRange(location: 0, length: old.utf16.count)
+            guard let range = AXValueCreate(.cfRange, &all),
+                  AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, range) == .success else {
+                throw FlowUnavailable(why: "Could not replace what the field in \(name) holds.")
+            }
+        }
+        try await typeText(text, into: field)
+        guard step.submit == true else { return "Typed \(shown) in \(name)." }
+        let label = ((try? names(field, role: role)) ?? []).joined(separator: " ")
+        guard !Step.sendsOnReturn(role: role, name: label) else {
+            return "Typed \(shown) in \(name). Return there may send it, so pressing it is yours."
+        }
+        // A list of matches under the field fills in a moment after the last key.
+        try await Task.sleep(for: .milliseconds(400))
+        try sendInput("returnKey", window: try window(for: step.target), element: field, visual: nil)
+        return "Entered \(shown) in \(name)."
+    }
+
+    // Opens a link in the app it belongs to: a search in Spotify, a meeting in Zoom, a place in Maps. Only the apps'
+    // own links, never a web address or a file.
+    func openLink(_ step: Step) async throws -> String {
+        guard let text = step.value, let link = URL(string: text), let scheme = link.scheme?.lowercased(), Step.linkSchemes.contains(scheme) else {
+            throw MasterError("Bob does not open that kind of link.")
+        }
+        guard permits(step.target), let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: step.target) else {
+            throw MasterError("Could not find the requested app. Check its name and desktop permissions.")
+        }
+        try Self.checkApp(step.target, url: app)
+        let name = app.deletingPathExtension().lastPathComponent
+        let types = Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
+        guard types.contains(where: { ($0["CFBundleURLSchemes"] as? [String] ?? []).contains { $0.lowercased() == scheme } }) else {
+            throw FlowUnavailable(why: "\(name) on this Mac does not open such links.")
+        }
+        try Task.checkCancellation()
+        _ = try await NSWorkspace.shared.open([link], withApplicationAt: app, configuration: .init())
+        return "Opened it in \(name)."
     }
 
     // The part of a window the person works in, when it has a scroll bar Bob can move, or else the largest such part.
@@ -1348,5 +1517,68 @@ extension Desktop {
         }
         // Bob cannot see whether a page moved, so it says what it pressed.
         return "Pressed \(key.name)\(presses > 1 ? " \(presses) times" : "") in \(name)."
+    }
+}
+
+// A shortcut of a built-in flow, such as "cmd+shift+p": the key to press and the keys to hold with it.
+enum Shortcut {
+    private static let modifiers: [String: CGEventFlags] = ["cmd": .maskCommand, "ctrl": .maskControl, "opt": .maskAlternate, "shift": .maskShift]
+    // Keys that sit in the same place on every keyboard. Real arrow and function keys carry these marks too.
+    private static let placed: [String: (code: Int, marks: CGEventFlags)] = [
+        "space": (kVK_Space, []), "tab": (kVK_Tab, []), "escape": (kVK_Escape, []),
+        "left": (kVK_LeftArrow, [.maskSecondaryFn, .maskNumericPad]), "right": (kVK_RightArrow, [.maskSecondaryFn, .maskNumericPad]),
+        "up": (kVK_UpArrow, [.maskSecondaryFn, .maskNumericPad]), "down": (kVK_DownArrow, [.maskSecondaryFn, .maskNumericPad]),
+        "f1": (kVK_F1, .maskSecondaryFn), "f2": (kVK_F2, .maskSecondaryFn), "f3": (kVK_F3, .maskSecondaryFn), "f4": (kVK_F4, .maskSecondaryFn),
+        "f5": (kVK_F5, .maskSecondaryFn), "f6": (kVK_F6, .maskSecondaryFn), "f7": (kVK_F7, .maskSecondaryFn), "f8": (kVK_F8, .maskSecondaryFn),
+        "f9": (kVK_F9, .maskSecondaryFn), "f10": (kVK_F10, .maskSecondaryFn), "f11": (kVK_F11, .maskSecondaryFn), "f12": (kVK_F12, .maskSecondaryFn),
+    ]
+    static let signs: [String: Character] = ["comma": ",", "period": ".", "slash": "/", "backslash": "\\", "minus": "-", "equal": "=",
+                                             "semicolon": ";", "quote": "'", "leftbracket": "[", "rightbracket": "]", "grave": "`"]
+    // Where a U.S. keyboard has each character, for a keyboard layout that cannot be read.
+    private static let usual: [Character: Int] = [
+        "a": kVK_ANSI_A, "b": kVK_ANSI_B, "c": kVK_ANSI_C, "d": kVK_ANSI_D, "e": kVK_ANSI_E, "f": kVK_ANSI_F, "g": kVK_ANSI_G,
+        "h": kVK_ANSI_H, "i": kVK_ANSI_I, "j": kVK_ANSI_J, "k": kVK_ANSI_K, "l": kVK_ANSI_L, "m": kVK_ANSI_M, "n": kVK_ANSI_N,
+        "o": kVK_ANSI_O, "p": kVK_ANSI_P, "q": kVK_ANSI_Q, "r": kVK_ANSI_R, "s": kVK_ANSI_S, "t": kVK_ANSI_T, "u": kVK_ANSI_U,
+        "v": kVK_ANSI_V, "w": kVK_ANSI_W, "x": kVK_ANSI_X, "y": kVK_ANSI_Y, "z": kVK_ANSI_Z, "0": kVK_ANSI_0, "1": kVK_ANSI_1,
+        "2": kVK_ANSI_2, "3": kVK_ANSI_3, "4": kVK_ANSI_4, "5": kVK_ANSI_5, "6": kVK_ANSI_6, "7": kVK_ANSI_7, "8": kVK_ANSI_8,
+        "9": kVK_ANSI_9, ",": kVK_ANSI_Comma, ".": kVK_ANSI_Period, "/": kVK_ANSI_Slash, "\\": kVK_ANSI_Backslash,
+        "-": kVK_ANSI_Minus, "=": kVK_ANSI_Equal, ";": kVK_ANSI_Semicolon, "'": kVK_ANSI_Quote, "[": kVK_ANSI_LeftBracket,
+        "]": kVK_ANSI_RightBracket, "`": kVK_ANSI_Grave,
+    ]
+
+    // The key that gives a character while Command is held, on the keyboard layout in use: "z" sits elsewhere on a
+    // German keyboard, and a Hebrew one gives Latin letters with Command.
+    @MainActor static func key(for character: Character) -> CGKeyCode? {
+        let usual = usual[character].map { CGKeyCode($0) }
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return usual }
+        let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
+        let found = data.withUnsafeBytes { bytes -> CGKeyCode? in
+            guard let layout = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return nil }
+            for code in UInt16(0)..<51 {
+                var dead: UInt32 = 0, length = 0
+                var typed = [UniChar](repeating: 0, count: 4)
+                guard UCKeyTranslate(layout, code, UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8) & 0xFF, UInt32(LMGetKbdType()),
+                                     OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, typed.count, &length, &typed) == noErr, length == 1 else { continue }
+                if String(utf16CodeUnits: typed, count: 1).lowercased() == String(character) { return CGKeyCode(code) }
+            }
+            return nil
+        }
+        return found ?? usual
+    }
+
+    @MainActor static func keys(_ chord: String) -> (code: CGKeyCode, flags: CGEventFlags)? {
+        let parts = chord.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 2, let last = parts.last else { return nil }
+        var flags: CGEventFlags = []
+        for part in parts.dropLast() {
+            guard let held = modifiers[part] else { return nil }
+            flags.insert(held)
+        }
+        // With Command or Control a key is a command wherever the keyboard focus is, and never text.
+        guard flags.contains(.maskCommand) || flags.contains(.maskControl) else { return nil }
+        if let key = placed[last] { return (CGKeyCode(key.code), flags.union(key.marks)) }
+        guard let character = signs[last] ?? (last.count == 1 ? last.first : nil), let code = key(for: character) else { return nil }
+        return (code, flags)
     }
 }

@@ -55,7 +55,13 @@ test("Joint Bob links cannot trigger a mutation, arbitrary app or injected model
 
 test("ordinary app requests and web searches keep their named destination", async () => {
   const notes = { name: "Notes", id: "com.apple.Notes", active: true };
-  for (const text of ["Find project status in Notes", "Look for team records in Notes", "Search for conversations in Notes"]) {
+  // A search inside Notes is one of its built-in flows. Other work there is work in its window.
+  for (const [text, value] of [["Find project status in Notes", "project status"], ["Look for team records in Notes", "team records"],
+    ["Search for conversations in Notes", "conversations"]]) {
+    const steps = (await resolveMasterRequest(text, settings, [], noModels, undefined, undefined, [notes])).steps as { kind: string; target: string; value?: string }[];
+    assert.deepEqual(steps.map(({ kind, target, value }) => ({ kind, target, value })), [{ kind: "type", target: notes.id, value }], text);
+  }
+  for (const text of ["Tidy the project status in Notes", "Sum up the team records in Notes"]) {
     const result = await resolveMasterRequest(text, settings, [], noModels, undefined, undefined, [notes]);
     assert.deepEqual(result.steps, [{ kind: "operate", target: notes.id, goal: text }]);
   }
@@ -188,7 +194,7 @@ test("a short answer completes each question Bob asks, without a model", async (
   }
   for (const [text, steps] of [
     ["The calculator.", [{ kind: "open", target: "Calculator" }]], ["YouTube", [{ kind: "browser", target: "https://www.youtube.com/" }]],
-    ["My projects", section("projects")], ["Open Calculator", [{ kind: "open", target: "Calculator" }]],
+    ["My projects", section("Projects")], ["Open Calculator", [{ kind: "open", target: "Calculator" }]],
   ] as const) assert.deepEqual(await answer("I want you to", text), steps, text);
 });
 
@@ -230,7 +236,7 @@ test("everyday ways to ask for an app open it at once, and several open one afte
   assert.deepEqual((await ask("open calculator and after that open chrome")).steps,
     [{ kind: "open", target: "Calculator" }, { kind: "browser", target: "default", browser: "chrome" }]);
   // Work inside an app still goes to that app.
-  for (const text of ["open excel and create a new sheet", "Open Excel and search for totals"]) {
+  for (const text of ["open excel and tidy up the headers", "Open Excel and search for totals"]) {
     assert.deepEqual((await ask(text)).steps, [{ kind: "operate", target: "com.microsoft.Excel", goal: text }], text);
   }
 });
@@ -323,17 +329,26 @@ test("scrolling and a command the person names from the menus of the app in fron
     ["Press the reload button", "View → Reload Page"], ["Full screen", "View → Enter Full Screen"], ["Next tab", "Window → Show Next Tab"],
     ["Go to the next tab", "Window → Show Next Tab"], ["Select all", "Edit → Select All"], ["copy that", "Edit → Copy"], ["Undo", "Edit → Undo Typing"],
     ["Find", "Edit → Find → Find…"], ["Downloads", "View → Show Downloads"], ["Quit", "Safari → Quit Safari"], ["Delete it", "Edit → Delete"],
-    ["new tab in Safari", "File → New Tab"]];
-  for (const [text, control] of commands) assert.deepEqual((await ask(text)).steps, choose(control), text);
-  assert.equal((await ask("New tab")).rule, "A command in the menus of Safari");
+    ["new tab in Safari", "File → New Tab"], ["Refresh the page", "View → Reload Page"]];
+  // Safari's built-in flows name the same commands, with the shortcut to fall back on. The Mac reads a title with
+  // or without its ellipsis.
+  const plain = (title: string) => title.replace(/…$/, "");
+  for (const [text, control] of commands) {
+    const steps = (await ask(text)).steps as { kind: string; target: string; control: string }[];
+    assert.deepEqual(steps.map(({ kind, target, control }) => ({ kind, target, control: plain(control) })), choose(plain(control)), text);
+  }
+  assert.equal((await ask("New tab")).rule, "A built-in flow: Safari · Open a new tab");
+  assert.equal((await ask("Quit")).rule, "A command in the menus of Safari");
   // Two commands are as close as each other, a word that only ends a name, and anything longer than a name go to the model.
-  for (const text of ["Close", "window", "page", "in", "Refresh the page", "New tab and go to YouTube", "What is on this page?"]) {
+  for (const text of ["Close", "window", "page", "in", "New tab and go to YouTube", "What is on this page?"]) {
     assert.equal((await ask(text)).reply, "asked the model", text);
   }
   // The built-in commands come first, and without the menus nothing is guessed.
   assert.deepEqual((await ask("Open Notes")).steps, [{ kind: "open", target: "Notes" }]);
-  assert.match((await ask("Open settings")).reply!, /^Which settings\?/);
-  assert.equal((await ask("New tab", [], false)).reply, "asked the model");
+  // "Settings" with an app in front is that app's own. With no app in front Bob asks which.
+  assert.deepEqual((await ask("Open settings")).steps?.map(step => step.kind), ["menu"]);
+  assert.match((await resolveMasterRequest("Open settings", settings, [], model)).reply!, /^Which settings\?/);
+  assert.equal((await ask("Quit", [], false)).reply, "asked the model");
   // A model cannot issue either action itself.
   for (const step of [choose("File → Print…")[0], scroll("down")[0]]) {
     await assert.rejects(resolveMasterRequest("Do the thing", settings, [], { ...noModels, plan: async () => ({ steps: [step] }) }), /supported action/);

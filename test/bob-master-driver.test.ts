@@ -260,8 +260,8 @@ test("the planning model also works in apps that are open, and orders a request 
 });
 
 test("a request that names no installed app is not opened as one", async () => {
-  // The rules read "open wifi settings" as an app called "wifi settings".
-  const page = await resolve("open wifi settings", { ...noModel, jev: jev({ family: "settings", pane: "Wi-Fi" }, { finished: 0.9 }) });
+  // The rules read "open the wifi page" as an app called "wifi page".
+  const page = await resolve("open the wifi page", { ...noModel, jev: jev({ family: "settings", pane: "Wi-Fi" }, { finished: 0.9 }) });
   assert.deepEqual(page.steps, [{ kind: "settings", target: panes["Wi-Fi"], value: "Wi-Fi" }]);
   // When Jev has no better reading, the rule stands.
   assert.deepEqual((await resolve("open Ghostty", { ...noModel, jev: jev({ family: "think" }) })).steps, [{ kind: "open", target: "Ghostty" }]);
@@ -269,17 +269,22 @@ test("a request that names no installed app is not opened as one", async () => {
   const rules = masterSettingsSchema.parse({ planner: { provider: "local" }, decision: { provider: "local" } });
   const probe = (text: string) => resolveMasterRequest(text, rules, [], noModel, undefined, undefined, desktop, undefined, undefined, undefined, [],
     undefined, undefined, { front: "Notes", rules: true });
-  assert.equal((await probe("open wifi settings")).steps, undefined);
+  assert.equal((await probe("open the wifi page")).steps, undefined);
   assert.deepEqual((await probe("open Notes")).steps, [{ kind: "open", target: "Notes" }]);
+  // The usual words for a page of System Settings are a built-in flow, which answers the rules' question too.
+  assert.deepEqual((await probe("open wifi settings")).steps, [{ kind: "settings", target: panes["Wi-Fi"], value: "Wi-Fi" }]);
   // "Google Calendar" is the site, not a search for "calendar".
   assert.deepEqual((await resolve("google calendar in the browser", { ...noModel, jev: jev() })).steps, [{ kind: "browser", target: "https://calendar.google.com/" }]);
 });
 
 test("a search that names no website is Jev's to place while an app that is no browser is in front", async () => {
   const stays = "search for my shopping list";
-  // Notes is in front. Jev places the search inside it and says all of it happens there: Bob works in Notes.
-  assert.deepEqual((await resolve(stays, { ...noModel, jev: jev({ family: "inside", within: 0.9 }) })).steps,
-    [{ kind: "operate", target: "com.apple.Notes", goal: stays }]);
+  // Notes is in front. Jev places the search inside it and says all of it happens there: the search of Notes' own
+  // built-in flows runs. An app without such a flow gets work in its window.
+  const inNotes = (await resolve(stays, { ...noModel, jev: jev({ family: "inside", within: 0.9 }) })).steps as { kind: string; target: string; value?: string }[];
+  assert.deepEqual(inNotes.map(({ kind, target, value }) => ({ kind, target, value })), [{ kind: "type", target: "com.apple.Notes", value: "my shopping list" }]);
+  const tidy = "tidy up what is written here";
+  assert.deepEqual((await resolve(tidy, { ...noModel, jev: jev({ family: "inside", within: 0.9 }) })).steps, [{ kind: "operate", target: "com.apple.Notes", goal: tidy }]);
   // Jev reads a web search: the page the rules open too, started as soon as Jev has said so.
   const early: Step[] = [];
   const search = { family: "web", "pick.web": "Search a website or the web for something", query: "cheap flights to Rome" };
@@ -355,7 +360,7 @@ test("a probe during speech takes only a whole plan from Jev and starts nothing"
   const window = { family: "window", "pick.window": left };
   const local = { rank: async () => undefined, plan: async () => assert.fail("the planning model was asked") };
   const probe = masterSettingsSchema.parse({ decision: { provider: "jev" } });
-  const ask = (ahead: Services["jev"]) => resolveMasterRequest("put this on the left", probe, [], { ...local, jev: ahead }, undefined, undefined, desktop,
+  const ask = (ahead: Services["jev"]) => resolveMasterRequest("shove this over to the left", probe, [], { ...local, jev: ahead }, undefined, undefined, desktop,
     undefined, undefined, () => assert.fail("a step started early"), [], undefined, undefined, { front: "Notes", ahead: true });
   assert.deepEqual((await ask(jev(window, { finished: 0.95 }))).steps, [{ kind: "window", target: "front", value: "left" }]);
   const unfinished = await ask(jev(window, { family: "think" }));

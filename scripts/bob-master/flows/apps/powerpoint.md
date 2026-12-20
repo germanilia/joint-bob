@@ -1,0 +1,57 @@
+---
+name: powerpoint
+description: Microsoft PowerPoint — presentations, slides, slide show and presenter view, views, find, formatting, inserting, arranging
+---
+
+{
+  "app": "PowerPoint",
+  "ids": ["com.microsoft.Powerpoint"],
+  "names": ["microsoft powerpoint", "power point", "ms powerpoint"],
+  "flows": [
+    {"id": "new-template", "say": "Start a new presentation from a template", "phrases": ["(new|create|start|make) [new] (presentation|deck|file) from template", "(open|show) templates", "(new|create) from template"], "steps": [{"menu": ["File → New from Template…"], "keys": "cmd+shift+p"}]},
+    {"id": "new-presentation", "say": "Create a new blank presentation", "phrases": ["(new|create|make) [new|blank] (presentation|deck|file|slideshow|slide deck)", "start (new|blank) (presentation|deck|slide deck)"], "steps": [{"menu": ["File → New Presentation", "File → New"], "keys": "cmd+n"}]},
+    {"id": "open-file", "say": "Open the dialog for opening a presentation", "phrases": ["open [existing] (presentation|deck|file)", "open (something|file|presentation) else"], "steps": [{"menu": ["File → Open…"], "keys": "cmd+o"}]},
+    {"id": "save-as", "say": "Save the presentation under a new name or place", "phrases": ["save as", "save (it|this|presentation|deck|file|copy) as", "save (it|this|presentation|deck|file) (under|with) (new|another|different) name", "save copy"], "steps": [{"menu": ["File → Save As…"], "keys": "cmd+shift+s"}]},
+    {"id": "save", "say": "Save the presentation", "phrases": ["save [it|this|presentation|deck|file|changes|work]"], "steps": [{"menu": ["File → Save"], "keys": "cmd+s"}]},
+    {"id": "export", "say": "Open the Export dialog to save the presentation in another format", "phrases": ["export [it|this|presentation|deck]", "(export|save) (it|this|presentation|deck) as (pdf|video|movie|images|pictures)", "export (to|as) (pdf|video|movie|images|pictures)"], "steps": [{"menu": ["File → Export…"]}]},
+    {"id": "print", "say": "Open the print dialog", "phrases": ["print [it|this|presentation|deck|slides|handouts|notes]", "(open|show) print [dialog|options]"], "steps": [{"menu": ["File → Print…"], "keys": "cmd+p"}]},
+    {"id": "close", "say": "Close the presentation window", "phrases": ["close (it|this|presentation|deck|file|window)"], "steps": [{"menu": ["File → Close"], "keys": "cmd+w"}]},
+    {"id": "replace-with", "say": "Open Find and Replace to replace one text with another", "phrases": ["replace {input} with {other}", "(change|swap) (all|every) {input} (to|with|for) {other}"], "steps": [{"keys": "cmd+shift+h"}, {"work": true}]},
+    {"id": "replace", "say": "Open Find and Replace", "phrases": ["[open|show] find and replace", "[open|show] replace [dialog|box|pane]", "(search|find) and replace"], "steps": [{"keys": "cmd+shift+h"}]},
+    {"id": "find-box", "say": "Open the search in the presentation", "phrases": ["find", "(open|show) find [box|field]", "search (presentation|deck|slides)"], "steps": [{"menu": ["Edit → Find → Find…", "Edit → Find…"], "keys": "cmd+f"}]},
+    {"id": "find-text", "say": "Find text in the presentation", "ask": {"input": "Which words from `request` are the text to find, complete and with no extra words?"}, "phrases": ["(find|search for|look for) {input} in (presentation|deck|slides)", "find {input}"], "steps": [{"type": "{{input}}", "via": "cmd+f", "submit": true}]},
+    {"id": "new-slide-about", "say": "Add a new slide, then fill it in as asked", "phrases": ["(insert|add|create|make) [new] slide (about|with|for|titled|called|saying) {input}"], "steps": [{"menu": ["Insert → New Slide"], "keys": "cmd+shift+n"}, {"work": true}]},
+    {"id": "new-slide", "say": "Add a new slide", "phrases": ["(insert|add|create|make) [new|blank|another] slide", "new slide", "another slide"], "steps": [{"menu": ["Insert → New Slide"], "keys": "cmd+shift+n"}]},
+    {"id": "duplicate-slide", "say": "Duplicate the selected slide", "phrases": ["(duplicate|copy|clone) [this|that|current|selected] slide", "make copy of (this|that|current|selected) slide"], "steps": [{"menu": ["Insert → Duplicate Slide", "Edit → Duplicate Slide"], "keys": "cmd+shift+d"}]},
+    {"id": "hide-slide", "say": "Hide or show the selected slide in the slide show", "phrases": ["(hide|unhide) [this|that|current|selected] slide", "skip (this|that|current|selected) slide in [slide] show"], "steps": [{"menu": ["Slide Show → Hide Slide"]}]},
+    {"id": "play-current", "say": "Play the slide show from the current slide", "phrases": ["(play|start|run|present|begin) [slide show|slideshow|presentation] from (this|current|here|selected) slide", "(play|start|present) from here"], "steps": [{"menu": ["Slide Show → Play from Current Slide"]}]},
+    {"id": "presenter-view", "say": "Start the slide show in Presenter View", "phrases": ["[start|open|go to|switch to|show] presenter (view|mode)", "(present|start presenting) with (notes|presenter view)"], "steps": [{"menu": ["Slide Show → Presenter View"]}]},
+    {"id": "rehearse", "say": "Rehearse the slide show timings", "phrases": ["rehearse [timings|presentation|slide show|slideshow|it]", "(practice|time) (presentation|slide show|slideshow|it)", "rehearse with timings"], "steps": [{"menu": ["Slide Show → Rehearse Timings", "Slide Show → Rehearse with Timings", "Slide Show → Rehearse"]}]},
+    {"id": "play-start", "say": "Play the slide show from the start", "phrases": ["(play|start|run|begin) (slide show|slideshow|presentation|show) [from (start|beginning|first slide)]", "play [from (start|beginning|first slide)]", "present [it|presentation|deck|from (start|beginning)]", "(start|begin) presenting", "(slide show|slideshow) [from (start|beginning)]"], "steps": [{"menu": ["Slide Show → Play from Start", "Slide Show → Play from Beginning"]}]},
+    {"id": "normal-view", "say": "Switch to Normal view", "phrases": ["(switch|go|change) [back] to normal view", "normal view"], "steps": [{"menu": ["View → Normal"], "keys": "cmd+1"}]},
+    {"id": "slide-sorter", "say": "Switch to the Slide Sorter view", "phrases": ["[switch to|go to|open|show] slide sorter [view]", "(show|see) all slides", "(sort|rearrange|reorder) slides"], "steps": [{"menu": ["View → Slide Sorter"], "keys": "cmd+2"}]},
+    {"id": "notes-page", "say": "Switch to the Notes Page view", "phrases": ["[switch to|go to|open|show] notes page [view]", "notes page"], "steps": [{"menu": ["View → Notes Page"], "keys": "cmd+3"}]},
+    {"id": "outline-view", "say": "Switch to Outline view", "phrases": ["[switch to|go to|open|show] outline [view]"], "steps": [{"menu": ["View → Outline"], "keys": "cmd+4"}]},
+    {"id": "slide-master", "say": "Open the Slide Master view", "phrases": ["[switch to|go to|open|show|edit] slide master [view]", "(edit|change) master [slide|layout|layouts]"], "steps": [{"menu": ["View → Slide Master", "View → Master → Slide Master"], "keys": "cmd+opt+1"}]},
+    {"id": "ruler", "say": "Show or hide the ruler", "phrases": ["(show|hide|toggle) ruler", "ruler (on|off)"], "steps": [{"menu": ["View → Ruler"]}]},
+    {"id": "zoom", "say": "Open the Zoom dialog", "phrases": ["zoom", "(set|change) zoom [level]", "[open|show] zoom [dialog|options]"], "steps": [{"menu": ["View → Zoom…"]}]},
+    {"id": "full-screen", "say": "Enter or leave full screen", "phrases": ["(enter|go|switch to|exit|leave) full screen", "full screen", "(make|go) (it|window) (full screen|fullscreen)"], "steps": [{"menu": ["View → Enter Full Screen", "View → Exit Full Screen"], "keys": "ctrl+cmd+f"}]},
+    {"id": "bold", "say": "Make the selected text bold", "phrases": ["(bold|embolden) [it|this|text|selection|title|words]", "make (it|this|text|selection|title|words) bold", "(toggle|turn on|turn off) bold"], "steps": [{"keys": "cmd+b"}]},
+    {"id": "italic", "say": "Make the selected text italic", "phrases": ["italicize [it|this|text|selection|title|words]", "italic", "make (it|this|text|selection|title|words) italic", "(toggle|turn on|turn off) italics"], "steps": [{"keys": "cmd+i"}]},
+    {"id": "underline", "say": "Underline the selected text", "phrases": ["underline [it|this|text|selection|title|words]", "(toggle|turn on|turn off) underline"], "steps": [{"keys": "cmd+u"}]},
+    {"id": "align-center", "say": "Center the paragraph", "phrases": ["(center|centre) [it|this|text|paragraph|selection|title]", "align (center|centre)", "(center|centre) align [it|this|text|paragraph]"], "steps": [{"keys": "cmd+e"}]},
+    {"id": "align-left", "say": "Align the paragraph to the left", "phrases": ["align [it|this|text|paragraph] [to] left", "left align [it|this|text|paragraph]"], "steps": [{"keys": "cmd+l"}]},
+    {"id": "align-right", "say": "Align the paragraph to the right", "phrases": ["align [it|this|text|paragraph] [to] right", "right align [it|this|text|paragraph]"], "steps": [{"keys": "cmd+r"}]},
+    {"id": "font", "say": "Open the Font dialog", "phrases": ["[open|show] font [dialog|settings|options]", "(change|set) (font|font size|typeface)"], "steps": [{"menu": ["Format → Font…"], "keys": "cmd+t"}]},
+    {"id": "table-size", "say": "Open Insert Table, then set the size asked for", "phrases": ["(insert|add|create|make) [new] table with {input}", "(insert|add|create|make) [new] {input} by {other} table"], "steps": [{"menu": ["Insert → Table…"]}, {"work": true}]},
+    {"id": "insert-table", "say": "Open Insert Table", "phrases": ["(insert|add|create|make) [new] table"], "steps": [{"menu": ["Insert → Table…"]}]},
+    {"id": "insert-picture", "say": "Insert a picture from a file", "phrases": ["(insert|add) [new] (picture|image|photo)", "(insert|add) (picture|image|photo) from file"], "steps": [{"menu": ["Insert → Picture → Picture from File…", "Insert → Pictures → Picture from File…"]}]},
+    {"id": "insert-chart", "say": "Insert a column chart", "phrases": ["(insert|add|create|make) [new] [column] (chart|graph)"], "steps": [{"menu": ["Insert → Chart → Column"]}]},
+    {"id": "insert-link", "say": "Insert a link", "phrases": ["(insert|add) [new] (link|hyperlink)", "(link|hyperlink) (it|this|text)"], "steps": [{"menu": ["Insert → Hyperlink…"], "keys": "cmd+k"}]},
+    {"id": "insert-comment", "say": "Add a comment", "phrases": ["(insert|add|new|write|leave) [new] comment", "comment on (it|this|slide)"], "steps": [{"menu": ["Insert → New Comment", "Insert → Comment"], "keys": "cmd+shift+m"}]},
+    {"id": "header-footer", "say": "Open Header and Footer to add slide numbers, date or footer", "phrases": ["[edit|add|insert|show|open] header and footer", "[edit|add|insert] (footer|slide numbers|page numbers)", "number slides"], "steps": [{"menu": ["Insert → Header and Footer…"]}]},
+    {"id": "group", "say": "Group the selected objects", "phrases": ["group (them|these|objects|shapes|selection|it)", "group"], "steps": [{"menu": ["Arrange → Group"], "keys": "cmd+opt+g"}]},
+    {"id": "spelling", "say": "Check spelling", "phrases": ["(check|run) spelling", "spell check", "spellcheck [it|presentation|deck|slides]", "check (it|presentation|deck|slides) for spelling [mistakes|errors]"], "steps": [{"menu": ["Tools → Spelling…"]}]},
+    {"id": "settings", "say": "Open PowerPoint's preferences", "phrases": ["[open|show|go to] (settings|preferences|options)"], "steps": [{"menu": ["PowerPoint → Preferences…", "PowerPoint → Settings…"], "keys": "cmd+comma"}]}
+  ]
+}

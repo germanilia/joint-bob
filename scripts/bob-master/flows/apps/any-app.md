@@ -1,0 +1,56 @@
+---
+name: any-app
+description: Any app — undo, copy, paste, save, print, find, tabs, zoom, text style and other commands most apps have
+---
+
+{
+  "app": "The app in front",
+  "scope": "front",
+  "flows": [
+    {"id": "undo", "say": "Undo the last change", "phrases": ["undo [that|it|this|last (thing|change|action|step)]", "take that back"], "steps": [{"menu": ["Edit → Undo"], "keys": "cmd+z"}]},
+    {"id": "redo", "say": "Redo what was undone", "phrases": ["redo [that|it|this|last (thing|change|action|step)]"], "steps": [{"menu": ["Edit → Redo"], "keys": "shift+cmd+z"}]},
+    {"id": "copy", "say": "Copy what is selected", "phrases": ["copy [that|it|this|selection|selected text]"], "steps": [{"menu": ["Edit → Copy"], "keys": "cmd+c"}]},
+    {"id": "cut", "say": "Cut what is selected", "phrases": ["cut [that|it|this|selection|selected text]"], "steps": [{"menu": ["Edit → Cut"], "keys": "cmd+x"}]},
+    {"id": "paste-plain", "say": "Paste without the formatting", "phrases": ["paste (without formatting|as plain text|and match style|plain|plain text)"], "steps": [{"menu": ["Edit → Paste and Match Style", "Edit → Paste and Match Formatting", "Edit → Paste Without Formatting", "Edit → Paste as Plain Text"]}]},
+    {"id": "paste", "say": "Paste what was copied", "phrases": ["paste [it|that|here|clipboard]"], "steps": [{"menu": ["Edit → Paste"], "keys": "cmd+v"}]},
+    {"id": "select-all", "say": "Select everything", "phrases": ["select (all|everything)", "select all (text|of it|items)"], "steps": [{"menu": ["Edit → Select All"], "keys": "cmd+a"}]},
+    {"id": "save-as", "say": "Save under a new name or as a copy", "phrases": ["save as [new file|copy]", "save [it|this] (as|under) new name", "save copy"], "steps": [{"menu": ["File → Save As…", "File → Save As", "File → Save a Copy…", "File → Duplicate"]}]},
+    {"id": "export-pdf", "say": "Export as a PDF", "phrases": ["export [it|this] [as|to] pdf", "save [it|this] as pdf"], "steps": [{"menu": ["File → Export as PDF…", "File → Export to PDF…", "File → Export As → PDF…", "File → Export To → PDF…"]}]},
+    {"id": "save", "say": "Save the document", "phrases": ["save [it|this|that|file|document|changes|work]"], "steps": [{"menu": ["File → Save", "File → Save…"], "keys": "cmd+s"}]},
+    {"id": "print", "say": "Open the print dialog", "phrases": ["print [it|this|that|page|document|file]", "[open|show] print dialog"], "steps": [{"menu": ["File → Print…", "File → Print"], "keys": "cmd+p"}]},
+    {"id": "find-next", "say": "Go to the next match of the search", "phrases": ["find next", "next (match|result|occurrence)"], "steps": [{"menu": ["Edit → Find → Find Next", "Edit → Find Next"], "keys": "cmd+g"}]},
+    {"id": "find-previous", "say": "Go to the previous match of the search", "phrases": ["find previous", "previous (match|result|occurrence)"], "steps": [{"menu": ["Edit → Find → Find Previous", "Edit → Find Previous"], "keys": "shift+cmd+g"}]},
+    {"id": "find", "say": "Open the search in the page or document", "phrases": ["find", "(find|search) (in|on|within) (page|document|file|here)", "[open|show] find [bar|box|field]"], "steps": [{"menu": ["Edit → Find → Find…", "Edit → Find…", "Edit → Find"], "keys": "cmd+f"}]},
+    {"id": "new-tab", "say": "Open a new tab", "phrases": ["new tab", "open [new|another] tab"], "steps": [{"menu": ["File → New Tab"], "keys": "cmd+t"}]},
+    {"id": "close-tab", "say": "Close the tab", "phrases": ["close [current] tab"], "steps": [{"menu": ["File → Close Tab"], "keys": "cmd+w"}]},
+    {"id": "next-tab", "say": "Switch to the next tab", "phrases": ["next tab", "(go|switch|move) to next tab"], "steps": [{"menu": ["Window → Show Next Tab", "Window → Select Next Tab", "Tab → Select Next Tab"], "keys": "ctrl+tab"}]},
+    {"id": "previous-tab", "say": "Switch to the previous tab", "phrases": ["previous tab", "(go|switch|move) to previous tab", "(go|switch|move) back [one] tab"], "steps": [{"menu": ["Window → Show Previous Tab", "Window → Select Previous Tab", "Tab → Select Previous Tab"], "keys": "ctrl+shift+tab"}]},
+    {"id": "all-tabs", "say": "Show all the tabs of the window", "phrases": ["(show|see) all tabs", "tab overview"], "steps": [{"menu": ["View → Show All Tabs", "View → Show Tab Overview"]}]},
+    {"id": "new-window", "say": "Open a new window", "phrases": ["new window", "open [new|another] window"], "steps": [{"menu": ["File → New Window", "File → New Finder Window", "File → New Viewer Window"], "keys": "cmd+n"}]},
+    {"id": "new-document", "say": "Start a new document", "phrases": ["new (document|file|doc)", "(create|start|make) [new] (document|file|doc)"], "steps": [{"menu": ["File → New", "File → New Document", "File → New File", "File → New…"], "keys": "cmd+n"}]},
+    {"id": "open-file", "say": "Open the dialog for choosing a file to open", "phrases": ["open (file|document) [dialog|picker]", "[show] open dialog"], "steps": [{"menu": ["File → Open…", "File → Open"], "keys": "cmd+o"}]},
+    {"id": "duplicate", "say": "Duplicate the document or the selected item", "phrases": ["duplicate [document|file|this|it]", "make (copy|duplicate) [of this|of it]"], "steps": [{"menu": ["File → Duplicate", "Edit → Duplicate"]}]},
+    {"id": "rename", "say": "Start renaming the document or the selected item", "phrases": ["rename [document|file|this|it]"], "steps": [{"menu": ["File → Rename…", "File → Rename"]}]},
+    {"id": "zoom-in", "say": "Zoom in", "phrases": ["zoom in", "(make|get) (it|text|page|everything) (bigger|larger)", "bigger text"], "steps": [{"menu": ["View → Zoom In"]}]},
+    {"id": "zoom-out", "say": "Zoom out", "phrases": ["zoom out", "(make|get) (it|text|page|everything) smaller", "smaller text"], "steps": [{"menu": ["View → Zoom Out"]}]},
+    {"id": "actual-size", "say": "Show at the actual size", "phrases": ["actual size", "(normal|default) (zoom|size)", "zoom [back] to (normal|actual size)"], "steps": [{"menu": ["View → Actual Size"]}]},
+    {"id": "reload", "say": "Reload the page", "phrases": ["(reload|refresh) [page|this|it|tab]"], "steps": [{"menu": ["View → Reload Page", "View → Reload This Page", "View → Reload", "View → Refresh"]}]},
+    {"id": "back", "say": "Go back", "phrases": ["go back", "back", "previous page"], "steps": [{"menu": ["History → Back", "Go → Back", "View → Back", "Navigate → Go Back"]}]},
+    {"id": "forward", "say": "Go forward", "phrases": ["go forward", "forward", "next page"], "steps": [{"menu": ["History → Forward", "Go → Forward", "View → Forward", "Navigate → Go Forward"]}]},
+    {"id": "sidebar", "say": "Show or hide the sidebar", "phrases": ["(show|hide|toggle|open|close) sidebar"], "steps": [{"menu": ["View → Show Sidebar", "View → Hide Sidebar", "View → Toggle Sidebar", "View → Sidebar"]}]},
+    {"id": "toolbar", "say": "Show or hide the toolbar", "phrases": ["(show|hide|toggle) toolbar"], "steps": [{"menu": ["View → Show Toolbar", "View → Hide Toolbar"]}]},
+    {"id": "merge-windows", "say": "Merge all windows into one with tabs", "phrases": ["merge [all] windows"], "steps": [{"menu": ["Window → Merge All Windows"]}]},
+    {"id": "tab-to-window", "say": "Move the tab to a window of its own", "phrases": ["move tab to new window", "(pop|pull) (tab|this tab) out"], "steps": [{"menu": ["Window → Move Tab to New Window"]}]},
+    {"id": "bring-all", "say": "Bring all the app's windows to the front", "phrases": ["bring all [windows] to front"], "steps": [{"menu": ["Window → Bring All to Front"]}]},
+    {"id": "bold", "say": "Make the selected text bold", "phrases": ["bold", "(make|turn) (it|this|that|text|selection) bold", "bold (it|this|that|text|selection)"], "steps": [{"menu": ["Format → Font → Bold", "Format → Bold", "Format → Text → Bold"]}]},
+    {"id": "italic", "say": "Make the selected text italic", "phrases": ["italic", "italics", "(make|turn) (it|this|that|text|selection) (italic|italics)", "italicize [it|this|that|text|selection]"], "steps": [{"menu": ["Format → Font → Italic", "Format → Italic", "Format → Text → Italic"]}]},
+    {"id": "underline", "say": "Underline the selected text", "phrases": ["underline [it|this|that|text|selection]"], "steps": [{"menu": ["Format → Font → Underline", "Format → Underline", "Format → Text → Underline"]}]},
+    {"id": "text-bigger", "say": "Make the selected text bigger", "phrases": ["(bigger|larger) font", "(increase|raise) font size", "(make|get) font (bigger|larger)"], "steps": [{"menu": ["Format → Font → Bigger", "Format → Increase Font Size", "Format → Font → Increase Font Size"]}]},
+    {"id": "text-smaller", "say": "Make the selected text smaller", "phrases": ["smaller font", "(decrease|reduce|lower) font size", "(make|get) font smaller"], "steps": [{"menu": ["Format → Font → Smaller", "Format → Decrease Font Size", "Format → Font → Decrease Font Size"]}]},
+    {"id": "emoji", "say": "Open the emoji and symbols picker", "phrases": ["[open|show] (emoji|emojis|emoji picker|symbols|character viewer)"], "steps": [{"menu": ["Edit → Emoji & Symbols"]}]},
+    {"id": "spelling", "say": "Check the spelling of the document", "phrases": ["check spelling [and grammar]", "spell check", "(run|open|show) (spell check|spelling [and grammar])"], "steps": [{"menu": ["Edit → Spelling and Grammar → Check Document Now", "Edit → Spelling and Grammar → Show Spelling and Grammar", "Edit → Spelling → Check Spelling"]}]},
+    {"id": "stop-speaking", "say": "Stop reading aloud", "phrases": ["stop (speaking|reading|talking)"], "steps": [{"menu": ["Edit → Speech → Stop Speaking"]}]},
+    {"id": "app-settings", "say": "Open the settings of the app in front", "phrases": ["[open|show] (app|application|its|app's) (settings|preferences)", "[open|show] preferences"], "steps": [{"keys": "cmd+comma"}]},
+    {"id": "hide-others", "say": "Hide every other app", "phrases": ["hide (others|other apps|other windows|everything else|all other apps)"], "steps": [{"keys": "opt+cmd+h"}]}
+  ]
+}

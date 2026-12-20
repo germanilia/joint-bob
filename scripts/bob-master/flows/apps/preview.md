@@ -1,0 +1,55 @@
+---
+name: preview
+description: Preview — zoom, rotate, flip, markup toolbar and annotations, sidebar views, page layout, slideshow, go to page, crop, adjust, export, print, inspector, find
+---
+
+{
+  "app": "Preview",
+  "ids": ["com.apple.Preview"],
+  "everyday": true,
+  "names": ["preview app", "apple preview"],
+  "flows": [
+    {"id": "zoom-in", "say": "Zoom in", "phrases": ["zoom in", "(make|zoom) [it|page|image|document|pdf] (bigger|larger)", "(enlarge|magnify) [it|page|image|document|pdf]"], "steps": [{"menu": ["View → Zoom In"], "keys": "cmd+equal"}]},
+    {"id": "zoom-out", "say": "Zoom out", "phrases": ["zoom out", "(make|zoom) [it|page|image|document|pdf] smaller", "shrink [it|page|image|document|pdf]"], "steps": [{"menu": ["View → Zoom Out"], "keys": "cmd+minus"}]},
+    {"id": "actual-size", "say": "Show at actual size", "phrases": ["(actual|normal|real|original|full) size", "zoom (to|at) (actual|normal|real|original|full) size", "(reset|restore) zoom", "zoom (100|one hundred) percent"], "steps": [{"menu": ["View → Actual Size"], "keys": "cmd+0"}]},
+    {"id": "zoom-fit", "say": "Zoom to fit the window", "phrases": ["zoom to fit", "(fit|fit to) (window|screen|page)", "fit [it] (in|to) (window|screen)"], "steps": [{"menu": ["View → Zoom to Fit"], "keys": "cmd+9"}]},
+    {"id": "rotate-left", "say": "Rotate left", "phrases": ["rotate [it|page|image|picture|photo|pdf] left", "rotate [it|page|image|picture|photo|pdf] (counterclockwise|counter clockwise|anticlockwise)", "turn [it|page|image|picture|photo|pdf] left"], "steps": [{"menu": ["Tools → Rotate Left"], "keys": "cmd+l"}]},
+    {"id": "rotate-right", "say": "Rotate right", "phrases": ["rotate [it|page|image|picture|photo|pdf] right", "rotate [it|page|image|picture|photo|pdf] clockwise", "turn [it|page|image|picture|photo|pdf] right", "rotate [it|page|image|picture|photo|pdf]"], "steps": [{"menu": ["Tools → Rotate Right"], "keys": "cmd+r"}]},
+    {"id": "flip-horizontal", "say": "Flip horizontally", "phrases": ["flip [it|page|image|picture|photo] (horizontal|horizontally)", "(mirror|flip) [it|page|image|picture|photo] (left to right|sideways)"], "steps": [{"menu": ["Tools → Flip Horizontal"]}]},
+    {"id": "flip-vertical", "say": "Flip vertically", "phrases": ["flip [it|page|image|picture|photo] (vertical|vertically)", "(flip|turn) [it|page|image|picture|photo] upside down"], "steps": [{"menu": ["Tools → Flip Vertical"]}]},
+    {"id": "markup", "say": "Show or hide the markup toolbar", "phrases": ["(show|open|hide|close|toggle|turn on|turn off) markup [toolbar|tools|bar]", "markup", "(annotate|draw on|edit) [it|image|picture|photo|pdf|document]"], "steps": [{"menu": ["View → Show Markup Toolbar", "View → Hide Markup Toolbar"], "keys": "shift+cmd+a"}]},
+    {"id": "toolbar", "say": "Show or hide the toolbar", "phrases": ["(show|hide|toggle) toolbar"], "steps": [{"menu": ["View → Show Toolbar", "View → Hide Toolbar"], "keys": "opt+cmd+t"}]},
+    {"id": "highlight", "say": "Highlight the selected text", "phrases": ["highlight [text|selection|this|it]"], "steps": [{"menu": ["Tools → Annotate → Highlight Text"], "keys": "ctrl+cmd+h"}]},
+    {"id": "underline", "say": "Underline the selected text", "phrases": ["underline [text|selection|this|it]"], "steps": [{"menu": ["Tools → Annotate → Underline Text"], "keys": "ctrl+cmd+u"}]},
+    {"id": "add-text", "say": "Add a text box", "phrases": ["(add|insert|new) text [box]", "add text"], "steps": [{"menu": ["Tools → Annotate → Text"], "keys": "ctrl+cmd+t"}]},
+    {"id": "add-note", "say": "Add a note", "phrases": ["(add|insert|new) note", "add comment"], "steps": [{"menu": ["Tools → Annotate → Note"], "keys": "ctrl+cmd+n"}]},
+    {"id": "add-arrow", "say": "Add an arrow", "phrases": ["(add|draw|insert) arrow"], "steps": [{"menu": ["Tools → Annotate → Arrow"], "keys": "ctrl+cmd+a"}]},
+    {"id": "add-rectangle", "say": "Add a rectangle", "phrases": ["(add|draw|insert) (rectangle|box|square)"], "steps": [{"menu": ["Tools → Annotate → Rectangle"], "keys": "ctrl+cmd+r"}]},
+    {"id": "add-signature", "say": "Manage signatures to sign the document", "phrases": ["(add|insert|manage|create) signature", "sign [this|document|it]"], "steps": [{"menu": ["Tools → Annotate → Signature → Manage Signatures"]}]},
+    {"id": "sidebar-thumbnails", "say": "Show the page thumbnails in the sidebar", "phrases": ["(show|open) (thumbnails|page thumbnails)", "(thumbnails|thumbnail view)", "(show|open) sidebar"], "steps": [{"menu": ["View → Thumbnails"], "keys": "opt+cmd+2"}]},
+    {"id": "sidebar-contents", "say": "Show the table of contents in the sidebar", "phrases": ["(show|open) (table of contents|contents|outline)", "table of contents"], "steps": [{"menu": ["View → Table of Contents"], "keys": "opt+cmd+3"}]},
+    {"id": "sidebar-highlights", "say": "Show the highlights and notes in the sidebar", "phrases": ["(show|open) (highlights and notes|highlights|notes|annotations)", "highlights and notes"], "steps": [{"menu": ["View → Highlights and Notes"], "keys": "opt+cmd+4"}]},
+    {"id": "sidebar-bookmarks", "say": "Show the bookmarks in the sidebar", "phrases": ["(show|open) bookmarks", "bookmarks"], "steps": [{"menu": ["View → Bookmarks"], "keys": "opt+cmd+5"}]},
+    {"id": "contact-sheet", "say": "Show the contact sheet of all pages", "phrases": ["(show|open) contact sheet", "contact sheet", "(show|see) all pages [at once]"], "steps": [{"menu": ["View → Contact Sheet"], "keys": "opt+cmd+6"}]},
+    {"id": "continuous-scroll", "say": "Scroll through pages continuously", "phrases": ["(use|turn on|switch to|show|set) continuous (scroll|scrolling) [mode|view]", "continuous (scroll|scrolling)", "scroll continuously"], "steps": [{"menu": ["View → Continuous Scroll"], "keys": "cmd+1"}]},
+    {"id": "single-page", "say": "Show one page at a time", "phrases": ["(use|turn on|switch to|show|set) single page [mode|view]", "single page", "one page at time"], "steps": [{"menu": ["View → Single Page"], "keys": "cmd+2"}]},
+    {"id": "two-pages", "say": "Show two pages side by side", "phrases": ["(use|turn on|switch to|show|set) two pages [mode|view]", "two pages", "two page view", "(show|see) two pages [side by side]"], "steps": [{"menu": ["View → Two Pages"], "keys": "cmd+3"}]},
+    {"id": "slideshow", "say": "Start a slideshow", "phrases": ["(start|play|run|begin|show) slideshow", "slideshow", "slide show"], "steps": [{"menu": ["View → Slideshow"], "keys": "shift+cmd+f"}]},
+    {"id": "go-to-page", "say": "Go to a page number", "front": true, "phrases": ["(go|jump|turn|skip) to page {n:digits}", "(open|show) page {n:digits}", "page {n:digits}"], "steps": [{"type": "{{n}}", "via": ["Go → Go to Page"], "submit": true}]},
+    {"id": "go-to-page-box", "say": "Open the Go to Page box", "phrases": ["(go|jump) to page", "go to page"], "steps": [{"menu": ["Go → Go to Page"], "keys": "opt+cmd+g"}]},
+    {"id": "next-page", "say": "Go to the next page", "phrases": ["next page", "(go|turn|flip|skip) to next page", "page forward"], "steps": [{"menu": ["Go → Next Page", "Go → Down"]}]},
+    {"id": "previous-page", "say": "Go to the previous page", "phrases": ["(previous|last) page", "(go|turn|flip|skip) back to (previous|last) page", "page back"], "steps": [{"menu": ["Go → Previous Page", "Go → Up"]}]},
+    {"id": "inspector", "say": "Show the inspector", "phrases": ["(show|open|hide|close) inspector", "inspector", "(show|get) (info|information)"], "steps": [{"menu": ["Tools → Show Inspector", "Tools → Hide Inspector"], "keys": "cmd+i"}]},
+    {"id": "magnifier", "say": "Show the magnifier", "phrases": ["(show|open|hide|turn on|turn off) magnifier", "magnifier"], "steps": [{"menu": ["Tools → Show Magnifier", "Tools → Hide Magnifier"]}]},
+    {"id": "adjust-color", "say": "Open the color adjustment panel", "phrases": ["adjust (color|colour|colors|colours)", "(change|edit|fix) (color|colour|colors|colours)", "(color|colour) (adjustment|controls)"], "steps": [{"menu": ["Tools → Adjust Color"], "keys": "opt+cmd+c"}]},
+    {"id": "adjust-size", "say": "Open the size adjustment dialog", "phrases": ["adjust [image|picture|photo] size", "(resize|rescale|scale) [image|picture|photo]", "(change|edit) [image|picture|photo] size"], "steps": [{"menu": ["Tools → Adjust Size"]}]},
+    {"id": "crop", "say": "Crop to the selection", "phrases": ["crop [it|image|picture|photo|selection|this]", "(trim|cut out) selection"], "steps": [{"menu": ["Tools → Crop"], "keys": "cmd+k"}]},
+    {"id": "export", "say": "Export the file in another format, opening the export dialog", "phrases": ["export [it|image|picture|photo|file|this]", "(save|convert) [it|image|picture|photo|file|this] (as|to) [different|another] (format|type|jpeg|png|tiff|heic)"], "steps": [{"menu": ["File → Export"]}]},
+    {"id": "export-pdf", "say": "Export as a PDF, opening the save dialog", "phrases": ["export [it|this] as pdf", "(save|convert|make) [it|this] (as|to|into) pdf", "pdf export"], "steps": [{"menu": ["File → Export as PDF"]}]},
+    {"id": "print", "say": "Print, opening the print dialog", "phrases": ["print [it|this|document|file|pdf|image|picture|photo]", "open print dialog"], "steps": [{"menu": ["File → Print"], "keys": "cmd+p"}]},
+    {"id": "find", "say": "Find text in the document", "phrases": ["(find|search) [for] [text] [in|on] [document|pdf|page]", "find", "search document"], "steps": [{"menu": ["Edit → Find → Find"], "keys": "cmd+f"}]},
+    {"id": "add-bookmark", "say": "Bookmark the current page", "phrases": ["(add|make|create|set) bookmark [here|for this page|on this page]", "bookmark this page"], "steps": [{"menu": ["Tools → Add Bookmark"], "keys": "cmd+d"}]},
+    {"id": "full-screen", "say": "Enter or leave full screen", "phrases": ["(enter|go|exit|leave|toggle|start|stop) [in|into|out of|from] full screen [mode]", "full screen", "fullscreen"], "steps": [{"menu": ["View → Enter Full Screen", "View → Exit Full Screen"], "keys": "ctrl+cmd+f"}]},
+    {"id": "settings", "say": "Open the settings", "phrases": ["[open|show|go to] (settings|preferences)"], "steps": [{"menu": ["Preview → Settings", "Preview → Preferences"], "keys": "cmd+comma"}]}
+  ]
+}

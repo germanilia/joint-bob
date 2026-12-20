@@ -443,6 +443,104 @@ final class PagePart: NSView {
         guard failures.isEmpty else { throw MasterError(failures.joined(separator: "\n")) }
     }
 
+    // What the built-in flows use: a command the menus may hold under several paths, a shortcut where they hold none
+    // of them, and text typed into the field a command opens.
+    var chosen: [String] = []
+    let search = NSSearchField(frame: NSRect(x: 330, y: 60, width: 150, height: 24))
+    @objc func choose(_ item: NSMenuItem) { chosen.append(item.title) }
+    @objc func find(_ item: NSMenuItem) { window.makeFirstResponder(search) }
+    @objc func looked(_ field: NSSearchField) { chosen.append("Looked for " + field.stringValue) }
+
+    func verifyFlows() async throws {
+        let shapes = NSMenu(title: "Shapes")
+        shapes.autoenablesItems = false
+        func add(_ title: String, _ action: Selector, key: String = "", enabled: Bool = true) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.target = self
+            item.keyEquivalentModifierMask = [.command, .shift]
+            item.isEnabled = enabled
+            shapes.addItem(item)
+        }
+        // Titles as apps write them: dots for a dialog, an invisible mark in front, another case than the flow's.
+        add("\u{200E}Draw circle…", #selector(choose(_:)))
+        add("Hide Grid", #selector(choose(_:)), enabled: false)
+        add("Show Grid", #selector(choose(_:)))
+        add("Stamp", #selector(choose(_:)), key: "9")
+        add("Find Shape", #selector(find(_:)), key: "8")
+        let bar = NSMenu(), own = NSMenuItem(), holder = NSMenuItem(title: "Shapes", action: nil, keyEquivalent: "")
+        own.submenu = NSMenu(title: appName)
+        holder.submenu = shapes
+        bar.addItem(own)
+        bar.addItem(holder)
+        NSApp.mainMenu = bar
+        (search.cell as! NSSearchFieldCell).sendsWholeSearchString = true
+        search.target = self
+        search.action = #selector(looked(_:))
+        window.contentView!.addSubview(search)
+        try await Task.sleep(for: .milliseconds(300))
+        // A menu takes a press at once and carries its command out a moment later, and so does a key.
+        func wait(_ done: () -> Bool) async throws {
+            for _ in 0..<60 where !done() { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        func menu(_ paths: [String], keys: String? = nil, else missing: String? = nil) -> Step {
+            var step = Step(kind: "menu", target: Self.target, control: paths[0], value: keys, ifMissing: missing)
+            step.options = Array(paths.dropFirst())
+            return step
+        }
+        // The first path the menus hold counts, whatever its dots, its case and its marks.
+        var reply = try await desktop.execute(menu(["Shapes → Draw Hexagon", "Shapes → Draw Circle"])) { _ in true }
+        try await wait { self.chosen.count == 1 }
+        precondition(chosen == ["\u{200E}Draw circle…"], "A command under its second path: \(chosen), \(reply)")
+        // A command that is switched off gives way to one that is on.
+        _ = try await desktop.execute(menu(["Shapes → Hide Grid", "Shapes → Show Grid"])) { _ in true }
+        try await wait { self.chosen.count == 2 }
+        precondition(chosen.last == "Show Grid" && chosen.count == 2, "A command that is off: \(chosen)")
+        // With none of the paths in the menus, the flow's shortcut is pressed.
+        reply = try await desktop.execute(menu(["Shapes → Draw Star"], keys: "cmd+shift+9")) { _ in true }
+        try await wait { self.chosen.count == 3 }
+        precondition(chosen.last == "Stamp" && chosen.count == 3, "A shortcut for a missing command: \(chosen), \(reply)")
+        // With no shortcut either, Bob says what the flow gives it to say. A flow that gives nothing is not for this
+        // app, and Bob then works in the window.
+        reply = try await desktop.execute(menu(["Shapes → Draw Star"], else: "No star here.")) { _ in true }
+        precondition(reply == "No star here." && chosen.count == 3)
+        do {
+            _ = try await desktop.execute(menu(["Shapes → Draw Star"])) { _ in true }
+            throw MasterError("A command the menus do not hold was chosen")
+        } catch is FlowUnavailable {}
+        // A command the person does not allow is not chosen.
+        do {
+            _ = try await desktop.execute(menu(["Shapes → Show Grid"])) { _ in false }
+            throw MasterError("A command was chosen without leave")
+        } catch is CancellationError {}
+        try await Task.sleep(for: .milliseconds(300))
+        precondition(chosen.count == 3, "A refused command ran: \(chosen)")
+        // A shortcut of its own, as a flow step.
+        _ = try await desktop.execute(Step(kind: "keys", target: Self.target, control: nil, value: "cmd+shift+9", ifMissing: nil)) { _ in true }
+        try await wait { self.chosen.count == 4 }
+        precondition(chosen.last == "Stamp" && chosen.count == 4, "A shortcut step: \(chosen)")
+        // Text goes into the field a command opens, and Return looks it up.
+        var type = Step(kind: "type", target: Self.target, control: "Shapes → Find Shape", value: "blue kite", ifMissing: nil)
+        type.submit = true
+        reply = try await desktop.execute(type) { _ in true }
+        try await wait { self.chosen.count == 5 }
+        precondition(search.stringValue == "blue kite" && chosen.last == "Looked for blue kite", "Typed into a search field: “\(search.stringValue)”, \(chosen), \(reply)")
+        // The same through the command's shortcut. The new words take the place of what the field holds, and without
+        // Return nothing is looked up.
+        window.makeFirstResponder(nil)
+        reply = try await desktop.execute(Step(kind: "type", target: Self.target, control: "cmd+shift+8", value: "red boat", ifMissing: nil)) { _ in true }
+        try await wait { self.search.stringValue == "red boat" }
+        try await Task.sleep(for: .milliseconds(300))
+        precondition(search.stringValue == "red boat" && chosen.last == "Looked for blue kite", "Typed over a search: “\(search.stringValue)”, \(chosen), \(reply)")
+        // A command that opens no field gets no text: the words must not land anywhere else.
+        window.makeFirstResponder(nil)
+        do {
+            _ = try await desktop.execute(Step(kind: "type", target: Self.target, control: "Shapes → Show Grid", value: "lost words", ifMissing: nil)) { _ in true }
+            throw MasterError("Text was typed with no field open")
+        } catch is FlowUnavailable {}
+        precondition(search.stringValue == "red boat" && field.stringValue != "lost words")
+        search.removeFromSuperview()
+    }
+
     @objc func pickProfile(_ button: NSButton) { button.title = "Active profile" }
 
     func verifyBrowser() async throws {
@@ -606,6 +704,7 @@ final class PagePart: NSView {
         precondition(composer.string == "Hello World", "Added text replaced the selection: \(composer.string)")
         composer.removeFromSuperview()
         try await verifyKeysAndMouse()
+        try await verifyFlows()
         try await verifyLatePress()
         try await verifyBusyApp()
         try await verifyLateField()
