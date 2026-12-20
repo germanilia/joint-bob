@@ -111,10 +111,46 @@ struct AppControl: Encodable, Equatable {
     // The most actions in one piece of work: in an app's window, and in a web page, where a form takes many.
     static let mostActions = 8, mostPageActions = 30
     static let moreBelow = "More of this page, further down", moreAbove = "More of this page, further up"
+    // How another window of the app is listed, before its title.
+    static let otherWindow = "Another window → "
 
     static let commands = ["press": "AXPress", "confirm": "AXConfirm", "showMenu": "AXShowMenu",
                            "increment": "AXIncrement", "decrement": "AXDecrement",
                            "scrollDown": "AXScrollDownByPage", "scrollUp": "AXScrollUpByPage"]
+
+    // Dates are written and read the same way on every Mac, whatever calendar and language it is set to.
+    static var dates: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return calendar
+    }
+
+    // What a date or time area holds, written the way Bob takes it back: "2026-12-26 Saturday", "07:00", or both.
+    // `parts` is what the area shows, as AppKit counts it: 0x0C the hour and minute, 0xE0 the year, month and day.
+    static func shown(_ date: Date, parts: Int?, calendar: Calendar = dates) -> String {
+        let day = parts.map { $0 & 0xE0 != 0 } ?? true, time = parts.map { $0 & 0x0E != 0 } ?? true
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.calendar = calendar
+        format.timeZone = calendar.timeZone
+        format.dateFormat = [day || !time ? "yyyy-MM-dd EEEE" : nil, time || !day ? "HH:mm" : nil].compactMap { $0 }.joined(separator: " ")
+        return format.string(from: date)
+    }
+
+    // The date a text names for a date or time area: "2026-12-26", "14:30", or both, with or without the weekday the
+    // area shows. The parts the text leaves out stay as they are in `held`. nil for any other text, and for a day or
+    // a time that does not exist.
+    static func date(from text: String, keeping held: Date, calendar: Calendar = dates) -> Date? {
+        guard let match = text.wholeMatch(of: #/(?:(\d{4})-(\d{1,2})-(\d{1,2})(?: [A-Za-z]+day)?)?[ T]?(?:(\d{1,2}):(\d{2}))?/#),
+              match.1 != nil || match.4 != nil else { return nil }
+        var parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: held)
+        if let year = match.1, let month = match.2, let day = match.3 { (parts.year, parts.month, parts.day) = (Int(year), Int(month), Int(day)) }
+        if let hour = match.4, let minute = match.5 { (parts.hour, parts.minute) = (Int(hour), Int(minute)) }
+        guard let date = calendar.date(from: parts) else { return nil }
+        let made = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        return [made.year == parts.year, made.month == parts.month, made.day == parts.day, made.hour == parts.hour, made.minute == parts.minute]
+            .allSatisfy { $0 } ? date : nil
+    }
 
     static func sensitive(_ labels: [String]) -> Bool {
         labels.contains { $0.range(of: #"password|passcode|secret|api[_ -]?key|token|verification code|credit card|card number|security code|\bcvv\b|\bcvc\b"#,
@@ -153,6 +189,18 @@ struct Interaction: Encodable {
         let changed: Bool
         var newLabel: String? = nil
         var verifiedInput: String? = nil
+
+        // What the planner is told about a text that was put into a field: all of it when it is short or the
+        // person's own words, else its start and its length. Without it the planner cannot tell that links Bob
+        // carried over are in a field whose text it does not see, and enters them again. The text Bob holds is
+        // told the way the planner writes it: of a long text's start the planner read that only a part was in.
+        // A short text Bob holds is no name for a part of what was typed: "OK" is in many words.
+        static func entered(_ value: String, goal: String, holding: String = "") -> String {
+            if goal.contains(value) || value.utf16.count <= 160 { return value }
+            let named = holding.utf16.count > 80 ? value.replacingOccurrences(of: holding, with: "{{holding}}") : value
+            return named.utf16.count <= 160 ? named
+                : String(decoding: named.utf16.prefix(120), as: UTF16.self) + "… (\(value.utf16.count) characters in all, entered in full)"
+        }
     }
     let target, goal, plannerKey: String
     let history: [MasterRequest.Message]
@@ -177,6 +225,8 @@ struct AppDecision: Decodable {
     let value, reply: String?
     // The planner says the action sends, deletes, pays or submits for good.
     var irreversible: Bool? = nil
+    // With "collect" on a web page: Bob keeps this many of the page's links, or with 0 every one the goal is about.
+    var links: Int? = nil
 }
 
 private enum ObservationError: LocalizedError {
@@ -202,13 +252,8 @@ private struct AppWindow {
         return labels.indices.contains(offset) ? labels[offset] : nil
     }
 
-    // The control at this place in the list is still the one that was chosen. Two controls may share a label.
-    func holds(_ control: AppControl, at index: Int, element: AXUIElement) -> Bool {
-        controls.indices.contains(index) && controls[index] == control && CFEqual(elements[index], element)
-    }
-
-    // A web page moves its list between two looks: a banner turns, a result loads. The chosen control only has to be
-    // listed still, as it was.
+    // A window moves its list between two looks: a banner turns, a result loads, a new window fills. The chosen control
+    // only has to be listed still, as it was. Two controls may share a label, so the control itself is compared.
     func lists(_ control: AppControl, element: AXUIElement) -> Bool {
         elements.indices.contains { CFEqual(elements[$0], element) && controls[$0] == control }
     }
@@ -223,10 +268,7 @@ extension Desktop {
     // What a control goes by: its title, description, placeholder and identifier, and for a field the label linked to it.
     private func names(_ item: AXUIElement, role: String) throws -> [String] {
         var labels = try [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXIdentifierAttribute]
-            .compactMap { key -> String? in
-                let metadata = role == "AXTextArea" && [kAXDescriptionAttribute, kAXIdentifierAttribute].contains(key)
-                return try attribute(item, key, textAreaMetadata: metadata) as? String
-            }.filter { !$0.isEmpty }
+            .compactMap { try attribute(item, $0, optionalName: true) as? String }.filter { !$0.isEmpty }
         if ["AXTextField", "AXTextArea", "AXComboBox"].contains(role),
            let title = try attribute(item, kAXTitleUIElementAttribute), CFGetTypeID(title) == AXUIElementGetTypeID() {
             let linked = unsafeBitCast(title, to: AXUIElement.self)
@@ -269,6 +311,7 @@ extension Desktop {
                 // Adding leaves the text that is there, so it is offered for a field that already holds some.
                 if writable(item, kAXSelectedTextAttribute) { actions.append("add") }
             }
+            if role == "AXDateTimeArea", writable(item, kAXValueAttribute) { actions.append("set") }
             if ["AXTextField", "AXTextArea", "AXComboBox", "AXList", "AXTable", "AXOutline"].contains(role),
                try attribute(item, kAXFocusedAttribute) as? Bool == true {
                 actions += ["returnKey", "tabKey", "downKey", "upKey"]
@@ -281,6 +324,10 @@ extension Desktop {
         } else { state = "disabled" }
         if ["AXCheckBox", "AXRadioButton", "AXSlider"].contains(role),
            let number = try attribute(item, kAXValueAttribute) as? NSNumber { state = number.stringValue }
+        // A date or time area says what it holds, the way Bob writes a date into it.
+        if role == "AXDateTimeArea", state != "disabled", let held = try attribute(item, kAXValueAttribute) as? Date {
+            state = AppControl.shown(held, parts: (try attribute(item, "AXDateTimeComponents") as? NSNumber)?.intValue)
+        }
         if page, role == "AXPopUpButton", let chosen = try attribute(item, kAXValueAttribute) as? String, !chosen.isEmpty {
             state = String(decoding: chosen.utf16.prefix(80), as: UTF16.self)
         }
@@ -293,6 +340,27 @@ extension Desktop {
         return AppControl(role: role, label: label, actions: actions, state: state)
     }
 
+    // The titles from the menu bar down to an entry that holds a menu: "File", or "File → New" for a menu in a menu.
+    private func menuPath(_ item: AXUIElement, under menuBar: AXUIElement) throws -> String? {
+        var titles: [String] = [], current = item
+        for _ in 0..<5 {
+            guard let title = try attribute(current, kAXTitleAttribute) as? String, !title.isEmpty, title.utf16.count <= 100,
+                  let above = try attribute(current, kAXParentAttribute), CFGetTypeID(above) == AXUIElementGetTypeID() else { return nil }
+            titles.insert(title, at: 0)
+            let menu = unsafeBitCast(above, to: AXUIElement.self)
+            if CFEqual(menu, menuBar) { return titles.joined(separator: " → ") }
+            guard let owner = try attribute(menu, kAXParentAttribute), CFGetTypeID(owner) == AXUIElementGetTypeID() else { return nil }
+            current = unsafeBitCast(owner, to: AXUIElement.self)
+        }
+        return nil
+    }
+
+    // What the menu of a menu bar title or of a menu entry holds. Nothing for an entry without a menu.
+    private func menuEntries(of holder: AXUIElement) throws -> [AXUIElement] {
+        guard let menu = (try attribute(holder, kAXChildrenAttribute) as? [AXUIElement])?.first else { return [] }
+        return try attribute(menu, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    }
+
     // Inspect a menu's children without opening a modal menu tracking loop.
     private func menus(in snapshot: inout AppWindow, selected: AXUIElement?) throws {
         var pid: pid_t = 0
@@ -301,29 +369,36 @@ extension Desktop {
         AXUIElementSetMessagingTimeout(root, 0.15)
         guard let bar = try attribute(root, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return }
         let menuBar = unsafeBitCast(bar, to: AXUIElement.self)
+        if let selected {
+            guard let path = try menuPath(selected, under: menuBar) else { throw MasterError("The app menu changed.") }
+            snapshot.menu = selected
+            // An entry that holds a menu of its own does nothing when it is pressed. A short one gives way to what it
+            // holds, so that "File → New → Mail" is there at once. A long one is looked into the way this menu is.
+            func list(_ holder: AXUIElement, under path: String, inner: Bool) throws {
+                for entry in try menuEntries(of: holder).prefix(60) where snapshot.controls.count < 90 {
+                    try Task.checkCancellation()
+                    guard let control = try describe(entry, role: "AXMenuItem"), control.actions.contains("press") else { continue }
+                    let name = path + " → " + control.label
+                    guard name.utf16.count <= 320 else { continue }
+                    let held = try menuEntries(of: entry).count
+                    if held > 0, held <= 12, !inner {
+                        try list(entry, under: name, inner: true)
+                        continue
+                    }
+                    snapshot.controls.append(.init(role: "AXMenuItem", label: name, actions: [held > 0 ? "inspectMenu" : "press"], state: control.state))
+                    snapshot.elements.append(entry)
+                }
+            }
+            try list(selected, under: path, inner: false)
+            return
+        }
         guard let items = try attribute(menuBar, kAXChildrenAttribute) as? [AXUIElement] else { return }
         for item in items.dropFirst().prefix(16) {
             try Task.checkCancellation()
             guard let title = try attribute(item, kAXTitleAttribute) as? String, !title.isEmpty, title.utf16.count <= 100 else { continue }
-            if let selected {
-                guard CFEqual(item, selected) else { continue }
-                snapshot.menu = selected
-                guard let menu = (try attribute(item, kAXChildrenAttribute) as? [AXUIElement])?.first,
-                      let entries = try attribute(menu, kAXChildrenAttribute) as? [AXUIElement] else { break }
-                for entry in entries.prefix(60) {
-                    try Task.checkCancellation()
-                    guard let control = try describe(entry, role: "AXMenuItem"), control.actions.contains("press") else { continue }
-                    let name = title + " → " + control.label
-                    guard name.utf16.count <= 320 else { continue }
-                    snapshot.controls.append(.init(role: "AXMenuItem", label: name, actions: ["press"], state: control.state))
-                    snapshot.elements.append(entry)
-                }
-                break
-            }
             snapshot.controls.append(.init(role: "AXMenuBarItem", label: title, actions: ["inspectMenu"], state: nil))
             snapshot.elements.append(item)
         }
-        if selected != nil, snapshot.menu == nil { throw MasterError("The app menu changed.") }
     }
 
     private func sectionName(_ item: AXUIElement, role: String, parent: String?) throws -> String? {
@@ -415,9 +490,42 @@ extension Desktop {
             }
         }
         if browser, let area = try pageArea(in: window) { try await readPage(area, into: &result) }
+        if !browser { try otherWindows(of: window, into: &result) }
         nameDuplicates(in: &result)
         if visual { try await addVisualText(to: &result, target: target) }
         return result
+    }
+
+    // The app's other windows, by their titles. Bob reads the window that has the keyboard, and what a request needs
+    // may be in another one: the calendar behind a small window of reminders, a draft beside the list of mail.
+    private func otherWindows(of window: AXUIElement, into result: inout AppWindow) throws {
+        let app = AXUIElementCreateApplication(try processID(window))
+        for other in (try attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).prefix(12) where !CFEqual(other, window) {
+            guard try attribute(other, kAXMinimizedAttribute) as? Bool != true,
+                  let title = try attribute(other, kAXTitleAttribute, optionalName: true) as? String, !title.isEmpty,
+                  !AppControl.sensitive([title]) else { continue }
+            result.controls.append(.init(role: "AXWindow", label: AppControl.otherWindow + String(decoding: title.utf16.prefix(200), as: UTF16.self),
+                                         actions: ["raise"], state: nil))
+            result.elements.append(other)
+        }
+    }
+
+    // Where work in an app begins. A window that came up by itself, such as a list of reminders, can hold the keyboard
+    // while the person's work is in the app's main window. Bob begins in the main window, unless the window with the
+    // keyboard asks for an answer, as a dialog does, or the person is typing in it.
+    func beginInMainWindow(_ target: String) async throws {
+        let app = AXUIElementCreateApplication(try processID(window(for: target)))
+        func element(_ name: String) throws -> AXUIElement? {
+            guard let found = try attribute(app, name), CFGetTypeID(found) == AXUIElementGetTypeID() else { return nil }
+            return unsafeBitCast(found, to: AXUIElement.self)
+        }
+        guard let key = try element(kAXFocusedWindowAttribute), let main = try element(kAXMainWindowAttribute), !CFEqual(key, main),
+              try attribute(key, kAXModalAttribute) as? Bool != true,
+              try !["AXDialog", "AXSystemDialog", "AXSheet"].contains(attribute(key, kAXSubroleAttribute) as? String ?? "") else { return }
+        if let typing = try element(kAXFocusedUIElementAttribute),
+           try ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(attribute(typing, kAXRoleAttribute) as? String ?? "") { return }
+        guard AXUIElementPerformAction(main, kAXRaiseAction as CFString) == .success else { return }
+        _ = try await settles(page: true) { try element(kAXFocusedWindowAttribute).map { CFEqual($0, main) } == true }
     }
 
     // The choices of a list that a page has opened, such as the options of a select box, or nil when none is open.
@@ -507,11 +615,29 @@ extension Desktop {
         return name.isEmpty || name.utf16.count > 120 || AppControl.sensitive([name]) ? nil : name
     }
 
+    // The dialog a page has opened and put the keyboard in, such as the box of a new message or a question to
+    // answer: the outermost part of the page around the keyboard focus that the page calls a dialog.
+    private func openDialog(in area: AXUIElement) -> AXUIElement? {
+        guard let pid = try? processID(area), let focused = try? attribute(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute),
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        var item = unsafeBitCast(focused, to: AXUIElement.self), dialog: AXUIElement?
+        for _ in 0..<80 {
+            if CFEqual(item, area) { return dialog }
+            if ((try? attribute(item, kAXSubroleAttribute)) as? String)?.hasSuffix("Dialog") == true { dialog = item }
+            guard let parent = try? attribute(item, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+            item = unsafeBitCast(parent, to: AXUIElement.self)
+        }
+        return nil
+    }
+
     // Every control and line of text of a page in the order of the page, and whether its links still wait to be made pressable.
     // A frame inside the page holds another site, such as an advertisement or a payment form, and stays unread.
+    // A dialog the page has opened comes first: a long page holds more than Bob reads, and a dialog stands at its end.
     private func pageControls(_ area: AXUIElement) async throws -> (items: [PageControl], unarmed: Bool) {
         let view = try bounds(area)
+        let dialog = openDialog(in: area)
         var items: [PageControl] = [], stack: [(AXUIElement, String?)] = [(area, nil)], visited = 0, links = 0, pressable = 0
+        if let dialog { stack.append((dialog, nil)) }
         let leaves: Set = ["AXLink", "AXButton", "AXTextField", "AXTextArea", "AXComboBox", "AXPopUpButton", "AXMenuButton", "AXCheckBox",
                            "AXRadioButton", "AXStaticText", "AXImage", "AXSlider", "AXIncrementor"]
         while let (item, section) = stack.popLast(), visited < 4000, items.count < 800 {
@@ -521,6 +647,8 @@ extension Desktop {
             // A part of the page that goes away while Bob reads it is left out.
             guard let role = (try? attribute(item, kAXRoleAttribute)) as? String,
                   (try? attribute(item, "AXHidden")) as? Bool != true, role != "AXWebArea" || CFEqual(item, area) else { continue }
+            // The dialog was read first, so the page's own order passes it by.
+            if let dialog, visited > 1, CFEqual(item, dialog) { continue }
             let place = frame(item).map { Self.place($0, in: view) } ?? .aside
             if role == "AXSecureTextField" || (try? attribute(item, kAXSubroleAttribute)) as? String == "AXSecureTextField" {
                 // A password is the person's to type. Bob waits at a sign-in form that is in view.
@@ -658,6 +786,18 @@ extension Desktop {
         return try holds()
     }
 
+    // Whether a field holds the text it was given. An editor on a web page ends its text with a line break of its
+    // own, so blank space at the ends does not count.
+    nonisolated static func holds(_ held: String?, _ text: String) -> Bool {
+        held?.trimmingCharacters(in: .whitespacesAndNewlines) == text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // Whether a selection takes in all of a field's text but the blank space at its end.
+    nonisolated static func covers(_ selected: CFRange, _ text: String) -> Bool {
+        let ending = String(text.reversed().prefix(while: \.isWhitespace)).utf16.count
+        return selected.location == 0 && selected.length >= text.utf16.count - ending && selected.length <= text.utf16.count
+    }
+
     // How typing as keys ends when the field does not go along.
     private static let noFocus = MasterError("The field did not take the keyboard focus. Click in it and ask again.")
     private static let notTyped = MasterError("Bob typed the text and the field does not show it. Check the field before retrying.")
@@ -685,33 +825,45 @@ extension Desktop {
         guard ready else { throw Self.noFocus }
         let held = { (try self.attribute(element, kAXValueAttribute) as? String) ?? "" }
         let existing = try held()
-        if !existing.isEmpty {
-            // What the field holds is selected first, so that the keys take its place.
+        if !existing.allSatisfy(\.isWhitespace) {
+            // What the field holds is selected first, so that the keys take its place. An editor may leave the blank
+            // space it ends with, such as its own last line break, out of the selection, and nothing else.
             var all = CFRange(location: 0, length: existing.utf16.count)
             guard let range = AXValueCreate(.cfRange, &all),
                   AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, range) == .success,
-                  try selectedRange(of: element)?.length == all.length else { throw failed }
+                  let selected = try selectedRange(of: element), Self.covers(selected, existing) else { throw failed }
         }
         try await typeText(text, into: element)
         // A field may correct what is typed, so it has to hold about as much as the text, and not what it held.
         let fits = { (now: String) in now != existing && abs(now.utf16.count - text.utf16.count) <= max(2, text.utf16.count / 4) }
-        guard try await settles(page: true, { let now = try held(); return now == text || fits(now) }) else { throw Self.notTyped }
+        guard try await settles(page: true, { let now = try held(); return Self.holds(now, text) || fits(now) }) else { throw Self.notTyped }
     }
 
     private func perform(_ decision: AppDecision, on element: AXUIElement, page: Bool) async throws -> Bool {
         try Task.checkCancellation()
         switch decision.kind {
         case "set":
+            guard let value = decision.value else { throw MasterError("Could not verify the text change.") }
+            // A date or time area takes a date, and keeps the parts of its own that the text leaves out.
+            if try attribute(element, kAXRoleAttribute) as? String == "AXDateTimeArea" {
+                guard let held = try attribute(element, kAXValueAttribute) as? Date, let wanted = AppControl.date(from: value, keeping: held) else {
+                    throw MasterError("Could not read “\(value.prefix(40))” as a date or a time.")
+                }
+                guard AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, wanted as CFDate) == .success,
+                      try await settles(page: true, { try attribute(element, kAXValueAttribute) as? Date == wanted }) else {
+                    throw MasterError("The app did not take the date. Check its window before retrying.")
+                }
+                break
+            }
             // A page's field is given the focus as well: the page then takes Return in it.
             if try page || attribute(element, kAXRoleAttribute) as? String == "AXTextArea", writable(element, kAXFocusedAttribute) {
                 guard AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
                     throw MasterError("Could not focus the text area.")
                 }
             }
-            guard let value = decision.value else { throw MasterError("Could not verify the text change.") }
             // A field that refuses the change, or says yes and shows none, gets the text typed as keys.
             var shows = AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFString) == .success
-            if shows { shows = try await settles(page: page, { try attribute(element, kAXValueAttribute) as? String == value }) }
+            if shows { shows = try await settles(page: page, { try Self.holds(attribute(element, kAXValueAttribute) as? String, value) }) }
             if !shows { try await typeOver(element, with: value) }
             // The next look at the page then finds the field in focus and can offer Return in it.
             if page { _ = try await settles(page: true) { try attribute(element, kAXFocusedAttribute) as? Bool != false } }
@@ -751,6 +903,9 @@ extension Desktop {
             guard try await settles(page: true, { try held().utf16.count - before >= max(1, value.utf16.count / 2) }) else {
                 throw Self.notTyped
             }
+        case "raise":
+            // The window comes up in front of the app's other windows and takes the keyboard.
+            return AXUIElementPerformAction(element, kAXRaiseAction as CFString) == .success
         case "select":
             guard AXUIElementSetAttributeValue(element, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success,
                   try attribute(element, kAXSelectedAttribute) as? Bool == true else {
@@ -770,7 +925,7 @@ extension Desktop {
         return true
     }
 
-    private func apply(_ decision: AppDecision, in snapshot: AppWindow, visual: Bool, goal: String, target: String,
+    private func apply(_ decision: AppDecision, in snapshot: AppWindow, visual: Bool, goal: String, target: String, holding: String,
                        approve: @MainActor (Step) async throws -> Bool) async throws -> (AppWindow, Interaction.Attempt) {
         guard let index = decision.index, snapshot.controls.indices.contains(index),
               snapshot.controls[index].actions.contains(decision.kind) else { throw MasterError("Invalid app action.") }
@@ -791,12 +946,11 @@ extension Desktop {
         let current = try await observe(target, menu: snapshot.menu, visual: visual)
         // A page can go on to an address that takes an order without loading anew. Bob then looks again and asks.
         if action.paying != true, Step.pays(on: current.page) { throw ObservationError.stale }
-        // An app's window has to show the same list as when the planner chose. A web page changes by itself, so
-        // there the chosen control has to be listed still, as it was.
+        // The chosen control has to be listed still, as it was, in the same window. The rest of the list may have
+        // moved: a window changes by itself as a web page does, and a new mail in Outlook goes on filling its window
+        // for seconds after it opens.
         let page = snapshot.page != nil
-        let same = page ? current.lists(control, element: element)
-            : current.controls == snapshot.controls && current.holds(control, at: index, element: element)
-        guard CFEqual(snapshot.window, current.window), same else { throw ObservationError.stale }
+        guard CFEqual(snapshot.window, current.window), current.lists(control, element: element) else { throw ObservationError.stale }
         let shot = await picture(of: current.window, in: target)
         if control.label.hasSuffix(AppControl.unlabeledArea), decision.kind.hasSuffix("Key") {
             guard let text = try attribute(element, kAXValueAttribute) as? String, !text.isEmpty, goal.contains(text) else {
@@ -824,6 +978,10 @@ extension Desktop {
         let verified = ["select", "set", "add"].contains(decision.kind)
         // Whether a picture showed the window as it was before the action.
         var looksSame = false
+        // A menu the app has open shows its chosen entry marked for a moment, then closes, and only then does the app
+        // act: a sheet that asks to confirm comes up after that. Bob looks once more after the menu has closed.
+        let fromOpenMenu = !page && snapshot.menu == nil && control.role == "AXMenuItem" && decision.kind == "press"
+        var menuClosed = false
         // An app that is busy with the action may give no answer for a moment. Bob looks again, for six seconds at most.
         // An action the app did not confirm gets all of that time to show in the window.
         func shown(confirmed: Bool) async throws -> (AppWindow, Bool) {
@@ -832,6 +990,13 @@ extension Desktop {
                 try await Task.sleep(for: .milliseconds(delay))
                 let next: AppWindow
                 do { next = try await observe(target, visual: visual) } catch is AppUnreadable where delay != waits.last { continue }
+                if fromOpenMenu, delay != waits.last {
+                    let open = next.elements.contains { CFEqual($0, element) }
+                    if open || !menuClosed {
+                        menuClosed = !open
+                        continue
+                    }
+                }
                 var changed = verified || !CFEqual(current.window, next.window) || next.controls != (before ?? current).controls
                     || next.whole != current.whole
                 // A window can show something new without changing its list of controls.
@@ -855,8 +1020,8 @@ extension Desktop {
             throw MasterError("The app did not confirm the action. Check its window before retrying.")
         }
         var attempt = Interaction.Attempt(kind: decision.kind, label: control.label, changed: changed)
-        if ["set", "add"].contains(decision.kind), let value = decision.value, goal.contains(value) {
-            attempt.verifiedInput = value
+        if ["set", "add"].contains(decision.kind), let value = decision.value {
+            attempt.verifiedInput = Interaction.Attempt.entered(value, goal: goal, holding: holding)
         }
         if decision.kind == "press", let i = next.elements.firstIndex(where: { CFEqual($0, element) }),
            next.controls[i].label != control.label {
@@ -972,6 +1137,24 @@ extension Desktop {
         return Self.held(lines, separator: "\n").text
     }
 
+    // What a web page gives a later step in another app: the links the planner asked for, each with its title and its
+    // address, or else the text of the page. The page reader reads it, under its own rules.
+    private func collectPage(_ shown: AppWindow, links: Int?, goal: String, key: String, bridge: MasterBridge) async throws -> String {
+        guard let address = shown.page else { throw MasterError("This browser window shows no page Bob can read.") }
+        let app = AXUIElementCreateApplication(try processID(shown.window))
+        AXUIElementSetMessagingTimeout(app, 0.15)
+        // Only a search of videos says how often each was watched and when it came out.
+        let videos = links != nil && Self.searchSite(address) == "YouTube"
+        guard let page = try await pageText(app, destination: address, includeViews: videos, collectDates: videos) else {
+            throw MasterError("The page changed while Bob read it. Ask again once it has loaded.")
+        }
+        guard let links else { return Self.held(page.lines, separator: "\n").text }
+        let chosen = try await page.selectLinks(goal: goal, count: links > 0 ? links : nil, key: key, bridge: bridge)
+        let taken = Self.held(chosen.map(\.block), separator: "\n\n")
+        guard taken.count > 0 else { throw MasterError("The first link is too long for Bob to carry over.") }
+        return taken.text
+    }
+
     // The text Bob holds for the planner: as many whole entries as fit, and how many those are. The helper takes 6,000
     // units and counts them as JavaScript does, in UTF-16.
     nonisolated static func held(_ entries: [String], separator: String) -> (text: String, count: Int) {
@@ -1049,6 +1232,7 @@ extension Desktop {
         try bridge.prepare()
         defer { if !Task.isCancelled { bridge.discardPrepared() } }
         try await openForTask(target)
+        if !Step.Browser.supports(target) { try await beginInMainWindow(target) }
         // Bob asks a browser to let the page be pressed (see readPage) and takes that back when the work is done,
         // unless something else, such as VoiceOver, had asked before.
         let browser = Step.Browser.supports(target) ? AXUIElementCreateApplication(try processID(window(for: target))) : nil
@@ -1057,6 +1241,21 @@ extension Desktop {
             if let browser, !assisted { _ = AXUIElementSetAttributeValue(browser, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) }
         }
         var snapshot = try await observe(target)
+        // A tab that has just come forward shows its page a moment later, and until then the window holds only the
+        // browser's own controls: nothing of what the person asked for. Bob looks again a few times.
+        if browser != nil {
+            for wait in [300, 600, 1000, 1500] where snapshot.page == nil {
+                try await Task.sleep(for: .milliseconds(wait))
+                snapshot = try await observe(target)
+            }
+        }
+        // A menu Bob opened on an item stays on the screen when the work stops short of an answer. Bob closes it.
+        var answered = false
+        defer {
+            if !answered, browser == nil, snapshot.menu == nil, let entry = snapshot.controls.firstIndex(where: { $0.role == "AXMenuItem" }) {
+                _ = AXUIElementPerformAction(snapshot.elements[entry], kAXCancelAction as CFString)
+            }
+        }
         let initialLabels = Set(snapshot.controls.map(\.label))
         var completed: [Interaction.Attempt] = [], route: [RouteAction] = []
         var inputs = Set<String>(), replay = task.route ?? []
@@ -1126,6 +1325,7 @@ extension Desktop {
                 decision = choice
             }
             if decision.kind == "done", let reply = decision.reply {
+                answered = true
                 // A page is decided anew each time: the same words lead to other controls on another day.
                 return (reply, learn(task, route: browser == nil ? route : [], inputs: inputs))
             }
@@ -1156,14 +1356,13 @@ extension Desktop {
             let invalid = MasterError("Stopped before an invalid or excess action.")
             guard completed.count < (snapshot.page == nil ? AppControl.mostActions : AppControl.mostPageActions) else { throw invalid }
             if decision.kind == "collect" {
-                // The text of a web page is read by the page reader, under its own rules.
-                guard !Step.Browser.supports(target) else {
-                    throw MasterError("Bob does not take text out of a browser window here. Ask it to read the page instead.")
-                }
-                progress("Reading this window…")
-                held = try await collectText(snapshot.window, in: target)
+                progress(browser == nil ? "Reading this window…" : "Reading this page…")
+                // A browser window gives its page alone, never its tabs or its address field.
+                held = try await browser == nil ? collectText(snapshot.window, in: target)
+                    : collectPage(snapshot, links: decision.links, goal: goal, key: key, bridge: bridge)
                 hold(held)
-                completed.append(.init(kind: "collect", label: "Window text", changed: true))
+                completed.append(.init(kind: "collect", label: browser == nil ? "Window text" : decision.links == nil ? "Page text" : "Page links",
+                                       changed: true))
                 continue
             }
             let control: AppControl, next: AppWindow, attempt: Interaction.Attempt
@@ -1179,7 +1378,7 @@ extension Desktop {
                     control = snapshot.controls[index]
                     progress("\(decision.kind.capitalized) · \(control.label)")
                     try bridge.prepare()
-                    (next, attempt) = try await apply(decision, in: snapshot, visual: visual, goal: goal, target: target, approve: confirm)
+                    (next, attempt) = try await apply(decision, in: snapshot, visual: visual, goal: goal, target: target, holding: held, approve: confirm)
                 }
             } catch ObservationError.stale where !refreshed {
                 refreshed = true

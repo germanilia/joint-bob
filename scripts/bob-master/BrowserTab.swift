@@ -9,6 +9,9 @@ import ApplicationServices
     var mark: AXUIElement?
     // The address Bob opened in a new tab and when, until Bob has seen that tab.
     var opened: (address: URL, at: Date)?
+    // The address Bob last put into its tab, and the browser that tab is in.
+    var address: URL?
+    var browser: Step.Browser?
 
     // For this long after Bob opened a page in a new tab, the tab in front that shows its site is taken for that tab.
     // Later the person may have opened the site themselves, so only a tab that still shows the very address is.
@@ -24,13 +27,14 @@ import ApplicationServices
 // the tab in front on their window, Safari on the page's own part. Firefox is not read: there a page opens the way it
 // did before.
 extension Desktop {
-    // The browser a page opens in: the one the step names, else the one the person works in, else this Mac's own.
+    // The browser a page opens in: the one the step names, else the one the person works in, else the one Bob's own
+    // tab is in, else this Mac's own.
     private func tabBrowser(_ step: Step, for url: URL) -> (Step.Browser, NSRunningApplication)? {
         let workspace = NSWorkspace.shared
         let front = (workspace.menuBarOwningApplication ?? workspace.frontmostApplication)?.bundleIdentifier
         let usual = workspace.urlForApplication(toOpen: url).flatMap { Bundle(url: $0)?.bundleIdentifier }
         let known = { (id: String?) in Step.Browser.allCases.first { $0.bundleID == id } }
-        guard let browser = step.browser ?? known(front) ?? known(usual), browser != .firefox,
+        guard let browser = step.browser ?? known(front) ?? ownTab.browser ?? known(usual), browser != .firefox,
               permits(browser.bundleID) else { return nil }
         let running = workspace.runningApplications.filter { $0.bundleIdentifier == browser.bundleID && !$0.isTerminated }
         return running.count == 1 ? (browser, running[0]) : nil
@@ -68,13 +72,14 @@ extension Desktop {
         return URL(string: "favorites://")
     }
 
-    // The field a browser shows its address in: the first text field of its toolbar. The page itself is not searched.
+    // The field a browser shows its address in: the first text field of its toolbar. The page itself is not searched,
+    // and a page that gives no answer does not hide the browser's own field.
     private func addressField(in window: AXUIElement) throws -> AXUIElement? {
         var queue = [(window, false)], index = 0
         while index < queue.count, index < 400 {
             let (item, inToolbar) = queue[index]
             index += 1
-            guard let role = try attribute(item, kAXRoleAttribute) as? String, role != "AXWebArea" else { continue }
+            guard let role = (try? attribute(item, kAXRoleAttribute)) as? String, role != "AXWebArea" else { continue }
             if inToolbar, role == "AXTextField" { return item }
             let children = try attribute(item, kAXChildrenAttribute) as? [AXUIElement] ?? []
             queue.append(contentsOf: children.prefix(400 - queue.count).map { ($0, inToolbar || role == "AXToolbar") })
@@ -147,6 +152,33 @@ extension Desktop {
         return false
     }
 
+    // A tab that has been open for long can show a page that gives no answer any more: nothing can be read or pressed
+    // there. Says whether the page of the tab a browser has in front answers. One that has just come forward gets a
+    // moment.
+    func pageAnswers(in app: NSRunningApplication) async throws -> Bool {
+        for wait in [0, 300, 600, 900] {
+            try await Task.sleep(for: .milliseconds(wait))
+            do {
+                _ = try frontTab(of: app)
+                return true
+            } catch is AppUnreadable {}
+        }
+        return false
+    }
+
+    // Loads an address again in the tab a browser has in front, and says whether its page answers after that. A
+    // browser that gives no answer itself counts as a tab that stays silent.
+    func reload(_ url: URL, in app: NSRunningApplication) async throws -> Bool {
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.15)
+        do {
+            guard let focused = try attribute(root, kAXFocusedWindowAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
+            try await checkpoint()
+            guard try await go(app, window: unsafeBitCast(focused, to: AXUIElement.self), from: nil, to: url) else { return false }
+        } catch is AppUnreadable { return false }
+        return try await pageAnswers(in: app)
+    }
+
     // Uses the tab in front when it already shows this site, shows no page yet, or is the tab Bob opens pages in.
     // Gives the browser and whether the tab went to a new address, or nil when the page has to open in a tab of its own.
     // A browser too busy to say what its tab shows is not waited for.
@@ -178,6 +210,8 @@ extension Desktop {
         guard try await go(app, window: tab.window, from: tab.address, to: url) else { return nil }
         ownTab.mark = button
         ownTab.opened = nil
+        ownTab.address = url
+        ownTab.browser = browser
         return (browser, true)
     }
 }

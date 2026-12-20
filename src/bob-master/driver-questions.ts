@@ -30,6 +30,9 @@ export const thresholds = {
                   // both orders, and both have to say so: of 84 requests, 39 of the 40 for the website passed and no other one
   follows: 0.85,  // the words lean on the request before them, so they are read with it and not as a new command. Measured on
                   // 42 requests: leaning ones gave 0.90 or more in 19 of 20, and ones that stand alone 0.60 or less in 17 of 19
+  shown: 0.5,     // words that lean on a request can be carried out on the page that request opened. Measured on 18
+                  // follow-ups: the 9 for the page ("which one is the cheapest") gave 0.83 or more, the 9 that take
+                  // something elsewhere or name another place ("put those links into a mail") 0.07 or less
   maxSteps: 6,
 };
 
@@ -375,6 +378,16 @@ export function followQuestions(earlier: string, outcome: string, words: string)
           + "it differently, or point at something from it with words such as \"that one\", \"it\", \"there\", \"instead\" or \"again\"",
         false: "`words` are a complete request of their own and make full sense without the earlier one, also when they are about "
           + "the same app or the same subject",
+      } },
+    // Whether those words stay on the page the earlier request opened: "which one is the cheapest" does, "put those
+    // links into an email" does not.
+    shown: { type: "noul", instructions: scene + " Suppose the assistant opened a web page for the earlier request and that page "
+      + "is still in front. Can `words` be carried out completely on that page?",
+      criteria: {
+        true: "`words` ask something about what that page shows, or choose, open, compare, sort, filter, change or add something "
+          + "there, such as which result is the cheapest, opening the second result or adding one to the cart",
+        false: "`words` take something from the page to another place, such as an email, a message, a note, a document or a "
+          + "spreadsheet, name another website or another app, or ask for something that has nothing to do with that page",
       } },
   };
   return { state: { earlier, outcome, words }, questions };

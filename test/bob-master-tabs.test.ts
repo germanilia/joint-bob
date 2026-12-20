@@ -20,7 +20,7 @@ function tabs(safari: string[], chrome: string[], active = "") {
   const ids = ["com.apple.Safari", "com.google.Chrome"];
   const run = runInNewContext(script + "\nlookup", { Application: (id: string) => builds[ids.indexOf(id)] });
   return {
-    query: (url: string, site = false, selected = "", browsers = ids) => run({ url, site, selected, browsers, active }),
+    query: (url: string, site = false, selected = "", browsers = ids, own = "") => run({ url, site, selected, browsers, active, own }),
     builds,
   };
 }
@@ -47,9 +47,24 @@ test("only a plain site request can reuse a different page on the same origin", 
   assert.equal(fixture.builds[0].window.currentTab().url(), root + "dashboard");
 });
 
-test("ambiguity and tab changes never select an unrelated tab", () => {
+test("several tabs that match are no question for the person: Bob's own page first, then a tab in view", () => {
+  const url = "https://example.org/inbox", root = "https://example.org/";
+  // Two browsers show the page: the first one found is taken, and selecting it works.
+  const twice = tabs([url], [url]);
+  assert.equal(twice.query(url), "com.apple.Safari:34:0");
+  assert.equal(twice.query(url, false, "com.apple.Safari:34:0"), "com.apple.Safari");
+  // Of several pages of a site, the one Bob opened itself is taken, also when it is behind another tab.
+  const site = tabs([root + "watch", root + "results?q=boats"], [root + "feed"]);
+  assert.equal(site.query(root, true, "", undefined, root + "results?q=boats"), "com.apple.Safari:34:1");
+  assert.equal(site.query(root, true, "com.apple.Safari:34:1", undefined, root + "results?q=boats"), "com.apple.Safari");
+  assert.equal(site.builds[0].window.currentTab().url(), root + "results?q=boats");
+  // With no page of Bob's among them, a tab that is in view in its window comes before one behind another tab.
+  assert.equal(tabs(["https://other.test/", url], [url]).query(url), "com.google.Chrome:35:0");
+  assert.equal(tabs([root + "a", root + "b"], []).query(root, true), "com.apple.Safari:34:0");
+});
+
+test("tab changes never select an unrelated tab", () => {
   const url = "https://example.org/inbox", urls = ["https://example.org/", url];
-  assert.equal(tabs([url], [url]).query(url), "ambiguous");
   const fixture = tabs(urls, []);
   const found = fixture.query(url);
   urls[1] = "https://elsewhere.example/";
@@ -63,4 +78,5 @@ test("the already selected tab breaks a tie only in the active browser", () => {
   const selected = fixture.query(url);
   assert.equal(fixture.query(url, false, selected), "com.apple.Safari");
   assert.equal(fixture.builds[1].window.index, 2);
+  assert.equal(tabs([url], [url], "com.google.Chrome").query(url), "com.google.Chrome:35:0");
 });

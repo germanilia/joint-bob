@@ -25,6 +25,8 @@ struct Step: Codable, Equatable {
     var rankByViews: Bool? = nil
     var rankByDate: Bool? = nil
     var pageOrder: Bool? = nil
+    // With "exportLinks": the links are those of the page the person has in front, not of the page Bob opened last.
+    var inFront: Bool? = nil
     var route: [RouteAction]? = nil
     // The route is only the beginning of the work in the window. What follows it is decided there.
     var partial: Bool? = nil
@@ -244,6 +246,11 @@ struct Step: Codable, Equatable {
         }
     }
 
+    // Stopped part of the way and started again with the whole request, it changes nothing more: what is harmless to
+    // repeat, opening a page, and reading the links of one. Work inside a window is not, and neither is a table once
+    // its file is written.
+    var restarts: Bool { repeatable || kind == "browser" || kind == "exportLinks" }
+
     // Bob starts on it as soon as it is decided, before the plan is complete.
     var startsEarly: Bool { (["open", "browser", "bob"] + Self.macActions).contains(kind) && goal == nil }
 
@@ -287,7 +294,6 @@ struct Step: Codable, Equatable {
     }
 
     var progress: String {
-        if kind == "exportLinks" { return "Preparing link table…" }
         if kind == "open" { return "Opening \(target)…" }
         if kind == "bob" { return "Opening Joint Bob…" }
         if kind == "shortcut" { return "Running shortcut “\(target)”…" }
@@ -304,6 +310,7 @@ struct Step: Codable, Equatable {
         if kind == "quit" { return "Quitting \(target)…" }
         if kind == "hide" { return "Hiding \(target)…" }
         let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target)?.deletingPathExtension().lastPathComponent ?? target
+        if kind == "exportLinks" { return "Taking the links to \(app)…" }
         if kind == "menu" { return "Choosing \(control ?? "a menu command") in \(app)…" }
         if kind == "keys" { return "Pressing \(Self.shortcutName(value ?? "")) in \(app)…" }
         if kind == "type" { return "Typing in \(app)…" }
@@ -434,7 +441,6 @@ struct PasswordRequired: Error {
     func permits(_ id: String) -> Bool { allowAllApps || allowedApps.contains(id) }
     var readInbox = false
     var useVisibleOutlook = false
-    var chooseTab: (@MainActor (String) async throws -> Bool)?
     var navigate: (@MainActor (Step) async throws -> String)?
     var handoff: (@MainActor (Bool) async throws -> Bool)?
     // The tab Bob opens pages in, kept from one request to the next.
@@ -451,14 +457,19 @@ struct PasswordRequired: Error {
         return resumed
     }
 
-    // Retry only a read. Never replay a click, key or submission after a handoff.
+    // Retry only a read. Never replay a click, key or submission after a handoff. An app that is busy, such as one
+    // that has just come forward, gives no answer at first: it is asked again a few times.
     func observeAfterSignIn<T>(_ read: () async throws -> T) async throws -> T {
+        var unanswered = 0
         while true {
             try await checkpoint()
             do {
                 let observation = try await read()
                 if try await checkpoint() { continue }
                 return observation
+            } catch is AppUnreadable where unanswered < 4 {
+                unanswered += 1
+                try await Task.sleep(for: .milliseconds(250 * unanswered))
             } catch let prompt as PasswordRequired {
                 guard let handoff else { throw MasterError("Sign in to the app before continuing.") }
                 let guide = SignInGuide()
@@ -604,18 +615,12 @@ struct PasswordRequired: Error {
                     && MacActions.mayScript(browser.bundleID)
             }
             if browsers.isEmpty { return nil }
-            let candidate = try await MacActions.tab(url, site: site, browsers: browsers)
+            let candidate = try await MacActions.tab(url, site: site, browsers: browsers, own: ownTab.address)
             if try await checkpoint() { continue }
-            if candidate == "missing" { return nil }
-            if candidate == "ambiguous" || candidate == "denied" {
-                let why = candidate == "ambiguous"
-                    ? "Several tabs match. Select the one you want and choose Resume."
-                    : "Bob couldn't check open tabs. Allow browser access under Privacy & Security → Automation and resume, or open a new tab."
-                guard let chooseTab else { throw MasterError(why) }
-                if try await chooseTab(why) { return nil }
-                continue
-            }
-            let selected = try await MacActions.tab(url, site: site, browsers: browsers, selected: candidate)
+            // No open tab shows the page, or a browser did not let its tabs be looked through: the page opens in a
+            // tab of its own. Bob asks nothing here.
+            if candidate == "missing" || candidate == "denied" { return nil }
+            let selected = try await MacActions.tab(url, site: site, browsers: browsers, own: ownTab.address, selected: candidate)
             if try await checkpoint() {
                 throw MasterError("Control changed while selecting a tab. Check the selected tab before continuing.")
             }
@@ -670,13 +675,25 @@ struct PasswordRequired: Error {
             let name = used.rawValue.capitalized
             return went ? "\(action) in the open \(name) tab." : "Switched to the open \(host) tab in \(name)."
         }
-        if let existing = try await reusePage(url, step: step) {
-            reused(existing)
-            return "Switched to the open \(host) tab in \(existing.rawValue.capitalized)."
+        if let existing = try await reusePage(url, step: step),
+           let app = workspace.runningApplications.first(where: { $0.bundleIdentifier == existing.bundleID && !$0.isTerminated }) {
+            let name = existing.rawValue.capitalized
+            if try await pageAnswers(in: app) {
+                reused(existing)
+                return "Switched to the open \(host) tab in \(name)."
+            }
+            // The page of that tab gives no answer. Bob loads its address again there, and opens the page in a tab of
+            // its own when the tab stays silent.
+            if try await reload(url, in: app) {
+                reused(existing)
+                return "\(action) again in the open \(name) tab: its page had stopped answering."
+            }
         }
         // The page gets a tab of its own, which is the tab Bob opens the next page in.
         ownTab.mark = nil
         ownTab.opened = (url, Date())
+        ownTab.address = url
+        ownTab.browser = browser ?? Step.Browser.allCases.first { $0.bundleID == step.opensIn }
         if let browser {
             let app = try browserApplication(browser)
             let configuration = NSWorkspace.OpenConfiguration()
@@ -808,13 +825,15 @@ struct PasswordRequired: Error {
         return text.trimmingCharacters(in: .whitespacesAndNewlines).count > 40
     }
 
-    func attribute(_ element: AXUIElement, _ name: String, textAreaMetadata: Bool = false) throws -> CFTypeRef? {
+    // `name` is set for one of the names a control goes by. An app answers a name it does not have with a failure: a
+    // plain NSTextView for its description and identifier, a field of Outlook's event window for its identifier. Such
+    // a control has one name less, and the window it is in stays readable.
+    func attribute(_ element: AXUIElement, _ name: String, optionalName: Bool = false) throws -> CFTypeRef? {
         var value: CFTypeRef?
         switch AXUIElementCopyAttributeValue(element, name as CFString, &value) {
         case .success: return value
         case .noValue, .attributeUnsupported: return nil
-        // A plain NSTextView reports failure for its missing description and identifier.
-        case .failure where textAreaMetadata: return nil
+        case .failure where optionalName: return nil
         default: throw AppUnreadable()
         }
     }

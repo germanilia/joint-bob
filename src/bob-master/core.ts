@@ -27,7 +27,7 @@ export const browserStepSchema = z.strictObject({
 export const desktopAppsSchema = z.array(z.strictObject({ id: bundleId, name: label, active: z.boolean(), browser: z.boolean().optional() })).max(40);
 // "set" replaces the text of a field. "add" puts text at the caret or the end and keeps what is there.
 export const desktopVerb = z.enum(["inspectMenu", "press", "set", "add", "confirm", "showMenu", "increment", "decrement",
-  "select", "scrollDown", "scrollUp", "click", "returnKey", "tabKey", "downKey", "upKey"]);
+  "select", "scrollDown", "scrollUp", "click", "returnKey", "tabKey", "downKey", "upKey", "raise"]);
 const routeAction = z.strictObject({
   kind: desktopVerb, role: z.string().min(1).max(80), label: z.string().min(1).max(320), state: z.string().max(80).optional(),
   // The planner's mark for the action, kept so that a replay asks the person again where the planner asked.
@@ -48,7 +48,9 @@ const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("shortcut"), target: label }),
   browserStepSchema,
   desktopTaskSchema,
+  // `inFront`: the links are those of the page the person has in front, not of the page Bob opened last.
   z.strictObject({ kind: z.literal("exportLinks"), target: bundleId, includeViews: z.boolean().optional(), rankByViews: z.boolean().optional(), rankByDate: z.boolean().optional(), pageOrder: z.boolean().optional(),
+    inFront: z.boolean().optional(),
     limit: z.int().min(1).max(50).optional(), goal: z.string().trim().min(1).max(6000) }),
   z.strictObject({ kind: z.literal("readWindow"), target: bundleId }),
   z.discriminatedUnion("target", [
@@ -706,19 +708,24 @@ function linkCount(phrase: string) {
 // Resolve the app by its installed name in the output instruction. It can precede or follow the data.
 function namedDestinations(phrase: string, apps: z.infer<typeof desktopAppsSchema>) {
   const words = (value: string) => " " + normalize(value).replace(/[^\p{L}\p{N}]+/gu, " ") + " ";
-  const request = words(phrase);
+  // An e-mail address names no app: "address it to bob@example.com" is not Joint Bob.
+  const request = words(phrase.replace(/\S+@\S+/g, " "));
   const candidates = apps.filter(app => !app.browser);
   const exact = candidates.filter(app => appNames(app.name).some(name => request.includes(words(name))));
   if (exact.length > 1) {
     // The last word of an app's name can be an everyday word: "the view counter" does not name Desk View. Of
-    // several names, the ones said as a place win: "into an Excel sheet", "to Numbers", "in Tables or Excel".
+    // several names, the ones said as a place win: "into an Excel sheet", "to Numbers", "in Tables or Excel". "To" also
+    // leads to a person, so a place said another way comes first: "using my Outlook, and address it to Bob" is Outlook.
     let marked = request;
     for (const [index, app] of exact.entries()) {
       for (const name of appNames(app.name)) marked = marked.replaceAll(words(name), " @" + index + " ");
     }
     const article = "(?: (?:a|an|the|my))?";
-    const placed = exact.filter((_, index) => new RegExp(" (?:in|into|inside|using|to|on)" + article + "(?: new)?(?: @\\d+ (?:or|and)" + article + ")* @" + index + " ").test(marked));
+    const said = (how: string) => exact.filter((_, index) => new RegExp(" (?:" + how + ")" + article + "(?: new)?(?: @\\d+ (?:or|and)" + article + ")* @" + index + " ").test(marked));
+    const placed = said("in|into|inside|using|on");
     if (placed.length) return placed;
+    const sent = said("to");
+    if (sent.length) return sent;
   }
   if (exact.length || compactLetters(request) === request) return exact;
   return candidates.filter(app => appNames(app.name).some(name => {
@@ -744,6 +751,7 @@ function exportClauses(request: string) {
 }
 
 const nameOneApp = "Name one installed app with access in Bob Master settings to open the table.";
+const nameOnePlace = "Name one app to open the table.";
 function resultExport(request: string, apps: z.infer<typeof desktopAppsSchema>, previous?: BrowserStep): z.infer<typeof replySchema> | undefined {
   const text = exportClauses(request);
   const outputAction = /(?:^|,? (?:and then |then |and )?)(?:put|export|save|copy|take|add|make|create|write|send|paste) (.+)$/i;
@@ -813,7 +821,7 @@ function resultExport(request: string, apps: z.infer<typeof desktopAppsSchema>, 
   if (browser) source = browser[0] + source.slice(browser[0].length).replace(/^find /i, "search for ");
   const steps = source ? directSteps(source, previous) : [];
   if (!steps || (source && (steps.length !== 1 || steps[0].kind !== "browser" || steps[0].target === "default"))) return;
-  if (matches.length !== 1) return { reply: matches.length ? "Name one app to open the table." : nameOneApp };
+  if (matches.length !== 1) return { reply: matches.length ? nameOnePlace : nameOneApp };
   if (!source && (!previous || previous.target === "default")) {
     // "Copy the totals from this sheet and email them to Dana" is about something other than a page of results.
     return bare ? { reply: "Open or search a page with Bob first so I can verify its links." } : undefined;
@@ -823,7 +831,7 @@ function resultExport(request: string, apps: z.infer<typeof desktopAppsSchema>, 
 
 function exportPlan(text: string, target: string, steps: Step[], limit: number | undefined, requested: string, byDate = newest.test(requested), pageOrder = false, shown?: BrowserStep) {
   const ranked = /\b(?:most (?:popular|viewed|watched)|highest (?:views?|view count)|top .+? by views?)\b/i.test(requested);
-  const views = ranked || /\bviews?\b/i.test(requested);
+  const views = ranked || /\b(?:views?|(?:view|watch|play) counts?)\b/i.test(requested);
   if (typeof limit === "number" && (limit < 1 || limit > 50)) return { reply: "Choose between 1 and 50 links." };
   if (byDate || (ranked && /\bvideos?\b/i.test(text))) {
     if (byDate && ranked) return { reply: "Choose newest first or highest view count first." };
@@ -926,7 +934,7 @@ function menuCommand(text: string, menu: string[], app: string): string | undefi
   }
 }
 
-type Collect = { site: string; input: string; app: string; order: string; count?: number };
+type Collect = { site: string; input: string; app: string; order: string; count?: number; counts?: boolean };
 
 // The browser a request names: "in chrome", "open my Safari browser and …".
 function namedBrowser(text: string) {
@@ -935,11 +943,20 @@ function namedBrowser(text: string) {
 }
 
 // A search whose results go into a spreadsheet, from its parts: the same plan the rules above make from a sentence.
-function collectPlan(text: string, { site, input, app, order, count }: Collect, browser?: string, shown?: BrowserStep): z.infer<typeof replySchema> {
+function collectPlan(text: string, { site, input, app, order, count, counts }: Collect, browser?: string, shown?: BrowserStep): z.infer<typeof replySchema> {
   const page = searchAction("search " + site + " for " + input, browser ?? namedBrowser(text), shown);
   if (!page) return {};
-  return exportPlan(text, app, [page], count, order === "viewed" ? "most viewed" : "", order === "newest", order === "shown" && count !== undefined);
+  return exportPlan(text, app, [page], count, wanted(order, counts), order === "newest", order === "shown" && count !== undefined);
 }
+
+// The results of the page that is already open, into an app: the same plan without a search of its own. The Mac app
+// knows the page, the one Bob opened last or else the one in front.
+function pagePlan(text: string, { app, order, count, counts }: Omit<Collect, "site" | "input">, shown?: BrowserStep): z.infer<typeof replySchema> {
+  return exportPlan(text, app, [], count, wanted(order, counts), order === "newest", order === "shown" && count !== undefined, shown);
+}
+
+// What the model's parts say about view counts, in the words the export plan reads.
+const wanted = (order: string, counts?: boolean) => (order === "viewed" ? "most viewed" : "") + (counts ? " with views" : "");
 
 const searchWords = "Which words are the thing to search for, complete and with no extra words?";
 
@@ -1074,19 +1091,22 @@ For work inside an app, a flow or a search that goes into a spreadsheet, instead
 For a question or clarification, return a single {"reply":"answer"}. Never mix formats.`;
 const plannerRules = `Use only these actions: {"kind":"open","target":"installed app name"}, {"kind":"bob","target":"home"} (or control-center, new-conversation, running-conversations, bob-master-settings).
 Joint Bob is the user's workspace of projects, conversations, automations, teams and settings. To show anything in it, return {"kind":"bob","target":"navigate","value":"..."} with value "projects", "project NAME", "conversations", "conversation TOPIC", "automations", "teams", "inbox", "SECTION settings" or another place name. Copy NAME, TOPIC and SECTION from the request or history exactly as said. Never use operate to find or open something in Joint Bob.
-To search the web, return {"kind":"search","site":"youtube" or "google","query":"words copied from the request"}.
+To search the web, return {"kind":"search","site":"youtube" or "google","query":"words copied from the request"}. The query is only what is looked for, without the words that ask for the search or say what happens with its results: for "search youtube for dog training and put five of them in a sheet" it is "dog training".
 For other browser navigation, copy the matching complete object from browserActions. It opens the requested site directly. Do not use app launch as a substitute.
 For a website the person names that browserActions does not list, return {"kind":"site","address":"https://..."} with the address of that site's front page. Only a site the person named, never one you chose for them.
 Bob also works inside a web page: it reads the page's links, buttons and fields, presses them and types. For work in a page, such as filling in a search form, choosing a result or adding things to a cart, return {"kind":"operate","target":BROWSER,"goal":"user request"} with BROWSER the bundle ID supplied as browser. Put it after the step that opens the page, and return it alone when the page is already open. When no browser is supplied, Bob cannot work inside a page.
 When site is supplied, a page of that website is open in front in that browser. What the request asks of that website itself, such as a search of what it sells or lists, or anything about what the page shows, is work in that page: return the operate step alone, with no search before it. A search for something that website does not offer is a web search.
-To put search results into a spreadsheet, an email, a note or another app, return {"kind":"collect","site":"youtube" or "google","query":"words copied from the request","app":"bundle ID of the app they go into","order":"shown", "newest" or "viewed","count":number when the person gave one}. A collect runs its search itself: do not also return that search or open its site.
+To put search results or the links of a page into a spreadsheet, an email, a note or another app, return {"kind":"collect","site":"youtube" or "google","query":"words copied from the request","app":"bundle ID of the app they go into","order":"shown", "newest" or "viewed","count":number when the person gave one,"counts":true when they want the view counts listed}. A collect runs its search itself: do not also return that search or open its site.
+When page is supplied, a page of that website is already open: the one Bob opened or searched for earlier, or the one in front. When the results or links the person means are the ones on that page, leave site and query out of the collect: Bob takes them from that page, and nothing is searched or opened again.
+A collect also does the work in the app the links go into, such as writing the email that holds them and filling in who it is for: return no operate step for that app, and none for the browser.
+When the links go into a web page and not into an app, such as a new message on a mail website, a post or a document on a website, set "app" in the collect to BROWSER, the bundle ID supplied as browser. Bob then keeps the links. After the collect, return the step that opens that page (a flow, a browserActions object or a site) and then an operate step for BROWSER: the links are entered there.
 To move or resize the window of the app in front, return {"kind":"window","target":"front","value":PLACE} with PLACE one of: ${windowValues.join(", ")}. Open an app first to act on its window.
 To open a page of System Settings, return {"kind":"settings","target":PAGE} with PAGE one of: ${Object.keys(panes).join(", ")}.
 To change the sound, return {"kind":"volume","target":"output","value":"up", "down", "mute", "unmute" or a number from 0 to 100}.
 To open a folder, return {"kind":"folder","target":NAME} with NAME one of: ${folders.join(", ")}.
 To quit or hide an app, return {"kind":"quit","target":"installed app name"} or {"kind":"hide","target":"installed app name"}.
 For work inside a native app, return {"kind":"operate","target":"allowed bundle ID","goal":"user request"}. A request that takes something from one app into another gets one operate step per app, in the order the work happens: what Bob reads in one app it keeps for the next.
-When flows is supplied, it lists jobs Bob already knows how to carry out in one go, each with the values it takes from the request. When one of them does what the person asks, return {"kind":"flow","id":ID,"values":{NAME:"words copied from the request"}} in place of the steps that would do it, with every value that flow lists. Copy only the words that answer the value's question, without filler or polite words. A flow counts only for what it says: plan anything else as usual.
+When flows is supplied, it lists jobs Bob already knows how to carry out in one go, each with the values it takes from the request. When one of them does what the person asks, return {"kind":"flow","id":ID,"values":{NAME:"words copied from the request"}} in place of the steps that would do it, with every value that flow lists. Copy only the words that answer the value's question, without filler or polite words. A flow counts only for what it says: plan anything else as usual. A request about what the page in front already shows, such as which of its results is the cheapest, is work in that page and no flow: a flow would open the page anew.
 When done is supplied, it lists what has already been carried out for this request. Return only the steps that are still left, and {"steps":[]} when nothing is left.
 The executor can inspect the current controls, read labels and text, act and verify. Do not guess labels or ask the user to list them.
 desktopApps lists the app in front (active), the apps the request names and the apps that are open. Work that belongs in a kind of app the request does not name, such as "an email" or "a note", goes to the listed app of that kind.
@@ -1214,11 +1234,13 @@ export async function resolveMasterRequest(
     }
   }
   const collection = resultExport(text, destinations, lastBrowser ?? prior);
-  // Results that go to a kind of app the request does not name, such as "the email": the planning model knows the open apps.
-  const unnamed = collection?.reply === nameOneApp && openApps.length > 0;
-  if (collection && !unnamed) return via("Results into a spreadsheet", collection);
+  // Results that go to a kind of app the request does not name, such as "the email", to one of several apps its
+  // words could mean, such as "a new mail in Outlook", or into a web page, such as a new message on a mail website:
+  // the planning model knows the open apps and the browser, and reads the sentence.
+  const unsure = (collection?.reply === nameOneApp || collection?.reply === nameOnePlace) && (openApps.length > 0 || mac?.browser !== undefined);
+  if (collection && !unsure) return via("Results into a spreadsheet", collection);
   const collects = tableFormat.test(text) || (resultWords.test(text) && /^(?:put|export|save|copy|take|add|write|paste|collect|gather|list) /i.test(text));
-  if (collects && /\b(?:you ?tube|google|web|online|videos?|articles?)\b/i.test(text)) {
+  if (collects && !unsure && /\b(?:you ?tube|google|web|online|videos?|articles?)\b/i.test(text)) {
     const named = namedDestinations(text, destinations);
     if (named.length) route?.("A search, then a spreadsheet");
     if (named.length > 1) return { reply: "Name one app to open the spreadsheet." };
@@ -1293,7 +1315,7 @@ export async function resolveMasterRequest(
   // Opening one app after another is not work inside the first.
   const launches = steps?.every(step => step.kind === "open" || (step.kind === "browser" && step.target === "default"));
   const inApp = target !== undefined && !launches && !pageSearch && !steps?.some(step => step.kind === "inbox" || step.kind === "shortcut" || step.kind === "bob");
-  const builtIn = !inApp && !unnamed && !wordy && !reread && steps !== undefined && (!previous || steps.every(step => step.kind === "open" || step.kind === "browser"));
+  const builtIn = !inApp && !unsure && !wordy && !reread && steps !== undefined && (!previous || steps.every(step => step.kind === "open" || step.kind === "browser"));
   // A search inside a longer plan takes its words from the wording too: "search YouTube for dogs for me, then open
   // Notes". Jev carries such a request out a step at a time and reads the words of each. Where Jev is not sure of the
   // whole plan the wording stands: measured on 8 made-up requests, Jev was sure of 3 and right in each, the wording
@@ -1353,11 +1375,14 @@ export async function resolveMasterRequest(
     const outcome = history.at(-1), earlier = [...history].reverse().find(message => message.role === "user");
     const held: Step[] = [];
     let open = earlier !== undefined && outcome?.role === "assistant" && earlier.text.length + text.length < 5_900;
+    // Whether Jev says the words can be carried out on the page the earlier request opened.
+    let shown = false;
     const leaning = !open ? Promise.resolve(false)
-      : leansOn(earlier!.text.slice(0, 600), outcome!.text.slice(0, 600), text, ask).catch(() => false).then(answer => {
-        leans = answer;
+      : leansOn(earlier!.text.slice(0, 600), outcome!.text.slice(0, 600), text, ask).catch(() => ({ leans: false, shown: false })).then(answer => {
+        leans = answer.leans;
+        shown = answer.shown;
         open = false;
-        if (!answer) for (const step of held.splice(0)) onStep?.(step);
+        if (!leans) for (const step of held.splice(0)) onStep?.(step);
       });
     const emit = onStep && ((step: Step) => { if (open) held.push(step); else if (!leans) onStep(step); });
     // Jev also says whether the whole request stays inside one app: the one the rules read it as, or the one in front.
@@ -1370,9 +1395,15 @@ export async function resolveMasterRequest(
       // Bob works on the two as one request: what was asked, then what was said after. Read alone, a correction such
       // as "try searching just for Dana" went into the app's own search, measured with gpt-realtime-2.1.
       whole = earlier!.text + "\nThe person then said: " + text;
-      // They go back into the app that request was worked in, when it is still in front. Anywhere else the planning
-      // model reads them together with the conversation.
-      if (front && front.id === lastApp && config.planner.provider !== "local") {
+      // They go back into the app that request was worked in, when it is still in front, and into the page Bob opened
+      // for it, when Bob has worked in no app since, that website is still in front and the words can be carried out
+      // there: "which one is the cheapest" after a search for flights. Anywhere else the planning model reads them
+      // together with the conversation: left to it, that question opened the search anew, without its date (measured,
+      // gpt-realtime-2.1).
+      const opened = lastBrowser ?? prior;
+      const samePage = shown && !lastApp && front?.id === mac.browser && opened !== undefined && opened.target !== "default"
+        && new URL(opened.target).hostname === mac.site;
+      if (front && (front.id === lastApp || samePage) && config.planner.provider !== "local") {
         return { request: whole, steps: [{ kind: "operate", target: front.id, goal: whole }] };
       }
     }
@@ -1466,6 +1497,9 @@ export async function resolveMasterRequest(
   const copied = (value: string) => value.toLowerCase().split(/[^\p{L}\p{N}]+/u).every(word =>
     said.has(word) || /^(?:|projects?|conversations?|automations?|teams?|inbox|settings|costs|home|recent|latest|running|pending|reviews)$/.test(word));
   const searches = new Set<string>(), tables = new Set<string>(), sites = new Set<string>();
+  // The website of the page whose links Bob can take: the page Bob opened last, or else the page in front.
+  const shownPage = lastBrowser ?? prior;
+  const openPage = shownPage && shownPage.target !== "default" ? new URL(shownPage.target).hostname : mac?.site;
   const heard = [text, ...history.filter(message => message.role === "user").map(message => message.text)].join(" ");
   // The browser Jev opened, or the one the request names, is the one a search goes to.
   const working = taken && (browsers[taken.app.toLowerCase()] ?? namedBrowser(text));
@@ -1505,12 +1539,28 @@ export async function resolveMasterRequest(
       for (const step of filled.steps) fromFlows.add(stepKey(step));
       return filled.steps;
     }
-    const collect = z.strictObject({ kind: z.literal("collect"), site, query: words, app: bundleId,
-      order: z.enum(["shown", "newest", "viewed"]), count: z.int().optional() }).safeParse(raw);
+    const collect = z.strictObject({ kind: z.literal("collect"), site: site.optional(), query: words.optional(), app: bundleId,
+      order: z.enum(["shown", "newest", "viewed"]), count: z.int().optional(), counts: z.boolean().optional(),
+      from: z.literal("front").optional() }).safeParse(raw);
     if (!collect.success) return [raw];
-    const { query, app, ...rest } = collect.data;
-    if (!copied(query) || ![...destinations, ...openApps].some(sheet => sheet.id === app && !sheet.browser)) throw new Error(unsupported);
-    const table = collectPlan(text, { ...rest, input: query, app }, working, lastBrowser ?? prior);
+    const { site: where, query, app, from, ...rest } = collect.data;
+    // The links go into an app, or into a web page: Bob then keeps them for the page the next steps open.
+    if (app !== mac?.browser && ![...destinations, ...openApps].some(sheet => sheet.id === app && !sheet.browser)) throw new Error(unsupported);
+    // Without a search of its own, the results are those of the page that is already open: the one Bob opened last,
+    // or the one the person has in front when they mean that one.
+    if (where === undefined && query === undefined) {
+      if (from ? !mac?.site : !openPage) throw new Error("Open or search a page with Bob first, so that Bob can take its links.");
+      const table = pagePlan(text, { ...rest, app }, from ? undefined : lastBrowser ?? prior);
+      if (!table.steps) throw new Error(table.reply ?? unsupported);
+      const steps = table.steps.map(step => from && step.kind === "exportLinks" ? { ...step, inFront: true } : step);
+      for (const step of steps) {
+        if (step.kind === "browser") searches.add(step.target);
+        else tables.add(stepKey(step));
+      }
+      return steps;
+    }
+    if (where === undefined || query === undefined || from || !copied(query)) throw new Error(unsupported);
+    const table = collectPlan(text, { ...rest, site: where, input: query, app }, working, lastBrowser ?? prior);
     if (!table.steps) throw new Error(table.reply ?? unsupported);
     const [page, output] = table.steps;
     searches.add(page.target);
@@ -1556,12 +1606,24 @@ export async function resolveMasterRequest(
   const format = streaming ? streamRules : 'Return exactly {"steps":[...]} for actions in order or {"reply":"answer"} for a question. Never rename these fields.';
   const context = JSON.stringify({ request: whole ?? text, history, browserActions, desktopApps: [...desktopApps, ...openApps],
     allowedApps: [...allowedApps, ...openApps.map(app => app.id)], ...(mac?.browser ? { browser: mac.browser } : {}),
-    ...(mac?.site ? { site: mac.site } : {}), ...(taken ? { done: taken.done } : {}),
+    ...(mac?.site ? { site: mac.site } : {}), ...(openPage ? { page: openPage } : {}), ...(taken ? { done: taken.done } : {}),
     ...(offered.length ? { flows: offered.map(routine => ({ id: routine.id, does: routine.say,
       values: Object.fromEntries(Object.entries(routine.slots).map(([name, slot]) => [name, slot.say])) })) } : {}) });
+  // Told only when the person looks at another website than the one Bob opened last: with one page there is nothing
+  // to choose, and the planning model chose the page in front when none was there (measured, gpt-realtime-2.1).
+  const twoPages = mac?.site && shownPage && openPage !== mac.site
+    ? `\nThe person is looking at a page of ${mac.site} now, and the page Bob opened last is on ${openPage}. When the links they mean are those of the page they are looking at, such as "the links on this page", add "from":"front" to a collect that has no site and no query: Bob then takes them from the page in front. When they mean what Bob opened or found before, add nothing.`
+    : "";
   async function fromModel(): Promise<z.infer<typeof replySchema> & { request?: string }> {
     picked = relearned = undefined;
-    const result = await plan(config.planner, `${format}\n${plannerRules}\n${context}`, signal, true, streaming ? send : undefined);
+    const answer = await plan(config.planner, `${format}\n${plannerRules}${twoPages}\n${context}`, signal, true, streaming ? send : undefined);
+    // The model at times writes its plan as text inside a reply: measured with gpt-realtime-2.1 on 1 of 15 made-up
+    // requests, and the plan inside was right. Shown to the person, it would be a line of JSON and nothing done.
+    const inside = z.object({ reply: z.string().regex(/^\s*\{\s*"steps"\s*:/) }).safeParse(answer);
+    let result = answer;
+    if (inside.success) {
+      try { result = JSON.parse(inside.data.reply); } catch { throw new Error(unsupported); }
+    }
     const planned = z.object({ steps: z.array(z.unknown()) }).safeParse(result);
     // Jev's steps can already be everything. What Jev saw left inside the page it opened is work in that page, where
     // Bob has a browser to work in.
@@ -1571,10 +1633,24 @@ export async function resolveMasterRequest(
     }
     const parsed = replySchema.safeParse(planned.success ? { ...planned.data, steps: planned.data.steps.flatMap(modelSteps) } : result);
     if (!parsed.success) throw new Error(unsupported);
-    // The model can name one page twice, as a search and again as the source of a collection. It opens once.
+    // The model can name one page twice, as a search and again as the source of a collection. It opens once. It can
+    // also open a site's front page and then the page it wants there: both open in the same tab, so the front page
+    // shows nothing the person asked for and is left out.
+    const sameWindow = (step: Step, other?: Step) => step.kind === "operate" && other?.kind === "operate" && other.target === step.target;
+    const knowsWay = (step?: Step) => step?.kind === "operate" && step.route !== undefined;
+    const frontPageOf = (step: Step, next?: Step) => step.kind === "browser" && !step.goal && step.target !== "default" &&
+      next?.kind === "browser" && next.target !== "default" && next.browser === step.browser &&
+      new URL(step.target).hostname === new URL(next.target).hostname && new URL(step.target).pathname === "/" && !new URL(step.target).search;
     const rest = (parsed.data.steps ?? []).filter((step, index, steps) =>
-      step.kind !== "browser" || !steps.slice(0, index).some(earlier => stepKey(earlier) === stepKey(step)));
+      step.kind !== "browser" || !steps.slice(0, index).some(earlier => stepKey(earlier) === stepKey(step)))
+      .filter((step, index, steps) => !frontPageOf(step, steps[index + 1]))
+      // Work in one window is one step: the model can give it twice, as the work a flow ends with and again by itself.
+      // The step that knows its way through the window stays, else the last.
+      .filter((step, index, steps) => knowsWay(step) || !(sameWindow(step, steps[index + 1]) || (sameWindow(step, steps[index - 1]) && knowsWay(steps[index - 1]))));
     for (const step of rest) validate(step);
+    // Links Bob keeps for a web page need the work in that page after them, or they go nowhere.
+    const kept = rest.findIndex(step => step.kind === "exportLinks" && step.target === mac?.browser);
+    if (kept >= 0 && !rest.slice(kept + 1).some(step => step.kind === "operate" && step.target === mac?.browser)) throw new Error(unsupported);
     // What Bob finds in a window cannot be planned ahead, so work inside an app gets the whole request. It is told
     // what came before and what follows, and does the part that belongs in its app. A flow's own steps stay as they are.
     const all = [...(taken?.steps ?? []), ...rest.map(step => step.kind === "operate" && !fromFlows.has(stepKey(step))
