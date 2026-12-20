@@ -190,6 +190,8 @@ export interface RoutineSlot { kind: "app" | "text" | "choice" | "number"; say: 
 export interface Routine {
   id: string;
   say: string;
+  // A flow Bob learned: after its steps Bob goes on in the same window with the whole request.
+  goesOn?: boolean;
   slots: Record<string, RoutineSlot>;
   // The steps with the values put in, or what to tell the person when they cannot be carried out. `app` is the app
   // Bob is working in when the routine starts, and `working` names the app its steps end in.

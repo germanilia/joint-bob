@@ -30,6 +30,8 @@ struct Step: Codable, Equatable {
     var route: [RouteAction]? = nil
     // The route is only the beginning of the work in the window. What follows it is decided there.
     var partial: Bool? = nil
+    // The website whose page the route goes through. On a page of another site the work is decided in the page.
+    var site: String? = nil
     var unread: Bool? = nil
     var browser: Browser? = nil
     // The field already holds a text of its own, and typing into it replaces that text.
@@ -275,6 +277,8 @@ struct Step: Codable, Equatable {
     func moved(to app: String) -> Step {
         var step = Step(kind: kind, target: app, control: control, value: value, ifMissing: ifMissing, goal: goal)
         step.route = route
+        step.partial = partial
+        step.site = site
         return step
     }
 

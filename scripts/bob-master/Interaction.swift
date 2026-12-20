@@ -165,17 +165,34 @@ struct RouteAction: Codable, Equatable {
     var irreversible: Bool? = nil
     // The text a "set" or an "add" typed, where the task types more than the one text in its `value`.
     var value: String? = nil
+    // The control is named after words of the request, which `label` holds: an event, a row, an option of a field.
+    var named: Bool? = nil
 
     static let typing = ["set", "add"]
 
     func resolve(_ controls: [AppControl], value: String?) -> AppDecision? {
         // A route kept before the mark existed may hold a press that cannot be taken back. The planner decides it anew.
         guard irreversible != nil || !["press", "confirm", "returnKey"].contains(kind) else { return nil }
-        let matches = controls.indices.filter { controls[$0].role == role && controls[$0].label == label }
+        // A control named after words of the request is the one control of its role whose name holds them.
+        let matches = controls.indices.filter {
+            controls[$0].role == role && (named == true ? Self.holds(controls[$0].label, words: label) : controls[$0].label == label)
+        }
         let text = Self.typing.contains(kind) ? self.value ?? value : nil
         guard matches.count == 1, let index = matches.first, controls[index].state == state,
               controls[index].actions.contains(kind), !Self.typing.contains(kind) || text != nil else { return nil }
         return AppDecision(kind: kind, index: index, value: text, reply: nil, irreversible: irreversible)
+    }
+
+    // Whether a name holds words as whole words, whatever their case: "Al" is not in "All Files".
+    static func holds(_ name: String, words: String) -> Bool {
+        let inWord = { (character: Character?) in character.map { $0.isLetter || $0.isNumber } == true }
+        var rest = name[...]
+        while let found = rest.range(of: words, options: .caseInsensitive) {
+            let before = found.lowerBound == name.startIndex ? nil : name[name.index(before: found.lowerBound)]
+            if !inWord(before), !inWord(found.upperBound == name.endIndex ? nil : name[found.upperBound]) { return true }
+            rest = name[name.index(after: found.lowerBound)...]
+        }
+        return false
     }
 }
 
@@ -1184,7 +1201,8 @@ extension Desktop {
     // The task with the way through the window that worked, for Bob to keep. A task that typed the one text its goal
     // holds keeps that text as its value, and its route says where the text goes. Any other task keeps, with each
     // action, the text that action typed.
-    func learn(_ task: Step, route: [RouteAction], inputs: Set<String>) -> Step {
+    // `site` is the website of the page the way goes through, where it goes through one.
+    func learn(_ task: Step, route: [RouteAction], inputs: Set<String>, site: String? = nil) -> Step {
         // The way Bob keeps for this task was gone again in full. A way that is only a beginning stays as Bob keeps it,
         // whatever followed in the window. A whole way stays when nothing followed it: when more was needed, the
         // longer way is the new one.
@@ -1192,6 +1210,7 @@ extension Desktop {
         var learned = task
         learned.route = nil
         learned.partial = nil
+        learned.site = nil
         // A place read off a picture of the window is found anew each time.
         guard !route.isEmpty, !route.contains(where: {
             ["VisibleText", "Sight"].contains($0.role) || $0.label.hasSuffix(AppControl.unlabeledArea)
@@ -1200,10 +1219,12 @@ extension Desktop {
             if let value = inputs.first {
                 learned = Step(kind: task.kind, target: task.target, control: nil, value: value, ifMissing: nil, goal: task.goal)
             }
-            learned.route = route.map { .init(kind: $0.kind, role: $0.role, label: $0.label, state: $0.state, irreversible: $0.irreversible) }
+            learned.route = route.map { .init(kind: $0.kind, role: $0.role, label: $0.label, state: $0.state, irreversible: $0.irreversible, named: $0.named) }
+            learned.site = site
             return learned
         }
         learned = Step(kind: task.kind, target: task.target, control: nil, value: nil, ifMissing: nil, goal: task.goal)
+        learned.site = site
         learned.route = route.map {
             var action = $0
             // An action replayed from a route of the first kind typed the task's own value.
@@ -1259,6 +1280,9 @@ extension Desktop {
         let initialLabels = Set(snapshot.controls.map(\.label))
         var completed: [Interaction.Attempt] = [], route: [RouteAction] = []
         var inputs = Set<String>(), replay = task.route ?? []
+        // The way through a web page belongs to its website: on a page of another site the work is decided anew.
+        let site = snapshot.page?.host
+        if browser != nil, task.site != site { replay.removeAll() }
         // The text Bob holds for the planner: what it came with, or what it collected in this window.
         var held = holding ?? ""
         let appName = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target)?.deletingPathExtension().lastPathComponent
@@ -1326,8 +1350,8 @@ extension Desktop {
             }
             if decision.kind == "done", let reply = decision.reply {
                 answered = true
-                // A page is decided anew each time: the same words lead to other controls on another day.
-                return (reply, learn(task, route: browser == nil ? route : [], inputs: inputs))
+                // A way through a browser window is kept only with the website it belongs to.
+                return (reply, learn(task, route: browser != nil && site == nil ? [] : route, inputs: inputs, site: site))
             }
             if decision.kind == "look" {
                 // A page is read from its own controls and, with a planner that reads pictures, seen in a picture.
@@ -1393,8 +1417,12 @@ extension Desktop {
             }
             // The helper counts in UTF-16 units, and a text it typed can be longer than a kept action may hold.
             let typed = RouteAction.typing.contains(decision.kind) ? decision.value.map { String(decoding: $0.utf16.prefix(4000), as: UTF16.self) } : nil
+            // A control that sends, deletes or pays by its own name is marked as one, whatever the planner said of it:
+            // a kept route ends before such an action.
+            var pressed = Step(kind: decision.kind, target: target, control: "\(control.role) · \(control.label)", value: nil, ifMissing: nil)
+            if Step.pays(on: snapshot.page) { pressed.paying = true }
             route.append(kept ?? .init(kind: decision.kind, role: control.role, label: control.label, state: control.state,
-                                       irreversible: decision.irreversible, value: typed))
+                                       irreversible: pressed.approvalFamily == nil ? decision.irreversible : true, value: typed))
             if let value = decision.value { inputs.insert(value) }
             completed.append(attempt)
             did("Done in this app: " + [decision.kind, control.label, decision.value.map { "“" + $0.prefix(80) + "”" }].compactMap { $0 }

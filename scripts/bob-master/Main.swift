@@ -3267,6 +3267,25 @@ struct StoppedWork {
             whole.partial = nil
             precondition(desktop.learn(whole, route: [first], inputs: ["Dana"]) == whole)
             precondition(desktop.learn(whole, route: [first, second], inputs: ["Dana", "Lunch on Friday"]).route == [first, second])
+            // A control named after words of the request is the one control of its role whose name holds them.
+            let entry = AppControl(role: "AXGroup", label: "Sat, 26 Dec → Team Lunch", actions: ["showMenu"], state: nil)
+            let another = AppControl(role: "AXGroup", label: "Sun, 27 Dec → Review", actions: ["showMenu"], state: nil)
+            var byName = RouteAction(kind: "showMenu", role: "AXGroup", label: "team lunch", state: nil)
+            precondition(byName.resolve([another, entry], value: nil) == nil)
+            byName.named = true
+            precondition(byName.resolve([another, entry], value: nil)?.index == 1)
+            precondition(byName.resolve([entry, entry], value: nil) == nil && byName.resolve([another], value: nil) == nil)
+            // The words are whole words of the name: "lunch" is not in "Lunchtime walk".
+            var byWord = RouteAction(kind: "showMenu", role: "AXGroup", label: "lunch", state: nil)
+            byWord.named = true
+            let walk = AppControl(role: "AXGroup", label: "Mon, 28 Dec → Lunchtime walk", actions: ["showMenu"], state: nil)
+            precondition(byWord.resolve([walk], value: nil) == nil && byWord.resolve([walk, entry], value: nil)?.index == 1)
+            precondition(RouteAction.holds("All Files", words: "all files") && !RouteAction.holds("All Files", words: "Al") && !RouteAction.holds("Notes", words: ""))
+            // The way through a web page is kept with its website, and a task that found no way keeps none.
+            let paged = desktop.learn(task, route: [first, byName], inputs: ["Dana"], site: "mail.example")
+            precondition(paged.site == "mail.example" && paged.route?.last?.named == true)
+            precondition(desktop.learn(paged, route: [], inputs: []).site == nil)
+            precondition(paged.moved(to: "com.other").site == "mail.example")
         }
         // A field holds the text it was given also when its editor ends the text with a line break of its own.
         precondition(Desktop.holds("One\nTwo\n", "One\nTwo") && Desktop.holds(" One", "One") && !Desktop.holds("One Two", "One") && !Desktop.holds(nil, "One"))

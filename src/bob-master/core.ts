@@ -35,12 +35,17 @@ const routeAction = z.strictObject({
   // The text a "set" or an "add" typed, when the task has more than the one text in its `value`. In a flow Bob keeps,
   // `{{name}}` stands for words of the request.
   value: fieldValue.optional(),
+  // The control is named after words of the request: it is the one control of this role whose name holds `label`. In
+  // a flow Bob keeps, `label` is then the place of those words, `{{name}}`.
+  named: z.boolean().optional(),
 });
 export const desktopTaskSchema = z.strictObject({
   kind: z.literal("operate"), target: bundleId, goal: z.string().trim().min(1).max(6000),
   route: z.array(routeAction).min(1).max(8).optional(), value: fieldValue.optional(),
   // The route is only the beginning of the work in the window. What follows it is decided there.
   partial: z.boolean().optional(),
+  // The website whose page the route goes through. On a page of another site the work is decided in the page.
+  site: z.string().regex(/^[A-Za-z0-9.-]{1,253}$/).optional(),
 });
 const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("open"), target: appName }),
@@ -234,7 +239,7 @@ export function rememberMasterWorkflow(settings: MasterSettings, name: string, s
 export const slotMark = /\{\{(\^?)([a-z]+)\}\}/g;
 
 // A step with each of its texts that may hold words of a request changed by `change`: what a page is searched for,
-// the goal of a task, and what is typed.
+// the goal of a task, what is typed, and the name of a control that is named after such words.
 export function stepTexts(step: Step, change: (text: string) => string): Step {
   if (step.kind === "browser") {
     if (step.target === "default") return step;
@@ -251,7 +256,8 @@ export function stepTexts(step: Step, change: (text: string) => string): Step {
   if (step.kind === "exportLinks") return { ...step, goal: change(step.goal) };
   if (step.kind === "operate") {
     return { ...step, goal: change(step.goal), ...(step.value === undefined ? {} : { value: change(step.value) }),
-      ...(step.route ? { route: step.route.map(action => action.value === undefined ? action : { ...action, value: change(action.value) }) } : {}) };
+      ...(step.route ? { route: step.route.map(action => ({ ...action, ...(action.value === undefined ? {} : { value: change(action.value) }),
+        ...(action.named ? { label: change(action.label) } : {}) })) } : {}) };
   }
   return "value" in step && step.value !== undefined && !fixedValue.includes(step.kind) ? { ...step, value: change(step.value) } as Step : step;
 }
@@ -260,16 +266,25 @@ export function stepTexts(step: Step, change: (text: string) => string): Step {
 // what the person said now: a step of a flow Bob learned that works towards a goal is told that, in their own words.
 function workflowPlan(workflow: Workflow, input?: string | Record<string, string>, request?: string): z.infer<typeof replySchema> {
   const values = typeof input === "string" ? { input } : input ?? {};
+  const lacks = (text?: string) => text !== undefined && [...text.matchAll(slotMark)].some(mark => !values[mark[2]]);
+  // A flow Bob learned works in its windows on the whole request, and it serves as far as the values go that the
+  // request gave: its way through a window ends before the first action that needs another value, and Bob goes on
+  // from there in the window.
+  const steps = workflow.steps.map((step): Step => {
+    if (!workflow.slots || !request) return step;
+    const whole = "goal" in step && step.goal !== undefined ? { ...step, goal: request } : step;
+    if (whole.kind !== "operate" || !whole.route) return whole;
+    const end = whole.route.findIndex(action => lacks(action.label) || lacks(action.value));
+    if (end < 0) return whole;
+    const { route, partial: _, ...task } = whole;
+    return end ? { ...task, route: route.slice(0, end), partial: true } : task;
+  });
   const needed = new Set<string>();
-  for (const step of workflow.steps) stepTexts(step, text => { for (const mark of text.matchAll(slotMark)) needed.add(mark[2]); return text; });
+  for (const step of steps) stepTexts(step, text => { for (const mark of text.matchAll(slotMark)) needed.add(mark[2]); return text; });
   if ([...needed].some(name => !values[name])) return { reply: `Say or type "run ${workflow.name} with" followed by the value to enter.` };
   const put = (text: string) => text.replace(slotMark, (_, capital: string, name: string) =>
     capital ? values[name].charAt(0).toUpperCase() + values[name].slice(1) : values[name]);
-  const steps = workflow.steps.map(step => {
-    const filled = stepTexts(step, put);
-    return workflow.slots && request && "goal" in filled && filled.goal !== undefined ? { ...filled, goal: request } : filled;
-  });
-  return replySchema.parse({ steps });
+  return replySchema.parse({ steps: steps.map(step => stepTexts(step, put)) });
 }
 
 const namedSites = new Map([
@@ -1015,13 +1030,15 @@ function flowRoutines(text: string, sheets: DesktopApps, places: DesktopApps, me
     const targets = [...new Set(flow.steps.flatMap(step => step.kind === "operate" ? [step.target] : []))];
     const names = targets.flatMap(id => installed.find(app => app.id === id)?.name ?? []);
     if (names.length !== targets.length) return [];
+    const sites = [...new Set(flow.steps.flatMap(step => step.kind === "operate" && step.site ? [step.site] : []))];
     const wording = flow.steps.map(step => "goal" in step ? step.goal : "").join("\n").replace(slotMark, " ");
     const topic = cleanTopic("flow-" + index, { description: flow.name, body: wording.trim() || flow.name });
     const score = rankTopics([topic], text)[0].score + (targets.some(id => places.some(app => app.id === id)) ? 10 : 0);
-    return score ? [{ flow, index, names, score }] : [];
+    return score ? [{ flow, index, names, sites, score }] : [];
   });
-  for (const { flow, index, names } of learned.sort((a, b) => b.score - a.score).slice(0, 5)) {
-    routines.push({ id: "learned-" + index, say: "In " + names.join(" and ") + ": " + flow.name,
+  for (const { flow, index, names, sites } of learned.sort((a, b) => b.score - a.score).slice(0, 5)) {
+    // A flow through a web page is told with its site: a browser shows any site.
+    routines.push({ id: "learned-" + index, say: "In " + names.join(" and ") + (sites.length ? ", on " + sites.join(" and ") : "") + ": " + flow.name, goesOn: true,
       slots: Object.fromEntries(Object.entries(flow.slots!).map(([name, say]) => [name, { kind: "text" as const, say }])),
       plan: values => {
         used(flow.name);
@@ -1106,7 +1123,7 @@ To change the sound, return {"kind":"volume","target":"output","value":"up", "do
 To open a folder, return {"kind":"folder","target":NAME} with NAME one of: ${folders.join(", ")}.
 To quit or hide an app, return {"kind":"quit","target":"installed app name"} or {"kind":"hide","target":"installed app name"}.
 For work inside a native app, return {"kind":"operate","target":"allowed bundle ID","goal":"user request"}. A request that takes something from one app into another gets one operate step per app, in the order the work happens: what Bob reads in one app it keeps for the next.
-When flows is supplied, it lists jobs Bob already knows how to carry out in one go, each with the values it takes from the request. When one of them does what the person asks, return {"kind":"flow","id":ID,"values":{NAME:"words copied from the request"}} in place of the steps that would do it, with every value that flow lists. Copy only the words that answer the value's question, without filler or polite words. A flow counts only for what it says: plan anything else as usual. A request about what the page in front already shows, such as which of its results is the cheapest, is work in that page and no flow: a flow would open the page anew.
+When flows is supplied, it lists jobs Bob already knows how to carry out in one go, each with the values it takes from the request. When one of them does what the person asks, return {"kind":"flow","id":ID,"values":{NAME:"words copied from the request"}} in place of the steps that would do it, with every value that flow lists. Copy only the words that answer the value's question, without filler or polite words. Bob enters a value as it is, so words that only describe what belongs there, such as "the top five links" for the text of a message, are no value: leave such a value out. A flow counts only for what it says: plan anything else as usual. A flow with "then" is the way Bob already knows into that work: after it Bob goes on in the same window or page with the whole request. Return it for the work in that app or on that site whenever that work starts the way the flow does: also when the request asks for more there than the flow's values name, also when the request does not name one of its values (leave that value out, and Bob follows the flow as far as its values go), and also as one step among others, in place of the operate step for that window, such as after a collect whose links go into it. A request about what the page in front already shows, such as which of its results is the cheapest, is work in that page and no flow: a flow would open the page anew.
 When done is supplied, it lists what has already been carried out for this request. Return only the steps that are still left, and {"steps":[]} when nothing is left.
 The executor can inspect the current controls, read labels and text, act and verify. Do not guess labels or ask the user to list them.
 desktopApps lists the app in front (active), the apps the request names and the apps that are open. Work that belongs in a kind of app the request does not name, such as "an email" or "a note", goes to the listed app of that kind.
@@ -1530,12 +1547,18 @@ export async function resolveMasterRequest(
       if (!Object.hasOwn(panes, settings.data.target)) throw new Error(unsupported);
       return [{ kind: "settings", target: panes[settings.data.target], value: settings.data.target }];
     }
-    const flow = z.strictObject({ kind: z.literal("flow"), id: z.string().max(120), values: z.record(z.string(), words).default({}) }).safeParse(raw);
+    const flow = z.strictObject({ kind: z.literal("flow"), id: z.string().max(120), values: z.record(z.string(), z.string().trim().max(300)).default({}) }).safeParse(raw);
     if (flow.success) {
-      const routine = offered.find(routine => routine.id === flow.data.id), values = flow.data.values;
-      if (!routine || Object.keys(routine.slots).some(name => values[name] === undefined || !copied(values[name]))) throw new Error(unsupported);
+      const routine = offered.find(routine => routine.id === flow.data.id);
+      if (!routine) throw new Error(unsupported);
+      // A value has to be words the person said. A flow Bob learned serves as far as its values go, so one the
+      // request does not name is left out there. Any other flow needs every value it lists.
+      const given = Object.entries(flow.data.values).filter(([name]) => Object.hasOwn(routine.slots, name));
+      if (!routine.goesOn && (given.length < Object.keys(routine.slots).length || given.some(([, value]) => !value || !copied(value)))) throw new Error(unsupported);
+      const values = Object.fromEntries(given.filter(([, value]) => value && copied(value)));
       const filled = routine.plan(values, mac?.front ?? "");
-      if (!filled.steps) throw new Error(filled.reply ?? unsupported);
+      // A flow Bob learned that cannot begin without a value the request did not give is no plan for it.
+      if (!filled.steps) throw new Error(routine.goesOn ? unsupported : filled.reply ?? unsupported);
       for (const step of filled.steps) fromFlows.add(stepKey(step));
       return filled.steps;
     }
@@ -1608,7 +1631,8 @@ export async function resolveMasterRequest(
     allowedApps: [...allowedApps, ...openApps.map(app => app.id)], ...(mac?.browser ? { browser: mac.browser } : {}),
     ...(mac?.site ? { site: mac.site } : {}), ...(openPage ? { page: openPage } : {}), ...(taken ? { done: taken.done } : {}),
     ...(offered.length ? { flows: offered.map(routine => ({ id: routine.id, does: routine.say,
-      values: Object.fromEntries(Object.entries(routine.slots).map(([name, slot]) => [name, slot.say])) })) } : {}) });
+      values: Object.fromEntries(Object.entries(routine.slots).map(([name, slot]) => [name, slot.say])),
+      ...(routine.goesOn ? { then: "Bob goes on in the same window with the whole request" } : {}) })) } : {}) });
   // Told only when the person looks at another website than the one Bob opened last: with one page there is nothing
   // to choose, and the planning model chose the page in front when none was there (measured, gpt-realtime-2.1).
   const twoPages = mac?.site && shownPage && openPage !== mac.site
