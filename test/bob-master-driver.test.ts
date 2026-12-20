@@ -854,3 +854,53 @@ test("opening the first app does not lose the work in another app", async () => 
   assert.deepEqual(early, [{ kind: "open", target: "Microsoft Excel" }]);
   assert.deepEqual(result.steps, [...early, ...tasks]);
 });
+
+test("an app named at the end still receives the result when Bob opens the first app", async () => {
+  const open = { family: "app", "pick.app": "Open an app, or switch to it when it is already open", app: "Microsoft Excel" };
+  for (const text of ["In Microsoft Excel test the filter and put the report in Notes", "In Excel test the filter and put the report in Notes"]) {
+    const tasks = [desktop[0], desktop[2]].map(app => ({ kind: "operate", target: app.id, goal: text }));
+    const result = await resolve(text, {
+      ...noModel, jev: jev({ ...open, within: 0.1 }, { family: "inside", next: "act" }),
+      plan: async () => ({ steps: tasks }),
+    });
+    assert.deepEqual(result.steps, [{ kind: "open", target: "Microsoft Excel" }, ...tasks], text);
+  }
+});
+
+test("a follow-up naming another app carries the report there without repeating the test", async () => {
+  const history = [
+    { role: "user" as const, text: "Test the filter in Notes" },
+    { role: "assistant" as const, text: "FAIL · Notes\nExpected: Blue\nActual: Green" },
+  ];
+  const follow = "Put that report in Excel";
+  const whole = history[0].text + "\nThe person then said: " + follow;
+  const destination = { kind: "operate", target: desktop[0].id, goal: whole };
+  const early: Step[] = [];
+  const result = await resolveMasterRequest(follow, settings, history, {
+    ...noModel, jev: jev({ follows: 0.98 }, { family: "inside", within: 0.9 }),
+    plan: async (_, prompt) => {
+      const context = JSON.parse(prompt.split("\n").at(-1)!);
+      assert.deepEqual(context.history, history);
+      assert.equal(context.request, whole);
+      assert.match(prompt, /another app for the result/);
+      return { steps: [destination] };
+    },
+  }, undefined, undefined, desktop, desktop[2].id, undefined, step => early.push(step), [], undefined, undefined, { front: "Notes" });
+  assert.deepEqual(early, []);
+  assert.deepEqual(result, { request: whole, steps: [destination] });
+});
+
+test("a follow-up can take results off the page even when Jev selects that page", async () => {
+  const safari = { id: "com.apple.Safari", name: "Safari", active: true, browser: true };
+  const page = { kind: "browser" as const, target: "https://shop.example/items" };
+  const history = [{ role: "user" as const, text: "Find pencils" }, { role: "assistant" as const, text: "Opened the results in Safari." }];
+  const follow = "Write those prices in Excel";
+  const goal = history[0].text + "\nThe person then said: " + follow;
+  const steps = [safari, desktop[0]].map(app => ({ kind: "operate", target: app.id, goal }));
+  const result = await resolveMasterRequest(follow, settings, history, {
+    ...noModel, jev: jev({ follows: 0.9, shown: 0.9 }, { family: "inside" }, { forward: "website", backward: "website" }),
+    plan: async () => ({ steps }),
+  }, undefined, page, [safari, desktop[0]], undefined, undefined, undefined, [], undefined, undefined,
+  { front: "Safari", browser: safari.id, site: "shop.example" });
+  assert.deepEqual(result, { request: goal, steps });
+});

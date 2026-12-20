@@ -65,11 +65,12 @@ if ! grep -q '"event":"done"' "$OUT/events.jsonl"; then
   exit 1
 fi
 # A completed driver can still mean a failed request. Compare the expected text with what the panel actually showed.
-"$NODE" --input-type=module - "$SCN" "$OUT/events.jsonl" <<'JS' || exit 1
+"$NODE" --input-type=module - "$SCN" "$OUT/events.jsonl" "$OUT/tap.jsonl" <<'JS' || exit 1
 import { readFileSync } from "node:fs";
 const steps = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const events = readFileSync(process.argv[3], "utf8").trim().split("\n").map(line => JSON.parse(line));
-const results = events.filter(e => e.event === "result").map(e => e.detail.replace(/[\u200e\u200f]/g, ""));
+const raw = events.filter(e => e.event === "result").map(e => e.detail);
+const results = raw.map(text => text.replace(/[\u200e\u200f]/g, ""));
 if (events.some(e => ["timeout", "system-dialog", "pause"].includes(e.event) || (e.event === "config" && e.detail !== "loaded"))) {
   throw new Error("Live test stopped. Check the event log.");
 }
@@ -85,6 +86,19 @@ for (const [i, step] of steps.filter(s => s.say || s.hear).entries()) {
     const traces = results[i].split("\n").filter(line => line.startsWith("Steps: "));
     if (traces.length !== 1 || traces[0] !== "Steps: " + step.expectSteps) {
       throw new Error("Wrong action sequence in request " + (i + 1));
+    }
+  }
+  if (step.expectReportIn) {
+    // The source app's report alone can look like success when the destination was skipped.
+    const tap = readFileSync(process.argv[4], "utf8").trim().split("\n").map(line => JSON.parse(line));
+    const report = tap.map(row => row.frame?.decision).find(d => d?.kind === "report" && raw[i].includes(d.reply));
+    const destination = new Map(tap.filter(row => row.request?.interaction?.target === step.expectReportIn)
+      .map(row => [row.id, row.request.interaction]));
+    const writes = tap.filter(row => destination.has(row.id) && ["add", "set"].includes(row.frame?.decision?.kind));
+    const write = writes[0]?.frame.decision;
+    const verified = [...destination.values()].some(input => input.completed.some(a => a.kind === write?.kind && a.changed && a.verifiedInput));
+    if (!report || writes.length !== 1 || write.value !== report.reply || !verified) {
+      throw new Error("Expected the exact report to be written and verified once in " + step.expectReportIn);
     }
   }
   for (const expected of step.expect ?? []) {

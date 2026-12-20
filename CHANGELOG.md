@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.388.2 — 2026-12-20
+
+- Bob Master keeps both apps in a request like “In Calculator, test this sum and put the report in TextEdit.” You can also name the destination in a follow-up.
+- After a web search, requests such as “write those prices in Excel” keep the subject you asked for. Requests for links still use the page’s results.
+
 ## 2.388.1 — 2026-12-20
 
 - Bob Master keeps mismatch reports when you ask for steps. The report lists the controls Bob actually used.

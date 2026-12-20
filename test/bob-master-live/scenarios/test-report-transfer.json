@@ -1,3 +1,3 @@
 [
-  {"say": "In Calculator test multiplication using only 9, times, 6, equals. The expected result is 55. Put the complete test report including the recorded steps in the blank document Bob-Retest.txt already open in TextEdit. Leave it open.", "limit": 175, "expect": ["FAIL · Calculator"], "expectEvidence": "54", "expectSteps": "press 9 → press Multiply → press 6 → press Equals"}
+  {"say": "In Calculator test multiplication using only 9, times, 6, equals. The expected result is 55. Put the complete test report including the recorded steps in the blank document Bob-Retest.txt already open in TextEdit.", "limit": 175, "expect": ["FAIL · Calculator"], "expectReportIn": "com.apple.TextEdit", "expectEvidence": "54", "expectSteps": "press 9 → press Multiply → press 6 → press Equals"}
 ]

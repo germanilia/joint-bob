@@ -1,0 +1,37 @@
+[
+  {
+    "hear": [
+      {
+        "at": 0,
+        "words": "In Calculator,",
+        "final": false
+      },
+      {
+        "at": 0.8,
+        "words": "In Calculator, test 27 plus 27 minus 6",
+        "final": false
+      },
+      {
+        "at": 2,
+        "words": "In Calculator, test 27 plus 27 minus 6 by pressing only 2, 7, plus, 2, 7, minus, 6, equals.",
+        "final": false
+      },
+      {
+        "at": 3.4,
+        "words": "In Calculator, test 27 plus 27 minus 6 by pressing only 2, 7, plus, 2, 7, minus, 6, equals. Expect 48 and give me the test report with the steps.",
+        "final": true
+      }
+    ],
+    "limit": 100,
+    "expect": [
+      "PASS · Calculator"
+    ],
+    "expectSteps": "press 2 → press 7 → press Add → press 2 → press 7 → press Subtract → press 6 → press Equals",
+    "expectEvidence": "48",
+    "expectReportIn": "com.apple.TextEdit"
+  },
+  {
+    "say": "Now put that exact report in the open document Bob-Deep-Journal.txt in TextEdit",
+    "limit": 90
+  }
+]
