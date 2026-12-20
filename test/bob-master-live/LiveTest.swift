@@ -1,0 +1,310 @@
+import AppKit
+
+// A live test: written requests go through the whole of Bob Master on this Mac, in the real apps and with the real
+// models, and what happened is written down. Built only with -D LIVE_TEST by test/bob-master-live/run.sh, never into
+// a release. A person starts it on purpose. It says yes only to reading a page or a window when the scenario allows
+// it, says no to sending and buying always, and allows a delete only of the item the scenario's marker names.
+struct LiveStep: Decodable {
+    struct Heard: Decodable { let at: Double; let words: String; let final: Bool }
+    // Words typed to Bob.
+    var say: String?
+    // Words as the recognizer hands them over during a call, each at its time in seconds from the start of the step.
+    var hear: [Heard]?
+    var approve: Bool?
+    // Seconds the step may take.
+    var limit: Double?
+    // An app, by its identifier: which of its windows takes the keyboard when Bob brings the app forward.
+    var probe: String?
+    // With `probe`: the window to bring to the front of the app's own windows, by its place in the app's list.
+    var raise: Int?
+    // Words only the test's own item carries. A delete is allowed when the item it touches carries them.
+    var marker: String?
+}
+
+@MainActor final class LiveTest {
+    private let model: MasterModel
+    private let out: FileHandle
+    private let began = ContinuousClock.now
+    private var shown = ""
+    private var front = ""
+    private var ticks = 0
+    // The programs macOS shows its own questions with. One that already has a window when the test begins is left out.
+    private static let askers = ["com.apple.UserNotificationCenter", "com.apple.coreservices.uiagent", "com.apple.SecurityAgent",
+                                 "com.apple.accessibility.universalAccessAuthWarn", "com.apple.systempreferences"]
+    private lazy var asking = Set(Self.askers.filter(Self.hasWindow))
+
+    private static func hasWindow(_ id: String) -> Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { app in
+            var windows: CFTypeRef?
+            AXUIElementCopyAttributeValue(AXUIElementCreateApplication(app.processIdentifier), kAXWindowsAttribute as CFString, &windows)
+            return (windows as? [AXUIElement])?.isEmpty == false
+        }
+    }
+
+    init(model: MasterModel, out: URL) {
+        self.model = model
+        FileManager.default.createFile(atPath: out.path, contents: nil)
+        self.out = try! FileHandle(forWritingTo: out)
+    }
+
+    private static func seconds(_ from: ContinuousClock.Instant, _ to: ContinuousClock.Instant) -> Double {
+        let passed = from.duration(to: to).components
+        return Double(passed.seconds) + Double(passed.attoseconds) / 1e18
+    }
+
+    private func log(_ event: String, _ detail: String = "") {
+        let t = (Self.seconds(began, .now) * 100).rounded() / 100
+        out.write(try! JSONSerialization.data(withJSONObject: ["t": t, "event": event, "detail": detail]) + Data("\n".utf8))
+    }
+
+    func run(scenario: URL) async {
+        let steps = try! JSONDecoder().decode([LiveStep].self, from: Data(contentsOf: scenario))
+        var loaded = false
+        model.onConfig = { _ in loaded = true }
+        model.refresh()
+        for _ in 0..<200 where !loaded { try? await Task.sleep(for: .milliseconds(50)) }
+        log("config", loaded ? "loaded" : "not loaded: " + model.status)
+        guard loaded else { log("done"); return }
+        log("asking-before", asking.sorted().joined(separator: " "))
+        // A click or a drag of the person pauses Bob's work in a window, as in the app.
+        let mouse = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .leftMouseDragged]) { [model] event in
+            if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) { Task { @MainActor in model.mouseTakeover() } }
+        }
+        defer { if let mouse { NSEvent.removeMonitor(mouse) } }
+        // The app the person had in front comes back when the test ends.
+        let before = NSWorkspace.shared.frontmostApplication
+        for step in steps {
+            if let text = step.say { await type(step, text) }
+            else if let phrases = step.hear { await speak(step, phrases) }
+            else if let app = step.probe { await probeWindows(app, raise: step.raise) }
+            if model.status == "Stopped" { break }
+        }
+        model.kill()
+        if let before, !before.isTerminated, !before.isActive {
+            try? await Desktop.activate(before)
+            log("front-again", before.localizedName ?? "")
+        }
+        log("done")
+    }
+
+    private var deletedAt: ContinuousClock.Instant?
+
+    private static func texts(_ element: AXUIElement) -> [String] {
+        [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXHelpAttribute].compactMap { read(element, $0) as? String }
+    }
+
+    // Whether what the app is about to delete is the test's own item: says how it knows, or nothing when it does not.
+    // The item's window is in front, the item has the keyboard or is selected, a popover of the item is open, or the
+    // app asks to confirm the delete this test allowed a moment ago.
+    private func ownItem(_ marker: String, in target: String) -> String {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: target).first else { return "" }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        func element(_ name: String, of parent: AXUIElement) -> AXUIElement? {
+            guard let raw = Self.read(parent, name), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+            return (raw as! AXUIElement)
+        }
+        let window = element(kAXFocusedWindowAttribute, of: root)
+        if let window, (Self.read(window, kAXTitleAttribute) as? String)?.contains(marker) == true { return "the window in front is the test item's" }
+        var holder = element(kAXFocusedUIElementAttribute, of: root)
+        for _ in 0..<8 {
+            guard let current = holder else { break }
+            if Self.texts(current).contains(where: { $0.contains(marker) }) { return "the test item has the keyboard" }
+            holder = element(kAXParentAttribute, of: current)
+        }
+        var pending = window.map { [$0] } ?? [], seen = 0, nodes = 0
+        while let current = pending.popLast(), seen < 6000 {
+            seen += 1
+            nodes += 1
+            let role = Self.read(current, kAXRoleAttribute) as? String ?? ""
+            let chosen = (Self.read(current, kAXSelectedAttribute) as? Bool) == true
+            if chosen || role == "AXPopover" {
+                // A selected day or list holds many items. Only a small part of the window is one item.
+                let most = chosen ? 40 : 200
+                var inside = [current], looked = 0, found = false
+                while let part = inside.popLast(), looked <= most {
+                    looked += 1
+                    found = found || Self.texts(part).contains(where: { $0.contains(marker) })
+                    inside += (Self.read(part, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+                }
+                if found, looked <= most { return chosen ? "the test item is selected" : "a popover of the test item is open" }
+            }
+            pending += (Self.read(current, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+        }
+        if let deletedAt, Self.seconds(deletedAt, .now) < 30, nodes < 80 { return "the app asks to confirm the delete of the test item" }
+        return ""
+    }
+
+    private static func read(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var result: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success ? result : nil
+    }
+
+    // Which window of an app takes the keyboard when Bob brings the app forward, and what gives the keyboard back to
+    // the app's main window. Sizes only: no titles and no text.
+    private func probeWindows(_ id: String, raise: Int?) async {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else { log("probe", "not running"); return }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        func size(_ window: CFTypeRef?) -> String {
+            guard let window, CFGetTypeID(window) == AXUIElementGetTypeID() else { return "none" }
+            var size = CGSize.zero
+            if let raw = Self.read(window as! AXUIElement, kAXSizeAttribute) { AXValueGetValue(raw as! AXValue, .cgSize, &size) }
+            return "\(Int(size.width))x\(Int(size.height))"
+        }
+        func state(_ label: String) -> Bool {
+            let focused = Self.read(root, kAXFocusedWindowAttribute), main = Self.read(root, kAXMainWindowAttribute)
+            let same = focused != nil && main != nil && CFEqual(focused, main)
+            log("probe", "\(label): active \(app.isActive) | focused \(size(focused)) | main \(size(main)) | same \(same)")
+            return same
+        }
+        _ = state("in the background")
+        do { try await Desktop.activate(app) } catch { log("probe", "not brought forward: " + error.localizedDescription); return }
+        var same = false
+        for delay in [0, 100, 300, 600] {
+            try? await Task.sleep(for: .milliseconds(delay))
+            same = state("forward +\(delay) ms")
+        }
+        if let raise {
+            // Whether asking a window to come up also gives it the keyboard, which is what Bob reads and types into.
+            func listed() -> String {
+                let focused = Self.read(root, kAXFocusedWindowAttribute)
+                return ((Self.read(root, kAXWindowsAttribute) as? [AXUIElement]) ?? []).enumerated().map { index, window in
+                    "\(index):\(size(window))/title \((Self.read(window, kAXTitleAttribute) as? String ?? "").count)" + (focused != nil && CFEqual(focused, window) ? "*" : "")
+                }.joined(separator: " ")
+            }
+            log("probe", "windows (* has the keyboard): " + listed())
+            guard let windows = Self.read(root, kAXWindowsAttribute) as? [AXUIElement], windows.indices.contains(raise) else { return }
+            let wanted = windows[raise]
+            log("probe", "raise \(raise): accepted \(AXUIElementPerformAction(wanted, kAXRaiseAction as CFString) == .success)")
+            try? await Task.sleep(for: .milliseconds(400))
+            let focused = Self.read(root, kAXFocusedWindowAttribute)
+            log("probe", "after raise: wanted window has the keyboard \(focused != nil && CFEqual(focused, wanted)) | " + listed())
+            return
+        }
+        guard !same, let main = Self.read(root, kAXMainWindowAttribute), CFGetTypeID(main) == AXUIElementGetTypeID() else { return }
+        let window = main as! AXUIElement
+        let ways: [(String, () -> Bool)] = [
+            ("raise main", { AXUIElementPerformAction(window, kAXRaiseAction as CFString) == .success }),
+            ("set main", { AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue) == .success }),
+            ("set focused", { AXUIElementSetAttributeValue(window, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success }),
+            ("set the app's focused window", { AXUIElementSetAttributeValue(root, kAXFocusedWindowAttribute as CFString, window) == .success }),
+        ]
+        for (name, way) in ways {
+            log("probe", name + ": accepted \(way())")
+            try? await Task.sleep(for: .milliseconds(300))
+            if state("after " + name) { return }
+        }
+    }
+
+    // Record the panel, answer approval requests and stop on human takeover.
+    private var acted: [String] = []
+    private func tend(_ step: LiveStep) -> Bool {
+        let state = (model.busy ? "busy" : "idle") + " | " + model.status
+        if state != shown {
+            shown = state
+            log("panel", state)
+            // The actions Bob takes in a window, in order: "Showmenu · the item", "Press · Delete".
+            if model.status.contains(" · "), !model.status.hasPrefix("Checking ") { acted.append(model.status) }
+        }
+        // What stands in front, written down when it changes: a question of macOS comes to the front.
+        let ahead = NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"
+        if ahead != front {
+            front = ahead
+            log("front", ahead)
+        }
+        // No request may raise a question of macOS. One that appears ends the test.
+        ticks += 1
+        if ticks % 10 == 0, let asker = Self.askers.first(where: { !asking.contains($0) && Self.hasWindow($0) }) {
+            log("system-dialog", asker)
+            model.kill()
+            return true
+        }
+        if let asked = model.pending {
+            var allowed = step.approve == true && ["readPage", "exportLinks", "readWindow"].contains(asked.kind)
+            var why = ""
+            if !allowed, step.approve == true, let marker = step.marker, asked.approvalFamily == "delete", asked.kind != "allow" {
+                why = ownItem(marker, in: asked.target)
+                // A command of the menu Bob opened on the test item a moment ago acts on that item.
+                if why.isEmpty, asked.control?.hasPrefix("AXMenuItem") == true, let opened = acted.dropLast().last,
+                   opened.hasPrefix("Showmenu · "), opened.contains(marker) { why = "the menu was opened on the test item" }
+                allowed = !why.isEmpty
+                if allowed { deletedAt = .now }
+            }
+            log("ask", asked.approvalQuestion + (allowed ? " → yes" : " → no") + (why.isEmpty ? "" : " [" + why + "]"))
+            model.resolveApproval(allowed)
+        }
+        guard let reason = model.pauseReason else { return false }
+        log("pause", reason)
+        model.kill()
+        return true
+    }
+
+    private func type(_ step: LiveStep, _ text: String) async {
+        log("say", text)
+        model.typing = true
+        model.draft = text
+        model.send()
+        let start = ContinuousClock.now
+        while model.busy {
+            try? await Task.sleep(for: .milliseconds(50))
+            if tend(step) { break }
+            if Self.seconds(start, .now) > (step.limit ?? 150) {
+                log("timeout")
+                model.kill()
+                break
+            }
+        }
+        _ = tend(step)
+        log("result", model.result)
+    }
+
+    private func speak(_ step: LiveStep, _ phrases: [LiveStep.Heard]) async {
+        model.typing = false
+        model.conversation = true
+        let start = ContinuousClock.now
+        var next = 0, last = start, lastHeard = start
+        while true {
+            try? await Task.sleep(for: .milliseconds(50))
+            let now = ContinuousClock.now
+            model.trackTurn((level: 0, seconds: Self.seconds(last, now)))
+            last = now
+            while next < phrases.count, Self.seconds(start, now) >= phrases[next].at {
+                log("hear", phrases[next].words + (phrases[next].final ? " ⏎" : " …"))
+                model.hear(phrases[next].words, final: phrases[next].final)
+                next += 1
+                lastHeard = now
+            }
+            if tend(step) { break }
+            // The request ends after the pause Bob waits out, and then Bob works.
+            if next == phrases.count, Self.seconds(lastHeard, now) > 5, !model.busy { break }
+            if Self.seconds(start, now) > (step.limit ?? 180) {
+                log("timeout")
+                model.kill()
+                break
+            }
+        }
+        log("result", model.result)
+    }
+}
+
+// No microphone: the words of a live test are typed, or handed over the way the recognizer hands them over.
+final class NoVoice: VoiceSource {
+    let needsPermission = false
+    func start(feed: VoiceFeed, cancelEcho: Bool, sample: @escaping (Float, Double) -> Void, failed: @escaping (String) -> Void) {}
+    func stop() {}
+}
+
+extension BobMaster {
+    // Arguments: node, helper script, Joint Bob's address, data folder, scenario file, output file.
+    @MainActor static func liveTest(_ args: [String]) {
+        let bridge = MasterBridge(node: args[0], script: args[1], dataDirectory: args[3])
+        let model = MasterModel(bridge: bridge, bobURL: URL(string: args[2])!, microphone: NoVoice())
+        let test = LiveTest(model: model, out: URL(fileURLWithPath: args[5]))
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in
+            await test.run(scenario: URL(fileURLWithPath: args[4]))
+            exit(0)
+        }
+        app.run()
+    }
+}

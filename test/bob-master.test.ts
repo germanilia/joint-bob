@@ -415,6 +415,14 @@ test("of several apps a request seems to name, the one named as the place for th
   const first = (await resolveMasterRequest("take the first 10 links and put them into an Excel spreadsheet and I want to see the view counter and age as well",
     withModels, [], noModels, undefined, shown, apps)).steps;
   assert.ok(first?.length === 1 && first[0].kind === "exportLinks" && first[0].limit === 10 && first[0].includeViews === true);
+  // A person the request is addressed to is no place for the links, and an e-mail address names no app.
+  const outlook = { id: "com.microsoft.Outlook", name: "Microsoft Outlook", active: false };
+  const jointBob = { id: "com.example.JointBob", name: "Joint Bob", active: false };
+  for (const text of ["Take the top ten, and put them into an email, using my Outlook, with links to the videos, and watch counts, and address it to bob@example.com",
+    "Take the top ten and put them into an email using my Outlook, and address it to Bob"]) {
+    const output = (await resolveMasterRequest(text, withModels, [], noModels, undefined, shown, [outlook, jointBob])).steps?.at(-1);
+    assert.ok(output?.kind === "exportLinks" && output.target === outlook.id, text + " → " + JSON.stringify(output));
+  }
   // Two places are still a question for the person.
   assert.equal((await resolveMasterRequest("Put the first ten links in Excel and in Numbers", withModels, [], noModels, undefined, shown, apps)).reply,
     "Name one app to open the table.");

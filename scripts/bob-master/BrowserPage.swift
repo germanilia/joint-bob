@@ -18,8 +18,16 @@ struct PageExcerpt {
             }
             return Double(value)
         }
+        // The link as text for an email, a note or a document: its title, its address, and what the page said of its
+        // views and its age, where Bob read them.
+        var block: String {
+            let facts = [views.map { $0 + " views" }, uploaded].compactMap { $0 }.joined(separator: " · ")
+            return title + "\n" + url.absoluteString + (facts.isEmpty ? "" : "\n" + facts)
+        }
     }
     private var pendingVideo: Int?
+    // The link read last, until the text that follows it has been seen.
+    private var named: Int?
     private let resultHost: String?
     private let collectViews: Bool
     private var videoIndices: [String: Int] = [:]
@@ -34,12 +42,13 @@ struct PageExcerpt {
     private static func views(in text: String) -> String? {
         let explicit = #/(?i)([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?[KMB]?)\s+views?\b/#
         if let count = text.prefixMatch(of: explicit)?.1 { return count.uppercased() }
-        return text.wholeMatch(of: #/([0-9]+(?:\.[0-9]+)?[KMB])/#).map { String($0.1) }
+        // Some layouts list the count alone and in small letters: "1.1m", "15k".
+        return text.wholeMatch(of: #/(?i)([0-9]+(?:\.[0-9]+)?[KMB])/#).map { $0.1.uppercased() }
     }
 
     // Only age metadata, never claims in a linked title. Equal ages retain the page order.
     private static func uploadAge(_ text: String) -> (String, Int)? {
-        let pattern = #/(?i)(?:[0-9.,KMB]+(?: views?)?\s*[·•]\s*)?(?:streamed |premiered )?(([0-9]{1,5})\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w|months?|mo|years?|y)\s+ago)/#
+        let pattern = #/(?i)(?:[0-9.,KMB]+(?: views?)?\s*[·•]\s*)?(?:streamed |premiered )?(([0-9]{1,5})\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w|months?|mo|years?|yrs?|y)\s+ago)/#
         guard let match = text.wholeMatch(of: pattern), let amount = Int(match.2) else { return nil }
         let unit = match.3.lowercased()
         let scale: Int
@@ -85,11 +94,40 @@ struct PageExcerpt {
         return result
     }
 
+    // The links for a step that wants view counts: those the page gave a count for. A ranking needs the count of every
+    // video. A list takes the counts the page shows: where it still shows too few on the last look, such as a page in
+    // another language, all its links go without them and Bob says so.
+    func counted(ranked: Bool, atLeast limit: Int, lastLook: Bool) throws -> PageExcerpt {
+        let counted = withViews(ranked: ranked)
+        guard counted.links.count < limit && lastLook else { return counted }
+        if ranked { throw MasterError("Only \(counted.links.count) results have readable view counts. Load more results or ask for fewer.") }
+        return self
+    }
+
     var lines: [String] = []
     var links: [Link] = []
 
+    // A link to a video is named with its length after the title: "… 28 minutes", "… 1 hour, 2 minutes".
+    private static func spokenLength(_ text: Substring) -> Bool {
+        text.wholeMatch(of: #/[0-9]+ (?:hours?|minutes?|seconds?)(?:,? [0-9]+ (?:hours?|minutes?|seconds?))*/#) != nil
+    }
+
+    // The address of a video without what a results page adds to it for its own bookkeeping.
+    private static func videoAddress(_ url: URL, id: String) -> URL {
+        url.path == "/watch" ? URL(string: "https://www.youtube.com/watch?v=" + id) ?? url : url
+    }
+
     mutating func append(_ text: String, address: String?) {
         if lines.count < 120 && text != lines.last { lines.append(text) }
+        if address == nil, let index = named {
+            named = nil
+            // The page's own text for the link it follows is that link's title, and never a count or an age.
+            if links[index].title == text { return }
+            if links[index].title.hasPrefix(text + " "), Self.spokenLength(links[index].title.dropFirst(text.count + 1)) {
+                links[index].title = text
+                return
+            }
+        }
         if address == nil, let index = pendingVideo {
             if collectViews, links[index].views == nil { links[index].views = Self.views(in: text) }
             if collectDates, links[index].uploaded == nil, let (label, seconds) = Self.uploadAge(text) {
@@ -104,22 +142,28 @@ struct PageExcerpt {
               ["https", "http"].contains(url.scheme), url.host != nil, url.user == nil, url.password == nil else { return }
         if let resultHost, url.host != resultHost || url.path.hasPrefix("/@") { return }
         pendingVideo = nil
-        var duplicate = links.firstIndex { $0.url == url }
+        named = nil
+        var duplicate = links.firstIndex { $0.url == url }, kept = url
         if resultHost == "www.youtube.com" {
             guard let id = videoID(url), !id.isEmpty else { return }
+            // A link into the middle of a video, a "key moment", names that moment and not the video.
+            if URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "t" }) == true { return }
             duplicate = videoIndices[id]
             if duplicate == nil { videoIndices[id] = links.count }
+            kept = Self.videoAddress(url, id: id)
         }
         // A badge or thumbnail often precedes the title for the same destination.
         if let index = duplicate {
             if text.count > links[index].title.count {
                 links[index].title = text
+                named = index
             }
             if (collectViews && links[index].views == nil) || (collectDates && links[index].uploaded == nil) { pendingVideo = index }
             return
         }
         if collectViews || collectDates { pendingVideo = links.count }
-        links.append(Link(title: text, url: url))
+        named = links.count
+        links.append(Link(title: text, url: kept))
     }
 
     func selected(_ indices: [Int]?, limit: Int? = nil) throws -> [Link] {
@@ -273,10 +317,7 @@ extension Desktop {
                     }
                 }
                 if step.includeViews == true {
-                    excerpt = excerpt.withViews(ranked: step.rankByViews == true)
-                    if excerpt.links.count < (step.limit ?? 1) && delay == delays.last {
-                        throw MasterError("Only \(excerpt.links.count) results have readable view counts. Load more results or ask for fewer.")
-                    }
+                    excerpt = try excerpt.counted(ranked: step.rankByViews == true, atLeast: step.limit ?? 1, lastLook: delay == delays.last)
                 }
                 if exporting {
                     if excerpt.links.count < (step.limit ?? 1), delay != delays.last { continue }
@@ -291,11 +332,15 @@ extension Desktop {
         throw MasterError("Could not verify or read \(host). Keep the requested tab selected and check for redirects or sign-in.")
     }
 
-    // An app that opens a table file. An email, a note or a document takes links as text instead.
+    // An app that opens a table file: a spreadsheet. An email, a note or a document takes links as text instead. So
+    // does a text editor: TextEdit, Notes and Word open a CSV file too, as plain text.
     static func opensTables(_ target: String) -> Bool {
-        ["xlsx", "csv"].compactMap { UTType(filenameExtension: $0) }.contains { type in
-            NSWorkspace.shared.urlsForApplications(toOpen: type).contains { Bundle(url: $0)?.bundleIdentifier == target }
+        let opens = { (kind: String) in
+            UTType(filenameExtension: kind).map { type in
+                NSWorkspace.shared.urlsForApplications(toOpen: type).contains { Bundle(url: $0)?.bundleIdentifier == target }
+            } == true
         }
+        return opens("xlsx") || (opens("csv") && !opens("txt"))
     }
 
     func exportLinks(_ links: [PageExcerpt.Link], to target: String, bridge: MasterBridge,

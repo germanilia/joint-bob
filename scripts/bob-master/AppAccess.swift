@@ -19,11 +19,17 @@ extension Desktop {
         let app = try await front(id)
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.15)
+        // An app that has just come forward may give no answer for a moment.
+        var busy = false
         for _ in 0..<20 {
             try Task.checkCancellation()
-            if try attribute(root, kAXFocusedWindowAttribute) != nil { return }
+            do {
+                if try attribute(root, kAXFocusedWindowAttribute) != nil { return }
+                busy = false
+            } catch is AppUnreadable { busy = true }
             try await Task.sleep(for: .milliseconds(100))
         }
+        if busy { throw AppUnreadable() }
         throw MasterError("Open a window in \(id) and try again.")
     }
 

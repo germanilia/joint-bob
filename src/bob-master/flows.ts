@@ -98,14 +98,15 @@ function typedRoutes(steps: Steps): Steps {
 
 // A step without the words of any request, and the controls a task goes through, to tell one flow from another.
 const bare = (step: Step) => JSON.stringify(Object.entries(stepTexts(step, () => "")).sort(([a], [b]) => a.localeCompare(b)));
-const way = (step: Operate) => (step.route ?? []).map(({ kind, role, label, state }) => JSON.stringify([kind, role, label, state]));
+// A control named after words of the request counts by its role alone: its name changes with the request.
+const way = (step: Operate) => (step.route ?? []).map(({ kind, role, label, state, named }) => JSON.stringify([kind, role, named ? "" : label, state]));
 
 // Whether a run went the way a flow Bob keeps goes: the same steps, through the same controls of each window.
 function follows(run: Steps, kept: Steps) {
   return run.length === kept.length && run.every((step, index) => {
     const known = kept[index];
     if (step.kind !== "operate" || known.kind !== "operate") return bare(step) === bare(known);
-    return step.target === known.target && JSON.stringify(way(step)) === JSON.stringify(way(known));
+    return step.target === known.target && step.site === known.site && JSON.stringify(way(step)) === JSON.stringify(way(known));
   });
 }
 
@@ -114,17 +115,21 @@ const describedSchema = z.union([
   z.strictObject({ skip: z.literal(true) }),
   z.strictObject({
     say: z.string().trim().min(3).max(120),
-    values: z.record(z.string().regex(/^[a-z]{2,20}$/), z.strictObject({ said: z.string().trim().min(1).max(300), ask: z.string().trim().min(3).max(200) }))
-      .refine(values => Object.keys(values).length <= 4).default({}),
+    values: z.record(z.string().regex(/^[a-z]{2,20}$/), z.strictObject({ said: z.string().trim().min(1).max(300), ask: z.string().trim().min(3).max(200),
+      // Measured: the model also names a control as it was told it, {"press":"Day"}.
+      by: z.array(z.union([z.string().max(320), z.record(z.string(), z.string().max(320))])).max(8)
+        .transform(names => names.flatMap(name => typeof name === "string" ? [name] : Object.values(name))).optional() }))
+      .refine(values => Object.keys(values).length <= 6).default({}),
     same: z.string().max(40).optional(),
   }),
 ]);
-type Described = Record<string, { said: string; ask: string }>;
+type Described = Record<string, { said: string; ask: string; by?: string[] }>;
 
 const describing = `Bob, an assistant that operates a Mac for a person, has just carried out \`request\` through \`steps\`. Bob keeps the job, so that it can do a request of the same kind again at once. Describe the job.
-Return only one JSON object: {"say":"...","values":{"NAME":{"said":"...","ask":"..."}}}.
+Return only one JSON object: {"say":"...","values":{"NAME":{"said":"...","ask":"...","by":["..."]}}}.
 "say" names the job in general words that fit every request of this kind. It starts with a verb and holds no name, title or other detail of this request: "Write an email to someone", "Search the notes for something". Twelve words at most.
-"values" lists what changes from one such request to the next: the words of \`request\` that name what Bob typed, searched for or picked there, such as a person, a file or an item of a list. For each one, NAME is one lowercase word such as "recipient" or "query", "said" is those words copied from \`request\` exactly as they stand there, with no filler or polite words, and "ask" is a question that asks a new request for them and ends in "complete and with no extra words?", such as "Which words name the person the email goes to, complete and with no extra words?". Four values at most, and none when the job takes no words from the request.
+"values" lists every detail that changes from one such request to the next: the words of \`request\` that name what Bob typed, searched for or picked there, such as a person, a file or an item of a list, and the words for a date, a day, a time, an amount or a setting that Bob went by. For each one, NAME is one lowercase word such as "recipient" or "query", "said" is those words copied from \`request\` exactly as they stand there, with no filler or polite words, and "ask" is a question that asks a new request for them and ends in "complete and with no extra words?", such as "Which words name the person the email goes to, complete and with no extra words?". Six values at most, and none when the job takes no words from the request.
+A value that Bob typed nowhere gets "by": the controls Bob pressed because of that value, such as a day in a date picker or a "Next week" button, each by its name copied from \`steps\` exactly. Leave "by" out for a value Bob typed.
 A text Bob composed itself or read in a window is not a value.
 When \`known\` lists a job that is this same job, add "same" with its id.
 Return {"skip":true} when the steps did not do what the request asks.
@@ -140,10 +145,10 @@ function told(steps: Steps) {
   });
 }
 
-// The texts of a step that put a value to work: what an action types, what a page is searched for, a value of another
-// kind of step. A goal only tells the task in the person's words.
+// The texts of a step that put a value to work: what an action types, the name of a control that is named after a
+// value, what a page is searched for, a value of another kind of step. A goal only tells the task in the person's words.
 function worked(step: Step): string[] {
-  if (step.kind === "operate") return (step.route ?? []).flatMap(action => action.value ?? []);
+  if (step.kind === "operate") return (step.route ?? []).flatMap(action => [...(action.value === undefined ? [] : [action.value]), ...(action.named ? [action.label] : [])]);
   if (step.kind === "exportLinks") return [];
   const texts: string[] = [];
   stepTexts(step, text => { texts.push(text); return text; });
@@ -172,12 +177,13 @@ function template(request: string, say: string, run: Steps, described: Described
   // "spring fair" where Bob typed "The spring fair", which the person had said too. The longer words count.
   const typed = run.flatMap(worked);
   const whole = (said: string) => typed.filter(text => stands(said, text) && stands(text, request)).sort((a, b) => b.length - a.length)[0] ?? said;
-  const values = Object.entries(described).map(([name, { said, ask }]) => ({ name, ask, heard: request.match(new RegExp(standing(whole(said)), "iu"))?.[0] ?? "" }))
+  const pointed = Object.entries(described).map(([name, { said, ask }]) => ({ name, ask, heard: request.match(new RegExp(standing(whole(said)), "iu"))?.[0] ?? "" }))
     .sort((a, b) => b.heard.length - a.heard.length);
-  const unheard = values.find(value => !value.heard);
-  if (unheard) return "The words for “" + unheard.name + "” are not in the request.";
-  const apart = values.every(value => values.every(other => other === value || !stands(other.heard, value.heard)));
-  if (!apart) return "Two values share words of the request.";
+  // A value is words of the request, and no two values share words. What the planning model names in other words,
+  // such as "price" for "the cheapest", or inside a longer value, is a detail Bob went by and takes no words.
+  const values = pointed.filter((value, index) => value.heard && !pointed.some((other, at) => other !== value && stands(value.heard, other.heard)
+    && (other.heard.length > value.heard.length || at < index)));
+  const inferred = pointed.filter(value => !values.includes(value));
   const capital = (text: string) => text[0] !== text[0].toLowerCase();
   // The words of the values in a text give way to their places, in one reading. "{{^name}}" types them with a capital.
   const marking = (among: typeof values) => {
@@ -191,22 +197,52 @@ function template(request: string, say: string, run: Steps, described: Described
   const mark = marking(values);
   const said = values.map(value => value.heard.toLowerCase());
   const own = (text: string) => /[\p{L}\p{N}]/u.test(text.replace(slotMark, ""));
+  type Action = NonNullable<Operate["route"]>[number];
+  const marked = run.map(step => stepTexts(step, mark));
+  // The values Bob typed somewhere or opened a page with.
+  const entered = new Set(marked.flatMap(step => step.kind === "operate" ? (step.route ?? []).flatMap(action => action.value ?? []) : worked(step))
+    .flatMap(text => [...text.matchAll(slotMark)].map(found => found[2])));
+  // A control named after a value that Bob typed nowhere is how the person named it: an event of a calendar, a row of
+  // a list, an option of a menu. It is found by that value the next time: its name gives way to the value's place,
+  // and the longest value counts. After Bob typed a value, what carries its words is one of several results, and
+  // which of them is right is decided in the window.
+  const holds = (action: Action, heard: string) => stands(heard, action.label);
+  const byValue = (action: Action): Action => {
+    if (action.named || action.irreversible === true) return action;
+    const value = values.find(value => !entered.has(value.name) && holds(action, value.heard));
+    return value ? { ...action, label: "{{" + value.name + "}}", named: true } : action;
+  };
+  const result = (action: Action) => !action.named && values.some(value => entered.has(value.name) && holds(action, value.heard));
+  const general = marked.map((step): Step => step.kind === "operate" && step.route ? { ...step, route: step.route.map(byValue) } : step);
+  // A value that nothing Bob did carries (no text it typed, no control or menu command it used, no page it opened)
+  // is a detail Bob went by in another way: the day of "next Friday" in a press on "Next Week". Such a press is right for this
+  // request only. The route ends before a press the planning model says the detail decided and before one named with
+  // a word of the detail, and it does not go on past the last action that carries a value: what follows there may
+  // have gone by the detail too.
+  const carries = (action: Action) => action.named === true || action.value?.includes("{{") === true;
+  const names = (heard: string) => run.some(step => (step.kind === "operate" ? (step.route ?? []).map(action => action.label)
+    : step.kind === "menu" ? [step.control, ...(step.options ?? [])] : []).some(name => stands(heard, name)));
+  const loose = [...values.filter(value => !entered.has(value.name) && !names(value.heard)), ...inferred];
+  const decided = new Set(loose.flatMap(value => described[value.name].by ?? []));
+  const detail = new Set(loose.filter(value => values.includes(value)).flatMap(value => wordsOf(value.heard)).filter(word => word.length > 2 || /\p{N}/u.test(word)));
+  const byDetail = (action: Action) => !carries(action) && (decided.has(action.label) || wordsOf(action.label).some(word => detail.has(word)));
   // A route is right for another request up to the first action that sends, deletes or pays, that typed a text of
-  // Bob's own making, that used a control named after a value, or that picked something listed in the window which
-  // the flow's name does not name: "Drafts" in "Show the drafts" is the same row every time, a message in a list is
-  // not. From there the work is decided in the window.
-  const listed = (action: NonNullable<Operate["route"]>[number]) => !action.kind.startsWith("scroll") && !commands.includes(action.role)
+  // Bob's own making, that a detail of this request decided, that picked a result for a value Bob typed, or that
+  // picked something listed in the window which neither a value nor the flow's name names: "Drafts" in "Show the
+  // drafts" is the same row every time, a message in a list is not. From there the work is decided in the window.
+  const listed = (action: Action) => !action.named && !action.kind.startsWith("scroll") && !commands.includes(action.role)
     && !stands(action.label.split(" → ").at(-1)!, say);
-  const fixed = (action: NonNullable<Operate["route"]>[number]) => action.irreversible === true
-    || (action.value !== undefined && own(action.value))
-    || said.some(words => action.label.toLowerCase().includes(words))
-    || listed(action);
-  const cut = run.map((step): Step => {
-    const marked = stepTexts(step, mark);
+  // A control that was found by a value the last time, and whose value this run does not name, is not kept either.
+  const fixed = (action: Action) => action.irreversible === true || (action.value !== undefined && own(action.value)) || listed(action)
+    || byDetail(action) || result(action) || (action.named === true && !/^\{\{\^?[a-z]+\}\}$/.test(action.label));
+  const cut = general.map((marked): Step => {
     if (marked.kind !== "operate" || !marked.route) return marked;
-    const end = marked.route.findIndex(fixed);
-    const first = end < 0 ? marked.route : marked.route.slice(0, end);
-    const task = { kind: marked.kind, target: marked.target, goal: marked.goal };
+    const route = marked.route;
+    const stop = route.findIndex(fixed);
+    const most = loose.length ? route.map(carries).lastIndexOf(true) + 1 : route.length;
+    const end = stop < 0 ? (most < route.length ? most : -1) : Math.min(stop, most);
+    const first = end < 0 ? route : route.slice(0, end);
+    const task = { kind: marked.kind, target: marked.target, goal: marked.goal, ...(marked.site ? { site: marked.site } : {}) };
     return first.length ? { ...task, route: first, ...(end < 0 ? {} : { partial: true }) } : task;
   });
   if (!cut.some(step => step.kind === "operate" && step.route)) return "None of the way through the window is right for another request.";
@@ -291,7 +327,7 @@ export async function learnFlow(request: string, steps: Steps, settings: MasterS
   if (Object.values(values).some(value => say.toLowerCase().includes(value.said.toLowerCase()))) return { notLearned: "The name of the flow holds words of the request." };
   const flow = workflowSchema.safeParse({ name: say, slots: general.slots, steps: general.steps });
   if (!flow.success) return { notLearned: "The flow is not one Bob can keep: " + flow.error.issues[0].message };
-  const id = "flow-" + createHash("sha256").update(JSON.stringify(flow.data.steps.map(step => step.kind === "operate" ? [step.target, way(step)] : bare(step))))
+  const id = "flow-" + createHash("sha256").update(JSON.stringify(flow.data.steps.map(step => step.kind === "operate" ? [step.target, way(step), ...(step.site ? [step.site] : [])] : bare(step))))
     .digest("hex").slice(0, 32);
   // What is right for another request may be the same as in a flow Bob keeps. That flow stays as it is.
   if (readTopic(learnedRoot, id)) return {};

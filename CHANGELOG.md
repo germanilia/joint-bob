@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.388.0 — 2026-12-20
+
+- Bob Master can test a feature, show the expected and actual results, and quote the controls it saw. Ask it to retest after a fix, or explore a menu and describe how it works. A test report lists the steps Bob took.
+- Bob can wait for a busy app after a press, reads windows whose buttons have no accessible subrole, and checks again when the active record changes.
+- Links from a page now go into a mail, a note or a document as text, each with its title, its address, and the views and age the page showed. Before, they opened as a table in a text editor. This works in Gmail as well as in Outlook: **Search YouTube for canal boats, then put the top five links into a new Gmail message to dana@example.com** ends with the message written and not sent.
+- An e-mail address or a person in a request no longer picks the app: **using my Outlook, and address it to dana@example.com** goes to Outlook.
+- Bob Master takes the links of a page that is already open, the one it opened or the one you are looking at, without searching again: **Put the links on this page into a note**.
+- View counts and ages are read from more layouts of a results page, and a link into the middle of a video no longer counts as a video. When the page shows no count for some links, Bob says so.
+- Calendar entries in Outlook work: Bob sets the Mac's own date and time fields, opens an entry through the entry's own menu, goes through menus inside menus, lists an app's other windows and brings the right one forward, and closes a menu it left open.
+- When several open tabs show the page Bob needs, it no longer asks which one: its own tab comes first, then a tab in view. A tab that stopped answering is loaded again, a tab that has just come forward is waited for, and a box the page opened, such as a new message in Gmail, is read before the rest of a long page.
+- Bob no longer enters the same text twice and no longer reports a written draft as unfinished. The models are told which text a field already holds, a text read back from a web editor counts with the editor's own line break, and a request to write a message is done once the message is written, unsent.
+- A sentence that goes on after a pause Bob took for its end starts the request again with the whole sentence, and what Bob already did for it is not done twice.
+- Words that follow up on a page Bob opened, such as **which one is the cheapest**, are carried out on that page instead of starting a new search.
+- An app that is busy for a moment is asked again instead of ending the request, and a window whose list moved between two looks no longer stops the work.
+- Bob Master now learns flows on websites too. The way through a page is kept for its website and used only there. A learned flow serves as far as your words go: with no recipient named, it opens the new message and Bob goes on from there. It is also used inside a longer request, and things named after your words, such as a calendar entry, become places for new words.
+- Built-in flows for 24 more websites, about 1,750 flows for more than 110 apps and websites in all: Facebook, Instagram, TikTok, Kayak, Skyscanner, Expedia, Tripadvisor, PayPal, Notion, Trello, Dropbox and more, with more flows for GitHub, eBay, AliExpress, LinkedIn, X, Gmail and Figma.
+
 ## 2.387.0 — 2026-12-20
 
 - Bob Master no longer takes the words of a search from a fixed pattern. Jev reads which words you meant, and the planning model does when Jev is not sure: **Search YouTube for red shoes for me** searches for *red shoes*, **Search Google for a recipe for chocolate cake** keeps the whole recipe, and signs stay with their word, as in **C++ tutorials**. Nothing that takes words starts while you are still speaking.

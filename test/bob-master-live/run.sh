@@ -1,0 +1,83 @@
+#!/bin/sh
+# A live test of Bob Master on this Mac: the requests of a scenario go through the whole app, in the real apps and
+# with the models the installed Bob Master uses. Read "Bob Master live test" in TESTING.md first: this is no part of
+# `npm test`, and it works in the apps of the person at this Mac.
+#
+# Builds a test copy of the app from this checkout with the live-test driver, signs it with Bob Master's own identity
+# so that it holds the same macOS access and no prompt comes up, and runs one scenario. The copy always sits in one
+# place, so that macOS meets one program and not a new one with each run. Its settings have pictures off (the tap),
+# so that it never takes a picture of the screen.
+#
+# Usage: sh test/bob-master-live/run.sh SCENARIO.json OUT_DIR [seconds to wait]
+# Writes OUT_DIR/events.jsonl (what the test app saw) and OUT_DIR/tap.jsonl (every helper request and answer: private).
+# With BOB_LIVE_PLAN=FILE the steps in FILE (a JSON list) are carried out for the first request in place of the
+# helper's plan. The file is renamed to FILE.used once it has served.
+set -u
+SCN=${1:?scenario file}; OUT=${2:?folder for the results}; WAIT=${3:-240}
+# LaunchServices starts the app outside the directory the test was invoked from.
+case "$SCN" in /*) ;; *) SCN="$PWD/$SCN" ;; esac
+HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
+[ -f "$SCN" ] || { echo "no scenario file at $SCN: not run"; exit 1; }
+/usr/bin/python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$SCN" || { echo "the scenario is not JSON: not run"; exit 1; }
+[ -f "$ROOT/dist/bob-master/cli.js" ] || { echo "no built helper: run npm run build first"; exit 1; }
+PIN="$HOME/Applications/.joint-bob-master-signing-identity"
+REAL="$HOME/Applications/Bob Master.app"
+APP="$HOME/Library/Caches/joint-bob-master-live/Bob Master.app"
+[ -f "$PIN" ] && [ -d "$REAL" ] || { echo "Bob Master is not installed on this Mac: not run"; exit 1; }
+if pgrep -f "$APP/Contents/MacOS/BobMaster" > /dev/null; then echo "a test copy is still running: not run"; exit 1; fi
+# The test copy reads the approvals the person saved in the real app. One that allows a kind of action for good
+# (sending, deleting, paying) would let a test do that without a question.
+if /usr/bin/defaults read com.joint-bob.master 2>/dev/null | grep -q '"kind:'; then echo "a kind of action is allowed for good in the real app: not run"; exit 1; fi
+mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || exit 1
+B=$(mktemp -d "${TMPDIR:-/tmp}/bob-master-live-build.XXXXXX")
+if ! /usr/bin/xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -parse-as-library -D LIVE_TEST -o "$B/BobMaster" \
+  "$ROOT"/scripts/bob-master/*.swift "$HERE/LiveTest.swift" > "$B/build.log" 2>&1; then
+  echo "build failed"; grep -m 10 " error: " "$B/build.log" | cut -c1-260; rm -rf "${B:?}"; exit 1
+fi
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$ROOT/scripts/bob-master/Info.plist" "$APP/Contents/Info.plist"
+/usr/bin/plutil -insert CFBundleShortVersionString -string "0.0.0-live-test" "$APP/Contents/Info.plist"
+cp "$B/BobMaster" "$APP/Contents/MacOS/BobMaster"
+rm -rf "${B:?}"
+if ! /usr/bin/codesign --force --sign "$(tr -d ' \n' < "$PIN")" "$APP" > "$OUT/sign.log" 2>&1; then echo "signing failed"; exit 1; fi
+# Access on macOS goes by the signature requirement. With another one the copy would be a new program to macOS.
+A=$(/usr/bin/codesign -d -r- "$APP" 2>/dev/null | sed -n 's/^designated => //p' | shasum | awk '{print $1}')
+R=$(/usr/bin/codesign -d -r- "$REAL" 2>/dev/null | sed -n 's/^designated => //p' | shasum | awk '{print $1}')
+if [ "$A" != "$R" ]; then echo "the test app's signature requirement differs from Bob Master's: not run"; exit 1; fi
+# The node program, Joint Bob's address and the data folder the installed app was started with.
+setting() { /usr/bin/defaults read com.joint-bob.master launchConfiguration | sed -n "$1p" | sed 's/^ *"//; s/",\{0,1\}$//'; }
+NODE=$(setting 2); URL=$(setting 4); DATA=$(setting 5)
+[ -x "$NODE" ] && [ -d "$DATA" ] || { echo "could not read the real app's launch settings"; exit 1; }
+: > "$OUT/tap.jsonl"; chmod 600 "$OUT/tap.jsonl"
+cp "$HERE/bridge-tap.mjs" "$OUT/bridge-tap.mjs"
+PLAN=${BOB_LIVE_PLAN:-}
+if [ -n "$PLAN" ]; then
+  /usr/bin/python3 -I -c 'import json,sys; assert isinstance(json.load(open(sys.argv[1])), list)' "$PLAN" || { echo "the plan file is no JSON list: not run"; exit 1; }
+fi
+printf '{"cli":"%s","log":"%s","plan":"%s"}\n' "$ROOT/dist/bob-master/cli.js" "$OUT/tap.jsonl" "$PLAN" > "$OUT/tap-config.json"
+: > "$OUT/events.jsonl"
+/usr/bin/open -n -g "$APP" --args --live-test "$NODE" "$OUT/bridge-tap.mjs" "$URL" "$DATA" "$SCN" "$OUT/events.jsonl"
+i=0
+while ! grep -q '"event":"done"' "$OUT/events.jsonl" 2>/dev/null && [ "$i" -lt $((WAIT * 2)) ]; do sleep 0.5; i=$((i + 1)); done
+if ! grep -q '"event":"done"' "$OUT/events.jsonl"; then
+  pkill -f "$APP/Contents/MacOS/BobMaster" 2>/dev/null
+  echo "the test app did not finish in ${WAIT} s"
+  exit 1
+fi
+# A completed driver can still mean a failed request. Compare the expected text with what the panel actually showed.
+"$NODE" --input-type=module - "$SCN" "$OUT/events.jsonl" <<'JS' || exit 1
+import { readFileSync } from "node:fs";
+const steps = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const events = readFileSync(process.argv[3], "utf8").trim().split("\n").map(line => JSON.parse(line));
+const results = events.filter(e => e.event === "result").map(e => e.detail.replace(/[\u200e\u200f]/g, ""));
+if (events.some(e => ["timeout", "system-dialog", "pause"].includes(e.event) || (e.event === "config" && e.detail !== "loaded"))) {
+  throw new Error("Live test stopped. Check the event log.");
+}
+for (const [i, step] of steps.filter(s => s.say || s.hear).entries()) {
+  for (const expected of step.expect ?? []) {
+    if (!results[i]?.includes(expected)) throw new Error("Missing expected result in request " + (i + 1));
+  }
+}
+JS
+echo "finished"
+echo "read it with: node test/bob-master-live/read.mjs summary $OUT"

@@ -1,12 +1,13 @@
 ---
 name: github-site
-description: GitHub website — notifications, pull requests, issues, stars, gists, new repository, trending, search repositories, code, issues and users, settings
+description: GitHub website — notifications, pull requests, issues, stars, gists, new repository, trending, discussions, codespaces, search then work, search repositories, code, issues, users, settings
 ---
 
 {
   "app": "GitHub",
   "sites": ["github.com"],
   "flows": [
+    {"id": "search-refine", "say": "Search GitHub for something, then sort, filter or pick in the results page", "ask": {"input": "Which words from `request` are the thing to search for, complete and with no sorting or filter words?"}, "phrases": ["(search|look) [for] {input} and (sort|filter|pick|choose|show|open) {more}", "find [me] {input} and (sort|filter|pick|choose|show|open) {more}"], "steps": [{"page": "https://github.com/search?q={{input}}"}, {"work": true}]},
     {"id": "notifications", "say": "Show the notifications inbox", "phrases": ["[show|open|go to|view] notifications"], "steps": [{"page": "https://github.com/notifications"}]},
     {"id": "prs-assigned", "say": "Show the pull requests assigned to me", "phrases": ["[show|open|go to|view] assigned (pull requests|prs|pull request)", "[show|open|go to|view] (pull requests|prs) assigned to me"], "steps": [{"page": "https://github.com/pulls/assigned"}]},
     {"id": "prs-mentioned", "say": "Show the pull requests that mention me", "phrases": ["[show|open|go to|view] mentioned (pull requests|prs|pull request)", "[show|open|go to|view] (pull requests|prs) (mentioning|that mention) me"], "steps": [{"page": "https://github.com/pulls/mentioned"}]},
@@ -26,6 +27,14 @@ description: GitHub website — notifications, pull requests, issues, stars, gis
     {"id": "search-issues", "say": "Search GitHub for issues", "ask": {"input": "Which words from `request` are the issue to search for, complete and with no extra words?"}, "phrases": ["(search|look) [for] issues [for|about|with] {input}", "find [me] issues [for|about|with] {input}"], "steps": [{"page": "https://github.com/search?q={{input}}&type=issues"}]},
     {"id": "search-prs", "say": "Search GitHub for pull requests", "ask": {"input": "Which words from `request` are the pull request to search for, complete and with no extra words?"}, "phrases": ["(search|look) [for] (pull requests|prs) [for|about|with] {input}", "find [me] (pull requests|prs) [for|about|with] {input}"], "steps": [{"page": "https://github.com/search?q={{input}}&type=pullrequests"}]},
     {"id": "search-users", "say": "Search GitHub for people", "ask": {"input": "Which words from `request` name the person to search for, complete and with no extra words?"}, "phrases": ["(search|look) [for] (users|people|developers|user) [named|called] {input}", "find [me] (users|people|developers|user) [named|called] {input}"], "steps": [{"page": "https://github.com/search?q={{input}}&type=users"}]},
-    {"id": "search", "say": "Search GitHub for anything", "ask": {"input": "Which words from `request` are the thing to search for, complete and with no extra words?"}, "phrases": ["(search|look) [for] {input}", "find [me] {input}", "look up {input}"], "steps": [{"page": "https://github.com/search?q={{input}}"}]}
+    {"id": "search", "say": "Search GitHub for anything", "ask": {"input": "Which words from `request` are the thing to search for, complete and with no extra words?"}, "phrases": ["(search|look) [for] {input}", "find [me] {input}", "look up {input}"], "steps": [{"page": "https://github.com/search?q={{input}}"}]},
+    {"id": "dashboard", "say": "Show the GitHub home dashboard", "phrases": ["[show|open|go to|view] (dashboard|home|home page)"], "steps": [{"page": "https://github.com/"}]},
+    {"id": "discussions", "say": "Show the discussions I take part in", "phrases": ["[show|open|go to|view] discussions"], "steps": [{"page": "https://github.com/discussions"}]},
+    {"id": "codespaces", "say": "Show my codespaces", "phrases": ["[show|open|go to|view] codespaces"], "steps": [{"page": "https://github.com/codespaces"}]},
+    {"id": "marketplace", "say": "Open the GitHub Marketplace", "phrases": ["[show|open|go to|view] marketplace"], "steps": [{"page": "https://github.com/marketplace"}]},
+    {"id": "topics", "say": "Open the topics list", "phrases": ["[show|open|go to|view] topics"], "steps": [{"page": "https://github.com/topics"}]},
+    {"id": "organizations", "say": "Show my organizations settings", "phrases": ["[show|open|go to|view] (organizations|orgs)"], "steps": [{"page": "https://github.com/settings/organizations"}]},
+    {"id": "ssh-keys", "say": "Open the SSH and GPG keys settings", "phrases": ["[show|open|go to|view] (ssh keys|ssh settings|keys)"], "steps": [{"page": "https://github.com/settings/keys"}]},
+    {"id": "tokens", "say": "Open the personal access tokens settings", "phrases": ["[show|open|go to|view] (tokens|access tokens|personal access tokens)"], "steps": [{"page": "https://github.com/settings/tokens"}]}
   ]
 }

@@ -42,9 +42,11 @@ enum InboxUnavailable: LocalizedError {
 
     // The script receives a destination over stdin. It returns only positions and browser IDs,
     // never a list of the user's tabs. Selection is a second call after the takeover checkpoint.
-    static func tab(_ url: URL, site: Bool, browsers: [Step.Browser], selected: String = "") async throws -> String {
+    // `own` is the address Bob last opened in its own tab: among several tabs that match, that one is taken.
+    static func tab(_ url: URL, site: Bool, browsers: [Step.Browser], own: URL?, selected: String = "") async throws -> String {
         let input = try JSONSerialization.data(withJSONObject: [
             "url": url.absoluteString, "site": site, "browsers": browsers.map(\.bundleID), "selected": selected,
+            "own": own?.absoluteString ?? "",
             "active": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
         ])
         return try await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", tabScript], capture: true,
@@ -61,6 +63,18 @@ enum InboxUnavailable: LocalizedError {
     function sameURL(address, requested) {
         return address === requested || (requested === address + "/" && /^https?:\/\/[^/?#]+$/.test(address));
     }
+    function inView(entry) {
+        try { return (entry.safari ? entry.win.currentTab().index() : entry.win.activeTabIndex()) === entry.tab + 1; }
+        catch (error) { return false; }
+    }
+    // Several tabs can show the page. Bob takes the one it opened its own page in, else the one the person has in
+    // front, else one that is in view in its window, else the first. The person is never asked which.
+    function pick(candidates, current) {
+        var own = candidates.filter(function (entry) { return entry.own; })[0];
+        if (own) return own;
+        if (candidates.indexOf(current) >= 0) return current;
+        return candidates.filter(inView)[0] || candidates[0] || null;
+    }
     function lookup(request) {
         var exact = [], related = [], blocked = false, current = null;
         for (var b = 0; b < request.browsers.length; b++) {
@@ -76,7 +90,8 @@ enum InboxUnavailable: LocalizedError {
                         if (!address) continue;
                         var same = sameURL(address, request.url);
                         if (!same && !(request.site && address.indexOf(request.url) === 0)) continue;
-                        var entry = { id: id, safari: safari, win: win, tab: t, key: [id, win.id(), t].join(":") };
+                        var entry = { id: id, safari: safari, win: win, tab: t, key: [id, win.id(), t].join(":"),
+                            own: address === request.own };
                         (same ? exact : related).push(entry);
                         if (request.active === id && w === 0 &&
                             (safari ? win.currentTab().index() : win.activeTabIndex()) === t + 1) current = entry;
@@ -84,11 +99,10 @@ enum InboxUnavailable: LocalizedError {
                 }
             } catch (error) { blocked = true; }
         }
-        var candidates = exact.length ? exact : related;
-        var match = candidates.length === 1 ? candidates[0] : candidates.indexOf(current) >= 0 ? current : null;
+        var match = pick(exact.length ? exact : related, current);
         if (!match) {
             if (request.selected) return "changed";
-            return candidates.length ? "ambiguous" : blocked ? "denied" : "missing";
+            return blocked ? "denied" : "missing";
         }
         if (!request.selected) return match.key;
         if (request.selected !== match.key) return "changed";

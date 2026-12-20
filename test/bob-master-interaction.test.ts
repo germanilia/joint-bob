@@ -6,7 +6,7 @@ import { text } from "node:stream/consumers";
 import { resolveDataDirectory } from "../src/data-directory.js";
 import { test } from "node:test";
 import { masterSettings, saveMasterSettings, masterSettingsSchema, rememberMasterWorkflow, resolveMasterRequest } from "../src/bob-master/core.js";
-import { decideInteraction, interactionSchema, plannerKey } from "../src/bob-master/interaction.js";
+import { decideInteraction, interactionSchema, plannerKey, today } from "../src/bob-master/interaction.js";
 
 const target = "com.example.sketchbook";
 const apps = [{ id: target, name: "Sketch Book", active: true }];
@@ -72,6 +72,85 @@ test("the model cannot invent actions, fields, targets or report success after a
   for (const choice of [{ kind: "done", reply: "ok" }, { kind: "confirm", index: 0 }]) {
     await assert.rejects(decideInteraction(settings, unchanged, async () => choice), /verify|repeat/i);
   }
+});
+
+test("a model that slips once is told why and asked again, with the window as the last line", async () => {
+  for (const [first, why] of [[{ kind: "press", index: 0 }, 'control 0 does not offer "press". It offers: set, confirm.'],
+    [{ kind: "set", index: 3, value: "x" }, "no control has index 3."], [{ kind: "shell", index: 0 }, "it is not one of the JSON forms"]] as const) {
+    const prompts: string[] = [];
+    const decision = await decideInteraction(settings, state, async (_config, prompt) => {
+      prompts.push(prompt);
+      return prompts.length === 1 ? first : { kind: "set", index: 0, value: "boats" };
+    });
+    assert.deepEqual(decision, { kind: "set", index: 0, value: "boats" });
+    assert.equal(prompts.length, 2);
+    assert.ok(!prompts[0].includes("was refused") && prompts[1].includes("Your last answer " + JSON.stringify(first) + " was refused: " + why), prompts[1].slice(-600));
+    assert.equal(prompts[1].split("\n").at(-1), prompts[0].split("\n").at(-1));
+  }
+  // A second slip is answered the same way. After the third the request ends.
+  for (const [slips, calls] of [[2, 3], [3, 3]] as const) {
+    let asked = 0;
+    const answer = decideInteraction(settings, state, async () => ++asked <= slips ? { kind: "press", index: 0 } : { kind: "set", index: 0, value: "boats" });
+    if (slips === 2) assert.deepEqual(await answer, { kind: "set", index: 0, value: "boats" });
+    else await assert.rejects(answer, /cannot perform this action/);
+    assert.equal(asked, calls);
+  }
+  // The text of a field is not listed, so a field Bob has just filled looks empty. Entering the same text there
+  // again is refused, whether it comes as what Bob holds or written out, and a long text is known by its start.
+  const body = [{ role: "AXTextArea", label: "Message body", actions: ["set", "add"] }];
+  const long = "Canal boats on the Avon. ".repeat(12);
+  for (const [links, shown] of [["Dogs\nhttps://example.org/dogs", "Dogs\nhttps://example.org/dogs"], [long, "{{holding}}"],
+    [long, long.slice(0, 120) + "… (" + long.length + " characters in all, entered in full)"]]) {
+    const filled = { ...state, holding: links, controls: body, completed: [{ kind: "add", label: "Message body", changed: true, verifiedInput: shown }] };
+    for (const again of [{ kind: "add", index: 0, value: "{{holding}}" }, { kind: "set", index: 0, value: links + "\n" }]) {
+      const prompts: string[] = [];
+      assert.deepEqual(await decideInteraction(settings, interactionSchema.parse(filled), async (_config, prompt) => {
+        prompts.push(prompt);
+        return prompts.length === 1 ? again : { kind: "done", reply: "Wrote the links" };
+      }), { kind: "done", reply: "Wrote the links" });
+      assert.match(prompts[1], /was refused: control 0 already holds that text: the last action in `completed` entered it there/);
+    }
+    // Other text, another field, or the same text once something else was done in between is no repeat.
+    const taken = async (input: object, answer: object) => {
+      let asked = 0;
+      await decideInteraction(settings, interactionSchema.parse(input), async () => { asked++; return answer; });
+      assert.equal(asked, 1);
+    };
+    await taken(filled, { kind: "add", index: 0, value: "One more line" });
+    await taken({ ...filled, controls: [{ ...body[0], label: "Notes" }] }, { kind: "add", index: 0, value: "{{holding}}" });
+    await taken({ ...filled, completed: [...filled.completed, { kind: "press", label: "Bold", changed: true }] }, { kind: "add", index: 0, value: "{{holding}}" });
+    // A model that gives the same text a third time ends the request: the text stays in the field once.
+    let asked = 0;
+    await assert.rejects(decideInteraction(settings, interactionSchema.parse(filled), async () => { asked++; return { kind: "add", index: 0, value: "{{holding}}" }; }),
+      /Stopped before entering the same text twice/);
+    assert.equal(asked, 3);
+  }
+});
+
+test("a date field is set with a date the Mac can read, and the planner is told the day it is", async () => {
+  assert.equal(today(new Date(2026, 11, 20, 9, 5)), "Sunday 2026-12-20 09:05");
+  const event = interactionSchema.parse({ ...state, goal: "Move the event to Saturday at 7 in Sketch Book", controls: [
+    { role: "AXDateTimeArea", label: "Start date", actions: ["set"], state: "2026-12-20 Sunday" },
+    { role: "AXDateTimeArea", label: "Start time", actions: ["set"], state: "12:30" }] });
+  const prompts: string[] = [];
+  const decision = await decideInteraction(settings, event, async (_config, prompt) => {
+    prompts.push(prompt);
+    return prompts.length === 1 ? { kind: "set", index: 1, value: "7:00 AM" } : { kind: "set", index: 1, value: "07:00" };
+  });
+  assert.deepEqual(decision, { kind: "set", index: 1, value: "07:00" });
+  assert.match(prompts[0], /role AXDateTimeArea is a date or time field/);
+  assert.equal(JSON.parse(prompts[0].split("\n").at(-1)!).today, today());
+  assert.match(prompts[1], /was refused: control 1 is a date or time field\. Write a date as 2026-12-26, a time as 14:30/);
+  for (const value of ["2026-12-26", "2026-12-26 Saturday", "2026-12-26 07:00", "2026-12-26T7:00", "7:05"]) {
+    assert.deepEqual(await decideInteraction(settings, event, async () => ({ kind: "set", index: 0, value })), { kind: "set", index: 0, value });
+  }
+  // A date written the wrong way three times ends the request, with nothing put into the field.
+  await assert.rejects(decideInteraction(settings, event, async () => ({ kind: "set", index: 1, value: "7:00 AM" })), /did not write the date the way its field takes it/);
+  // A window without such a field is not told about them.
+  await decideInteraction(settings, state, async (_config, prompt) => {
+    assert.ok(!prompt.includes("AXDateTimeArea"));
+    return { kind: "set", index: 0, value: "boats" };
+  });
 });
 
 // One request to the planner the way the Mac app sends it: a process of its own, the request on its input.
@@ -190,6 +269,12 @@ test("menu discovery only offers exposed commands and stops at the action limit"
   await assert.rejects(decideInteraction(settings, menu, async () => ({ kind: "press", index: 0 })), /control/);
   menu.completed = Array(8).fill({ kind: "press", label: "Next", changed: true });
   await assert.rejects(decideInteraction(settings, menu, async () => inspect), /eight/);
+  // Looking into menus is not an action in the app: a command three menus deep leaves room for the work itself.
+  const looked = { kind: "inspectMenu", label: "Layers", changed: true }, pressed = { kind: "press", label: "Next", changed: true };
+  menu.completed = [looked, looked, looked, ...Array(7).fill(pressed)];
+  assert.deepEqual(await decideInteraction(settings, menu, async () => inspect), inspect);
+  menu.completed = [...Array(9).fill(looked), ...Array(7).fill(pressed)];
+  await assert.rejects(decideInteraction(settings, menu, async () => inspect), /through the menus/);
 });
 
 test("visual lookup needs a new observation, and clicks can only target observed text", async () => {
@@ -213,6 +298,8 @@ test("a configured verifier receives evidence only after a change and can veto a
   await assert.rejects(decideInteraction(config, input, done, undefined, async (provider, question, evidence) => {
     assert.equal(provider.provider, "jev");
     assert.match(question, /goal/);
+    // A draft that was to be written is done unsent, and what the goal says to send has to be sent.
+    assert.match(question, /done once that is written there, unsent\. When the goal says to send, post, submit, delete or pay, that action has to be in `completed`/);
     assert.match(evidence, /Find/);
     assert.doesNotMatch(evidence, /plannerKey/);
     return false;
@@ -261,6 +348,16 @@ test("a picture, held text and the steps around it reach the planner, and added 
   assert.deepEqual(await decideInteraction(settings, draft, async () => ({ kind: "collect" })), { kind: "collect" });
   const collected = interactionSchema.parse({ ...draft, completed: [{ kind: "collect", label: "Window text", changed: true }] });
   await assert.rejects(decideInteraction(settings, collected, async () => ({ kind: "collect" })), /same text twice/);
+  // A web page also gives its links with their addresses, as many as the goal asks for. Another window has no such links.
+  const page = interactionSchema.parse({ ...draft, site: "www.youtube.com" });
+  assert.deepEqual(await decideInteraction(settings, page, async (_config, prompt) => {
+    assert.match(prompt, /\{"kind":"collect","links":N\}/);
+    return { kind: "collect", links: 10 };
+  }), { kind: "collect", links: 10 });
+  assert.deepEqual(await decideInteraction(settings, draft, async (_config, prompt) => {
+    assert.doesNotMatch(prompt, /"links":N/);
+    return { kind: "collect", links: 10 };
+  }), { kind: "collect" });
   await assert.rejects(decideInteraction(settings, draft, async () => ({ kind: "add", index: 0 })), /unsupported action/);
   await assert.rejects(decideInteraction(settings, state, async () => ({ kind: "add", index: 0, value: "boats" })), /cannot perform/);
   // One window shows only its own part of a request that goes on elsewhere, and a planner that saw the window judged
@@ -272,6 +369,17 @@ test("a picture, held text and the steps around it reach the planner, and added 
   assert.deepEqual(await decideInteraction(config, interactionSchema.parse({ ...part, after: ["Work inside Notes"] }), done, undefined, unasked), await done());
   assert.deepEqual(await decideInteraction(config, interactionSchema.parse({ ...part, image: "aGVsbG8=" }), done, undefined, unasked), await done());
   await assert.rejects(decideInteraction(config, interactionSchema.parse(part), done, undefined, async () => false), /verify/);
+  // The planner reads the text Bob held by its name. Jev, which is not given what Bob holds, reads the text itself.
+  const wrote = interactionSchema.parse({ ...draft, image: undefined, after: undefined, plannerKey: plannerKey(config),
+    completed: [{ kind: "add", label: "Message body", changed: true, verifiedInput: "Links:\n{{holding}}" }] });
+  let judged = "";
+  assert.deepEqual(await decideInteraction(config, wrote, async (_config, prompt) => {
+    assert.match(prompt, /"verifiedInput":"Links:\\n\{\{holding\}\}"/);
+    assert.match(prompt, /A verifiedInput that holds \{\{holding\}\} says the same: all of `holding` is in that field/);
+    return done();
+  }, undefined, async (_provider, _question, evidence) => { judged = evidence; return undefined; }), await done());
+  assert.match(judged, /"verifiedInput":"Links:\\nDogs\\nhttps:\/\/example\.org\/dogs"/);
+  assert.doesNotMatch(judged, /holding/);
 });
 
 test("listening through OpenAI needs a saved secret", () => {
@@ -440,7 +548,7 @@ test("work in a web page gets its own guidance, more actions and a moment to wai
   assert.match(seen, /"site":"shop\.example"/);
   assert.match(seen, /Never type a password, a payment card number or a security code/);
   assert.match(seen, /Never place an order, pay or confirm a purchase unless the goal asks/);
-  // An app's window gets none of it, and cannot be waited for.
+  // In a native window only a pending action can be waited for.
   const typed = { kind: "set", index: 0, value: "boats" };
   await decideInteraction(settings, state, async (_config, prompt) => {
     assert.doesNotMatch(prompt, /web browser|"site"/);
@@ -448,7 +556,9 @@ test("work in a web page gets its own guidance, more actions and a moment to wai
   });
   const wait = { kind: "wait" };
   assert.deepEqual(await decideInteraction(settings, interactionSchema.parse(page), async () => wait), wait);
-  await assert.rejects(decideInteraction(settings, state, async () => wait), /only a web page/);
+  await assert.rejects(decideInteraction(settings, state, async () => wait), /before an action/);
+  const busy = interactionSchema.parse({ ...state, completed: [{ kind: "press", label: "Start", changed: true }] });
+  assert.deepEqual(await decideInteraction(settings, busy, async () => wait), wait);
   await assert.rejects(decideInteraction(settings, interactionSchema.parse(page), async () => ({ ...wait, index: 0 })), /unsupported action/);
   // A form on a page takes more actions than an app's window: thirty, not eight.
   const actions = (count: number) => Array(count).fill({ kind: "press", label: "Next", changed: true });
@@ -456,4 +566,69 @@ test("work in a web page gets its own guidance, more actions and a moment to wai
   await assert.rejects(decideInteraction(settings, interactionSchema.parse({ ...page, completed: actions(30) }), async () => press), /thirty actions/);
   await assert.rejects(decideInteraction(settings, interactionSchema.parse({ ...state, completed: actions(8) }), async () => typed), /eight actions/);
   assert.throws(() => interactionSchema.parse({ ...page, completed: actions(31) }));
+});
+
+const testGoal = "In Sketch Book, test whether filtering by Ir shows only Iris";
+const filterCheck = {
+  ...state, goal: testGoal, appName: "Sketch Book",
+  completed: [{ kind: "set" as const, label: "Prefix", verifiedInput: "Ir", changed: true },
+    { kind: "press" as const, label: "Filter", changed: true, appeared: ["Iris", "Fern"] }],
+  controls: [{ role: "AXStaticText", label: "Iris", actions: [] },
+    { role: "AXStaticText", label: "Fern", actions: [], state: "selected" }],
+};
+const failure = { kind: "report", outcome: "fail", expected: "Only Iris", actual: "Fern is still listed", evidence: [1] };
+
+test("a test report quotes the real controls, keeps the sequence and carries earlier observations across screens", async () => {
+  assert.deepEqual((await resolveMasterRequest(testGoal, settings, [], noModels, undefined, undefined, apps)).steps,
+    [{ ...step, goal: testGoal }]);
+  const input = interactionSchema.parse({ ...filterCheck, site: "example.org", after: ["Work in Notes"] });
+  const report = await decideInteraction(settings, input, async (_, prompt) => {
+    assert.match(prompt, /"appeared":\["Iris","Fern"\]/);
+    assert.match(prompt, /"kind":"report"/);
+    return failure;
+  });
+  assert.equal(report.kind, "report");
+  assert.equal(report.reply, "FAIL · example.org\nExpected: Only Iris\nActual: Fern is still listed\nEvidence: Fern (selected)\nSteps: set Prefix → press Filter");
+  const draft = await decideInteraction(settings, { ...state, goal: "Draft the bug report", holding: report.reply },
+    async () => ({ kind: "set", index: 0, value: "{{holding}}" }));
+  assert.deepEqual(draft, { kind: "set", index: 0, value: report.reply });
+});
+
+test("test results require evidence from this run and cannot turn an unverified action into a pass", async () => {
+  const pass = { ...failure, outcome: "pass", actual: "Only Iris", evidence: [0] };
+  const input = interactionSchema.parse({ ...filterCheck, completed: [{ kind: "press", label: "Filter", changed: false }] });
+  for (const invalid of [pass, { ...failure, evidence: [2] }, { ...failure, evidence: [] }]) {
+    await assert.rejects(decideInteraction(settings, input, async () => invalid), /evidence|verify/i);
+  }
+  await assert.rejects(decideInteraction(settings, { ...state, goal: testGoal }, async () => pass), /verify/i);
+  const peek = interactionSchema.parse({ ...input, completed: [...input.completed, { kind: "inspectMenu", label: "View", changed: true }] });
+  await assert.rejects(decideInteraction(settings, peek, async () => pass), /verify/i);
+  const result = await decideInteraction(settings, input, async () => failure);
+  assert.equal(result.kind, "report");
+  assert.match(result.reply, /press Filter \(no change\)/);
+  const missing = await decideInteraction(settings, input, async () => ({
+    ...failure, outcome: "inconclusive", actual: "Results are hidden", evidence: [],
+  }));
+  assert.equal(missing.kind, "report");
+  assert.match(missing.reply, /^INCONCLUSIVE/);
+});
+
+test("an exploration can document an open menu, a retest must verify the result again", async () => {
+  const input = interactionSchema.parse({ ...filterCheck, completed: [{ kind: "inspectMenu", label: "View", changed: true }] });
+  const notes = await decideInteraction(settings, input, async () => ({
+    kind: "report", outcome: "observed", actual: "View offers a list", evidence: [0],
+  }));
+  assert.equal(notes.kind, "report");
+  assert.match(notes.reply, /^OBSERVED · Sketch Book/);
+  const pass = { ...failure, outcome: "pass", actual: "Only Iris", evidence: [0] };
+  const checked = masterSettingsSchema.parse({ ...settings, decision: { provider: "jev" } });
+  const fresh = interactionSchema.parse({ ...filterCheck, plannerKey: plannerKey(checked), controls: [filterCheck.controls[0]],
+    completed: [{ kind: "press", label: "Filter", changed: true }], history: [{ role: "assistant", text: "FAIL · Fern is still listed" }] });
+  const ok = await decideInteraction(checked, fresh, async () => pass, undefined, async () => true);
+  assert.equal(ok.kind, "report");
+  assert.match(ok.reply, /^PASS/);
+  assert.doesNotMatch(ok.reply, /Fern/);
+  const unsure = await decideInteraction(checked, fresh, async () => pass, undefined, async () => false);
+  assert.equal(unsure.kind, "report");
+  assert.match(unsure.reply, /^INCONCLUSIVE/);
 });

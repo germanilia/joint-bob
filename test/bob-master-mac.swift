@@ -567,8 +567,9 @@ final class PagePart: NSView {
         let work = { (goal: String) in Step(kind: "operate", target: Step.Browser.chrome.bundleID, control: nil, value: nil, ifMissing: nil, goal: goal) }
         let (added, learned) = try await desktop.operate(work("add the orchid to the basket"), config: response.config, history: [], bridge: bridge,
                                                          approve: { _ in true }, progress: { print($0) })
-        // A page changes from visit to visit, so no route is kept for it.
-        precondition(added == "Verified" && total.stringValue == "In the basket: 1" && learned.route == nil)
+        // A page route belongs only to the site it was learned on.
+        precondition(added == "Verified" && total.stringValue == "In the basket: 1")
+        precondition(learned.site == "unfamiliar.example" && learned.route?.first?.label == "Add to basket")
         // On a page that takes payment a press asks first, whatever the control is called, and "no" leaves the page as it was.
         page.setAccessibilityURL(URL(string: "https://unfamiliar.example/checkout")!)
         var asked: [Step] = []
@@ -656,12 +657,13 @@ final class PagePart: NSView {
         let learned = try await run("In \(appName), save draft Blue")
         let first = try String(contentsOf: draft, encoding: .utf8)
         precondition(first == "Blue" && writes == 1 && learned.route?.count == 2, "Fixture draft=\(first), writes=\(writes), actions=\(String(describing: learned.route))")
-        var success = MasterTurn(sessionId: UUID(), request: "Synthetic draft", planner: "fixture")
+        var success = MasterTurn(sessionId: UUID(), request: learned.goal!, planner: "fixture")
         success.status = "completed"
         _ = try await bridge.request(.init(op: "record", steps: [learned], turn: success))
         let apps = [DesktopApp(id: Self.target, name: appName, active: true)]
         let recalled = try await bridge.request(.init(op: "plan", text: "Save draft Gold in \(appName)", apps: apps))
-        precondition(recalled.steps?.first?.route == learned.route && recalled.steps?.first?.value == "Gold")
+        precondition(recalled.steps?.first?.route?.map(\.label) == learned.route?.map(\.label)
+                     && recalled.steps?.first?.route?.first?.value == "Gold")
         _ = try await bridge.request(.init(op: "remember", text: "Draft", steps: [learned]))
         field.stringValue = ""
         status.stringValue = "Ready"
@@ -680,6 +682,18 @@ final class PagePart: NSView {
         submit.title = "Filter"
         _ = try await run("In \(appName), filter by Ir")
         precondition(status.stringValue == "Iris" && writes == 2)
+
+        field.stringValue = ""
+        status.stringValue = "Ready"
+        let check = Step(kind: "operate", target: Self.target, control: nil, value: nil, ifMissing: nil,
+                         goal: "In \(appName), test the filter. Expect Fern for Ir")
+        let config = try await bridge.request(.init(op: "config")).config
+        var carried = ""
+        let (report, tested) = try await desktop.operate(check, config: config, history: [], after: ["Write a bug report"],
+            bridge: bridge, approve: { _ in true }, hold: { carried = $0 }, progress: { print($0) })
+        precondition(status.stringValue == "Iris" && writes == 2)
+        precondition(report.hasPrefix("FAIL") && report.contains("Evidence: Iris") && report == carried && tested.route == nil)
+
         do {
             _ = try await run("In \(appName), enable compact layout") { $0.kind != "press" }
             throw MasterError("Cancelled command succeeded")

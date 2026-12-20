@@ -267,11 +267,12 @@ export async function goneOn(said: string, next: string, ask: AskJev): Promise<b
   return (further as { noul: number }).noul >= thresholds.further;
 }
 
-// Whether what the person says now leans on the request before it in the same conversation.
-export async function leansOn(earlier: string, outcome: string, words: string, ask: AskJev): Promise<boolean> {
+// Whether what the person says now leans on the request before it in the same conversation, and whether it can be
+// carried out on the page that request opened.
+export async function leansOn(earlier: string, outcome: string, words: string, ask: AskJev): Promise<{ leans: boolean; shown: boolean }> {
   const { state, questions } = followQuestions(earlier, outcome, words);
-  const { follows } = await ask(state, questions);
-  return (follows as { noul: number }).noul >= thresholds.follows;
+  const { follows, shown } = await ask(state, questions);
+  return { leans: (follows as { noul: number }).noul >= thresholds.follows, shown: (shown as { noul: number }).noul >= thresholds.shown };
 }
 
 // Jev's answers about a picture. `ask` gets the questions and the name the picture goes by in them.

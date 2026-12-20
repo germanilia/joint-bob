@@ -76,8 +76,6 @@ struct StoppedWork {
     @Published var hotKeyWarning = ""
     @Published var permissionStatus = ""
     @Published private(set) var accessibilityAllowed = false
-    @Published private(set) var choosingTab = false
-    private var wantsNewTab = false
     @Published private(set) var needsJointBob = false
     @Published private(set) var needsAccessibility = false
     @Published var recording = false
@@ -107,6 +105,8 @@ struct StoppedWork {
     private var lastBrowser: Step?
     private let ownTab = OwnTab()
     private var pageLinks: [PageExcerpt.Link] = []
+    // The address their tab showed when Bob read them.
+    private var pageLinksAt: URL?
     // Text Bob took from a page or a window during this call, for a later step in another app.
     private var holding = ""
     private var turn: Task<Void, Never>?
@@ -160,6 +160,8 @@ struct StoppedWork {
     private var sentText = ""
     private var sinceSent = 0.0
     private var acted = false
+    // Nothing Bob has started for the request in progress changes more when the request starts again.
+    private var restarts = true
     private var later = ""
     // Work inside an app: the one in progress, and the one the person's words stopped, kept until those words are
     // complete and say what becomes of it.
@@ -294,6 +296,7 @@ struct StoppedWork {
         sentText = text
         sinceSent = 0
         acted = false
+        restarts = true
         ranEarly = false
         ahead = nil
         sentEarly = work
@@ -305,7 +308,7 @@ struct StoppedWork {
     private func desktop(_ config: MasterConfig?) -> Desktop {
         Desktop(bobURL: bobURL, allowedApps: config?.allowedApps ?? [], allowAllApps: config?.allowAllApps == true,
                 readInbox: config?.readInbox == true, useVisibleOutlook: approvals.contains(.visibleOutlook),
-                chooseTab: chooseTab, navigate: navigateJointBob, handoff: checkpoint, ownTab: ownTab,
+                navigate: navigateJointBob, handoff: checkpoint, ownTab: ownTab,
                 sight: config?.sight == true ? Sight(mark: ring.show) : nil, pictures: config?.pictures == true)
     }
 
@@ -386,20 +389,6 @@ struct StoppedWork {
     }
 
     func resumeAutomation() { pauseReason = nil }
-
-    func openNewTab() {
-        wantsNewTab = true
-        resumeAutomation()
-    }
-
-    func chooseTab(_ reason: String) async throws -> Bool {
-        wantsNewTab = false
-        choosingTab = true
-        defer { choosingTab = false }
-        pauseReason = reason
-        try await checkpoint(false)
-        return wantsNewTab
-    }
 
     // Check the whole plan before launching a search. A previous release's grant can be stale.
     func prepareAccess(_ steps: [Step], trusted: () -> Bool = AXIsProcessTrusted) async throws {
@@ -508,6 +497,7 @@ struct StoppedWork {
                 let request = planRequest(text, apps: apps, named: named, open: open)
                 response = try await bridge.request(request, onStep: { [self] step, config in
                     acted = true
+                    restarts = restarts && step.restarts
                     entry.planner = config.planner ?? "Built-in commands"
                     // Carried out while the person was still speaking.
                     if await work.did(step) {
@@ -526,9 +516,11 @@ struct StoppedWork {
                     issued.append(step)
                     lines.append(line)
                     result = done()
-                    lastBrowser = step.kind == "browser" ? actual : nil
+                    if step.kind == "browser" {
+                        lastBrowser = actual
+                        pageLinks.removeAll()
+                    }
                     lastApp = nil
-                    pageLinks.removeAll()
                 }, onProgress: { if !Task.isCancelled { status = $0 } })
             }
             try Task.checkCancellation()
@@ -547,6 +539,7 @@ struct StoppedWork {
             // Work inside one app, told what Bob did before it and what follows. Each decision shows in the flow view.
             func workInside(_ task: Step, then rest: [Step]) async throws -> (String, Step) {
                 let before = privateOutput ? [] : carriedOn + work.lines + lines
+                restarts = false
                 // Kept while the work runs, so that words which stop it can carry it on.
                 working = StoppedWork(request: asked, app: task.target, did: before)
                 workedIn = task.target
@@ -587,6 +580,7 @@ struct StoppedWork {
             for (index, step) in steps.enumerated().dropFirst(issued.count) {
                 try Task.checkCancellation()
                 acted = true
+                restarts = restarts && step.restarts
                 // Carried out while the person was still speaking.
                 if await work.did(step) {
                     if step.kind == "browser" { pageBrowser = lastBrowser?.opensIn }
@@ -600,8 +594,14 @@ struct StoppedWork {
                 doing = ("step", step.progress, began)
                 inWindow = step.usesWindow
                 if step.kind == "exportLinks" {
-                    guard var page = lastBrowser else { throw MasterError("Open the source page with Bob first.") }
-                    if step.rankByDate == true || step.pageOrder == true || pageLinks.isEmpty || pageLinks.count < (step.limit ?? 0) {
+                    // The links Bob holds from the page serve again, unless this step asks for another order, for more of
+                    // them, or for view counts they came without, or their tab has gone on to another page of the website.
+                    let uncountedHeld = step.includeViews == true && pageLinks.contains { $0.views == nil }
+                    let wentOn = shownNow(desktop).flatMap { shown in pageLinksAt.map { shown != $0 && Desktop.sameHost(shown, $0) } } == true
+                    if step.rankByDate == true || step.pageOrder == true || step.inFront == true || pageLinks.isEmpty
+                        || pageLinks.count < (step.limit ?? 0) || uncountedHeld || wentOn {
+                        var page = try await linkSource(asked, inFront: step.inFront == true, justOpened: index > 0 && steps[index - 1].kind == "browser",
+                                                        desktop: desktop, approve: approve)
                         status = "Finding links on the requested page…"
                         page.goal = step.goal
                         page.limit = step.limit
@@ -612,13 +612,18 @@ struct StoppedWork {
                         let (_, links) = try await desktop.readPage(page, exporting: true, config: response.config, bridge: bridge, approve: approve)
                         try Task.checkCancellation()
                         pageLinks = links
+                        pageLinksAt = shownNow(desktop)
                     }
                     let chosen = Array(pageLinks.prefix(step.limit ?? pageLinks.count))
-                    let taken = Desktop.held(chosen.map { $0.title + "\n" + $0.url.absoluteString }, separator: "\n\n")
+                    let taken = Desktop.held(chosen.map(\.block), separator: "\n\n")
                     holding = taken.text
+                    let uncounted = step.includeViews == true ? chosen.filter { $0.views == nil }.count : 0
                     if Desktop.opensTables(step.target) {
                         status = "Preparing link table…"
+                        restarts = false
                         lines.append(try await desktop.exportLinks(chosen, to: step.target, bridge: bridge, approve: approve))
+                        // A table lists view counts only when every link has one.
+                        if uncounted > 0 { lines.append("The table has no view counts: the page showed none Bob could read for \(uncounted) of its \(chosen.count) links.") }
                     } else {
                         // An email, a note or a document takes the links as text, typed into its window.
                         guard !chosen.isEmpty else { throw MasterError("No matching links were exposed. Ask Bob to list the results on the selected page first.") }
@@ -626,8 +631,12 @@ struct StoppedWork {
                         lines.append(taken.count < chosen.count
                             ? "Took the first \(taken.count) of \(chosen.count) links from the page. The rest are more than Bob can carry over at once."
                             : "Took \(chosen.count) links from the page.")
-                        let task = Step(kind: "operate", target: step.target, control: nil, value: nil, ifMissing: nil, goal: text)
-                        lines.append(try await workInside(task, then: Array(steps[(index + 1)...])).0)
+                        if uncounted > 0 { lines.append("The page showed no view count Bob could read for \(uncounted) of the \(chosen.count) links.") }
+                        // Links for a web page are kept: the steps that follow open that page and enter them there.
+                        if !Step.Browser.supports(step.target) {
+                            let task = Step(kind: "operate", target: step.target, control: nil, value: nil, ifMissing: nil, goal: text)
+                            lines.append(try await workInside(task, then: Array(steps[(index + 1)...])).0)
+                        }
                     }
                 } else if step.kind == "operate" {
                     let inPage = Step.Browser.supports(step.target) ? pageBrowser : nil
@@ -660,7 +669,8 @@ struct StoppedWork {
                         let (reply, links) = try await desktop.readPage(actual, config: response.config, bridge: bridge, approve: approve)
                         try Task.checkCancellation()
                         pageLinks = links
-                        if !links.isEmpty { holding = Desktop.held(links.map { $0.title + "\n" + $0.url.absoluteString }, separator: "\n\n").text }
+                        pageLinksAt = shownNow(desktop)
+                        if !links.isEmpty { holding = Desktop.held(links.map(\.block), separator: "\n\n").text }
                         lines.append(reply)
                     }
                 }
@@ -676,8 +686,6 @@ struct StoppedWork {
             if let last = steps.last {
                 lastRun = last.kind == "exportLinks" && steps.first?.kind != "browser" ? [] : steps
                 lastApp = ["operate", "menu", "keys", "type", "link", "scroll"].contains(last.kind) ? last.target : nil
-                if last.kind != "exportLinks" && last.kind != "browser" { lastBrowser = nil }
-                if lastBrowser == nil { pageLinks.removeAll() }
             }
             if let task = steps.last(where: { $0.kind == "operate" }) {
                 // What Bob did in the app and how it ended, so that the next words can lean on it.
@@ -713,6 +721,57 @@ struct StoppedWork {
                 status = error.localizedDescription
             }
         }
+    }
+
+    // The page the links of a request come from: the one Bob opened last, brought forward again when another tab or
+    // another app has taken its place. The page the browser has in front is taken when the person means that one, or
+    // when Bob has opened none. Either stays known for the whole call, also after Bob has worked in other apps.
+    private func linkSource(_ text: String, inFront: Bool, justOpened: Bool, desktop: Desktop,
+                            approve: @MainActor (Step) async -> Bool) async throws -> Step {
+        var browser = workingBrowser(text)
+        if !inFront, var page = lastBrowser, page.target != "default" {
+            if justOpened { return page }
+            // A tab that shows the same website stands for the page as it is now: the person, or Bob's work in the
+            // page, may have taken it on from there, and Bob takes no tab back to an earlier page to read links.
+            if let shown = shownNow(desktop), let opened = URL(string: page.target), Desktop.sameHost(shown, opened) {
+                browser = page.opensIn
+            } else {
+                let began = Date()
+                status = page.progress
+                let back = try await desktop.execute(page, reused: { page.browser = $0 }, approve: approve)
+                try Task.checkCancellation()
+                flow.note("step", page.progress, detail: back, since: began)
+                lastBrowser = page
+                return page
+            }
+        }
+        guard let browser, let front = try frontPage(of: browser, desktop) else {
+            throw MasterError("Open the page with the links first, or ask Bob to search for it.")
+        }
+        try await Desktop.activate(front.app)
+        var page = Step(kind: "browser", target: front.address.absoluteString, control: nil, value: nil, ifMissing: nil)
+        page.browser = Step.Browser.allCases.first { $0.bundleID == browser }
+        lastBrowser = page
+        return page
+    }
+
+    // The page of a website that a browser has in front.
+    private func frontPage(of browser: String, _ desktop: Desktop) throws -> (app: NSRunningApplication, address: URL)? {
+        guard AXIsProcessTrusted(), let app = NSRunningApplication.runningApplications(withBundleIdentifier: browser).first,
+              let address = try desktop.frontTab(of: app)?.address, Desktop.site(address) != nil else { return nil }
+        return (app, address)
+    }
+
+    // The address that the tab of the page Bob opened or read last shows now, where its browser gives one.
+    private func shownNow(_ desktop: Desktop) -> URL? {
+        lastBrowser?.opensIn.flatMap { try? frontPage(of: $0, desktop) }?.address
+    }
+
+    // A request that was stopped before it finished stays in the conversation: the words after it may lean on it, ask
+    // what became of it or say to go on.
+    private func recallStopped(_ why: String) {
+        guard turn != nil, !sentText.isEmpty else { return }
+        recall(sentText, "Stopped before it finished: " + why)
     }
 
     // The conversation so far, for words that lean on it: what the person asked, with the request it carried on, and
@@ -1162,6 +1221,7 @@ struct StoppedWork {
                 flow.note("heard", "You said stop", detail: phrase)
                 heard = TurnText()
                 draft = ""
+                recallStopped("the person said to stop.")
                 interrupt()
                 return
             default: break
@@ -1208,11 +1268,12 @@ struct StoppedWork {
         if pending != nil || pauseReason != nil { return }
         let addsOn = TurnText.addsOn(words)
         if acted && addsOn && !goesOn { return }
-        let earlier = goesOn || (!acted && (addsOn || sinceSent < 5)) ? sentText : ""
+        let earlier = goesOn || Self.sentenceWentOn(acted: acted, restarts: restarts, addsOn: addsOn, sinceSent: sinceSent) ? sentText : ""
         // Work inside an app is stopped, not dropped: these words say what becomes of it once they are complete.
         let stopped = earlier.isEmpty ? working : nil
         flow.note("heard", !earlier.isEmpty ? "More words came, so the request starts again"
                   : stopped == nil ? "New words replaced this request" : "New words stopped the work inside the app", detail: words)
+        if earlier.isEmpty, stopped == nil { recallStopped("the person spoke again.") }
         if turn != nil { interrupt(carryingOn: !earlier.isEmpty) } else { result = "" }
         carried = stopped
         heard = TurnText(earlier)
@@ -1220,6 +1281,14 @@ struct StoppedWork {
         if !earlier.isEmpty { early = sentEarly }
         if !earlier.isEmpty { flow.note("heard", "Carries on the request before it", detail: earlier) }
         status = "Listening…"
+    }
+
+    // Whether the first words after a pause belong to the request Bob has just been sent. People pause in the middle
+    // of a sentence, and Bob takes a long pause for its end. Words that follow within a few seconds go on with that
+    // sentence while Bob has done nothing for it yet, or nothing that changes more when the request starts again:
+    // a 37-word request was lost to the six words that finished it, 0.3 s after Bob had begun to read a page for it.
+    nonisolated static func sentenceWentOn(acted: Bool, restarts: Bool, addsOn: Bool, sinceSent: Double) -> Bool {
+        (!acted && addsOn) || ((!acted || restarts) && sinceSent < 5)
     }
 
     // A spoken yes or no to a confirmation or a paused task.
@@ -1436,10 +1505,7 @@ struct StoppedWork {
                 work.task = nil
                 if work === early, turn == nil, recording { status = "Listening…" }
             }
-            // Nothing asks the person a question in the middle of their sentence. A page with several open tabs to
-            // choose from fails here, and the whole request asks.
-            var desktop = desktop(config)
-            desktop.chooseTab = nil
+            let desktop = desktop(config)
             var done: Set<Int> = [], previous: Step?
             for step in steps {
                 defer { previous = step }
@@ -1514,6 +1580,7 @@ struct StoppedWork {
             // The task in progress waits for an answer. These words replace it, and work inside an app goes on with them.
             let stopped = working
             flow.note("heard", stopped == nil ? "A new request replaced this one while it waited" : "New words stopped the work inside the app", detail: text)
+            if stopped == nil { recallStopped("the person asked for something else while Bob waited for an answer.") }
             interrupt()
             carried = stopped
             flow.note("heard", "Said while Bob waited for an answer", detail: text)
@@ -1600,6 +1667,7 @@ struct StoppedWork {
             switch VoiceCommand(phrase) {
             case .end: kill(); return
             case .interrupt:
+                recallStopped("the person said to stop.")
                 interrupt()
                 draft = ""
                 words = phrase
@@ -1823,9 +1891,6 @@ struct StoppedWork {
                     Button("Cancel", action: model.kill)
                     if model.needsAccessibility {
                         Button("Open Accessibility", action: model.requestAccessibility)
-                    }
-                    if model.choosingTab {
-                        Button("Open new tab", action: model.openNewTab)
                     }
                     if model.needsJointBob {
                         Button("Open sign-in", action: model.openSignIn)
@@ -2105,6 +2170,13 @@ struct StoppedWork {
             app.run()
             return
         }
+        // A live test on the real apps, in a test build only: test/bob-master-live/LiveTest.swift.
+        #if LIVE_TEST
+        if args.count == 8, args[1] == "--live-test" {
+            liveTest(Array(args.dropFirst(2)))
+            return
+        }
+        #endif
         start(args)
     }
 
@@ -2154,18 +2226,12 @@ struct StoppedWork {
         model.resumeAutomation()
         try! await blocked.value
         precondition(!model.needsAccessibility && model.pauseReason == nil)
-        let selectExisting = Task { @MainActor in try await model.chooseTab("Select a tab") }
-        await settle { model.choosingTab && model.pauseReason != nil }
-        precondition(model.choosingTab && model.pauseReason != nil)
-        model.recordForReview()
-        precondition(!model.openingMic && model.pauseReason != nil)
-        model.resumeAutomation()
-        let newTab = try! await selectExisting.value
-        precondition(!newTab && !model.choosingTab)
         model.mouseTakeover()
         precondition(model.pauseReason == nil, "Opening an app or a page paused for the mouse")
         model.inWindow = true
         model.mouseTakeover()
+        model.recordForReview()
+        precondition(!model.openingMic && model.pauseReason != nil)
         var acted = false
         let waiting = Task { @MainActor in try await model.checkpoint(false); acted = true }
         try! await Task.sleep(for: .milliseconds(150))
@@ -2589,6 +2655,47 @@ struct StoppedWork {
         let sorted = uploads.newestFirst()
         precondition(sorted.links.map(\.title) == ["Fresh", "Weekend", "Older"])
         precondition(sorted.links.first?.uploaded == "3 hours ago")
+        // A video as a real results page lists it (Safari, December 2026): its link named with its length, then its
+        // own text, the count and the age in short forms, and after them a link into the middle of the video.
+        var real = PageExcerpt(resultHost: "www.youtube.com", collectViews: true, collectDates: true)
+        real.append("Daily life aboard 28 minutes", address: "https://www.youtube.com/watch?v=amv&pp=ygUL")
+        for text in ["Daily life aboard", "1.1m", "•", "3 yr ago"] { real.append(text, address: nil) }
+        real.append("16 seconds We spent hours watching boats on the canal", address: "https://www.youtube.com/watch?v=amv&t=16s")
+        real.append("Learn knots in 10 minutes 12 minutes", address: "https://www.youtube.com/watch?v=knots")
+        for text in ["Learn knots in 10 minutes", "15k", "2 wk ago"] { real.append(text, address: nil) }
+        precondition(real.links.map(\.title) == ["Daily life aboard", "Learn knots in 10 minutes"], "A video lost its title on a real results page")
+        precondition(real.links.map(\.views) == ["1.1M", "15K"] && real.links.map(\.uploaded) == ["3 yr ago", "2 wk ago"])
+        precondition(real.links[0].url.absoluteString == "https://www.youtube.com/watch?v=amv")
+        // Excel takes a table. A text editor that also opens CSV files takes text.
+        precondition(Interaction.Attempt.entered("Dana", goal: "write to Dana") == "Dana" && Interaction.Attempt.entered("hello", goal: "greet her") == "hello")
+        let toldLinks = Interaction.Attempt.entered(String(repeating: "https://example.org/watch?v=abc ", count: 30), goal: "put the links in a mail")
+        precondition(toldLinks.utf16.count < 200 && toldLinks.hasPrefix("https://example.org/watch?v=abc ") && toldLinks.hasSuffix("(960 characters in all, entered in full)"),
+                     "A long text that was entered is not told to the planner by its start and length")
+        let heldLinks = String(repeating: "https://example.org/watch?v=abc\n", count: 30)
+        precondition(Interaction.Attempt.entered(heldLinks, goal: "put the links in a mail", holding: heldLinks) == "{{holding}}"
+                     && Interaction.Attempt.entered("Links:\n" + heldLinks, goal: "put the links in a mail", holding: heldLinks) == "Links:\n{{holding}}",
+                     "The text Bob held is not told to the planner the way the planner writes it")
+        let longReply = "Looks OK to me. " + String(repeating: "We can talk about the rest when we meet. ", count: 5)
+        precondition(Interaction.Attempt.entered("Looks OK, see you at ten", goal: "reply to her", holding: "OK") == "Looks OK, see you at ten"
+                     && Interaction.Attempt.entered(longReply, goal: "reply to her", holding: "OK").hasPrefix("Looks OK to me."),
+                     "A short text Bob held was taken for a part of what it typed")
+        // Typing over a field needs all of its text selected, but for the blank space at its end.
+        precondition(Desktop.covers(CFRange(location: 0, length: 11), "Hello there") && Desktop.covers(CFRange(location: 0, length: 11), "Hello there\n")
+                     && !Desktop.covers(CFRange(location: 0, length: 11), "\n\nHello there") && !Desktop.covers(CFRange(location: 2, length: 11), "\n\nHello there")
+                     && !Desktop.covers(CFRange(location: 0, length: 5), "Hello there"))
+        precondition(!Desktop.opensTables("com.apple.TextEdit") && !Desktop.opensTables("com.apple.Notes"), "A text editor was given a table file")
+        // A date or time area shows what it holds and takes a date, a time or both. What the text leaves out stays.
+        var days = Calendar(identifier: .gregorian)
+        days.timeZone = TimeZone(identifier: "Asia/Jerusalem")!
+        let noon = days.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 12, minute: 30))!
+        precondition(AppControl.shown(noon, parts: 0xE0, calendar: days) == "2026-12-20 Sunday" && AppControl.shown(noon, parts: 0x0C, calendar: days) == "12:30"
+                     && AppControl.shown(noon, parts: nil, calendar: days) == "2026-12-20 Sunday 12:30", "A date area does not say what it holds")
+        func named(_ text: String) -> String? { AppControl.date(from: text, keeping: noon, calendar: days).map { AppControl.shown($0, parts: nil, calendar: days) } }
+        precondition(named("2026-12-26") == "2026-12-26 Saturday 12:30" && named("07:00") == "2026-12-20 Sunday 07:00"
+                     && named("2026-12-26 Saturday") == "2026-12-26 Saturday 12:30" && named("2026-12-26 7:05") == "2026-12-26 Saturday 07:05"
+                     && named("2027-01-03T16:45") == "2027-01-03 Sunday 16:45", "A date or a time was not read")
+        precondition(named("7:00 PM") == nil && named("Saturday") == nil && named("2026-02-30") == nil && named("25:00") == nil && named("") == nil
+                     && named("tomorrow 07:00") == nil, "A text that names no date was taken for one")
         let fixture = URL(fileURLWithPath: "/Applications/Test Player.app")
         precondition(Desktop.matches("test player", app: fixture))
         precondition(!Desktop.matches("test", app: fixture))
@@ -2613,6 +2720,18 @@ struct StoppedWork {
             _ = try await desktop.execute(restricted) { _ in preconditionFailure("Invalid request reached approval") }
             preconditionFailure("Expected desktop request to fail")
         } catch { precondition(error.localizedDescription.contains("Settings → Bob Master")) }
+        // An app that gives no answer at first is asked again, and one that never answers ends the read.
+        var asked = 0
+        let answered = try! await desktop.observeAfterSignIn { () -> Int in
+            asked += 1
+            if asked < 3 { throw AppUnreadable() }
+            return asked
+        }
+        precondition(answered == 3, "A busy app was not asked again")
+        do {
+            _ = try await desktop.observeAfterSignIn { () -> Int in throw AppUnreadable() }
+            preconditionFailure("An app that never answers was read")
+        } catch { precondition(error is AppUnreadable) }
         precondition(Desktop.isMessageList("Message List"))
         precondition(Desktop.isMessageList("Inbox messages"))
         precondition(!Desktop.isMessageList("Folder list"))
@@ -2970,6 +3089,29 @@ struct StoppedWork {
         // Words said while Bob works inside an app: "no" leaves the work stopped, a sound that asks for nothing lets
         // it go on, and anything else is added to it.
         precondition(StoppedWork.spoken("no wait") == .stops && StoppedWork.spoken("Don't") == .stops)
+        // The sentence went on after a pause Bob took for its end: reading a page for it starts again with the whole
+        // sentence, also after Bob has begun. Work in a window does not, and neither do words that come much later.
+        precondition(MasterModel.sentenceWentOn(acted: true, restarts: true, addsOn: false, sinceSent: 0.4))
+        precondition(!MasterModel.sentenceWentOn(acted: true, restarts: false, addsOn: false, sinceSent: 0.4))
+        precondition(!MasterModel.sentenceWentOn(acted: true, restarts: true, addsOn: false, sinceSent: 6))
+        precondition(MasterModel.sentenceWentOn(acted: false, restarts: true, addsOn: true, sinceSent: 9))
+        precondition(MasterModel.sentenceWentOn(acted: false, restarts: true, addsOn: false, sinceSent: 4))
+        let reads = Step(kind: "exportLinks", target: "com.test", control: nil, value: nil, ifMissing: nil, goal: "Top ten")
+        let works = Step(kind: "operate", target: "com.test", control: nil, value: nil, ifMissing: nil, goal: "Write it")
+        precondition(reads.restarts && !reads.repeatable && !works.restarts, "Work in a window would start a second time")
+        var watched = PageExcerpt.Link(title: "Canal walk", url: URL(string: "https://www.youtube.com/watch?v=abc")!)
+        precondition(watched.block == "Canal walk\nhttps://www.youtube.com/watch?v=abc")
+        watched.views = "1.2M"
+        watched.uploaded = "3 weeks ago"
+        precondition(watched.block == "Canal walk\nhttps://www.youtube.com/watch?v=abc\n1.2M views · 3 weeks ago")
+        // A list of links takes the view counts the page shows, and goes without them where the page shows too few.
+        // A ranking by views does not.
+        var results = PageExcerpt()
+        results.links = [watched, PageExcerpt.Link(title: "Lock keeper", url: URL(string: "https://www.youtube.com/watch?v=def")!)]
+        precondition(try! results.counted(ranked: false, atLeast: 1, lastLook: true).links.count == 1)
+        precondition(try! results.counted(ranked: false, atLeast: 2, lastLook: false).links.count == 1, "Bob stopped looking for counts too early")
+        precondition(try! results.counted(ranked: false, atLeast: 2, lastLook: true).links.count == 2, "A list without every count was refused")
+        precondition((try? results.counted(ranked: true, atLeast: 2, lastLook: true)) == nil, "A ranking went on without a count")
         precondition(StoppedWork.spoken("okay") == .resumes && StoppedWork.spoken("um") == .resumes && StoppedWork.spoken("Thanks!") == .resumes)
         precondition(StoppedWork.spoken("But you need to fill the address bar") == .adds)
         precondition(StoppedWork.spoken("no, send it to Dana instead") == .adds)
@@ -3125,7 +3267,28 @@ struct StoppedWork {
             whole.partial = nil
             precondition(desktop.learn(whole, route: [first], inputs: ["Dana"]) == whole)
             precondition(desktop.learn(whole, route: [first, second], inputs: ["Dana", "Lunch on Friday"]).route == [first, second])
+            // A control named after words of the request is the one control of its role whose name holds them.
+            let entry = AppControl(role: "AXGroup", label: "Sat, 26 Dec → Team Lunch", actions: ["showMenu"], state: nil)
+            let another = AppControl(role: "AXGroup", label: "Sun, 27 Dec → Review", actions: ["showMenu"], state: nil)
+            var byName = RouteAction(kind: "showMenu", role: "AXGroup", label: "team lunch", state: nil)
+            precondition(byName.resolve([another, entry], value: nil) == nil)
+            byName.named = true
+            precondition(byName.resolve([another, entry], value: nil)?.index == 1)
+            precondition(byName.resolve([entry, entry], value: nil) == nil && byName.resolve([another], value: nil) == nil)
+            // The words are whole words of the name: "lunch" is not in "Lunchtime walk".
+            var byWord = RouteAction(kind: "showMenu", role: "AXGroup", label: "lunch", state: nil)
+            byWord.named = true
+            let walk = AppControl(role: "AXGroup", label: "Mon, 28 Dec → Lunchtime walk", actions: ["showMenu"], state: nil)
+            precondition(byWord.resolve([walk], value: nil) == nil && byWord.resolve([walk, entry], value: nil)?.index == 1)
+            precondition(RouteAction.holds("All Files", words: "all files") && !RouteAction.holds("All Files", words: "Al") && !RouteAction.holds("Notes", words: ""))
+            // The way through a web page is kept with its website, and a task that found no way keeps none.
+            let paged = desktop.learn(task, route: [first, byName], inputs: ["Dana"], site: "mail.example")
+            precondition(paged.site == "mail.example" && paged.route?.last?.named == true)
+            precondition(desktop.learn(paged, route: [], inputs: []).site == nil)
+            precondition(paged.moved(to: "com.other").site == "mail.example")
         }
+        // A field holds the text it was given also when its editor ends the text with a line break of its own.
+        precondition(Desktop.holds("One\nTwo\n", "One\nTwo") && Desktop.holds(" One", "One") && !Desktop.holds("One Two", "One") && !Desktop.holds(nil, "One"))
         // Bob holds whole entries only, counted the way the helper counts them.
         let carried = Desktop.held(["a", String(repeating: "😀", count: 2998), "bcd"], separator: "\n")
         precondition(carried.count == 2 && carried.text.utf16.count == 5998)

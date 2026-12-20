@@ -280,10 +280,34 @@ test("the planning model also works in apps that are open, and orders a request 
   const table = await ask(search, { family: "think" }, [{ kind: "search", site: "youtube", query: "dogs" }, collect], [excel]);
   assert.deepEqual(table.steps!.map(step => step.kind), ["browser", "exportLinks"]);
   assert.equal(table.steps![1].target, excel.id);
+  // A site's front page that the model opens before the page it wants there is left out.
+  const twice = await ask("go to youtube and search youtube for dogs", { family: "think" },
+    [{ kind: "site", address: "https://www.youtube.com/" }, { kind: "search", site: "youtube", query: "dogs" }]);
+  assert.deepEqual(twice.steps!.map(step => step.target), ["https://www.youtube.com/results?search_query=dogs"]);
+  // Work in one window that the model gives twice in a row is done once.
+  const once = await ask(mail, { family: "think" }, [{ kind: "operate", target: outlook.id, goal: "x" }, { kind: "operate", target: outlook.id, goal: "y" }]);
+  assert.deepEqual(once.steps, [{ kind: "operate", target: outlook.id, goal: mail }]);
+  // Links that go into a web page are kept for it: the model names the browser, then the page and the work in it.
+  const intoPage = (steps: object[]) => resolveMasterRequest("search youtube for dogs and put the top five links into a new page on notion", settings, [],
+    { rank: async () => undefined, jev: jev({ family: "think" }), plan: async () => ({ steps }) },
+    undefined, undefined, [notes, safari], undefined, undefined, undefined, [], undefined, undefined, { front: "Notes", browser: safari.id, open: [] });
+  const kept = { kind: "collect", site: "youtube", query: "dogs", app: safari.id, order: "shown", count: 5 };
+  const inNotion = await intoPage([kept, { kind: "site", address: "https://www.notion.so/" }, { kind: "operate", target: safari.id, goal: "x" }]);
+  assert.deepEqual(inNotion.steps!.map(step => [step.kind, step.target]), [["browser", "https://www.youtube.com/results?search_query=dogs"],
+    ["exportLinks", safari.id], ["browser", "https://www.notion.so/"], ["operate", safari.id]]);
+  // Kept links with no work in a page after them would go nowhere.
+  await assert.rejects(intoPage([kept]), /could not turn that request/);
   // With no such app open, Bob asks for a name and the model is not asked.
   const asked = contexts.length;
   assert.match((await ask(search, { family: "think" }, [], [])).reply!, /^Name one installed app/);
   assert.equal(contexts.length, asked);
+  // Words that could mean several apps are the model's to place as well: "a new mail" is no app here.
+  const mailApp = { id: "com.apple.mail", name: "Mail", active: false };
+  const shown = { kind: "browser", browser: "safari", target: "https://www.youtube.com/results?search_query=dogs" } as const;
+  const places = await resolveMasterRequest("put the top five of them into a new mail in Outlook", settings, [],
+    { rank: async () => undefined, jev: jev({ family: "think" }), plan: async () => ({ steps: [{ kind: "collect", app: outlook.id, order: "shown", count: 5 }] }) },
+    undefined, shown, [outlook, mailApp], undefined, undefined, undefined, [], undefined, undefined, { front: "Safari", open: [excel] });
+  assert.deepEqual(places.steps!.map(step => [step.kind, step.target]), [["exportLinks", outlook.id]]);
 });
 
 test("a request that names no installed app is not opened as one", async () => {
@@ -491,6 +515,57 @@ test("the planning model names a search into a spreadsheet by its parts", async 
     { kind: "exportLinks", target: "com.microsoft.Excel", goal: "x" }, { kind: "settings", target: "Nowhere" }]) {
     await assert.rejects(resolve("I would love the five newest cooking shows from youtube as rows in excel", services(bad)), /could not turn that request/);
   }
+});
+
+test("the planning model takes the links of a page that is already open, with no search of its own", async () => {
+  const outlook = { id: "com.microsoft.Outlook", name: "Microsoft Outlook", active: true };
+  const said = "yes I asked you to take the top links from the youtube you just found and put them into a new email for dana";
+  const found = { kind: "browser" as const, target: "https://www.youtube.com/results?search_query=canal+boats", browser: "safari" as const };
+  const contexts: { page?: string }[] = [], prompts: string[] = [];
+  type Told = Parameters<typeof resolveMasterRequest>[2];
+  const ask = (step: object, opened?: typeof found, history: Told = [], site?: string, text = said) => resolveMasterRequest(text, settings, history,
+    { rank: async () => undefined, jev: jev({ family: "think" }),
+      plan: async (_config: unknown, prompt: string) => { prompts.push(prompt); contexts.push(JSON.parse(prompt.split("\n").at(-1)!)); return { steps: [step] }; } },
+    undefined, opened, [outlook], undefined, undefined, undefined, [], undefined, undefined, { front: "Microsoft Outlook", open: [], site });
+  // The Mac app knows the page Bob opened last: its links go into the app, and no page is searched or opened again.
+  const fromPage = { kind: "collect", app: outlook.id, order: "shown" };
+  assert.deepEqual((await ask(fromPage, found)).steps, [{ kind: "exportLinks", target: outlook.id, goal: said }]);
+  assert.equal(contexts.at(-1)!.page, "www.youtube.com");
+  // A number of links keeps the order of that page, and the view counts are read when the person wants them listed.
+  assert.deepEqual((await ask({ ...fromPage, count: 10 }, found)).steps, [{ kind: "exportLinks", target: outlook.id, goal: said, limit: 10, pageOrder: true }]);
+  assert.deepEqual((await ask({ ...fromPage, count: 10, counts: true }, found)).steps,
+    [{ kind: "exportLinks", target: outlook.id, goal: said, limit: 10, includeViews: true }]);
+  // The most viewed videos of that search are the same search again, ranked, and then its links.
+  const ranked = await ask({ ...fromPage, order: "viewed", count: 5 }, found, [], undefined, "put the five most viewed videos of that search into a new email");
+  assert.deepEqual(ranked.steps!.map(step => step.kind), ["browser", "exportLinks"]);
+  assert.equal(new URL(ranked.steps![0].target).searchParams.get("search_query"), "canal boats");
+  // The page is also known from the conversation, where the person asked for it, and from the website in front.
+  const earlier: Told = [{ role: "user", text: "search youtube for canal boats" }, { role: "assistant", text: "Opened a search on YouTube." }];
+  assert.deepEqual((await ask(fromPage, undefined, earlier)).steps, [{ kind: "exportLinks", target: outlook.id, goal: said }]);
+  assert.deepEqual((await ask(fromPage, undefined, [], "example.org")).steps, [{ kind: "exportLinks", target: outlook.id, goal: said }]);
+  assert.equal(contexts.at(-1)!.page, "example.org");
+  // "This page" is the page the person has in front, whatever Bob opened before it. It needs a website in front.
+  const inFront = { ...fromPage, from: "front" };
+  assert.deepEqual((await ask(inFront, found, [], "example.org")).steps, [{ kind: "exportLinks", target: outlook.id, goal: said, inFront: true }]);
+  assert.match(prompts.at(-1)!, /"from":"front"/);
+  // The model hears of that choice only when there are two pages to choose from.
+  await assert.rejects(ask(inFront, found), /Open or search a page with Bob first/);
+  assert.doesNotMatch(prompts.at(-1)!, /"from":"front"/);
+  await ask(fromPage, found, [], "www.youtube.com");
+  assert.doesNotMatch(prompts.at(-1)!, /"from":"front"/);
+  await ask(fromPage, undefined, [], "example.org");
+  assert.doesNotMatch(prompts.at(-1)!, /"from":"front"/);
+  await assert.rejects(ask({ ...inFront, site: "youtube", query: "youtube" }, found, [], "example.org"), /could not turn that request/);
+  // With no page open there is nothing to take links from, and half a search is no search.
+  await assert.rejects(ask(fromPage), /Open or search a page with Bob first/);
+  assert.equal(contexts.at(-1)!.page, undefined);
+  await assert.rejects(ask({ ...fromPage, site: "youtube" }, found), /could not turn that request/);
+  // The model at times writes its plan as text inside a reply. Bob reads the plan there, and refuses a broken one.
+  const written = (reply: string) => resolveMasterRequest(said, settings, [], { rank: async () => undefined, jev: jev({ family: "think" }),
+    plan: async () => ({ reply }) }, undefined, found, [outlook], undefined, undefined, undefined, [], undefined, undefined, { front: "Microsoft Outlook", open: [] });
+  assert.deepEqual((await written(JSON.stringify({ steps: [fromPage] }))).steps, [{ kind: "exportLinks", target: outlook.id, goal: said }]);
+  await assert.rejects(written('{"steps":[{"kind":'), /could not turn that request/);
+  assert.equal((await written("Which page do you mean?")).reply, "Which page do you mean?");
 });
 
 test("a probe during speech takes only a whole plan from Jev and starts nothing", async () => {
@@ -717,6 +792,23 @@ test("words that lean on the request before them carry it on, and are no command
     { front: "Safari", browser: safari.id, site: "shop.example" });
   assert.deepEqual([away, contexts.at(-1)!.request], [{ request: whole, steps: inOutlook(whole) }, whole]);
   assert.deepEqual(started, []);
+  // Words that can be carried out on the page the earlier request opened go back into that page, while its website
+  // is still in front. Words that take its results elsewhere, and words said over another website, are planned.
+  const flights = [{ role: "user" as const, text: "find flights to rome" }, { role: "assistant" as const, text: "Opened www.google.com in Safari." }];
+  const results = { kind: "browser", target: "https://www.google.com/travel/flights?q=Flights%20to%20rome" } as const;
+  const cheapest = "which one is the cheapest", both = "find flights to rome\nThe person then said: " + cheapest;
+  let plans = 0;
+  const onPage = (shown: number, site: string, workedIn?: string) => resolveMasterRequest(cheapest, settings, flights, { rank: async () => undefined,
+    jev: jev({ follows: 0.9, shown }, { family: "think" }), plan: async () => { plans++; return { steps: [{ kind: "operate", target: safari.id, goal: "x" }] }; } },
+    undefined, results, [safari], workedIn, undefined, undefined, [], undefined, undefined, { front: "Safari", browser: safari.id, site });
+  assert.deepEqual(await onPage(0.9, "www.google.com"), { request: both, steps: [{ kind: "operate", target: safari.id, goal: both }] });
+  assert.equal(plans, 0);
+  await onPage(0.1, "www.google.com");
+  await onPage(0.9, "shop.example");
+  assert.equal(plans, 2);
+  // After Bob worked in an app, the words carry on that work and not the page it opened before.
+  await onPage(0.9, "www.google.com", outlook.id);
+  assert.equal(plans, 3);
   // Words that carry on a request that was itself carried on keep all of it.
   const twice = [{ role: "user" as const, text: whole }, earlier[1]];
   const third = await ask("write that the build passed", jev({ follows: 0.95 }, { family: "think" }), outlook.id, undefined, twice);
