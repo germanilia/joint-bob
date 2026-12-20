@@ -26,6 +26,8 @@ struct Step: Codable, Equatable {
     var rankByDate: Bool? = nil
     var pageOrder: Bool? = nil
     var route: [RouteAction]? = nil
+    // The route is only the beginning of the work in the window. What follows it is decided there.
+    var partial: Bool? = nil
     var unread: Bool? = nil
     var browser: Browser? = nil
     // The field already holds a text of its own, and typing into it replaces that text.

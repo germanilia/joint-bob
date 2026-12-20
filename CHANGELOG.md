@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.387.0 — 2026-12-20
+
+- Bob Master no longer takes the words of a search from a fixed pattern. Jev reads which words you meant, and the planning model does when Jev is not sure: **Search YouTube for red shoes for me** searches for *red shoes*, **Search Google for a recipe for chocolate cake** keeps the whole recipe, and signs stay with their word, as in **C++ tutorials**. Nothing that takes words starts while you are still speaking.
+- A flow that only opens a search field is no longer taken for the search itself: **Search for milk** with Finder in front used to open the field and type nothing. Finder now has a flow that searches files by words.
+- Bob Master learns flows by itself. When it completes a request it had to work out in a window, the planning model names the job and the words that change, and Bob keeps its way through the window with places for those words. The next request of that kind, however you word it, goes the same way with the new words. The panel says what Bob learned, or why it kept nothing.
+- Learned flows stay on this Mac, encrypted, under the node data directory. They are never added to the repository, a release or another machine. A learned flow holds no text that was typed, and it ends before text Bob composed, before Bob picks something listed in the window, and before anything that sends, deletes or pays.
+
 ## 2.386.0 — 2026-12-20
 
 - Bob Master comes with built-in flows for more than 90 apps and websites, about 1,600 in all: Spotify, Apple Music, Excel, Word, PowerPoint, Outlook, Apple Mail, Gmail, Teams, Zoom, Slack, WhatsApp, Photos, Finder, Safari, Chrome, Bambu Studio, Onshape, Tinkercad, Joint Bob itself and more. A flow is something the app already offers: a menu command, a shortcut, a search typed into the app’s own search field, a link the app opens, or a page of a website. A request that matches one runs at once, without a model: **Play Miles Davis on Spotify**, **New sheet** with Excel in front, **Mute me** with Zoom in front, **Show the costs**. With Jev as the decision provider, other wordings find the same flows. When the app has no such command at that moment, Bob works in the window as before.

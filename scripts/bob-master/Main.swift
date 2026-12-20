@@ -136,6 +136,7 @@ struct StoppedWork {
     @Published private(set) var guardingPlayback = false
     @Published private(set) var plannerLabel = "Built-in commands"
     @Published private(set) var historyWarning = ""
+    @Published private(set) var learning = ""
     private var playbackTask: Task<Void, Never>?
     private var spokenReply = ""
     private var callId = UUID()
@@ -369,8 +370,10 @@ struct StoppedWork {
         let completed = entry.status == "completed" && !lastRun.isEmpty ? lastRun : nil
         Task {
             do {
-                _ = try await bridge.request(.init(op: "record", steps: completed, turn: entry))
+                let saved = try await bridge.request(.init(op: "record", steps: completed, turn: entry))
                 historyWarning = ""
+                // What Bob learned from this request, or why it kept nothing of what it worked out.
+                learning = saved.learned.map { "Learned a flow: " + $0 } ?? saved.notLearned.map { "No flow kept: " + $0 } ?? ""
             } catch { historyWarning = "Could not save this turn in Master Bob." }
         }
     }
@@ -1804,6 +1807,7 @@ struct StoppedWork {
             Text(model.guardingPlayback ? "Speaking · Say “Bob, stop” to interrupt" : "Planner · " + model.plannerLabel)
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             if !model.historyWarning.isEmpty { Text(model.historyWarning).font(.caption).foregroundStyle(.orange) }
+            if !model.learning.isEmpty { Text(model.learning).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
             if !model.hotKeyWarning.isEmpty {
                 Text(model.hotKeyWarning).font(.caption).foregroundStyle(.orange)
             }
@@ -3089,6 +3093,39 @@ struct StoppedWork {
         precondition(route.resolve([a, a], value: nil) == nil)
         precondition(route.resolve([b], value: nil) == nil)
         precondition(route.resolve([.init(role: a.role, label: a.label, actions: [], state: "disabled")], value: nil) == nil)
+        do {
+            // An action that typed a text of its own types it again. One without types the value of its task.
+            let field = AppControl(role: "AXTextField", label: "To", actions: ["set"], state: nil)
+            let bare = RouteAction(kind: "set", role: field.role, label: field.label, state: nil)
+            precondition(bare.resolve([field], value: nil) == nil && bare.resolve([field], value: "Tom")?.value == "Tom")
+            var first = bare, second = bare
+            first.value = "Dana"
+            second.value = "Lunch on Friday"
+            precondition(first.resolve([field], value: "Tom")?.value == "Dana")
+            // One text that the goal holds is the value of the task. Several texts stay with the actions that typed
+            // them. A route that was only a beginning says so no longer once the work has run to its end.
+            var task = Step(kind: "operate", target: "com.test", control: nil, value: nil, ifMissing: nil, goal: "Write to Dana about lunch")
+            task.partial = true
+            let single = desktop.learn(task, route: [first], inputs: ["Dana"])
+            precondition(single.value == "Dana" && single.route == [bare] && single.partial == nil)
+            let several = desktop.learn(task, route: [first, second], inputs: ["Dana", "Lunch on Friday"])
+            precondition(several.value == nil && several.route == [first, second] && several.partial == nil)
+            let again = Step(kind: "operate", target: "com.test", control: nil, value: "Dana", ifMissing: nil, goal: task.goal)
+            precondition(desktop.learn(again, route: [bare, second], inputs: ["Dana", "Lunch on Friday"]).route == [first, second])
+            precondition(desktop.learn(task, route: [], inputs: []).route == nil)
+            // A task that came with the beginning of a way stays as it came once that beginning was gone in full,
+            // whatever followed it. When the window led another way, the task takes the new one.
+            var known = task
+            known.route = [first]
+            precondition(desktop.learn(known, route: [first, second], inputs: ["Dana", "Lunch on Friday"]) == known)
+            let other = desktop.learn(known, route: [second], inputs: ["Lunch on Friday"])
+            precondition(other.route == [second] && other.partial == nil)
+            // A whole way stays when nothing followed it, and gives way to the longer one when more was needed.
+            var whole = known
+            whole.partial = nil
+            precondition(desktop.learn(whole, route: [first], inputs: ["Dana"]) == whole)
+            precondition(desktop.learn(whole, route: [first, second], inputs: ["Dana", "Lunch on Friday"]).route == [first, second])
+        }
         // Bob holds whole entries only, counted the way the helper counts them.
         let carried = Desktop.held(["a", String(repeating: "😀", count: 2998), "bcd"], separator: "\n")
         precondition(carried.count == 2 && carried.text.utf16.count == 5998)

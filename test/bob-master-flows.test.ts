@@ -2,47 +2,258 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { indexText, listTopics, topicText } from "../src/control-center/memory-store.js";
+import { fileURLToPath } from "node:url";
+import { applyTopicText, cleanTopic, indexText, listTopics, topicText } from "../src/control-center/memory-store.js";
+import { resolveDataDirectory } from "../src/data-directory.js";
+import { encrypt } from "../src/settings-store.js";
 import { masterSettingsSchema, masterStepsSchema, resolveMasterRequest } from "../src/bob-master/core.js";
+import type { AskJev } from "../src/bob-master/driver.js";
 import { flowCatalog, flowLibrary, learnedRoot, learnFlow, publicFlow, sharedRoot } from "../src/bob-master/flows.js";
 
 const settings = masterSettingsSchema.parse({ planner: { provider: "ollama", model: "fixture" } });
+const withJev = masterSettingsSchema.parse({ ...settings, decision: { provider: "jev" } });
 const app = { id: "org.test.Canvas", name: "Canvas", active: false };
 const other = { id: "org.test.Other", name: "Other", active: false };
 const local = { plan: async () => assert.fail("unexpected planner call"), rank: async () => assert.fail("unexpected ranking") };
 const route = [{ kind: "set", role: "AXTextField", label: "Search" }, { kind: "press", role: "AXButton", label: "Go" }];
 const task = { kind: "operate", target: app.id, goal: "In Canvas, find private-marker", value: "private-marker", route };
-const steps = masterStepsSchema.parse([task]);
+type Plan = NonNullable<Parameters<typeof learnFlow>[3]>;
+// The planning model as a script: it gives `answer` and keeps what it was asked.
+function model(answer: unknown) {
+  const asked: string[] = [];
+  const plan = (async (_config, prompt) => { asked.push(prompt); return answer; }) as Plan;
+  return { plan, asked };
+}
+const unasked = (async () => assert.fail("the planning model was asked")) as Plan;
+const forget = () => { for (const topic of listTopics(learnedRoot)) applyTopicText(learnedRoot, topic.name, null); };
+const kept = () => flowLibrary(settings).filter(flow => flow.slots);
 
-test("successful app flows learn once and reuse new inputs only in the right app", async () => {
-  for (const status of ["failed", "interrupted"] as const) learnFlow(status, steps);
-  assert.deepEqual(listTopics(learnedRoot), []);
-  learnFlow("completed", steps);
-  learnFlow("completed", masterStepsSchema.parse([{ ...task, value: "pears", goal: "In Canvas, find pears" }]));
+// A card written in Canvas: Bob pressed a button, typed two things the person named, wrote a text of its own and sent it.
+const said = "In Canvas, write a card to Dana Levi about the spring fair";
+const press = (label: string, irreversible = false) => ({ kind: "press", role: "AXButton", label, irreversible });
+const type = (label: string, value: string, kind = "set") => ({ kind, role: "AXTextField", label, irreversible: false, value });
+const card = masterStepsSchema.parse([{ kind: "operate", target: app.id, goal: said, route: [
+  press("New Card"), type("To", "Dana Levi"), type("Title", "The spring fair"), type("Message", "Dear Dana, see you at the fair.", "add"), press("Send", true)] }]);
+const recipient = { said: "Dana Levi", ask: "Which words name the person the card goes to, complete and with no extra words?" };
+const subject = { said: "the spring fair", ask: "Which words are the subject of the card, complete and with no extra words?" };
+const described = { say: "Write a card to someone about a subject", values: { recipient, subject } };
+
+test("a request Bob worked out becomes a flow with values, kept on this Mac only", async () => {
+  // Nothing of a person's flows is part of the app or of its repository.
+  assert.ok(learnedRoot.startsWith(resolveDataDirectory()));
+  assert.ok(!learnedRoot.startsWith(fileURLToPath(new URL("..", import.meta.url))));
+  const describing = model(described);
+  assert.deepEqual(await learnFlow(said, card, settings, describing.plan), { learned: described.say });
+  // The planning model is told the request and what Bob did, and nothing else.
+  assert.equal(describing.asked.length, 1);
+  const sent = JSON.parse(describing.asked[0].slice(describing.asked[0].lastIndexOf("\n") + 1));
+  assert.deepEqual(Object.keys(sent), ["request", "steps"]);
+  assert.deepEqual(sent.steps[0].actions.slice(0, 2), [{ press: "New Card" }, { set: "To", typed: "Dana Levi" }]);
   const topics = listTopics(learnedRoot);
   assert.equal(topics.length, 1);
   assert.equal(readFileSync(join(learnedRoot, "INDEX.md"), "utf8"), indexText(topics));
-  assert.doesNotMatch(JSON.stringify(topics), /private-marker|Canvas|pears|AXTextField/);
-  learnFlow("completed", masterStepsSchema.parse([{ ...task, value: "oranges", goal: "Search for oranges in Canvas" }]));
+  // The topic says in the open only what kind of flow it is.
+  assert.doesNotMatch(JSON.stringify(topics), /Dana|spring|card|Canvas|AXTextField|New Card/i);
+  const [flow] = kept();
+  assert.equal(flow.name, described.say);
+  assert.deepEqual(flow.slots, { recipient: recipient.ask, subject: subject.ask });
+  // The words of each value gave way to its place. The route ends before the text Bob composed, and so before Send.
+  assert.deepEqual(flow.steps, [{ kind: "operate", target: app.id, goal: "In Canvas, write a card to {{recipient}} about {{subject}}", partial: true,
+    route: [press("New Card"), type("To", "{{recipient}}"), type("Title", "{{^subject}}")] }]);
+  assert.doesNotMatch(JSON.stringify(flow), /Dana|spring/);
+  assert.deepEqual(flowCatalog(settings, "card"), [{ title: app.id + " · " + described.say + " with <recipient>, <subject>", tags: ["app", "press", "set"], source: "This Mac" }]);
+  // A request the flow answered is nothing new, and no model is asked: the Mac app hands the task back as it came.
+  const again = masterStepsSchema.parse([{ kind: "operate", target: app.id, goal: "write Tom Baker a card", partial: true, route: [
+    press("New Card"), type("To", "Tom Baker"), type("Title", "Hello")] }]);
+  assert.deepEqual(await learnFlow("write Tom Baker a card", again, settings, unasked), {});
+  // Worked out anew, the same request leaves the same to keep: the flow stays as Bob has it.
+  assert.deepEqual(await learnFlow(said, card, settings, model({ ...described, say: "Send somebody a card" }).plan), {});
+  assert.deepEqual(kept().map(flow => flow.name), [described.say]);
+  assert.equal(listTopics(learnedRoot).length, 1);
+  assert.equal(flowLibrary({ ...settings, learnFlows: false }).some(flow => flow.slots), false);
+  // The planning model points at part of what Bob typed: "spring fair" for the title "The spring fair", which the
+  // person said too. What was typed is the value, so the same flow is kept and not a shorter one.
+  forget();
+  const pointed = { ...described, values: { recipient, subject: { ...subject, said: "spring fair" } } };
+  assert.deepEqual(await learnFlow(said, card, settings, model(pointed).plan), { learned: described.say });
+  assert.deepEqual(kept().map(flow => flow.steps), [flow.steps]);
+});
+
+// Jev as a script: the option wanted per question, by its id or by the words Jev reads.
+function jev(...turns: Record<string, string | number>[]): AskJev {
+  let calls = 0;
+  return async (_state, questions) => {
+    const wanted = turns[calls++] ?? {};
+    return Object.fromEntries(Object.entries(questions).map(([id, question]) => {
+      const want = wanted[id];
+      if (question.type === "noul") return [id, { noul: Number(want ?? 0) }];
+      const choice = want === undefined ? "none" in question.criteria ? "none" : "think"
+        : Object.keys(question.criteria).find(option => option === want || question.criteria[option] === want);
+      assert.ok(choice, id + ": no option for " + want);
+      return [id, { choice, confidence: 0.95, probabilities: { [choice]: 0.95 } }];
+    }));
+  };
+}
+
+test("a flow Bob learned runs for a new request, with the words Jev or the planning model read for it", async () => {
+  const memory = flowLibrary(settings), id = "learned-" + memory.findIndex(flow => flow.slots);
+  const request = "in canvas, send a card to Tom Baker about the summer picnic";
+  const filled = [{ kind: "operate", target: app.id, goal: request, partial: true,
+    route: [press("New Card"), type("To", "Tom Baker"), type("Title", "The summer picnic")] }];
+  const ask = (config: typeof settings, services: Parameters<typeof resolveMasterRequest>[3], apps = [app, other], notes?: string[]) =>
+    resolveMasterRequest(request, config, [], services, undefined, undefined, apps, undefined, undefined, undefined, memory, name => notes?.push(name), undefined, { front: "Finder" });
+  // Jev picks the flow among what Bob knows, says that it fits, and reads each value in the request.
+  const notes: string[] = [];
+  const picked = jev({ routine: "In Canvas: " + described.say, ["fits." + id]: 0.9, ["flow." + id + ".recipient"]: "Tom Baker", ["flow." + id + ".subject"]: "the summer picnic" },
+    { finished: 0.95 });
+  assert.deepEqual((await ask(withJev, { ...local, jev: picked }, undefined, notes)).steps, filled);
+  assert.equal(notes.at(-1), "A flow Bob learned, chosen by Jev: " + described.say);
+  // Without Jev the planning model names the flow and copies the values from the request.
+  const named = { steps: [{ kind: "flow", id, values: { recipient: "Tom Baker", subject: "the summer picnic" } }] };
+  let prompt = "";
+  const plan = (answer: unknown) => ({ ...local, plan: (async (_config, text) => { prompt = text; return answer; }) as typeof local.plan });
+  assert.deepEqual((await ask(settings, plan(named))).steps, filled);
+  assert.match(prompt, new RegExp('"flows":\\[\\{"id":"' + id + '","does":"In Canvas: ' + described.say + '"'));
+  // The model may open the app before the flow.
+  const opened = { kind: "open", target: "Canvas" };
+  assert.deepEqual((await ask(settings, plan({ steps: [opened, ...named.steps] }))).steps, [opened, ...filled]);
+  // A value the person did not say, a flow that is not offered, another app beside the flow, or no flow at all: Bob
+  // works in the window.
+  const inWindow = [{ kind: "operate", target: app.id, goal: request }];
+  for (const answer of [{ steps: [{ kind: "flow", id, values: { recipient: "Tom Baker", subject: "the winter gala" } }] },
+    { steps: [{ kind: "open", target: "Other" }, ...named.steps] },
+    { steps: [{ kind: "flow", id: "learned-99", values: {} }] }, { steps: inWindow }, { reply: "Which card?" }]) {
+    assert.deepEqual((await ask(settings, plan(answer))).steps, inWindow);
+  }
+  // An app this Mac lacks, or one Bob may not work in, offers none of the flows Bob learned in it.
+  for (const [config, apps] of [[settings, [other]], [{ ...settings, allowAllApps: false, allowedApps: [other.id] }, [app, other]]] as const) {
+    prompt = "";
+    await ask(config, plan({ steps: [{ kind: "open", target: "Other" }] }), [...apps]);
+    assert.match(prompt, /"request":"in canvas, send a card/);
+    assert.doesNotMatch(prompt, /"id":"learned-/);
+  }
+});
+
+test("only what is right for another request is kept, and every word of it is checked", async () => {
+  const learn = (answer: unknown, request = said, steps = card) => learnFlow(request, steps, settings, model(answer).plan);
+  const operate = (goal: string, ...actions: object[]) => masterStepsSchema.parse([{ kind: "operate", target: other.id, goal, route: actions }]);
+  forget();
+  // A value has to stand in the request, values may not share words, and the name holds no word of the request.
+  assert.match((await learn({ ...described, values: { recipient: { ...recipient, said: "Tom Baker" } } })).notLearned!, /not in the request/);
+  assert.match((await learn({ ...described, values: { recipient, first: { ...recipient, said: "Dana" } } })).notLearned!, /share words/);
+  assert.match((await learn({ ...described, say: "Write a card to Dana Levi" })).notLearned!, /name of the flow/);
+  assert.match((await learn({ skip: true })).notLearned!, /nothing to repeat/);
+  assert.match((await learn({ say: "Write a card", steps: [] })).notLearned!, /did not describe/);
+  assert.match((await learn({ ...described, values: { Recipient: recipient } })).notLearned!, /did not describe/);
+  // With no value named, the first thing Bob typed is a text of its own: only the press before it is kept.
+  assert.deepEqual(await learn({ say: "Start a card" }), { learned: "Start a card" });
+  assert.deepEqual(kept().map(flow => [flow.slots, flow.steps]), [[{}, [{ kind: "operate", target: app.id, goal: said, partial: true, route: [press("New Card")] }]]]);
+  // A route that begins with what cannot be repeated leaves nothing to keep, and neither does a run without a route.
+  const sending = operate("send the card", press("Send", true), press("Close"));
+  assert.match((await learn({ say: "Send a card" }, "send the card", sending)).notLearned!, /None of the way/);
+  const typed = operate("say hello there", type("Message", "Hello there, how are you?"));
+  assert.match((await learn({ say: "Write a greeting" }, "say hello there", typed)).notLearned!, /None of the way/);
+  assert.deepEqual(await learnFlow("open the board", masterStepsSchema.parse([{ kind: "operate", target: other.id, goal: "open the board" }]), settings, unasked), {});
+  assert.match((await learnFlow("send the card", sending, { ...settings, planner: { provider: "local" } }, unasked)).notLearned!, /planning model/);
+  // A control named after a value is found anew each time, and a value no step puts to work is not asked for.
+  const find = "find Dana Levi in Haifa";
+  const found = operate(find, type("Search", "dana levi"), press("Dana Levi, 3 cards"), press("Open"));
+  assert.deepEqual(await learn({ say: "Find a person", values: { person: { said: "Dana Levi", ask: "Who is to be found?" }, city: { said: "Haifa", ask: "Which city?" } } }, find, found),
+    { learned: "Find a person" });
+  const person = kept().find(flow => flow.name === "Find a person")!;
+  assert.deepEqual(person.slots, { person: "Who is to be found?" });
+  assert.deepEqual(person.steps, [{ kind: "operate", target: other.id, goal: "find {{person}} in Haifa", partial: true, route: [type("Search", "{{person}}")] }]);
+  // Something listed in the window, such as a row or a link, is no control of the app. The route ends before Bob
+  // picks one, whatever the planning model says of it, unless the name of the flow names it.
+  const row = (label: string) => ({ kind: "press", role: "AXRow", label, irreversible: false });
+  const flag = "flag the newest invoice";
+  assert.match((await learn({ say: "Flag the newest invoice" }, flag, operate(flag, row("ACME, INV 2291, due Friday"), press("Flag")))).notLearned!, /None of the way/);
+  const drafts = "show my drafts and open the last one";
+  assert.deepEqual(await learn({ say: "Show the drafts and open the last one" }, drafts,
+    operate(drafts, row("Mailboxes → Drafts"), press("Sort"), row("Untitled, yesterday"), press("Open"))), { learned: "Show the drafts and open the last one" });
+  assert.deepEqual(kept().find(flow => flow.name.startsWith("Show the drafts"))!.steps,
+    [{ kind: "operate", target: other.id, goal: drafts, partial: true, route: [row("Mailboxes → Drafts"), press("Sort")] }]);
+  // Bob keeps its work in windows, with the app, the menu command or the page that work starts from. A step of
+  // another kind carries words of its own, and no model is asked about such a run.
+  const play = { kind: "operate", target: other.id, goal: "play it", route: [press("Play")] };
+  const after = (...first: object[]) => masterStepsSchema.parse([...first, play]);
+  assert.match((await learnFlow("play the beatles", after({ kind: "link", target: other.id, value: "spotify:search:the%20beatles" }), settings, unasked)).notLearned!,
+    /step of another kind/);
+  assert.match((await learnFlow("type milk and play", after({ kind: "type", target: other.id, value: "milk", control: "Edit → Find" }), settings, unasked)).notLearned!,
+    /step of another kind/);
+  // A menu command named after a value belongs to this request, and so does a page whose address holds its words:
+  // a search for words that are no place, or a path with words the person said that the name of the flow lacks.
+  const recent = "open budget plan from the recent files and play it";
+  assert.match((await learn({ say: "Play a recent file", values: { file: { said: "budget plan", ask: "Which file?" } } }, recent,
+    after({ kind: "menu", target: other.id, control: "File → Open Recent → Budget Plan" }))).notLearned!, /menu command/);
+  const kites = "search for red kites and play the first one";
+  const results = after({ kind: "browser", target: "https://www.google.com/search?q=red+kites" });
+  assert.match((await learn({ say: "Search the web and play the first result" }, kites, results)).notLearned!, /address of a page/);
+  const whose = "open the page of Dana Levi and play it";
+  assert.match((await learn({ say: "Open the page of a person and play it" }, whose, after({ kind: "browser", target: "https://example.org/people/Dana_Levi#page" }))).notLearned!,
+    /address of a page/);
+  // With the words named as a value, the address takes a place for them, and the menu command an app always has stays.
+  const query = { said: "red kites", ask: "What is searched for?" };
+  assert.deepEqual(await learn({ say: "Search the web for something and play the first result", values: { query } }, kites,
+    masterStepsSchema.parse([{ kind: "open", target: "Other" }, { kind: "menu", target: other.id, control: "File → New Window" }, ...results])),
+    { learned: "Search the web for something and play the first result" });
+  const searching = kept().find(flow => flow.name.startsWith("Search the web"))!;
+  assert.deepEqual(searching.steps.slice(0, 3), [{ kind: "open", target: "Other" }, { kind: "menu", target: other.id, control: "File → New Window" },
+    { kind: "browser", target: "https://www.google.com/search?q=%7B%7Bquery%7D%7D" }]);
+  assert.deepEqual(searching.slots, { query: query.ask });
+  // Words that already look like a place are never taken for one.
+  const braces = operate("type {{name}} here", press("New"), type("Title", "{{name}}"));
+  assert.match((await learn({ say: "Type a name" }, "type {{name}} here", braces)).notLearned!, /marks a place/);
+  // A route that ran to its end with nothing but values is kept whole, and a task that typed one text is read the same.
+  const single = masterStepsSchema.parse([{ ...task, target: other.id, goal: "look for red kites", value: "red kites", route: route.map(action => ({ ...action, irreversible: false })) }]);
+  assert.deepEqual(await learn({ say: "Search the board for something", values: { query: { said: "red kites", ask: "What is searched for?" } } }, "look for red kites", single),
+    { learned: "Search the board for something" });
+  assert.deepEqual(kept().find(flow => flow.slots?.query)!.steps, [{ kind: "operate", target: other.id, goal: "look for {{query}}",
+    route: [{ ...route[0], irreversible: false, value: "{{query}}" }, { ...route[1], irreversible: false }] }]);
+});
+
+test("the newest way to do a job takes the place of the one Bob kept", async () => {
+  forget();
+  await learnFlow(said, card, settings, model(described).plan);
+  const [first] = listTopics(learnedRoot);
+  // The app changed: the same job now goes through other controls.
+  const changed = masterStepsSchema.parse([{ kind: "operate", target: app.id, goal: said, route: [press("Compose"), type("Recipient", "Dana Levi")] }]);
+  const describing = model({ ...described, same: "known-1" });
+  assert.deepEqual(await learnFlow(said, changed, settings, describing.plan), { learned: described.say });
+  assert.match(describing.asked[0], /"known":\[\{"id":"known-1","does":"Write a card to someone about a subject"\}\]/);
+  const topics = listTopics(learnedRoot);
+  assert.equal(topics.length, 1);
+  assert.notEqual(topics[0].name, first.name);
+  assert.deepEqual(kept()[0].steps, [{ kind: "operate", target: app.id, goal: "In Canvas, write a card to {{recipient}} about the spring fair",
+    route: [press("Compose"), type("Recipient", "{{recipient}}")] }]);
+  // A job in another app, or one the model does not call the same, is kept beside it.
+  const elsewhere = masterStepsSchema.parse([{ kind: "operate", target: other.id, goal: "pin the board", route: [press("Pin")] }]);
+  const beside = model({ say: "Pin the board", same: "known-7" });
+  assert.deepEqual(await learnFlow("pin the board", elsewhere, settings, beside.plan), { learned: "Pin the board" });
+  assert.doesNotMatch(beside.asked[0], /"known"/);
+  assert.equal(listTopics(learnedRoot).length, 2);
+});
+
+test("a flow kept before Bob described what it learned still runs for a new value in its app", async () => {
+  forget();
+  // The topics of earlier versions hold a list of steps with one value.
+  const steps = [{ ...task, value: "{{input}}", goal: "In Canvas, find {{input}}" }];
+  applyTopicText(learnedRoot, "flow-earlier", topicText(cleanTopic("flow-earlier", { description: "#app #set #press App input", body: encrypt(JSON.stringify(steps)) })));
   const memory = flowLibrary(settings);
   const plan = (text: string) => resolveMasterRequest(text, settings, [], local, undefined, undefined, [app, other], undefined, undefined, undefined, memory);
   for (const phrase of ["In Canvas, find cherries", "Search for cherries in Canvas", "Look for cherries in Canvas"]) {
-    const result = await plan(phrase);
-    assert.deepEqual(result.steps, [{ ...task, value: "cherries", goal: phrase, route }]);
+    assert.deepEqual((await plan(phrase)).steps, [{ ...task, value: "cherries", goal: phrase, route }]);
   }
   for (const phrase of ["In Other, find cherries", "In Canvas, find cherries and then delete them"]) {
     const result = await plan(phrase);
     assert.ok(result.steps?.[0].kind === "operate" && !result.steps[0].route);
   }
-  assert.equal(publicFlow(steps), undefined);
+  assert.equal(publicFlow(masterStepsSchema.parse([task])), undefined);
   assert.ok(flowCatalog(settings, "Canvas").every(flow => flow.source === "This Mac"));
   assert.ok(flowCatalog(settings, "press").length);
-  assert.doesNotMatch(JSON.stringify(flowCatalog(settings)), /private-marker|oranges|pears|AXTextField/);
-  for (let i = 0; i < 100; i++) {
-    const value = "sample " + i;
-    const text = ["Search for " + value + " in Canvas", "In Canvas, look for " + value, "Use Canvas to find " + value][i % 3];
-    assert.deepEqual((await plan(text)).steps, [{ ...task, goal: text, value, route }]);
-  }
+  // A run through the same controls is the flow Bob already has.
+  assert.deepEqual(await learnFlow("In Canvas, find pears", masterStepsSchema.parse([{ ...task, value: "pears", goal: "In Canvas, find pears" }]), settings, unasked), {});
+  assert.equal(listTopics(learnedRoot).length, 1);
   assert.equal(flowLibrary({ ...settings, learnFlows: false }).some(f => f.steps[0].target === app.id), false);
 });
 
@@ -61,7 +272,9 @@ test("shared topics contain only canonical instructions and never copy personal 
   assert.doesNotMatch(topicText(exported), /private-marker|example.org|37|Users/);
   assert.equal(publicFlow(masterStepsSchema.parse([{ kind: "browser", target: "https://private.example/" }, sample("x")[1]])), undefined);
   assert.equal(readFileSync(join(sharedRoot, exported.name + ".md"), "utf8"), topicText(exported));
-  learnFlow("completed", sample("private-marker"));
+  // A search that fills a spreadsheet is named from a closed vocabulary: no model is asked, and none of its words is kept.
+  assert.deepEqual(await learnFlow("research private-marker", sample("private-marker"), settings, unasked), { learned: "YouTube 37 links Excel" });
+  assert.deepEqual(await learnFlow("research pottery", sample("pottery"), settings, unasked), {});
   const memory = flowLibrary(settings);
   const plan = await resolveMasterRequest("Run YouTube links Excel with C++ & tea", settings, [], local, undefined, undefined, [excel], undefined, undefined, undefined, memory);
   assert.equal(plan.steps?.[0].target, "https://www.youtube.com/results?search_query=C%2B%2B+%26+tea");
@@ -81,6 +294,8 @@ test("a portable field recipe strips app identity and binds only to a named, per
     const action = { ...route[0], label };
     assert.equal(publicFlow(masterStepsSchema.parse([{ ...task, route: [action] }])), undefined);
   }
+  // An action that holds the text it typed is no shared recipe.
+  assert.equal(publicFlow(masterStepsSchema.parse([{ ...task, route: [{ ...route[0], value: "private-marker" }] }])), undefined);
   const memory = flowLibrary(settings);
   const text = "Run Search field in Canvas with green & blue";
   const ask = (config: typeof settings, apps: typeof app[]) => resolveMasterRequest(text, config, [], local, undefined, undefined, apps, undefined, undefined, undefined, memory);
@@ -96,7 +311,7 @@ test("a learned upload-date search keeps its ordering without retaining the topi
     { kind: "browser", target: "https://www.youtube.com/results?search_query=personal-marker" },
     { kind: "exportLinks", target: excel.id, goal: "newest five", rankByDate: true, limit: 5 },
   ]);
-  learnFlow("completed", steps);
+  await learnFlow("the newest five about personal-marker", steps, settings, unasked);
   const memory = flowLibrary(settings);
   const result = await resolveMasterRequest("Run YouTube 5 newest Excel with pottery", settings, [], local, undefined, undefined, [excel], undefined, undefined, undefined, memory);
   assert.equal(result.steps?.[0].target, "https://www.youtube.com/results?search_query=pottery");

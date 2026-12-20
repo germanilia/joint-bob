@@ -390,7 +390,7 @@ test("a repeated app request binds a new value only to one saved route in that a
   assert.deepEqual((await run(saved, extra)).steps, [{ ...step, goal: extra }]);
 });
 
-test("a full saved replay with a verified input and new text still requires positive verification", async () => {
+test("a full saved replay is done on a clear yes of the decision model, and the planner looks at the window without one", async () => {
   const config = masterSettingsSchema.parse({ ...settings, decision: { provider: "jev" } });
   const input = interactionSchema.parse({ ...state, plannerKey: plannerKey(config), replayed: true,
     completed: [{ kind: "set", label: "Find", changed: true, verifiedInput: "boats" },
@@ -403,12 +403,23 @@ test("a full saved replay with a verified input and new text still requires posi
     assert.equal(JSON.parse(evidence).completed[0].verifiedInput, "boats");
     return true;
   });
-  assert.equal(result.kind, "done");
+  assert.deepEqual(result, { kind: "done", reply: "Verified the saved workflow." });
+  // Without a clear yes the route does no worse than no route: the planner goes on in the window. The decision model
+  // is asked once, and its clear no still overrules a planner that calls the goal done.
+  const press = { kind: "set", index: 0, value: "boats" };
   for (const verdict of [false, undefined]) {
-    await assert.rejects(decideInteraction(config, input, noModels.plan, undefined, async () => verdict), /verify/);
+    let asked = 0, checked = 0;
+    const check = async () => { checked++; return verdict; };
+    assert.deepEqual(await decideInteraction(config, input, async () => { asked++; return press; }, undefined, check), press);
+    assert.deepEqual([asked, checked], [1, 1]);
+    const done = decideInteraction(config, input, async () => ({ kind: "done", reply: "Found boats" }), undefined, check);
+    if (verdict === false) await assert.rejects(done, /verify/);
+    else assert.deepEqual(await done, { kind: "done", reply: "Found boats" });
+    assert.equal(checked, 2);
   }
-  // A picture does not stand in for the check: no planner looked at this replay.
-  await assert.rejects(decideInteraction(config, { ...input, image: "aGVsbG8=" }, noModels.plan, undefined, async () => undefined), /verify/);
+  // A planner that reads pictures judges the window it sees.
+  assert.deepEqual(await decideInteraction(config, { ...input, image: "aGVsbG8=" }, async () => ({ kind: "done", reply: "Found boats" }), undefined, async () => undefined),
+    { kind: "done", reply: "Found boats" });
   // As one part of a longer request the replay goes to the planner, which knows what follows.
   let planned = 0;
   const part = async () => { planned++; return { kind: "done", reply: "Found boats" }; };

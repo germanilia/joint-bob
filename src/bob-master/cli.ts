@@ -67,7 +67,8 @@ function frame(data: object, written?: () => void) {
 process.once("SIGTERM", () => stop.abort());
 
 async function run() {
-  const input = inputSchema.parse(JSON.parse(await text(process.stdin)));
+  const sent: unknown = JSON.parse(await text(process.stdin));
+  const input = inputSchema.parse(sent);
   signal = AbortSignal.any([stop.signal, AbortSignal.timeout(input.op === "plan" ? 12_000 : 25_000)]);
   if (input.op === "navigate") {
     const { navigateWindow } = await import("./window.js");
@@ -75,8 +76,15 @@ async function run() {
   }
   if (input.op === "record") {
     recordTurn(input.turn);
-    if (input.steps && masterSettings().learnFlows) learnFlow(input.turn.status, input.steps);
-    return {};
+    const settings = masterSettings();
+    // Bob learns from a request it completed. One whose words held something to mask is kept as a turn only.
+    const said = z.object({ turn: z.object({ request: z.string() }) }).parse(sent).turn.request;
+    if (input.turn.status !== "completed" || !input.steps || !settings.learnFlows || said !== input.turn.request) return {};
+    loadEnvironment();
+    // The turn is saved by now. The planning model is a service on the network: when it gives no answer, the Mac app
+    // is told why nothing was learned.
+    try { return await learnFlow(said, input.steps, settings, undefined, signal); }
+    catch (error) { return { notLearned: error instanceof Error ? error.message : String(error) }; }
   }
   const settings = masterSettings();
   if (input.op === "allowApp" && !settings.allowedApps.includes(input.text)) {

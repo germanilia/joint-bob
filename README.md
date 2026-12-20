@@ -546,7 +546,16 @@ A unique exact name can open directly. Pick from the list for partial matches or
 
 Search **Settings → Bob Master → Workflow library** by app or tag. The list also names the apps with built-in flows, and a search shows what Bob does in an app. Try **Run YouTube links Excel with glass blowing** or **Run Search field in Notes with glass blowing**. Only installed, permitted apps are eligible. Every desktop input still needs confirmation. A field template needs an unambiguous matching control.
 
-The Mac learns from completed, reusable actions. It can substitute one input into a verified sequence in the same app and recognize similar search requests. It skips failed and interrupted runs, visual clicks, keyboard submissions, ambiguous input and unsupported routes. Disable **Learn and reuse successful workflows on this Mac** to stop local learning and reuse. This leaves existing files in place.
+Bob learns flows by itself. When it completes a request that it had to work out in an app's window, the planning model names the job and says which of your words change from one such request to the next, such as the recipient and the subject in **Write a card to Dana Levi about the spring fair**. Bob keeps its way through the window, with places for those words. A later request of the same kind, however you word it, goes the same way with the new words: Jev picks the flow and reads the words, and the planning model does where Jev is not sure. The panel says which flow Bob learned, or why it kept none. A search that fills a spreadsheet is still named by code, with no model.
+
+- Learned flows stay on this Mac, encrypted, in `bob-master/flows` under the node data directory. They are never added to the repository or to a release, and never sent to another machine.
+- The words Bob typed are not kept: they become places for values. A flow ends before text Bob composed itself, before a control named after one of your words, before Bob picks something that was listed in the window, such as a message, a file or a link, and before any step that sends, deletes or pays. From there Bob works in the window, as it does for any request.
+- A learned flow holds work in windows, with the app, the menu command or the page that work starts from. A page is kept only when its address holds none of your words outside the place of a search. A request that also took a step of another kind, such as a link an app opens itself, is not kept.
+- When the window no longer matches a learned flow, Bob looks at the window and goes on from there, so a learned flow does no worse than none.
+- Nothing is learned from a failed or interrupted request, from clicks Bob made by sight, or from a request with text that Bob masks in its history, such as a password or a key.
+- A newer way to do the same job takes the place of the one Bob kept.
+
+Disable **Learn and reuse successful workflows on this Mac** to stop local learning and reuse. This leaves existing files in place.
 
 Bob Master uses the topic files, index and search code used by Teams, in a separate folder under the node data directory, `bob-master/flows`. Local steps are encrypted. The release includes generic templates in `scripts/bob-master/flows`. To regenerate them in a checkout, run `npm run build` and `node scripts/bob-master/share-flows.mjs`. The generator works from a closed list of public app and field capabilities. It never reads conversation history or local workflows. GitHub releases distribute reviewed templates. Installed nodes never upload a user's workflows.
 
