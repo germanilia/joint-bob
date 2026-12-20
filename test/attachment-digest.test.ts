@@ -1,11 +1,37 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { describeImage, fileText } from "../src/attachment-digest.js";
 import { queuedAttachments } from "../src/queued-attachments.js";
 import type { QueuedPrompt } from "../src/prompt-queue.js";
+
+test("AgentCore receives only this prompt's saved attachments before the turn starts", async () => {
+  const { root, prompt, notes, image } = await fixture();
+  try {
+    const payload = JSON.stringify({ environment: "prod", notes: "א".repeat(33_000) });
+    await writeFile(notes, payload);
+    const files = new Map<string, Buffer>();
+    const link = { async put(pairs: Array<{ local: string; remote: string }>) {
+      for (const { local, remote } of pairs) files.set(remote, await readFile(local));
+    } };
+    prompt.attachmentPaths = [image, notes];
+    const result = await queuedAttachments([root], prompt, undefined, link);
+    assert.equal(files.size, 2);
+    assert.equal(files.get(notes)?.toString(), payload);
+    assert.deepEqual(files.get(image), png);
+    assert.ok(result.text.includes(notes));
+    assert.ok(!result.text.includes(payload));
+    await assert.rejects(queuedAttachments([root], prompt, undefined, {
+      async put() { throw new Error("Transfer failed"); },
+    }), /Transfer failed/);
+    prompt.attachmentPaths = [path.join(root, "secret.txt")];
+    await assert.rejects(queuedAttachments([root], prompt, undefined, link), /path is invalid/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
 

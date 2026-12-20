@@ -1,6 +1,7 @@
-import { readFile, realpath } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileText, type ImageDescriber } from "./attachment-digest.js";
+import type { ExecutorLink } from "./agentcore/executor-link.js";
 import type { QueuedPrompt } from "./prompt-queue.js";
 
 /**
@@ -14,6 +15,7 @@ async function storedAttachment(folders: string[], name: string): Promise<string
   for (const folder of folders) {
     try {
       const root = await realpath(path.join(folder, ".joint-bob-attachments"));
+      if (root !== path.join(await realpath(folder), ".joint-bob-attachments")) throw new Error("Queued attachment directory is a link");
       const local = await realpath(path.join(root, name));
       if (path.dirname(local) !== root) throw new Error("Queued attachment escapes attachment directory");
       return local;
@@ -32,7 +34,7 @@ async function storedAttachment(folders: string[], name: string): Promise<string
  * the paths stay in the prompt for an agent that needs the original. `folders` are
  * searched in order: the conversation's folder first, then the project folder.
  */
-export async function queuedAttachments(folders: string[], prompt: QueuedPrompt, describe?: ImageDescriber) {
+export async function queuedAttachments(folders: string[], prompt: QueuedPrompt, describe?: ImageDescriber, link?: Pick<ExecutorLink, "put">) {
   let text = prompt.promptText;
   const localPaths = new Map<string, string>();
   for (const original of prompt.attachmentPaths) {
@@ -40,6 +42,14 @@ export async function queuedAttachments(folders: string[], prompt: QueuedPrompt,
     const local = await storedAttachment(folders, path.basename(original));
     localPaths.set(original, local);
     text = text.replaceAll(original, local);
+  }
+  // The initial AgentCore worktree upload happens before chat saves prompt files.
+  if (link && localPaths.size) {
+    const paths = [...new Set(localPaths.values())];
+    for (const file of paths) {
+      if (!(await stat(file)).isFile()) throw new Error("Expected an attachment file");
+    }
+    await link.put(paths.map(file => ({ local: file, remote: file })));
   }
   const images = await Promise.all(prompt.images.map(async (image) => {
     const local = localPaths.get(image.path);

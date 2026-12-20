@@ -138,6 +138,31 @@ test("files go to the executor and only the changes come back, never outside the
   } finally { link.close(); executor.stop(); rmSync(root, { recursive: true, force: true }); }
 });
 
+test("AgentCore receives the complete webhook file queued after the initial upload", async () => {
+  const { queuedAttachments } = await import("../src/queued-attachments.js");
+  const { realpathSync } = await import("node:fs");
+  const executor = await startExecutor({ shared: false });
+  const link = new ExecutorLink("late-webhook", directTarget(executor.url));
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "jb-agentcore-webhook-")));
+  try {
+    const local = path.join(root, "local"), remote = path.join(root, "remote");
+    mkdirSync(local);
+    await link.connect();
+    await link.put([{ local, remote }]);
+    const name = ".joint-bob-attachments/webhook-payload.txt";
+    const file = path.join(local, name);
+    const body = JSON.stringify({ notes: "release / שלום\n".repeat(5000) });
+    mkdirSync(path.dirname(file));
+    writeFileSync(file, body);
+    assert.equal(existsSync(path.join(remote, name)), false);
+    const prompt = { promptText: file, attachmentPaths: [file], images: [] } as unknown as import("../src/prompt-queue.js").QueuedPrompt;
+    await queuedAttachments([local], prompt, undefined, {
+      put: pairs => link.put(pairs.map(pair => ({ local: pair.local, remote: path.join(remote, path.relative(local, pair.remote)) }))),
+    });
+    assert.equal(readFileSync(path.join(remote, name), "utf8"), body);
+  } finally { link.close(); executor.stop(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test("AgentCore runs an automation tool with the accepted file and skill outside the checkout", async () => {
   const { getClusterNode } = await import("../src/cluster.js");
   const { clusterV2Database } = await import("../src/cluster-v2-store.js");

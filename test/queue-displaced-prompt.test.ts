@@ -19,7 +19,7 @@ function fixture(promptError: string, otherTurnRunning: boolean) {
     prompt: async () => { throw new Error(promptError); },
   };
   const connection = { project: { id: "project" }, conversationId: "conversation", engine: "claude", cwd: "/synthetic", shared: { session, turnInFlight: 0 } };
-  const queued = { id: "queued", revision: 1, promptText: "next message", messageText: "next message", settings: null };
+  const queued = { id: "queued", revision: 1, promptText: "next message", messageText: "next message", attachmentPaths: [], settings: null };
   const stubs: Record<string, unknown> = {
     exports: {}, PoolAttemptFailure, retryDelivery: async (_id: string, _automation: boolean, _team: boolean, run: () => Promise<void>) => run(), fixedPrompt: session.prompt, reliabilityDatabase:()=>({prepare:()=>({run:()=>{}})}), drainStops:new Map(), turnAttempts:()=>[],
     ensureCurrentSession: async () => {}, actingAccount: () => undefined, markHarnessInput: () => {},
