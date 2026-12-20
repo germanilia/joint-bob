@@ -34,6 +34,11 @@ struct Step: Codable, Equatable {
     var irreversible: Bool? = nil
     // The control is on a web page where an order is placed or paid for.
     var paying: Bool? = nil
+    // A built-in flow's menu command: the other paths it may have, and whether it works with the app behind others.
+    var options: [String]? = nil
+    var stay: Bool? = nil
+    // A built-in flow presses Return after the text it typed into a search field.
+    var submit: Bool? = nil
 
     static let visibleOutlook = Step(kind: "visibleInbox", target: "outlook", control: nil, value: nil, ifMissing: nil)
 
@@ -164,6 +169,17 @@ struct Step: Codable, Equatable {
     // A menu command's own name, without the menus it sits in. Short enough to say aloud.
     var commandName: String { (control ?? "").components(separatedBy: " → ").last! }
 
+    // The apps' own links a built-in flow may open.
+    static let linkSchemes = ["spotify", "zoommtg", "msteams", "maps", "dict"]
+
+    // A shortcut the way the menus show it: "cmd+shift+p" is ⇧⌘P.
+    static func shortcutName(_ chord: String) -> String {
+        let held = ["ctrl": "⌃", "opt": "⌥", "shift": "⇧", "cmd": "⌘"]
+        let parts = chord.split(separator: "+").map(String.init), key = parts.last ?? ""
+        let shown = Shortcut.signs[key].map(String.init) ?? (key.count == 1 ? key.uppercased() : key.capitalized)
+        return ["ctrl", "opt", "shift", "cmd"].filter(parts.dropLast().contains).compactMap { held[$0] }.joined() + shown
+    }
+
     // Reading mail can be allowed for good, and so can sending, deleting and replacing a text. Spending money asks
     // every time, and so does an action with no name to go by, such as an unnamed button the planner marked.
     var canRememberApproval: Bool {
@@ -235,7 +251,7 @@ struct Step: Codable, Equatable {
 
     // Whether the step works inside a window, where the person's mouse would get in its way.
     var usesWindow: Bool {
-        !(["open", "bob", "shortcut", "inbox", "menu", "scroll"] + Self.macActions).contains(kind) && (kind != "browser" || goal != nil)
+        !(["open", "bob", "shortcut", "inbox", "menu", "scroll", "keys", "link", "media"] + Self.macActions).contains(kind) && (kind != "browser" || goal != nil)
     }
 
     // The browser a page step opens in, by its identifier: the one it names or found the page in, else the one this
@@ -287,6 +303,13 @@ struct Step: Codable, Equatable {
         if kind == "hide" { return "Hiding \(target)…" }
         let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target)?.deletingPathExtension().lastPathComponent ?? target
         if kind == "menu" { return "Choosing \(control ?? "a menu command") in \(app)…" }
+        if kind == "keys" { return "Pressing \(Self.shortcutName(value ?? "")) in \(app)…" }
+        if kind == "type" { return "Typing in \(app)…" }
+        if kind == "link" { return "Opening it in \(app)…" }
+        if kind == "media" {
+            return ["play": "Starting playback…", "pause": "Pausing…", "next": "Skipping to the next track…",
+                    "previous": "Going back a track…"][value ?? ""] ?? "Pressing play or pause…"
+        }
         if kind == "scroll" { return "Scrolling in \(app)…" }
         return "Running action in \(target)…"
     }
@@ -327,6 +350,13 @@ struct SavedApprovals {
 // The app gave no answer to an accessibility request. An app that is busy answers again a moment later.
 struct AppUnreadable: LocalizedError {
     var errorDescription: String? { "Could not verify the app’s accessibility state. No further action was taken." }
+}
+
+// The app does not offer what a built-in flow uses: the command is not in its menus, or no field took the keyboard
+// focus. Nothing was changed, so Bob can go on in the app's own window.
+struct FlowUnavailable: LocalizedError {
+    let why: String
+    var errorDescription: String? { why }
 }
 
 struct PasswordRequired: Error {
@@ -505,6 +535,14 @@ struct PasswordRequired: Error {
             return try await accessibility(step, approve: approve)
         case "menu":
             return try await chooseMenu(step, approve: approve)
+        case "keys":
+            return try await pressKeys(step.value ?? "", in: try await ready(step.target))
+        case "type":
+            return try await typeInField(step, approve: approve)
+        case "link":
+            return try await openLink(step)
+        case "media":
+            return try Self.pressMedia(step.value ?? "")
         case "scroll":
             return try await scroll(step)
         default:

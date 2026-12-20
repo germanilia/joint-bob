@@ -1,3 +1,4 @@
+import { appAliases, prepareAppFlows } from "./app-flows.js";
 import { flowLibrary, learnFlow } from "./flows.js";
 import { historyTurn, recordTurn } from "./history.js";
 import { text } from "node:stream/consumers";
@@ -33,7 +34,8 @@ const inputSchema = z.discriminatedUnion("op", [
     probe: z.boolean().optional(), menu: menuSchema.optional(), front: appLabel.optional(), ahead: z.boolean().optional(),
     rest: z.string().trim().min(1).max(600).optional(),
     named: z.array(appLabel).max(40).optional(), systemApps: z.array(z.strictObject({ name: appLabel, id: bundleId.optional() })).max(200).optional(),
-    open: desktopAppsSchema.optional(), browser: bundleId.optional(), site: z.string().regex(/^[A-Za-z0-9.-]{1,253}$/).optional() }),
+    open: desktopAppsSchema.optional(), browser: bundleId.optional(), site: z.string().regex(/^[A-Za-z0-9.-]{1,253}$/).optional(),
+    have: z.array(z.strictObject({ id: bundleId, name: appLabel })).max(200).optional(), bobPage: z.boolean().optional() }),
   z.strictObject({ op: z.literal("remember"), text: z.string().trim().min(1).max(160), steps: masterStepsSchema }),
 ]);
 
@@ -55,6 +57,8 @@ if (process.argv.includes("--warm")) void warm().catch(() => undefined);
 const stop = new AbortController();
 const streamFlag = process.argv.indexOf("--stream");
 const streamId = streamFlag < 0 ? undefined : z.uuid().parse(process.argv[streamFlag + 1]);
+// The Mac app starts this process ahead of its request. Reading the built-in flows now takes that off the request.
+if (streamId) prepareAppFlows();
 let signal = stop.signal;
 function frame(data: object, written?: () => void) {
   const json = JSON.stringify(data);
@@ -85,7 +89,9 @@ async function run() {
     planner: settings.planner.model ? settings.planner.provider + " · " + settings.planner.model : undefined,
     verifier: settings.decision.provider === "local" ? undefined : [settings.decision.provider, settings.decision.model].filter(Boolean).join(" · "),
     // Only Jev reads pictures to find a place in them. A Realtime planner reads a picture of the window with each decision.
-    jev, sight: jev && settings.sight, pictures: settings.planner.provider === "openai-realtime", plannerKey: plannerKey(settings) };
+    jev, sight: jev && settings.sight, pictures: settings.planner.provider === "openai-realtime", plannerKey: plannerKey(settings),
+    // The apps that have built-in flows. The Mac app says which of them it has.
+    flowApps: Object.keys(appAliases()) };
   if (input.op === "config" || input.op === "allowApp") return { config };
   if (input.op === "remember") {
     saveMasterSettings(rememberMasterWorkflow(settings, input.text, input.steps));
@@ -126,7 +132,7 @@ async function run() {
     return { place };
   }
   const route: string[] = [];
-  const mac = { front: input.front, named: input.named, systemApps: input.systemApps, open: input.open, browser: input.browser, site: input.site, ahead: input.ahead, rules: input.probe && !input.ahead };
+  const mac = { front: input.front, named: input.named, systemApps: input.systemApps, open: input.open, browser: input.browser, site: input.site, have: input.have, bobPage: input.bobPage, ahead: input.ahead, rules: input.probe && !input.ahead };
   // A probe asks while the person may still be speaking. The built-in rules answer it, and Jev when the probe is one
   // that can wait a moment, so it never waits for a language model.
   if (input.probe) {

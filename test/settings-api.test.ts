@@ -50,7 +50,8 @@ test("settings API persists runtime choices without returning secrets", async ()
     assert.equal(flows.headers.get("cache-control"), "no-store");
     const library = (await flows.json()).flows;
     assert.ok(library.some((item: {title: string}) => item.title === "Run YouTube links Excel with <topic>"));
-    assert.ok(library.every((item: {source: string}) => item.source === "Shared"));
+    assert.ok(library.some((item: {title: string; source: string}) => item.source === "Built in" && item.title.startsWith("YouTube · ")));
+    assert.ok(library.every((item: {source: string}) => ["Shared", "Built in"].includes(item.source)));
     assert.doesNotMatch(JSON.stringify(library), /route|goal|steps|https:/);
     const initialSettings = await (await fetch(`${node.baseUrl}/api/settings`, { headers })).json();
     assert.equal(initialSettings.strictResourceIsolation, true);

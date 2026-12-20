@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.386.0 — 2026-12-20
+
+- Bob Master comes with built-in flows for more than 90 apps and websites, about 1,600 in all: Spotify, Apple Music, Excel, Word, PowerPoint, Outlook, Apple Mail, Gmail, Teams, Zoom, Slack, WhatsApp, Photos, Finder, Safari, Chrome, Bambu Studio, Onshape, Tinkercad, Joint Bob itself and more. A flow is something the app already offers: a menu command, a shortcut, a search typed into the app’s own search field, a link the app opens, or a page of a website. A request that matches one runs at once, without a model: **Play Miles Davis on Spotify**, **New sheet** with Excel in front, **Mute me** with Zoom in front, **Show the costs**. With Jev as the decision provider, other wordings find the same flows. When the app has no such command at that moment, Bob works in the window as before.
+- A switch goes the way you say. For **Mute me**, **Hide the sidebar** or **Turn off shuffle**, Bob Master uses only a command the app titles for that way, such as **Mute Audio** or **Hide Sidebar**. Where an app has one command or one shortcut for both ways, Bob looks at the window first, which takes longer, so that **Mute me** never unmutes. **Toggle the sidebar** turns it over.
+- No built-in flow sends, deletes or buys. Those stay with the work in the window and the questions it asks.
+- **Play**, **Pause** and **Next song** press the Mac’s media keys and reach whatever is playing. **Open settings** with an app in front opens that app’s own settings.
+- **Settings → Bob Master → Workflow library** names the apps with built-in flows, and a search shows what Bob does in an app. Each app is one topic file in `scripts/bob-master/flows/apps`.
+
 ## 2.385.0 — 2026-12-20
 
 - Bob Master keeps the conversation. With Jev as the decision provider, words that correct, complete or answer the request before them are worked on together with that request, in the app or on the page it was about: after **Send an email to Dana**, **you misspelled it, try searching just for Dana** corrects the recipient and is no web search. A request that failed stays in the conversation with what Bob had done and why it stopped. The last four requests are kept until you stop Bob or quit it.

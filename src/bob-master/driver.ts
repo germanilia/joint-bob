@@ -106,6 +106,7 @@ function actionSteps(action: Action, read: Reading, request: string, app: string
     if (percent === undefined || others.length || percent > 100 || !Number.isInteger(percent)) return { why: "The request gives no single volume level" };
     return { steps: [{ kind: "volume", target: "output", value: String(percent) }], did: did({ percent: String(percent) }), app };
   }
+  if (group === "media") return { steps: [{ kind: "media", target: "playback", value: name as Extract<Step, { kind: "media" }>["value"] }], did: did({}), app };
   if (group === "app") {
     const picked = sure<App>(choice(read, "app"));
     if (!picked) return { why: "Jev is not sure which app" };
@@ -192,7 +193,6 @@ function decide(read: Reading, request: string, done: string[], app: string): Ve
   }
   const refusal = refusals[family];
   if (refusal) return about.confidence >= thresholds.refuse ? { reply: refusal } : { why: "Jev is not sure what the next step is about" };
-  if (family === "media") return { why: "Bob has no standard action for playback or screenshots" };
   return standardSteps(family, read, request, app);
 }
 

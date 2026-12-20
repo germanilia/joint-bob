@@ -401,7 +401,7 @@ struct StoppedWork {
     // Check the whole plan before launching a search. A previous release's grant can be stale.
     func prepareAccess(_ steps: [Step], trusted: () -> Bool = AXIsProcessTrusted) async throws {
         guard steps.contains(where: {
-            ["exportLinks", "inspect", "visibleInbox", "press", "set", "expect", "menu", "scroll", "window"].contains($0.kind) ||
+            ["exportLinks", "inspect", "visibleInbox", "press", "set", "expect", "menu", "keys", "type", "media", "scroll", "window"].contains($0.kind) ||
             ($0.kind == "browser" && $0.goal != nil)
         }) else { return }
         try await checkpoint(false)
@@ -564,8 +564,22 @@ struct StoppedWork {
             // Sending, deleting and buying that the request asks for in its own words get one question, before Bob
             // starts. Nothing of that kind then asks in the middle of the work.
             let kinds = Step.asked(in: asked)
-            if !kinds.isEmpty, steps.contains(where: { ["operate", "menu", "exportLinks"].contains($0.kind) }) {
+            // A built-in flow sends, deletes and buys nothing, so it starts without the question. Work in a window and
+            // a command the person named can do any of the three.
+            let commits = steps.contains { ["operate", "exportLinks"].contains($0.kind) || ($0.kind == "menu" && response.flow == nil) }
+            if !kinds.isEmpty, commits {
                 guard await approve(Step.allowing(kinds, request: asked)) else { throw CancellationError() }
+            }
+            // The app does not offer what a built-in flow uses, and nothing was changed: Bob does the request in the
+            // app's window, as it would without the flow. The question comes before that work starts.
+            func inWindowInstead(_ missing: FlowUnavailable) async throws -> (String, Step) {
+                guard let task = response.fallback, response.config?.planner != nil else { throw missing }
+                if !kinds.isEmpty, !commits {
+                    guard await approve(Step.allowing(kinds, request: asked)) else { throw CancellationError() }
+                }
+                status = task.progress
+                inWindow = true
+                return try await workInside(task, then: [])
             }
             for (index, step) in steps.enumerated().dropFirst(issued.count) {
                 try Task.checkCancellation()
@@ -578,7 +592,8 @@ struct StoppedWork {
                 entry.actions.append(step.progress)
                 if ["readWindow", "inbox"].contains(step.kind) { privateOutput = true }
                 status = steps.count > 1 ? "\(index + 1) of \(steps.count) · \(step.progress)" : step.progress
-                let began = Date(), said = lines.count
+                var began = Date(), doneInstead = false
+                let said = lines.count
                 doing = ("step", step.progress, began)
                 inWindow = step.usesWindow
                 if step.kind == "exportLinks" {
@@ -618,8 +633,18 @@ struct StoppedWork {
                     lines.append(reply)
                 } else {
                     var actual = step
-                    lines.append(try await desktop.execute(step, after: index > 0 ? steps[index - 1] : nil,
-                                                           reused: { actual.browser = $0 }, approve: approve))
+                    do {
+                        lines.append(try await desktop.execute(step, after: index > 0 ? steps[index - 1] : nil,
+                                                               reused: { actual.browser = $0 }, approve: approve))
+                    } catch let missing as FlowUnavailable {
+                        flow.note("step", step.progress, detail: missing.why + " Bob works in the window instead.", since: began, failed: true)
+                        began = Date()
+                        let (reply, learned) = try await inWindowInstead(missing)
+                        // The work in the window covers the rest of the flow too.
+                        steps = Array(steps[..<index]) + [learned]
+                        lines.append(reply)
+                        doneInstead = true
+                    }
                     if step.kind == "browser" {
                         try Task.checkCancellation()
                         pageBrowser = actual.opensIn
@@ -638,15 +663,16 @@ struct StoppedWork {
                 }
                 try await checkpoint(false)
                 result = done()
-                flow.note("step", step.progress, detail: privateOutput ? nil : lines[said...].joined(separator: "\n"), since: began)
+                flow.note("step", steps[min(index, steps.count - 1)].progress, detail: privateOutput ? nil : lines[said...].joined(separator: "\n"), since: began)
                 doing = nil
                 inWindow = false
+                if doneInstead { break }
             }
             try Task.checkCancellation()
             result = done()
             if let last = steps.last {
                 lastRun = last.kind == "exportLinks" && steps.first?.kind != "browser" ? [] : steps
-                lastApp = ["operate", "menu", "scroll"].contains(last.kind) ? last.target : nil
+                lastApp = ["operate", "menu", "keys", "type", "link", "scroll"].contains(last.kind) ? last.target : nil
                 if last.kind != "exportLinks" && last.kind != "browser" { lastBrowser = nil }
                 if lastBrowser == nil { pageLinks.removeAll() }
             }
@@ -1294,18 +1320,22 @@ struct StoppedWork {
         request.named = named
         request.systemApps = SystemApp.all
         request.open = open
+        request.have = DesktopApp.known(config)
         request.browser = workingBrowser(text)
-        request.site = request.browser.flatMap(siteInFront)
+        // The website of the page in front. Jev and the planning model use it to tell a request for that website from
+        // one for the web or for another app. Joint Bob's own page is no website to work in: Bob finds its way there
+        // by itself.
+        if let page = request.browser.flatMap(pageInFront) {
+            if page.host != bobURL.host { request.site = Desktop.site(page) }
+            else if page.port == bobURL.port { request.bobPage = true }
+        }
         return request
     }
 
-    // The website of the page in front, when that page is in the browser Bob works in. Jev and the planning model use
-    // it to tell a request for that website from one for the web or for another app. Joint Bob's own page is left
-    // out: Bob finds its way there by itself.
-    private func siteInFront(_ browser: String) -> String? {
-        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.menuBarOwningApplication, app.bundleIdentifier == browser,
-              let address = (try? desktop(config).frontTab(of: app))?.address, address.host != bobURL.host else { return nil }
-        return Desktop.site(address)
+    // The address of the page in front, when that page is in the browser Bob works in.
+    private func pageInFront(_ browser: String) -> URL? {
+        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.menuBarOwningApplication, app.bundleIdentifier == browser else { return nil }
+        return (try? desktop(config).frontTab(of: app))?.address
     }
 
     // The browser a web page of this request is in: the one the words name, the one the person works in, the one Bob
@@ -2722,6 +2752,27 @@ struct StoppedWork {
         // Scrolling never asks. A menu command the person named asks only when it sends, deletes or buys.
         let scrolling = Step(kind: "scroll", target: "com.test", control: nil, value: "down", ifMissing: nil)
         precondition(!scrolling.asksFirst && !scrolling.usesWindow && !scrolling.repeatable, "Scrolling asked or ran ahead of the pause")
+        // What a built-in flow does in an app asks nothing, leaves the mouse to the person and waits for the whole request.
+        func flowStep(_ kind: String, _ value: String?) -> Step { Step(kind: kind, target: "com.test", control: "Edit → Find", value: value, ifMissing: nil) }
+        for step in [flowStep("keys", "cmd+shift+p"), flowStep("type", "tulips"), flowStep("link", "spotify:search:tulips"), flowStep("media", "pause")] {
+            precondition(!step.asksFirst && !step.startsEarly && !step.repeatable, step.summary + " asked or ran ahead of the request")
+        }
+        precondition(!flowStep("keys", "cmd+k").usesWindow && !flowStep("media", "next").usesWindow && flowStep("type", "tulips").usesWindow)
+        // A shortcut holds Command or Control, so it is a command wherever the keyboard focus is and never text.
+        precondition(Shortcut.keys("cmd+shift+p")?.flags == [.maskCommand, .maskShift] && Shortcut.keys("ctrl+tab")?.code == 48)
+        precondition(Shortcut.keys("cmd+left")?.code == 123 && Shortcut.keys("cmd+comma") != nil && Shortcut.keys("cmd+f5")?.code == 96)
+        for chord in ["p", "shift+p", "opt+a", "cmd+return", "cmd+delete", "cmd+", "cmd+pp", "hyper+p", ""] {
+            precondition(Shortcut.keys(chord) == nil, chord + " was taken for a shortcut")
+        }
+        precondition(Step.shortcutName("cmd+shift+p") == "⇧⌘P" && Step.shortcutName("ctrl+opt+comma") == "⌃⌥," && Step.shortcutName("cmd+left") == "⌘Left")
+        // A flow names a command the way it is said. Some apps put an invisible mark before a title.
+        precondition(Desktop.plainTitle("\u{200E}Settings…") == "Settings" && Desktop.plainTitle("Print...") == "Print" && Desktop.plainTitle("Zoom In") == "Zoom In" && Desktop.plainTitle("Writer’s Thesaurus") == "Writer's Thesaurus")
+        // One key both plays and pauses: "pause" presses it only while sound plays, "play" only while none does.
+        precondition(Desktop.mediaPress("pause", playing: false)?.key == nil && Desktop.mediaPress("pause", playing: true)?.key == 16)
+        precondition(Desktop.mediaPress("play", playing: true)?.key == nil && Desktop.mediaPress("play", playing: false)?.key == 16)
+        precondition(Desktop.mediaPress("pause", playing: nil)?.key == 16 && Desktop.mediaPress("toggle", playing: true)?.key == 16)
+        precondition(Desktop.mediaPress("next", playing: nil)?.key == 17 && Desktop.mediaPress("previous", playing: nil)?.key == 18)
+        precondition(Desktop.mediaPress("louder", playing: nil) == nil)
         // The standard Mac actions never ask and start as soon as they are decided. Only the ones that change nothing
         // a second time start before the pause is over.
         func mac(_ kind: String, _ value: String? = nil) -> Step { Step(kind: kind, target: "front", control: nil, value: value, ifMissing: nil) }

@@ -1,0 +1,47 @@
+---
+name: photos
+description: Photos — albums, smart albums, folders, import, export, slideshow, edit tools, rotate, favorite, info, keywords, search, sidebar, zoom
+---
+
+{
+  "app": "Photos",
+  "ids": ["com.apple.Photos"],
+  "names": ["apple photos", "photos app"],
+  "everyday": true,
+  "flows": [
+    {"id": "new-smart-album", "say": "Start a new smart album", "phrases": ["(new|create|make|add|start) [new] smart album"], "steps": [{"menu": ["File → New Smart Album…"], "keys": "cmd+opt+n"}]},
+    {"id": "new-album", "say": "Start a new album", "phrases": ["(new|create|make|add|start) [new|blank] album", "(new|create|make) album (with|from) (selection|these|selected (pictures|items))"], "steps": [{"menu": ["File → New Album", "File → New Album with Selection"], "keys": "cmd+n"}]},
+    {"id": "new-folder", "say": "Start a new folder for albums", "phrases": ["(new|create|make|add) [new] folder [for albums]", "(new|create|make|add) [new] album folder"], "steps": [{"menu": ["File → New Folder"], "keys": "cmd+shift+n"}]},
+    {"id": "import", "say": "Open the import window to bring photos in", "phrases": ["import [pictures|pics|images|videos|files]", "(add|bring in) (pictures|pics|images|videos) from (computer|mac|disk|folder|files)", "(open|show) import [window|dialog]"], "steps": [{"menu": ["File → Import…"], "keys": "cmd+shift+i"}]},
+    {"id": "export-original", "say": "Export the selected photos as unmodified originals", "phrases": ["export [unmodified|unedited] originals", "export [unmodified|unedited] original [photo|file|files]", "export photo as original"], "steps": [{"menu": ["File → Export → Export Unmodified Original…", "File → Export → Export Unmodified Originals…"], "keys": "cmd+opt+e"}]},
+    {"id": "export-slideshow", "say": "Export the slideshow as a movie", "phrases": ["export slideshow", "save slideshow as (movie|video)"], "steps": [{"menu": ["File → Export → Export Slideshow…"]}]},
+    {"id": "export", "say": "Export the selected photos", "phrases": ["export [selected] (photo|picture|pictures|pics|images|it|them|selection)", "export", "save (photo|picture|pictures|it|them) to (disk|folder|desktop|finder)"], "steps": [{"menu": ["File → Export → Export Photos…", "File → Export → Export 1 Photo…"], "keys": "cmd+shift+e"}]},
+    {"id": "slideshow", "say": "Play a slideshow of the selected photos", "phrases": ["(play|start|show|run) [photo] slideshow", "slideshow", "(play|show) pictures as slideshow"], "steps": [{"menu": ["File → Play Slideshow"]}]},
+    {"id": "edit-tools", "say": "Show or hide the editing tools for the photo", "phrases": ["(edit|retouch) [this|that] (photo|picture|image|pic)", "(show|hide|open|close|toggle) edit (tools|mode)", "(enter|exit|leave|turn on|turn off) edit mode", "(start|stop) editing"], "steps": [{"menu": ["Image → Show Edit Tools", "Image → Hide Edit Tools", "Image → Show/Hide Edit Tools"]}]},
+    {"id": "rotate-left", "say": "Rotate the photo counterclockwise", "phrases": ["rotate [it|photo|picture|image|pic] (counterclockwise|anticlockwise|counter clockwise|left|to left)", "rotate [it|photo|picture|image|pic]", "turn [it|photo|picture|image|pic] (counterclockwise|anticlockwise|left|to left)"], "steps": [{"menu": ["Image → Rotate Counterclockwise"], "keys": "cmd+r"}]},
+    {"id": "rotate-right", "say": "Rotate the photo clockwise", "phrases": ["rotate [it|photo|picture|image|pic] (clockwise|right|to right)", "turn [it|photo|picture|image|pic] (clockwise|right|to right)"], "steps": [{"menu": ["Image → Rotate Clockwise"], "keys": "cmd+opt+r"}]},
+    {"id": "flip-horizontal", "say": "Flip the photo horizontally", "phrases": ["flip [it|photo|picture|image|pic] [horizontally|horizontal|left to right|sideways]", "mirror [it|photo|picture|image|pic]"], "steps": [{"menu": ["Image → Flip Horizontal"]}]},
+    {"id": "flip-vertical", "say": "Flip the photo vertically", "phrases": ["flip [it|photo|picture|image|pic] (vertically|vertical|upside down)", "turn [it|photo|picture|image|pic] upside down"], "steps": [{"menu": ["Image → Flip Vertical"]}]},
+    {"id": "enhance", "say": "Auto enhance the photo", "phrases": ["[auto] enhance [it|photo|picture|image|pic]", "(make|fix) [it|photo|picture|image|pic] (better|look better) automatically", "auto fix [it|photo|picture|image|pic]"], "steps": [{"menu": ["Image → Auto Enhance"], "keys": "cmd+e"}]},
+    {"id": "copy-edits", "say": "Copy the edits made to this photo", "phrases": ["copy [photo] (edits|adjustments)"], "steps": [{"menu": ["Image → Copy Edits"], "keys": "cmd+shift+c"}]},
+    {"id": "paste-edits", "say": "Paste the copied edits onto the selected photos", "phrases": ["paste [photo] (edits|adjustments)", "apply [same|copied] (edits|adjustments)"], "steps": [{"menu": ["Image → Paste Edits"], "keys": "cmd+shift+v"}]},
+    {"id": "favorite", "say": "Mark or unmark the photo as a favorite", "phrases": ["(favorite|unfavorite|heart|like|love) [it|this|that|photo|picture|image|pic|pictures|them]", "(mark|add) [it|this|that|photo|picture|image|pic|pictures|them] (as favorite|to favorites)", "make [it|this|that|photo|picture|image|pic] favorite"], "steps": [{"menu": ["Image → Favorite Photo", "Image → Unfavorite Photo", "Image → Favorite", "Image → Unfavorite", "Image → Favorite 1 Photo", "Image → Unfavorite 1 Photo"]}]},
+    {"id": "duplicate", "say": "Duplicate the selected photo", "phrases": ["duplicate [it|this|that|photo|picture|image|pic|pictures|them]", "(make|create) copy of [it|this|that|photo|picture|image|pic]"], "steps": [{"menu": ["Image → Duplicate 1 Photo", "Image → Duplicate", "Image → Duplicate Photo"], "keys": "cmd+d"}]},
+    {"id": "info", "say": "Show the info window for the photo", "phrases": ["(show|open|get|display) [photo|picture|image] (info|information|details|metadata)", "(info|information|details) [about|for|on] [it|this|that|photo|picture|image|pic]", "get info"], "steps": [{"menu": ["Window → Info"], "keys": "cmd+i"}]},
+    {"id": "keywords", "say": "Open the keyword manager", "phrases": ["(open|show|manage|edit) keyword[s] [manager|window]", "keyword manager", "(open|show) tags"], "steps": [{"menu": ["Window → Keyword Manager"], "keys": "cmd+k"}]},
+    {"id": "show-titles", "say": "Show or hide photo titles in the grid", "phrases": ["(show|hide|toggle) [photo] titles"], "steps": [{"menu": ["View → Metadata → Titles"], "keys": "cmd+shift+t"}]},
+    {"id": "show-hidden", "say": "Show the Hidden album", "phrases": ["(show|open|go to|unhide) hidden [photo] album", "(show|see) hidden pictures"], "steps": [{"menu": ["View → Show Hidden Photo Album"], "else": "The Hidden album is already showing in Photos."}]},
+    {"id": "hide-hidden", "say": "Hide the Hidden album", "phrases": ["hide hidden [photo] album", "(stop showing|hide) hidden pictures"], "steps": [{"menu": ["View → Hide Hidden Photo Album"], "else": "The Hidden album is already hidden in Photos."}]},
+    {"id": "show-sidebar", "say": "Show the sidebar", "phrases": ["(show|open|bring back) sidebar"], "steps": [{"menu": ["View → Show Sidebar"], "else": "The sidebar is already showing in Photos."}]},
+    {"id": "hide-sidebar", "say": "Hide the sidebar", "phrases": ["(hide|close) sidebar"], "steps": [{"menu": ["View → Hide Sidebar"], "else": "The sidebar is already hidden in Photos."}]},
+    {"id": "toggle-sidebar", "say": "Show or hide the sidebar", "phrases": ["toggle sidebar", "sidebar"], "steps": [{"menu": ["View → Show Sidebar", "View → Hide Sidebar"], "keys": "cmd+ctrl+s"}]},
+    {"id": "zoom-in", "say": "Zoom in on the photos", "phrases": ["zoom in", "(bigger|larger) (thumbnails|pictures)", "make (thumbnails|pictures) (bigger|larger)"], "steps": [{"menu": ["View → Zoom In"]}]},
+    {"id": "zoom-out", "say": "Zoom out from the photos", "phrases": ["zoom out", "smaller (thumbnails|pictures)", "make (thumbnails|pictures) smaller", "(show|see) more pictures"], "steps": [{"menu": ["View → Zoom Out"]}]},
+    {"id": "fullscreen", "say": "Enter full screen", "phrases": ["(enter|go|switch to|go to) full screen", "full screen [mode]", "make it full screen"], "steps": [{"menu": ["View → Enter Full Screen"], "keys": "cmd+ctrl+f", "else": "Photos is already in full screen."}]},
+    {"id": "exit-fullscreen", "say": "Leave full screen", "phrases": ["(exit|leave|quit|close) full screen [mode]"], "steps": [{"menu": ["View → Exit Full Screen"], "else": "Photos is not in full screen."}]},
+    {"id": "print", "say": "Open the print dialog for the selected photos", "phrases": ["print [it|this|that|photo|picture|pictures|image|images|them|selection]"], "steps": [{"menu": ["File → Print…"], "keys": "cmd+p"}]},
+    {"id": "settings", "say": "Open the settings of Photos", "phrases": ["[open|show|go to] (settings|preferences)"], "steps": [{"menu": ["Photos → Settings…", "Photos → Preferences…"], "keys": "cmd+comma"}]},
+    {"id": "search-box", "say": "Go to the search field", "phrases": ["search", "(open|show|go to) search [box|field|bar]"], "steps": [{"menu": ["Edit → Find"], "keys": "cmd+f"}]},
+    {"id": "search", "say": "Search the photo library", "ask": {"input": "Which words from `request` are the thing to search for in the photos (a place, person, thing or date), complete and with no extra words?"}, "phrases": ["(search|look) [for] {input}", "find [me] [pictures|pics] [of] {input}", "(show|show me) (pictures|pics) (of|from|with) {input}"], "steps": [{"type": "{{input}}", "via": ["Edit → Find"], "submit": true}]}
+  ]
+}

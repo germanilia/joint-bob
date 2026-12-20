@@ -55,7 +55,8 @@ const windowPlaces = {
 export const windowValues = [...Object.keys(windowPlaces), "minimize", "restore", "fullscreen", "exit-fullscreen", "close"] as const;
 
 // What a step can be about. Jev first picks one of these, and in the same call picks within each, so every list stays short.
-// Bob has no standard action for `system` and `media`: naming them keeps such a request from landing on a near miss.
+// Bob has no standard action for `system` and none for a screenshot: naming them keeps such a request from landing on a
+// near miss.
 export const families = {
   app: "Open an app, bring an app to the front, hide an app, or quit an app.",
   window: "Change the window itself: move it, resize it, snap it to a side or a corner, minimize it, make it fill the screen, go full screen, or close it.",
@@ -99,6 +100,14 @@ export const actions: Action[] = [
   { id: "folder.open", family: "folder", say: "Open one of the person's folders in Finder", slots: ["folder"], did: "Opened the {{folder}} folder in Finder" },
   { id: "web.open", family: "web", say: "Open a website in the browser", slots: ["site"], did: "Opened the website {{site}} in the browser" },
   { id: "web.search", family: "web", say: "Search a website or the web for something", slots: ["site", "query"], did: "Searched {{site}} for “{{query}}”" },
+  // The keys every Mac keyboard has for what is playing, whichever app plays it.
+  // One key both plays and pauses, so the Mac presses it for "pause" only while sound is playing and for "play" only
+  // while none is.
+  { id: "media.play", family: "media", say: "Start the music or video, or resume what was paused", did: "Pressed play: the music or video is playing" },
+  { id: "media.pause", family: "media", say: "Pause or stop the music or video that is playing", did: "Pressed pause: the music or video has stopped" },
+  { id: "media.toggle", family: "media", say: "Press the play/pause key when the request does not say which of the two it wants", did: "Pressed play or pause for what is playing" },
+  { id: "media.next", family: "media", say: "Skip to the next song or video", did: "Skipped to the next song or video" },
+  { id: "media.previous", family: "media", say: "Go back to the previous song or video", did: "Went back to the previous song or video" },
 ];
 
 // The pages of System Settings: the name people use, then the page's identifier on macOS 15 and 26.

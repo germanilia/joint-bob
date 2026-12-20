@@ -1,0 +1,97 @@
+# Bob's memory
+
+- [[activity-monitor]] — Activity Monitor — CPU, Memory, Energy, Disk and Network tabs, CPU usage and history windows, which processes are listed, update frequency, filter, inspect
+- [[airbnb]] — Airbnb website — look for stays in a place, trips, wishlists
+- [[aliexpress]] — AliExpress website — search products, search and then sort or filter, cart, orders
+- [[amazon]] — Amazon website — search products, search then sort or filter, orders, cart, wish lists, deals, account
+- [[any-app]] — Any app — undo, copy, paste, save, print, find, tabs, zoom, text style and other commands most apps have
+- [[app-store]] — App Store — search the store, account page, reload, go back, settings; never buys, gets, installs or updates
+- [[apple-mail]] — Apple Mail — new message, reply and forward drafts, get mail, search, go to mailboxes, mark read, flag, mute, archive, layout, sorting
+- [[bambu-studio]] — Bambu Studio — projects, import, save, export G-code and 3MF, camera views, overhang and labels, clone, presets, settings, help
+- [[booking]] — Booking.com website — look for stays in a place (dates and guests chosen in the page), show trips
+- [[books]] — Apple Books — new collection, add files to the library, sidebar, bigger or smaller text, bookmark the page, search, settings
+- [[calculator]] — Calculator — basic, scientific and programmer modes, converter, RPN mode, math notes, paper tape and history
+- [[calendar]] — Calendar — day, week, month and year views, today, next and previous, go to date, new event or calendar, calendar list, refresh, search
+- [[chatgpt-desktop]] — ChatGPT desktop app — new chat, ask a question, search chats, sidebar, settings
+- [[chatgpt-site]] — ChatGPT on the web — ask a question (typed in, not submitted), explore GPTs
+- [[chrome]] — Google Chrome — tabs, windows, incognito, history, bookmarks, downloads, extensions, task manager, developer tools, find, zoom, print, full screen, settings
+- [[claude-desktop]] — Claude desktop app — new chat, ask a question, search chats, sidebar, settings
+- [[claude-site]] — Claude on the web — new chat, recent chats, projects, ask a question (typed in, not submitted)
+- [[clock]] — Clock — switch between World Clock, Alarms, Stopwatch and Timers
+- [[contacts]] — Contacts — new contact card, new list or smart list, lists sidebar, my card, search, import, export vCard, settings
+- [[dictionary]] — Dictionary — look up or define a word, back and forward, other dictionaries and thesaurus, text size, settings
+- [[discord]] — Discord — jump to a server, channel or person, mute, deafen, search, settings
+- [[drawio]] — draw.io — new, open, save, export dialogs, zoom, fit, grid, format panel, outline, layers, find
+- [[ebay]] — eBay website — search listings, search then sort or filter, watchlist, purchase history, My eBay summary, deals
+- [[etsy]] — Etsy website — search items
+- [[excel]] — Microsoft Excel — workbooks, find and go to cell, formatting, rows, columns, sheets, charts, sort, filter, pivot tables, views
+- [[facetime]] — FaceTime — settings, full screen and minimize; never starts a call
+- [[figma-site]] — Figma on the web — my files, search the community
+- [[finder]] — Finder — windows, tabs, new folders, get info, quick look, view modes, sorting, sidebar and path bar, go to folders, connect to server, find, duplicate, alias, compress, settings
+- [[freeform]] — Freeform — new board, sticky notes, text boxes, shapes, tables, grid, zoom, sidebar, export as PDF, print, find
+- [[gemini-desktop]] — Gemini desktop app — new or temporary chat, ask a question, search and list chats, sidebar, mini chat, settings
+- [[ghostty]] — Ghostty — new windows and tabs, splits and moving between them, font size, find, quick terminal, command palette, settings
+- [[github-desktop]] — GitHub Desktop — changes and history, repository and branch lists, new branch, compare, open in editor, Finder or GitHub, clone or add a repository, settings
+- [[github-site]] — GitHub website — notifications, pull requests, issues, stars, gists, new repository, trending, search repositories, code, issues and users, settings
+- [[gmail]] — Gmail — mailbox views, unread, search, mail from a person, labels, compose a draft, settings pages
+- [[google-calendar]] — Google Calendar — day, week, month, year and schedule views, today, new event draft, tasks, settings
+- [[google-docs]] — Google Docs — the list of documents, a new blank document, a new document to write about something
+- [[google-drive]] — Google Drive — my drive, recent, starred, shared with me, computers, storage, trash view, search
+- [[google-flights]] — Google Flights — look up flights to a place or between two places, the explore page; never books
+- [[google-maps]] — Google Maps — find a place on the map, directions to a place or between two places
+- [[google-meet]] — Google Meet — start a new meeting, open the Meet home page
+- [[google-photos]] — Google Photos — search photos, albums, favorites, sharing, archive, bin views
+- [[google-search]] — Google — image, news, video and shopping searches
+- [[google-sheets]] — Google Sheets — the list of spreadsheets, a new blank spreadsheet, a new spreadsheet to build something
+- [[google-slides]] — Google Slides — the list of presentations, a new blank presentation, a new presentation to build something
+- [[google-translate]] — Google Translate — translate words into English or into common languages
+- [[imdb]] — IMDb website — search titles and people, top 250, most popular, top TV, watchlist, release calendar
+- [[joint-bob]] — Joint Bob — every place in it: inbox, projects, automations, conversations, reviews, teams, costs, each section of Settings
+- [[linkedin]] — LinkedIn website — feed, messaging, notifications, jobs, my network, profile, search all, people, jobs and companies
+- [[mac]] — This Mac — play, pause and skip, the volume, where the window sits, folders, each page of System Settings
+- [[makerworld]] — MakerWorld — search 3D models
+- [[maps]] — Maps — directions to a place, find a place, explore, driving, transit and satellite maps, zoom, traffic, 3D, current location, sidebar
+- [[messages]] — Apple Messages — new message, search conversations, find in a conversation, emoji, text size, full screen, settings
+- [[music]] — Apple Music — play, pause, skip, shuffle, repeat, its own volume, current song, mini player, up next, lyrics, search, playlists, equalizer
+- [[netflix]] — Netflix website — search titles, my list, account
+- [[notes]] — Notes — new note or folder, search, folders list, gallery or list view, attachments, checklist, table, text styles, pin, export PDF, print
+- [[npm]] — npm website — search packages, open a package page by its name
+- [[onshape]] — Onshape — show the list of documents
+- [[outlook]] — Outlook — new mail and events, reply and forward, search, mail, calendar and people views, sync, automatic replies, reading pane, settings
+- [[outlook-web]] — Outlook on the web — inbox, calendar, people, new email draft, new calendar event (nothing is sent or saved)
+- [[perplexity]] — Perplexity website — ask a question and get its answer, discover
+- [[photos]] — Photos — albums, smart albums, folders, import, export, slideshow, edit tools, rotate, favorite, info, keywords, search, sidebar, zoom
+- [[podcasts]] — Apple Podcasts — play, pause, next and previous episode, skip forward or back, its own volume, up next, search, settings
+- [[postman]] — Postman — new tab, new window, create new, import dialog, sidebar, console, search, settings
+- [[powerpoint]] — Microsoft PowerPoint — presentations, slides, slide show and presenter view, views, find, formatting, inserting, arranging
+- [[preview]] — Preview — zoom, rotate, flip, markup toolbar and annotations, sidebar views, page layout, slideshow, go to page, crop, adjust, export, print, inspector, find
+- [[printables]] — Printables — search 3D models
+- [[quicktime]] — QuickTime Player — recording windows (not started), open file, export, loop, full screen, clips, trim, rotate and flip, zoom
+- [[reddit]] — Reddit website — search, open a subreddit by name, popular, all
+- [[reminders]] — Reminders — new reminder or list, smart lists (today, scheduled, all, flagged, completed), sidebar, completed items, search, print
+- [[safari]] — Safari — tabs, windows, private browsing, history, bookmarks, reading list, downloads, find, zoom, reader, print, full screen, developer tools, settings
+- [[shortcuts-app]] — Shortcuts — new shortcut or folder, sidebar, search the shortcuts, settings; never runs a shortcut
+- [[slack]] — Slack — switch to a channel or person, search, unread, threads, DMs, activity, later, new message, channel browser, sidebar, history, zoom, preferences
+- [[spotify]] — Spotify — play, pause, skip, find music, liked songs, shuffle, repeat, playlists, its own volume
+- [[spotify-web]] — Spotify web player — search music, liked songs
+- [[stack-overflow]] — Stack Overflow website — search questions, questions with a tag, tags list, unanswered questions
+- [[teams]] — Microsoft Teams — search, chat with someone, new chat, settings, mute, video, raise hand, share, zoom, shortcuts list
+- [[telegram]] — Telegram — open a chat by name, quick search, global search, settings, full screen, undo
+- [[textedit]] — TextEdit — new, open, save, duplicate, export as PDF, print, plain and rich text, wrap, fonts, bold, italic, underline, alignment, find and replace, spelling, zoom
+- [[thingiverse]] — Thingiverse — search 3D models
+- [[tinkercad]] — Tinkercad — show my designs
+- [[tv]] — Apple TV app — play, pause, next and previous, its own volume, mark watched or unwatched, search, settings
+- [[vlc]] — VLC — play, pause, stop, next, previous, full screen, volume, mute, playback speed, open file, disc or network stream, playlist
+- [[voice-memos]] — Voice Memos — play or pause a recording, open edit or trim, duplicate, new folder, sidebar, settings; never starts recording
+- [[vscode]] — VS Code — command palette, quick open, go to line or symbol, files, views and panels, terminal, layout, breakpoints, zoom, settings
+- [[walmart]] — Walmart website — search products
+- [[weather]] — Weather — show or hide the locations sidebar, open the settings
+- [[whatsapp]] — WhatsApp — new chat or group, search, chat views, next and previous chat, contact info, text size, call controls, settings
+- [[wikipedia]] — Wikipedia — look up an article by words, open a random article
+- [[word]] — Microsoft Word — documents, find and go to page, formatting, tables, breaks, comments, track changes, references, views
+- [[x]] — X (Twitter) website — home timeline, explore, notifications, messages, bookmarks, search
+- [[xcode]] — Xcode — build, run, test, stop, analyze, clean, open quickly, find, navigators, inspectors, debug area, canvas, assistant, devices, organizer, settings
+- [[youtube]] — YouTube — subscriptions, history, watch later, liked videos, playlists, shorts, trending, Studio
+- [[youtube-music]] — YouTube Music — search, music library, explore, charts
+- [[zed]] — Zed — command palette, go to file, line or symbol, files, find, docks and panels, terminal, agent panel, splits, zoom, themes, settings, keymap
+- [[zoom]] — Zoom — join or start a meeting, schedule one, share the screen, mute, video, chat, participants, views, settings

@@ -247,6 +247,59 @@ extension Desktop {
         return device
     }
 
+    // Whether another app is playing sound right now. nil on a Mac that does not tell (before macOS 14).
+    private static func soundPlaying() -> Bool? {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var list = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
+                                              mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &list, 0, nil, &size) == noErr else { return nil }
+        var processes = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard processes.isEmpty || AudioObjectGetPropertyData(system, &list, 0, nil, &size, &processes) == noErr else { return nil }
+        func number(_ process: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
+            var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                                     mElement: kAudioObjectPropertyElementMain)
+            var value: UInt32 = 0, size = UInt32(MemoryLayout<UInt32>.size)
+            return AudioObjectGetPropertyData(process, &address, 0, nil, &size, &value) == noErr ? value : nil
+        }
+        return processes.contains { process in
+            number(process, kAudioProcessPropertyIsRunningOutput) == 1
+                && number(process, kAudioProcessPropertyPID).map { pid_t(bitPattern: $0) } != getpid()
+        }
+    }
+
+    // The keys of the keyboard that play, pause and skip, by their numbers there. The app that plays takes them.
+    private static let mediaKeys: [String: Int] = ["play": 16, "pause": 16, "toggle": 16, "next": 17, "previous": 18]
+
+    // One key both plays and pauses. Bob presses it for "pause" only while an app is making sound and for "play" only
+    // while none is, so a request to stop the music never starts it. Bob cannot see what the key did, so it says
+    // what it pressed.
+    static func mediaPress(_ value: String, playing: Bool?) -> (key: Int?, says: String)? {
+        guard let key = mediaKeys[value] else { return nil }
+        switch value {
+        case "pause": return playing == false ? (nil, "Nothing is playing.") : (key, "Pressed pause.")
+        case "play": return playing == true ? (nil, "Sound is already playing.") : (key, "Pressed play.")
+        case "toggle": return (key, "Pressed play/pause.")
+        default: return (key, "Pressed the \(value)-track key.")
+        }
+    }
+
+    static func pressMedia(_ value: String) throws -> String {
+        guard AXIsProcessTrusted() else { throw MasterError("Grant Bob Master Accessibility access in System Settings.") }
+        guard let press = mediaPress(value, playing: soundPlaying()) else { throw MasterError("Unknown playback action.") }
+        guard let key = press.key else { return press.says }
+        for state in [0xA, 0xB] {
+            // The event a keyboard's media key makes: the key in the high half, pressed or released above the low byte.
+            guard let event = NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: .init(rawValue: UInt(state << 8)),
+                                                 timestamp: 0, windowNumber: 0, context: nil, subtype: 8,
+                                                 data1: key << 16 | state << 8, data2: -1)?.cgEvent else {
+                throw MasterError("Could not create the key press.")
+            }
+            event.post(tap: .cghidEventTap)
+        }
+        return press.says
+    }
+
     private static func setMuted(_ device: AudioDeviceID, _ muted: Bool) -> Bool {
         var address = soundProperty(kAudioDevicePropertyMute), value: UInt32 = muted ? 1 : 0
         return AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value) == noErr

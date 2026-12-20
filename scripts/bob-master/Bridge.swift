@@ -16,6 +16,8 @@ struct MasterConfig: Decodable {
     let sight: Bool?
     // The planner reads a picture of the window with each decision.
     let pictures: Bool?
+    // The apps that have built-in flows, by identifier. The Mac says which of them it has.
+    let flowApps: [String]?
 }
 
 struct MasterResponse: Decodable {
@@ -33,6 +35,10 @@ struct MasterResponse: Decodable {
     let place: Sight.Place?
     // The whole request, when the words carry on the one before them: that request and the words said after it.
     var request: String? = nil
+    // The built-in flow the steps are, by name, and the work in the app's own window that stands in for it when the
+    // app lacks what the flow uses.
+    var flow: String? = nil
+    var fallback: Step? = nil
 }
 
 // One thing that happened to a request, for the flow view in Joint Bob.
@@ -171,8 +177,12 @@ struct MasterRequest: Encodable {
     var open: [DesktopApp]? = nil
     // The browser a web page of this request is in, by its identifier.
     var browser: String? = nil
+    // The apps of the built-in flows that this Mac has.
+    var have: [DesktopApp.Known]? = nil
     // The website of the page in front in that browser, by its host. Nothing else of the address is passed on.
     var site: String? = nil
+    // That page is Joint Bob's own. Its built-in flows then count as in front.
+    var bobPage: Bool? = nil
     // A probe that can wait a moment for Jev. Only a whole plan counts, and nothing starts early.
     var ahead: Bool? = nil
     // Asked in the middle of a sentence: the words that follow `text`. Its plan counts only once Jev is sure the

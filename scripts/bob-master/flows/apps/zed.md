@@ -1,0 +1,56 @@
+---
+name: zed
+description: Zed — command palette, go to file, line or symbol, files, find, docks and panels, terminal, agent panel, splits, zoom, themes, settings, keymap
+---
+
+{
+  "app": "Zed",
+  "ids": ["dev.zed.Zed"],
+  "names": ["zed editor"],
+  "flows": [
+    {"id": "palette", "say": "Open the command palette", "phrases": ["[open|show] command palette", "[open|show] (commands|command list|all commands)"], "steps": [{"menu": ["Go → Command Palette..."], "keys": "cmd+shift+p"}]},
+    {"id": "project-panel", "say": "Show or hide the project panel with the file tree", "phrases": ["[show|hide|toggle|open|close|go to] (project panel|file tree|file explorer|explorer|project files)", "[show|open] (files|file list) panel"], "steps": [{"menu": ["View → Project Panel"], "keys": "cmd+shift+e"}]},
+    {"id": "split-down", "say": "Split the editor into a top and a bottom half", "phrases": ["split [editor|pane] (down|vertically|top and bottom|horizontally)", "split [editor|pane] (below|under)"], "steps": [{"menu": ["View → Editor Layout → Split Down"]}]},
+    {"id": "split", "say": "Split the editor side by side", "phrases": ["split [editor|pane|screen|view]", "split [editor|pane] (right|side by side|in two)"], "steps": [{"menu": ["View → Editor Layout → Split Right"], "keys": "cmd+backslash"}]},
+    {"id": "go-to-file-box", "say": "Open the box to find a file by name", "phrases": ["(go to|find|open) file [by name]", "[open|show] file (finder|picker|switcher)", "quick open"], "steps": [{"menu": ["Go → Go to File..."], "keys": "cmd+p"}]},
+    {"id": "go-to-file", "say": "Find a file by name and open it", "front": true, "ask": {"input": "Which words from `request` are the file name to open, complete and with no extra words?"}, "phrases": ["(open|go to|jump to|switch to) file {input}", "quick open {input}"], "steps": [{"type": "{{input}}", "via": "cmd+p", "submit": true}]},
+    {"id": "go-to-line", "say": "Go to a line number in the open file", "front": true, "phrases": ["(go|jump|move|skip) to line [number] {n:digits}", "line [number] {n:digits}"], "steps": [{"type": "{{n}}", "via": "ctrl+g", "submit": true}]},
+    {"id": "go-to-line-box", "say": "Open the go to line box", "phrases": ["(go|jump) to line", "go to line number"], "steps": [{"menu": ["Go → Go to Line/Column..."], "keys": "ctrl+g"}]},
+    {"id": "go-to-symbol", "say": "Find a symbol in the open file and go to it", "front": true, "ask": {"input": "Which words from `request` are the function, class or symbol name, complete and with no extra words?"}, "phrases": ["(go|jump) to (symbol|function|method|class) {input}"], "steps": [{"type": "{{input}}", "via": "cmd+shift+o", "submit": true}]},
+    {"id": "symbol-box", "say": "Open the list of symbols in the open file", "phrases": ["(go|jump) to symbol", "[show|list] symbols [in file|in editor]", "[show|list] (functions|methods) in (file|editor)"], "steps": [{"menu": ["Go → Go to Symbol in Editor..."], "keys": "cmd+shift+o"}]},
+    {"id": "go-definition", "say": "Go to the definition of the symbol at the cursor", "phrases": ["(go|jump) to definition", "(show|open) definition"], "steps": [{"menu": ["Go → Go to Definition"]}]},
+    {"id": "references", "say": "Find all references to the symbol at the cursor", "phrases": ["(find|show|list) [all] (references|usages|uses)", "where is (it|this|that) used"], "steps": [{"menu": ["Go → Find All References"]}]},
+    {"id": "go-back", "say": "Go back to the previous cursor location", "phrases": ["(go|navigate|jump) back", "previous (location|position)"], "steps": [{"menu": ["Go → Back"], "keys": "ctrl+minus"}]},
+    {"id": "go-forward", "say": "Go forward to the next cursor location", "phrases": ["(go|navigate|jump) forward", "next (location|position)"], "steps": [{"menu": ["Go → Forward"]}]},
+    {"id": "next-problem", "say": "Go to the next problem in the file", "phrases": ["(next|go to next) (problem|error|warning|diagnostic)"], "steps": [{"menu": ["Go → Next Problem"]}]},
+    {"id": "previous-problem", "say": "Go to the previous problem in the file", "phrases": ["(previous|go to previous) (problem|error|warning|diagnostic)"], "steps": [{"menu": ["Go → Previous Problem"]}]},
+    {"id": "new-file", "say": "Create a new untitled file", "phrases": ["(new|create|make) [new|blank|untitled|text] file", "(new|create) [new] (untitled file|tab|buffer)"], "steps": [{"menu": ["File → New"], "keys": "cmd+n"}]},
+    {"id": "new-window", "say": "Open a new Zed window", "phrases": ["(new|open|another) [new] window", "open another window"], "steps": [{"menu": ["File → New Window"], "keys": "cmd+shift+n"}]},
+    {"id": "open-recent", "say": "Show the recent projects", "phrases": ["(open|show) recent [projects|folders|files]", "recent projects", "(switch|change) project"], "steps": [{"menu": ["File → Open Recent…"], "keys": "cmd+opt+o"}]},
+    {"id": "save-all", "say": "Save all open files", "phrases": ["save (all|everything|all files)"], "steps": [{"menu": ["File → Save All"], "keys": "cmd+opt+s"}]},
+    {"id": "save-as", "say": "Save the file under a new name", "phrases": ["save [file] as", "save [file] (as new file|under new name|with new name)"], "steps": [{"menu": ["File → Save As…"], "keys": "cmd+shift+s"}]},
+    {"id": "save", "say": "Save the current file", "phrases": ["save [file|it|changes|work]"], "steps": [{"menu": ["File → Save"], "keys": "cmd+s"}]},
+    {"id": "close-editor", "say": "Close the current editor tab", "phrases": ["close (editor|tab|file)", "close (this|current) (editor|tab|file)"], "steps": [{"menu": ["File → Close Editor"]}]},
+    {"id": "find-project", "say": "Open the search across the whole project", "phrases": ["(find|search) in (project|files|all files|workspace|everywhere)", "(project|global) search"], "steps": [{"menu": ["Edit → Find in Project"], "keys": "cmd+shift+f"}]},
+    {"id": "search-project", "say": "Search the whole project for some text", "ask": {"input": "Which words from `request` are the text to search for, complete and with no extra words?"}, "phrases": ["(search|find) [in] (project|files|all files|workspace|everywhere) for {input}", "(search|find) {input} in (project|files|all files|workspace|everywhere)"], "steps": [{"type": "{{input}}", "via": ["Edit → Find in Project"], "submit": true}]},
+    {"id": "find", "say": "Open find in the current file", "phrases": ["find [in file]", "(search|look) in (file|editor)", "open find [box|bar]"], "steps": [{"menu": ["Edit → Find"], "keys": "cmd+f"}]},
+    {"id": "comment", "say": "Comment or uncomment the selected lines", "phrases": ["(toggle|add) [line] comment", "(comment|uncomment) [out] [line|lines|this|that|it|selection|code]"], "steps": [{"menu": ["Edit → Toggle Line Comment"], "keys": "cmd+slash"}]},
+    {"id": "left-dock", "say": "Show or hide the left dock", "phrases": ["(show|hide|toggle|open|close) (left dock|sidebar|side bar|left panel)"], "steps": [{"menu": ["View → Toggle Left Dock"], "keys": "cmd+b"}]},
+    {"id": "right-dock", "say": "Show or hide the right dock", "phrases": ["(show|hide|toggle|open|close) (right dock|right panel|right sidebar)"], "steps": [{"menu": ["View → Toggle Right Dock"], "keys": "cmd+opt+b"}]},
+    {"id": "bottom-dock", "say": "Show or hide the bottom dock", "phrases": ["(show|hide|toggle|open|close) (bottom dock|bottom panel)"], "steps": [{"menu": ["View → Toggle Bottom Dock"], "keys": "cmd+j"}]},
+    {"id": "terminal", "say": "Show or hide the terminal panel", "phrases": ["(show|hide|toggle|open|close) [integrated] terminal [panel]", "terminal (panel|on|off)", "(go|switch) to terminal"], "steps": [{"menu": ["View → Terminal Panel"], "keys": "ctrl+grave"}]},
+    {"id": "outline", "say": "Show or hide the outline panel", "phrases": ["[show|hide|toggle|open|close] outline [panel|view]"], "steps": [{"menu": ["View → Outline Panel"]}]},
+    {"id": "git-panel", "say": "Show or hide the git panel", "phrases": ["[show|hide|toggle|open|close] (git|source control) [panel|view]", "[show|open] (changes|git changes|changed files)"], "steps": [{"menu": ["View → Git Panel"], "keys": "ctrl+shift+g"}]},
+    {"id": "agent-panel", "say": "Show or hide the AI agent panel", "phrases": ["[show|hide|toggle|open|close] (agent|ai|assistant|ai agent) [panel|chat]"], "steps": [{"menu": ["View → Agent Panel"]}]},
+    {"id": "diagnostics", "say": "Show the project diagnostics", "phrases": ["[show|open] (diagnostics|problems|errors|errors and warnings)", "(diagnostics|problems) (panel|view|list)"], "steps": [{"menu": ["View → Diagnostics"], "keys": "cmd+shift+m"}]},
+    {"id": "breakpoint", "say": "Add or take away a breakpoint on the current line", "phrases": ["(toggle|add|set|put|insert) breakpoint [here|on line|on this line]", "breakpoint [here|on this line]"], "steps": [{"menu": ["Run → Toggle Breakpoint"]}]},
+    {"id": "fullscreen", "say": "Make the window full screen", "phrases": ["(enter|go|switch to|make it) full screen", "full screen [mode]"], "steps": [{"menu": ["View → Enter Full Screen"]}]},
+    {"id": "zoom-in", "say": "Zoom in to make the text bigger", "phrases": ["zoom in", "(increase|bigger) font size", "(make|make text|make font) (bigger|larger)"], "steps": [{"menu": ["View → Zoom In"], "keys": "cmd+equal"}]},
+    {"id": "zoom-out", "say": "Zoom out to make the text smaller", "phrases": ["zoom out", "(decrease|smaller) font size", "(make|make text|make font) smaller"], "steps": [{"menu": ["View → Zoom Out"], "keys": "cmd+minus"}]},
+    {"id": "theme", "say": "Open the theme picker", "phrases": ["(select|change|switch|pick|choose) [color] theme", "[open|show] themes", "theme (picker|selector)"], "steps": [{"menu": ["Zed → Settings → Select Theme..."]}]},
+    {"id": "extensions", "say": "Show the extensions page", "phrases": ["[show|open|go to|browse|manage] (extensions|extension) [page|list|store]"], "steps": [{"menu": ["Zed → Extensions"], "keys": "cmd+shift+x"}]},
+    {"id": "keymap", "say": "Open the keymap editor", "phrases": ["[open|show|edit] (keymap|key map|keyboard shortcuts|key bindings|keybindings|hotkeys)", "[open|show] shortcuts"], "steps": [{"menu": ["Zed → Settings → Open Keymap"]}]},
+    {"id": "settings", "say": "Open Zed's settings", "phrases": ["[open|show|go to] (settings|preferences)"], "steps": [{"menu": ["Zed → Settings → Open Settings"], "keys": "cmd+comma"}]},
+    {"id": "updates", "say": "Check for a newer version of Zed", "phrases": ["check for (update|updates|new version|newer version)", "(is there|any) (update|updates|new version)"], "steps": [{"menu": ["Zed → Check for Updates"]}]}
+  ]
+}

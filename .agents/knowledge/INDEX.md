@@ -11,3 +11,4 @@
 - [bob-master-timing](bob-master-timing.md) — Work starts as soon as a part of a request is workable, and words said during or after work are added to it (3 rules)
 - [bob-master-browser](bob-master-browser.md) — A page opens in the tab Bob Master already uses, not in a new tab each time (1 rule)
 - [bob-master-window-work](bob-master-window-work.md) — Bob Master sees the window in a picture and falls back to real keys and clicks (2 rules)
+- [bob-master-flows](bob-master-flows.md) — Built-in flows live in one topic per app, never send, delete or buy, and never turn a switch the wrong way (2 rules)
