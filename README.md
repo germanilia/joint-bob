@@ -510,7 +510,7 @@ Try **Click New Layer in Sketch Book** with the name of your app and an exact bu
 
 ### Built-in flows for your apps
 
-Bob Master comes with about 1,600 flows for more than 90 apps and websites, Joint Bob among them: Spotify, Apple Music, Excel, Word, PowerPoint, Outlook, Apple Mail, Gmail, Teams, Zoom, Slack, WhatsApp, Photos, Finder, Safari, Chrome, Bambu Studio, Onshape, Tinkercad and more. A flow is something the app already offers: a menu command, a shortcut, a search typed into the app's own search field, a link the app opens, or a page of a website. A request that matches a flow runs at once, without a model: **Play Miles Davis on Spotify**, **New tab**, **Insert a table** with Word in front, **Mute me** with Zoom in front, or **Show the costs** for Joint Bob.
+Bob Master comes with about 1,750 flows for more than 110 apps and websites, Joint Bob among them: Spotify, Apple Music, Excel, Word, PowerPoint, Outlook, Apple Mail, Gmail, Teams, Zoom, Slack, WhatsApp, Photos, Finder, Safari, Chrome, GitHub, eBay, AliExpress, LinkedIn, X, Facebook, Figma, Kayak, Bambu Studio, Onshape, Tinkercad and more. A flow is something the app already offers: a menu command, a shortcut, a search typed into the app's own search field, a link the app opens, or a page of a website. A request that matches a flow runs at once, without a model: **Play Miles Davis on Spotify**, **New tab**, **Insert a table** with Word in front, **Mute me** with Zoom in front, or **Show the costs** for Joint Bob.
 
 - The app in front needs no name: **New sheet** works with Excel in front. Name the app to reach another one: **In Outlook, flag this email**.
 - With Jev as the decision provider, other wordings find the same flows, such as **I want to hear something by Nina Simone**.
