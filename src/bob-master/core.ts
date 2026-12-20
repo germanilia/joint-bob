@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
+import { cleanTopic, rankTopics } from "../control-center/memory-store.js";
 import { save, settingsDatabase, value } from "../settings-store.js";
 import { appAliases, appRoutines, chord, linkSchemes, matchFlow, namedApps, placedFlow, type FlowContext, type FlowMatch } from "./app-flows.js";
-import { browsers, drive, leansOn, standardRoutines, type AskJev, type Drive } from "./driver.js";
+import { browsers, drive, leansOn, saidValues, standardRoutines, type AskJev, type Drive } from "./driver.js";
 import { folders, panes, windowValues, type App, type Routine } from "./driver-questions.js";
 import type { askPlanner, rankCandidates, ProviderConfig } from "./providers.js";
 
@@ -31,10 +32,15 @@ const routeAction = z.strictObject({
   kind: desktopVerb, role: z.string().min(1).max(80), label: z.string().min(1).max(320), state: z.string().max(80).optional(),
   // The planner's mark for the action, kept so that a replay asks the person again where the planner asked.
   irreversible: z.boolean().optional(),
+  // The text a "set" or an "add" typed, when the task has more than the one text in its `value`. In a flow Bob keeps,
+  // `{{name}}` stands for words of the request.
+  value: fieldValue.optional(),
 });
 export const desktopTaskSchema = z.strictObject({
   kind: z.literal("operate"), target: bundleId, goal: z.string().trim().min(1).max(6000),
   route: z.array(routeAction).min(1).max(8).optional(), value: fieldValue.optional(),
+  // The route is only the beginning of the work in the window. What follows it is decided there.
+  partial: z.boolean().optional(),
 });
 const stepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("open"), target: appName }),
@@ -79,10 +85,13 @@ const stepSchema = z.discriminatedUnion("kind", [
 // A value that names one of a fixed set, not words the person said.
 const fixedValue = ["scroll", "window", "settings", "volume", "menu", "keys", "link", "media"];
 export const menuSchema = z.array(z.string().min(1).max(320)).max(400);
-const workflowSchema = z.strictObject({
+export const workflowSchema = z.strictObject({
   name: label,
   aliases: z.array(label).max(12).default([]),
   steps: z.array(stepSchema).min(1).max(16),
+  // A flow Bob learned by itself: the words it takes from a request, by name, each with the question that asks for
+  // them. Its `name` says what the flow does, and `{{name}}` in its steps is where the words go.
+  slots: z.record(z.string().regex(/^[a-z]{2,20}$/), z.string().trim().min(3).max(200)).optional(),
 });
 const keyNames = z.enum(["OPENAI_API_KEY", "TYPESAFE_API_KEY", "TYPESAFE_AI_API_KEY", "BOB_MASTER_API_KEY", "BOB_MASTER_DECISION_API_KEY"]);
 const providerSchema = z.strictObject({
@@ -184,6 +193,10 @@ export function saveMasterSettings(config: MasterSettings): void {
 }
 
 export function rememberMasterWorkflow(settings: MasterSettings, name: string, steps: Step[]): MasterSettings {
+  // A route whose actions hold the texts they typed would type the same texts again, and settings are no place for
+  // them. A workflow saved by hand keeps the task, and Bob works it out in the window each time.
+  steps = steps.map(step => step.kind === "operate" && step.route?.some(action => action.value !== undefined)
+    ? { kind: step.kind, target: step.target, goal: step.goal } : step);
   const values = new Set(steps.flatMap(step => "value" in step && step.value !== undefined && !fixedValue.includes(step.kind) ? [step.value] : []));
   if (values.size > 1) throw new Error("Set up a workflow with multiple field values in Bob Master settings.");
   const [page, output] = steps;
@@ -215,22 +228,44 @@ export function rememberMasterWorkflow(settings: MasterSettings, name: string, s
   return updated.data;
 }
 
-function workflowPlan(workflow: Workflow, input?: string): z.infer<typeof replySchema> {
-  const needsInput = workflow.steps.some(step => step.kind === "exportLinks" ? step.goal.includes("{{input}}")
-    : "value" in step && step.value?.includes("{{input}}"));
-  if (needsInput && !input) return { reply: `Say or type "run ${workflow.name} with" followed by the value to enter.` };
-  const steps = workflow.steps.map(step => {
-    if (input && step.kind === "browser" && step.target !== "default") {
-      const url = new URL(step.target);
-      for (const [key, value] of url.searchParams) {
-        if (value.includes("{{input}}")) url.searchParams.set(key, value.replace("{{input}}", () => input));
-      }
-      return { ...step, target: url.href };
+// Where a kept flow takes words of the request: `{{name}}`, or `{{^name}}` for the same words with a capital first.
+export const slotMark = /\{\{(\^?)([a-z]+)\}\}/g;
+
+// A step with each of its texts that may hold words of a request changed by `change`: what a page is searched for,
+// the goal of a task, and what is typed.
+export function stepTexts(step: Step, change: (text: string) => string): Step {
+  if (step.kind === "browser") {
+    if (step.target === "default") return step;
+    const url = new URL(step.target);
+    let changed = false;
+    for (const [key, value] of [...url.searchParams]) {
+      const next = change(value);
+      if (next === value) continue;
+      url.searchParams.set(key, next);
+      changed = true;
     }
-    if (input && step.kind === "exportLinks") return { ...step, goal: step.goal.replace("{{input}}", () => input) };
-    if (!("value" in step) || !step.value?.includes("{{input}}")) return step;
-    if (step.kind === "operate") return { ...step, goal: step.goal.replaceAll("{{input}}", () => input!), value: input };
-    return { ...step, value: step.value.replaceAll("{{input}}", () => input!) };
+    return changed ? { ...step, target: url.href } : step;
+  }
+  if (step.kind === "exportLinks") return { ...step, goal: change(step.goal) };
+  if (step.kind === "operate") {
+    return { ...step, goal: change(step.goal), ...(step.value === undefined ? {} : { value: change(step.value) }),
+      ...(step.route ? { route: step.route.map(action => action.value === undefined ? action : { ...action, value: change(action.value) }) } : {}) };
+  }
+  return "value" in step && step.value !== undefined && !fixedValue.includes(step.kind) ? { ...step, value: change(step.value) } as Step : step;
+}
+
+// The flow's steps with the words of this request put in. A workflow with one value takes it as `input`. `request` is
+// what the person said now: a step of a flow Bob learned that works towards a goal is told that, in their own words.
+function workflowPlan(workflow: Workflow, input?: string | Record<string, string>, request?: string): z.infer<typeof replySchema> {
+  const values = typeof input === "string" ? { input } : input ?? {};
+  const needed = new Set<string>();
+  for (const step of workflow.steps) stepTexts(step, text => { for (const mark of text.matchAll(slotMark)) needed.add(mark[2]); return text; });
+  if ([...needed].some(name => !values[name])) return { reply: `Say or type "run ${workflow.name} with" followed by the value to enter.` };
+  const put = (text: string) => text.replace(slotMark, (_, capital: string, name: string) =>
+    capital ? values[name].charAt(0).toUpperCase() + values[name].slice(1) : values[name]);
+  const steps = workflow.steps.map(step => {
+    const filled = stepTexts(step, put);
+    return workflow.slots && request && "goal" in filled && filled.goal !== undefined ? { ...filled, goal: request } : filled;
   });
   return replySchema.parse({ steps });
 }
@@ -906,11 +941,15 @@ function collectPlan(text: string, { site, input, app, order, count }: Collect, 
   return exportPlan(text, app, [page], count, order === "viewed" ? "most viewed" : "", order === "newest", order === "shown" && count !== undefined);
 }
 
+const searchWords = "Which words are the thing to search for, complete and with no extra words?";
+
 // The flows Bob already knows, as routines Jev can pick. Their values come from the request. `sheets` are the apps
-// that can open a table, `places` the ones Bob may work inside for this request.
-function flowRoutines(text: string, sheets: DesktopApps, places: DesktopApps, memory: Workflow[], shown?: BrowserStep): Routine[] {
+// that can open a table, `places` the ones Bob may work inside for this request, and `installed` every app of this
+// Mac that Bob knows of. `used` hears which flow Bob learned by itself an answer filled in.
+function flowRoutines(text: string, sheets: DesktopApps, places: DesktopApps, memory: Workflow[], shown?: BrowserStep,
+  installed: { id: string; name: string }[] = places, used: (name: string) => void = () => {}): Routine[] {
   const among = (apps: DesktopApps, named: unknown) => apps.find(app => app.name === (named as App).name && !app.browser);
-  const words = "Which words are the thing to search for, complete and with no extra words?";
+  const words = searchWords;
   const routines: Routine[] = [{
     id: "collect", say: "Search a website for something and put the results into a spreadsheet",
     slots: {
@@ -929,7 +968,7 @@ function flowRoutines(text: string, sheets: DesktopApps, places: DesktopApps, me
   }];
   memory.forEach((flow, index) => {
     const [step] = flow.steps;
-    if (step.kind !== "operate") return;
+    if (flow.slots || step.kind !== "operate") return;
     // A field every app may have: the person names the app.
     if (step.target === "app.placeholder") {
       const field = flow.name.replace(/ field$/, "");
@@ -951,6 +990,27 @@ function flowRoutines(text: string, sheets: DesktopApps, places: DesktopApps, me
       slots: step.value === undefined ? {} : { input: { kind: "text", say: "Which words from `request` take the place of “…”, complete and with no extra words?" } },
       plan: ({ input }) => ({ ...workflowPlan(flow, input as string | undefined), working: place.name }) });
   });
+  // A flow Bob learned by itself, in apps this Mac has. Each routine adds questions for Jev, so only the closest are
+  // offered: the flows of an app this request is about, however the person words it, and the ones that share words
+  // with the request.
+  const learned = memory.flatMap((flow, index) => {
+    if (!flow.slots) return [];
+    const targets = [...new Set(flow.steps.flatMap(step => step.kind === "operate" ? [step.target] : []))];
+    const names = targets.flatMap(id => installed.find(app => app.id === id)?.name ?? []);
+    if (names.length !== targets.length) return [];
+    const wording = flow.steps.map(step => "goal" in step ? step.goal : "").join("\n").replace(slotMark, " ");
+    const topic = cleanTopic("flow-" + index, { description: flow.name, body: wording.trim() || flow.name });
+    const score = rankTopics([topic], text)[0].score + (targets.some(id => places.some(app => app.id === id)) ? 10 : 0);
+    return score ? [{ flow, index, names, score }] : [];
+  });
+  for (const { flow, index, names } of learned.sort((a, b) => b.score - a.score).slice(0, 5)) {
+    routines.push({ id: "learned-" + index, say: "In " + names.join(" and ") + ": " + flow.name,
+      slots: Object.fromEntries(Object.entries(flow.slots!).map(([name, say]) => [name, { kind: "text" as const, say }])),
+      plan: values => {
+        used(flow.name);
+        return { ...workflowPlan(flow, values as Record<string, string>, text), working: names.at(-1) };
+      } });
+  }
   return routines;
 }
 
@@ -976,6 +1036,9 @@ export interface MacState {
   ahead?: boolean;
   // Only the rules answer. An app they cannot find on this Mac is left for the full request, where Jev reads it.
   rules?: boolean;
+  // The words are a part of a sentence the person is still saying. A step that takes words from the request, such as
+  // what to search for, waits for the whole request: the words may not be complete yet.
+  part?: boolean;
 }
 
 // Jev's part of a request. It may pick among the apps this request is about and the ones that come with macOS.
@@ -1007,7 +1070,7 @@ Example for a request to open Notes and Calendar:
 {"step":{"kind":"open","target":"Calendar"}}
 {"done":true}
 Each step executes immediately. Only emit distinct steps explicitly requested in the current request.
-For work inside an app or a search that goes into a spreadsheet, instead return a single {"steps":[...]} with every step in order.
+For work inside an app, a flow or a search that goes into a spreadsheet, instead return a single {"steps":[...]} with every step in order.
 For a question or clarification, return a single {"reply":"answer"}. Never mix formats.`;
 const plannerRules = `Use only these actions: {"kind":"open","target":"installed app name"}, {"kind":"bob","target":"home"} (or control-center, new-conversation, running-conversations, bob-master-settings).
 Joint Bob is the user's workspace of projects, conversations, automations, teams and settings. To show anything in it, return {"kind":"bob","target":"navigate","value":"..."} with value "projects", "project NAME", "conversations", "conversation TOPIC", "automations", "teams", "inbox", "SECTION settings" or another place name. Copy NAME, TOPIC and SECTION from the request or history exactly as said. Never use operate to find or open something in Joint Bob.
@@ -1023,6 +1086,7 @@ To change the sound, return {"kind":"volume","target":"output","value":"up", "do
 To open a folder, return {"kind":"folder","target":NAME} with NAME one of: ${folders.join(", ")}.
 To quit or hide an app, return {"kind":"quit","target":"installed app name"} or {"kind":"hide","target":"installed app name"}.
 For work inside a native app, return {"kind":"operate","target":"allowed bundle ID","goal":"user request"}. A request that takes something from one app into another gets one operate step per app, in the order the work happens: what Bob reads in one app it keeps for the next.
+When flows is supplied, it lists jobs Bob already knows how to carry out in one go, each with the values it takes from the request. When one of them does what the person asks, return {"kind":"flow","id":ID,"values":{NAME:"words copied from the request"}} in place of the steps that would do it, with every value that flow lists. Copy only the words that answer the value's question, without filler or polite words. A flow counts only for what it says: plan anything else as usual.
 When done is supplied, it lists what has already been carried out for this request. Return only the steps that are still left, and {"steps":[]} when nothing is left.
 The executor can inspect the current controls, read labels and text, act and verify. Do not guess labels or ask the user to list them.
 desktopApps lists the app in front (active), the apps the request names and the apps that are open. Work that belongs in a kind of app the request does not name, such as "an email" or "a note", goes to the listed app of that kind.
@@ -1067,11 +1131,49 @@ export async function resolveMasterRequest(
     permits: id => config.allowAllApps || config.allowedApps.includes(id) };
   const builtFlow = (flow: FlowMatch) => via("A built-in flow: " + flow.name,
     { flow: flow.name, steps: flow.steps, ...(flow.fallback ? { fallback: flow.fallback } : {}) });
+  // The wording of a request names a flow or a search and no more. The words it takes from the request, such as what
+  // to search for or to play, are Jev's to read: Jev says whether the action is what the person asks for, whether
+  // they ask for more than it, and which words each value is. Gives the words to act on, or nothing when the request
+  // is to be read as a whole, by Jev and behind Jev the planning model. Without Jev the wording stands.
+  async function readWords(said: NonNullable<FlowMatch["said"]>, note = route): Promise<Record<string, string> | undefined> {
+    // Asked ahead of the full request, the rules leave the words to that request.
+    if (mac?.rules || mac?.part) return;
+    if (!mac || config.decision.provider !== "jev") return said.values;
+    const patience = AbortSignal.timeout(2_000), waiting = signal ? AbortSignal.any([signal, patience]) : patience;
+    const ask = services?.jev ?? (async (state, questions) => (await import("./providers.js")).askJev(config.decision, state, questions, waiting));
+    let read: Awaited<ReturnType<typeof saidValues>>;
+    // Jev is a service on the network. When it does not answer, the request is read as a whole.
+    try { read = await saidValues(text, said.action, said.asks, ask); }
+    catch (error) {
+      signal?.throwIfAborted();
+      note?.("Jev did not answer about the words: " + (error instanceof Error ? error.message : String(error)));
+      return;
+    }
+    signal?.throwIfAborted();
+    if (!read.fits || read.more) {
+      note?.((read.fits ? "Jev reads more in the request than: " : "Jev reads the request as something other than: ") + said.action);
+      return;
+    }
+    if (Object.keys(said.asks).every(name => read.values[name] !== undefined)) {
+      note?.("The words of the request, read by Jev");
+      return read.values;
+    }
+    // With no planning model to read the request, the wording is the best there is.
+    if (config.planner.provider === "local" && !mac.ahead) return said.values;
+    note?.("Jev is not sure of the words for: " + said.action);
+  }
+  // A flow the wording named, with its words read.
+  async function reading(flow: FlowMatch | undefined) {
+    if (!flow?.said) return flow;
+    const words = await readWords(flow.said);
+    return words && flow.said.with(words);
+  }
   const asked = matchFlow(text, places);
   const navigation = jointBobRequest(text);
   // Where both read a place in Joint Bob, its own rules stand: they keep the person's words for the page to resolve.
   const samePlace = navigation?.steps !== undefined && asked?.steps.every(step => step.kind === "bob");
-  if (asked && !samePlace) return builtFlow(asked);
+  const named = asked && !samePlace ? await reading(asked) : undefined;
+  if (named) return builtFlow(named);
   if (navigation) return via("A place in Joint Bob", navigation);
   const previous = /^open it again$/i.test(text) ? [...history].reverse().find(message => message.role === "user") : undefined;
   const steps = /^run .+ with /i.test(text) ? undefined : directSteps(previous ? spokenCommand(previous.text) : text, lastBrowser ?? prior, apps);
@@ -1144,9 +1246,34 @@ export async function resolveMasterRequest(
   // alone do not answer that one: Jev reads it, and behind Jev the planning model. Asked ahead of the full request,
   // the rules leave it to that request.
   const searched = steps?.length === 1 && steps[0].kind === "browser" ? URL.parse(steps[0].target)?.searchParams : undefined;
-  const wordy = (searched?.get("q") ?? searched?.get("search_query") ?? "").split(" ").length > 5
+  const term = searched?.get("q") ?? searched?.get("search_query") ?? "";
+  const wordy = term.split(" ").length > 5
     && (config.planner.provider !== "local" || mac?.rules === true || mac?.ahead === true);
-  if (browser && !pageSearch && !wordy && steps?.some(step => step.kind === "browser")) return via("A page in the open browser", { steps });
+  const front = desktopApps.find(app => app.active);
+  // The rules name a search by its wording and take all that follows for its words: "search for red shoes for me"
+  // would look for "red shoes for me". Jev reads the words, as it does for a flow. A search that may be meant for the
+  // app or the page in front is placed by Jev further down at the same time, and the words count once Jev has not
+  // placed it there: until then the record of the request says nothing of this reading.
+  const search = steps?.length === 1 && steps[0].kind === "browser" && term && text.toLowerCase().includes(term.toLowerCase()) ? steps[0] : undefined;
+  const maybeInFront = pageSearch
+    || (/^(?:search for|look for) /i.test(text) && !requestedWebsites(text).length && !namedBrowser(text) && front !== undefined && !front.browser);
+  const key = searched?.has("search_query") ? "search_query" : "q", readNotes: string[] = [];
+  const read = search && !wordy ? readWords({ action: "Search " + (key === "q" ? "the web" : "YouTube") + " for something", asks: { query: searchWords },
+    values: { query: term }, with: () => undefined }, note => { readNotes.push(note); }) : undefined;
+  // A request that ends before the words are used leaves this reading behind.
+  read?.catch(() => undefined);
+  // Puts the words Jev read into the search. False when the request is to be read as a whole.
+  async function searchRead() {
+    const words = await read;
+    for (const note of readNotes.splice(0)) route?.(note);
+    if (!words) return false;
+    const url = new URL(search!.target);
+    url.searchParams.set(key, key === "q" ? words.query : words.query.replace(mediaPrefix, ""));
+    steps![0] = { ...search!, target: url.href };
+    return true;
+  }
+  const reread = read !== undefined && !maybeInFront && !(await searchRead());
+  if (browser && !pageSearch && !wordy && !reread && steps?.some(step => step.kind === "browser")) return via("A page in the open browser", { steps });
   if (target && /\b(?:link|links|urls?)\b/i.test(text) && /\b(?:rows?|spreadsheet|table|csv)\b/i.test(text)
       && /\b(?:those|these|results|from (?:the |this )?page)\b/i.test(text)) {
     route?.("Links from the open page");
@@ -1155,7 +1282,6 @@ export async function resolveMasterRequest(
   }
   if (target && /^read (?:the )?visible text (?:in|on) /i.test(text)) return via("The text in a window", { steps: [{ kind: "readWindow", target }] });
   // Scrolling and the app's own menu commands need no model: they act on the app in front, or on the one the request names.
-  const front = desktopApps.find(app => app.active);
   const place = desktopApps.find(app => app.id === (target ?? front?.id));
   const inPlace = place ? normalize(appInstruction(text, place.name, called(place))) : "";
   const lastAsked = [...history].reverse().find(message => message.role === "user");
@@ -1167,7 +1293,13 @@ export async function resolveMasterRequest(
   // Opening one app after another is not work inside the first.
   const launches = steps?.every(step => step.kind === "open" || (step.kind === "browser" && step.target === "default"));
   const inApp = target !== undefined && !launches && !pageSearch && !steps?.some(step => step.kind === "inbox" || step.kind === "shortcut" || step.kind === "bob");
-  const builtIn = !inApp && !unnamed && !wordy && steps !== undefined && (!previous || steps.every(step => step.kind === "open" || step.kind === "browser"));
+  const builtIn = !inApp && !unnamed && !wordy && !reread && steps !== undefined && (!previous || steps.every(step => step.kind === "open" || step.kind === "browser"));
+  // A search inside a longer plan takes its words from the wording too: "search YouTube for dogs for me, then open
+  // Notes". Jev carries such a request out a step at a time and reads the words of each. Where Jev is not sure of the
+  // whole plan the wording stands: measured on 8 made-up requests, Jev was sure of 3 and right in each, the wording
+  // kept filler words in 3, and gpt-realtime-2.1 alone asked a question or searched for the whole sentence in 2 that
+  // the wording read right. Asked ahead of the full request, the rules leave such a plan to that request.
+  const later = builtIn && steps.length > 1 && steps.some(step => step.kind === "browser" && /[?&](?:q|search_query)=/.test(step.target));
   // "Open wifi settings" reads like an app to open. When this Mac has no app of that name, Jev says what was meant.
   const installed = [...apps, ...(mac?.systemApps ?? [])].map(app => app.name).concat(mac?.named ?? []).flatMap(appNames).concat(apps.flatMap(called));
   const misread = builtIn && steps.some(step => step.kind === "open" && !installed.includes(normalize(step.target)));
@@ -1183,14 +1315,36 @@ export async function resolveMasterRequest(
   // What Jev is not sure of goes on: to the rules below when nothing was done yet, otherwise to the app's own window
   // or to the planning model, which is told what has been done.
   let taken: Drive | undefined, elsewhere = false, inFront = false, onPage = false, leans = false, whole: string | undefined;
-  // The built-in flow Jev filled in, when it picked one.
-  let picked: FlowMatch | undefined;
-  if (mac && config.decision.provider === "jev" && (!builtIn || misread || openSearch) && !completed) {
+  // The built-in flow an answer filled in, and the flow Bob learned by itself, when Jev or the planning model picked one.
+  let picked: FlowMatch | undefined, relearned: string | undefined;
+  // The flows Bob knows for this request: the ones it learned, in any app this Mac has, and the ones of the apps the
+  // request is about. They are read once a model has to choose among them.
+  let known: Routine[] | undefined;
+  const flows = () => known ??= [
+    ...flowRoutines(text, destinations, desktopApps, memory, lastBrowser ?? prior,
+      [...apps, ...(mac?.open ?? []), ...(mac?.have ?? [])].filter(app => places.permits(app.id)), name => { relearned = name; }),
+    ...appRoutines(text, places, flow => { picked = flow; })];
+  // Work inside one app: a built-in flow its wording names, a route Bob learned there, or the app's own window. Where
+  // Bob learned flows in that app by itself, the planning model first says whether one of them does the request:
+  // `window` then holds the work in the window that stands when none does.
+  let window: Extract<Step, { kind: "operate" }> | undefined;
+  async function insideApp(id: string, name?: string): Promise<z.infer<typeof replySchema> | undefined> {
+    const flow = await reading(placedFlow(text, id, places));
+    if (flow) return builtFlow(flow);
+    if (config.planner.provider === "local") return { reply: "Choose a planning model in Settings → Bob Master to work inside apps." };
+    const learned = savedRoute(text, id, config.workflows) ?? savedRoute(text, id, memory, name);
+    if (learned) return via("A route learned earlier", { steps: [learned] });
+    const work = { kind: "operate" as const, target: id, goal: text };
+    const there = flows().some(routine => routine.id.startsWith("learned-")
+      && memory[Number(routine.id.slice(8))].steps.some(step => step.kind === "operate" && step.target === id));
+    if (!there) return { steps: [work] };
+    window = work;
+  }
+  if (mac && config.decision.provider === "jev" && (!builtIn || misread || openSearch || later) && !completed) {
     // Jev answers in a fraction of a second. A drive that takes longer is given up, and the planning model decides.
     const patience = AbortSignal.timeout(2_500), waiting = signal ? AbortSignal.any([signal, patience]) : patience;
     const ask = services?.jev ?? (async (state, questions) => (await import("./providers.js")).askJev(config.decision, state, questions, waiting));
-    const routines = [...standardRoutines(), ...flowRoutines(text, destinations, desktopApps, memory, lastBrowser ?? prior),
-      ...appRoutines(text, places, flow => { picked = flow; })];
+    const routines = [...standardRoutines(), ...flows()];
     // The app in front that Bob can work inside: any app's window, and the page of a browser Bob reads.
     const front = desktopApps.find(app => app.active && (!app.browser || app.id === mac.browser));
     // Words that lean on the request before them are no command of their own: "try searching just for Dana" corrects
@@ -1210,6 +1364,7 @@ export async function resolveMasterRequest(
     const [drove] = await Promise.all([
       jevDrive(text, mac, apps, routines, ask, emit, inApp ? desktopApps.find(app => app.id === target)?.name : front?.name), leaning]);
     signal?.throwIfAborted();
+    if (mac.part && drove.worded) return via("A part that takes words of the request waits for its end", {});
     if (leans) {
       route?.("These words carry on the request before them");
       // Bob works on the two as one request: what was asked, then what was said after. Read alone, a correction such
@@ -1228,15 +1383,16 @@ export async function resolveMasterRequest(
       return via("Work in the page in front, on " + mac.site,
         { ...(whole ? { request: whole } : {}), steps: [{ kind: "operate", target: mac.browser!, goal: whole ?? text }] });
     }
-    if (drove.finished && !leans) {
+    // The rules read the request as one search, so a search Jev started is all of it, unless Jev places what is left
+    // inside the page that search opened and Bob has a browser to work in. A step that took no words of the request
+    // is no such search: a flow that goes to the search field of the app in front leaves the words still to be typed.
+    const searched = openSearch && drove.worded === true && !(drove.inside && mac.browser);
+    if ((drove.finished || searched) && !leans) {
       const flow = picked as FlowMatch | undefined;
-      return via(flow ? "A built-in flow, chosen by Jev: " + flow.name : "Standard actions, chosen by Jev",
+      return via(flow ? "A built-in flow, chosen by Jev: " + flow.name : relearned ? "A flow Bob learned, chosen by Jev: " + relearned : "Standard actions, chosen by Jev",
         { ...(drove.steps.length ? { steps: drove.steps } : {}), ...(drove.reply ? { reply: drove.reply } : {}),
           ...(flow ? { flow: flow.name, ...(flow.fallback ? { fallback: flow.fallback } : {}) } : {}) });
     }
-    // The rules read the request as one search, so a search Jev started is all of it, unless Jev places what is left
-    // inside the page that search opened and Bob has a browser to work in.
-    if (openSearch && drove.steps.length && !leans && !(drove.inside && mac.browser)) return via("Standard actions, chosen by Jev", { steps: drove.steps });
     if (!leans) route?.("Jev passed it on: " + drove.why);
     if (drove.steps.length && !mac.ahead && !leans) taken = drove;
     // A request that only ends like work inside an app is for the planning model.
@@ -1246,10 +1402,8 @@ export async function resolveMasterRequest(
     // in another app, such as "take the links from this sheet and put them in an email", is for the planning model.
     if (inFront && front && (!builtIn || openSearch || misread) && config.planner.provider !== "local") {
       route?.("Work inside " + front.name + ", the app in front");
-      const flow = placedFlow(text, front.id, places);
-      if (flow) return builtFlow(flow);
-      const learned = savedRoute(text, front.id, config.workflows) ?? savedRoute(text, front.id, memory, front.name);
-      return learned ? via("A route learned earlier", { steps: [learned] }) : { steps: [{ kind: "operate", target: front.id, goal: text }] };
+      const inside = await insideApp(front.id, front.name);
+      if (inside) return inside;
     }
   }
   // What follows opening an app, or what Jev places inside the app, is work in that app's own window. Bob works
@@ -1271,15 +1425,17 @@ export async function resolveMasterRequest(
   if (inApp && !taken && !elsewhere) {
     const inside = desktopApps.find(app => app.id === target);
     route?.("Work inside " + (inside?.name ?? target) + (inside?.active ? ", the app in front" : ""));
-    const flow = placedFlow(text, target, places);
-    if (flow) return builtFlow(flow);
-    if (config.planner.provider === "local") return { reply: "Choose a planning model in Settings → Bob Master to work inside apps." };
-    const learned = savedRoute(text, target, config.workflows) ?? savedRoute(text, target, memory, inside?.name);
-    return learned ? via("A route learned earlier", { steps: [learned] }) : { steps: [{ kind: "operate", target, goal: text }] };
+    const work = await insideApp(target, inside?.name);
+    if (work) return work;
   }
-  // Asked ahead of the full request, the rules leave what Jev has to read, and a search Jev placed in the app or on
-  // the website in front.
-  if (builtIn && !taken && !leans && !((misread || openSearch) && mac?.rules) && !(openSearch && (inFront || onPage) && mac?.ahead)) {
+  // A search Jev did not place in the app or on the page in front is a search of the web, for the words Jev read.
+  // Where Jev is not sure of them the planning model reads the request: the words the rules took are not searched for
+  // by themselves. Asked ahead of the full request, the rules leave what Jev has to read, and a search Jev placed in
+  // the app or on the website in front.
+  const unread = openSearch && mac !== undefined && config.decision.provider === "jev" && !(await searchRead())
+    && (config.planner.provider !== "local" || mac.ahead === true);
+  const waits = later && (mac?.rules === true || mac?.part === true || mac?.ahead === true);
+  if (builtIn && !window && !taken && !leans && !unread && !waits && !((misread || openSearch) && mac?.rules) && !(openSearch && (inFront || onPage) && mac?.ahead)) {
     for (const step of steps) {
       if (step.kind !== "open") continue;
       const matches = desktopApps.filter(app => called(app).includes(normalize(step.target)));
@@ -1291,7 +1447,7 @@ export async function resolveMasterRequest(
     route?.("An answer to Bob's question");
     return resolveMasterRequest(completed, config, history.slice(0, -1), services, signal, lastBrowser, apps, lastApp, progress, onStep, memory, route, menu, mac);
   }
-  if (!taken && !leans) {
+  if (!taken && !leans && !window) {
     if (config.workflows.length && config.decision.provider !== "local") progress?.("Checking saved workflows…");
     const saved = await findWorkflow(text, config.workflows, config.decision, services?.rank, signal);
     if (saved) return via("A saved workflow, matched by meaning", saved);
@@ -1314,6 +1470,10 @@ export async function resolveMasterRequest(
   // The browser Jev opened, or the one the request names, is the one a search goes to.
   const working = taken && (browsers[taken.app.toLowerCase()] ?? namedBrowser(text));
   const words = z.string().trim().min(1).max(300), site = z.enum(["youtube", "google"]);
+  // The flows the model may name: the ones that take nothing but words of the request. `fromFlows` holds the steps
+  // such a flow gave, which the flow answers for and not the model.
+  const offered = flows().filter(routine => Object.values(routine.slots).every(slot => slot.kind === "text"));
+  const fromFlows = new Set<string>();
   // The model names a search by its site and words, a settings page by its name, and a search that fills a
   // spreadsheet by its parts. The addresses and identifiers are made here, never by the model.
   function modelSteps(raw: unknown): unknown[] {
@@ -1336,6 +1496,15 @@ export async function resolveMasterRequest(
       if (!Object.hasOwn(panes, settings.data.target)) throw new Error(unsupported);
       return [{ kind: "settings", target: panes[settings.data.target], value: settings.data.target }];
     }
+    const flow = z.strictObject({ kind: z.literal("flow"), id: z.string().max(120), values: z.record(z.string(), words).default({}) }).safeParse(raw);
+    if (flow.success) {
+      const routine = offered.find(routine => routine.id === flow.data.id), values = flow.data.values;
+      if (!routine || Object.keys(routine.slots).some(name => values[name] === undefined || !copied(values[name]))) throw new Error(unsupported);
+      const filled = routine.plan(values, mac?.front ?? "");
+      if (!filled.steps) throw new Error(filled.reply ?? unsupported);
+      for (const step of filled.steps) fromFlows.add(stepKey(step));
+      return filled.steps;
+    }
     const collect = z.strictObject({ kind: z.literal("collect"), site, query: words, app: bundleId,
       order: z.enum(["shown", "newest", "viewed"]), count: z.int().optional() }).safeParse(raw);
     if (!collect.success) return [raw];
@@ -1350,6 +1519,7 @@ export async function resolveMasterRequest(
     return taken?.steps.some(step => stepKey(step) === stepKey(page)) ? [output] : table.steps;
   }
   function validate(step: Step) {
+    if (fromFlows.has(stepKey(step))) return;
     if (step.kind === "bob" && step.target === "navigate" && !copied(step.value)) throw new Error(unsupported);
     if (step.kind === "exportLinks" && !tables.has(stepKey(step))) throw new Error(unsupported);
     if (step.kind === "shortcut" || step.kind === "inbox" || step.kind === "readWindow") throw new Error(unsupported);
@@ -1362,7 +1532,7 @@ export async function resolveMasterRequest(
     }
   }
   // The model's steps follow Jev's, so they can only start early when every one of Jev's did.
-  const streaming = onStep && (!taken || taken.steps.every(startsAtOnce)) && ["joint-bob", "openai-compatible", "ollama"].includes(config.planner.provider);
+  const streaming = onStep && !window && (!taken || taken.steps.every(startsAtOnce)) && ["joint-bob", "openai-compatible", "ollama"].includes(config.planner.provider);
   const issued = new Set<string>();
   function send(raw: unknown) {
     signal?.throwIfAborted();
@@ -1386,25 +1556,49 @@ export async function resolveMasterRequest(
   const format = streaming ? streamRules : 'Return exactly {"steps":[...]} for actions in order or {"reply":"answer"} for a question. Never rename these fields.';
   const context = JSON.stringify({ request: whole ?? text, history, browserActions, desktopApps: [...desktopApps, ...openApps],
     allowedApps: [...allowedApps, ...openApps.map(app => app.id)], ...(mac?.browser ? { browser: mac.browser } : {}),
-    ...(mac?.site ? { site: mac.site } : {}), ...(taken ? { done: taken.done } : {}) });
-  const result = await plan(config.planner, `${format}\n${plannerRules}\n${context}`, signal, true, streaming ? send : undefined);
-  const planned = z.object({ steps: z.array(z.unknown()) }).safeParse(result);
-  // Jev's steps can already be everything. What Jev saw left inside the page it opened is work in that page, where
-  // Bob has a browser to work in.
-  if (taken && planned.success && !planned.data.steps.length) {
-    if (taken.inside && page && mac?.browser) return { steps: [...taken.steps, { kind: "operate", target: mac.browser, goal: text }] };
-    return { steps: taken.steps, ...(taken.inside ? { reply: yours("the web page") } : {}) };
+    ...(mac?.site ? { site: mac.site } : {}), ...(taken ? { done: taken.done } : {}),
+    ...(offered.length ? { flows: offered.map(routine => ({ id: routine.id, does: routine.say,
+      values: Object.fromEntries(Object.entries(routine.slots).map(([name, slot]) => [name, slot.say])) })) } : {}) });
+  async function fromModel(): Promise<z.infer<typeof replySchema> & { request?: string }> {
+    picked = relearned = undefined;
+    const result = await plan(config.planner, `${format}\n${plannerRules}\n${context}`, signal, true, streaming ? send : undefined);
+    const planned = z.object({ steps: z.array(z.unknown()) }).safeParse(result);
+    // Jev's steps can already be everything. What Jev saw left inside the page it opened is work in that page, where
+    // Bob has a browser to work in.
+    if (taken && planned.success && !planned.data.steps.length) {
+      if (taken.inside && page && mac?.browser) return { steps: [...taken.steps, { kind: "operate", target: mac.browser, goal: text }] };
+      return { steps: taken.steps, ...(taken.inside ? { reply: yours("the web page") } : {}) };
+    }
+    const parsed = replySchema.safeParse(planned.success ? { ...planned.data, steps: planned.data.steps.flatMap(modelSteps) } : result);
+    if (!parsed.success) throw new Error(unsupported);
+    // The model can name one page twice, as a search and again as the source of a collection. It opens once.
+    const rest = (parsed.data.steps ?? []).filter((step, index, steps) =>
+      step.kind !== "browser" || !steps.slice(0, index).some(earlier => stepKey(earlier) === stepKey(step)));
+    for (const step of rest) validate(step);
+    // What Bob finds in a window cannot be planned ahead, so work inside an app gets the whole request. It is told
+    // what came before and what follows, and does the part that belongs in its app. A flow's own steps stay as they are.
+    const all = [...(taken?.steps ?? []), ...rest.map(step => step.kind === "operate" && !fromFlows.has(stepKey(step))
+      ? { kind: "operate" as const, target: step.target, goal: whole ?? text } : step)];
+    const flow = picked as FlowMatch | undefined, learned = relearned as string | undefined;
+    if (fromFlows.size) route?.("With a flow Bob knows: " + (flow?.name ?? learned));
+    // A built-in flow that is the whole plan keeps its name and the work in the window that stands in for it.
+    const alone = flow !== undefined && JSON.stringify(all) === JSON.stringify(flow.steps);
+    return { ...(whole ? { request: whole } : {}), ...(all.length ? { steps: all } : {}), ...(parsed.data.reply ? { reply: parsed.data.reply } : {}),
+      ...(alone ? { flow: flow.name, ...(flow.fallback ? { fallback: flow.fallback } : {}) } : {}) };
   }
-  const parsed = replySchema.safeParse(planned.success ? { ...planned.data, steps: planned.data.steps.flatMap(modelSteps) } : result);
-  if (!parsed.success) throw new Error(unsupported);
-  // The model can name one page twice, as a search and again as the source of a collection. It opens once.
-  const rest = (parsed.data.steps ?? []).filter((step, index, steps) =>
-    step.kind !== "browser" || !steps.slice(0, index).some(earlier => stepKey(earlier) === stepKey(step)));
-  for (const step of rest) validate(step);
-  // What Bob finds in a window cannot be planned ahead, so work inside an app gets the whole request. It is told what
-  // came before and what follows, and does the part that belongs in its app.
-  const all = [...(taken?.steps ?? []), ...rest.map(step => step.kind === "operate" ? { kind: "operate" as const, target: step.target, goal: whole ?? text } : step)];
-  return { ...(whole ? { request: whole } : {}), ...(all.length ? { steps: all } : {}), ...(parsed.data.reply ? { reply: parsed.data.reply } : {}) };
+  if (!window) return fromModel();
+  // Jev or the rules placed the request inside the app. Only a flow Bob knows stands in for work in its window.
+  let answer: Awaited<ReturnType<typeof fromModel>> | undefined;
+  try { answer = await fromModel(); }
+  catch (error) {
+    signal?.throwIfAborted();
+    route?.("The planning model named no flow: " + (error instanceof Error ? error.message : String(error)));
+  }
+  // The model may open the app before the flow: measured, gpt-realtime-2.1 did for an app that was not in front.
+  const inside = window.target;
+  const opens = (step: Step) => step.kind === "open" && [...desktopApps, ...openApps].some(app => app.id === inside && called(app).includes(normalize(step.target)));
+  const flowSteps = answer?.steps?.filter(step => !opens(step)) ?? [];
+  return flowSteps.length && flowSteps.every(step => fromFlows.has(stepKey(step))) ? answer! : { steps: [window] };
 }
 
 export async function verifyMasterModels(config: MasterSettings, kind: "planner" | "decision"): Promise<string> {

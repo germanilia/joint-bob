@@ -39,6 +39,9 @@ struct MasterResponse: Decodable {
     // app lacks what the flow uses.
     var flow: String? = nil
     var fallback: Step? = nil
+    // After a turn is saved: the flow Bob learned from it, by what it does, or why Bob kept none.
+    var learned: String? = nil
+    var notLearned: String? = nil
 }
 
 // One thing that happened to a request, for the flow view in Joint Bob.
@@ -282,7 +285,8 @@ struct MasterError: LocalizedError {
                 else { stream.continuation.yield(chunk) }
             }
             let deadline = Task {
-                do { try await Task.sleep(for: .seconds(value.op == "plan" ? 14 : ["interact", "readPage", "selectLinks", "locate"].contains(value.op) ? 30 : 8)) }
+                // Saving a turn may ask the planning model what Bob learned from it.
+                do { try await Task.sleep(for: .seconds(value.op == "plan" ? 14 : ["interact", "readPage", "selectLinks", "locate", "record"].contains(value.op) ? 30 : 8)) }
                 catch { return }
                 stream.continuation.finish(throwing: MasterError("Bob Master stopped waiting for Joint Bob. Try again."))
                 await Self.stop(process)

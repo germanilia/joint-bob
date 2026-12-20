@@ -127,14 +127,19 @@ struct RouteAction: Codable, Equatable {
     let state: String?
     // The planner's mark for the action, kept so that a replay asks the person again where the planner asked.
     var irreversible: Bool? = nil
+    // The text a "set" or an "add" typed, where the task types more than the one text in its `value`.
+    var value: String? = nil
+
+    static let typing = ["set", "add"]
 
     func resolve(_ controls: [AppControl], value: String?) -> AppDecision? {
         // A route kept before the mark existed may hold a press that cannot be taken back. The planner decides it anew.
         guard irreversible != nil || !["press", "confirm", "returnKey"].contains(kind) else { return nil }
         let matches = controls.indices.filter { controls[$0].role == role && controls[$0].label == label }
+        let text = Self.typing.contains(kind) ? self.value ?? value : nil
         guard matches.count == 1, let index = matches.first, controls[index].state == state,
-              controls[index].actions.contains(kind), !["set", "add"].contains(kind) || value != nil else { return nil }
-        return AppDecision(kind: kind, index: index, value: ["set", "add"].contains(kind) ? value : nil, reply: nil, irreversible: irreversible)
+              controls[index].actions.contains(kind), !Self.typing.contains(kind) || text != nil else { return nil }
+        return AppDecision(kind: kind, index: index, value: text, reply: nil, irreversible: irreversible)
     }
 }
 
@@ -993,18 +998,35 @@ extension Desktop {
         return "Visible window text only\n" + String(lines.joined(separator: "\n").prefix(2000))
     }
 
-    private func learn(_ task: Step, route: [RouteAction], inputs: Set<String>) -> Step {
+    // The task with the way through the window that worked, for Bob to keep. A task that typed the one text its goal
+    // holds keeps that text as its value, and its route says where the text goes. Any other task keeps, with each
+    // action, the text that action typed.
+    func learn(_ task: Step, route: [RouteAction], inputs: Set<String>) -> Step {
+        // The way Bob keeps for this task was gone again in full. A way that is only a beginning stays as Bob keeps it,
+        // whatever followed in the window. A whole way stays when nothing followed it: when more was needed, the
+        // longer way is the new one.
+        if let known = task.route, task.partial == true ? route.starts(with: known) : route == known { return task }
         var learned = task
         learned.route = nil
+        learned.partial = nil
         // A place read off a picture of the window is found anew each time.
-        guard !route.isEmpty, inputs.count <= 1, !route.contains(where: {
+        guard !route.isEmpty, !route.contains(where: {
             ["VisibleText", "Sight"].contains($0.role) || $0.label.hasSuffix(AppControl.unlabeledArea)
         }) else { return learned }
-        if let value = inputs.first {
-            guard !value.isEmpty, task.goal?.contains(value) == true else { return learned }
-            learned = Step(kind: task.kind, target: task.target, control: nil, value: value, ifMissing: nil, goal: task.goal)
+        if inputs.count <= 1, inputs.allSatisfy({ !$0.isEmpty && task.goal?.contains($0) == true }) {
+            if let value = inputs.first {
+                learned = Step(kind: task.kind, target: task.target, control: nil, value: value, ifMissing: nil, goal: task.goal)
+            }
+            learned.route = route.map { .init(kind: $0.kind, role: $0.role, label: $0.label, state: $0.state, irreversible: $0.irreversible) }
+            return learned
         }
-        learned.route = route
+        learned = Step(kind: task.kind, target: task.target, control: nil, value: nil, ifMissing: nil, goal: task.goal)
+        learned.route = route.map {
+            var action = $0
+            // An action replayed from a route of the first kind typed the task's own value.
+            if RouteAction.typing.contains(action.kind), action.value == nil { action.value = task.value }
+            return action
+        }
         return learned
     }
 
@@ -1060,9 +1082,11 @@ extension Desktop {
                 replay.removeAll()
             }
             let decision: AppDecision
+            // The action of the kept route that this decision repeats.
+            var kept: RouteAction? = nil
             if let action = replay.first?.resolve(snapshot.controls, value: task.value) {
                 decision = action
-                replay.removeFirst()
+                kept = replay.removeFirst()
             } else if !visual && snapshot.controls.isEmpty {
                 decision = .init(kind: "look", index: nil, value: nil, reply: nil)
             } else {
@@ -1071,7 +1095,8 @@ extension Desktop {
                 let began = Date()
                 var interaction = Interaction(visual: visual, sight: looks ? true : nil, appName: appName, target: target, goal: goal,
                                               plannerKey: key, history: history,
-                                              controls: snapshot.controls, completed: completed, replayed: route == task.route,
+                                              controls: snapshot.controls, completed: completed,
+                                              replayed: route == task.route && task.partial != true,
                                               newVisibleText: Array(snapshot.controls.filter {
                                                   $0.role == "AXStaticText" && !initialLabels.contains($0.label)
                                               }.map(\.label).prefix(120)))
@@ -1167,8 +1192,10 @@ extension Desktop {
             guard attempt.changed || completed.last?.changed != false else {
                 throw MasterError("No change after \(control.label). Check the app before retrying.")
             }
-            route.append(.init(kind: decision.kind, role: control.role, label: control.label, state: control.state,
-                               irreversible: decision.irreversible))
+            // The helper counts in UTF-16 units, and a text it typed can be longer than a kept action may hold.
+            let typed = RouteAction.typing.contains(decision.kind) ? decision.value.map { String(decoding: $0.utf16.prefix(4000), as: UTF16.self) } : nil
+            route.append(kept ?? .init(kind: decision.kind, role: control.role, label: control.label, state: control.state,
+                                       irreversible: decision.irreversible, value: typed))
             if let value = decision.value { inputs.insert(value) }
             completed.append(attempt)
             did("Done in this app: " + [decision.kind, control.label, decision.value.map { "“" + $0.prefix(80) + "”" }].compactMap { $0 }
