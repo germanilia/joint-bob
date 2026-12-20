@@ -13,8 +13,13 @@ export const thresholds = {
   front: 0.75,    // with nothing done yet, the request is work inside the app in front; "make this bigger" scored up to 0.68
   refuse: 0.7,    // the step is one Bob does not offer, so Bob says so at once
   pick: 0.7,      // which routine
-  slot: 0.6,      // each value a step needs (which app, which settings page, which words)
+  slot: 0.6,      // each value a step needs that comes from a closed list (which app, which settings page)
+  words: 0.65,    // the words a step needs: the run Bob takes holds, with the runs inside it, this much of Jev's choice.
+  share: 0.2,     // Jev gave that run itself at least this much. Measured on 36 made-up requests: 29 got the complete
+                  // words, 6 went to the planning model, and one mail search took the person and left the subject out.
+                  // Jev's first choice alone had cut 3 of the first 20 short
   fits: 0.7,      // a routine's own yes/no: is it what the person asks for
+  more: 0.5,      // the request asks for more than the action its wording names, so that action alone is not the answer
   finished: 0.5,  // "nothing is left to do": when something was left, Jev never put this above 0.1
   within: 0.7,    // the whole request is work inside the one app the rules read it as
   act: 0.6,       // once in the right place, the person wants Bob to do something there, not to carry on themselves
@@ -207,12 +212,17 @@ function listed<Value>(prefix: string, entries: [Value, string][], none: string)
   return { criteria, values };
 }
 
-// Every run of up to ten words in the request: Jev selects the words a step needs, it never writes them.
+// Every run of up to ten words in the request: Jev selects the words a step needs, it never writes them. A word keeps
+// the signs that belong to it ("C++", "$100", "#general", ".NET"): only the punctuation of the sentence around it goes.
+// Measured on 8 made-up searches with such signs, Jev picked the complete words in each.
+export const longestRun = 10;
+const edges = "\\p{Pi}\\p{Pf}\\p{Ps}\\p{Pe}\"'`,;:!?…–—";
+const around = new RegExp("^[" + edges + "¿¡]+|[" + edges + ".-]+$", "gu");
 export function spans(request: string): string[] {
-  const words = request.split(/\s+/).map(word => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter(Boolean).slice(-21);
+  const words = request.split(/\s+/).map(word => word.replace(around, "")).filter(Boolean).slice(-21);
   const found = new Set<string>();
   for (let start = 0; start < words.length; start++) {
-    for (let end = start + 1; end <= Math.min(words.length, start + 10); end++) found.add(words.slice(start, end).join(" "));
+    for (let end = start + 1; end <= Math.min(words.length, start + longestRun); end++) found.add(words.slice(start, end).join(" "));
   }
   return [...found];
 }
@@ -287,6 +297,35 @@ function routineQuestions(routines: Routine[], apps: App[], textSpans: string[])
     }
   }
   return { lists, questions };
+}
+
+// Asked when the wording of a request names an action that takes words from it: what to search for, what to play,
+// what to type. The wording says which action and no more. Jev says whether that action is what the person asks for,
+// whether they ask for more than it, and which words each value is. `asks` holds the question for each value.
+export function valueQuestions(request: string, action: string, asks: Record<string, string>) {
+  const place = "A person said `request` to an assistant that operates their Mac for them. `action` is what the assistant is about to do for it.";
+  const textSpans = spans(request);
+  const lists: Record<string, Options> = {};
+  const questions: Record<string, JevQuestion> = {
+    fits: { type: "noul", instructions: place + " Is `action` what the person is asking for?",
+      criteria: {
+        true: "`action` is what the person asks for, or the first thing they ask for, in whatever words they say it",
+        false: "The person asks for something else that only shares words with `action`, such as skipping a song when `action` "
+          + "searches for one, or a question about the thing when `action` opens it",
+      } },
+    more: { type: "noul", instructions: place + " Does the person also ask for something that `action` does not do?",
+      criteria: {
+        true: "The request holds a further step besides `action`, such as doing something with what it finds, or opening, "
+          + "writing, saving, sending, adding or comparing something",
+        false: "`action` is all the person asks for. Words that say what to search for, play, open or type belong to it, and "
+          + "so do polite words and words such as \"for me\"",
+      } },
+  };
+  for (const [name, asked] of Object.entries(asks)) {
+    lists["value." + name] = listed("s", textSpans.map(text => [text, text]), "The request does not say");
+    questions["value." + name] = { type: "choice", instructions: place + " " + asked, criteria: lists["value." + name].criteria };
+  }
+  return { state: { request, action }, questions, lists };
 }
 
 // The four edges of a place in a picture, each as a share of the picture's width or height, measured from the top left.

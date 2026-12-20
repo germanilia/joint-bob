@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { save, settingsDatabase, value } from "../settings-store.js";
 import { appAliases, appRoutines, chord, linkSchemes, matchFlow, namedApps, placedFlow, type FlowContext, type FlowMatch } from "./app-flows.js";
-import { browsers, drive, leansOn, standardRoutines, type AskJev, type Drive } from "./driver.js";
+import { browsers, drive, leansOn, saidValues, standardRoutines, type AskJev, type Drive } from "./driver.js";
 import { folders, panes, windowValues, type App, type Routine } from "./driver-questions.js";
 import type { askPlanner, rankCandidates, ProviderConfig } from "./providers.js";
 
@@ -906,11 +906,13 @@ function collectPlan(text: string, { site, input, app, order, count }: Collect, 
   return exportPlan(text, app, [page], count, order === "viewed" ? "most viewed" : "", order === "newest", order === "shown" && count !== undefined);
 }
 
+const searchWords = "Which words are the thing to search for, complete and with no extra words?";
+
 // The flows Bob already knows, as routines Jev can pick. Their values come from the request. `sheets` are the apps
 // that can open a table, `places` the ones Bob may work inside for this request.
 function flowRoutines(text: string, sheets: DesktopApps, places: DesktopApps, memory: Workflow[], shown?: BrowserStep): Routine[] {
   const among = (apps: DesktopApps, named: unknown) => apps.find(app => app.name === (named as App).name && !app.browser);
-  const words = "Which words are the thing to search for, complete and with no extra words?";
+  const words = searchWords;
   const routines: Routine[] = [{
     id: "collect", say: "Search a website for something and put the results into a spreadsheet",
     slots: {
@@ -976,6 +978,9 @@ export interface MacState {
   ahead?: boolean;
   // Only the rules answer. An app they cannot find on this Mac is left for the full request, where Jev reads it.
   rules?: boolean;
+  // The words are a part of a sentence the person is still saying. A step that takes words from the request, such as
+  // what to search for, waits for the whole request: the words may not be complete yet.
+  part?: boolean;
 }
 
 // Jev's part of a request. It may pick among the apps this request is about and the ones that come with macOS.
@@ -1067,11 +1072,49 @@ export async function resolveMasterRequest(
     permits: id => config.allowAllApps || config.allowedApps.includes(id) };
   const builtFlow = (flow: FlowMatch) => via("A built-in flow: " + flow.name,
     { flow: flow.name, steps: flow.steps, ...(flow.fallback ? { fallback: flow.fallback } : {}) });
+  // The wording of a request names a flow or a search and no more. The words it takes from the request, such as what
+  // to search for or to play, are Jev's to read: Jev says whether the action is what the person asks for, whether
+  // they ask for more than it, and which words each value is. Gives the words to act on, or nothing when the request
+  // is to be read as a whole, by Jev and behind Jev the planning model. Without Jev the wording stands.
+  async function readWords(said: NonNullable<FlowMatch["said"]>, note = route): Promise<Record<string, string> | undefined> {
+    // Asked ahead of the full request, the rules leave the words to that request.
+    if (mac?.rules || mac?.part) return;
+    if (!mac || config.decision.provider !== "jev") return said.values;
+    const patience = AbortSignal.timeout(2_000), waiting = signal ? AbortSignal.any([signal, patience]) : patience;
+    const ask = services?.jev ?? (async (state, questions) => (await import("./providers.js")).askJev(config.decision, state, questions, waiting));
+    let read: Awaited<ReturnType<typeof saidValues>>;
+    // Jev is a service on the network. When it does not answer, the request is read as a whole.
+    try { read = await saidValues(text, said.action, said.asks, ask); }
+    catch (error) {
+      signal?.throwIfAborted();
+      note?.("Jev did not answer about the words: " + (error instanceof Error ? error.message : String(error)));
+      return;
+    }
+    signal?.throwIfAborted();
+    if (!read.fits || read.more) {
+      note?.((read.fits ? "Jev reads more in the request than: " : "Jev reads the request as something other than: ") + said.action);
+      return;
+    }
+    if (Object.keys(said.asks).every(name => read.values[name] !== undefined)) {
+      note?.("The words of the request, read by Jev");
+      return read.values;
+    }
+    // With no planning model to read the request, the wording is the best there is.
+    if (config.planner.provider === "local" && !mac.ahead) return said.values;
+    note?.("Jev is not sure of the words for: " + said.action);
+  }
+  // A flow the wording named, with its words read.
+  async function reading(flow: FlowMatch | undefined) {
+    if (!flow?.said) return flow;
+    const words = await readWords(flow.said);
+    return words && flow.said.with(words);
+  }
   const asked = matchFlow(text, places);
   const navigation = jointBobRequest(text);
   // Where both read a place in Joint Bob, its own rules stand: they keep the person's words for the page to resolve.
   const samePlace = navigation?.steps !== undefined && asked?.steps.every(step => step.kind === "bob");
-  if (asked && !samePlace) return builtFlow(asked);
+  const named = asked && !samePlace ? await reading(asked) : undefined;
+  if (named) return builtFlow(named);
   if (navigation) return via("A place in Joint Bob", navigation);
   const previous = /^open it again$/i.test(text) ? [...history].reverse().find(message => message.role === "user") : undefined;
   const steps = /^run .+ with /i.test(text) ? undefined : directSteps(previous ? spokenCommand(previous.text) : text, lastBrowser ?? prior, apps);
@@ -1144,9 +1187,34 @@ export async function resolveMasterRequest(
   // alone do not answer that one: Jev reads it, and behind Jev the planning model. Asked ahead of the full request,
   // the rules leave it to that request.
   const searched = steps?.length === 1 && steps[0].kind === "browser" ? URL.parse(steps[0].target)?.searchParams : undefined;
-  const wordy = (searched?.get("q") ?? searched?.get("search_query") ?? "").split(" ").length > 5
+  const term = searched?.get("q") ?? searched?.get("search_query") ?? "";
+  const wordy = term.split(" ").length > 5
     && (config.planner.provider !== "local" || mac?.rules === true || mac?.ahead === true);
-  if (browser && !pageSearch && !wordy && steps?.some(step => step.kind === "browser")) return via("A page in the open browser", { steps });
+  const front = desktopApps.find(app => app.active);
+  // The rules name a search by its wording and take all that follows for its words: "search for red shoes for me"
+  // would look for "red shoes for me". Jev reads the words, as it does for a flow. A search that may be meant for the
+  // app or the page in front is placed by Jev further down at the same time, and the words count once Jev has not
+  // placed it there: until then the record of the request says nothing of this reading.
+  const search = steps?.length === 1 && steps[0].kind === "browser" && term && text.toLowerCase().includes(term.toLowerCase()) ? steps[0] : undefined;
+  const maybeInFront = pageSearch
+    || (/^(?:search for|look for) /i.test(text) && !requestedWebsites(text).length && !namedBrowser(text) && front !== undefined && !front.browser);
+  const key = searched?.has("search_query") ? "search_query" : "q", readNotes: string[] = [];
+  const read = search && !wordy ? readWords({ action: "Search " + (key === "q" ? "the web" : "YouTube") + " for something", asks: { query: searchWords },
+    values: { query: term }, with: () => undefined }, note => { readNotes.push(note); }) : undefined;
+  // A request that ends before the words are used leaves this reading behind.
+  read?.catch(() => undefined);
+  // Puts the words Jev read into the search. False when the request is to be read as a whole.
+  async function searchRead() {
+    const words = await read;
+    for (const note of readNotes.splice(0)) route?.(note);
+    if (!words) return false;
+    const url = new URL(search!.target);
+    url.searchParams.set(key, key === "q" ? words.query : words.query.replace(mediaPrefix, ""));
+    steps![0] = { ...search!, target: url.href };
+    return true;
+  }
+  const reread = read !== undefined && !maybeInFront && !(await searchRead());
+  if (browser && !pageSearch && !wordy && !reread && steps?.some(step => step.kind === "browser")) return via("A page in the open browser", { steps });
   if (target && /\b(?:link|links|urls?)\b/i.test(text) && /\b(?:rows?|spreadsheet|table|csv)\b/i.test(text)
       && /\b(?:those|these|results|from (?:the |this )?page)\b/i.test(text)) {
     route?.("Links from the open page");
@@ -1155,7 +1223,6 @@ export async function resolveMasterRequest(
   }
   if (target && /^read (?:the )?visible text (?:in|on) /i.test(text)) return via("The text in a window", { steps: [{ kind: "readWindow", target }] });
   // Scrolling and the app's own menu commands need no model: they act on the app in front, or on the one the request names.
-  const front = desktopApps.find(app => app.active);
   const place = desktopApps.find(app => app.id === (target ?? front?.id));
   const inPlace = place ? normalize(appInstruction(text, place.name, called(place))) : "";
   const lastAsked = [...history].reverse().find(message => message.role === "user");
@@ -1167,7 +1234,13 @@ export async function resolveMasterRequest(
   // Opening one app after another is not work inside the first.
   const launches = steps?.every(step => step.kind === "open" || (step.kind === "browser" && step.target === "default"));
   const inApp = target !== undefined && !launches && !pageSearch && !steps?.some(step => step.kind === "inbox" || step.kind === "shortcut" || step.kind === "bob");
-  const builtIn = !inApp && !unnamed && !wordy && steps !== undefined && (!previous || steps.every(step => step.kind === "open" || step.kind === "browser"));
+  const builtIn = !inApp && !unnamed && !wordy && !reread && steps !== undefined && (!previous || steps.every(step => step.kind === "open" || step.kind === "browser"));
+  // A search inside a longer plan takes its words from the wording too: "search YouTube for dogs for me, then open
+  // Notes". Jev carries such a request out a step at a time and reads the words of each. Where Jev is not sure of the
+  // whole plan the wording stands: measured on 8 made-up requests, Jev was sure of 3 and right in each, the wording
+  // kept filler words in 3, and gpt-realtime-2.1 alone asked a question or searched for the whole sentence in 2 that
+  // the wording read right. Asked ahead of the full request, the rules leave such a plan to that request.
+  const later = builtIn && steps.length > 1 && steps.some(step => step.kind === "browser" && /[?&](?:q|search_query)=/.test(step.target));
   // "Open wifi settings" reads like an app to open. When this Mac has no app of that name, Jev says what was meant.
   const installed = [...apps, ...(mac?.systemApps ?? [])].map(app => app.name).concat(mac?.named ?? []).flatMap(appNames).concat(apps.flatMap(called));
   const misread = builtIn && steps.some(step => step.kind === "open" && !installed.includes(normalize(step.target)));
@@ -1185,7 +1258,16 @@ export async function resolveMasterRequest(
   let taken: Drive | undefined, elsewhere = false, inFront = false, onPage = false, leans = false, whole: string | undefined;
   // The built-in flow Jev filled in, when it picked one.
   let picked: FlowMatch | undefined;
-  if (mac && config.decision.provider === "jev" && (!builtIn || misread || openSearch) && !completed) {
+  // Work inside one app: a built-in flow its wording names, with the words Jev reads for it, a route Bob learned
+  // there, or the app's own window.
+  async function insideApp(id: string, name?: string): Promise<z.infer<typeof replySchema>> {
+    const flow = await reading(placedFlow(text, id, places));
+    if (flow) return builtFlow(flow);
+    if (config.planner.provider === "local") return { reply: "Choose a planning model in Settings → Bob Master to work inside apps." };
+    const learned = savedRoute(text, id, config.workflows) ?? savedRoute(text, id, memory, name);
+    return learned ? via("A route learned earlier", { steps: [learned] }) : { steps: [{ kind: "operate", target: id, goal: text }] };
+  }
+  if (mac && config.decision.provider === "jev" && (!builtIn || misread || openSearch || later) && !completed) {
     // Jev answers in a fraction of a second. A drive that takes longer is given up, and the planning model decides.
     const patience = AbortSignal.timeout(2_500), waiting = signal ? AbortSignal.any([signal, patience]) : patience;
     const ask = services?.jev ?? (async (state, questions) => (await import("./providers.js")).askJev(config.decision, state, questions, waiting));
@@ -1210,6 +1292,7 @@ export async function resolveMasterRequest(
     const [drove] = await Promise.all([
       jevDrive(text, mac, apps, routines, ask, emit, inApp ? desktopApps.find(app => app.id === target)?.name : front?.name), leaning]);
     signal?.throwIfAborted();
+    if (mac.part && drove.worded) return via("A part that takes words of the request waits for its end", {});
     if (leans) {
       route?.("These words carry on the request before them");
       // Bob works on the two as one request: what was asked, then what was said after. Read alone, a correction such
@@ -1228,15 +1311,16 @@ export async function resolveMasterRequest(
       return via("Work in the page in front, on " + mac.site,
         { ...(whole ? { request: whole } : {}), steps: [{ kind: "operate", target: mac.browser!, goal: whole ?? text }] });
     }
-    if (drove.finished && !leans) {
+    // The rules read the request as one search, so a search Jev started is all of it, unless Jev places what is left
+    // inside the page that search opened and Bob has a browser to work in. A step that took no words of the request
+    // is no such search: a flow that goes to the search field of the app in front leaves the words still to be typed.
+    const searched = openSearch && drove.worded === true && !(drove.inside && mac.browser);
+    if ((drove.finished || searched) && !leans) {
       const flow = picked as FlowMatch | undefined;
       return via(flow ? "A built-in flow, chosen by Jev: " + flow.name : "Standard actions, chosen by Jev",
         { ...(drove.steps.length ? { steps: drove.steps } : {}), ...(drove.reply ? { reply: drove.reply } : {}),
           ...(flow ? { flow: flow.name, ...(flow.fallback ? { fallback: flow.fallback } : {}) } : {}) });
     }
-    // The rules read the request as one search, so a search Jev started is all of it, unless Jev places what is left
-    // inside the page that search opened and Bob has a browser to work in.
-    if (openSearch && drove.steps.length && !leans && !(drove.inside && mac.browser)) return via("Standard actions, chosen by Jev", { steps: drove.steps });
     if (!leans) route?.("Jev passed it on: " + drove.why);
     if (drove.steps.length && !mac.ahead && !leans) taken = drove;
     // A request that only ends like work inside an app is for the planning model.
@@ -1246,10 +1330,8 @@ export async function resolveMasterRequest(
     // in another app, such as "take the links from this sheet and put them in an email", is for the planning model.
     if (inFront && front && (!builtIn || openSearch || misread) && config.planner.provider !== "local") {
       route?.("Work inside " + front.name + ", the app in front");
-      const flow = placedFlow(text, front.id, places);
-      if (flow) return builtFlow(flow);
-      const learned = savedRoute(text, front.id, config.workflows) ?? savedRoute(text, front.id, memory, front.name);
-      return learned ? via("A route learned earlier", { steps: [learned] }) : { steps: [{ kind: "operate", target: front.id, goal: text }] };
+      const inside = await insideApp(front.id, front.name);
+      if (inside) return inside;
     }
   }
   // What follows opening an app, or what Jev places inside the app, is work in that app's own window. Bob works
@@ -1271,15 +1353,17 @@ export async function resolveMasterRequest(
   if (inApp && !taken && !elsewhere) {
     const inside = desktopApps.find(app => app.id === target);
     route?.("Work inside " + (inside?.name ?? target) + (inside?.active ? ", the app in front" : ""));
-    const flow = placedFlow(text, target, places);
-    if (flow) return builtFlow(flow);
-    if (config.planner.provider === "local") return { reply: "Choose a planning model in Settings → Bob Master to work inside apps." };
-    const learned = savedRoute(text, target, config.workflows) ?? savedRoute(text, target, memory, inside?.name);
-    return learned ? via("A route learned earlier", { steps: [learned] }) : { steps: [{ kind: "operate", target, goal: text }] };
+    const work = await insideApp(target, inside?.name);
+    if (work) return work;
   }
-  // Asked ahead of the full request, the rules leave what Jev has to read, and a search Jev placed in the app or on
-  // the website in front.
-  if (builtIn && !taken && !leans && !((misread || openSearch) && mac?.rules) && !(openSearch && (inFront || onPage) && mac?.ahead)) {
+  // A search Jev did not place in the app or on the page in front is a search of the web, for the words Jev read.
+  // Where Jev is not sure of them the planning model reads the request: the words the rules took are not searched for
+  // by themselves. Asked ahead of the full request, the rules leave what Jev has to read, and a search Jev placed in
+  // the app or on the website in front.
+  const unread = openSearch && mac !== undefined && config.decision.provider === "jev" && !(await searchRead())
+    && (config.planner.provider !== "local" || mac.ahead === true);
+  const waits = later && (mac?.rules === true || mac?.part === true || mac?.ahead === true);
+  if (builtIn && !taken && !leans && !unread && !waits && !((misread || openSearch) && mac?.rules) && !(openSearch && (inFront || onPage) && mac?.ahead)) {
     for (const step of steps) {
       if (step.kind !== "open") continue;
       const matches = desktopApps.filter(app => called(app).includes(normalize(step.target)));

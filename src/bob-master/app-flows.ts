@@ -162,6 +162,9 @@ export interface FlowMatch {
   fallback?: Extract<Step, { kind: "operate" }>;
   // The app the steps end in, by name.
   app: string;
+  // The words the steps took from the request, by its wording alone. A model that reads the request gets what the
+  // flow does in `action` and the question for each value in `asks`, and `with` gives the flow with the words it read.
+  said?: { action: string; asks: Record<string, string>; values: Record<string, string>; with(values: Record<string, string>): FlowMatch | undefined };
 }
 
 // `site`: a page of the topic's website is in front, in a browser.
@@ -378,6 +381,20 @@ function build(topic: FlowTopic, flow: Flow, values: Record<string, string>, pla
     ...(inApp && target ? { fallback: { kind: "operate" as const, target, goal: request } } : {}) };
 }
 
+// What a flow does and what is asked for each of its values, in the words Jev reads.
+const doing = (topic: FlowTopic, flow: Flow) => (topic.scope === "app" ? "In " + topic.app + ": " : "") + flow.say;
+const asking = (flow: Flow, name: string) => flow.ask?.[name] ?? "Which words from `request` are the " + name + ", complete and with no extra words?";
+
+// The match together with the words its steps took from the request. Digits are read by code and stay as they are.
+function worded(match: FlowMatch, topic: FlowTopic, flow: Flow, phrase: Phrase, values: Record<string, string>,
+  again: (values: Record<string, string>) => FlowMatch | undefined): FlowMatch {
+  const steps = JSON.stringify(flow.steps);
+  const names = Object.keys(values).filter(name => phrase.slots[name] === "words" && steps.includes("{{" + name + "}}"));
+  if (!names.length) return match;
+  return { ...match, said: { action: doing(topic, flow), asks: Object.fromEntries(names.map(name => [name, asking(flow, name)])),
+    values: Object.fromEntries(names.map(name => [name, values[name]])), with: read => again({ ...values, ...read }) } };
+}
+
 let shipped: FlowTopic[] | undefined;
 const library = (topics?: FlowTopic[]) => topics ?? (shipped ??= loadAppFlows());
 // Reads the library while the process waits for its request.
@@ -416,7 +433,7 @@ export function matchFlow(request: string, context: FlowContext, topics?: FlowTo
     const inPlay = topic.scope !== "app" || rest !== undefined || place.front;
     for (const flow of topic.flows) {
       if ((!inPlay && !flow.anywhere) || !offeredIn(topic, flow, context)) continue;
-      let found: { rank: number; values: Record<string, string>; said: string } | undefined;
+      let found: { rank: number; values: Record<string, string>; said: string; phrase: Phrase } | undefined;
       for (const phrase of phrasesOf(flow)) {
         const kinds = Object.values(phrase.slots);
         const candidates: [number, string][] = named.map(rest => [0, rest]);
@@ -427,15 +444,17 @@ export function matchFlow(request: string, context: FlowContext, topics?: FlowTo
         for (const [rank, candidate] of candidates) {
           if (found && found.rank <= rank) continue;
           const values = valuesOf(flow, phrase, candidate, spoken);
-          if (values) found = { rank, values, said: candidate };
+          if (values) found = { rank, values, said: candidate, phrase };
         }
       }
       if (!found || (best && best.rank < found.rank)) continue;
-      const match = build(topic, flow, found.values, place, context, request, wayAsked(flow, found.said));
+      const way = wayAsked(flow, found.said);
+      const made = (values: Record<string, string>) => build(topic, flow, values, place, context, request, way);
+      const match = made(found.values);
       if (!match) continue;
       // The first flow of a topic wins there. Two topics that fit equally well leave the choice to Jev.
       if (best && best.rank === found.rank) { tied ||= best.topic !== topic; continue; }
-      best = { rank: found.rank, match, topic };
+      best = { rank: found.rank, match: worded(match, topic, flow, found.phrase, found.values, made), topic };
       tied = false;
     }
   }
@@ -456,8 +475,9 @@ export function placedFlow(request: string, app: string, context: FlowContext, t
       for (const flow of topic.flows) {
         for (const phrase of phrasesOf(flow)) {
           const values = valuesOf(flow, phrase, candidate, spoken);
-          const match = values && build(topic, flow, values, place, context, request, wayAsked(flow, candidate));
-          if (match) return match;
+          const made = (values: Record<string, string>) => build(topic, flow, values, place, context, request, wayAsked(flow, candidate));
+          const match = values && made(values);
+          if (match) return worded(match, topic, flow, phrase, values, made);
         }
       }
     }
@@ -507,9 +527,8 @@ export function appRoutines(request: string, context: FlowContext, used: (match:
       say: "It switches something either way. Which way does the person ask for?" } } : {};
     return {
       id: "app-" + topic.name + "-" + flow.id,
-      say: (topic.scope === "app" ? "In " + topic.app + ": " : "") + flow.say,
-      slots: { ...Object.fromEntries(needed.map(name => [name, { kind: "text" as const,
-        say: flow.ask?.[name] ?? "Which words from `request` are the " + name + ", complete and with no extra words?" }])), ...turn },
+      say: doing(topic, flow),
+      slots: { ...Object.fromEntries(needed.map(name => [name, { kind: "text" as const, say: asking(flow, name) }])), ...turn },
       plan: values => {
         const said: Record<string, string> = {};
         for (const name of needed) {

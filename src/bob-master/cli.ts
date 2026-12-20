@@ -132,7 +132,8 @@ async function run() {
     return { place };
   }
   const route: string[] = [];
-  const mac = { front: input.front, named: input.named, systemApps: input.systemApps, open: input.open, browser: input.browser, site: input.site, have: input.have, bobPage: input.bobPage, ahead: input.ahead, rules: input.probe && !input.ahead };
+  const mac = { front: input.front, named: input.named, systemApps: input.systemApps, open: input.open, browser: input.browser, site: input.site, have: input.have, bobPage: input.bobPage, ahead: input.ahead, rules: input.probe && !input.ahead,
+    part: input.rest !== undefined };
   // A probe asks while the person may still be speaking. The built-in rules answer it, and Jev when the probe is one
   // that can wait a moment, so it never waits for a language model.
   if (input.probe) {

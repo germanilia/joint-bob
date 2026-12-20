@@ -1,7 +1,7 @@
 // Jev drives the standard Mac actions: it decides one step at a time, and Bob carries a step out only when Jev is sure.
 // Anything else goes to the language model, together with what has been done so far.
 import type { Step } from "./core.js";
-import { actions, followQuestions, numbersIn, panes, partQuestions, placeQuestions, refusals, sightQuestions, sites, stepQuestions, thresholds } from "./driver-questions.js";
+import { actions, followQuestions, longestRun, numbersIn, panes, partQuestions, placeQuestions, refusals, sightQuestions, sites, stepQuestions, thresholds, valueQuestions } from "./driver-questions.js";
 import type { Action, App, Box, Family, JevAnswer, JevQuestion, Options, Routine, RoutineSlot, SightQuestion, SlotValue } from "./driver-questions.js";
 
 export type AskJev = (state: unknown, questions: Record<string, JevQuestion>) => Promise<Record<string, JevAnswer>>;
@@ -24,11 +24,13 @@ export interface Drive {
   onPage?: boolean;
   // Why Jev stopped, for the flow view.
   why?: string;
+  // A step took words from the request: what to search for, play or type.
+  worded?: boolean;
 }
 
 interface Choice { value: unknown; confidence: number; probabilities: Record<string, number>; values: Record<string, unknown> }
 type Reading = Record<string, Choice | number>;
-type Verdict = { steps: Step[]; did: string; app: string } | { finished: true } | { reply: string } | { why: string; inside?: boolean; act?: boolean };
+type Verdict = { steps: Step[]; did: string; app: string; worded?: boolean } | { finished: true } | { reply: string } | { why: string; inside?: boolean; act?: boolean };
 
 type Browser = "safari" | "chrome" | "firefox" | "edge" | "brave";
 // The browsers Bob can open a page in, by the name of their app.
@@ -52,17 +54,20 @@ function readings(questions: Record<string, JevQuestion>, lists: Record<string, 
 const choice = (read: Reading, id: string) => read[id] as Choice;
 const within = (words: string, phrase: string) => (" " + phrase.toLowerCase() + " ").includes(" " + words.toLowerCase() + " ");
 
-// The words a step needs. A shorter or longer run of the same words ("dogs", "videos about dogs") is the same answer,
-// so their chances count together.
+// The words a step needs. Jev spreads its choice over runs of the same words, and a run inside a longer one ("dogs"
+// in "videos about dogs") is the same thing with less of it. The answer is the shortest run that Jev gave a real
+// chance itself and that, with the runs inside it, holds most of the choice: no word of the thing is cut off and none
+// is added. Taking Jev's first choice searched for "chocolate cake" when the person asked for a recipe for it.
+// A run as long as the longest one Bob offers may be the end of something longer, so it is not an answer.
 function words(reading: Choice): string | undefined {
-  const picked = reading.value as string | undefined;
-  if (picked === undefined) return;
-  let chance = 0;
-  for (const [option, probability] of Object.entries(reading.probabilities)) {
-    const other = reading.values[option] as string | undefined;
-    if (other !== undefined && (within(other, picked) || within(picked, other))) chance += probability;
-  }
-  return Math.max(chance, reading.confidence) >= thresholds.slot ? picked : undefined;
+  const runs = Object.entries(reading.probabilities).flatMap(([option, chance]) => {
+    const run = reading.values[option] as string | undefined;
+    return run === undefined ? [] : [{ run, chance, length: run.split(" ").length }];
+  });
+  const held = (whole: string) => runs.reduce((sum, part) => sum + (within(part.run, whole) ? part.chance : 0), 0);
+  const taken = runs.filter(({ run, chance }) => chance >= thresholds.share && held(run) >= thresholds.words)
+    .sort((a, b) => a.length - b.length || b.chance - a.chance)[0];
+  return taken && taken.length < longestRun ? taken.run : undefined;
 }
 
 function sure<Value>(reading: Choice): Value | undefined {
@@ -141,7 +146,7 @@ function actionSteps(action: Action, read: Reading, request: string, app: string
   if (!address) return { why: "Bob has no search address for " + site };
   // Spaces become "+", the way Bob's rules write a search address, so the same search is the same page.
   const encoded = new URLSearchParams({ q: query }).toString().slice(2);
-  return { steps: [webStep(address.replace("{{query}}", encoded), app)], did: did({ site, query }), app: browser };
+  return { steps: [webStep(address.replace("{{query}}", encoded), app)], did: did({ site, query }), app: browser, worded: true };
 }
 
 // A family with one action needs no pick: the family already says which.
@@ -175,7 +180,8 @@ function routineSteps(read: Reading, request: string, app: string): Verdict | un
   if (plan.reply) return { reply: plan.reply };
   if (!plan.steps) return;
   const filled = Object.entries(values).map(([name, value]) => name + " = " + (typeof value === "object" ? value.name : value)).join(", ");
-  return { steps: plan.steps, did: "Ran the saved routine: " + routine.say + " (" + filled + ")", app: plan.working ?? app };
+  return { steps: plan.steps, did: "Ran the saved routine: " + routine.say + " (" + filled + ")", app: plan.working ?? app,
+    worded: Object.values(routine.slots).some(slot => slot.kind === "text") };
 }
 
 function decide(read: Reading, request: string, done: string[], app: string): Verdict {
@@ -209,8 +215,8 @@ function onWebsite(answers: Record<string, JevAnswer>) {
 export async function drive(input: { request: string; app: string; apps: App[]; routines: Routine[]; within?: string; browser?: Browser; site?: string },
   ask: AskJev, emit: (step: Step) => void = () => {}): Promise<Drive> {
   const steps: Step[] = [], done: string[] = [];
-  let app = input.app, within: boolean | undefined;
-  const stopped = (rest: Partial<Drive>): Drive => ({ steps, done, finished: false, app, within, ...rest });
+  let app = input.app, within: boolean | undefined, worded = false;
+  const stopped = (rest: Partial<Drive>): Drive => ({ steps, done, finished: false, app, within, worded, ...rest });
   while (done.length < thresholds.maxSteps) {
     const { state, questions, lists } = stepQuestions({ ...input, done, app });
     // Before any step led elsewhere, the page of the website is what is in front.
@@ -235,8 +241,22 @@ export async function drive(input: { request: string; app: string; apps: App[]; 
     }
     done.push(verdict.did);
     app = verdict.app;
+    worded ||= verdict.worded === true;
   }
   return stopped({ why: "The request takes more steps than Jev may decide" });
+}
+
+// The words an action takes from the request, when the wording of the request named the action. `values` holds the
+// ones Jev is sure of, `fits` whether the action is what the person asks for, and `more` whether they ask for more.
+export async function saidValues(request: string, action: string, asks: Record<string, string>, ask: AskJev) {
+  const { state, questions, lists } = valueQuestions(request, action, asks);
+  const read = readings(questions, lists, await ask(state, questions));
+  const values: Record<string, string> = {};
+  for (const name of Object.keys(asks)) {
+    const said = words(choice(read, "value." + name));
+    if (said !== undefined) values[name] = said;
+  }
+  return { fits: (read.fits as number) >= thresholds.fits, more: (read.more as number) >= thresholds.more, values };
 }
 
 // In the middle of a sentence: whether the person has finished saying `said` and gone on to a further instruction,

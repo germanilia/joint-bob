@@ -9,7 +9,7 @@ description: WhatsApp — new chat or group, search, chat views, next and previo
   "flows": [
     {"id": "new-chat", "say": "Start a new chat, without sending anything", "phrases": ["(new|create|start|open) [new] chat", "new message"], "steps": [{"menu": ["File → New Chat"], "keys": "cmd+n"}, {"work": true}]},
     {"id": "new-group", "say": "Start creating a new group", "phrases": ["(new|create|start|make) [new] group"], "steps": [{"menu": ["File → New group"], "keys": "cmd+shift+n"}]},
-    {"id": "search-chat", "say": "Search inside the open chat", "phrases": ["(search|find) (in|inside) this chat", "search this chat", "find in chat"], "steps": [{"menu": ["Chat → Search Chat"], "keys": "cmd+opt+f"}]},
+    {"id": "search-chat", "say": "Open the search of the open chat", "phrases": ["(search|find) (in|inside) this chat", "search this chat", "find in chat"], "steps": [{"menu": ["Chat → Search Chat"], "keys": "cmd+opt+f"}]},
     {"id": "search-box", "say": "Go to the search box", "phrases": ["search", "(open|show|go to) search [box|bar|field]"], "steps": [{"menu": ["File → Search"], "keys": "cmd+f"}]},
     {"id": "search", "say": "Search WhatsApp for a chat or message", "ask": {"input": "Which words from `request` are the thing to search for, complete and with no extra words?"}, "phrases": ["(search|look) [for] {input}", "find {input}", "look up {input}"], "steps": [{"type": "{{input}}", "via": ["File → Search"], "submit": true}]},
     {"id": "contact-info", "say": "Show the contact or group info of the open chat", "phrases": ["(show|open) (contact|group|chat) (info|details)", "(contact|group|chat) (info|details)", "who is this"], "steps": [{"menu": ["Chat → Contact Info"], "keys": "cmd+shift+i"}]},
