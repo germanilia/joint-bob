@@ -74,6 +74,19 @@ if (events.some(e => ["timeout", "system-dialog", "pause"].includes(e.event) || 
   throw new Error("Live test stopped. Check the event log.");
 }
 for (const [i, step] of steps.filter(s => s.say || s.hear).entries()) {
+  if (!results[i]) throw new Error("No result in request " + (i + 1));
+  if (step.expectEvidence !== undefined) {
+    const cited = results[i].split("\n").find(line => line.startsWith("Evidence: "));
+    if (!cited?.slice("Evidence: ".length).split(" · ").includes(step.expectEvidence)) {
+      throw new Error("Missing evidence in request " + (i + 1));
+    }
+  }
+  if (step.expectSteps !== undefined) {
+    const traces = results[i].split("\n").filter(line => line.startsWith("Steps: "));
+    if (traces.length !== 1 || traces[0] !== "Steps: " + step.expectSteps) {
+      throw new Error("Wrong action sequence in request " + (i + 1));
+    }
+  }
   for (const expected of step.expect ?? []) {
     if (!results[i]?.includes(expected)) throw new Error("Missing expected result in request " + (i + 1));
   }

@@ -232,6 +232,20 @@ struct Interaction: Encodable {
                 : String(decoding: named.utf16.prefix(120), as: UTF16.self) + "… (\(value.utf16.count) characters in all, entered in full)"
         }
     }
+    // Compare actions locally. Reports can be shortened in history, and a change on a retest
+    // can differ from the first run even with identical actions.
+    struct TestRun: Equatable {
+        let target: String
+        let site: String?
+        let actions: [String]
+
+        init(target: String, site: String?, completed: [Attempt]) {
+            self.target = target
+            self.site = site
+            actions = completed.map { $0.kind + " " + $0.label }
+        }
+    }
+    var repeatedTest: Bool? = nil
     let target, goal, plannerKey: String
     let history: [MasterRequest.Message]
     let controls: [AppControl]
@@ -1266,6 +1280,7 @@ extension Desktop {
     // the flow view, and `did` gets each action once it is carried out, for work that is stopped and carried on.
     func operate(_ task: Step, config: MasterConfig?, history: [MasterRequest.Message], holding: String? = nil, before: [String] = [],
                  after: [String] = [], bridge: MasterBridge, approve: @MainActor (Step) async -> Bool, hold: @MainActor (String) -> Void = { _ in },
+                 previousTest: Interaction.TestRun? = nil, tested: @MainActor (Interaction.TestRun) -> Void = { _ in },
                  decided: @MainActor (String, String, Date) -> Void = { _, _, _ in }, did: @MainActor (String) -> Void = { _ in },
                  progress: (String) -> Void) async throws -> (String, Step) {
         guard let goal = task.goal, let key = config?.plannerKey, let planner = config?.planner else {
@@ -1354,6 +1369,9 @@ extension Desktop {
                 let shot = await picture(of: snapshot.window, in: target, missing: { unseen += ": " + $0 })
                 interaction.image = shot.map { Sight.jpeg(Sight.whole($0)).base64EncodedString() }
                 interaction.site = snapshot.page?.host
+                if let previousTest, !completed.isEmpty {
+                    interaction.repeatedTest = previousTest == Interaction.TestRun(target: target, site: interaction.site, completed: completed)
+                }
                 interaction.holding = held.isEmpty ? nil : held
                 // The helper counts in UTF-16 units.
                 interaction.before = before.isEmpty ? nil : before.suffix(16).map { String(decoding: $0.utf16.prefix(600), as: UTF16.self) }
@@ -1377,6 +1395,7 @@ extension Desktop {
             }
             if decision.kind == "report", let reply = decision.reply {
                 // A test has to look at the result again next time. Never turn its actions into a shortcut.
+                tested(Interaction.TestRun(target: target, site: snapshot.page?.host, completed: completed))
                 if !after.isEmpty { hold(reply) }
                 return (reply, Step(kind: "operate", target: target, control: nil, value: nil, ifMissing: nil, goal: goal))
             }

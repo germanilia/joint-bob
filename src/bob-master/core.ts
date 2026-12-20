@@ -1461,7 +1461,10 @@ export async function resolveMasterRequest(
   const opened = (mac?.systemApps ?? []).flatMap(({ id, name }) => id && (config.allowAllApps || config.allowedApps.includes(id)) ? [{ id, name }] : []);
   const page = taken?.steps.at(-1)!.kind === "browser";
   const workplace = taken && !page ? [...desktopApps, ...opened].find(app => app.name === taken.app) : undefined;
-  if (taken && workplace && (taken.inside || (taken.act && taken.steps.length === 1 && taken.steps[0].kind === "open"))) {
+  // "Inside" places only the next step. Keep the planner responsible for the rest when Jev
+  // already said the request extends beyond the very app it just opened.
+  const goesFurther = elsewhere && workplace?.id === (inApp ? target : front?.id);
+  if (taken && workplace && !goesFurther && (taken.inside || (taken.act && taken.steps.length === 1 && taken.steps[0].kind === "open"))) {
     route?.("Work inside " + workplace.name);
     if (config.planner.provider === "local") return { steps: taken.steps, reply: "Choose a planning model in Settings → Bob Master to work inside apps." };
     return { steps: [...taken.steps, { kind: "operate", target: workplace.id, goal: text }] };
@@ -1470,7 +1473,7 @@ export async function resolveMasterRequest(
   // What is left after a web page goes to the planning model, which can work on in that page or put its results
   // into a spreadsheet.
   const yours = (place: string) => "The rest is inside " + place + ", and that part is yours.";
-  if (taken?.inside && !page) return via("Standard actions, chosen by Jev", { steps: taken.steps, reply: yours(taken.app) });
+  if (taken?.inside && !page && !workplace) return via("Standard actions, chosen by Jev", { steps: taken.steps, reply: yours(taken.app) });
   if (inApp && !taken && !elsewhere) {
     const inside = desktopApps.find(app => app.id === target);
     route?.("Work inside " + (inside?.name ?? target) + (inside?.active ? ", the app in front" : ""));
@@ -1654,7 +1657,7 @@ export async function resolveMasterRequest(
     // Bob has a browser to work in.
     if (taken && planned.success && !planned.data.steps.length) {
       if (taken.inside && page && mac?.browser) return { steps: [...taken.steps, { kind: "operate", target: mac.browser, goal: text }] };
-      return { steps: taken.steps, ...(taken.inside ? { reply: yours("the web page") } : {}) };
+      return { steps: taken.steps, ...(taken.inside ? { reply: yours(page ? "the web page" : taken.app) } : {}) };
     }
     const parsed = replySchema.safeParse(planned.success ? { ...planned.data, steps: planned.data.steps.flatMap(modelSteps) } : result);
     if (!parsed.success) throw new Error(unsupported);

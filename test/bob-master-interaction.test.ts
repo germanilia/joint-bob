@@ -632,3 +632,61 @@ test("an exploration can document an open menu, a retest must verify the result 
   assert.equal(unsure.kind, "report");
   assert.match(unsure.reply, /^INCONCLUSIVE/);
 });
+
+test("a report with the planner's own steps still cites only the actions Bob performed", async () => {
+  const input = interactionSchema.parse(filterCheck);
+  const invented = { ...failure, steps: "open another document and press Save" };
+  const report = await decideInteraction(settings, input, async () => invented);
+  assert.equal(report.reply, "FAIL · Sketch Book\nExpected: Only Iris\nActual: Fern is still listed\nEvidence: Fern (selected)\nSteps: set Prefix → press Filter");
+  await assert.rejects(decideInteraction(settings, input, async () => ({ ...invented, evidence: [9] })), /evidence/);
+  await assert.rejects(decideInteraction(settings, input, async () => ({ ...invented, index: 1 })), /unsupported action/);
+});
+
+test("a finished retest asks for fresh evidence before the planner can start the sequence again", async () => {
+  const original = "Test the preview by pressing Preview and then Apply in Sketch Book";
+  const current = interactionSchema.parse({ ...state, appName: "Sketch Book",
+    repeatedTest: true, goal: original + "\nThe person then said: Retest that, this time expect Fern",
+    history: [{ role: "user", text: original },
+      { role: "assistant", text: "Worked in com.example.sketchbook.\nFAIL · Sketch Book\nExpected: Iris\nActual: Fern\nEvidence: Fern\nSteps: press Preview → press Apply" }],
+    controls: [{ role: "AXButton", label: "Preview", actions: ["press"] }, { role: "AXStaticText", label: "Fern", actions: [] }],
+    completed: [{ kind: "press", label: "Preview", changed: true }, { kind: "press", label: "Apply", changed: true }],
+  });
+  const restart = { kind: "press", index: 0 };
+  const prompts: string[] = [];
+  const result = await decideInteraction(settings, current, async (_, prompt) => {
+    prompts.push(prompt);
+    return prompts.length === 1 ? restart : { kind: "report", outcome: "pass", expected: "Fern", actual: "Fern", evidence: [1] };
+  });
+  assert.equal(result.reply, "PASS · Sketch Book\nExpected: Fern\nActual: Fern\nEvidence: Fern\nSteps: press Preview → press Apply");
+  assert.match(prompts[1], /already.*this run/);
+  await assert.rejects(decideInteraction(settings, current, async () => restart), /repeat/i);
+  for (const input of [{ ...current, completed: [] }, { ...current, completed: current.completed.slice(0, 1) },
+    { ...current, goal: "Test Preview, Apply, then Preview again" }]) {
+    assert.deepEqual(await decideInteraction(settings, { ...input, repeatedTest: false }, async () => restart), restart);
+  }
+});
+
+test("after a partial test a required repeated control can continue but cannot silently restart", async () => {
+  const input = interactionSchema.parse({ ...state, repeatedTest: true, goal: "Retest with two increments",
+    history: [{ role: "assistant", text: "FAIL · Sketch Book" }],
+    completed: [{ kind: "press", label: "Increment", changed: true }],
+    controls: [{ role: "AXButton", label: "Increment", actions: ["press"] }] });
+  const press = { kind: "press", index: 0 };
+  await assert.rejects(decideInteraction(settings, input, async () => press), /repeat/i);
+  const result = await decideInteraction(settings, input, async (_, prompt) => prompt.includes("was refused")
+    ? { kind: "continue", reason: "The request requires two increments and completed has one" } : press);
+  assert.deepEqual(result, press);
+  await assert.rejects(decideInteraction(settings, input, async () => ({ kind: "continue", reason: "press twice" })), /unsupported/);
+});
+
+test("writing a report does not create a second failure against the receiving app", async () => {
+  const text = "FAIL · Sketch Book\nExpected: Iris\nActual: Fern\nEvidence: Fern\nSteps: set Prefix → press Filter";
+  const input = interactionSchema.parse({ ...state, appName: "Scratch Pad", holding: text, before: [text],
+    goal: "Test the filter in Sketch Book and put the report in Scratch Pad",
+    controls: [{ role: "AXTextArea", label: "Editor", actions: ["add"] }],
+    completed: [{ kind: "add", label: "Editor", changed: true, verifiedInput: "{{holding}}" }] });
+  const done = { kind: "done", reply: "Wrote the report" };
+  const result = await decideInteraction(settings, input, async (_, prompt) => prompt.includes("was refused")
+    ? done : { ...failure, evidence: [0] });
+  assert.deepEqual(result, done);
+});

@@ -101,6 +101,7 @@ struct StoppedWork {
     @Published var lastRun: [Step] = []
     private var config: MasterConfig?
     private var history: [MasterRequest.Message] = []
+    private var lastTest: Interaction.TestRun?
     private var lastApp: String?
     private var lastBrowser: Step?
     private let ownTab = OwnTab()
@@ -533,6 +534,7 @@ struct StoppedWork {
             let desktop = self.desktop(response.config)
             if let reply = response.reply { lines.append(reply) }
             var steps = response.steps ?? []
+            var tested: Interaction.TestRun?
             // The browser a page of this request opened in. Work inside that page goes there, whichever browser the
             // plan expected.
             var pageBrowser: String?
@@ -547,6 +549,7 @@ struct StoppedWork {
                 return try await desktop.operate(task, config: response.config, history: history, holding: holding,
                                                  before: before, after: rest.map(\.outline),
                                                  bridge: bridge, approve: approve, hold: { self.holding = $0 },
+                                                 previousTest: response.request == nil ? nil : lastTest, tested: { tested = $0 },
                                                  decided: { self.flow.note("route", "Decided: " + $0, detail: $1, since: $2) },
                                                  did: { self.working?.did.append($0); inside.append($0) }) { status = $0 }
             }
@@ -694,6 +697,7 @@ struct StoppedWork {
                 recall(asked, result)
             }
             status = "Ready"
+            lastTest = tested
             entry.status = "completed"
             // Keep quiet while the person is in the middle of the next request.
             let aloud = speakReplies && !result.isEmpty && heard.text.isEmpty
@@ -777,6 +781,7 @@ struct StoppedWork {
     // The conversation so far, for words that lean on it: what the person asked, with the request it carried on, and
     // what became of it.
     private func recall(_ request: String, _ outcome: String) {
+        lastTest = nil
         history += [.init(role: "user", text: String(request.prefix(2_000))), .init(role: "assistant", text: String(outcome.prefix(1_500)))]
         history = Array(history.suffix(8))
     }
@@ -877,6 +882,7 @@ struct StoppedWork {
         let call = callId
         callId = UUID()
         history.removeAll()
+        lastTest = nil
         pageLinks.removeAll()
         holding = ""
         lastBrowser = nil
@@ -2639,6 +2645,13 @@ struct StoppedWork {
     }
 
     @MainActor private static func selfTest() async {
+        let filter = Interaction.Attempt(kind: "press", label: "Filter", changed: true)
+        let unchanged = Interaction.Attempt(kind: "press", label: "Filter", changed: false)
+        let run = Interaction.TestRun(target: "app", site: "shop.example", completed: [filter, filter])
+        precondition(run == Interaction.TestRun(target: "app", site: "shop.example", completed: [filter, unchanged]))
+        precondition(run != Interaction.TestRun(target: "other", site: "shop.example", completed: [filter, filter]))
+        precondition(run != Interaction.TestRun(target: "app", site: "other.example", completed: [filter, filter]))
+        precondition(run != Interaction.TestRun(target: "app", site: "shop.example", completed: [filter]))
         precondition(HotKeyChord.parse("ctrl+option+b") != nil)
         precondition(HotKeyChord.parse("ctrl+option+8") != nil)
         precondition(HotKeyChord.parse("ctrl+option+shift+b") != nil)

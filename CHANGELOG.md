@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.388.1 — 2026-12-20
+
+- Bob Master keeps mismatch reports when you ask for steps. The report lists the controls Bob actually used.
+- On a retest, Bob checks before starting the same sequence a second time. A result left on screen from an earlier test no longer counts as progress in the new test.
+- When you ask Bob to test one app and write the report in another, Bob keeps the second app in the plan and reports the test result against the first app.
+
 ## 2.388.0 — 2026-12-20
 
 - Bob Master can test a feature, show the expected and actual results, and quote the controls it saw. Ask it to retest after a fix, or explore a menu and describe how it works. A test report lists the steps Bob took.

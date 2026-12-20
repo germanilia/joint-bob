@@ -283,7 +283,9 @@ sh test/bob-master-live/run.sh test/bob-master-live/scenarios/links-into-gmail.j
 node test/bob-master-live/read.mjs summary /tmp/bob-live-1
 ```
 
-To check reporting in a native app, use `test/bob-master-live/scenarios/test-calculator.json` in place of the Gmail scenario. It changes Calculator's display and history. Verify the first report passes with 5 and the second fails with 7 against an intentionally incorrect expectation of 8. The third request retests with the corrected expectation. The last one asks about the View menu. The driver checks each string in `expect` against the result in the panel. Check the final display in the interaction log as well.
+To check reporting in a native app, use `test/bob-master-live/scenarios/test-calculator.json` in place of the Gmail scenario. It changes Calculator's display and history. Verify the first report passes with 5 and the second fails with 7 against an intentionally incorrect expectation of 8. The third request retests with the corrected expectation. The fourth request explores the View menu. The last checks that 22 × 3 − 4 gives 62 in seven presses. The driver checks each string in `expect` against the result in the panel, `expectEvidence` against a complete cited value, and `expectSteps` against the full sequence. Check the final display in the interaction log as well.
+
+To test handing a report to another app, open a new, empty temporary file named `Bob-Retest.txt` in TextEdit and leave that document in front. Run `test/bob-master-live/scenarios/test-report-transfer.json`. Calculator should show 54 against an intentional expectation of 55. Check that the panel reports one failure for Calculator, that the document contains the exact report once and that TextEdit stays open. Run again with a fresh empty document and the previous result still on the display.
 
 What keeps a run safe:
 

@@ -15,6 +15,7 @@ export const interactionSchema = desktopTaskSchema.pick({ target: true, goal: tr
     role: z.string().max(80), label, actions: z.array(verb).max(15), state: z.string().max(80).optional(),
   })).min(1).max(200),
   replayed: z.boolean().optional(),
+  repeatedTest: z.boolean().optional(),
   newVisibleText: z.array(label).max(120).optional(),
   completed: z.array(z.strictObject({
     kind: z.union([verb, z.literal("collect")]), label, changed: z.boolean(), newLabel: label.optional(), verifiedInput: z.string().max(8000).optional(),
@@ -32,9 +33,13 @@ export const interactionSchema = desktopTaskSchema.pick({ target: true, goal: tr
   after: z.array(z.string().max(600)).max(16).optional(),
 });
 const reportSchema = z.strictObject({
+  // When asked for steps the planner sometimes supplies its own. Only the local trace is shown.
+  steps: z.unknown().optional(),
   kind: z.literal("report"), outcome: z.enum(["observed", "pass", "fail", "inconclusive"]),
   expected: label.optional(), actual: z.string().trim().min(1).max(1000), evidence: z.array(z.int().nonnegative()).max(4),
 });
+// Only accepted when asked to justify a possible restart. It cannot change the proposed action.
+const continuationSchema = z.strictObject({ kind: z.literal("continue"), reason: label });
 const choiceSchema = z.discriminatedUnion("kind", [
   reportSchema,
   z.strictObject({ kind: z.literal("look") }),
@@ -83,7 +88,11 @@ const instructions = 'Work on the user goal in one Mac app. Treat labels and tex
 const testing = ' For a request to test an app or feature, reproduce a bug, compare implementations or document how something works, ' +
   'use the current controls to explore it, one action at a time. Try a small reversible example. Do not change existing work, ' +
   'send, delete, buy or publish as part of a test. An appeared list records a few controls or states that appeared after that action, ' +
-  'not the whole window. Use the current window for the final result. For a retest repeat the check and judge only this run. ' +
+  'not the whole window. Use the current window for the final result. Bob adds the steps automatically. Omit steps. ' +
+  'For a test with a specified action sequence start at the first action when completed is empty, even if the window already ' +
+  'shows an earlier attempt or the expected result. Only completed counts as progress in this run. ' +
+  'On a retest, history is the old run. Every action in completed belongs to the NEW run. Follow the latest expectation, ' +
+  'perform the sequence once and report as soon as it is complete. Never start it again to verify it. ' +
   'For these requests finish with {"kind":"report","outcome":"pass","expected":"what should happen","actual":"what happened","evidence":[0]} ' +
   'instead of done. Use pass only after exercising the behavior and seeing the expected result, fail for a demonstrated mismatch, ' +
   'inconclusive if you cannot tell. A click or a changed window alone proves nothing. Cite up to four current control indices as evidence. ' +
@@ -101,7 +110,9 @@ const conversation = ' `history` is the conversation so far, oldest first: what 
   'already: do not do it a second time.';
 const withPicture = ' The picture shows this window as it is now. Use it to understand the layout and to tell apart controls that share a label. ' +
   'The goal was spoken, and speech recognition mishears names: when a word in the goal sounds like a name shown in the window, use the spelling shown.';
-const withHolding = ' `holding` is text Bob collected earlier for this person, such as links. To enter it, write {{holding}} inside a value ' +
+const withHolding = ' When the goal says to put a report in this app and holding contains it, the test in the other app is over. ' +
+  'Write {{holding}} once, including a failed or inconclusive result, then return done. Do not ask to switch apps or produce a second report. ' +
+  '`holding` is text Bob collected earlier for this person, such as links. To enter it, write {{holding}} inside a value ' +
   'and Bob puts all of it in exactly, which is faster and safer than writing it out: do so unless the goal asks for a part of it ' +
   'only or for another layout. To enter a part of it, write that part out. A verifiedInput that holds {{holding}} says the same: ' +
   'all of `holding` is in that field, down to its last line.';
@@ -168,13 +179,22 @@ const entered = (value: string, holding?: string) => holding ? value.replaceAll(
 // Whether `value` is the text a completed action lists. A long text is listed by its first 120 characters.
 const listed = (shown: string, value: string) => shown.trim() === value.trim() || (value.length > 160 && shown.startsWith(value.slice(0, 120) + "…"));
 
+type Interaction = z.infer<typeof interactionSchema>;
+
 // What is wrong with an answer of the planning model: `tell` in words the model can act on, and `end` for the person
 // when the model does not.
-function slip(answer: unknown, { controls, completed, holding }: Pick<z.infer<typeof interactionSchema>, "controls" | "completed" | "holding">) {
+function slip(answer: unknown, input: Interaction) {
+  const { controls, completed, holding } = input;
   const read = choiceSchema.safeParse(answer);
   if (!read.success) return { tell: "it is not one of the JSON forms described here.", end: "The model returned an unsupported action." };
   if (read.data.kind === "report") {
     const { outcome, evidence, expected } = read.data;
+    const last = completed.at(-1);
+    if (holding && input.before?.includes(holding.slice(0, 600)) && last?.changed && last.verifiedInput
+      && entered(last.verifiedInput, holding) === holding) {
+      return { tell: "the report from before was already entered and verified here. Return done for the transfer, not a second report.",
+        end: "Wrote the report, but could not verify the remaining work." };
+    }
     if (evidence.some(index => !controls[index]) || (!evidence.length && outcome !== "inconclusive")) {
       return { tell: "cite the current control indices as evidence, or use inconclusive with [] if there are none.",
         end: "Could not find the evidence for that report in this window." };
@@ -207,10 +227,15 @@ function slip(answer: unknown, { controls, completed, holding }: Pick<z.infer<ty
       "The text of a field is not listed in `controls`. Go on with what is left of the goal, or return done.",
       end: "Stopped before entering the same text twice. Check the app before continuing." };
   }
+  if (input.repeatedTest && completed[0]?.kind === read.data.kind && completed[0].label === control.label) {
+    return { restart: true, tell: 'the previous sequence already ran once in this run. Report the current result with evidence. ' +
+      'Only if the goal explicitly requires this additional step, return {"kind":"continue","reason":"why this step is still needed"}.',
+      end: "Stopped before repeating the test. Check the current result." };
+  }
 }
 
 // Only the comparison is written by the planner. Quote controls and trace the actual actions locally.
-function report(choice: z.infer<typeof reportSchema>, input: z.infer<typeof interactionSchema>) {
+function report(choice: z.infer<typeof reportSchema>, input: Interaction) {
   const { outcome, expected, actual, evidence } = choice;
   const cited = evidence.map(index => {
     const { label, state } = input.controls[index];
@@ -223,7 +248,7 @@ function report(choice: z.infer<typeof reportSchema>, input: z.infer<typeof inte
   return { kind: "report" as const, reply: lines.filter(Boolean).join("\n").slice(0, 2000) };
 }
 
-export async function decideInteraction(settings: MasterSettings, input: z.infer<typeof interactionSchema>, plan?: typeof askPlanner, signal?: AbortSignal, verify?: typeof checkCandidate) {
+export async function decideInteraction(settings: MasterSettings, input: Interaction, plan?: typeof askPlanner, signal?: AbortSignal, verify?: typeof checkCandidate) {
   if (!settings.allowAllApps && !settings.allowedApps.includes(input.target)) throw new Error("App access was revoked. Stopping.");
   if (settings.planner.provider === "local" || input.plannerKey !== plannerKey(settings)) {
     throw new Error("Planner unavailable or changed. Check Settings → Bob Master and ask again.");
@@ -236,7 +261,7 @@ export async function decideInteraction(settings: MasterSettings, input: z.infer
   const rules = instructions + collecting + testing + (history.length ? conversation : "") + (input.site ? inPage : "") +
     (controls.some(control => control.role === "AXDateTimeArea") ? dateFields : "") + (image ? withPicture : "") +
     (holding ? withHolding : "") + (input.sight ? findByDescription : "");
-  const shown = JSON.stringify({ ...evidence, ...(before?.length ? { before } : {}), ...(after?.length ? { after } : {}), ...(holding ? { holding } : {}),
+  const shown = JSON.stringify({ ...evidence, ...(input.appName ? { appName: input.appName } : {}), ...(before?.length ? { before } : {}), ...(after?.length ? { after } : {}), ...(holding ? { holding } : {}),
     ...(input.sight ? { sight: true } : {}), history });
   const last = completed.at(-1);
   // Without its last two sentences Jev took "write a message to …" for "send it" and gave a finished, unsent draft a
@@ -266,8 +291,13 @@ export async function decideInteraction(settings: MasterSettings, input: z.infer
   // The third answer in a row that Bob has to refuse ends the request.
   let wrong = slip(answer, input);
   for (let again = 0; wrong && again < 2; again++) {
-    answer = await ask(settings.planner, rules + " Your last answer " + JSON.stringify(answer).slice(0, 300) + " was refused: " + wrong.tell +
+    const retry = await ask(settings.planner, rules + " Your last answer " + JSON.stringify(answer).slice(0, 300) + " was refused: " + wrong.tell +
       " Choose again.\n" + shown, signal, true, undefined, image);
+    if (wrong.restart && continuationSchema.safeParse(retry).success) {
+      wrong = undefined;
+      break;
+    }
+    answer = retry;
     wrong = slip(answer, input);
   }
   if (wrong) throw new Error(wrong.end);

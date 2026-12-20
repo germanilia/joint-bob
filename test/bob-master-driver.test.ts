@@ -838,3 +838,19 @@ test("the browser, named by no name, is the one this Mac opens pages in", async 
   assert.deepEqual(contexts[0].browserActions, [{ kind: "browser", target: "default" }]);
   assert.deepEqual(result.steps, [{ kind: "browser", target: "default" }]);
 });
+
+test("opening the first app does not lose the work in another app", async () => {
+  const text = "In Excel test the filter and put the report in Notes for later";
+  const open = { family: "app", "pick.app": "Open an app, or switch to it when it is already open", app: "Microsoft Excel" };
+  const early: Step[] = [];
+  const tasks = [desktop[0], desktop[2]].map(app => ({ kind: "operate", target: app.id, goal: text }));
+  const result = await resolve(text, {
+    ...noModel, jev: jev({ ...open, within: 0.1 }, { family: "inside", next: "act" }),
+    plan: async (_, prompt) => {
+      assert.deepEqual(JSON.parse(prompt.split("\n").at(-1)!).done, ["Opened the app Microsoft Excel"]);
+      return { steps: tasks };
+    },
+  }, { onStep: step => early.push(step) });
+  assert.deepEqual(early, [{ kind: "open", target: "Microsoft Excel" }]);
+  assert.deepEqual(result.steps, [...early, ...tasks]);
+});

@@ -1,6 +1,7 @@
 [
-  {"say": "In Calculator, test addition by pressing only these four buttons in order: 2, plus, 3, equals. Verify the display reads 5 and report the result.", "limit": 90, "expect": ["PASS · Calculator", "Evidence: 5"]},
-  {"say": "In Calculator, test another sum by pressing only these four buttons in order: 3, plus, 4, equals. The test expects 8. Report any mismatch with steps.", "limit": 90, "expect": ["FAIL · Calculator", "Evidence: 7"]},
-  {"say": "Retest that last calculation with the same four button presses. This time the expected result is 7.", "limit": 90, "expect": ["PASS · Calculator", "Evidence: 7"]},
-  {"say": "In Calculator, explore the View menu and document the available modes. Do not select one.", "limit": 60, "expect": ["OBSERVED · Calculator", "Scientific"]}
+  {"say": "In Calculator, test addition by pressing only these four buttons in order: 2, plus, 3, equals. Verify the display reads 5 and report the result.", "limit": 90, "expect": ["PASS · Calculator"], "expectSteps": "press 2 → press Add → press 3 → press Equals", "expectEvidence": "5"},
+  {"say": "In Calculator, test another sum by pressing only these four buttons in order: 3, plus, 4, equals. The test expects 8. Report any mismatch with steps.", "limit": 90, "expect": ["FAIL · Calculator"], "expectSteps": "press 3 → press Add → press 4 → press Equals", "expectEvidence": "7"},
+  {"say": "Retest that last calculation with the same four button presses. This time the expected result is 7.", "limit": 90, "expect": ["PASS · Calculator"], "expectSteps": "press 3 → press Add → press 4 → press Equals", "expectEvidence": "7"},
+  {"say": "In Calculator, explore the View menu and document the available modes. Do not select one.", "limit": 60, "expect": ["OBSERVED · Calculator", "Scientific", "Steps: inspectMenu View"]},
+  {"say": "In Calculator, test 22 times 3 minus 4 using only the seven buttons of this expression, starting with 2 and ending with equals. Expect 62. Report the steps and what you see.", "limit": 120, "expect": ["PASS · Calculator"], "expectSteps": "press 2 → press 2 → press Multiply → press 3 → press Subtract → press 4 → press Equals", "expectEvidence": "62"}
 ]
