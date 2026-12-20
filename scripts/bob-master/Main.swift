@@ -2170,6 +2170,13 @@ struct StoppedWork {
             app.run()
             return
         }
+        // A live test on the real apps, in a test build only: test/bob-master-live/LiveTest.swift.
+        #if LIVE_TEST
+        if args.count == 8, args[1] == "--live-test" {
+            liveTest(Array(args.dropFirst(2)))
+            return
+        }
+        #endif
         start(args)
     }
 

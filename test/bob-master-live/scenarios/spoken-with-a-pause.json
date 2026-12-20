@@ -1,0 +1,15 @@
+[
+  {"say": "search youtube for canal boats", "limit": 60},
+  {"hear": [
+    {"at": 0.0, "words": "Take", "final": false},
+    {"at": 0.9, "words": "Take the top ten", "final": false},
+    {"at": 2.4, "words": "Take the top ten, and put them into an email", "final": false},
+    {"at": 4.0, "words": "Take the top ten, and put them into an email, using my Outlook", "final": false},
+    {"at": 6.0, "words": "Take the top ten, and put them into an email, using my Outlook, with links to the videos", "final": false},
+    {"at": 8.0, "words": "Take the top ten, and put them into an email, using my Outlook, with links to the videos, and watch counts", "final": false},
+    {"at": 9.5, "words": "Take the top ten, and put them into an email, using my Outlook, with links to the videos, and watch counts, and", "final": false},
+    {"at": 13.45, "words": "address", "final": false},
+    {"at": 14.2, "words": "address it to bob-test@example.com", "final": false},
+    {"at": 15.0, "words": "address it to bob-test@example.com", "final": true}
+  ], "approve": true, "limit": 200}
+]

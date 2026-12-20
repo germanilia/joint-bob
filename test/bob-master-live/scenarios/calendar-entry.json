@@ -1,0 +1,7 @@
+[
+  {"say": "add an event called Bob Live Test 7Q2 to my Outlook calendar on Saturday at 7 AM", "limit": 180},
+  {"say": "what do I have on my Outlook calendar on Saturday", "approve": true, "limit": 120},
+  {"say": "move the Bob Live Test 7Q2 event to 8 AM", "limit": 150},
+  {"say": "cancel the Bob Live Test 7Q2 event on my Outlook calendar on Saturday", "approve": true, "marker": "7Q2", "limit": 150},
+  {"say": "is there still a Bob Live Test 7Q2 event on my Outlook calendar on Saturday", "approve": true, "limit": 120}
+]

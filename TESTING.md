@@ -269,6 +269,44 @@ Existing agent sessions may retain the older executor-only instruction. After
 updating Joint Bob, open a fresh agent session to load the exception; a source edit
 or README change does not override instructions already loaded into a session.
 
+### Bob Master live test
+
+`test/bob-master-live` runs written requests through the whole of Bob Master on a Mac: the real apps,
+the models the installed Bob Master is set to, and the websites the person at that Mac is signed in to.
+It is no part of `npm test` and never runs by itself. Run it before a Bob Master release for what
+changed, and only when the person whose Mac it is has said so: it opens their apps, costs real model
+calls, and is the one test that reaches into the live data folder, where the helper reads its settings.
+
+```bash
+npm run build
+sh test/bob-master-live/run.sh test/bob-master-live/scenarios/links-into-gmail.json /tmp/bob-live-1
+node test/bob-master-live/read.mjs summary /tmp/bob-live-1
+```
+
+What keeps a run safe:
+
+- The test copy is built from the checkout with `LiveTest.swift` (`-D LIVE_TEST`, never in a release)
+  and signed with Bob Master's pinned identity, so macOS knows it and raises no prompt. `run.sh` refuses
+  to run when the signature requirement differs from the installed app's, when Bob Master is not
+  installed, and when the person has allowed a kind of action for good, such as **Always allow sending**.
+- `bridge-tap.mjs` stands between the copy and the helper. Pictures are off, since macOS asks about
+  each new program that takes a picture of the screen, and the request that saves a turn is held back,
+  so a run leaves no history and teaches Bob no flow.
+- The driver answers Bob's questions: yes to reading a page or a window when the step says
+  `"approve": true`, no to anything that sends or buys, and yes to a delete only when the step has a
+  `marker` and the item about to go carries it. Use a made-up recipient (`bob-test@example.com`) and a
+  marker no real item has.
+- A question of macOS that comes up ends the run. A click of the person pauses Bob, as in the app.
+
+A scenario is a list of steps: `say` (a typed request) or `hear` (words as the recognizer hands them
+over, each with its time `at` in seconds and whether it is `final`), with `approve`, `marker` and
+`limit` (seconds). With `BOB_LIVE_PLAN=FILE` the steps in that file are carried out for the first request
+in place of the helper's plan: that is how a flow learned from an earlier run is replayed in a real
+window, since a test never writes into the person's own learned flows. `tap.jsonl` holds everything the helper saw, the text of the person's windows
+included: it is written with mode 600, and `read.mjs` hides every word that is not Bob's own. Say first
+what a run will touch, run it while the person is away from the Mac, look in the app at what Bob did,
+and say what the run left behind, such as a draft or a tab.
+
 ## Writing a test that is worth having
 
 **Prove it fails.** Break the code the test covers, run the test, and confirm it
