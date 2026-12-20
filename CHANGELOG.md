@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.389.1 — 2026-12-20
+
+- AgentCore receives files attached after the workspace upload, including full webhook payloads, before the agent starts its turn.
+- An active incident monitor can handle automation alerts without duplicate run notifications. Joint Bob resumes its own alerts if the monitor stops checking in. Separate delivery failures stay visible.
+
 ## 2.389.0 — 2026-12-20
 
 - Ask Bob Master to point out a control, for example “In WhatsApp, point out the New Chat button.” Bob highlights it and leaves the click to you. You can also display a short note with “Show on screen: Review the recipient before writing.”
