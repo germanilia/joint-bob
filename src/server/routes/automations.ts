@@ -42,7 +42,7 @@ import { cronConversationReady } from "../cron.js";
 import { broadcastToProject } from "../realtime.js";
 import { exportWebhookTransfer, installWebhookTransfer, removeTransferredWebhook, webhookTransferSchema } from "../../webhook-transfer.js";
 import type { AutomationIssue, ExecutionSummary } from "../../control-center/automations.js";
-import { isOpenWebhookRun } from "../../automation-executions.js";
+import { hasAutomationAlertMonitor, isOpenWebhookRun, matchesAutomationFailure } from "../../automation-executions.js";
 import { ensureAutomationRunPlanSchema, listAutomationRunPlanStates, mapAutomationRunPlanStates, type AutomationRunPlanState } from "../../automation-plan-runs.js";
 import { draftAutomationPlan, evaluateAutomationExecution, fillMissingPlans } from "../automation-plan-ai.js";
 import { updateWebhookHistory } from "../webhook-history.js";
@@ -264,6 +264,7 @@ export type AutomationItem = Webhook & {
   activeRuns: number;
   latestExecution?: ExecutionSummary;
   recentIssues: AutomationIssue[];
+  alertsManaged?: boolean;
   latestPlanState: AutomationRunPlanState | null;
 };
 export const automationItem = (db: Awaited<ReturnType<typeof clusterV2Database>>, hook: Webhook): AutomationItem => {
@@ -292,13 +293,18 @@ export const automationItem = (db: Awaited<ReturnType<typeof clusterV2Database>>
     if (steps.length) recentIssues.push({ requestId, status: "missed", at: review.evaluatedAt, steps });
   }
   const latestPlanState = listAutomationRunPlanStates(db, hook.id, 1)[0] ?? null;
+  const lastDelivery = webhookDeliveries(db, hook.id)[0] ?? null;
+  const lastRun = hook.trigger === "schedule" ? cronStore().history(hook.id, 1)[0] ?? null : null;
+  const monitored = hook.enabled && hasExecutions && hasAutomationAlertMonitor(db, hook.id);
+  const last = hook.trigger === "schedule" ? lastRun : lastDelivery;
   return {
     ...hook,
-    lastDelivery: webhookDeliveries(db, hook.id)[0] ?? null,
-    lastRun: hook.trigger === "schedule" ? cronStore().history(hook.id, 1)[0] ?? null : null,
+    lastDelivery,
+    lastRun,
     activeRuns,
     latestExecution: recent[0],
-    recentIssues,
+    recentIssues: monitored ? [] : recentIssues,
+    alertsManaged: monitored && last?.status === "failed" && matchesAutomationFailure(db, hook.id, last),
     latestPlanState,
   };
 };

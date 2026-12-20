@@ -150,7 +150,7 @@ export function automationAlerts(row) {
     return { ...issue, severity: gap ? "warning" : "error", message: row.name + " · " + detail };
   });
   // A failing webhook command also records a failed delivery. Prefer its execution ID.
-  if (row.last?.state === "failed" && row.last.at && !alerts.some(issue => issue.status === "failed" &&
+  if (!row.alertsManaged && row.last?.state === "failed" && row.last.at && !alerts.some(issue => issue.status === "failed" &&
       Math.abs(Date.parse(issue.at) - Date.parse(row.last.at)) < 5000)) {
     const label = row.kind === "webhook" ? "Webhook delivery failed" : "Run failed";
     alerts.push({ at: row.last.at, severity: "error", message: row.name + " · " + label });

@@ -20,6 +20,32 @@ export function ensureAutomationExecutionSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS automation_executions_source_date ON automation_executions(source_kind, source_id, accepted_at DESC);`);
 }
 
+// A project monitor renews this only after checking and reporting unresolved incidents.
+// An absent or expired registration leaves the built-in notifications in charge.
+export function monitorAutomationAlerts(db: DatabaseSync, sourceId: string, until: number): void {
+  db.exec("CREATE TABLE IF NOT EXISTS automation_alert_monitors (source_id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)");
+  db.prepare(`INSERT INTO automation_alert_monitors(source_id,expires_at) VALUES(?,?)
+    ON CONFLICT(source_id) DO UPDATE SET expires_at=excluded.expires_at`).run(sourceId, until);
+}
+
+export function hasAutomationAlertMonitor(db: DatabaseSync, sourceId: string): boolean {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='automation_alert_monitors'").get()) return false;
+  return Boolean(db.prepare("SELECT 1 FROM automation_alert_monitors WHERE source_id=? AND expires_at>?").get(sourceId, Date.now()));
+}
+
+// Cron uses the execution request ID. A webhook also records the same error immediately
+// after finishing the execution. Separate Telegram delivery failures have no matching run.
+export function matchesAutomationFailure(db: DatabaseSync, sourceId: string, failure: { id: string } | { at: string; detail: string }): boolean {
+  if ("id" in failure) {
+    return Boolean(db.prepare(`SELECT 1 FROM automation_executions WHERE source_kind='scheduled' AND source_id=?
+      AND request_id=? AND status IN ('failed','interrupted')`).get(sourceId, failure.id));
+  }
+  const since = new Date(Date.parse(failure.at) - 5000).toISOString();
+  return Boolean(db.prepare(`SELECT 1 FROM automation_executions WHERE source_kind='webhook' AND source_id=?
+    AND status IN ('failed','interrupted') AND finished_at BETWEEN ? AND ? AND substr(error,1,300)=? LIMIT 1`)
+    .get(sourceId, since, failure.at, failure.detail));
+}
+
 export function createAutomationExecution(db: DatabaseSync, raw: AutomationExecution): void {
   ensureAutomationExecutionSchema(db);
   const execution = automationExecutionSchema.parse(raw);

@@ -50,6 +50,7 @@ export interface AutomationRow {
   activeRuns: number;
   latestExecution?: ExecutionSummary;
   recentIssues?: AutomationIssue[];
+  alertsManaged?: boolean;
   /** Most recent run's live phase or evaluated phase verdicts. */
   latestPlanState: AutomationRunPlanState | null;
   /** What the compact editor starts from. */
@@ -115,6 +116,7 @@ export type AutomationItem = Webhook & {
   activeRuns?: number;
   latestExecution?: ExecutionSummary;
   recentIssues?: AutomationIssue[];
+  alertsManaged?: boolean;
   latestPlanState?: AutomationRunPlanState | null;
 };
 
@@ -165,6 +167,7 @@ export function scheduleRow(task: AutomationItem, context: RowContext & { nodeId
     activeRuns: task.activeRuns ?? 0,
     latestExecution: task.latestExecution,
     recentIssues: task.recentIssues,
+    alertsManaged: task.alertsManaged,
     latestPlanState: task.latestPlanState ?? null,
     edit: {
       kind: "schedule", prompt: task.context, frequency: schedule.frequency === "minutely" ? "daily" : schedule.frequency,
@@ -197,6 +200,7 @@ export function webhookRow(hook: AutomationItem, context: RowContext & { nodeId:
     activeRuns: hook.activeRuns ?? 0,
     latestExecution: last.state === "ok" || last.state === "failed" && hook.latestExecution?.status === "failed" ? hook.latestExecution : undefined,
     recentIssues: hook.recentIssues,
+    alertsManaged: hook.alertsManaged,
     latestPlanState: hook.latestPlanState ?? null,
     edit: { kind: "webhook", context: hook.context },
   };

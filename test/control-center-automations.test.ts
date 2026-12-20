@@ -344,3 +344,12 @@ test("one daily schedule runs at both Jerusalem release times across daylight sa
   }
   assert.equal(scheduleSchema.safeParse({ ...settings, frequency: "weekly" }).success, false);
 });
+
+test("a monitored failure still appears in history without triggering a second notification", () => {
+  const delivery = { status: "failed", at: new Date().toISOString(), detail: "failed", sender: null, sessionId: null } as const;
+  const row = webhookRow(hook({ alertsManaged: true, lastDelivery: delivery }), context);
+  assert.equal(row.last.state, "failed");
+  assert.equal(row.alertsManaged, true);
+  assert.equal(scheduleRow(task({ alertsManaged: true }), context).alertsManaged, true);
+  assert.ok(!scheduleRow(task(), context).alertsManaged);
+});

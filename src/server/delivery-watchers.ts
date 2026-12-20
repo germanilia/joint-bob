@@ -1,5 +1,5 @@
 import {alertEpisode,reliabilityDatabase,turnAttempts} from "../provider-profiles/pool-health.js";
-import { ensureAutomationExecutionSchema } from "../automation-executions.js";
+import { ensureAutomationExecutionSchema, hasAutomationAlertMonitor } from "../automation-executions.js";
 import { maskLogText as redactKnownSecrets } from "../../scripts/log-masking.mjs";
 
 export function inspectDeliveries(now=Date.now()) {
@@ -9,7 +9,7 @@ export function inspectDeliveries(now=Date.now()) {
   ensureAutomationExecutionSchema(db);
   if(has("webhooks")) for(const job of db.prepare("SELECT id,name FROM webhooks WHERE enabled=1").all()){
     const recent=db.prepare("SELECT * FROM automation_executions WHERE source_id=? AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 3").all(job.id);
-    if(recent.length===3 && recent.every(r=>["failed","interrupted"].includes(String(r.status)) && Date.parse(String(r.finished_at))>=now-1800000)){
+    if(recent.length===3 && !hasAutomationAlertMonitor(db,String(job.id)) && recent.every(r=>["failed","interrupted"].includes(String(r.status)) && Date.parse(String(r.finished_at))>=now-1800000)){
       const last=recent[0], model=turnAttempts(String(last.request_id)).at(-1);
       issue("failed:"+job.id,`${job.name}: 3 failed runs · ${model?.pool??"no pool"} / ${model?.model??last.engine} · ${redactKnownSecrets(String(last.error)).slice(0,300)}`);
     }
