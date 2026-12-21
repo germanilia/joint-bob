@@ -70,7 +70,7 @@ function secretIndex() {
     byFirstCharacter = new Map();
     for (const value of [...values].sort((a, b) => b.length - a.length)) {
       const entries = byFirstCharacter.get(value[0]) || [];
-      entries.push(value);
+      entries.push({ value, numeric: /^[0-9]+$/.test(value) });
       byFirstCharacter.set(value[0], entries);
     }
     indexedRevision = revision;
@@ -127,23 +127,42 @@ function maskCredentialFields(text) {
     .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+:[^\s/@]+@/gi, "$1***@");
 }
 
+const GITHUB_PR_NUMBER_PREFIX = /(?:^|[^a-z0-9+.-])https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/pull\/[0-9]*$/i;
+// Retain enough input to recognize a GitHub PR URL across writes.
+const PR_PREFIX_LOOKBEHIND = 256;
+
 export function createLogMasker() {
   const decoder = new StringDecoder("utf8");
   let pending = "";
+  let previousInput = "";
   function consume(final) {
     const index = secretIndex();
     let result = "";
     let position = 0;
     while (position < pending.length) {
       const candidates = index.get(pending[position]) || [];
-      const partial = candidates.some(value => value.length > pending.length - position && value.startsWith(pending.slice(position)));
-      if (partial && !final) break;
-      const match = candidates.find(value => pending.startsWith(value, position));
-      if (match) { result += "***"; position += match.length; continue; }
-      // At EOF an unfinished prefix cannot become a secret. Preserve ordinary trailing text.
-      if (partial) { result += pending.slice(position); position = pending.length; break; }
-      result += pending[position++];
+      const prefixStart = Math.max(0, position - PR_PREFIX_LOOKBEHIND);
+      const prNumber = candidates.some(({ numeric }) => numeric)
+        && GITHUB_PR_NUMBER_PREFIX.test(previousInput + pending.slice(prefixStart, position));
+      const previous = position === 0 ? previousInput.at(-1) : pending[position - 1];
+      const match = candidates.find(({ value, numeric }) => {
+        const end = position + value.length;
+        if (numeric && prNumber && (/[0-9]/.test(previous) || /[0-9]/.test(pending[end]))) return false;
+        if (end > pending.length) return !final && value.startsWith(pending.slice(position));
+        return pending.startsWith(value, position);
+      });
+      if (match) {
+        const end = position + match.value.length;
+        // Wait for a partial match or for the character after a PR number.
+        if (!final && (end > pending.length || (prNumber && match.numeric && end === pending.length))) break;
+        result += "***";
+        position = end;
+      } else {
+        result += pending[position++];
+      }
     }
+    previousInput = (previousInput + pending.slice(Math.max(0, position - PR_PREFIX_LOOKBEHIND), position))
+      .slice(-PR_PREFIX_LOOKBEHIND);
     pending = pending.slice(position);
     return maskCredentialFields(result);
   }
