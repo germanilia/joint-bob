@@ -112,3 +112,40 @@ test("a line that connects and never starts its session ends the listening too",
   try { await assert.rejects(listen("unused", talking(), () => undefined, open, 60), /did not start the live session/); }
   finally { await close(); }
 });
+
+test("an error event surfaces credit exhaustion and does not throw on a closing socket", async () => {
+  const { server, open, close } = await fakeLine();
+  server.on("connection", client => {
+    client.on("message", data => {
+      const event = JSON.parse(data.toString());
+      if (event.type === "session.start") {
+        client.send(JSON.stringify({ type: "session.started" }));
+        setTimeout(() => {
+          client.send(JSON.stringify({ type: "session.error", error: { type: "insufficient_quota", code: "credit_balance_exhausted" } }));
+        }, 15);
+      }
+    });
+  });
+  try {
+    await assert.rejects(listen("unused", talking(), () => undefined, open), /no credits left/);
+  } finally { await close(); }
+});
+
+test("sending audio while the socket is no longer open does not crash listening", async () => {
+  const { server, open, close } = await fakeLine();
+  server.on("connection", client => {
+    client.once("message", () => {
+      client.send(JSON.stringify({ type: "session.started" }));
+      client.close();
+    });
+  });
+  async function* brief() {
+    for (let i = 0; i < 6; i++) {
+      yield voice(0.05);
+      await sleep(20);
+    }
+  }
+  try {
+    await listen("unused", brief(), () => undefined, open);
+  } finally { await close(); }
+});

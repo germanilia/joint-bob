@@ -19,7 +19,7 @@ import { applyGithubAccounts, assertGithubAccountsDistinct, clearMachineGithubHe
 import { SecretAccountInputError } from "./secret-account-input-error.js";
 
 /** Every provider a secret account can have. Anything that checks a provider (saving, replication, scoped sharing) uses this list, so a new provider cannot be missing from one of them. */
-export const SECRET_PROVIDERS = ["aws", "azure", "google", "github", "stripe", "cloudflare", "openai", "openai-realtime", "typesafe", "tavily", "elevenlabs", "zai", "grafana", "datadog", "jira", "gitlab", "postgres", "mssql", "mongodb", "custom", "website", "ssh", "certificate"] as const;
+export const SECRET_PROVIDERS = ["aws", "azure", "google", "google-ai", "github", "stripe", "cloudflare", "openai", "openai-realtime", "typesafe", "tavily", "elevenlabs", "zai", "grafana", "datadog", "jira", "gitlab", "postgres", "mssql", "mongodb", "custom", "website", "ssh", "certificate"] as const;
 export type SecretProvider = typeof SECRET_PROVIDERS[number];
 export type SecretKind = "value" | "file";
 /** Attachment tiers, broadest first. Resolution merges them in this order. */
@@ -163,8 +163,8 @@ function assertInput(input: SecretAccountInput): void {
   if (input.provider === "certificate") {
     if (input.variables.length !== 2 || input.variables.some((variable) => !["TLS_CERTIFICATE", "TLS_PRIVATE_KEY"].includes(variable.name) || variable.kind !== "file")) throw new SecretAccountInputError("Certificate accounts need TLS_CERTIFICATE and TLS_PRIVATE_KEY files");
   }
-  if ((input.provider === "openai-realtime" || input.provider === "typesafe" || input.provider === "tavily" || input.provider === "elevenlabs")
-    && (input.variables.length !== 1 || input.variables[0].name !== ({ "openai-realtime": "OPENAI_REALTIME_API_KEY", typesafe: "TYPESAFE_AI_API_KEY", tavily: "TAVILY_API_KEY", elevenlabs: "ELEVENLABS_API_KEY" } as const)[input.provider] || input.variables[0].kind !== "value")) {
+  if ((input.provider === "openai-realtime" || input.provider === "google-ai" || input.provider === "typesafe" || input.provider === "tavily" || input.provider === "elevenlabs")
+    && (input.variables.length !== 1 || input.variables[0].name !== ({ "openai-realtime": "OPENAI_REALTIME_API_KEY", "google-ai": "GEMINI_API_KEY", typesafe: "TYPESAFE_AI_API_KEY", tavily: "TAVILY_API_KEY", elevenlabs: "ELEVENLABS_API_KEY" } as const)[input.provider] || input.variables[0].kind !== "value")) {
     throw new SecretAccountInputError(`${input.provider} secret accounts need their matching API key value`);
   }
   // The GitHub provider owns its variable names, so a typo cannot silently disable git push.
@@ -243,6 +243,27 @@ export function realtimeCredential(accountId: string): string {
   if (!row || !systemAccountAllowed(row)) throw new Error("Realtime secret unavailable on this machine. Choose another in Bob Master.");
   const variable = storedVariables(row).find(item => item.name === realtimeVariable(row.provider) && item.kind === "value");
   if (!variable?.value) throw new Error("Realtime key unavailable. Check Settings → Secrets.");
+  return variable.value;
+}
+
+const GOOGLE_REALTIME_VARIABLES = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "API_KEY"];
+
+function googleRealtimeVariable(variables: StoredVariable[]): StoredVariable | undefined {
+  return variables.find(item => item.kind === "value" && GOOGLE_REALTIME_VARIABLES.includes(item.name) && Boolean(item.value));
+}
+
+export function googleRealtimeAccounts() {
+  const rows = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE provider IN ('google-ai','google') ORDER BY label, id").all() as AccountRow[];
+  return rows.filter(systemAccountAllowed).map(publicAccount)
+    .filter(account => account.variables.some(v => v.kind === "value" && GOOGLE_REALTIME_VARIABLES.includes(v.name) && v.configured))
+    .map(({ id, label }) => ({ id, label }));
+}
+
+export function googleRealtimeCredential(accountId: string): string {
+  const row = db().prepare("SELECT id, label, provider, replicate, variables_encrypted, website_origin, project_id, origin_node_id FROM secret_accounts WHERE id = ? AND provider IN ('google-ai','google')").get(accountId) as AccountRow | undefined;
+  if (!row || !systemAccountAllowed(row)) throw new Error("Google Realtime secret unavailable on this machine. Choose another in Bob Master.");
+  const variable = googleRealtimeVariable(storedVariables(row));
+  if (!variable?.value) throw new Error("Google AI Studio key unavailable. Check Settings → Secrets.");
   return variable.value;
 }
 
@@ -912,6 +933,7 @@ const providerHints: Record<SecretProvider, string> = {
   aws: "the AWS CLI and AWS SDKs read these automatically",
   azure: "Azure service principal credentials: Azure Identity EnvironmentCredential reads AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET. AZURE_SUBSCRIPTION_ID optionally selects the subscription for management SDKs. Azure CLI requires separate authentication; these variables do not sign az in automatically. Prefer SDK environment authentication; never print credentials or put them in command arguments",
   google: "gcloud and the Google SDKs read GOOGLE_APPLICATION_CREDENTIALS automatically",
+  "google-ai": "use GEMINI_API_KEY with Google AI Studio / Gemini Live",
   github: "the gh CLI, the GitHub API and git push all read these automatically",
   stripe: "use STRIPE_API_KEY to configure the Stripe CLI or SDK",
   cloudflare: "use configured Cloudflare API or Stream credentials (CLOUDFLARE_STREAM_*)",

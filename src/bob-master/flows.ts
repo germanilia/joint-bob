@@ -318,7 +318,7 @@ export async function learnFlow(request: string, steps: Steps, settings: MasterS
   }).map((flow, index) => ({ ...flow, id: "known-" + (index + 1) }));
   const ask = plan ?? (await import("./providers.js")).askPlanner;
   const answer = describedSchema.safeParse(await ask(settings.planner, describing + "\n" + JSON.stringify({ request, steps: told(run),
-    ...(known.length ? { known: known.map(({ id, does }) => ({ id, does })) } : {}) }), signal, true));
+    ...(known.length ? { known: known.map(({ id, does }) => ({ id, does })) } : {}) }), signal, true, undefined, undefined, "learn"));
   if (!answer.success) return { notLearned: "The planning model did not describe the flow in a form Bob can keep." };
   if ("skip" in answer.data) return { notLearned: "The planning model saw nothing to repeat." };
   const { say, values, same } = answer.data;

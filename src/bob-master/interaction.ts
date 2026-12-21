@@ -354,7 +354,7 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
       'Give just the next step, without repeating these rules. Use the language of the goal and at most 240 characters.\n' +
       JSON.stringify({ goal: input.goal, app: input.appName, focus: input.focus, controls: input.controls.map(({ role, label, state }, index) => ({ index, role, label, state })) });
     const result = z.strictObject({ kind: z.literal("guide"), index: z.int().min(0).max(input.controls.length - 1).optional(),
-      reply: z.string().trim().min(1).max(240) }).safeParse(await ask(settings.planner, prompt, signal, true, undefined, input.image));
+      reply: z.string().trim().min(1).max(240) }).safeParse(await ask(settings.planner, prompt, signal, true, undefined, input.image, "guide"));
     if (!result.success) throw new Error("Could not verify the on-screen guidance. No action was taken.");
     return result.data;
   }
@@ -402,13 +402,13 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
   const verified = { kind: "done" as const, reply: "Verified the saved workflow." };
   if (ranInFull && !slip(verified, input) && await check() === true) return verified;
   const ask = plan ?? (await import("./providers.js")).askPlanner;
-  let answer = await ask(settings.planner, rules + table + "\n" + shown, signal, true, undefined, image);
+  let answer = await ask(settings.planner, rules + table + "\n" + shown, signal, true, undefined, image, "interact");
   // A slip of the model must not end the person's request: it is told what was wrong and asked again, twice at most.
   // The third answer in a row that Bob has to refuse ends the request.
   let wrong = slip(answer, input);
   for (let again = 0; wrong && again < 2; again++) {
     const retry = await ask(settings.planner, rules + " Your last answer " + JSON.stringify(answer).slice(0, 300) + " was refused: " + wrong.tell +
-      " Choose again.\n" + shown, signal, true, undefined, image);
+      " Choose again.\n" + shown, signal, true, undefined, image, "interact");
     if (wrong.restart && continuationSchema.safeParse(retry).success) {
       wrong = undefined;
       break;

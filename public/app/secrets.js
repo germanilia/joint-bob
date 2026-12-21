@@ -27,12 +27,13 @@ let secretScopeTarget = null;
 let secretTypeFilter = "all";
 
 // Brand marks, drawn inline so the offline shell never reaches for a network icon.
-export const providerLabels = { aws: "AWS", azure: "Azure service principal", google: "Google", github: "GitHub", stripe: "Stripe", cloudflare: "Cloudflare", openai: "OpenAI", "openai-realtime": "OpenAI Realtime", typesafe: "TypeSafe AI · Jev", tavily: "Tavily", elevenlabs: "ElevenLabs", zai: "Z.AI", grafana: "Grafana", datadog: "Datadog", jira: "Jira", gitlab: "GitLab", postgres: "PostgreSQL", mssql: "MS SQL", mongodb: "MongoDB", website: "Website", ssh: "SSH", certificate: "Certificate", custom: "Custom" };
+export const providerLabels = { aws: "AWS", azure: "Azure service principal", google: "Google", "google-ai": "Google AI Studio", github: "GitHub", stripe: "Stripe", cloudflare: "Cloudflare", openai: "OpenAI", "openai-realtime": "OpenAI Realtime", typesafe: "TypeSafe AI · Jev", tavily: "Tavily", elevenlabs: "ElevenLabs", zai: "Z.AI", grafana: "Grafana", datadog: "Datadog", jira: "Jira", gitlab: "GitLab", postgres: "PostgreSQL", mssql: "MS SQL", mongodb: "MongoDB", website: "Website", ssh: "SSH", certificate: "Certificate", custom: "Custom" };
 /** Shown under the provider picker so the choice explains itself before anything is typed. */
 const providerHints = {
   aws: "An access key pair. The AWS CLI and the AWS SDKs pick these up with no extra setup.",
   azure: "Azure service principal with a client secret. Enter AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET. AZURE_SUBSCRIPTION_ID is optional. Azure Identity SDKs read these variables; the Azure CLI requires separate sign-in.",
   google: "Paste the Google service account JSON. It is stored privately and GOOGLE_APPLICATION_CREDENTIALS points gcloud and the Google SDKs at it.",
+  "google-ai": "Google AI Studio API key (GEMINI_API_KEY) for Bob Master’s optional Google Realtime (Gemini Live) planner. API usage is billed separately.",
   github: "Use an API token or a GitHub App installation (App ID, installation ID and private key). Either powers pull requests, the gh CLI and HTTPS git. An SSH key can also provide git access. List the owners this account serves.",
   stripe: "A Stripe API key. STRIPE_API_KEY is exported to attached agent sessions for use with Stripe tools and SDKs. Use a restricted or test key when possible.",
   cloudflare: "Cloudflare Stream credentials. Add whichever values you use; all fields are optional.",
@@ -57,6 +58,7 @@ const providerHints = {
 
 function providerIcon(provider) {
   if (provider === "openai-realtime") provider = "openai";
+  if (provider === "google-ai") provider = "google";
   if (provider === "ssh") {
     const icon = menuIcon("terminal"); icon.classList.add("secret-provider-icon", "ssh"); return icon;
   }
@@ -89,7 +91,7 @@ function secretProviderPresets(provider) {
   if (provider === "gitlab") return ["GITLAB_URL", "GITLAB_TOKEN"].map((name) => ({ name, kind: "value" }));
   if (provider === "jira") return ["JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"].map((name) => ({ name, kind: "value" }));
   if (provider === "cloudflare") return ["CLOUDFLARE_STREAM_API_TOKEN", "CLOUDFLARE_STREAM_ACCOUNT_ID", "CLOUDFLARE_STREAM_CUSTOMER_CODE", "CLOUDFLARE_STREAM_SIGNING_KEY_ID", "CLOUDFLARE_STREAM_SIGNING_PRIVATE_KEY", "CLOUDFLARE_API_KEY"].map((name) => ({ name, kind: "value" }));
-  const single = { openai: "OPENAI_API_KEY", "openai-realtime": "OPENAI_REALTIME_API_KEY", typesafe: "TYPESAFE_AI_API_KEY", tavily: "TAVILY_API_KEY", elevenlabs: "ELEVENLABS_API_KEY", zai: "ZAI_API_KEY", grafana: "GRAFANA_API_KEY", datadog: "DD_API_KEY", postgres: "DATABASE_URL", mssql: "MSSQL_CONNECTION_STRING", mongodb: "MONGODB_URI" }[provider];
+  const single = { openai: "OPENAI_API_KEY", "openai-realtime": "OPENAI_REALTIME_API_KEY", "google-ai": "GEMINI_API_KEY", typesafe: "TYPESAFE_AI_API_KEY", tavily: "TAVILY_API_KEY", elevenlabs: "ELEVENLABS_API_KEY", zai: "ZAI_API_KEY", grafana: "GRAFANA_API_KEY", datadog: "DD_API_KEY", postgres: "DATABASE_URL", mssql: "MSSQL_CONNECTION_STRING", mongodb: "MONGODB_URI" }[provider];
   if (single) return [{ name: single, kind: "value" }];
   if (provider === "website") return [{ name: "LOGIN_USERNAME", kind: "value" }, { name: "LOGIN_PASSWORD", kind: "value" }];
   if (provider === "certificate") return [{ name: "TLS_CERTIFICATE", kind: "file" }, { name: "TLS_PRIVATE_KEY", kind: "file" }];

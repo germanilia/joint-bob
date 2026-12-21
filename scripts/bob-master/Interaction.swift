@@ -1085,7 +1085,8 @@ extension Desktop {
                 if !current.lists(old, element: snapshot.elements[i]) { throw ObservationError.stale }
             }
         }
-        let shot = await picture(of: current.window, in: target)
+        let verified = ["select", "set", "add"].contains(decision.kind)
+        let shot = verified ? nil : await picture(of: current.window, in: target)
         if control.label.hasSuffix(AppControl.unlabeledArea), decision.kind.hasSuffix("Key") {
             guard let text = try attribute(element, kAXValueAttribute) as? String, !text.isEmpty, goal.contains(text) else {
                 throw MasterError("Review the draft before sending. The text does not match your request.")
@@ -1109,7 +1110,6 @@ extension Desktop {
                 try sendInput("returnKey", window: current.window, element: element, visual: nil)
             }
         }
-        let verified = ["select", "set", "add"].contains(decision.kind)
         // Whether a picture showed the window as it was before the action.
         var looksSame = false
         // A menu the app has open shows its chosen entry marked for a moment, then closes, and only then does the app
@@ -1168,7 +1168,7 @@ extension Desktop {
     // at the whole window, then at a close-up of the place it named. The second look has to agree with the first.
     private func locate(_ wanted: String, with sight: Sight, in window: AXUIElement, key: String,
                         bridge: MasterBridge) async throws -> (frame: CGRect, cut: Sight.Box, closeUp: CGImage, box: Sight.Box) {
-        try bridge.prepare()
+        try bridge.prepare(warm: true)
         let frame = try bounds(window)
         let shot = try await sight.picture(processID(window), frame)
         let whole = Sight.whole(shot)
@@ -1176,7 +1176,8 @@ extension Desktop {
             throw MasterError("This window is too small or too narrow for Jev to look at.")
         }
         func ask(_ picture: CGImage, _ first: Sight.FirstLook?) async throws -> Sight.Place {
-            let image = Sight.png(picture).base64EncodedString()
+            guard let png = Sight.png(picture) else { throw MasterError("Could not encode the window picture.") }
+            let image = png.base64EncodedString()
             let reply = try await bridge.request(.init(op: "locate", plannerKey: key, wanted: wanted, image: image, first: first))
             guard let place = reply.place else { throw MasterError("No place returned.") }
             return place
@@ -1395,7 +1396,7 @@ extension Desktop {
         let consent = Step(kind: "inspect", target: target, control: models, value: nil, ifMissing: nil, goal: key)
         guard await approve(consent) else { throw CancellationError() }
         try Task.checkCancellation()
-        try bridge.prepare()
+        try bridge.prepare(warm: true)
         defer { if !Task.isCancelled { bridge.discardPrepared() } }
         try await openForTask(target)
         let guiding = task.kind == "guide"
@@ -1453,7 +1454,6 @@ extension Desktop {
             guard latest?.permits(target) == true, latest?.plannerKey == key else {
                 throw MasterError("App access or planner changed. Stopped before acting.")
             }
-            try bridge.prepare()
             return true
         }
         while true {
@@ -1482,7 +1482,7 @@ extension Desktop {
                                               }.map(\.label).prefix(120)))
                 var unseen = "no picture"
                 let shot = await picture(of: snapshot.window, in: target, missing: { unseen += ": " + $0 })
-                interaction.image = shot.map { Sight.jpeg(Sight.whole($0)).base64EncodedString() }
+                interaction.image = shot.flatMap { Sight.jpeg(Sight.plannerImage($0))?.base64EncodedString() }
                 if guiding {
                     interaction.guidance = true
                     let app = AXUIElementCreateApplication(try processID(snapshot.window))

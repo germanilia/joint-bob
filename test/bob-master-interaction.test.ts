@@ -817,6 +817,54 @@ test("a prepared worker dismissed before a request exits without reporting a bro
   assert.equal((await done)[0], 0, await text(child.stderr));
 });
 
+test("persistent --serve mode handles concurrent and sequential requests and exits cleanly on EOF", { timeout: 30_000 }, async () => {
+  const child = spawn(process.execPath, ["--import", "tsx", "src/bob-master/cli.ts", "--serve", "--steps"], {
+    env: { ...process.env, JOINT_BOB_DATA_DIR: resolveDataDirectory() },
+  });
+  const done = once(child, "exit");
+  const frames = new Map<string, Record<string, unknown>[]>();
+  let buf = "";
+  const waitFor = (req: string, predicate: (frame: Record<string, unknown>) => boolean) =>
+    new Promise<Record<string, unknown>>((resolve, reject) => {
+      const check = () => {
+        const hit = (frames.get(req) ?? []).find(predicate);
+        if (hit) { clearInterval(iv); clearTimeout(to); resolve(hit); }
+      };
+      const iv = setInterval(check, 10);
+      const to = setTimeout(() => { clearInterval(iv); reject(new Error(`Timed out waiting for ${req}`)); }, 15_000);
+      check();
+    });
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", chunk => {
+    buf += chunk;
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl);
+      buf = buf.slice(nl + 1);
+      if (!line.startsWith("BOB_MASTER ")) continue;
+      const cut = line.indexOf(" ", 11);
+      const id = line.slice(11, cut);
+      const list = frames.get(id) ?? [];
+      list.push(JSON.parse(line.slice(cut + 1)));
+      frames.set(id, list);
+    }
+  });
+  try {
+    const reqWarm = crypto.randomUUID(), reqCfg = crypto.randomUUID(), reqPlan = crypto.randomUUID(), reqCool = crypto.randomUUID(), reqCancel = crypto.randomUUID();
+    child.stdin.write(JSON.stringify({ req: reqWarm, warm: true }) + "\n");
+    child.stdin.write(JSON.stringify({ req: reqCfg, payload: { op: "config" } }) + "\n");
+    child.stdin.write(JSON.stringify({ req: reqPlan, payload: { op: "plan", text: "Open Bob Master settings", probe: true } }) + "\n");
+    child.stdin.write(JSON.stringify({ req: reqCancel, cancel: true }) + "\n");
+    child.stdin.write(JSON.stringify({ req: reqCool, cool: true }) + "\n");
+    assert.equal((await waitFor(reqWarm, f => f.warmed === true)).warmed, true);
+    assert.ok((await waitFor(reqCfg, f => Boolean(f.config))).config);
+    assert.deepEqual((await waitFor(reqPlan, f => Boolean(f.steps))).steps, [{ kind: "bob", target: "bob-master-settings" }]);
+    assert.equal((await waitFor(reqCool, f => f.cooled === true)).cooled, true);
+    child.stdin.end();
+    assert.equal((await done)[0], 0, await text(child.stderr));
+  } finally { child.kill(); }
+});
+
 test("guidance distinguishes the focused field from an identically named field without including either value", async () => {
   const field = { role: "AXSearchField", label: "Search", actions: [] };
   const request = interactionSchema.parse({ ...state, guidance: true, focus: 1, controls: [field, field] });

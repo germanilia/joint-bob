@@ -94,7 +94,7 @@ export async function reviewMemory(request: string, settings: MasterSettings, se
   const candidates = sentences.filter((_, i) => chance("sentence" + i) >= thresholds.memory);
   if (!candidates.length) return false;
   const plan = services?.plan ?? (await import("./providers.js")).askPlanner;
-  const response = await plan(model, instructions + "\n" + JSON.stringify({ existing: before, candidates }), signal);
+  const response = await plan(model, instructions + "\n" + JSON.stringify({ existing: before, candidates }), signal, false, undefined, undefined, "memory");
   const result = edits.safeParse(response);
   if (!result.success) throw new Error("The memory model returned invalid changes.");
   const { changes } = result.data;

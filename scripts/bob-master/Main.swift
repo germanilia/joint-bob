@@ -132,6 +132,7 @@ struct StoppedWork {
     // Listening through OpenAI: the line, the phrase it is in the middle of, and whether it failed during this call.
     private var ears: LiveEars?
     private var livePhrase = ""
+    private var livePhraseStart: Double?
     private var earsFailed = false
     private var liveEars: Bool { config?.voice == "openai-live" && !earsFailed }
     // Words arrive as they are said, from the Mac's recognizer or from the line.
@@ -1141,6 +1142,7 @@ struct StoppedWork {
         }
         if liveEars {
             livePhrase = ""
+            livePhraseStart = nil
             if !continuing { startEars() }
             return
         }
@@ -1234,22 +1236,29 @@ struct StoppedWork {
         switch event {
         case .open: flow.note("heard", "Line to OpenAI open")
         case .resting: flow.note("heard", "Line to OpenAI resting", detail: "No words for a while. It opens again when you speak.")
-        case .heard(let words):
+        case .heard(let words, let start):
+            if livePhrase.isEmpty { livePhraseStart = start }
             livePhrase += words
-            hear(livePhrase, final: false)
+            hear(livePhrase, final: false, start: livePhraseStart ?? start)
             // "Stop" and words that ask for nothing leave no phrase behind.
-            if heard.text.isEmpty { livePhrase = "" }
+            if heard.text.isEmpty {
+                livePhrase = ""
+                livePhraseStart = nil
+            }
         case .handover:
             guard !livePhrase.isEmpty else { return }
             let phrase = livePhrase
+            let start = livePhraseStart ?? 0
             livePhrase = ""
-            hear(phrase, final: true)
+            livePhraseStart = nil
+            hear(phrase, final: true, start: start)
         case .failed(let reason):
             earsFailed = true
             ears?.stop()
             ears = nil
             feed.send(to: nil)
             livePhrase = ""
+            livePhraseStart = nil
             flow.note("heard", "Listening through OpenAI stopped", detail: reason + " Bob listens on this Mac for the rest of the call.", failed: true)
             heard.close()
             // The line may have broken off in the middle of a sentence. Its phrase counts as closed once no words have
@@ -1407,7 +1416,7 @@ struct StoppedWork {
                 ? String(format: "No new words for %.1f s. The words end as if more follows, so Bob waited longer.", sinceWords)
                 : "The recognizer closed the phrase and no words followed.")
             submitTurn()
-        } else if sinceWords >= 2.5 {
+        } else if sinceWords >= (liveEars ? 4.5 : 2.5) {
             // The recognizer left the phrase open, as it does with echo cancellation. Close it and start a fresh one.
             flow.note("heard", "Phrase closed by Bob",
                       detail: String(format: "No new words for %.1f s and the recognizer left it open: ", sinceWords) + heard.text)
@@ -1897,6 +1906,7 @@ struct StoppedWork {
         ears?.stop()
         ears = nil
         livePhrase = ""
+        livePhraseStart = nil
         utterance = UUID()
         recognition?.cancel()
         recognition = nil
@@ -3505,7 +3515,7 @@ struct StoppedWork {
         let plain = picture(3000, 1600), lit = picture(3000, 1600, red: CGRect(x: 2800, y: 60, width: 40, height: 40))
         let whole = Sight.whole(lit)
         precondition(whole.width == 1568 && whole.height == 836, "The whole window is not the size Jev takes: \(whole.width) by \(whole.height)")
-        precondition(Sight.png(whole).starts(with: [0x89, 0x50, 0x4E, 0x47]), "The picture is not a PNG")
+        precondition(Sight.png(whole)?.starts(with: [0x89, 0x50, 0x4E, 0x47]) == true, "The picture is not a PNG")
         let cut = Sight.cut(around: Sight.Box(left: 2800.0 / 3000, top: 60.0 / 1600, right: 2840.0 / 3000, bottom: 100.0 / 1600), in: size)
         precondition(abs(cut.left - 0.68) < 1e-9 && cut.top == 0 && abs(cut.right - 1) < 1e-9 && cut.bottom == 0.375, "The close-up left the window: \(cut)")
         let near = Sight.closeUp(lit, cut)
@@ -3571,18 +3581,21 @@ struct StoppedWork {
             let late = try await brief.request(.init(op: "plan", text: "Open a browser"))
             precondition(late.reply == "Ready cold", "A worker stayed past its time")
             // While one window decision is in flight, the bridge prepares the next worker.
+            // A config read stays on the rules worker and must never steal the warm model worker.
             _ = try await bridge.request(.init(op: "interact"))
-            let next = try await bridge.request(.init(op: "config"))
+            let config = try await bridge.request(.init(op: "config"))
+            precondition(config.reply == "Ready cold", "Config stole the warm model worker")
+            let next = try await bridge.request(.init(op: "interact"))
             precondition(next.reply == "Ready --warm", "The next window decision would wait for a cold worker")
             bridge.discardPrepared()
-            try "cat >/dev/null; sleep 10 & wait".write(to: script, atomically: true, encoding: .utf8)
+            try "cat >/dev/null; sleep 12 & wait".write(to: script, atomically: true, encoding: .utf8)
             let started = ContinuousClock.now
             do {
                 _ = try await bridge.request(.init(op: "config"))
                 preconditionFailure("Expected the companion watchdog to end a stalled request")
             } catch {
                 precondition(error.localizedDescription.contains("stopped waiting"))
-                precondition(started.duration(to: .now) < .seconds(10))
+                precondition(started.duration(to: .now) < .seconds(12))
             }
         } catch { preconditionFailure("Companion stream check failed: \(error.localizedDescription)") }
     }

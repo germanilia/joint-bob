@@ -5,22 +5,25 @@ import AVFoundation
 final class LiveEars {
     enum Event {
         case open, resting, handover
-        case heard(String)
+        case heard(String, Double)
         case failed(String)
     }
 
     private struct Frame: Decodable {
         let ears, heard, error: String?
+        let start: Double?
         let handover: Bool?
     }
 
     private let process = Process()
-    private let input = Pipe(), output = Pipe()
+    private let input = Pipe(), output = Pipe(), errors = Pipe()
     // Converting and writing stay off the audio thread.
     private let queue = DispatchQueue(label: "com.joint-bob.master.ears")
     private let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24_000, channels: 1, interleaved: true)!
     private var converter: AVAudioConverter?
     private var ended = false
+    private let stderrLock = NSLock()
+    private var stderrData = Data()
 
     init(node: String, script: String, dataDirectory: String, report: @escaping @MainActor (LiveEars, Event) -> Void) throws {
         // A helper that has stopped must end the listening, not the app.
@@ -34,7 +37,17 @@ final class LiveEars {
         process.environment = environment
         process.standardInput = input
         process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
+        process.standardError = errors
+        errors.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let chunk = handle.availableData
+            guard let self else { return }
+            if chunk.isEmpty { handle.readabilityHandler = nil; return }
+            self.stderrLock.lock()
+            if self.stderrData.count < 4096 {
+                self.stderrData.append(chunk.prefix(4096 - self.stderrData.count))
+            }
+            self.stderrLock.unlock()
+        }
         var pending = Data()
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let chunk = handle.availableData
@@ -42,7 +55,10 @@ final class LiveEars {
             func send(_ event: Event) { Task { @MainActor in report(self, event) } }
             if chunk.isEmpty {
                 handle.readabilityHandler = nil
-                return send(.failed("The line closed."))
+                self.stderrLock.lock()
+                let tail = String(decoding: self.stderrData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                self.stderrLock.unlock()
+                return send(.failed(tail.isEmpty ? "The line closed." : "The line closed: \(tail.prefix(300))"))
             }
             pending.append(chunk)
             while let newline = pending.firstIndex(of: 10) {
@@ -50,7 +66,7 @@ final class LiveEars {
                 pending.removeSubrange(...newline)
                 guard line.hasPrefix(prefix), let frame = try? JSONDecoder().decode(Frame.self, from: Data(line.dropFirst(prefix.count).utf8)) else { continue }
                 if let error = frame.error { send(.failed(error)) }
-                else if let words = frame.heard { send(.heard(words)) }
+                else if let words = frame.heard { send(.heard(words, frame.start ?? 0)) }
                 else if frame.handover == true { send(.handover) }
                 else if frame.ears == "open" { send(.open) }
                 else if frame.ears == "resting" { send(.resting) }
@@ -93,6 +109,7 @@ final class LiveEars {
     // The end of the microphone ends the helper, which closes the line.
     func stop() {
         output.fileHandleForReading.readabilityHandler = nil
+        errors.fileHandleForReading.readabilityHandler = nil
         queue.async { [self] in
             ended = true
             try? input.fileHandleForWriting.close()

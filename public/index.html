@@ -1999,8 +1999,8 @@
                 <option value="gpt-realtime">GPT Realtime</option>
                 <option value="gpt-realtime-mini">GPT Realtime Mini</option>
               </select></label>
-              <label hidden>OpenAI Realtime secret <select id="master-planner-secret"></select></label>
-              <p id="master-realtime-hint" hidden>Choose a saved OpenAI key or add an OpenAI Realtime key in Settings → Secrets. API usage is billed separately. While Bob works inside an app, this planner also gets a picture of that app’s window with each step, never of a browser. That takes Screen Recording, which you allow from Bob → Permissions in the Mac menu bar. GPT Realtime 2.1 Mini costs less than GPT Realtime 2.1 and made more mistakes in our tests.</p>
+              <label hidden><span class="master-secret-label">OpenAI Realtime secret</span> <select id="master-planner-secret"></select></label>
+              <p id="master-realtime-hint" hidden>Choose a saved OpenAI key or add an OpenAI Realtime key in Settings → Secrets. API usage is billed separately. While Bob works inside an app or browser window, this planner also gets a picture of that window with each step. That takes Screen Recording, which you allow from Bob → Permissions in the Mac menu bar. GPT Realtime 2.1 Mini costs less than GPT Realtime 2.1 and made more mistakes in our tests.</p>
               <label hidden>Connection or pool <select id="master-planner-source"></select></label>
               <label hidden>Model <select id="master-planner-choice"></select></label>
               <label hidden>Reasoning effort <select id="master-planner-reasoning"></select></label>
@@ -2035,7 +2035,7 @@
               <p>Jev flags sentences that might tell Bob your preferences. The memory model reviews those sentences and your saved preferences, then adds, changes or forgets facts.</p>
               <label>Memory model <select id="master-memory-provider"></select></label>
               <label hidden>Realtime model <select id="master-memory-realtime-model"></select></label>
-              <label hidden>OpenAI Realtime secret <select id="master-memory-secret"></select></label>
+              <label hidden><span class="master-secret-label">OpenAI Realtime secret</span> <select id="master-memory-secret"></select></label>
               <label hidden>Connection or pool <select id="master-memory-source"></select></label>
               <label hidden>Model <select id="master-memory-choice"></select></label>
               <label hidden>Reasoning effort <select id="master-memory-reasoning"></select></label>
@@ -2080,7 +2080,7 @@
           <fieldset class="settings-fieldset">
             <legend>Workflow library</legend>
             <label class="master-checkbox"><input type="checkbox" id="master-learn-flows" /> Learn and reuse successful workflows on this Mac</label>
-            <p>Local workflows stay encrypted on this Mac. Turning learning off also stops local reuse. Shared templates and built-in flows for many apps come with Joint Bob. Pressing a control or typing still requires confirmation.</p>
+            <p>Local workflows stay encrypted on this Mac. Turning learning off also stops local reuse. Shared templates and built-in flows for many apps come with Joint Bob. Bob still asks before sending, deleting, buying or replacing existing text.</p>
             <label>Search by app or tag <input type="search" id="master-flow-query" maxlength="160" /></label>
             <ul id="master-flow-results" aria-live="polite"></ul>
           </fieldset>

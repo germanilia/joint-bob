@@ -1,10 +1,42 @@
 import { WebSocket } from "ws";
 import { realtimeCredential } from "../secrets.js";
 import { ModelOutput } from "./output.js";
+import { normalizeStructuredArgs, openAiToolFor, type PlannerSchema } from "./schemas.js";
 
 type Line = { key: string; socket: WebSocket; session: Promise<void> };
+const IDLE_MS = 60_000;
+const REQUEST_TIMEOUT_MS = 25_000;
+
 // The connection a waiting process opened ahead of its request. The handshake and the session take about a second.
 let prepared: Line | undefined;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearIdleTimer() {
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = undefined;
+  }
+}
+
+function storeIdle(line: Line) {
+  if (prepared || line.socket.readyState !== WebSocket.OPEN) {
+    line.socket.terminate();
+    return;
+  }
+  prepared = line;
+  clearIdleTimer();
+  idleTimer = setTimeout(() => {
+    if (prepared === line) closeRealtime();
+  }, IDLE_MS);
+  idleTimer.unref();
+}
+
+export function closeRealtime() {
+  clearIdleTimer();
+  const existing = prepared;
+  prepared = undefined;
+  existing?.socket.terminate();
+}
 
 // Resolves once the service has opened the session on this connection.
 function sessionReady(socket: WebSocket) {
@@ -34,18 +66,40 @@ function connect(model: string, accountId: string): Line {
 }
 
 export function prepareRealtime(model: string, accountId: string) {
-  prepared ??= connect(model, accountId);
+  const key = model + "\n" + accountId;
+  if (prepared?.key === key && prepared.socket.readyState <= WebSocket.OPEN) return;
+  closeRealtime();
+  prepared = connect(model, accountId);
+  idleTimer = setTimeout(() => {
+    if (prepared?.key === key) closeRealtime();
+  }, IDLE_MS);
+  idleTimer.unref();
 }
 
 // `image` is a JPEG in base64: a picture of the window the question is about.
-export function askRealtime(model: string, accountId: string, prompt: string, output: ModelOutput, signal?: AbortSignal, image?: string) {
+export function askRealtime(
+  model: string,
+  accountId: string,
+  prompt: string,
+  output: ModelOutput,
+  signal?: AbortSignal,
+  image?: string,
+  schema?: PlannerSchema,
+  reuse = false,
+) {
   signal?.throwIfAborted();
-  const waiting = prepared?.key === model + "\n" + accountId && prepared.socket.readyState <= WebSocket.OPEN ? prepared : undefined;
+  const key = model + "\n" + accountId;
+  clearIdleTimer();
+  const waiting = prepared?.key === key && prepared.socket.readyState <= WebSocket.OPEN ? prepared : undefined;
   if (!waiting) prepared?.socket.terminate();
   prepared = undefined;
   const line = waiting ?? connect(model, accountId);
-  const timeout = AbortSignal.timeout(45_000);
-  return realtimeAnswer(line.socket, prompt, signal ? AbortSignal.any([signal, timeout]) : timeout, output, image, line.session);
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const active = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const onReuse = reuse
+    ? (socket: WebSocket) => storeIdle({ key, socket, session: Promise.resolve() })
+    : undefined;
+  return realtimeAnswer(line.socket, prompt, active, output, image, line.session, schema, onReuse);
 }
 
 // An account that has run out of credit refuses every request, so Bob names that cause and not the secret or the model.
@@ -53,23 +107,80 @@ const noCredit = (error?: { type?: unknown; code?: unknown }) =>
   [error?.type, error?.code].some(kind => kind === "insufficient_quota" || kind === "credit_balance_exhausted");
 const outOfCredit = "Your OpenAI account has no credits left. Add credits in its billing settings, or choose another planning model in Settings → Bob Master.";
 
-export async function realtimeAnswer(socket: WebSocket, prompt: string, signal: AbortSignal, output = new ModelOutput(),
-  image?: string, session = sessionReady(socket)) {
+function drainAndReuse(socket: WebSocket, sawDone: boolean, onReuse: (socket: WebSocket) => void) {
+  if (socket.readyState !== WebSocket.OPEN) {
+    socket.terminate();
+    return;
+  }
+  if (sawDone) {
+    onReuse(socket);
+    return;
+  }
+  const timer = setTimeout(() => {
+    cleanup();
+    socket.terminate();
+  }, 2_000);
+  timer.unref();
+  const onMessage = (data: Buffer) => {
+    let type: unknown;
+    try { type = JSON.parse(data.toString()).type; } catch { return; }
+    if (type !== "response.done") return;
+    cleanup();
+    onReuse(socket);
+  };
+  const onStop = () => {
+    cleanup();
+    socket.terminate();
+  };
+  const cleanup = () => {
+    clearTimeout(timer);
+    socket.off("message", onMessage);
+    socket.off("close", onStop);
+    socket.off("error", onStop);
+  };
+  socket.on("message", onMessage);
+  socket.once("close", onStop);
+  socket.once("error", onStop);
+}
+
+export async function realtimeAnswer(
+  socket: WebSocket,
+  prompt: string,
+  signal: AbortSignal,
+  output = new ModelOutput(),
+  image?: string,
+  session = sessionReady(socket),
+  schema?: PlannerSchema,
+  onReuse?: (socket: WebSocket) => void,
+) {
   let text = "";
+  let succeeded = false;
+  let sawDone = false;
   const content: object[] = [{ type: "input_text", text: prompt }];
   if (image) content.push({ type: "input_image", image_url: "data:image/jpeg;base64," + image });
-  const request = { type: "response.create", response: {
-    // Each question stands alone, so an earlier picture or answer is never billed or read again.
-    conversation: "none", output_modalities: ["text"],
-    instructions: "Call submit_response once with the requested JSON object as its arguments.",
-    tools: [{ type: "function", name: "submit_response", description: "Return the requested JSON object.",
-      parameters: { type: "object", additionalProperties: true } }],
-    tool_choice: { type: "function", name: "submit_response" },
-    input: [{ type: "message", role: "user", content }],
-  } };
+  const request = {
+    type: "response.create",
+    response: {
+      // Each question stands alone, so an earlier picture or answer is never billed or read again.
+      conversation: "none",
+      output_modalities: ["text"],
+      instructions: "Call submit_response once with the requested JSON object as its arguments.",
+      tools: [openAiToolFor(schema)],
+      tool_choice: { type: "function", name: "submit_response" },
+      input: [{ type: "message", role: "user", content }],
+    },
+  };
+  let abortListener: (() => void) | undefined;
+  let receiveListener: ((data: Buffer) => void) | undefined;
+  let closeListener: (() => void) | undefined;
+  let errorListener: (() => void) | undefined;
   return new Promise<unknown>((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    const receive = (data: Buffer) => {
+    const finishOk = (value: unknown) => {
+      succeeded = true;
+      resolve(normalizeStructuredArgs(value, schema));
+    };
+    abortListener = () => reject(signal.reason);
+    receiveListener = (data: Buffer) => {
       if (signal.aborted) return;
       try {
         const event = JSON.parse(data.toString());
@@ -78,31 +189,39 @@ export async function realtimeAnswer(socket: WebSocket, prompt: string, signal: 
           text += event.delta;
           const value = output.read(text);
           if (value === undefined) return;
-          resolve(value);
+          finishOk(value);
         } else if (event.type === "response.function_call_arguments.done") {
-          resolve(output.finish(event.arguments ?? text));
+          finishOk(output.finish(event.arguments ?? text));
         } else if (event.type === "response.done") {
+          sawDone = true;
           if (event.response?.status === "failed") {
             throw new Error(noCredit(event.response.status_details?.error) ? outOfCredit
               : "OpenAI Realtime could not answer. Check the model access and usage limits of the saved secret.");
           }
           // The smaller models can answer in plain text where a function call was asked for.
-          resolve(output.finish(text || spoken(event.response)));
+          finishOk(output.finish(text || spoken(event.response)));
         } else if (event.type === "error") {
           reject(new Error(noCredit(event.error) ? outOfCredit : "OpenAI Realtime rejected the request. Check the saved secret and model access."));
         } else return;
       } catch (error) { reject(error); }
-      socket.off("message", receive);
+      if (receiveListener) socket.off("message", receiveListener);
     };
-    socket.on("message", receive);
+    closeListener = () => reject(new Error("OpenAI Realtime disconnected before the plan was complete."));
+    errorListener = () => reject(new Error("OpenAI Realtime encountered a connection error."));
+    socket.on("message", receiveListener);
     // The session covers a connection that fails before it is ready. One that drops in the middle of an answer fails here.
-    socket.once("close", () => reject(new Error("OpenAI Realtime disconnected before the plan was complete.")));
-    signal.addEventListener("abort", abort, { once: true });
-    if (signal.aborted) return abort();
+    socket.once("close", closeListener);
+    socket.once("error", errorListener);
+    signal.addEventListener("abort", abortListener, { once: true });
+    if (signal.aborted) return abortListener();
     session.then(() => { if (!signal.aborted) socket.send(JSON.stringify(request)); }, reject);
   }).finally(() => {
-    socket.removeAllListeners("message");
-    socket.terminate();
+    if (abortListener) signal.removeEventListener("abort", abortListener);
+    if (receiveListener) socket.off("message", receiveListener);
+    if (closeListener) socket.off("close", closeListener);
+    if (errorListener) socket.off("error", errorListener);
+    if (succeeded && onReuse) drainAndReuse(socket, sawDone, onReuse);
+    else socket.terminate();
   });
 }
 

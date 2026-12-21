@@ -5,6 +5,7 @@ const field = id => panel.querySelector(`#master-${id}`);
 const providers = {
   "joint-bob": "Connection or pool",
   "openai-realtime": "OpenAI Realtime (API)",
+  "google-realtime": "Google Realtime (Gemini Live)",
   ollama: "Ollama",
   "openai-compatible": "OpenAI or compatible API",
   bedrock: "Amazon Bedrock",
@@ -13,9 +14,26 @@ const providers = {
   laya: "Laya",
   "openai-decisions": "OpenAI Decisions",
 };
+const openaiRealtimeModels = [
+  ["gpt-realtime-2.1", "GPT Realtime 2.1"],
+  ["gpt-realtime-2.1-mini", "GPT Realtime 2.1 Mini"],
+  ["gpt-realtime-2", "GPT Realtime 2"],
+  ["gpt-realtime", "GPT Realtime"],
+  ["gpt-realtime-mini", "GPT Realtime Mini"],
+];
+const googleRealtimeModels = [
+  ["gemini-4-live", "Gemini 4 Live"],
+  ["gemini-3.8-live", "Gemini 3.8 Live"],
+  ["gemini-3.1-flash-live-preview", "Gemini 3.1 Flash Live Preview"],
+];
+const isRealtime = provider => provider === "openai-realtime" || provider === "google-realtime";
+const realtimeHints = {
+  "openai-realtime": "Choose a saved OpenAI key or add an OpenAI Realtime key in Settings → Secrets. API usage is billed separately. While Bob works inside an app or browser window, this planner also gets a picture of that window with each step. That takes Screen Recording, which you allow from Bob → Permissions in the Mac menu bar. GPT Realtime 2.1 Mini costs less than GPT Realtime 2.1 and made more mistakes in our tests.",
+  "google-realtime": "Choose a saved Google AI Studio key (GEMINI_API_KEY, GOOGLE_API_KEY or API_KEY) or add a Google AI Studio secret in Settings → Secrets. API usage is billed separately. While Bob works inside an app or browser window, this planner also gets a picture of that window with each step. That takes Screen Recording, which you allow from Bob → Permissions in the Mac menu bar. Gemini 3.8 Live is fastest; Gemini 4 Live is the flagship model.",
+};
 const keys = ["provider", "model", "endpoint", "region", "awsProfile", "keyEnv"];
 
-let sources = [], jevAccounts = [], realtimeAccounts = [];
+let sources = [], jevAccounts = [], realtimeAccounts = [], googleRealtimeAccounts = [];
 const sourceId = source => source ? `${source.type}:${source.id}` : "";
 const modelId = model => JSON.stringify([model.harnessId, model.provider, model.id]);
 const describeShortcut = chord => chord.split("+").map(key => ({
@@ -41,7 +59,7 @@ function providerFields(kind) {
   const advanced = document.createElement("optgroup");
   advanced.label = "Direct providers";
   for (const [id, name] of Object.entries(providers)) {
-    if (kind === "decision" && id === "openai-realtime") continue;
+    if (kind === "decision" && isRealtime(id)) continue;
     if (generates && ["jev", "laya", "openai-decisions"].includes(id)) continue;
     if (id === "joint-bob") select.add(new Option(name, id));
     else advanced.append(new Option(name, id));
@@ -71,16 +89,25 @@ function providerFields(kind) {
     reasoning.closest("label").hidden = select.value !== "joint-bob" || !(levels.length || reasoning.value);
   }
 
-  function setAccounts(config) {
+  function setAccounts(config, activeProvider = select.value || config.provider) {
     if (generates) {
-      const live = config.provider === "openai-realtime";
-      secret.replaceChildren(new Option(realtimeAccounts.length ? "Choose a saved secret" : "Add a key in Settings → Secrets", ""),
-        ...realtimeAccounts.map(account => new Option(account.label, account.id)));
-      if (live && config.secretAccountId && !realtimeAccounts.some(account => account.id === config.secretAccountId)) {
+      const google = activeProvider === "google-realtime";
+      const live = isRealtime(activeProvider);
+      const accounts = google ? googleRealtimeAccounts : realtimeAccounts;
+      const models = google ? googleRealtimeModels : openaiRealtimeModels;
+      const secretLabel = secret.closest("label").querySelector(".master-secret-label");
+      if (secretLabel) secretLabel.textContent = google ? "Google AI Studio secret" : "OpenAI Realtime secret";
+      secret.replaceChildren(new Option(accounts.length ? "Choose a saved secret" : "Add a key in Settings → Secrets", ""),
+        ...accounts.map(account => new Option(account.label, account.id)));
+      const matchesSaved = config.provider === activeProvider;
+      if (live && matchesSaved && config.secretAccountId && !accounts.some(account => account.id === config.secretAccountId)) {
         secret.add(new Option("Saved secret unavailable", config.secretAccountId));
       }
-      secret.value = live ? config.secretAccountId : "";
-      realtimeModel.value = live ? config.model : "gpt-realtime-2.1";
+      secret.value = live && matchesSaved ? config.secretAccountId : "";
+      realtimeModel.replaceChildren(...models.map(([value, label]) => new Option(label, value)));
+      realtimeModel.value = live && matchesSaved && models.some(([value]) => value === config.model)
+        ? config.model
+        : google ? "gemini-4-live" : "gpt-realtime-2.1";
       return;
     }
     secret.replaceChildren(new Option("Use System AI’s Jev secret", ""),
@@ -130,10 +157,14 @@ function providerFields(kind) {
   function visibility() {
     const provider = select.value;
     const connected = provider === "joint-bob";
-    const realtime = provider === "openai-realtime";
+    const realtime = isRealtime(provider);
     secret.closest("label").hidden = generates ? !realtime : provider !== "jev";
     if (generates) realtimeModel.closest("label").hidden = !realtime;
-    if (kind === "planner") field("realtime-hint").hidden = !realtime;
+    if (kind === "planner") {
+      const hint = field("realtime-hint");
+      hint.hidden = !realtime;
+      if (realtime) hint.textContent = realtimeHints[provider];
+    }
     if (!connected) reasoning.closest("label").hidden = true;
     for (const element of [source, model]) element.closest("label").hidden = !connected;
     if (!connected) { revision++; info.hidden = true; }
@@ -148,23 +179,27 @@ function providerFields(kind) {
   }
   select.addEventListener("change", () => {
     for (const key of keys.slice(1)) field(`${kind}-${key}`).value = "";
-    setAccounts(saved ?? {});
+    setAccounts(saved ?? {}, select.value);
     visibility();
     if (select.value === "joint-bob") { setSources(source.value); void loadModels(); }
   });
   return {
     load(config) {
       saved = config;
-      setAccounts(config);
       for (const key of keys) field(`${kind}-${key}`).value = config[key] ?? "";
+      setAccounts(config, config.provider);
       visibility();
       setSources(sourceId(config.source));
       if (select.value === "joint-bob") void loadModels();
     },
     get() {
       if (select.value === "planner") return undefined;
-      if (select.value === "openai-realtime") {
-        if (!secret.value) throw new Error("Choose an OpenAI Realtime secret or use a connection or pool.");
+      if (isRealtime(select.value)) {
+        if (!secret.value) {
+          throw new Error(select.value === "google-realtime"
+            ? "Choose a Google AI Studio secret or use a connection or pool."
+            : "Choose an OpenAI Realtime secret or use a connection or pool.");
+        }
         return { provider: select.value, model: realtimeModel.value, secretAccountId: secret.value };
       }
       if (select.value === "joint-bob") {
@@ -257,6 +292,7 @@ export async function loadBobMasterSettings() {
   sources = catalog.sources;
   jevAccounts = catalog.jevAccounts;
   realtimeAccounts = catalog.realtimeAccounts;
+  googleRealtimeAccounts = catalog.googleRealtimeAccounts ?? [];
   showShortcut(view);
   field("open").hidden = !bundled;
   field("setup").textContent = bundled

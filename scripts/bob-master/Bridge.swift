@@ -221,6 +221,118 @@ struct MasterError: LocalizedError {
         let output: Pipe
         let prefix: String
     }
+    private final class Daemon: @unchecked Sendable {
+        let process: Process
+        let input: Pipe
+        let output: Pipe
+        let writeQueue = DispatchQueue(label: "com.joint-bob.master.bridge.write")
+        private let lock = NSLock()
+        private var buffer = Data()
+        private var pending: [String: AsyncThrowingStream<Data, Error>.Continuation] = [:]
+        private var closed = false
+        var onExit: (() -> Void)?
+
+        init(process: Process, input: Pipe, output: Pipe) {
+            signal(SIGPIPE, SIG_IGN)
+            self.process = process
+            self.input = input
+            self.output = output
+            output.fileHandleForReading.readabilityHandler = { [weak self] handle in
+                let chunk = handle.availableData
+                guard let self else { return }
+                if chunk.isEmpty {
+                    handle.readabilityHandler = nil
+                    self.failAll(MasterError("Joint Bob didn't send a reply. Reopen Bob Master from Settings."))
+                    self.onExit?()
+                    return
+                }
+                self.consume(chunk)
+            }
+        }
+
+        func register(_ id: String, continuation: AsyncThrowingStream<Data, Error>.Continuation) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if closed { return false }
+            pending[id] = continuation
+            return true
+        }
+
+        func remove(_ id: String) {
+            lock.lock()
+            pending.removeValue(forKey: id)
+            lock.unlock()
+        }
+
+        var hasPending: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return !pending.isEmpty
+        }
+
+        func send(_ data: Data) {
+            writeQueue.async { [weak self, input] in
+                do { try input.fileHandleForWriting.write(contentsOf: data) }
+                catch {
+                    guard let self else { return }
+                    self.failAll(MasterError("Couldn't send the request to Joint Bob. Reopen Bob Master from Settings."))
+                    self.onExit?()
+                }
+            }
+        }
+
+        private func consume(_ chunk: Data) {
+            lock.lock()
+            buffer.append(chunk)
+            if buffer.count > 4_194_304 {
+                buffer.removeAll()
+                let continuations = Array(pending.values)
+                pending.removeAll()
+                closed = true
+                lock.unlock()
+                let error = MasterError("The reply from Joint Bob exceeded the size limit.")
+                for continuation in continuations { continuation.finish(throwing: error) }
+                onExit?()
+                return
+            }
+            var frames: [(AsyncThrowingStream<Data, Error>.Continuation, Data)] = []
+            while let newline = buffer.firstIndex(of: 10) {
+                let lineData = Data(buffer[..<newline])
+                buffer.removeSubrange(...newline)
+                let line = String(decoding: lineData, as: UTF8.self)
+                guard line.hasPrefix("BOB_MASTER ") else { continue }
+                let rest = line.dropFirst(11)
+                guard let space = rest.firstIndex(of: " ") else { continue }
+                let id = String(rest[..<space])
+                guard let continuation = pending[id] else { continue }
+                frames.append((continuation, Data(rest[rest.index(after: space)...].utf8)))
+            }
+            lock.unlock()
+            for (continuation, frame) in frames { continuation.yield(frame) }
+        }
+
+        func failAll(_ error: Error) {
+            lock.lock()
+            closed = true
+            let continuations = Array(pending.values)
+            pending.removeAll()
+            lock.unlock()
+            for continuation in continuations { continuation.finish(throwing: error) }
+        }
+
+        func stop() {
+            output.fileHandleForReading.readabilityHandler = nil
+            failAll(MasterError("Joint Bob closed. Reopen Bob Master from Settings."))
+            writeQueue.async { [input] in
+                try? input.fileHandleForWriting.close()
+            }
+            let process = process
+            Task { @MainActor in await MasterBridge.stop(process) }
+        }
+    }
+
+    private let persistent: Bool
+    private var daemon: Daemon?
     private var rulesWorker: Worker?
     private var modelWorker: Worker?
     private let idleLimit: Duration
@@ -231,23 +343,82 @@ struct MasterError: LocalizedError {
         self.script = script
         self.dataDirectory = dataDirectory
         self.idleLimit = idleLimit
+        self.persistent = !node.hasSuffix("/sh")
     }
 
-    // Start loading the CLI on partial speech. No request or action is sent until the pause. One worker answers from
-    // the built-in rules, which come first. The other takes the request the rules leave open, and loads the model code
-    // while it waits, which takes half a second.
-    func prepare() throws {
-        if rulesWorker == nil { rulesWorker = try start() }
-        if modelWorker == nil { modelWorker = try start(warm: true) }
-        // Workers nobody asked in time leave, so the model code does not stay in memory.
+    private func resetIdle() {
         idle?.cancel()
         idle = Task { [weak self, idleLimit] in
             do { try await Task.sleep(for: idleLimit) } catch { return }
-            self?.discardPrepared()
+            guard let self else { return }
+            if self.persistent {
+                if self.daemon?.hasPending == true {
+                    self.resetIdle()
+                    return
+                }
+                self.stopDaemon()
+            } else {
+                self.discardPrepared()
+            }
         }
     }
 
+    private func ensureDaemon() throws -> Daemon {
+        if let daemon, daemon.process.isRunning { return daemon }
+        daemon?.stop()
+        let process = Process(), input = Pipe(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: node)
+        process.arguments = [script, "--serve", "--steps"]
+        var environment = ProcessInfo.processInfo.environment
+        environment["JOINT_BOB_DATA_DIR"] = dataDirectory
+        environment["PATH"] = (environment["PATH"] ?? "/usr/bin:/bin") + ":/opt/homebrew/bin:/usr/local/bin"
+        process.environment = environment
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let created = Daemon(process: process, input: input, output: output)
+        created.onExit = { [weak self, weak created] in
+            Task { @MainActor in
+                guard let self, self.daemon === created else { return }
+                self.daemon = nil
+            }
+        }
+        daemon = created
+        return created
+    }
+
+    private func stopDaemon() {
+        let current = daemon
+        daemon = nil
+        current?.stop()
+    }
+
+    // Start loading the CLI on partial speech. No request or action is sent until the pause.
+    // Pass warm: true only when entering a multi-step model loop so plain voice commands never open unused WebSockets.
+    func prepare(warm: Bool = false) throws {
+        if persistent {
+            let active = try ensureDaemon()
+            if warm {
+                let id = UUID().uuidString.lowercased()
+                active.send(Data("{\"req\":\"\(id)\",\"warm\":true}\n".utf8))
+            }
+            resetIdle()
+            return
+        }
+        if rulesWorker == nil { rulesWorker = try start() }
+        if modelWorker == nil { modelWorker = try start(warm: true) }
+        resetIdle()
+    }
+
     func discardPrepared() {
+        if persistent {
+            if let daemon, daemon.process.isRunning {
+                let id = UUID().uuidString.lowercased()
+                daemon.send(Data("{\"req\":\"\(id)\",\"cool\":true}\n".utf8))
+            }
+            return
+        }
         for worker in [rulesWorker, modelWorker] { worker?.input.fileHandleForWriting.closeFile() }
         rulesWorker = nil
         modelWorker = nil
@@ -270,15 +441,98 @@ struct MasterError: LocalizedError {
         return Worker(process: process, input: input, output: output, prefix: prefix)
     }
 
+    private func deadlineSeconds(for op: String) -> Int {
+        if op == "plan" { return 24 }
+        if ["interact", "readPage", "selectLinks", "locate", "record"].contains(op) { return 40 }
+        return 10
+    }
+
+    private func handleFrame(_ frame: Data, value: MasterRequest,
+                             onStep: (@MainActor (Step, MasterConfig) async throws -> Void)?,
+                             onProgress: (String) -> Void) async throws -> MasterResponse? {
+        let response: MasterResponse
+        do { response = try JSONDecoder().decode(MasterResponse.self, from: frame) }
+        catch { throw MasterError("Joint Bob sent a reply this companion couldn't read. Reopen Bob Master from Settings.") }
+        if let error = response.error { throw MasterError(error) }
+        if let progress = response.progress { onProgress(progress); return nil }
+        if let step = response.earlyStep {
+            guard value.op == "plan", let config = response.config, let onStep, step.startsEarly else {
+                throw MasterError("Unexpected early action from Joint Bob.")
+            }
+            try Task.checkCancellation()
+            try await onStep(step, config)
+            return nil
+        }
+        return response
+    }
+
+    private func requestPersistent(_ value: MasterRequest,
+                                   onStep: (@MainActor (Step, MasterConfig) async throws -> Void)?,
+                                   onProgress: (String) -> Void) async throws -> MasterResponse {
+        let active = try ensureDaemon()
+        resetIdle()
+        let reqId = UUID().uuidString.lowercased()
+        let payloadData = try JSONEncoder().encode(value)
+        var envelope = Data("{\"req\":\"\(reqId)\",\"payload\":".utf8)
+        envelope.append(payloadData)
+        envelope.append(Data("}\n".utf8))
+        let stream = AsyncThrowingStream<Data, Error>.makeStream()
+        guard active.register(reqId, continuation: stream.continuation) else {
+            stopDaemon()
+            throw MasterError("Joint Bob didn't send a reply. Reopen Bob Master from Settings.")
+        }
+        let cancelEnvelope = Data("{\"req\":\"\(reqId)\",\"cancel\":true}\n".utf8)
+        return try await withTaskCancellationHandler {
+            let timeoutSeconds = deadlineSeconds(for: value.op)
+            let deadline = Task { [weak self, weak active] in
+                do { try await Task.sleep(for: .seconds(timeoutSeconds)) }
+                catch { return }
+                guard let active else { return }
+                active.remove(reqId)
+                active.send(cancelEnvelope)
+                stream.continuation.finish(throwing: MasterError("Bob Master stopped waiting for Joint Bob. Try again."))
+                if value.op == "config" {
+                    await MainActor.run {
+                        if self?.daemon === active { self?.stopDaemon() }
+                    }
+                }
+            }
+            defer {
+                deadline.cancel()
+                active.remove(reqId)
+                resetIdle()
+            }
+            active.send(envelope)
+            for try await frame in stream.stream {
+                try Task.checkCancellation()
+                do {
+                    if let response = try await handleFrame(frame, value: value, onStep: onStep, onProgress: onProgress) {
+                        return response
+                    }
+                } catch {
+                    active.send(cancelEnvelope)
+                    throw error
+                }
+            }
+            try Task.checkCancellation()
+            throw MasterError("Joint Bob didn't send a reply. Reopen Bob Master from Settings.")
+        } onCancel: {
+            active.remove(reqId)
+            active.send(cancelEnvelope)
+            stream.continuation.finish(throwing: CancellationError())
+        }
+    }
+
     func request(_ value: MasterRequest,
                  onStep: (@MainActor (Step, MasterConfig) async throws -> Void)? = nil,
                  onProgress: (String) -> Void = { _ in }) async throws -> MasterResponse {
         try Task.checkCancellation()
-        // Only the rules answer a plain probe. The worker that holds the model code stays for the request that follows.
-        let rulesOnly = value.probe == true && value.ahead != true
+        if persistent { return try await requestPersistent(value, onStep: onStep, onProgress: onProgress) }
+        // Only the rules answer a plain probe and config reads. The worker that holds the model code stays ready.
+        let rulesOnly = (value.probe == true && value.ahead != true) || value.op == "config"
         var ready: Worker?
         if rulesOnly { (ready, rulesWorker) = (rulesWorker, nil) }
-        else if ["plan", "interact", "config", "locate"].contains(value.op) { (ready, modelWorker) = (modelWorker, nil) }
+        else if ["plan", "interact", "locate"].contains(value.op) { (ready, modelWorker) = (modelWorker, nil) }
         let worker = try ready.flatMap { $0.process.isRunning ? $0 : nil } ?? start()
         // Open the next connection while this decision is in flight. The next window is read only after the action.
         if value.probe == true || value.op == "locate" || value.op == "interact" { try prepare() }
@@ -292,9 +546,10 @@ struct MasterError: LocalizedError {
                 if chunk.isEmpty { stream.continuation.finish() }
                 else { stream.continuation.yield(chunk) }
             }
+            let timeoutSeconds = deadlineSeconds(for: value.op)
             let deadline = Task {
                 // Saving a turn may ask the planning model what Bob learned from it.
-                do { try await Task.sleep(for: .seconds(value.op == "plan" ? 14 : ["interact", "readPage", "selectLinks", "locate", "record"].contains(value.op) ? 30 : 8)) }
+                do { try await Task.sleep(for: .seconds(timeoutSeconds)) }
                 catch { return }
                 stream.continuation.finish(throwing: MasterError("Bob Master stopped waiting for Joint Bob. Try again."))
                 await Self.stop(process)
@@ -320,26 +575,14 @@ struct MasterError: LocalizedError {
                     pending.removeSubrange(...newline)
                     guard line.hasPrefix(prefix) else { continue }
                     let frame = Data(line.dropFirst(prefix.count).utf8)
-                    let response: MasterResponse
-                    do { response = try JSONDecoder().decode(MasterResponse.self, from: frame) }
-                    catch { throw MasterError("Joint Bob sent a reply this companion couldn't read. Reopen Bob Master from Settings.") }
-                    if let error = response.error { throw MasterError(error) }
-                    if let progress = response.progress { onProgress(progress); continue }
-                    if let step = response.earlyStep {
-                        guard value.op == "plan", let config = response.config, let onStep, step.startsEarly else {
-                            await Self.stop(process)
-                            throw MasterError("Unexpected early action from Joint Bob.")
+                    do {
+                        if let response = try await handleFrame(frame, value: value, onStep: onStep, onProgress: onProgress) {
+                            return response
                         }
-                        do {
-                            try Task.checkCancellation()
-                            try await onStep(step, config)
-                        } catch {
-                            await Self.stop(process)
-                            throw error
-                        }
-                        continue
+                    } catch {
+                        await Self.stop(process)
+                        throw error
                     }
-                    return response
                 }
                 if pending.count > 1_048_576 {
                     await Self.stop(process)

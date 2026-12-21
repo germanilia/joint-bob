@@ -1,5 +1,7 @@
 import { ModelOutput } from "./output.js";
-import { askRealtime, prepareRealtime } from "./realtime.js";
+import { askRealtime, closeRealtime, prepareRealtime } from "./realtime.js";
+import { askGoogleRealtime, closeGoogleRealtime, prepareGoogleRealtime } from "./google-realtime.js";
+import type { PlannerSchema } from "./schemas.js";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,7 +16,7 @@ import { systemAiSettings } from "../system-ai-config.js";
 import { systemDecisionKey } from "../system-ai.js";
 
 export interface ProviderConfig {
-  provider: "joint-bob" | "openai-realtime" | "local" | "ollama" | "openai-compatible" | "bedrock" | "sagemaker" | "jev" | "laya" | "openai-decisions";
+  provider: "joint-bob" | "openai-realtime" | "google-realtime" | "local" | "ollama" | "openai-compatible" | "bedrock" | "sagemaker" | "jev" | "laya" | "openai-decisions";
   source?: MasterSource;
   harnessId?: HarnessId;
   modelProvider?: string;
@@ -164,14 +166,26 @@ async function askAws(config: ProviderConfig, prompt: string, signal?: AbortSign
   }
 }
 
+let persistentRealtime = false;
+
+export function setPersistentRealtime(enabled: boolean) {
+  persistentRealtime = enabled;
+}
+
+export function coolPlanner() {
+  closeRealtime();
+  closeGoogleRealtime();
+}
+
 // A planner that answers over a connection of its own has it opened while the process waits for its request.
 export function warmPlanner(config: ProviderConfig) {
   if (config.provider === "openai-realtime" && config.model && config.secretAccountId) prepareRealtime(config.model, config.secretAccountId);
+  if (config.provider === "google-realtime" && config.model && config.secretAccountId) prepareGoogleRealtime(config.model, config.secretAccountId);
 }
 
 // `image` is a JPEG in base64, a picture of the window the prompt is about. Only a planner that reads pictures gets it.
 export async function askPlanner(config: ProviderConfig, prompt: string, signal?: AbortSignal, streamAction = false, onStep?: (step: unknown) => void,
-  image?: string): Promise<unknown> {
+  image?: string, schema?: PlannerSchema): Promise<unknown> {
   const output = new ModelOutput(onStep);
   const text = onStep ? prompt : `${prompt}\nReturn one valid JSON value, without Markdown.`;
   if (config.provider === "joint-bob") {
@@ -180,7 +194,10 @@ export async function askPlanner(config: ProviderConfig, prompt: string, signal?
     return runMasterModel(config.source, { harnessId: config.harnessId, provider: config.modelProvider, id: config.model }, text, signal, config.thinkingLevel, output);
   }
   if (config.provider === "openai-realtime" && config.model && config.secretAccountId) {
-    return askRealtime(config.model, config.secretAccountId, text, output, signal, image);
+    return askRealtime(config.model, config.secretAccountId, text, output, signal, image, schema, persistentRealtime);
+  }
+  if (config.provider === "google-realtime" && config.model && config.secretAccountId) {
+    return askGoogleRealtime(config.model, config.secretAccountId, text, output, signal, image, schema, persistentRealtime);
   }
   const messages = [{ role: "user", content: text }];
   if (config.provider === "bedrock" || config.provider === "sagemaker") return askAws(config, text, signal);

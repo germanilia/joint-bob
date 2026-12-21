@@ -34,6 +34,10 @@ function loudness(samples: Buffer) {
   return Math.sqrt(energy / Math.max(1, samples.length / 2));
 }
 
+const noCredit = (error?: { type?: unknown; code?: unknown }) =>
+  [error?.type, error?.code].some(kind => kind === "insufficient_quota" || kind === "credit_balance_exhausted");
+const outOfCredit = "Your OpenAI account has no credits left. Add credits in its billing settings, or choose another speech recognition option in Settings → Bob Master.";
+
 // Resolves when the microphone closes. Rejects when OpenAI cannot be reached, so the Mac's own recognizer takes over.
 // `startWithin` is how long a line has to start its session, in milliseconds.
 export async function listen(accountId: string, audio: AsyncIterable<Buffer>, emit: (event: Heard) => void, open = openLine,
@@ -42,7 +46,10 @@ export async function listen(accountId: string, audio: AsyncIterable<Buffer>, em
   let waiting: Buffer[] = [], waitingBytes = 0, fed = 0, base = 0, odd = Buffer.alloc(0);
   let floor = 0.01, silent = 0, wordless = 0, fresh = false;
 
-  const send = (samples: Buffer) => line!.send(JSON.stringify({ type: "session.input_audio.append", audio: samples.toString("base64") }));
+  const send = (samples: Buffer) => {
+    if (!line || line.readyState !== WebSocket.OPEN || line.bufferedAmount > 2 * 1024 * 1024) return;
+    line.send(JSON.stringify({ type: "session.input_audio.append", audio: samples.toString("base64") }));
+  };
 
   function connect() {
     const socket = open(accountId);
@@ -82,7 +89,17 @@ export async function listen(accountId: string, audio: AsyncIterable<Buffer>, em
     });
   }
 
-  function receive(socket: WebSocket, event: { type?: string; delta?: unknown; start_ms?: number; delegation?: { id?: string } }) {
+  function receive(socket: WebSocket, event: { type?: string; delta?: unknown; start_ms?: number; delegation?: { id?: string }; error?: { type?: unknown; code?: unknown; message?: unknown } }) {
+    if (event.type === "error" || event.type === "session.error") {
+      failure = new Error(noCredit(event.error) ? outOfCredit
+        : typeof event.error?.message === "string" && event.error.message.trim()
+          ? `OpenAI live listening failed: ${event.error.message.trim().slice(0, 160)}`
+          : "OpenAI rejected the live listening session. Check the saved secret and model access.");
+      line = undefined;
+      started = false;
+      socket.terminate();
+      return;
+    }
     if (event.type === "session.started") {
       started = true;
       refused = 0;
@@ -120,7 +137,7 @@ export async function listen(accountId: string, audio: AsyncIterable<Buffer>, em
   function hear(samples: Buffer) {
     const seconds = samples.length / bytesPerSecond, level = loudness(samples);
     // The floor follows the room down quickly and up slowly, so a voice does not raise it.
-    const speaking = level >= Math.max(floor * 1.6, 0.003);
+    const speaking = level >= Math.max(floor * 2.5, 0.006);
     floor += (level - floor) * Math.min(1, seconds * (speaking ? 0.01 : 2));
     silent = speaking ? 0 : silent + seconds;
     wordless += seconds;

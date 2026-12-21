@@ -273,3 +273,109 @@ test("Realtime text waits for an object and ignores an incomplete quoted JSON pr
   assert.equal(output.read('"{"'), undefined);
   assert.deepEqual(output.finish(JSON.stringify('{"reply":"ready"}')), { reply: "ready" });
 });
+
+test("OpenAI Realtime uses strict typed schemas, preserves memory null values, and reuses the socket after response.done", async () => {
+  const { WebSocket, WebSocketServer } = await import("ws");
+  const { realtimeAnswer } = await import("../src/bob-master/realtime.js");
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const seen: { strict?: boolean; tool?: string; count: number } = { count: 0 };
+  server.on("connection", client => {
+    client.send(JSON.stringify({ type: "session.created" }));
+    client.on("message", data => {
+      const { response } = JSON.parse(data.toString());
+      seen.count++;
+      seen.strict = response.tools[0].strict;
+      seen.tool = response.tools[0].name;
+      const text = response.input[0].content[0].text;
+      if (text === "interact") {
+        client.send(JSON.stringify({
+          type: "response.function_call_arguments.delta",
+          delta: JSON.stringify({ kind: "press", index: 1, value: null, reply: null, irreversible: false, links: null, outcome: null, expected: null, actual: null, evidence: null, reason: null }),
+        }));
+        setTimeout(() => client.send(JSON.stringify({ type: "response.done", response: { status: "completed" } })), 20);
+      } else {
+        client.send(JSON.stringify({
+          type: "response.function_call_arguments.done",
+          arguments: JSON.stringify({ changes: [{ key: "email-app", value: null }] }),
+        }));
+        client.send(JSON.stringify({ type: "response.done", response: { status: "completed" } }));
+      }
+    });
+  });
+  try {
+    const socket = new WebSocket("ws://127.0.0.1:" + address.port);
+    let reused: typeof socket | undefined;
+    let markReady!: () => void;
+    const ready = new Promise<void>(resolve => { markReady = resolve; });
+    const first = await realtimeAnswer(socket, "interact", AbortSignal.timeout(2000), undefined, undefined, undefined, "interact", idle => {
+      reused = idle;
+      markReady();
+    });
+    assert.deepEqual(first, { kind: "press", index: 1, irreversible: false });
+    await ready;
+    assert.equal(reused, socket);
+    assert.equal(seen.strict, true);
+    const memory = await realtimeAnswer(reused!, "memory", AbortSignal.timeout(2000), undefined, undefined, Promise.resolve(), "memory");
+    assert.deepEqual(memory, { changes: [{ key: "email-app", value: null }] });
+    assert.equal(seen.count, 2);
+  } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
+});
+
+test("Google Realtime uses header auth, AUDIO modality, inlineData images, and typed tool extraction", async () => {
+  const { WebSocket, WebSocketServer } = await import("ws");
+  const { googleRealtimeAnswer } = await import("../src/bob-master/google-realtime.js");
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const url = "ws://127.0.0.1:" + address.port;
+  const headersSeen: (string | undefined)[] = [];
+  server.on("connection", (client, req) => {
+    headersSeen.push(req.headers["x-goog-api-key"] as string | undefined);
+    client.on("message", data => {
+      const msg = JSON.parse(data.toString());
+      if (msg.setup) {
+        assert.deepEqual(msg.setup.generationConfig.responseModalities, ["AUDIO"]);
+        assert.equal(msg.setup.generationConfig.thinkingConfig, undefined);
+        client.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      const parts = msg.clientContent.turns[0].parts;
+      const prompt = parts[0].text as string;
+      if (prompt.includes("cancel")) return;
+      if (prompt.includes("drop")) return client.terminate();
+      if (prompt.includes("quota")) return client.close(1011, "RESOURCE_EXHAUSTED quota exceeded");
+      if (prompt.includes("interact")) {
+        assert.deepEqual(parts[1], { inlineData: { mimeType: "image/jpeg", data: "aGk=" } });
+        assert.equal(msg.realtimeInput, undefined);
+        client.send(JSON.stringify({ toolCall: { functionCalls: [{ name: "submit_interact", args: { kind: "set", index: 0, value: "DAK-4291" } }] } }));
+      } else if (prompt.includes("memory")) {
+        client.send(JSON.stringify({ toolCall: { functionCalls: [{ name: "submit_memory", args: { changes: [{ key: "email-app" }] } }] } }));
+      } else if (prompt.includes("plan")) {
+        client.send(JSON.stringify({ toolCall: { functionCalls: [{ name: "submit_json", args: { json: '{"steps":[{"kind":"open","target":"Notes"}]}' } }] } }));
+      }
+    });
+  });
+  try {
+    const makeSocket = () => new WebSocket(url, { headers: { "x-goog-api-key": "synthetic-key" } });
+    assert.deepEqual(
+      await googleRealtimeAnswer(makeSocket(), "gemini-3.8-live", "interact", AbortSignal.timeout(2000), undefined, "aGk=", undefined, "interact"),
+      { kind: "set", index: 0, value: "DAK-4291" },
+    );
+    assert.deepEqual(
+      await googleRealtimeAnswer(makeSocket(), "gemini-4-live", "memory", AbortSignal.timeout(2000), undefined, undefined, undefined, "memory"),
+      { changes: [{ key: "email-app", value: null }] },
+    );
+    assert.deepEqual(
+      await googleRealtimeAnswer(makeSocket(), "gemini-4-live", "plan", AbortSignal.timeout(2000), undefined, undefined, undefined, "plan"),
+      { steps: [{ kind: "open", target: "Notes" }] },
+    );
+    await assert.rejects(googleRealtimeAnswer(makeSocket(), "gemini-4-live", "cancel", AbortSignal.timeout(100)), /timeout/i);
+    await assert.rejects(googleRealtimeAnswer(makeSocket(), "gemini-4-live", "drop", AbortSignal.timeout(2000)), /disconnected/);
+    await assert.rejects(googleRealtimeAnswer(makeSocket(), "gemini-4-live", "quota", AbortSignal.timeout(2000)), /quota or billing/i);
+    assert.ok(headersSeen.every(key => key === "synthetic-key"));
+  } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
+});

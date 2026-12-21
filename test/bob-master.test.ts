@@ -347,6 +347,17 @@ test("Realtime is opt-in, planner-only and pinned to a typed secret and an OpenA
   assert.equal(masterSettingsSchema.safeParse({ decision: planner }).success, false);
 });
 
+test("Google Realtime is opt-in, planner/memory-only and pinned to a secret and Gemini Live model", () => {
+  const planner = { provider: "google-realtime", model: "gemini-4-live", secretAccountId: "g-live" };
+  assert.deepEqual(masterSettingsSchema.parse({ planner }).planner, planner);
+  assert.deepEqual(masterSettingsSchema.parse({ memory: { ...planner, model: "gemini-3.8-live" } }).memory, { ...planner, model: "gemini-3.8-live" });
+  assert.equal(masterSettingsSchema.parse({ planner: { ...planner, model: "gemini-3.1-flash-live-preview" } }).planner.model, "gemini-3.1-flash-live-preview");
+  for (const override of [{ model: "gemini-2.5-flash" }, { secretAccountId: undefined }, { endpoint: "https://example.com" }, { keyEnv: "OPENAI_API_KEY" }]) {
+    assert.equal(masterSettingsSchema.safeParse({ planner: { ...planner, ...override } }).success, false);
+  }
+  assert.equal(masterSettingsSchema.safeParse({ decision: planner }).success, false);
+});
+
 test("a website noun belongs to the browser, never a second application", async () => {
   const chrome = { id: "com.google.Chrome", name: "Google Chrome", browser: true, active: true };
   for (const [text, target] of [

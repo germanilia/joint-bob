@@ -6,6 +6,7 @@ import { save, settingsDatabase, value } from "../settings-store.js";
 import { appAliases, appRoutines, chord, linkSchemes, matchFlow, namedApps, otherSite, placedFlow, searchSite, siteHome, type FlowContext, type FlowMatch } from "./app-flows.js";
 import { browsers, drive, leansOn, saidValues, standardRoutines, type AskJev, type Drive } from "./driver.js";
 import { folders, panes, unfinishedQuestions, thresholds, windowValues, type App, type Routine } from "./driver-questions.js";
+import { GOOGLE_REALTIME_MODELS } from "./google-realtime.js";
 import type { askPlanner, rankCandidates, ProviderConfig } from "./providers.js";
 
 const appName = z.string().trim().min(1).max(120).regex(/^[\p{L}\p{N}][\p{L}\p{N} .&+'’_()-]*$/u);
@@ -105,7 +106,7 @@ export const workflowSchema = z.strictObject({
 });
 const keyNames = z.enum(["OPENAI_API_KEY", "TYPESAFE_API_KEY", "TYPESAFE_AI_API_KEY", "BOB_MASTER_API_KEY", "BOB_MASTER_DECISION_API_KEY"]);
 const providerSchema = z.strictObject({
-  provider: z.enum(["joint-bob", "openai-realtime", "local", "ollama", "openai-compatible", "bedrock", "sagemaker", "jev", "laya", "openai-decisions"]),
+  provider: z.enum(["joint-bob", "openai-realtime", "google-realtime", "local", "ollama", "openai-compatible", "bedrock", "sagemaker", "jev", "laya", "openai-decisions"]),
   source: z.strictObject({ type: z.enum(["connection", "pool"]), id: z.uuid() }).optional(),
   harnessId: z.enum(["pi", "claude", "codex", "kiro", "antigravity"]).optional(),
   modelProvider: label.optional(),
@@ -123,6 +124,10 @@ const providerSchema = z.strictObject({
     if (!config.secretAccountId) fail("secretAccountId", "Choose an OpenAI Realtime secret");
     if (!config.model || !["gpt-realtime-2.1", "gpt-realtime-2.1-mini", "gpt-realtime-2", "gpt-realtime", "gpt-realtime-mini"].includes(config.model)) fail("model", "Choose a Realtime model");
     if (config.keyEnv || config.endpoint || config.source) fail("provider", "Realtime uses the selected secret and the OpenAI endpoint");
+  } else if (config.provider === "google-realtime") {
+    if (!config.secretAccountId) fail("secretAccountId", "Choose a Google AI Studio secret");
+    if (!config.model || !(GOOGLE_REALTIME_MODELS as readonly string[]).includes(config.model)) fail("model", "Choose a Google Realtime model");
+    if (config.keyEnv || config.endpoint || config.source) fail("provider", "Google Realtime uses the selected secret and the Gemini Live endpoint");
   } else if (config.secretAccountId && (config.provider !== "jev" || config.keyEnv)) fail("secretAccountId", "Choose one Jev credential source");
   if (config.provider === "joint-bob" && !(config.source && config.harnessId && config.modelProvider && config.model)) fail("model", "Choose a connection or pool and a model");
   if (["ollama", "openai-compatible", "bedrock", "sagemaker"].includes(config.provider) && !config.model) fail("model", "Enter a model ID or SageMaker endpoint name");
@@ -171,7 +176,7 @@ export const masterSettingsSchema = z.strictObject({
   if (new Set(Object.values(config.shortcuts)).size !== 3) {
     context.addIssue({ code: "custom", path: ["shortcuts"], message: "Use a different shortcut for each action" });
   }
-  if (config.decision.provider === "openai-realtime") context.addIssue({ code: "custom", path: ["decision"], message: "Realtime is a planning provider" });
+  if (config.decision.provider === "openai-realtime" || config.decision.provider === "google-realtime") context.addIssue({ code: "custom", path: ["decision"], message: "Realtime is a planning provider" });
   if (config.voice === "openai-live" && !config.voiceSecretAccountId) {
     context.addIssue({ code: "custom", path: ["voiceSecretAccountId"], message: "Choose an OpenAI secret for listening" });
   }
@@ -934,7 +939,7 @@ async function interpretExport(text: string, target: string, config: MasterSetti
     'For a web search to a new spreadsheet, return {"query":"exact search phrase","quantity":"exact number phrase"}. ' +
     'Copy both from the request verbatim. Include the type of content in a web search. Exclude app and website names. ' +
     'Omit quantity if unspecified. For other tasks or ambiguity return {}. Do not return actions or URLs.\n' +
-    JSON.stringify({ request: text }), signal);
+    JSON.stringify({ request: text }), signal, false, undefined, undefined, "export");
   const parsed = z.strictObject({ query: z.string().trim().min(1).max(500), quantity: z.string().trim().min(1).max(40).optional() }).safeParse(answer);
   if (!parsed.success) return clarify;
   const { query, quantity } = parsed.data;
@@ -1967,7 +1972,7 @@ export async function resolveMasterRequest(
     : "";
   async function fromModel(): Promise<z.infer<typeof replySchema> & { request?: string }> {
     picked = relearned = undefined;
-    const answer = await plan(config.planner, `${format}\n${plannerRules}${preferences.length ? preferenceRules : ""}${twoPages}\n${context}`, signal, true, streaming ? send : undefined);
+    const answer = await plan(config.planner, `${format}\n${plannerRules}${preferences.length ? preferenceRules : ""}${twoPages}\n${context}`, signal, true, streaming ? send : undefined, undefined, streaming ? undefined : "plan");
     // The model at times writes its plan as text inside a reply: measured with gpt-realtime-2.1 on 1 of 15 made-up
     // requests, and the plan inside was right. Shown to the person, it would be a line of JSON and nothing done.
     const inside = z.object({ reply: z.string().regex(/^\s*\{\s*"steps"\s*:/) }).safeParse(answer);
@@ -2045,14 +2050,14 @@ export async function verifyMasterModels(config: MasterSettings, kind: "planner"
     const model = memoryModel(config);
     if (!model) throw new Error("Choose TypeSafe Jev for verification and a language model for memory.");
     const { askPlanner } = await import("./providers.js");
-    const result = await askPlanner(model, 'Reply with exactly this JSON object: {"changes":[]}');
+    const result = await askPlanner(model, 'Reply with exactly this JSON object: {"changes":[]}', undefined, false, undefined, undefined, "memory");
     if (!z.strictObject({ changes: z.array(z.never()).length(0) }).safeParse(result).success) throw new Error("The memory model did not return the expected JSON.");
     return "Memory model verified.";
   }
   if (config[kind].provider === "local") return "Built-in commands are ready.";
   const { askPlanner, checkCandidate } = await import("./providers.js");
   if (kind === "planner") {
-    const result = await askPlanner(config.planner, 'Reply with exactly this JSON object: {"reply":"Bob Master ready"}');
+    const result = await askPlanner(config.planner, 'Reply with exactly this JSON object: {"reply":"Bob Master ready"}', undefined, false, undefined, undefined, "reply");
     if (!z.strictObject({ reply: z.literal("Bob Master ready") }).safeParse(result).success) throw new Error("The planner did not return the expected JSON.");
   } else {
     const result = await checkCandidate(config.decision, "Does the supplied fact say the application is Calendar?", "The application is Calendar.");

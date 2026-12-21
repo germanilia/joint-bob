@@ -681,3 +681,59 @@ test("Realtime picker only lists matching available machine secrets and resolves
     assert.throws(() => secrets.realtimeCredential(key.id), /unavailable/);
   });
 });
+
+test("Google Realtime picker lists google-ai and value-key google accounts only", async () => {
+  await withSecrets("master-google-realtime", async secrets => {
+    const gemini = await secrets.saveSecretAccount({
+      label: "AI Studio",
+      provider: "google-ai",
+      variables: [{ name: "GEMINI_API_KEY", kind: "value", value: "fixture-gemini" }],
+    });
+    const studioLegacy = await secrets.saveSecretAccount({
+      label: "Google API Key",
+      provider: "google",
+      variables: [{ name: "API_KEY", kind: "value", value: "fixture-api-key" }],
+    });
+    const googleAlt = await secrets.saveSecretAccount({
+      label: "Google Key Alt",
+      provider: "google",
+      variables: [{ name: "GOOGLE_API_KEY", kind: "value", value: "fixture-google-key" }],
+    });
+    const serviceAccount = await secrets.saveSecretAccount({
+      label: "Service JSON",
+      provider: "google",
+      variables: [{ name: "GOOGLE_APPLICATION_CREDENTIALS", kind: "file", value: "{}" }],
+    });
+    const custom = await secrets.saveSecretAccount({
+      label: "Custom Gemini",
+      provider: "custom",
+      variables: [{ name: "GEMINI_API_KEY", kind: "value", value: "fixture-custom" }],
+    });
+    const project = await secrets.saveSecretAccount({
+      label: "Project Gemini",
+      provider: "google-ai",
+      projectId: "project-a",
+      variables: [{ name: "GEMINI_API_KEY", kind: "value", value: "fixture-project" }],
+    });
+    assert.deepEqual(
+      secrets.googleRealtimeAccounts().map(item => item.id).sort(),
+      [gemini.id, studioLegacy.id, googleAlt.id].sort(),
+    );
+    assert.equal(secrets.googleRealtimeCredential(gemini.id), "fixture-gemini");
+    assert.equal(secrets.googleRealtimeCredential(studioLegacy.id), "fixture-api-key");
+    assert.equal(secrets.googleRealtimeCredential(googleAlt.id), "fixture-google-key");
+    for (const id of [serviceAccount.id, custom.id, project.id]) {
+      assert.throws(() => secrets.googleRealtimeCredential(id), /unavailable/);
+    }
+    await assert.rejects(
+      secrets.saveSecretAccount({
+        label: "Bad Google AI",
+        provider: "google-ai",
+        variables: [{ name: "API_KEY", kind: "value", value: "fixture-bad" }],
+      }),
+      /matching API key/,
+    );
+    await secrets.deleteSecretAccount(gemini.id);
+    assert.throws(() => secrets.googleRealtimeCredential(gemini.id), /unavailable/);
+  });
+});

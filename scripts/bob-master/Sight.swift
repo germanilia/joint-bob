@@ -36,9 +36,11 @@ struct Sight {
     // The place Jev saw has changed when more of its close-up than this share differs.
     static let moved = 0.005
 
-    private static func canvas(_ image: CGImage, width: Int, height: Int) -> CGContext {
-        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    private static func canvas(_ image: CGImage, width: Int, height: Int) -> CGContext? {
+        guard width > 0, height > 0,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         return context
@@ -48,7 +50,16 @@ struct Sight {
     static func whole(_ shot: CGImage) -> CGImage {
         let longest = max(shot.width, shot.height), limit = sides.upperBound
         guard longest > limit else { return shot }
-        return canvas(shot, width: shot.width * limit / longest, height: shot.height * limit / longest).makeImage()!
+        return canvas(shot, width: shot.width * limit / longest, height: shot.height * limit / longest)?.makeImage() ?? shot
+    }
+
+    // Smaller than Jev's bound, for planner vision decisions sent on every step.
+    static let plannerLimit = 1280
+
+    static func plannerImage(_ shot: CGImage) -> CGImage {
+        let longest = max(shot.width, shot.height)
+        guard longest > plannerLimit else { return shot }
+        return canvas(shot, width: max(1, shot.width * plannerLimit / longest), height: max(1, shot.height * plannerLimit / longest))?.makeImage() ?? shot
     }
 
     // The part of a window a close-up shows: up to 480 by 300 points around a place, inside the window.
@@ -61,28 +72,32 @@ struct Sight {
 
     // That part of the picture, enlarged to two pixels a point when the picture has fewer.
     static func closeUp(_ shot: CGImage, _ cut: Box) -> CGImage {
-        let area = cut.rect(in: CGRect(x: 0, y: 0, width: shot.width, height: shot.height))
-        let part = shot.cropping(to: CGRect(x: area.minX.rounded(), y: area.minY.rounded(), width: area.width.rounded(), height: area.height.rounded()))!
+        let bounds = CGRect(x: 0, y: 0, width: shot.width, height: shot.height)
+        let area = cut.rect(in: bounds)
+        let clamped = CGRect(x: area.minX.rounded(), y: area.minY.rounded(), width: area.width.rounded(), height: area.height.rounded()).intersection(bounds)
+        guard !clamped.isNull, clamped.width >= 1, clamped.height >= 1, let part = shot.cropping(to: clamped) else { return shot }
         let scale = min(960 / Double(part.width), 600 / Double(part.height))
         guard scale > 1 else { return part }
-        return canvas(part, width: Int((Double(part.width) * scale).rounded()), height: Int((Double(part.height) * scale).rounded())).makeImage()!
+        return canvas(part, width: Int((Double(part.width) * scale).rounded()), height: Int((Double(part.height) * scale).rounded()))?.makeImage() ?? part
     }
 
-    static func png(_ image: CGImage) -> Data {
-        NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!
+    static func png(_ image: CGImage) -> Data? {
+        NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     }
 
     // Smaller than a PNG, for a planner that reads the picture with every decision.
-    static func jpeg(_ image: CGImage) -> Data {
-        NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.7])!
+    static func jpeg(_ image: CGImage, quality: Double = 0.65) -> Data? {
+        NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: quality])
     }
 
     // The share of pixels that differ between two pictures. Pictures of different sizes share none.
     static func difference(_ one: CGImage, _ other: CGImage) -> Double {
         guard one.width == other.width, one.height == other.height else { return 1 }
         let count = one.width * one.height
-        let first = canvas(one, width: one.width, height: one.height), second = canvas(other, width: one.width, height: one.height)
-        let a = first.data!.assumingMemoryBound(to: UInt32.self), b = second.data!.assumingMemoryBound(to: UInt32.self)
+        guard let first = canvas(one, width: one.width, height: one.height),
+              let second = canvas(other, width: one.width, height: one.height),
+              let firstData = first.data, let secondData = second.data else { return 1 }
+        let a = firstData.assumingMemoryBound(to: UInt32.self), b = secondData.assumingMemoryBound(to: UInt32.self)
         var differing = 0, index = 0
         while index < count {
             if a[index] != b[index] { differing += 1 }
