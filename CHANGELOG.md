@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.391.1 — 2026-12-21
+
+- Fixed GitHub pull request links being broken when a saved numeric secret matched part of the pull request number.
+
 ## 2.391.0 — 2026-12-21
 
 - Added Google Realtime (Gemini Live) as an optional planner and long-term memory model in Settings → Bob Master, and added Google AI Studio API keys in Settings → Secrets. Existing Google accounts with a Gemini or Google API key also appear.
