@@ -1413,7 +1413,7 @@ struct StoppedWork {
                       detail: String(format: "No new words for %.1f s and the recognizer left it open: ", sinceWords) + heard.text)
             heard.close()
             nextUtterance(continuing: true)
-        } else if sinceWords >= 0.3, early.steps.isEmpty {
+        } else if early.steps.isEmpty, early.task == nil {
             // Once the destination is open, startPart handles further instructions. Don't ask the
             // planner to interpret the evolving text of an email or a query on every short pause.
             planAhead()
@@ -1425,16 +1425,29 @@ struct StoppedWork {
         text.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
     }
 
+    // A delayed answer about an earlier prefix must not start after a correction.
+    static func stillAsking(_ prefix: String, in text: String) -> Bool {
+        let words = wordsOnly(text) + " ", start = wordsOnly(prefix) + " "
+        guard words.hasPrefix(start) else { return false }
+        let rest = words.dropFirst(start.count)
+        return !rest.contains(#/\b(?:actually|instead|rather|cancel|stop|wait|no|not|don t)\b/#)
+    }
+
     // A command the built-in rules read as complete need not wait out the pause. Bob asks them while the
     // person may still be speaking, so their answer is ready when the request ends.
     private func planAhead() {
         let text = heard.text, words = Self.wordsOnly(text)
-        guard conversation, turn == nil, words != probed, !heard.unfinished, !ignorable(text) else { return }
+        guard conversation, turn == nil, pending == nil, pauseReason == nil, carried == nil,
+              words != probed, !heard.unfinished, !ignorable(text) else { return }
+        // Coalesce updates while a prefix is being read. Cancelling every time a word arrives
+        // can leave even a complete destination waiting until the person stops speaking.
+        if let probe, !probe.isCancelled, (words + " ").hasPrefix(probed + " ") { return }
         probed = words
         let work = early
         probe?.cancel()
         let began = Date()
         probe = Task {
+            defer { if !Task.isCancelled { probe = nil } }
             do {
                 let plan = try await quickPlan(text, ahead: true, whileSpeaking: work)
                 guard !Task.isCancelled else { return }
@@ -1502,12 +1515,14 @@ struct StoppedWork {
         var plan = try await bridge.request(request)
         // Bring the named app or site forward while the rest is still being dictated. Never run a partial
         // query or a menu action, and never use a result from an old or corrected utterance.
-        if let work, work === early, work.steps.isEmpty, !work.failed, work.task == nil, work.asking == nil,
-           !Task.isCancelled, !heard.settled, turn == nil, pending == nil, pauseReason == nil, carried == nil,
-           (Self.wordsOnly(heard.text) + " ").hasPrefix(Self.wordsOnly(text) + " "),
-           let step = plan.destination, ["open", "browser"].contains(step.kind), let settings = plan.config {
+        func startDestination(_ response: MasterResponse) {
+            guard let work, work === early, work.steps.isEmpty, !work.failed, work.task == nil, work.asking == nil,
+                  !Task.isCancelled, !heard.settled, turn == nil, pending == nil, pauseReason == nil, carried == nil,
+                  Self.stillAsking(text, in: heard.text),
+                  let step = response.destination, ["open", "browser"].contains(step.kind), let settings = response.config else { return }
             carryOut([step], config: settings, work: work)
         }
+        startDestination(plan)
         // A menu names its commands in a few words.
         if plan.steps?.isEmpty != false, text.split(separator: " ").count <= 8, AXIsProcessTrusted(),
            let front = NSWorkspace.shared.menuBarOwningApplication,
@@ -1523,7 +1538,9 @@ struct StoppedWork {
         }
         guard ahead, plan.steps?.isEmpty != false, plan.config?.jev == true else { return plan }
         request.ahead = true
-        return try await bridge.request(request)
+        let read = try await bridge.request(request)
+        startDestination(read)
+        return read
     }
 
     // What the quick plan made of exactly these words.
@@ -1561,7 +1578,7 @@ struct StoppedWork {
                 let plan = try await bridge.request(request)
                 // The request may be over by now, and the recognizer may have changed the words.
                 guard !Task.isCancelled, work === early, let steps = plan.steps, !steps.isEmpty, let settings = plan.config,
-                      (Self.wordsOnly(heard.text) + " ").hasPrefix(Self.wordsOnly(cut.said) + " ") else { return }
+                      Self.stillAsking(cut.said, in: heard.text) else { return }
                 work.reached = cut.said.split(separator: " ").count
                 let read = ["Said so far: " + cut.said] + (plan.route ?? []) + steps.map { "Step: " + $0.summary }
                 flow.note("route", "A finished part of the request", detail: read.joined(separator: "\n"), since: began)
@@ -2510,6 +2527,12 @@ struct StoppedWork {
         // On-device dictation: one recognizer hears the whole call.
         let line = MasterModel(bridge: MasterBridge(node: "/bin/sh", script: script.path, dataDirectory: ""), bobURL: URL(string: "http://localhost")!)
         line.conversation = true
+        // The microphone stays active. An unfinished utterance should already have reached the planner.
+        line.hear("open the gallery", final: false)
+        line.trackTurn((level: 0.2, seconds: 0.05))
+        await settle { line.ahead?.words == "open the gallery" }
+        precondition(line.ahead?.words == "open the gallery" && !line.busy, "Planning waited for a pause between words")
+        line.hear("Stop.", final: true)
         // A quiet voice reads as silence on the microphone. The recognizer ends the phrase, not the sound: an open
         // phrase waits, and reading it again with a word cut short or a full stop added is no new word.
         line.hear("slow", final: false)
@@ -2719,6 +2742,17 @@ struct StoppedWork {
     }
 
     @MainActor private static func selfTest() async {
+        let frame = CGRect(x: 0, y: 30, width: 800, height: 600)
+        precondition(MasterModel.stillAsking("open Notes", in: "Open Notes, and look for the budget"))
+        precondition(!MasterModel.stillAsking("open Notes", in: "Open Music"))
+        precondition(!MasterModel.stillAsking("open Notes", in: "Open Notes, actually use something else"))
+        precondition(!MasterModel.stillAsking("open Notes", in: "open Notesbook"))
+        let twins = [(frame, "Inbox" as String?), (frame, "Results" as String?)]
+        precondition(VisualLabel.windowIndex(twins, frame: frame, title: "Results") == 1)
+        precondition(VisualLabel.windowIndex(twins, frame: frame, title: nil) == nil)
+        precondition(VisualLabel.windowIndex(twins + [twins[1]], frame: frame, title: "Results") == nil)
+        precondition(VisualLabel.windowIndex(twins, frame: frame.offsetBy(dx: 80, dy: 0), title: "Results") == nil)
+        precondition(VisualLabel.windowIndex([(frame, nil)], frame: frame, title: "Results") == 0)
         let filter = Interaction.Attempt(kind: "press", label: "Filter", changed: true)
         let unchanged = Interaction.Attempt(kind: "press", label: "Filter", changed: false)
         let run = Interaction.TestRun(target: "app", site: "shop.example", completed: [filter, filter])

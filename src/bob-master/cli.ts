@@ -189,7 +189,7 @@ async function run() {
     }
     const destination = !input.ahead && !input.menu && !input.rest
       ? speechDestination(input.text, input.apps ?? [], settings, input.site) : undefined;
-    return { ...(await plan), route, config, destination };
+    return { destination, ...(await plan), route, config };
   }
   if (streamId) frame({ progress: "Matching command…" });
   const plan = await resolveMasterRequest(input.text, settings, input.history, undefined, signal, input.lastBrowser, input.apps, input.lastApp,

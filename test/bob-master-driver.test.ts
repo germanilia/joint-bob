@@ -1162,3 +1162,97 @@ test("a change of medium can continue the same material, while a new app launch 
   assert.equal(result.editor?.target, writer.id);
   assert.ok(result.request?.includes(unfinished.request));
 });
+
+test("a search with a dedicated site starts with its empty page, then keeps the whole request for the form", async () => {
+  const browser = "com.apple.Safari";
+  const page = "https://www.google.com/travel/flights";
+  const ask = (text: string, ahead: boolean, services: Services, rules = false) =>
+    resolveMasterRequest(text, settings, [], services, undefined, undefined, desktop, undefined, undefined, undefined,
+      [], undefined, undefined, { browser, ahead, rules });
+  const partial = await ask("help me search for a flight", true, { ...noModel, jev: jev({ fits: 0.96 }) });
+  assert.deepEqual(partial.destination, { kind: "browser", target: page });
+  assert.equal(partial.steps, undefined);
+  const request = "search for direct flights to Dublin from Lisbon in October, three adults and one child for two weeks";
+  assert.equal((await ask(request, false, noModel, true)).steps, undefined);
+  const result = await ask(request, false, { ...noModel, jev: jev({ fits: 0.92, "value.from": "Lisbon", "value.to": "Dublin" }) });
+  assert.deepEqual(result.steps, [
+    { kind: "browser", target: page + "?q=Flights%20from%20Lisbon%20to%20Dublin" },
+    { kind: "operate", target: browser, goal: request },
+  ]);
+  const unsure = await ask("find a flight to Dublin", false, { ...noModel, jev: jev({ fits: 0.92 }) });
+  assert.equal(unsure.steps?.[0].target, page);
+  assert.equal(unsure.steps?.at(-1)?.goal, "find a flight to Dublin");
+});
+
+test("an explicit website, a web search and other uses of the same word keep their own destination", async () => {
+  const browser = "com.apple.Safari";
+  const ask = (text: string, judge: AskJev) => resolveMasterRequest(text, settings, [], { ...noModel, jev: judge },
+    undefined, undefined, [], undefined, undefined, undefined, [], undefined, undefined, { browser });
+  const kayak = await ask("find flights from Lisbon to Dublin on Kayak", jev({ fits: 0.96 }));
+  assert.equal(kayak.steps?.[0].target, "https://www.kayak.com/flights");
+  const web = await ask("search Google for flights", jev({ fits: 0.98, "value.query": "flights" }));
+  assert.match(web.steps![0].target, /google\.com\/search\?q=flights/);
+  const other = await ask("search for flight simulators", jev({ fits: 0.04 }, { fits: 0.95, "value.query": "flight simulators" }));
+  assert.match(other.steps![0].target, /google\.com\/search\?q=flight\+simulators/);
+});
+
+test("a new search site carries the same task through a failure, an interruption and a change of dates", async () => {
+  const browser = "com.apple.Safari", site = "www.google.com";
+  const app = { id: browser, name: "Safari", active: true, browser: true };
+  const earlier = "find nonstop flights from Lisbon to Dublin for three adults in August\nThe person then said: change to September";
+  const history = [{ role: "user" as const, text: earlier }, { role: "assistant" as const, text: "Stopped: I cannot find the filter." }];
+  const run = (words: string, interrupted: boolean) => resolveMasterRequest(words, settings, history,
+    { ...noModel, jev: jev({ follows: 0.98, shown: 0.95 }) }, undefined, { kind: "browser", target: "https://www.google.com/travel/flights" },
+    [app], browser, undefined, undefined, [], undefined, undefined,
+    { browser, site, unfinished: interrupted ? { request: earlier, app: browser } : undefined });
+  for (const interrupted of [true, false]) {
+    const result = await run("Use Skyscanner", interrupted);
+    assert.equal(result.steps?.[0].target, "https://www.skyscanner.net/");
+    assert.deepEqual(result.steps?.at(-1), { kind: "operate", target: browser, goal: earlier + "\nThe person then said: Use Skyscanner" });
+    assert.equal(result.request, result.steps?.at(-1)?.goal);
+  }
+  const elsewhere = await run("maybe try a different website if the filter is missing", false);
+  assert.equal(elsewhere.steps?.[0].kind, "browser");
+  assert.doesNotMatch(elsewhere.steps![0].target, /google\.com/);
+  assert.ok(elsewhere.steps?.at(-1)?.goal?.includes(earlier));
+});
+
+test("an unfinished search stays on the active site across a switch, a regional redirect and a new constraint", async () => {
+  const browser = "com.apple.Safari";
+  const earlier = "find direct flights from Oslo to Nice for four in October";
+  const run = (text: string, place: string, request: string, judge: AskJev, site = new URL(place).hostname) =>
+    resolveMasterRequest(text, settings,
+      [{ role: "user", text: request }, { role: "assistant", text: "Worked in " + browser + ".\nStopped: the control is unavailable." }],
+      { ...noModel, jev: judge }, undefined, { kind: "browser", target: place },
+      [{ id: browser, name: "Safari", active: true, browser: true }], browser, undefined, undefined, [], undefined, undefined, { browser, site });
+  const switched = await run("try a different website if you don't see that control", "https://www.google.com/travel/flights", earlier,
+    jev({ follows: 0.82, shown: 0.1 }));
+  assert.equal(switched.steps?.[0].target, "https://www.skyscanner.net/");
+  const current = await run("now find a flight to Nice until October 20", "https://www.skyscanner.net/", switched.request!,
+    jev({ follows: 0.96, shown: 0.9 }, { fits: 0.91 }), "www.skyscanner.co.il");
+  assert.deepEqual(current.steps?.map(step => step.kind), ["operate"]);
+  assert.ok(current.request?.includes(earlier));
+  assert.equal(current.steps![0].goal, current.request);
+  const separate = await run("find a flight from Perth to Sydney for one", "https://www.skyscanner.net/", switched.request!,
+    jev({ follows: 0.04 }, { fits: 0.96 }));
+  assert.doesNotMatch(separate.steps!.at(-1)!.goal!, /Oslo|Nice/);
+});
+
+test("a generic results tab cannot substitute for the dedicated form on the same host", async () => {
+  const browser = "com.apple.Safari";
+  const web = { kind: "browser" as const, target: "https://www.google.com/search?q=trains" };
+  const start = await resolveMasterRequest("please find flights", settings, [], { ...noModel, jev: jev({ fits: 0.94 }) },
+    undefined, web, [], undefined, undefined, undefined, [], undefined, undefined, { browser, site: "www.google.com", ahead: true });
+  assert.equal(start.destination?.target, "https://www.google.com/travel/flights");
+});
+
+test("a site change must match an affirmative request for the same job", async () => {
+  const browser = "com.apple.Safari", site = "www.google.com";
+  const request = "find flights from Oslo to Paris";
+  for (const words of ["don't use Kayak", "do not switch to a different website", "use another site for my photos"]) {
+    const result = await resolveMasterRequest(words, settings, [], { ...noModel, jev: jev({ follows: 0.99 }) },
+      undefined, undefined, [], undefined, undefined, undefined, [], undefined, undefined,
+      { browser, site, unfinished: { app: browser, request } });
+    assert.equal(result.steps?.some(s => s.kind === "browser"), false, words);
+  }
+});

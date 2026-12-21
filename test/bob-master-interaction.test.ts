@@ -911,3 +911,33 @@ test("a shared URL prefix or a later field edit cannot hide a missing or repeate
   await assert.rejects(decideInteraction(settings, { ...draft, completed: complete },
     async () => ({ kind: "add", value: "{{holding}}", index: 0 })), /twice/);
 });
+
+test("a browser decision recovers from a forbidden look and never repeats a press with no verified change", async () => {
+  const page = interactionSchema.parse({ ...state, site: "example.org", controls: [
+    { role: "AXButton", label: "Start date", actions: ["press"] },
+    { role: "AXButton", label: "Apply", actions: ["press"] },
+  ], completed: [{ kind: "press", label: "Start date", changed: false }] });
+  const choices = [{ kind: "look" }, { kind: "press", index: 0 }, { kind: "press", index: 1 }];
+  assert.deepEqual(await decideInteraction(settings, page, async () => choices.shift()), { kind: "press", index: 1 });
+  assert.equal(choices.length, 0);
+  await assert.rejects(decideInteraction(settings, page, async () => ({ kind: "press", index: 0 })), /unverified/);
+});
+
+test("only a verified single month advance continues toward one requested month in the same calendar", async () => {
+  const calendar = interactionSchema.parse({ ...state, site: "example.org",
+    goal: "Select August 14\nThe person then said: change to mid-September",
+    controls: [
+      { role: "AXButton", label: "Calendar → Next month, April", actions: ["press"] },
+      { role: "AXButton", label: "Calendar → March 15, 2027", actions: ["press"] },
+    ], completed: [{ kind: "press", label: "Calendar → Next month, March", changed: true }] });
+  assert.deepEqual(await decideInteraction(settings, calendar, noModels.plan), { kind: "press", index: 0 });
+  const wait = async () => ({ kind: "wait" });
+  const [next, date] = calendar.controls;
+  for (const change of [
+    { completed: [{ ...calendar.completed[0], changed: false }] }, { completed: [] },
+    { controls: [next, next, date] }, { controls: [{ ...next, label: "Other → Next month, April" }, date] },
+    { controls: [{ ...next, label: "Calendar → Next month, May" }, date] },
+    { controls: [next, date, { ...date, label: "Calendar → September 1, 2027" }] },
+    { goal: "select March 15" }, { goal: "March or July" }, { goal: "do not select August" },
+  ]) assert.deepEqual(await decideInteraction(settings, { ...calendar, ...change }, wait), await wait());
+});

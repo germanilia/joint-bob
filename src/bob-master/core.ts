@@ -3,7 +3,7 @@ import { memoryModel, preferenceRules, preferredApp, type Preference } from "./m
 import { z } from "zod";
 import { cleanTopic, rankTopics } from "../control-center/memory-store.js";
 import { save, settingsDatabase, value } from "../settings-store.js";
-import { appAliases, appRoutines, chord, linkSchemes, matchFlow, namedApps, placedFlow, siteHome, type FlowContext, type FlowMatch } from "./app-flows.js";
+import { appAliases, appRoutines, chord, linkSchemes, matchFlow, namedApps, otherSite, placedFlow, searchSite, siteHome, type FlowContext, type FlowMatch } from "./app-flows.js";
 import { browsers, drive, leansOn, saidValues, standardRoutines, type AskJev, type Drive } from "./driver.js";
 import { folders, panes, unfinishedQuestions, thresholds, windowValues, type App, type Routine } from "./driver-questions.js";
 import type { askPlanner, rankCandidates, ProviderConfig } from "./providers.js";
@@ -1195,11 +1195,27 @@ function newEditor(text: string, target: string, places: FlowContext) {
   if (flow?.steps.length === 1 && step?.kind === "menu" && step.target === target) return step;
 }
 
-type Plan = z.infer<typeof replySchema> & { request?: string; continuing?: boolean; editor?: Step; reuseLinks?: boolean };
+type Plan = z.infer<typeof replySchema> & { request?: string; continuing?: boolean; editor?: Step; reuseLinks?: boolean; destination?: BrowserStep };
+
+// A change of website is navigation followed by the same job. A route learned in the old page never travels with it.
+function switchPage(previous: string, text: string, places: FlowContext): Plan | undefined {
+  if (!places.works || !places.permits(places.works)) return;
+  const page = otherSite(previous, text, places);
+  if (!page) return;
+  const goal = previous + "\nThe person then said: " + text;
+  if (goal.length > 6000) return { reply: "Please shorten the instruction for this task." };
+  const steps: Step[] = page.current ? [] : [browserStep(page.address, places.browser)];
+  steps.push({ kind: "operate", target: places.works, goal });
+  return { request: goal, steps };
+}
 
 // A short change of destination is meaningful even if the new words alone look like an app launch.
 // Only a unique installed name in the positive part of the instruction can change the target.
 async function resumeWork(text: string, stopped: NonNullable<MacState["unfinished"]>, places: FlowContext, ask?: AskJev): Promise<Plan | undefined> {
+  if (stopped.app === places.works) {
+    const change = switchPage(stopped.request, text, places);
+    if (change) return { ...change, continuing: true };
+  }
   const correction = /^(?:use|in|using) (?:my |the )?(.+?)(?:,? (?:instead(?: of .+)?|not .+|rather than .+))?$/i.exec(text);
   let named = correction ? places.apps.filter(app => called(app).includes(normalize(correction[1]))) : [];
   if (!named.length) {
@@ -1332,7 +1348,7 @@ export async function resolveMasterRequest(
   // to search for or to play, are Jev's to read: Jev says whether the action is what the person asks for, whether
   // they ask for more than it, and which words each value is. Gives the words to act on, or nothing when the request
   // is to be read as a whole, by Jev and behind Jev the planning model. Without Jev the wording stands.
-  async function readWords(said: NonNullable<FlowMatch["said"]>, note = route): Promise<Record<string, string> | undefined> {
+  async function readWords(said: Pick<NonNullable<FlowMatch["said"]>, "action" | "asks" | "values">, note = route, form = false): Promise<Record<string, string> | undefined> {
     // Asked ahead of the full request, the rules leave the words to that request.
     if (mac?.rules || mac?.part) return;
     if (!mac || config.decision.provider !== "jev") return said.values;
@@ -1355,6 +1371,8 @@ export async function resolveMasterRequest(
       note?.("The words of the request, read by Jev");
       return read.values;
     }
+    // A form with the whole task can open empty when one of its values is uncertain.
+    if (form) return {};
     // With no planning model to read the request, the wording is the best there is.
     if (config.planner.provider === "local" && !mac.ahead) return said.values;
     note?.("Jev is not sure of the words for: " + said.action);
@@ -1385,11 +1403,25 @@ export async function resolveMasterRequest(
     return matches.length === 1 && places.permits(matches[0].id) ? [{ item, app: matches[0] }] : [];
   });
   const preferences = [...saved.filter(item => !item.key.endsWith("-app")), ...defaults.map(choice => choice.item)];
-  if (mac?.unfinished) {
+  // A site change while a search is stalled is actionable even when the new words
+  // give no destination. Only other sites declared for that task may receive it.
+  const outcome = history.at(-1);
+  const stalled = lastApp && lastApp === places.works && priorRequest && outcome?.role === "assistant"
+    && /(?:^|\n)Stopped:/.test(outcome.text);
+  if (stalled && !mac?.unfinished) {
+    const change = switchPage(priorRequest, text, places);
+    if (change) return mac?.rules || mac?.ahead ? {} : via("Carry the task to another website", change);
+  }
+  // Resuming a form after a failure is the same decision as interrupting work in
+  // it. Check before interpreting a partial restatement as a fresh search.
+  const retry = stalled && searchSite(priorRequest, places)?.current && searchSite(text, places)?.current;
+  if (retry && (mac?.rules || mac?.ahead)) return {};
+  const unfinished = mac?.unfinished ?? (retry ? { request: priorRequest!, app: lastApp! } : undefined);
+  if (unfinished) {
     const waiting = AbortSignal.timeout(2000);
     const ask = config.decision.provider === "jev" ? services?.jev ?? (async (state, questions) =>
       (await import("./providers.js")).askJev(config.decision, state, questions, signal ? AbortSignal.any([signal, waiting]) : waiting)) : undefined;
-    const continued = await resumeWork(text, mac.unfinished, places, ask);
+    const continued = await resumeWork(text, unfinished, places, ask);
     if (continued) return via("Continue the unfinished task", continued);
   }
   if (mac) {
@@ -1409,6 +1441,33 @@ export async function resolveMasterRequest(
     if (steps.length === 1) return via("Local inbox reader", { steps });
   }
   const asked = matchFlow(text, places);
+  // A plain web search must not win the race against a suitable form. During speech only
+  // its empty page can start. No partial route, dates or other dictated values leave the Mac for the site.
+  const form = mac?.browser && places.permits(mac.browser) && !navigation && !asked && !mac.part
+    && !namedApps(text, places.apps).some(item => !apps.find(app => app.id === item.id)?.browser)
+    && !/\b(?:the web|web search|here|this (?:site|page)|don't|do not|never)\b/i.test(text)
+    && !requestedWebsites(text).some(step => step.target !== "default")
+    ? searchSite(text, places) : undefined;
+  if (form && mac?.browser) {
+    if (mac.rules) return {};
+    if (config.decision.provider === "jev") {
+      const words = await readWords({ action: form.action, asks: mac.ahead ? {} : form.asks, values: {} }, route, true);
+      if (words) {
+        if (mac.ahead) {
+          // A host can serve several products. Its general search page is not the form.
+          const opened = form.current && (new URL(form.home).pathname === "/" || lastBrowser?.target.startsWith(form.home));
+          return opened ? {} : { destination: browserStep(form.home, places.browser) };
+        }
+        if (config.planner.provider !== "local") {
+          const page = form.page(words);
+          const usePage = form.current && lastBrowser?.target === page;
+          const steps: Step[] = usePage ? [] : [browserStep(page, places.browser)];
+          steps.push({ kind: "operate", target: mac.browser, goal: text });
+          return via("Search in the site's own form", { steps });
+        }
+      }
+    }
+  }
   // Let an explicit destination or a standard command stand. A fast probe must not commit to the app in
   // front if the full request can use a different default. Nothing learned changes a partial speech launch.
   if (defaults.length && !navigation && !steps && !explicit
@@ -1541,7 +1600,7 @@ export async function resolveMasterRequest(
     || (/^(?:search for|look for) /i.test(text) && !requestedWebsites(text).length && !namedBrowser(text) && front !== undefined && !front.browser);
   const key = searched?.has("search_query") ? "search_query" : "q", readNotes: string[] = [];
   const read = search && !wordy ? readWords({ action: "Search " + (key === "q" ? "the web" : "YouTube") + " for something", asks: { query: searchWords },
-    values: { query: term }, with: () => undefined }, note => { readNotes.push(note); }) : undefined;
+    values: { query: term } }, note => { readNotes.push(note); }) : undefined;
   // A request that ends before the words are used leaves this reading behind.
   read?.catch(() => undefined);
   // Puts the words Jev read into the search. False when the request is to be read as a whole.
@@ -1655,6 +1714,10 @@ export async function resolveMasterRequest(
       // Bob works on the two as one request: what was asked, then what was said after. Read alone, a correction such
       // as "try searching just for Dana" went into the app's own search, measured with gpt-realtime-2.1.
       whole = earlier!.text + "\nThe person then said: " + text;
+      if (mac.browser && (lastApp === mac.browser || !lastApp && lastBrowser) && config.planner.provider !== "local") {
+        const change = switchPage(earlier!.text, text, places);
+        if (change) return via("Carry the task to another website", change);
+      }
       // They go back into the app that request was worked in, when it is still in front, and into the page Bob opened
       // for it, when Bob has worked in no app since, that website is still in front and the words can be carried out
       // there: "which one is the cheapest" after a search for flights. Anywhere else the planning model reads them
@@ -1949,9 +2012,10 @@ export async function resolveMasterRequest(
     const kept = rest.findIndex(step => step.kind === "exportLinks" && step.target === mac?.browser);
     if (kept >= 0 && !rest.slice(kept + 1).some(step => step.kind === "operate" && step.target === mac?.browser)) throw new Error(unsupported);
     // What Bob finds in a window cannot be planned ahead, so work inside an app gets the whole request. It is told
-    // what came before and what follows, and does the part that belongs in its app. A flow's own steps stay as they are.
-    const all = [...(taken?.steps ?? []), ...rest.map(step => step.kind === "operate" && !fromFlows.has(stepKey(step))
-      ? { kind: "operate" as const, target: step.target, goal: whole ?? text } : step)]
+    // what came before and what follows, and does the part that belongs in its app. Keep a flow's route and site.
+    const all = [...(taken?.steps ?? []), ...rest.map(step => step.kind !== "operate" ? step
+      : !fromFlows.has(stepKey(step)) ? { kind: "operate" as const, target: step.target, goal: whole ?? text }
+      : whole ? { ...step, goal: whole } : step)]
       // The plan may start by opening the app Jev just opened. Keep a return to it after other work.
       .filter((step, i, steps) => step.kind !== "open" || i === 0 || stepKey(step) !== stepKey(steps[i - 1]));
     const flow = picked as FlowMatch | undefined, learned = relearned as string | undefined;

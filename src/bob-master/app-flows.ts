@@ -69,6 +69,10 @@ export const flowTopicSchema = z.strictObject({
   everyday: z.literal(true).optional(),
   // The websites the app lives on. Its pages open only there.
   sites: z.array(z.string().regex(/^[a-z0-9.-]{3,80}$/)).max(8).default([]),
+  // A specialist search and other topics offering it. The words nominate a candidate, Jev checks the intent.
+  search: z.strictObject({
+    terms: z.array(spoken).min(1), action: z.string().trim().min(1).max(200), alternatives: z.array(slug),
+  }).optional(),
   flows: z.array(flowSchema).min(1).max(120),
 });
 export type Flow = z.output<typeof flowSchema>;
@@ -549,6 +553,60 @@ export function appRoutines(request: string, context: FlowContext, used: (match:
       },
     };
   });
+}
+
+function searchProviders(words: Set<string>) {
+  const matches = library().filter(topic => topic.search?.terms.some(term => words.has(term)));
+  if (matches.length !== 1) return;
+  const topic = matches[0];
+  const alternatives = topic.search!.alternatives.map(name => {
+    const other = library().find(item => item.name === name);
+    if (!other?.sites.length) throw new Error("Unknown search site: " + name);
+    return other;
+  });
+  return [topic, ...alternatives];
+}
+
+// Find the appropriate form even when the person has not named a site. Only a page from a
+// shipped topic can open. The complete task always follows it into the browser.
+export function searchSite(request: string, context: FlowContext) {
+  const text = plain(request).replace(inBrowser, "");
+  const words = wordsOf(text);
+  const sites = searchProviders(words);
+  if (!sites) return;
+  const topic = sites[0], search = topic.search!;
+  const named = [...namedIn(text, library())].filter(item => item.sites.length);
+  if (named.length > 1 || named.some(item => !sites.includes(item))) return;
+  const current = sites.find(item => placeOf(item, context).site);
+  const selected = named[0] ?? current ?? topic;
+  const home = siteHome(lower(selected.app));
+  if (!home) return;
+  const flow = selected.flows.find(item => item.ask && item.steps.some(step => "work" in step)
+    && phrasesOf(item).some(phrase => phrase.needs.every(group => group.some(word => words.has(word)))));
+  return {
+    home, current: selected === current, action: "On " + selected.app + ", " + search.action, asks: flow?.ask ?? {},
+    page(values: Record<string, string>) {
+      if (!flow || !Object.keys(flow.ask!).every(name => values[name])) return home;
+      const step = build(selected, flow, values, placeOf(selected, context), context, request)?.steps[0];
+      return step?.kind === "browser" ? step.target : home;
+    },
+  };
+}
+
+// A switch carries only the user's task to a known site. Untrusted page text supplies no addresses.
+export function otherSite(request: string, change: string, context: FlowContext) {
+  const sites = searchProviders(wordsOf(request));
+  if (!sites) return;
+  const named = /^(?:use|try|switch to|go to|open|search (?:on|with)) (?:the )?(.+?)(?: instead)?$/i.exec(plain(change));
+  const another = /\b(?:try|use|switch to|go to|(?:search|look|check)(?: on| in| at)?) (?:a |the )?(?:another|different|other) (?:web ?site|site)\b/i.exec(change);
+  const current = sites.find(site => placeOf(site, context).site);
+  const switchOnly = another && /^(?:$|[,.!?]| (?:if|please|instead|because|for (?:this|that|it|the same))\b)/i.test(change.slice(another.index + another[0].length));
+  const next = switchOnly && !/\b(?:not|don['’]t|never|avoid)\b/i.test(change.slice(0, another.index)) && current
+    ? sites.find(item => item !== current)
+    : named && sites.find(item => namesOf(item).includes(lower(named[1])));
+  if (!next) return;
+  const address = siteHome(lower(next.app));
+  if (address) return { address, current: next === current };
 }
 
 // Use the declared home page, or just the origin of a site flow. Never interpolate unfinished speech.

@@ -32,24 +32,33 @@ struct VisualLabel {
         }
     }
 
+    // Several windows of one app can cover the same rectangle. Only a unique title
+    // from the focused accessibility window can break that tie.
+    static func windowIndex(_ windows: [(CGRect, String?)], frame: CGRect, title: String?) -> Int? {
+        let matches = windows.indices.filter { index in
+            let bounds = windows[index].0
+            return abs(bounds.minX - frame.minX) <= 1 && abs(bounds.minY - frame.minY) <= 1
+                && abs(bounds.width - frame.width) <= 1 && abs(bounds.height - frame.height) <= 1
+        }
+        if matches.count == 1 { return matches.first }
+        guard let title, !title.isEmpty else { return nil }
+        let named = matches.filter { windows[$0].1 == title }
+        return named.count == 1 ? named.first : nil
+    }
+
     // A picture of one window, without its shadow or the pointer, at up to two pixels a point.
-    static func capture(pid: pid_t, frame: CGRect) async throws -> CGImage {
+    static func capture(pid: pid_t, frame: CGRect, title: String? = nil) async throws -> CGImage {
         guard #available(macOS 14, *) else { throw MasterError("Reading a window from a picture of it needs macOS 14 or later.") }
         // macOS would ask in the middle of the request. The person allows it from Bob → Permissions.
         guard CGPreflightScreenCaptureAccess() else {
             throw MasterError("Bob may not take a picture of this window yet. Choose Bob → Permissions → Let Bob read windows without labels, then ask again.")
         }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        let matches = content.windows.filter { window in
-            let bounds = window.frame
-            return window.owningApplication?.processID == pid && window.windowLayer == 0
-                && abs(bounds.minX - frame.minX) <= 1 && abs(bounds.minY - frame.minY) <= 1
-                && abs(bounds.width - frame.width) <= 1 && abs(bounds.height - frame.height) <= 1
+        let windows = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
+        guard let index = windowIndex(windows.map { ($0.frame, $0.title) }, frame: frame, title: title) else {
+            throw MasterError("Could not identify a single visible window among \(windows.count) windows of the app. Bring the app forward and try again.")
         }
-        guard matches.count == 1, let selected = matches.first else {
-            throw MasterError("Could not identify a single visible window. Bring the app forward and try again.")
-        }
-        let filter = SCContentFilter(desktopIndependentWindow: selected)
+        let filter = SCContentFilter(desktopIndependentWindow: windows[index])
         let config = SCStreamConfiguration()
         let scale = min(2, 2400 / max(frame.width, frame.height))
         config.width = Int(frame.width * scale)

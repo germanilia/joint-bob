@@ -64,7 +64,7 @@ extension Desktop {
     }
 
     // A picture of one window of an app. Fails on a Mac that has not allowed Bob to take pictures of windows.
-    func capture(pid: pid_t, frame: CGRect) async throws -> CGImage {
-        try await VisualLabel.capture(pid: pid, frame: frame)
+    func capture(pid: pid_t, frame: CGRect, title: String? = nil) async throws -> CGImage {
+        try await VisualLabel.capture(pid: pid, frame: frame, title: title)
     }
 }

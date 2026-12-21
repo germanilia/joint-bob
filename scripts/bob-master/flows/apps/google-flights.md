@@ -6,6 +6,11 @@ description: Google Flights — look up flights to a place or between two places
 {
   "app": "Google Flights",
   "sites": ["google.com"],
+  "search": {
+    "terms": ["flight", "flights", "airfare", "airfares"],
+    "action": "Find available passenger flights for a trip on a flight search site, applying the requested route, dates, travelers and preferences.",
+    "alternatives": ["skyscanner", "kayak", "expedia"]
+  },
   "flows": [
     {"id": "home", "say": "Open the flight search page", "phrases": ["[show|open|go to] (home|home page|start page)"], "steps": [{"page": "https://www.google.com/travel/flights"}], "front": false},
     {"id": "round-trip", "say": "Search for round-trip flights with departure and return dates", "ask": {"origin": "Which words name the departure city or airport?", "destination": "Which words name the destination city or airport?", "outbound": "Which words give the full departure date, including the year if spoken?", "inbound": "Which words give the full return date, including the year if spoken?"}, "phrases": ["[find|search|show|look for|look up] [me] [round trip|round-trip] (flights|flight) from {origin} to {destination} (on|leaving|departing) {outbound} [and] (return|returning|back) [on] {inbound}"], "steps": [{"page": "https://www.google.com/travel/flights?q=flights%20from%20{{origin}}%20to%20{{destination}}%20on%20{{outbound}}%20returning%20{{inbound}}"}]},

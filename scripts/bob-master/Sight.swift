@@ -5,7 +5,7 @@ import AppKit
 // rings the place on the screen and asks before it presses there.
 struct Sight {
     // Takes the picture of one window. A test draws its own.
-    var picture: (pid_t, CGRect) async throws -> CGImage = VisualLabel.capture
+    var picture: (pid_t, CGRect) async throws -> CGImage = { try await VisualLabel.capture(pid: $0, frame: $1) }
     // Rings a place on the screen while Bob asks about it. Nil takes the ring away.
     let mark: @MainActor (CGRect?) -> Void
 

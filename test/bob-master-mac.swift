@@ -30,7 +30,7 @@ extension Desktop {
     }
 
     // A test program may take no picture of a window. It draws its own window's content instead.
-    func capture(pid: pid_t, frame: CGRect) async throws -> CGImage {
+    func capture(pid: pid_t, frame: CGRect, title: String? = nil) async throws -> CGImage {
         guard let view = NSApp.keyWindow?.contentView, let drawn = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
             throw MasterError("No window to draw")
         }

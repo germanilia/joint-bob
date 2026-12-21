@@ -1229,7 +1229,10 @@ extension Desktop {
     // planner should have had is not there.
     private func picture(of window: AXUIElement, in target: String, missing: ((String) -> Void)? = nil) async -> CGImage? {
         guard pictures else { return nil }
-        do { return try await capture(pid: processID(window), frame: bounds(window)) } catch {
+        do {
+            let title = try attribute(window, kAXTitleAttribute, optionalName: true) as? String
+            return try await capture(pid: processID(window), frame: bounds(window), title: title)
+        } catch {
             missing?(error.localizedDescription)
             return nil
         }
@@ -1465,7 +1468,7 @@ extension Desktop {
                 decision = action
                 kept = replay.removeFirst()
             } else if !visual && snapshot.controls.isEmpty {
-                decision = .init(kind: "look", index: nil, value: nil, reply: nil)
+                decision = .init(kind: browser == nil ? "look" : "wait", index: nil, value: nil, reply: nil)
             } else {
                 replay.removeAll()
                 progress("Checking \(target) · \(snapshot.controls.count) controls…")
@@ -1554,16 +1557,18 @@ extension Desktop {
                 continue
             }
             if decision.kind == "blocked", let reply = decision.reply {
-                // A press may update its label before an inline editor or a separate window is ready.
-                // Look again without replaying the press. Only a newly visible editor changes the answer.
-                if browser == nil, completed.last?.kind == "press", waits == 0 {
+                // A form can outlive its submit button until results arrive. Recheck a changed page
+                // without repeating the action. A native app needs a newly visible editor.
+                if completed.last?.kind == "press", waits == 0 {
                     waits += 1
                     var ready = false
                     for delay in [150, 350, 700] {
                         try await Task.sleep(for: .milliseconds(delay))
                         try await checkpoint()
                         let next = try await observe(target, visual: visual)
-                        if next.newEditor(since: snapshot) { snapshot = next; ready = true; break }
+                        let changed = browser == nil ? next.newEditor(since: snapshot)
+                            : next.page != snapshot.page || next.controls != snapshot.controls
+                        if changed { snapshot = next; ready = true; break }
                     }
                     if ready { continue }
                 }

@@ -133,6 +133,11 @@ const inPage = ' This window is a web browser showing a page of `site`. The brow
   'use returnKey on that field once it offers it. Suggestions that open under a field are listed as controls: press the one that ' +
   'matches. Searching, sorting, changing currency and filtering are reversible. Do not mark them irreversible. ' +
   'Check the state after each change. Never clear unrelated filters, click a second equivalent option or cycle through results. ' +
+  'Typing in autocomplete is not a selection. Choose the matching suggestion and verify that the form accepted it. ' +
+  'For a date range, select both endpoints once. Read the updated fields and use Apply, Done or Search when appropriate. ' +
+  'For searches, opening a page or setting a form is only progress. Before done, check the actual results against every requested ' +
+  'constraint, including counts and filters. Report matching options from visible evidence, or an explicit empty result. ' +
+  'The latest correction supersedes only what it changes, even after switching sites. ' +
   'When the person adds a constraint, keep the previous constraints. Never ask the person to open an ordinary selector or menu ' +
   'you can reach yourself. A long page is listed in parts: when what the goal needs is not listed, use "More of this page, further down" or ' +
   '"More of this page, further up" to read on. When the page is still loading or says it is working, return {"kind":"wait"} and ' +
@@ -190,6 +195,29 @@ const entered = (value: string, holding?: string) => holding ? value.replaceAll(
 const listed = (shown: string, value: string) => shown.trim() === value.trim() || (value.length > 160 && shown.startsWith(value.slice(0, 120) + "…"));
 
 type Interaction = z.infer<typeof interactionSchema>;
+
+// Continue a calendar advance the planner already chose. Each press needs a new observation
+// showing the next consecutive month in the same picker. The planner chooses the dates.
+function advanceCalendar({ site, goal, completed, controls }: Interaction) {
+  const last = completed.at(-1);
+  if (!site || last?.kind !== "press" || !last.changed) return;
+  const previous = /^(.* → )?Next month, ([a-z]+)$/i.exec(last.label);
+  if (!previous) return;
+  const months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+  const latest = goal.split("\nThe person then said: ").at(-1)!.toLowerCase();
+  if (/\b(?:not|avoid|except|instead of|before|after)\b/.test(latest)) return;
+  const wanted = months.filter(name => new RegExp("\\b" + name + "\\b").test(latest));
+  const month = months.indexOf(previous[2].toLowerCase());
+  if (wanted.length !== 1 || month < 0 || month >= months.indexOf(wanted[0])) return;
+  const prefix = previous[1] ?? "";
+  const dates = controls.filter(c => c.label.startsWith(prefix) && /\b\d{1,2},? \d{4}\b/.test(c.label));
+  const visible = (name: string) => dates.some(c => c.label.toLowerCase().includes(name + " "));
+  if (!visible(months[month]) || visible(wanted[0])) return;
+  const next = prefix.toLowerCase() + "next month, " + months[month + 1];
+  const matches = controls.flatMap((control, index) => control.role === "AXButton" && control.actions.includes("press")
+    && control.label.toLowerCase() === next ? [index] : []);
+  if (matches.length === 1) return { kind: "press" as const, index: matches[0] };
+}
 
 // The verifier sees only this turn's actions. For a completed earlier task in this same window,
 // judge the new instruction against those actions and retain the earlier result as context.
@@ -253,6 +281,10 @@ function slip(answer: unknown, input: Interaction) {
     }
     return;
   }
+  if (input.site && read.data.kind === "look") {
+    return { tell: "look cannot run on web pages. Use the listed controls, scroll to more of the page, or wait for it to load.",
+      end: "Could not find the requested control on the page." };
+  }
   if (!("index" in read.data)) return;
   const control = controls[read.data.index];
   const cannot = "That control cannot perform this action.";
@@ -271,6 +303,10 @@ function slip(answer: unknown, input: Interaction) {
   }
   // The text of a field is not listed, so a field Bob has just filled looks empty: the model enters the text again.
   const last = completed.at(-1);
+  if (last && !last.changed && last.kind === read.data.kind && last.label === control.label) {
+    return { tell: "that action already ran without a verified change. Never repeat it. Check the current values and choose a different control, wait or report blocked.",
+      end: "Stopped before repeating an unverified action." };
+  }
   if (links && read.data.kind === "add" && containsLinks(read.data.value) && completed.some(action =>
       action.changed && action.label === control.label && action.verifiedInput && containsLinks(action.verifiedInput))) {
     return { tell: "All the links were already entered and verified here. Complete only the remaining fields.",
@@ -322,7 +358,7 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
     if (!result.success) throw new Error("Could not verify the on-screen guidance. No action was taken.");
     return result.data;
   }
-  const direct = directControl(input);
+  const direct = directControl(input) ?? advanceCalendar(input);
   if (direct) return direct;
   const { target, goal, history, controls, completed, holding, before, after, image } = input;
   const evidence = { target, goal, today: today(), ...(input.site ? { site: input.site } : {}), completed, newVisibleText: input.newVisibleText,
@@ -426,8 +462,5 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
     return choice;
   }
   const control = controls[choice.index];
-  if (last && !last.changed && last.kind === choice.kind && last.label === control.label) {
-    throw new Error("Stopped before repeating an unverified action.");
-  }
   return choice.kind === "set" || choice.kind === "add" ? { ...choice, value: entered(choice.value, holding) } : choice;
 }
