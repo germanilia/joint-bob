@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.390.0 — 2026-12-21
+
+- Bob Master can remember preferences such as your email app in an encrypted file on this Mac. Jev flags possible memories and the language model reviews them. Choose the model or turn memory off in Settings → Bob Master → Long-term memory. Ask Bob to change or forget a preference.
+- When you interrupt a task with a correction like “Use Outlook instead,” Bob keeps the collected links and continues in the selected app. Bob checks for a new editor before writing and verifies the links in the draft.
+- Bob can bring a named app or website forward while you’re speaking. It keeps earlier instructions when you correct a draft, including instructions to leave it unsent.
+- Search filters on booking sites no longer require payment approval just because of the site name. Actual send, delete and purchase actions keep their approval checks.
+
 ## 2.389.1 — 2026-12-20
 
 - AgentCore receives files attached after the workspace upload, including full webhook payloads, before the agent starts its turn.
