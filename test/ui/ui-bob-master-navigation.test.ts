@@ -121,7 +121,7 @@ test("a transcribed destination reaches the already open signed-in window throug
   await page.locator("#loginPasswordInput").fill(environment.password);
   await page.locator("#loginSubmitButton").click();
   await connected;
-  await page.waitForFunction("window.document.body.classList.contains('booting') === false");
+  await page.waitForFunction(() => !document.body.classList.contains("booting"));
   await page.evaluate(() => { document.body.dataset.originalWindow = "yes"; });
   await assert.rejects(navigateWindow(node.dataDir, { kind: "open", target: "Some App" }), /not confirmed/);
   assert.deepEqual(bridge({ op: "navigate", steps: [step] }), { reply: "accepted:opened" });

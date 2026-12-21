@@ -6,7 +6,13 @@ import AVFoundation
 // a release. A person starts it on purpose. It says yes only to reading a page or a window when the scenario allows
 // it, says no to sending and buying always, and allows a delete only of the item the scenario's marker names.
 struct LiveStep: Decodable {
-    struct Heard: Decodable { let at: Double; let words: String; let final: Bool }
+    struct Heard: Decodable {
+        let at: Double
+        let words: String
+        let final: Bool
+        // An interruption can arrive during the actual window decision, regardless of network latency.
+        var whenChecking: String?
+    }
     // Words typed to Bob.
     var say: String?
     // One recorded call through the configured recognizer, played at its original speed.
@@ -28,6 +34,7 @@ struct LiveStep: Decodable {
     var requireWindow: WindowCheck?
     var expectWindow: WindowCheck?
     var expectMemory: Bool?
+    var expectHolding: [String]?
 }
 
 @MainActor final class LiveTest {
@@ -98,6 +105,10 @@ struct LiveStep: Decodable {
             if step.expectMemory == true {
                 for _ in 0..<300 where model.learning.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
                 guard model.learning.contains("Memory updated.") else { log("missing-memory"); break }
+            }
+            if let held = step.expectHolding {
+                guard held.allSatisfy({ model.holding.contains($0) }) else { log("missing-holding"); break }
+                log("verified-holding", String(held.count))
             }
             if let window = step.expectWindow {
                 guard checkWindow(window) else { log("window-mismatch"); break }
@@ -362,6 +373,7 @@ struct LiveStep: Decodable {
             model.trackTurn((level: 0, seconds: Self.seconds(last, now)))
             last = now
             while next < phrases.count, Self.seconds(start, now) >= phrases[next].at {
+                if let target = phrases[next].whenChecking, !model.status.hasPrefix("Checking \(target) ·") { break }
                 log("hear", phrases[next].words + (phrases[next].final ? " ⏎" : " …"))
                 model.hear(phrases[next].words, final: phrases[next].final)
                 next += 1
@@ -369,7 +381,10 @@ struct LiveStep: Decodable {
             }
             if tend(step) { break }
             // The request ends after the pause Bob waits out, and then Bob works.
-            if next == phrases.count, Self.seconds(lastHeard, now) > 5, !model.busy { break }
+            if Self.seconds(lastHeard, now) > 5, !model.busy {
+                if next == phrases.count { break }
+                if phrases[next].whenChecking != nil && Self.seconds(start, now) >= phrases[next].at { log("no-interruption"); break }
+            }
             if Self.seconds(start, now) > (step.limit ?? 180) {
                 log("timeout")
                 model.kill()

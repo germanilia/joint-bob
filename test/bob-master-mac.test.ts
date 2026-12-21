@@ -50,6 +50,13 @@ function choose({ goal, site, controls, completed }: Snapshot) {
     assert(field.actions.includes("returnKey"));
     return { kind: "done", reply: "Verified" };
   }
+  if (goal.includes("open a slow editor")) {
+    const trigger = controls.find(c => c.label === "Compose here");
+    if (!completed.length && trigger) return { kind: "press", index: trigger.index };
+    const body = controls.find(c => c.label === "Unlabeled text area" && c.actions.includes("add"));
+    if (!body) return { kind: "blocked", reply: "No editor yet" };
+    return completed.length === 1 ? { kind: "add", index: body.index, value: "Verified text" } : { kind: "done", reply: "Verified" };
+  }
   if (goal.includes("start a draft")) {
     if (controls.some(c => c.label === "Draft opened")) return { kind: "done", reply: "Verified" };
     const button = controls.find(c => c.label === "New draft" && c.actions.includes("press"));

@@ -32,6 +32,7 @@ const inputSchema = z.discriminatedUnion("op", [
     plannerKey: z.string().length(64),
     first: z.strictObject({ box: boxSchema, cut: boxSchema, width: z.int().min(280).max(1568), height: z.int().min(280).max(1568) }).optional() }),
   z.strictObject({ op: z.literal("plan"), apps: desktopAppsSchema.optional(), lastApp: bundleId.optional(), text: z.string().trim().min(1).max(6000), history: historySchema.optional(), lastBrowser: browserStepSchema.optional(),
+    unfinished: z.strictObject({ request: z.string().min(1).max(6000), app: bundleId }).optional(), heldLinks: z.boolean().optional(),
     probe: z.boolean().optional(), menu: menuSchema.optional(), front: appLabel.optional(), ahead: z.boolean().optional(),
     rest: z.string().trim().min(1).max(600).optional(),
     named: z.array(appLabel).max(40).optional(), systemApps: z.array(z.strictObject({ name: appLabel, id: bundleId.optional() })).max(200).optional(),
@@ -158,7 +159,7 @@ async function run() {
   let preferences;
   try { preferences = readMemories(settings); }
   catch (error) { route.push((error as Error).message); }
-  const mac = { preferences, front: input.front, named: input.named, systemApps: input.systemApps, open: input.open, browser: input.browser, site: input.site, have: input.have, bobPage: input.bobPage, ahead: input.ahead, rules: input.probe && !input.ahead,
+  const mac = { preferences, unfinished: input.unfinished, heldLinks: input.heldLinks, front: input.front, named: input.named, systemApps: input.systemApps, open: input.open, browser: input.browser, site: input.site, have: input.have, bobPage: input.bobPage, ahead: input.ahead, rules: input.probe && !input.ahead,
     part: input.rest !== undefined };
   // A probe asks while the person may still be speaking. The built-in rules answer it, and Jev when the probe is one
   // that can wait a moment, so it never waits for a language model.

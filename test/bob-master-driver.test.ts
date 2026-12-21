@@ -1025,3 +1025,140 @@ test("writing in a draft continues the goal instead of starting a second empty i
     assert.match(result.request!, /hiking trip/);
   }
 });
+
+const reader = { id: "com.apple.mail", name: "Mail", active: true };
+const writer = { id: "com.microsoft.Outlook", name: "Microsoft Outlook", active: false };
+const letters = [reader, writer];
+const emailApp = { key: "email-app", value: "Outlook" };
+const opened = { kind: "browser" as const, target: "https://www.youtube.com/results?search_query=kites", browser: "chrome" as const };
+
+test("an app correction continues a stopped transfer, including what the user forbade", async () => {
+  const request = "Put the top 6 links into a new email. Do not send.";
+  const unfinished = { request, app: reader.id, started: false };
+  const run = (text: string, follows: number, allowedApps = letters.map(a => a.id)) =>
+    resolveMasterRequest(text, { ...settings, allowedApps, allowAllApps: false }, [], {
+      ...noModel, jev: jev({ follows }, { family: "think" }),
+    }, undefined, opened, letters, undefined, undefined, undefined, [], undefined, undefined,
+    { have: letters, unfinished, heldLinks: true });
+  for (const text of ["Use my Outlook , not Discord", "In Microsoft Outlook instead"]) {
+    const result = await run(text, 0.01);
+    assert.equal(result.continuing, true);
+    assert.deepEqual(result.steps?.map(s => [s.kind, s.target]), [["operate", writer.id]]);
+    assert.ok(result.request?.includes(request));
+    assert.equal(result.editor?.control, "File → New → Mail");
+  }
+  const blocked = await run("Use Outlook instead", 0.99, [reader.id]);
+  assert.ok(!blocked.steps && blocked.reply);
+  const addition = await run("Make that a little shorter", 0.98);
+  assert.equal(addition.steps?.[0].target, reader.id);
+  assert.equal(addition.continuing, true);
+  const other = await run("Open Outlook", 0.02);
+  assert.equal(other.steps?.[0].kind, "open");
+  assert.equal(other.continuing, undefined);
+});
+
+test("a link transfer uses the current results and the saved app, unless a destination was named", async () => {
+  const chrome = { ...desktop[1], active: true };
+  const run = (text: string, heldLinks = false, have = letters) =>
+    resolveMasterRequest(text, settings, [], { ...noModel, jev: jev({ family: "think" }) }, undefined, opened, [chrome],
+      undefined, undefined, undefined, [], undefined, undefined,
+      { have, preferences: [emailApp], browser: chrome.id, site: "www.youtube.com", heldLinks });
+  const result = await run("Take the first six links from this page and put them into a new email");
+  assert.deepEqual(result.steps?.map(s => [s.kind, s.target]), [["exportLinks", writer.id]]);
+  assert.equal(result.steps?.[0].kind === "exportLinks" && result.steps[0].limit, 6);
+  assert.equal(result.editor?.kind, "menu");
+  const explicit = await run("Put the top 3 links in a new email in Apple Mail");
+  assert.equal(explicit.steps?.[0].target, reader.id);
+  assert.equal(explicit.editor?.control, "File → New Message");
+  const held = await run("Perfect, now put the links into a new email", true);
+  assert.deepEqual(held.steps?.map(s => s.kind), ["operate"]);
+  assert.equal(held.editor?.target, writer.id);
+  const search = await run("Search YouTube for paper boats and put the first 4 links in a new email", true);
+  assert.deepEqual(search.steps?.map(s => s.kind), ["browser", "exportLinks"]);
+  assert.equal(search.steps?.[0].target, "https://www.youtube.com/results?search_query=paper+boats");
+  const missing = await run("Put those links in a new email", true, [reader]);
+  assert.ok(!missing.steps && missing.reply);
+});
+
+test("a follow-up on a previous page cannot repeat the same search or draft around a collection", async () => {
+  const chrome = { ...desktop[1], active: true };
+  const history = [{ role: "user" as const, text: "Search YouTube for kites" }, { role: "assistant" as const, text: "Showing the results." }];
+  const text = "Take the top 3 links from here for my email";
+  const result = await resolveMasterRequest(text, settings, history, {
+    ...noModel, jev: jev({ follows: 0.98, shown: 0.01 }, { family: "think" }),
+    plan: async () => ({ steps: [
+      { kind: "operate", target: chrome.id, goal: text },
+      { kind: "collect", app: reader.id, site: "youtube", query: "kites", count: 3, order: "shown" },
+      { kind: "operate", target: reader.id, goal: text },
+    ] }),
+  }, undefined, opened, [chrome], undefined, undefined, undefined, [], undefined, undefined,
+  { browser: chrome.id, site: "www.youtube.com", open: letters });
+  assert.deepEqual(result.steps?.map(s => [s.kind, s.target]), [["exportLinks", reader.id]]);
+});
+
+test("a change of app named inside a correction moves only the unfinished work", async () => {
+  const unfinished = { request: "Keep the collected links in a new document", app: "com.apple.TextEdit" };
+  const run = (words: string, answer: number) => resolveMasterRequest(words, settings, [], {
+    ...noModel,
+    jev: async (state, questions) => {
+      assert.equal((state as { task?: string }).task, unfinished.request);
+      return jev({ follows: answer, destination0: 0.94 })(state, questions);
+    },
+  }, undefined, undefined, [desktop[2]], undefined, undefined, undefined, [], undefined, undefined,
+  { unfinished, heldLinks: true, have: desktop });
+  const result = await run("Please put those in Notes instead", 0.9);
+  assert.equal(result.steps?.[0].target, desktop[2].id);
+  assert.equal((await run("Add a short introduction about winter", 0.94)).steps?.[0].target, unfinished.app);
+});
+
+test("dictated follow-ups preserve the search boundary and never start a new item for a current draft", async () => {
+  const apps = [reader, writer, desktop[1]];
+  const run = (words: string) => resolveMasterRequest(words, settings, [], { ...noModel, jev: jev({ family: "think" }) },
+    undefined, opened, apps, undefined, undefined, undefined, [], undefined, undefined,
+    { have: letters, browser: desktop[1].id, preferences: [emailApp], heldLinks: true });
+  const plan = await run("Open Chrome and search in YouTube for solar kites I want you to take the first ten videos from here and send them in an email");
+  assert.equal(plan.steps?.[0].target, "https://www.youtube.com/results?search_query=solar+kites");
+  assert.equal(plan.steps?.[1].target, writer.id);
+  for (const text of ["Put these links into an existing draft in Outlook", "Paste the links in the current message in Outlook"]) {
+    const edit = await run(text);
+    assert.deepEqual(edit.steps?.map(s => s.kind), ["operate"]);
+    assert.equal(edit.editor, undefined);
+  }
+});
+
+test("a rejected or ambiguous destination never falls back to memory or the front app", async () => {
+  const run = (text: string) => resolveMasterRequest(text, settings, [], { ...noModel, jev: jev({ family: "think" }) },
+    undefined, opened, letters, undefined, undefined, undefined, [], undefined, undefined,
+    { have: letters, preferences: [{ key: "email-app", value: "Apple Mail" }], heldLinks: true });
+  const correct = await run("Put these links in a new email in Outlook, not Apple Mail");
+  assert.equal(correct.steps?.[0].target, writer.id);
+  const ambiguous = await run("Put these links in a new email in Outlook or Apple Mail");
+  assert.ok(!ambiguous.steps && ambiguous.reply);
+  const rejected = await run("Put these links in a new email but don't use Apple Mail");
+  assert.notEqual(rejected.steps?.[0].target, reader.id);
+});
+
+test("only an explicit reference to held results reuses links, and an explicit new source wins", async () => {
+  const run = (text: string) => resolveMasterRequest(text, settings, [], { ...noModel, jev: jev({ family: "think" }) },
+    undefined, opened, letters, undefined, undefined, undefined, [], undefined, undefined,
+    { have: letters, site: "another.example", browser: desktop[1].id, preferences: [emailApp], heldLinks: true });
+  const held = await run("Put those links into a new email");
+  assert.equal(held.reuseLinks, true);
+  const page = await run("Put the first 4 links from this page into a new email");
+  assert.equal(page.reuseLinks, undefined);
+  assert.equal(page.steps?.[0].kind === "exportLinks" && page.steps[0].inFront, true);
+  const unrelated = await run("Open Outlook");
+  assert.equal(unrelated.reuseLinks, undefined);
+});
+
+test("a change of medium can continue the same material, while a new app launch stays independent", async () => {
+  const unfinished = { request: "Put those links at the end of the document", app: "com.apple.TextEdit" };
+  const text = "Actually, put them in a new email in Outlook instead";
+  const result = await resolveMasterRequest(text, settings, [], {
+    ...noModel, jev: jev({ follows: 0.67, destination0: 0.9, transfer: 0.81 }),
+  }, undefined, undefined, [writer], undefined, undefined, undefined, [], undefined, undefined,
+  { unfinished, heldLinks: true, have: letters });
+  assert.equal(result.continuing, true);
+  assert.equal(result.editor?.target, writer.id);
+  assert.ok(result.request?.includes(unfinished.request));
+});

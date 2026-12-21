@@ -316,6 +316,15 @@ fail on any approval request. `expectWindow` checks the focused window of the na
 against every string in `includes`. For an edit, set `requireWindow` in the same format to check the
 app's focused document before issuing the request. Use synthetic values that identify only the test item.
 
+To test a change of destination, open a TextEdit file with unique test links. Ask Bob to collect the links
+for the next request. List each URL in `expectHolding` on that step. In the next step, use `hear` to start
+an edit in TextEdit. Include `"whenChecking": "com.apple.TextEdit"` on the **second** transcript to
+interrupt the edit while Bob inspects the document. Ask for a new Outlook draft with those links, a
+unique subject and `bob-test@example.com`. Specify that it must stay unsent. Check the subject, address
+and every URL in `expectWindow` for `com.microsoft.Outlook`. Set `expectNoApproval` on both steps.
+The driver checks that the first request was interrupted and the second continued it. This leaves a real
+unsent draft in Outlook. Use a fresh subject and test document for every run.
+
 For a live speech check, start in an app other than TextEdit. With OpenAI live transcription configured,
 use a recording as the first step. Bob streams the audio at its original speed through the configured
 recognizer. The driver checks the last words, the visible highlight and the time TextEdit came forward

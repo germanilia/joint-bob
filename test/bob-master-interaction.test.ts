@@ -887,3 +887,27 @@ test("a completed edit is evidence for a follow-up, while unfinished work stays 
     });
   }
 });
+
+test("transferring links needs verified body text, not a click, a subject or a partial paste", async () => {
+  const holding = "https://example.com/a\nhttps://example.com/b";
+  const done = { kind: "done", reply: "Draft ready." };
+  const draft = interactionSchema.parse({ ...state, goal: "Put the links into a new email", holding,
+    controls: [{ role: "AXTextArea", label: "Body", actions: ["add"] }] });
+  for (const [label, verifiedInput] of [["Subject", "{{holding}}"], ["Body", "Here are links"], ["Body", "https://example.com/a"]]) {
+    await assert.rejects(decideInteraction(settings, { ...draft, completed: [{ kind: "set", label, changed: true, verifiedInput }] },
+      async () => done), /links|content/);
+  }
+  assert.deepEqual(await decideInteraction(settings, { ...draft, completed: [
+    { kind: "set", label: "Body", changed: true, verifiedInput: "See below\n{{holding}}" }] }, async () => done), done);
+});
+
+test("a shared URL prefix or a later field edit cannot hide a missing or repeated link", async () => {
+  const holding = "https://example.com/1\nhttps://example.com/10";
+  const draft = interactionSchema.parse({ ...state, goal: "Put the links in a new message", holding,
+    controls: [{ role: "AXTextArea", label: "Editor", actions: ["add"] }] });
+  const wrong = { kind: "add" as const, label: "Editor", changed: true, verifiedInput: "https://example.com/10" };
+  await assert.rejects(decideInteraction(settings, { ...draft, completed: [wrong] }, async () => ({ kind: "done", reply: "Drafted." })), /links/);
+  const complete = [{ ...wrong, verifiedInput: "{{holding}}" }, { ...wrong, label: "Subject", verifiedInput: "Test" }];
+  await assert.rejects(decideInteraction(settings, { ...draft, completed: complete },
+    async () => ({ kind: "add", value: "{{holding}}", index: 0 })), /twice/);
+});

@@ -207,10 +207,25 @@ function slip(answer: unknown, input: Interaction) {
   const { controls, completed, holding } = input;
   const read = choiceSchema.safeParse(answer);
   if (!read.success) return { tell: "it is not one of the JSON forms described here.", end: "The model returned an unsupported action." };
-  if (read.data.kind === "done" && !input.after?.length && wantsWriting(followUp(input)?.goal ?? input.goal)) {
+  const current = followUp(input)?.goal ?? input.goal;
+  const links = holding && /\b(?:links?|urls?|videos?|results?)\b/i.test(current)
+    && /\b(?:email|e-mail|draft|message|note|document|body)\b/i.test(current)
+    && /\b(?:put|add|include|paste|insert|write|copy|transfer|take)\b/i.test(current)
+    && !/\b(?:summary|summarize|only one|first one)\b/i.test(current) ? holding.match(/https?:\/\/\S+/gi) : undefined;
+  const containsLinks = (text: string) => {
+    const urls = new Set(entered(text, holding).match(/https?:\/\/\S+/gi));
+    return links?.every(url => urls.has(url));
+  };
+  if (read.data.kind === "done" && !input.after?.length && (links || wantsWriting(current))) {
     const editors = controls.filter(control => control.role === "AXTextArea" || control.role === "AXWebArea" && control.actions.includes("add"));
     const written = completed.some(action => action.changed && action.verifiedInput &&
       (action.kind === "add" || action.kind === "set") && editors.some(editor => editor.label === action.label));
+    if (links && !completed.some(action => action.changed && action.verifiedInput &&
+        (action.kind === "set" || action.kind === "add") && containsLinks(action.verifiedInput) &&
+        (editors.some(editor => editor.label === action.label) || !editors.length && completed.some(step => step.closedWindow)))) {
+      return { tell: "The collected links have no verified write in the editor. Insert {{holding}} once. If uncertain, report blocked.",
+        end: "I couldn't verify the collected links in the editor." };
+    }
     if (editors.length && !written) return {
       tell: "the editor is open but the requested body has no verified write. Write the requested content in the current editor. " +
         "If it is already there or the instructions are incomplete, do not duplicate it. Explain what is missing with blocked.",
@@ -256,6 +271,11 @@ function slip(answer: unknown, input: Interaction) {
   }
   // The text of a field is not listed, so a field Bob has just filled looks empty: the model enters the text again.
   const last = completed.at(-1);
+  if (links && read.data.kind === "add" && containsLinks(read.data.value) && completed.some(action =>
+      action.changed && action.label === control.label && action.verifiedInput && containsLinks(action.verifiedInput))) {
+    return { tell: "All the links were already entered and verified here. Complete only the remaining fields.",
+      end: "Stopped before inserting the links twice." };
+  }
   if ((read.data.kind === "set" || read.data.kind === "add") && last?.changed && last.label === control.label
     && last.verifiedInput !== undefined && listed(entered(last.verifiedInput, holding), entered(read.data.value, holding))) {
     return { tell: "control " + read.data.index + " already holds that text: the last action in `completed` entered it there and read it back. " +

@@ -377,6 +377,24 @@ final class PagePart: NSView {
         precondition(refreshes == [1] && status.stringValue == "Work updated")
     }
 
+    // The command succeeds and changes its own label before the editor becomes available.
+    private var opens = 0
+    private let bodyField = NSTextView(frame: NSRect(x: 300, y: 140, width: 160, height: 80))
+    @objc func startEditing(_ sender: NSButton) {
+        opens += 1
+        sender.title = "Opening editor"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { self.window.contentView!.addSubview(self.bodyField) }
+    }
+
+    func verifySlowEditor() async throws {
+        let start = NSButton(title: "Compose here", target: self, action: #selector(startEditing(_:)))
+        start.frame = NSRect(x: 300, y: 230, width: 170, height: 30)
+        window.contentView!.addSubview(start)
+        defer { start.removeFromSuperview(); bodyField.removeFromSuperview() }
+        _ = try await run("In \(appName), open a slow editor")
+        precondition(opens == 1 && bodyField.string == "Verified text")
+    }
+
     func verifyLatePress() async throws {
         let late = LateButton(frame: NSRect(x: 330, y: 190, width: 150, height: 30))
         window.contentView!.addSubview(late)
@@ -724,6 +742,7 @@ final class PagePart: NSView {
         composer.removeFromSuperview()
         try await verifyKeysAndMouse()
         try await verifyFlows()
+        try await verifySlowEditor()
         try await verifyLatePress()
         try await verifyBusyApp()
         try await verifyLateField()

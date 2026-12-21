@@ -36,6 +36,9 @@ struct MasterResponse: Decodable {
     // The whole request, when the words carry on the one before them: that request and the words said after it.
     var request: String? = nil
     var destination: Step? = nil
+    var continuing: Bool? = nil
+    var reuseLinks: Bool? = nil
+    var editor: Step? = nil
     // The built-in flow the steps are, by name, and the work in the app's own window that stands in for it when the
     // app lacks what the flow uses.
     var flow: String? = nil
@@ -165,6 +168,9 @@ struct MasterRequest: Encodable {
     var interaction: Interaction? = nil
     var lastApp: String? = nil
     var lastBrowser: Step? = nil
+    struct Unfinished: Encodable { let request, app: String }
+    var unfinished: Unfinished? = nil
+    var heldLinks: Bool? = nil
     var page: [String]? = nil
     var plannerKey: String? = nil
     var linkTitles: [String]? = nil

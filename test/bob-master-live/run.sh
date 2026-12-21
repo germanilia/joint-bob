@@ -70,13 +70,23 @@ const steps = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const events = readFileSync(process.argv[3], "utf8").trim().split("\n").map(line => JSON.parse(line));
 const raw = events.filter(e => e.event === "result").map(e => e.detail);
 const results = raw.map(text => text.replace(/[\u200e\u200f]/g, ""));
-if (events.some(e => ["timeout", "system-dialog", "pause", "missing-guide", "window-mismatch", "missing-memory"].includes(e.event) || (e.event === "config" && e.detail !== "loaded"))) {
+if (events.some(e => ["timeout", "system-dialog", "pause", "missing-guide", "window-mismatch", "missing-memory", "missing-holding", "no-interruption"].includes(e.event) || (e.event === "config" && e.detail !== "loaded"))) {
   throw new Error("Live test stopped. Check the event log.");
 }
 // The panel can still show the successful first step when work in the app failed.
 const tap = readFileSync(process.argv[4], "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
-const turns = tap.filter(row => row.request?.op === "record");
-if (turns.length < results.length || turns.some(row => row.request.turn.status !== "completed")) {
+const recorded = tap.filter(row => row.request?.op === "record");
+const expectedStops = steps.flatMap(step => step.hear ?? []).filter(phrase => phrase.whenChecking);
+const stopped = recorded.filter(row => row.request.turn.status === "interrupted");
+const turns = recorded.filter(row => row.request.turn.status !== "interrupted");
+if (stopped.length !== expectedStops.length || expectedStops.some((phrase, i) =>
+    !stopped[i].request.turn.trace.some(e => e.text === "New words stopped the work inside the app") ||
+    !tap.some(row => row.request?.unfinished?.app === phrase.whenChecking && row.request?.text === phrase.words) ||
+    (steps.some(s => s.expectNoApproval) && stopped[i].request.turn.trace.some(e => e.kind === "ask"))) ||
+    tap.filter(row => row.frame?.continuing).length !== expectedStops.length) {
+  throw new Error("Unexpected interruption or missing continuation in live test.");
+}
+if (turns.length !== results.length || turns.some(row => row.request.turn.status !== "completed")) {
   throw new Error("Bob Master did not complete every request. Check the event log.");
 }
 if (steps.some(s => s.recording)) {

@@ -47,6 +47,7 @@ import UniformTypeIdentifiers
 struct StoppedWork {
     let request, app: String
     var did: [String]
+    let remaining: [Step]
     // The words that stopped it asked for nothing, so it goes on as it was.
     var resumes = false
 
@@ -109,7 +110,8 @@ struct StoppedWork {
     // The address their tab showed when Bob read them.
     private var pageLinksAt: URL?
     // Text Bob took from a page or a window during this call, for a later step in another app.
-    private var holding = ""
+    private(set) var holding = ""
+    private var holdsLinks: Bool { holding.contains("https://") || holding.contains("http://") }
     private var turn: Task<Void, Never>?
     private var loading: Task<Void, Never>?
     private var approval: CheckedContinuation<Bool, Never>?
@@ -487,30 +489,25 @@ struct StoppedWork {
             work.recount()
             var issued: [Step] = []
             let response: MasterResponse
-            // Typed words and a single spoken command were not read ahead of the pause.
-            let quick: MasterResponse
-            if let planned { quick = planned.plan }
-            else if stopped?.resumes == true { quick = try await bridge.request(.init(op: "config")) }
-            else { quick = try await quickPlan(text, ahead: stopped != nil) }
+            // A probe heard the words alone. A correction needs the interrupted task as well,
+            // even when the probe already knows how to launch the named app.
+            let quick: MasterResponse?
+            if stopped != nil { quick = nil }
+            else if let planned { quick = planned.plan }
+            else { quick = try await quickPlan(text) }
             try Task.checkCancellation()
-            // What the person said while Bob worked inside an app is added to that work: Bob goes back to the app with
-            // what was asked before and the new words together. A command of its own is not: one the rules or Jev read
-            // whole, or one Bob already started on while it was said.
-            let own = quick.steps?.isEmpty == false || !work.steps.isEmpty
-            if let stopped, stopped.resumes || !own {
-                let goal = stopped.resumes ? text : TurnText.join([stopped.request, text])
-                sentText = goal
-                asked = goal
-                carriedOn = stopped.did
-                let step = Step(kind: "operate", target: stopped.app, control: nil, value: nil, ifMissing: nil, goal: goal)
+            if let stopped, stopped.resumes {
+                let settings = try await bridge.request(.init(op: "config"))
+                let step = Step(kind: "operate", target: stopped.app, control: nil, value: nil, ifMissing: nil, goal: text)
                 response = MasterResponse(linkIndices: nil, decision: nil, progress: nil, reply: nil, earlyStep: nil, steps: [step], error: nil,
-                                          config: quick.config, route: ["The work these words stopped, carried on"], place: nil)
-            } else if quick.steps?.isEmpty == false {
+                                          config: settings.config, route: ["The work these words stopped, carried on"], place: nil, continuing: true)
+            } else if let quick, quick.steps?.isEmpty == false {
                 response = quick
             } else {
                 let (apps, named, open) = await DesktopApp.available(config, text: text, lastApp: lastApp)
                 try Task.checkCancellation()
-                let request = planRequest(text, apps: apps, named: named, open: open)
+                var request = planRequest(text, apps: apps, named: named, open: open)
+                if let stopped { request.unfinished = .init(request: stopped.request, app: stopped.app) }
                 response = try await bridge.request(request, onStep: { [self] step, config in
                     acted = true
                     restarts = restarts && step.restarts
@@ -549,23 +546,48 @@ struct StoppedWork {
             let desktop = self.desktop(response.config)
             if let reply = response.reply { lines.append(reply) }
             var steps = response.steps ?? []
+            // Collected URLs belong to the work that produced them and explicit follow-ups only.
+            if holdsLinks && response.continuing != true && response.reuseLinks != true {
+                holding = ""
+                pageLinks.removeAll()
+                pageLinksAt = nil
+            }
+            if response.continuing == true, let stopped {
+                sentText = asked
+                carriedOn = stopped.did
+                // Only stages that never started may follow the resumed one. A changed
+                // destination supersedes the old route. Existing approvals never carry over.
+                if steps.first?.target == stopped.app {
+                    steps += stopped.remaining.map { pending in
+                        var next = pending
+                        if next.kind == "operate" { next.goal = asked; next.route = nil }
+                        return next
+                    }
+                }
+            }
             guidance = steps.last?.kind == "guide"
             var tested: Interaction.TestRun?
             // The browser a page of this request opened in. Work inside that page goes there, whichever browser the
             // plan expected.
             var pageBrowser: String?
             // Work inside one app, told what Bob did before it and what follows. Each decision shows in the flow view.
+            var editor = response.editor
             func workInside(_ task: Step, following previous: Step? = nil, then rest: [Step]) async throws -> (String, Step) {
                 let before = privateOutput ? [] : carriedOn + work.lines + lines
                 restarts = false
                 // Kept while the work runs, so that words which stop it can carry it on.
-                working = StoppedWork(request: asked, app: task.target, did: before)
+                working = StoppedWork(request: asked, app: task.target, did: before, remaining: rest)
+                let start = editor?.target == task.target ? editor : nil
+                if start != nil { editor = nil }
                 workedIn = task.target
                 defer { if !Task.isCancelled { working = nil } }
                 return try await desktop.operate(task, config: response.config, history: history, holding: holding,
-                                                 before: before, after: rest.map(\.outline),
+                                                 before: before, after: rest.map(\.outline), editor: start,
                                                  typed: previous?.kind == "type" && previous?.target == task.target ? previous?.value : nil,
-                                                 bridge: bridge, approve: approve, hold: { self.holding = $0 },
+                                                 bridge: bridge, approve: approve, hold: {
+                                                     self.holding = $0
+                                                     self.pageLinksAt = Step.Browser.supports(task.target) ? self.pageInFront(task.target) : nil
+                                                 },
                                                  previousTest: response.request == nil ? nil : lastTest, tested: { tested = $0 },
                                                  decided: { self.flow.note("route", "Decided: " + $0, detail: $1, since: $2) },
                                                  did: { self.working?.did.append($0); inside.append($0) }) { status = $0 }
@@ -618,6 +640,8 @@ struct StoppedWork {
                 if step.kind == "exportLinks" {
                     // The links Bob holds from the page serve again, unless this step asks for another order, for more of
                     // them, or for view counts they came without, or their tab has gone on to another page of the website.
+                    // Load the next model worker while the browser is still reading the results.
+                    if !Step.Browser.supports(step.target) && !Desktop.opensTables(step.target) { try bridge.prepare() }
                     let uncountedHeld = step.includeViews == true && pageLinks.contains { $0.views == nil }
                     let wentOn = shownNow(desktop).flatMap { shown in pageLinksAt.map { shown != $0 && Desktop.sameHost(shown, $0) } } == true
                     if step.rankByDate == true || step.pageOrder == true || step.inFront == true || pageLinks.isEmpty
@@ -711,9 +735,9 @@ struct StoppedWork {
             result = done()
             if let last = steps.last {
                 lastRun = last.kind == "exportLinks" && steps.first?.kind != "browser" ? [] : steps
-                lastApp = ["operate", "guide", "menu", "keys", "type", "link", "scroll"].contains(last.kind) ? last.target : nil
+                lastApp = ["operate", "guide", "menu", "keys", "type", "link", "scroll"].contains(last.kind) ? last.target : workedIn
             }
-            if let task = steps.last(where: { $0.kind == "operate" }) {
+            if let task = steps.last(where: { $0.kind == "operate" || ($0.kind == "exportLinks" && $0.target == workedIn) }) {
                 // What Bob did in the app and how it ended, so that the next words can lean on it.
                 recall(asked, (["Worked in \(task.target)."] + inside + (privateOutput ? [] : [result])).joined(separator: "\n"))
             } else if !steps.contains(where: { $0.kind == "inbox" || $0.kind == "readWindow" || ($0.kind == "bob" && $0.target == "navigate") || ($0.kind == "browser" && $0.goal != nil) }) {
@@ -912,6 +936,7 @@ struct StoppedWork {
         history.removeAll()
         lastTest = nil
         pageLinks.removeAll()
+        pageLinksAt = nil
         holding = ""
         lastBrowser = nil
         lastApp = nil
@@ -1431,6 +1456,12 @@ struct StoppedWork {
         request.open = open
         request.have = DesktopApp.known(config)
         request.browser = workingBrowser(text)
+        // The contents never go into a plan. A different front page cannot inherit earlier links.
+        if holdsLinks {
+            let front = NSWorkspace.shared.menuBarOwningApplication?.bundleIdentifier
+            let browsing = front.map(Step.Browser.supports) == true
+            request.heldLinks = !browsing || (pageLinksAt != nil && front.flatMap(pageInFront) == pageLinksAt)
+        }
         // The website of the page in front. Jev and the planning model use it to tell a request for that website from
         // one for the web or for another app. Joint Bob's own page is no website to work in: Bob finds its way there
         // by itself.

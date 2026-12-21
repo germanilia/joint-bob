@@ -303,6 +303,18 @@ private struct AppWindow {
     // Everything that page holds, also what the list leaves out: an action often shows far from where it was taken.
     var whole: [AppControl] = []
 
+    // A new window or an inline composer must expose its own writable body.
+    func newEditor(since old: AppWindow) -> Bool {
+        let same = CFEqual(window, old.window)
+        if !same && old.windows.contains(where: { CFEqual($0, window) }) { return false }
+        return elements.indices.contains { index in
+            let control = controls[index]
+            return ["AXTextArea", "AXWebArea"].contains(control.role) &&
+                (control.actions.contains("add") || control.actions.contains("set")) &&
+                (!same || !old.elements.contains(where: { CFEqual($0, elements[index]) }))
+        }
+    }
+
     func canRaise(_ other: AXUIElement) -> Bool {
         controls.indices.contains { controls[$0].actions.contains("raise") && CFEqual(elements[$0], other) }
     }
@@ -1339,11 +1351,35 @@ extension Desktop {
         return learned
     }
 
+    // A successful menu command may leave the old window selected while the new one is loading.
+    // Wait for a new editable surface, never issue the command twice or write into the old draft.
+    private func openEditor(_ command: Step, from old: AppWindow, approve: @MainActor (Step) async -> Bool,
+                            did: @MainActor (String) -> Void) async throws -> AppWindow {
+        let target = command.target
+        try await checkpoint()
+        did(try await chooseMenu(command, approve: approve))
+        var raised = false
+        for delay in [80, 150, 250, 450, 700, 1000, 1500] {
+            try await Task.sleep(for: .milliseconds(delay))
+            try await checkpoint()
+            let current: AppWindow
+            do { current = try await observe(target) } catch is AppUnreadable { continue }
+            if current.newEditor(since: old) { return current }
+            let added = current.windows.filter { window in !old.windows.contains { CFEqual(window, $0) } }
+            if !raised, added.count == 1, let draft = added.first, !CFEqual(draft, current.window),
+               CFEqual(current.window, old.window), current.canRaise(draft) {
+                raised = true
+                try await focusWorkWindow(target, returningTo: draft)
+            }
+        }
+        throw MasterError("I couldn't verify a new editor. Check the app before retrying.")
+    }
+
     // `holding` is text Bob collected earlier, `before` what it already did for this request and `after` what it does
     // next elsewhere. `hold` keeps text this window gives for a later step, `decided` records each decision for
     // the flow view, and `did` gets each action once it is carried out, for work that is stopped and carried on.
     func operate(_ task: Step, config: MasterConfig?, history: [MasterRequest.Message], holding: String? = nil, before: [String] = [],
-                 after: [String] = [], typed: String? = nil, bridge: MasterBridge, approve: @MainActor (Step) async -> Bool, hold: @MainActor (String) -> Void = { _ in },
+                 after: [String] = [], editor: Step? = nil, typed: String? = nil, bridge: MasterBridge, approve: @MainActor (Step) async -> Bool, hold: @MainActor (String) -> Void = { _ in },
                  previousTest: Interaction.TestRun? = nil, tested: @MainActor (Interaction.TestRun) -> Void = { _ in },
                  decided: @MainActor (String, String, Date) -> Void = { _, _, _ in }, did: @MainActor (String) -> Void = { _ in },
                  progress: (String) -> Void) async throws -> (String, Step) {
@@ -1369,6 +1405,16 @@ extension Desktop {
             if let browser, !assisted { _ = AXUIElementSetAttributeValue(browser, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) }
         }
         var snapshot = try await observe(target)
+        var before = before
+        if let editor, editor.kind == "menu", editor.target == target, browser == nil, !guiding {
+            progress(editor.progress)
+            do {
+                snapshot = try await openEditor(editor, from: snapshot, approve: approve, did: did)
+                before.append("A new editor is open. Use this editor for the requested text. Do not open another.")
+            } catch let missing as FlowUnavailable {
+                progress(missing.why)
+            }
+        }
         var sourceWindow: AXUIElement?
         // A tab that has just come forward shows its page a moment later, and until then the window holds only the
         // browser's own controls: nothing of what the person asked for. Bob looks again a few times.
@@ -1508,6 +1554,19 @@ extension Desktop {
                 continue
             }
             if decision.kind == "blocked", let reply = decision.reply {
+                // A press may update its label before an inline editor or a separate window is ready.
+                // Look again without replaying the press. Only a newly visible editor changes the answer.
+                if browser == nil, completed.last?.kind == "press", waits == 0 {
+                    waits += 1
+                    var ready = false
+                    for delay in [150, 350, 700] {
+                        try await Task.sleep(for: .milliseconds(delay))
+                        try await checkpoint()
+                        let next = try await observe(target, visual: visual)
+                        if next.newEditor(since: snapshot) { snapshot = next; ready = true; break }
+                    }
+                    if ready { continue }
+                }
                 if reply.utf16.count <= 240 { guide?.show(nil, title: "Bob Master · Paused", text: reply) }
                 throw MasterError(reply)
             }

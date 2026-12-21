@@ -36,6 +36,7 @@ export const thresholds = {
   dictated: 0.2,  // dictation scored 0.33 and up, the same personal facts alone scored at most 0.08
   private: 0.65,  // “please forget my email app” scored 0.47, private requests scored 0.86 and up
   memory: 0.25,   // possible evidence only. A language model must verify every change.
+  transfer: 0.75, // reuse of the same material across apps scored 0.79–0.92. Independent commands scored at most 0.50.
   defaultApp: 0.85, // the whole job belongs in this kind of app, and the person left the choice open
   maxSteps: 6,
 };
@@ -409,6 +410,37 @@ export function partQuestions(said: string, next: string) {
       } },
   };
   return { state: { said, next }, questions };
+}
+
+// The speaker has interrupted work in a window. Ask about the active task and the named
+// destinations together. An app mentioned in the content or ruled out cannot receive the result.
+export function unfinishedQuestions(task: string, words: string, apps: string[]) {
+  const questions: Record<string, JevQuestion> = {
+    follows: {
+      type: "noul",
+      instructions: "A Mac assistant is in the middle of `task`. The person interrupts with `words`. Are they changing or adding to that same task?",
+      criteria: {
+        true: "Correct a detail or the destination, add or omit content, clarify what to use, or continue part of the unfinished task.",
+        false: "Abandon it, give a new independent command, or ask for a different task. Just launching an app is independent.",
+      },
+    },
+  };
+  if (apps.length) questions.transfer = {
+    type: "noul",
+    instructions: "Do `words` refer to the material or result from the unfinished `task` and say where to put it now?",
+    criteria: {
+      true: "The same links, text, draft, file or results are wanted in a particular place, even if that changes the app or type of document.",
+      false: "Opening an app, starting a separate task, or referring to unrelated material.",
+    },
+  };
+  apps.forEach((_, i) => {
+    questions["destination" + i] = {
+      type: "noul",
+      instructions: "Does the person in `words` want the result of `task` to go into the app named by `apps[" + i + "]`?",
+      criteria: { true: "The app is the requested destination.", false: "They reject the app, mention it as content, or use it only as a source." },
+    };
+  });
+  return { state: { task, words, ...(apps.length ? { apps } : {}) }, questions };
 }
 
 // Asked when the person speaks again after an earlier request of the same conversation. Read alone, "try searching just
