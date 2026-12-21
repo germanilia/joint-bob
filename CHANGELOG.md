@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.390.1 — 2026-12-21
+
+- Bob Master can open a flight search site while you’re still speaking. It uses Google Flights by default and keeps the trip details when you ask to switch sites.
+- Bob checks the page again when controls take time to appear. It can move through a calendar without asking the planner about every month, and checks the window title when two windows overlap.
+- The live flight test verified the origin and destination. Passenger counts, dates, filters and fares still need a full live check.
+
 ## 2.390.0 — 2026-12-21
 
 - Bob Master can remember preferences such as your email app in an encrypted file on this Mac. Jev flags possible memories and the language model reviews them. Choose the model or turn memory off in Settings → Bob Master → Long-term memory. Ask Bob to change or forget a preference.
