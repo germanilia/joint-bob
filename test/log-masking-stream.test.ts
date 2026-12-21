@@ -41,3 +41,24 @@ test('running log streams pick up rotated secrets and keep masking old values', 
   assert.equal(masker.write('synthetic-after-rotation synthetic-before-rotation\n'), '*** ***\n');
   assert.equal(masker.end(), '');
 });
+
+test('a numeric secret does not mask part of a GitHub PR number across chunk boundaries', () => {
+  const secret = '47';
+  registerLogSecrets([secret, '47319', 'synthetic4716credential']);
+  const link = 'https://github.com/example/repo/pull/1476';
+  const input = `${link}, ${secret}, id=47319 and synthetic4716credential`;
+  const expected = `${link}, ***, id=*** and ***`;
+  assert.equal(maskLogText(input), expected);
+  assert.equal(maskLogText(`code: ${secret}`), 'code: ***');
+  assert.equal(maskLogText('password=1476'), 'password=***');
+  assert.equal(maskLogText('ordinary=1476'), 'ordinary=1***6');
+  assert.equal(maskLogText('https://github.com/example/repo/pull/476'), 'https://github.com/example/repo/pull/476');
+  assert.equal(maskLogText('https://github.com/example/repo/pull/47'), 'https://github.com/example/repo/pull/***');
+  assert.equal(maskLogText(link + '?value=1476'), link + '?value=1***6');
+
+  for (let split = 0; split <= input.length; split++) {
+    const masker = createLogMasker();
+    const output = masker.write(input.slice(0, split)) + masker.write(input.slice(split)) + masker.end();
+    assert.equal(output, expected, `split ${split}`);
+  }
+});
