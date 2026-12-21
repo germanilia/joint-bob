@@ -445,7 +445,11 @@ function ownershipEvent(record: ConversationOwnership, originNodeId: string) {
 // Peers reached through a Tailscale relay take several seconds per request.
 const TAKEOVER_PEER_TIMEOUT_MS = 15_000;
 
-class OwnershipAcknowledgementError extends Error {}
+const RUNTIME_SHARING_REFUSAL = "Runtime resource is not shared with this node";
+
+class OwnershipAcknowledgementError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
 
 async function applyOwnershipToPeer(peer: ClusterPeer, record: ConversationOwnership, originNodeId: string): Promise<OwnershipApplyResult> {
   const response = await runtimeFetch(`${peer.url}/api/cluster/sessions/ownership/apply`, {
@@ -454,7 +458,7 @@ async function applyOwnershipToPeer(peer: ClusterPeer, record: ConversationOwner
     body: JSON.stringify({ record, originNodeId }), signal: AbortSignal.timeout(TAKEOVER_PEER_TIMEOUT_MS),
   });
   const result = await response.json() as OwnershipApplyResult & { error?: string };
-  if (!response.ok) throw new OwnershipAcknowledgementError(result.error || `Ownership acknowledgement failed from ${peer.name}`);
+  if (!response.ok) throw new OwnershipAcknowledgementError(result.error || `Ownership acknowledgement failed from ${peer.name}`, response.status);
   return result;
 }
 
@@ -612,10 +616,11 @@ function peerIsUnreachable(error: unknown): boolean {
   return error instanceof TypeError || error instanceof DOMException && ["TimeoutError", "AbortError"].includes(error.name);
 }
 
-async function synchronizeQueueBeforeTakeover(projectId: string, engine: ConversationEngine, sessionId: string, localId: string, peers: ClusterPeer[], requireOnline = false, offlineOwnerNodeId?: string): Promise<Set<string>> {
+async function synchronizeQueueBeforeTakeover(projectId: string, engine: ConversationEngine, sessionId: string, localId: string, peers: ClusterPeer[], requireOnline = false, offlineOwnerNodeId?: string) {
   const unavailable = new Set<string>();
+  const refused = new Map<string, string>();
   const current = await getConversationOwnership(engine, sessionId);
-  if (current?.ownerNodeId === localId && current.status === "owned") return unavailable;
+  if (current?.ownerNodeId === localId && current.status === "owned") return { unavailable, refused };
   await Promise.all(peers.map(async (peer) => {
     const url = new URL("/api/cluster/sessions/ownership", peer.url);
     url.searchParams.set("engine", engine); url.searchParams.set("sessionId", sessionId);
@@ -624,7 +629,12 @@ async function synchronizeQueueBeforeTakeover(projectId: string, engine: Convers
       const reply = await runtimeFetch(url, { signal: AbortSignal.timeout(TAKEOVER_PEER_TIMEOUT_MS) });
       if (!reply.ok) {
         const refusal = await reply.json().catch(() => ({})) as { error?: string };
-        throw new ConversationTransferError(`Cannot verify queue ownership on ${peer.name} (${reply.status}${refusal.error ? `: ${refusal.error}` : ""})`);
+        const message = `Cannot verify queue ownership on ${peer.name} (${reply.status}${refusal.error ? `: ${refusal.error}` : ""})`;
+        if (reply.status === 403 && refusal.error === RUNTIME_SHARING_REFUSAL && !requireOnline) {
+          refused.set(peer.id, message);
+          return;
+        }
+        throw new ConversationTransferError(message);
       }
       body = await reply.json();
     } catch (error) {
@@ -637,18 +647,21 @@ async function synchronizeQueueBeforeTakeover(projectId: string, engine: Convers
   }));
   if (requireOnline && unavailable.size) throw new ConversationTransferError("Scheduled ownership transfer requires all peers online");
   const previous = await getConversationOwnership(engine, sessionId);
+  // Check after merging replies so a peer confirmed as owner can still refuse.
+  const ownerRefusal = previous && refused.get(previous.ownerNodeId);
+  if (ownerRefusal) throw new ConversationTransferError(ownerRefusal);
   if (offlineOwnerNodeId) {
     if (previous?.ownerNodeId !== offlineOwnerNodeId || !unavailable.has(offlineOwnerNodeId)) {
       throw new ConversationTransferError("The owner changed or is reachable again. Reopen the conversation before taking ownership");
     }
-    return unavailable;
+    return { unavailable, refused };
   }
   if (requireOnline && previous && previous.ownerNodeId !== localId && !peers.some(peer => peer.id === previous.ownerNodeId)) throw new ConversationTransferError("Conversation owner is unavailable");
-  if (!previous || previous.ownerNodeId === localId) return unavailable;
+  if (!previous || previous.ownerNodeId === localId) return { unavailable, refused };
   const source = peers.find((peer) => peer.id === previous.ownerNodeId);
   // Offline takeover uses the last replicated queue. The higher ownership epoch
   // and its durable outbox event fence the old owner when it reconnects.
-  if (!source || unavailable.has(source.id)) return unavailable;
+  if (!source || unavailable.has(source.id)) return { unavailable, refused };
   let snapshot: { events: ReplicationEvent[] };
   let acknowledged = false;
   try {
@@ -669,13 +682,13 @@ async function synchronizeQueueBeforeTakeover(projectId: string, engine: Convers
       && event.originNodeId === source.id && mayReplicateEvent(db, localId, source.id, event));
     await receiveReplicationBatch({ ...snapshot, events });
   } catch (error) {
-    if (peerIsUnreachable(error) && !requireOnline) { unavailable.add(source.id); return unavailable; }
+    if (peerIsUnreachable(error) && !requireOnline) { unavailable.add(source.id); return { unavailable, refused }; }
     if (acknowledged || peerIsUnreachable(error)) {
       await settleQueueTransfer(projectId, { ...previous, status: "transferring", transferToNodeId: localId }, peers, "cancel");
     }
     throw error;
   }
-  return unavailable;
+  return { unavailable, refused };
 }
 
 // Fence before cancelling: a cancelled turn must not dispatch the next queued prompt.
@@ -817,8 +830,10 @@ export async function takeLocalSessionOwnership(project: ProjectRecord, payload:
   try {
   signal.throwIfAborted();
   if (payload.force) return await forceLocalSessionOwnership(project, matching, local.id, peers, (payload.sessionName || matching.title || "Conversation").slice(0, 120), signal);
-  const unavailable = await synchronizeQueueBeforeTakeover(project.id, engine, sessionId, local.id, peers, requireOnline, payload.offlineOwnerNodeId);
+  const { unavailable, refused } = await synchronizeQueueBeforeTakeover(project.id, engine, sessionId, local.id, peers, requireOnline, payload.offlineOwnerNodeId);
   const expected = await getConversationOwnership(engine, sessionId);
+  const ownerRefusal = expected && refused.get(expected.ownerNodeId);
+  if (ownerRefusal) throw new ConversationTransferError(ownerRefusal);
   if (payload.offlineOwnerNodeId && (expected?.ownerNodeId !== payload.offlineOwnerNodeId || !unavailable.has(payload.offlineOwnerNodeId))) {
     throw new ConversationTransferError("The owner changed or is reachable again. Reopen the conversation before taking ownership");
   }
@@ -871,13 +886,16 @@ export async function takeLocalSessionOwnership(project: ProjectRecord, payload:
     }
     throw error;
   }
-  const reachable = peers.filter((peer) => !unavailable.has(peer.id));
+  const reachable = peers.filter((peer) => !unavailable.has(peer.id) && !refused.has(peer.id));
   const settled = await Promise.allSettled(reachable.map((peer) => applyOwnershipToPeer(peer, ownership, local.id)));
-  const pendingPeerIds = [...unavailable];
+  const pendingPeerIds = [...unavailable, ...refused.keys()];
   for (const [index, result] of settled.entries()) {
     if (result.status === "rejected") {
       const error = result.reason;
-      if (peerIsUnreachable(error)) { pendingPeerIds.push(reachable[index].id); continue; }
+      if (peerIsUnreachable(error) || error instanceof OwnershipAcknowledgementError && error.status === 403 && error.message === RUNTIME_SHARING_REFUSAL) {
+        pendingPeerIds.push(reachable[index].id);
+        continue;
+      }
       throw new Error(`Ownership transferred, but peer acknowledgement failed: ${error instanceof Error ? error.message : error}`);
     }
     if (!result.value.accepted || !sameConversationOwnership(result.value.current ?? undefined, ownership)) {

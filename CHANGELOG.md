@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.390.2 — 2026-12-21
+
+- Taking ownership of a conversation between twins can continue when a peer that does not own the conversation denies the ownership check. The current owner's approval and queue safety checks still apply.
+
 ## 2.390.1 — 2026-12-21
 
 - Bob Master can open a flight search site while you’re still speaking. It uses Google Flights by default and keeps the trip details when you ask to switch sites.

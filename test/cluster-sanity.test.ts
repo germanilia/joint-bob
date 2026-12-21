@@ -907,6 +907,50 @@ test("force takeover defers an ownership check refused by a non-owner peer", { t
   }
 });
 
+test("ordinary takeover defers a sharing refusal from a non-owner peer", { timeout: 60_000 }, async () => {
+  const project = nodeA.projects.find(candidate => candidate.name === "Infra Scripts")!;
+  const listed = await api<{ sessions: SessionView[] }>(nodeA, sessionA, "GET", `/projects/${project.id}/sessions`);
+  const target = listed.body.sessions.find(row => row.harnessId === "pi")!;
+  await stopDevNode(servers[1]);
+
+  const writes: string[] = [];
+  const peer = createServer((request, response) => {
+    if (request.method === "POST" && request.url?.includes("/runtime/sessions/")) writes.push(request.url);
+    response.writeHead(403, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ error: "Runtime resource is not shared with this node" }));
+  });
+  await new Promise<void>(resolve => peer.listen(Number(new URL(nodeB.url).port), "127.0.0.1", resolve));
+  try {
+    const takeover = () => api<{ error?: string; pendingPeerIds?: string[]; ownership?: { ownerNodeId: string } }>(
+      nodeA, sessionA, "POST", `/projects/${project.id}/sessions/take-ownership`,
+      { peerId: nodeA.nodeId, sessionId: target.id, sessionPath: target.path },
+    );
+    seedOwnershipRow(nodeA, "pi", target.id, nodeB.nodeId, "owned", null);
+    const refused = await takeover();
+    assert.equal(refused.status, 409, JSON.stringify(refused.body));
+    assert.match(refused.body.error!, /Cannot verify queue ownership .*\(403: Runtime resource is not shared with this node\)/);
+    assert.equal(readOwnershipRow(nodeA, "pi", target.id)?.owner_node_id, nodeB.nodeId);
+
+    seedOwnershipRow(nodeA, "pi", target.id, nodeA.nodeId, "conflict", null);
+    const completed = await takeover();
+    assert.equal(completed.status, 200, JSON.stringify(completed.body));
+    assert.equal(completed.body.ownership?.ownerNodeId, nodeA.nodeId);
+    assert.deepEqual(completed.body.pendingPeerIds, [nodeB.nodeId]);
+    assert.deepEqual(writes, []);
+
+    const retried = await takeover();
+    assert.equal(retried.status, 200, JSON.stringify(retried.body));
+    assert.deepEqual(retried.body.ownership, completed.body.ownership);
+    assert.deepEqual(retried.body.pendingPeerIds, [nodeB.nodeId]);
+    assert.deepEqual(writes, ["/api/cluster/v2/runtime/sessions/ownership/apply"]);
+  } finally {
+    peer.closeAllConnections();
+    await new Promise<void>(resolve => peer.close(() => resolve()));
+    servers[1] = await startDevNode(environment, nodeB);
+    sessionB = await signIn(environment, nodeB);
+  }
+});
+
 test("takeover honors a live queue refusal but survives a connection lost during queue transfer", { timeout: 60_000 }, async () => {
   const project = nodeA.projects.find((candidate) => candidate.name === "Infra Scripts")!;
   const twin = nodeB.projects.find((candidate) => candidate.name === project.name)!;
