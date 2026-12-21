@@ -177,14 +177,21 @@ struct PageExcerpt {
         return Array(matches.prefix(limit))
     }
 
-    @MainActor func selectLinks(goal: String, count: Int?, pageOrder: Bool = false, key: String, bridge: MasterBridge) async throws -> [Link] {
+    @MainActor func selectLinks(goal: String, count: Int?, search: URL? = nil, key: String, bridge: MasterBridge) async throws -> [Link] {
         guard !links.isEmpty else { throw MasterError("No links on this page yet.") }
         if let count, links.count < count { throw MasterError("Only \(links.count) links available. Load more results or request fewer.") }
-        // YouTube already ranked the search. Titles alone cannot establish view counts.
-        if (pageOrder || collectViews || collectDates) && resultHost == "www.youtube.com" {
+        // The page supplies the order, not a guarantee that each result is relevant. A follow-up
+        // like "put the first ten in the draft" need not name the original topic again.
+        let topic = search.flatMap(Desktop.searchQuery)
+        let request: String
+        if let topic, !topic.isEmpty {
+            request = "Find individual search results matching the subject: " + topic
+        } else if (search != nil || collectViews || collectDates) && resultHost == "www.youtube.com" {
             return Array(links.prefix(count ?? 50))
+        } else {
+            request = goal
         }
-        let response = try await bridge.request(.init(op: "selectLinks", text: goal, plannerKey: key,
+        let response = try await bridge.request(.init(op: "selectLinks", text: request, plannerKey: key,
                                                       linkTitles: links.map(\.title), limit: count))
         return try selected(response.linkIndices, limit: count)
     }
@@ -321,7 +328,7 @@ extension Desktop {
                 }
                 if exporting {
                     if excerpt.links.count < (step.limit ?? 1), delay != delays.last { continue }
-                    return ("", try await excerpt.selectLinks(goal: goal, count: step.limit, pageOrder: step.pageOrder == true, key: key, bridge: bridge))
+                    return ("", try await excerpt.selectLinks(goal: goal, count: step.limit, search: step.pageOrder == true ? url : nil, key: key, bridge: bridge))
                 }
                 let response = try await bridge.request(.init(op: "readPage", text: goal, page: excerpt.lines,
                                                                plannerKey: key, linkTitles: excerpt.links.map(\.title)))

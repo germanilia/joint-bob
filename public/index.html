@@ -2030,6 +2030,26 @@
               <button class="ghost compact" type="button" id="master-test-decision">Test saved model</button>
               <p id="master-decision-test-result" class="master-test-result" role="status" aria-live="polite"></p>
             </fieldset>
+            <fieldset class="master-model">
+              <legend>Long-term memory</legend>
+              <p>Jev flags sentences that might tell Bob your preferences. The memory model reviews those sentences and your saved preferences, then adds, changes or forgets facts.</p>
+              <label>Memory model <select id="master-memory-provider"></select></label>
+              <label hidden>Realtime model <select id="master-memory-realtime-model"></select></label>
+              <label hidden>OpenAI Realtime secret <select id="master-memory-secret"></select></label>
+              <label hidden>Connection or pool <select id="master-memory-source"></select></label>
+              <label hidden>Model <select id="master-memory-choice"></select></label>
+              <label hidden>Reasoning effort <select id="master-memory-reasoning"></select></label>
+              <p id="master-memory-catalog" role="status" hidden></p>
+              <label hidden>Model ID or endpoint name <input id="master-memory-model" type="text" /></label>
+              <label hidden>Base URL <input id="master-memory-endpoint" type="url" /></label>
+              <label hidden>AWS region <input id="master-memory-region" type="text" /></label>
+              <label hidden>AWS CLI profile <input id="master-memory-awsProfile" type="text" /></label>
+              <label hidden>API key variable name <input id="master-memory-keyEnv" type="text" /></label>
+              <p id="master-memory-hint"></p>
+              <p>Bob keeps an encrypted file on this Mac and shares preferences with the planner. Say “Forget my email app” to remove a preference. Turning memory off keeps the file.</p>
+              <button class="ghost compact" type="button" id="master-test-memory">Test saved model</button>
+              <p id="master-memory-test-result" class="master-test-result" role="status" aria-live="polite"></p>
+            </fieldset>
           </div>
           <fieldset class="settings-fieldset">
             <legend>Voice</legend>

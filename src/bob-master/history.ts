@@ -2,7 +2,7 @@ import { z } from "zod";
 import { maskLogText } from "../../scripts/log-masking.mjs";
 import { decrypt, encrypt, settingsDatabase } from "../settings-store.js";
 
-const safeText = z.string().max(16_000).transform(value =>
+export const safeText = z.string().max(16_000).transform(value =>
   /\b(password|passcode|verification code|api[ _-]?key|private key|access token)\b/i.test(value)
     ? "[Sensitive text omitted]" : maskLogText(value));
 // One thing that happened to a request: what Bob heard, how it read the request, each action and each wait.
@@ -29,8 +29,8 @@ function historyDatabase() {
 }
 
 export function recordTurn(turn: Turn) {
-  historyDatabase().prepare("INSERT INTO bob_master_turns VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING")
-    .run(turn.id, turn.sessionId, turn.startedAt, encrypt(JSON.stringify(turn)));
+  return historyDatabase().prepare("INSERT INTO bob_master_turns VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING")
+    .run(turn.id, turn.sessionId, turn.startedAt, encrypt(JSON.stringify(turn))).changes === 1;
 }
 
 export function masterHistory(sessionId: string) {

@@ -33,11 +33,56 @@ export const thresholds = {
   shown: 0.5,     // words that lean on a request can be carried out on the page that request opened. Measured on 18
                   // follow-ups: the 9 for the page ("which one is the cheapest") gave 0.83 or more, the 9 that take
                   // something elsewhere or name another place ("put those links into a mail") 0.07 or less
+  dictated: 0.2,  // dictation scored 0.33 and up, the same personal facts alone scored at most 0.08
+  private: 0.65,  // “please forget my email app” scored 0.47, private requests scored 0.86 and up
+  memory: 0.25,   // possible evidence only. A language model must verify every change.
+  defaultApp: 0.85, // the whole job belongs in this kind of app, and the person left the choice open
   maxSteps: 6,
 };
 
 // Thresholds hold for the version they were measured on. An alias moves when a new version ships.
 export const jevModel = "jev-1.14.0";
+
+export function memoryQuestions(sentences: string[]): Record<string, JevQuestion> {
+  const questions: Record<string, JevQuestion> = {
+    dictated: {
+      type: "noul",
+      instructions: "Across all the sentences, is the person asking Bob to write, type, dictate, quote or relay particular content? Include content given in a later sentence.",
+      criteria: {
+        true: "The person supplies wording to include in an email, message, note or field, or quotes text from someone else.",
+        false: "A statement about themselves, their preferences, a request to remember or forget, a search, a task without dictation or viewing existing content.",
+      },
+    },
+    private: {
+      type: "noul",
+      instructions: "Does the person say to keep this request private or not to remember it?",
+      criteria: {
+        true: "They ask for secrecy, for this not to be saved, or for Bob to ignore it when learning preferences.",
+        false: "An ordinary task, a personal preference, or an instruction to change or forget an existing preference.",
+      },
+    },
+  };
+  for (const i of sentences.keys()) questions["sentence" + i] = {
+    type: "noul",
+    instructions: `Does the person in \`sentences[${i}]\` give a possible lasting preference, personal fact, correction or request to forget one? A request to use a named app for a task counts as a possible default for that kind of task.`,
+    criteria: {
+      true: "A personal default, a named app used for a job such as viewing email, a durable preference or fact, or an instruction to remember, change or forget one.",
+      false: "Just today's task, a search term, a plain app launch, a temporary exception, text to write or quote, or a request for permission.",
+    },
+  };
+  return questions;
+}
+
+export function defaultQuestions(defaults: string[]): Record<string, JevQuestion> {
+  return Object.fromEntries(defaults.map((_, i) => ["app" + i, {
+    type: "noul",
+    instructions: `Does \`request\` ask to open or work in the person’s usual \`defaults[${i}]\`? Count a request for that type of task even if they did not say the word app.`,
+    criteria: {
+      true: "Open the app by its purpose, or do a task that belongs entirely in it, such as finding an email in an email app.",
+      false: "Looking for information ABOUT apps, another kind of job, a named destination, work across apps, a specific open item, or following up on earlier work.",
+    },
+  }]));
+}
 
 export interface App { name: string; id?: string; browser?: boolean }
 

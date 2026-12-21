@@ -64,6 +64,11 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
     await panel.locator(`#master-${role}-choice`).selectOption({ label: "Qwen" });
     await panel.locator(`#master-${role}-reasoning`).selectOption("high");
   }
+  assert.equal(await panel.locator("#master-memory-provider").inputValue(), "planner");
+  assert.equal(await panel.locator('#master-memory-provider option[value="jev"]').count(), 0);
+  await panel.locator("#master-memory-provider").selectOption("ollama");
+  await panel.locator("#master-memory-model").fill("scribe");
+  await panel.locator("#master-memory-endpoint").fill("http://localhost:11434");
   await panel.locator("#master-show").selectOption("ctrl+shift+b");
   // Listening through OpenAI asks for one of the saved OpenAI keys and says where the voice goes.
   assert.equal(await panel.locator("#master-voice-secret").isVisible(), false);
@@ -86,13 +91,17 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
   let complete!: () => void;
   const waiting = new Promise<void>(resolve => { complete = resolve; });
   await page.route("**/api/bob-master/test-model", async route => {
-    if (route.request().postDataJSON().kind === "planner") {
+    if (route.request().postDataJSON().kind === "memory") {
+      await route.fulfill({ json: { message: "Memory model verified." } });
+    } else if (route.request().postDataJSON().kind === "planner") {
       await waiting;
       await route.fulfill({ json: { message: "Model connection verified." } });
     } else await route.fulfill({ status: 502, json: { error: "Decision model unavailable" } });
   });
   const planning = panel.locator("#master-test-planner");
   const matching = panel.locator("#master-test-decision");
+  await panel.locator("#master-test-memory").click();
+  await panel.locator("#master-memory-test-result").getByText(/Memory model verified/).waitFor();
   await planning.click();
   await planning.locator("..").getByText(/Testing saved model/).waitFor({ timeout: 2500 });
   assert.equal(await planning.isDisabled(), true);
@@ -114,6 +123,9 @@ test("Bob Master settings save and reopen with a runnable workflow", { timeout: 
   assert.equal(await panel.locator("#master-planner-source").inputValue(), `connection:${connection}`);
   assert.equal(await panel.locator("#master-decision-source").inputValue(), `pool:${pool}`);
   assert.equal(await panel.locator("#master-show").inputValue(), "ctrl+shift+b");
+  assert.equal(await panel.locator("#master-memory-provider").inputValue(), "ollama");
+  assert.equal(await panel.locator("#master-memory-model").inputValue(), "scribe");
+  assert.equal(await panel.locator("#master-memory-endpoint").inputValue(), "http://localhost:11434");
   for (const kind of ["planner", "decision"]) {
     await panel.locator(`#master-${kind}-choice:not([disabled])`).waitFor();
     assert.equal(await panel.locator(`#master-${kind}-choice`).inputValue(), JSON.stringify(["pi", "ollama", "qwen"]));

@@ -30,12 +30,19 @@ function providerFields(kind) {
   const reasoning = field(`${kind}-reasoning`);
   const secret = field(kind + "-secret");
   let revision = 0, catalog = [], saved = null;
-  select.add(new Option(kind === "planner" ? "Built-in commands only" : "Match workflow names only", "local"));
+  const generates = kind !== "decision";
+  const realtimeModel = field(kind === "memory" ? "memory-realtime-model" : "realtime-model");
+  if (kind === "memory") {
+    select.add(new Option("Use planning model", "planner"));
+    for (const option of field("realtime-model").options) realtimeModel.add(option.cloneNode(true));
+  }
+  const local = { planner: "Built-in commands only", decision: "Match workflow names only", memory: "Off" };
+  select.add(new Option(local[kind], "local"));
   const advanced = document.createElement("optgroup");
   advanced.label = "Direct providers";
   for (const [id, name] of Object.entries(providers)) {
     if (kind === "decision" && id === "openai-realtime") continue;
-    if (kind === "planner" && ["jev", "laya", "openai-decisions"].includes(id)) continue;
+    if (generates && ["jev", "laya", "openai-decisions"].includes(id)) continue;
     if (id === "joint-bob") select.add(new Option(name, id));
     else advanced.append(new Option(name, id));
   }
@@ -65,7 +72,7 @@ function providerFields(kind) {
   }
 
   function setAccounts(config) {
-    if (kind === "planner") {
+    if (generates) {
       const live = config.provider === "openai-realtime";
       secret.replaceChildren(new Option(realtimeAccounts.length ? "Choose a saved secret" : "Add a key in Settings → Secrets", ""),
         ...realtimeAccounts.map(account => new Option(account.label, account.id)));
@@ -73,7 +80,7 @@ function providerFields(kind) {
         secret.add(new Option("Saved secret unavailable", config.secretAccountId));
       }
       secret.value = live ? config.secretAccountId : "";
-      field("realtime-model").value = live ? config.model : "gpt-realtime-2.1";
+      realtimeModel.value = live ? config.model : "gpt-realtime-2.1";
       return;
     }
     secret.replaceChildren(new Option("Use System AI’s Jev secret", ""),
@@ -124,18 +131,16 @@ function providerFields(kind) {
     const provider = select.value;
     const connected = provider === "joint-bob";
     const realtime = provider === "openai-realtime";
-    secret.closest("label").hidden = kind === "planner" ? !realtime : provider !== "jev";
-    if (kind === "planner") {
-      field("realtime-model").closest("label").hidden = !realtime;
-      field("realtime-hint").hidden = !realtime;
-    }
+    secret.closest("label").hidden = generates ? !realtime : provider !== "jev";
+    if (generates) realtimeModel.closest("label").hidden = !realtime;
+    if (kind === "planner") field("realtime-hint").hidden = !realtime;
     if (!connected) reasoning.closest("label").hidden = true;
     for (const element of [source, model]) element.closest("label").hidden = !connected;
     if (!connected) { revision++; info.hidden = true; }
     field(`test-${kind}`).hidden = provider === "local";
     const aws = ["bedrock", "sagemaker"].includes(provider);
     for (const key of keys.slice(1)) {
-      const show = !connected && !realtime && provider !== "jev" && (key === "model" ? provider !== "local" :
+      const show = !connected && !realtime && provider !== "planner" && provider !== "jev" && (key === "model" ? provider !== "local" :
         key === "endpoint" ? ["laya", "ollama", "openai-compatible"].includes(provider) :
         key === "keyEnv" ? provider !== "local" && !aws : aws);
       field(`${kind}-${key}`).closest("label").hidden = !show;
@@ -157,9 +162,10 @@ function providerFields(kind) {
       if (select.value === "joint-bob") void loadModels();
     },
     get() {
+      if (select.value === "planner") return undefined;
       if (select.value === "openai-realtime") {
         if (!secret.value) throw new Error("Choose an OpenAI Realtime secret or use a connection or pool.");
-        return { provider: select.value, model: field("realtime-model").value, secretAccountId: secret.value };
+        return { provider: select.value, model: realtimeModel.value, secretAccountId: secret.value };
       }
       if (select.value === "joint-bob") {
         if (!source.value || !model.value) throw new Error("Choose a connection or pool and a model.");
@@ -186,6 +192,16 @@ function providerFields(kind) {
 
 const planner = providerFields("planner");
 const decision = providerFields("decision");
+const memory = providerFields("memory");
+function showMemoryStatus() {
+  const choice = field("memory-provider").value;
+  const hint = field("memory-hint");
+  hint.textContent = choice === "local" ? "Memory is off." :
+    field("decision-provider").value !== "jev" ? "To use memory, choose TypeSafe Jev for workflow matching and verification." :
+    choice === "planner" && field("planner-provider").value === "local" ? "Choose a planning model or a separate memory model." : "";
+  hint.hidden = !hint.textContent;
+}
+for (const kind of ["planner", "decision", "memory"]) field(kind + "-provider").addEventListener("change", showMemoryStatus);
 const status = field("status");
 const save = field("save");
 const shortcuts = ["show", "mute", "kill"];
@@ -250,6 +266,8 @@ export async function loadBobMasterSettings() {
       : "Open these settings on the Mac where you want to use Bob Master.";
   planner.load(settings.planner);
   decision.load(settings.decision);
+  memory.load(settings.memory ?? { provider: "planner" });
+  showMemoryStatus();
   for (const id of ["voice", "language"]) field(id).value = settings[id];
   const listening = field("voice-secret");
   listening.replaceChildren(new Option(realtimeAccounts.length ? "Choose a saved secret" : "Add an OpenAI key in Settings → Secrets", ""),
@@ -295,7 +313,7 @@ field("voice").addEventListener("change", showVoiceSecret);
 function requestBody() {
   const listening = field("voice").value === "openai-live" && field("voice-secret").value;
   return {
-    planner: planner.get(), decision: decision.get(),
+    planner: planner.get(), decision: decision.get(), memory: memory.get(),
     ...(listening ? { voiceSecretAccountId: listening } : {}),
     voice: field("voice").value, language: field("language").value.trim(), speak: field("speak").checked, readInbox: field("read-inbox").checked,
     shortcuts: Object.fromEntries(["show", "mute", "kill"].map(id => [id, field(id).value.trim().toLowerCase()])),
@@ -317,7 +335,7 @@ save.addEventListener("click", async () => {
   finally { save.disabled = false; }
 });
 
-for (const kind of ["planner", "decision"]) {
+for (const kind of ["planner", "decision", "memory"]) {
   const button = field(`test-${kind}`);
   const feedback = field(`${kind}-test-result`);
   button.closest("fieldset").addEventListener("input", () => { feedback.textContent = ""; });

@@ -35,6 +35,7 @@ struct MasterResponse: Decodable {
     let place: Sight.Place?
     // The whole request, when the words carry on the one before them: that request and the words said after it.
     var request: String? = nil
+    var destination: Step? = nil
     // The built-in flow the steps are, by name, and the work in the app's own window that stands in for it when the
     // app lacks what the flow uses.
     var flow: String? = nil
@@ -42,6 +43,7 @@ struct MasterResponse: Decodable {
     // After a turn is saved: the flow Bob learned from it, by what it does, or why Bob kept none.
     var learned: String? = nil
     var notLearned: String? = nil
+    var memory: String? = nil
 }
 
 // One thing that happened to a request, for the flow view in Joint Bob.

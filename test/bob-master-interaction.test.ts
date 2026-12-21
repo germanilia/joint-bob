@@ -241,6 +241,54 @@ test("companion CLI routes a new app through a loopback model and stops on revoc
   }
 });
 
+test("memory spans CLI processes, receives only completed user requests and runs once even without flow learning", async () => {
+  const calls: string[] = [];
+  const server = createServer(async (req, res) => {
+    const body = JSON.parse(await text(req));
+    if (body.questions) {
+      assert.deepEqual(body.state, { sentences: ["Check my email in Apple Mail"] });
+      calls.push("jev");
+      res.end(JSON.stringify({ answers: { sentence0: { noul: 0.92 }, dictated: { noul: 0.01 }, private: { noul: 0.01 } } }));
+    } else {
+      assert.equal(body.model, "memory-writer");
+      assert.doesNotMatch(body.messages[0].content, /private-window|private-result/);
+      calls.push("manager");
+      const changes = [{ key: "email-app", value: "Apple Mail" }];
+      res.end(JSON.stringify({ message: { content: JSON.stringify({ changes }) } }));
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const original = masterSettings();
+  try {
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    const endpoint = "http://127.0.0.1:" + address.port;
+    const env = { JOINT_BOB_TYPESAFE_ENDPOINT: endpoint, TYPESAFE_API_KEY: "test", TYPESAFE_AI_API_KEY: "test" };
+    const config = masterSettingsSchema.parse({ decision: { provider: "jev" }, learnFlows: false,
+      memory: { provider: "ollama", model: "memory-writer", endpoint } });
+    saveMasterSettings(config);
+    const turn = { id: crypto.randomUUID(), sessionId: crypto.randomUUID(), startedAt: new Date().toISOString(),
+      request: "Check my email in Apple Mail", durationMs: 300, result: "private-result", actions: ["private-window"], status: "completed", planner: "fixture" };
+    const check = { op: "plan", text: "Read my latest emails", probe: true, have: [{ id: "com.apple.mail", name: "Mail" }] };
+    const probe = await send({ ...check, text: "Forget my email app" }, [], env);
+    assert.equal(probe.steps, undefined);
+    for (const status of ["ignored", "failed", "interrupted"]) {
+      assert.deepEqual(await send({ op: "record", turn: { ...turn, id: crypto.randomUUID(), status } }, [], env), {});
+    }
+    assert.equal((await send(check, [], env)).steps[0].target, "outlook");
+    assert.deepEqual(calls, []);
+    assert.deepEqual(await send({ op: "record", turn }, [], env), { memory: "Memory updated." });
+    assert.deepEqual(await send({ op: "record", turn }, [], env), {});
+    assert.equal((await send(check, [], env)).steps[0].target, "mail");
+    assert.deepEqual(calls, ["jev", "manager"]);
+  } finally {
+    saveMasterSettings(original);
+    server.close();
+    await once(server, "close");
+  }
+});
+
 test("companion CLI plans a finished part of a sentence only once Jev says the person has gone on", async () => {
   const asked: { state: unknown; questions: object }[] = [];
   let further = 0.9;
@@ -795,4 +843,47 @@ test("a verified lookup is not retyped into another search box when a result is 
   });
   assert.equal(calls, 2);
   assert.equal(answer.kind, "blocked");
+});
+
+test("a writer cannot claim completion just because a new editor opened", async () => {
+  const writing = { ...state, goal: "Write the content of the email", before: ["Opened a new message."],
+    controls: [{ role: "AXTextArea", label: "Editor → Body", actions: ["add" as const] }] };
+  const done = { kind: "done", reply: "Created the draft" };
+  const add = {kind: "add", index: 0, value: "Hike starts at noon"};
+  const answers = [done, add];
+  const result = await decideInteraction(settings, writing, async () => answers.shift());
+  assert.deepEqual(result, add);
+  assert.deepEqual(await decideInteraction(settings, { ...writing, completed: [
+    {kind: "add", label: "Editor → Body", changed: true, verifiedInput: add.value}
+  ] }, async () => done), done);
+});
+
+test("replaying a subject alone cannot finish a requested body", async () => {
+  const config = masterSettingsSchema.parse({ ...settings, decision: { provider: "jev" } });
+  const input = interactionSchema.parse({ ...state, plannerKey: plannerKey(config),
+    goal: "Write an email with subject Picnic and body Meet at six", replayed: true, newVisibleText: ["Picnic"],
+    controls: [{ role: "AXTextArea", label: "Editor", actions: ["add"] }],
+    completed: [{ kind: "set", label: "Subject", changed: true, verifiedInput: "Picnic" }] });
+  const write = { kind: "add", index: 0, value: "Meet at six" };
+  assert.deepEqual(await decideInteraction(config, input, async () => write, undefined, async () => true), write);
+});
+
+test("a completed edit is evidence for a follow-up, while unfinished work stays in the goal", async () => {
+  const config = masterSettingsSchema.parse({ ...settings, decision: { provider: "jev" } });
+  const first = "Prepare a note about the training day";
+  const next = "Add a reminder to bring lunch";
+  const goal = first + "\nThe person then said: " + next;
+  const outcome = "Worked in " + target + ".\nDone in this app: add · Editor · Training is on Tuesday.\n";
+  for (const stopped of [false, true]) {
+    const reply = outcome + (stopped ? "Stopped: could not confirm." : "Saved the note.");
+    const input = interactionSchema.parse({ ...state, plannerKey: plannerKey(config), goal,
+      history: [{ role: "user", text: first }, { role: "assistant", text: reply }],
+      completed: [{ kind: "add", label: "Editor", changed: true, verifiedInput: "Bring lunch." }] });
+    await decideInteraction(config, input, async () => ({kind:"done", reply:"Added the reminder."}), undefined, async (_, __, evidence) => {
+      const data = JSON.parse(evidence);
+      assert.equal(data.goal, stopped ? goal : next);
+      if (!stopped) assert.equal(data.earlier, reply);
+      return true;
+    });
+  }
 });

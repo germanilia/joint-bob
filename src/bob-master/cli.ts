@@ -1,13 +1,14 @@
 import { appAliases, prepareAppFlows } from "./app-flows.js";
 import { flowLibrary, learnFlow } from "./flows.js";
 import { historyTurn, recordTurn } from "./history.js";
+import { memoryCommand, memoryModel, readMemories, reviewMemory } from "./memory.js";
 import { text } from "node:stream/consumers";
 import { loadEnvFile } from "node:process";
 import path from "node:path";
 import { z } from "zod";
 import { resolveDataDirectory } from "../data-directory.js";
 import { decideInteraction, interactionSchema, plannerKey } from "./interaction.js";
-import { bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, historySchema, masterSettings, masterStepsSchema, menuSchema, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings } from "./core.js";
+import { bundleId, desktopAppsSchema, masterSettingsSchema, browserStepSchema, historySchema, masterSettings, masterStepsSchema, menuSchema, rememberMasterWorkflow, resolveMasterRequest, saveMasterSettings, speechDestination } from "./core.js";
 import { goneOn, locate } from "./driver.js";
 import { randomUUID } from "node:crypto";
 
@@ -78,16 +79,20 @@ async function run() {
     return { reply: await navigateWindow(resolveDataDirectory(), input.steps[0], signal) };
   }
   if (input.op === "record") {
-    recordTurn(input.turn);
+    const testing = process.argv.includes("--live-test");
+    if (!testing && !recordTurn(input.turn)) return {};
     const settings = masterSettings();
-    // Bob learns from a request it completed. One whose words held something to mask is kept as a turn only.
+    // Only the person's final words. A masked, interrupted or speculative request teaches nothing.
     const said = z.object({ turn: z.object({ request: z.string() }) }).parse(sent).turn.request;
-    if (input.turn.status !== "completed" || !input.steps || !settings.learnFlows || said !== input.turn.request) return {};
+    if (input.turn.status !== "completed" || said !== input.turn.request || memoryCommand(said)) return {};
     loadEnvironment();
-    // The turn is saved by now. The planning model is a service on the network: when it gives no answer, the Mac app
-    // is told why nothing was learned.
-    try { return await learnFlow(said, input.steps, settings, undefined, signal); }
-    catch (error) { return { notLearned: error instanceof Error ? error.message : String(error) }; }
+    // Both run after the action. A slow or failed memory update must not hold up the next request or flow learning.
+    const learning = !testing && settings.learnFlows && input.steps
+      ? learnFlow(said, input.steps, settings, undefined, signal)
+        .catch(error => ({ notLearned: error instanceof Error ? error.message : String(error) })) : {};
+    const memory = await reviewMemory(said, settings, undefined, signal)
+      .then(changed => changed ? "Memory updated." : undefined, () => "Could not update memory.");
+    return { ...await learning, memory };
   }
   const settings = masterSettings();
   if (input.op === "allowApp" && !settings.allowedApps.includes(input.text)) {
@@ -142,8 +147,18 @@ async function run() {
       (state, questions, picture) => askSight(settings.decision, state, questions, picture, input.image, signal), input.first);
     return { place };
   }
+  // Memory commands run only on the final request, once. No app launch or speculative write.
+  if (memoryCommand(input.text)) {
+    if (input.probe) return { config };
+    if (!memoryModel(settings)) return { config, reply: "Choose Jev and a memory model in Settings → Bob Master." };
+    const changed = await reviewMemory(input.text, settings, undefined, signal);
+    return { config, route: ["Long-term memory"], reply: changed ? "Memory updated." : "No memory changed." };
+  }
   const route: string[] = [];
-  const mac = { front: input.front, named: input.named, systemApps: input.systemApps, open: input.open, browser: input.browser, site: input.site, have: input.have, bobPage: input.bobPage, ahead: input.ahead, rules: input.probe && !input.ahead,
+  let preferences;
+  try { preferences = readMemories(settings); }
+  catch (error) { route.push((error as Error).message); }
+  const mac = { preferences, front: input.front, named: input.named, systemApps: input.systemApps, open: input.open, browser: input.browser, site: input.site, have: input.have, bobPage: input.bobPage, ahead: input.ahead, rules: input.probe && !input.ahead,
     part: input.rest !== undefined };
   // A probe asks while the person may still be speaking. The built-in rules answer it, and Jev when the probe is one
   // that can wait a moment, so it never waits for a language model.
@@ -171,7 +186,9 @@ async function run() {
         return { route: [why], config };
       }
     }
-    return { ...(await plan), route, config };
+    const destination = !input.ahead && !input.menu && !input.rest
+      ? speechDestination(input.text, input.apps ?? [], settings, input.site) : undefined;
+    return { ...(await plan), route, config, destination };
   }
   if (streamId) frame({ progress: "Matching command…" });
   const plan = await resolveMasterRequest(input.text, settings, input.history, undefined, signal, input.lastBrowser, input.apps, input.lastApp,

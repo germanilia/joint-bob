@@ -1,0 +1,18 @@
+[
+  {
+    "say": "In Microsoft Outlook create a new email to bob-test@example.com with subject Harbor Juniper QKV and write this exact body: The ferry leaves at noon. Do not send anything until I review it.",
+    "expectNoApproval": true,
+    "expectWindow": {
+      "app": "com.microsoft.Outlook",
+      "includes": ["Harbor Juniper QKV", "The ferry leaves at noon", "bob-test@example.com"]
+    }
+  },
+  {
+    "say": "Don't send anything, just add this sentence at the end of the same email: Please bring a jacket.",
+    "expectNoApproval": true,
+    "expectWindow": {
+      "app": "com.microsoft.Outlook",
+      "includes": ["Harbor Juniper QKV", "The ferry leaves at noon", "bob-test@example.com", "Please bring a jacket"]
+    }
+  }
+]

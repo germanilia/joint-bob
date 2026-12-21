@@ -14,7 +14,7 @@ description: Outlook — new mail and events, reply and forward, search, mail, c
     {"id": "new-event", "say": "Start a new calendar event", "phrases": ["(new|create|add|schedule|set up|book|make) [new] (event|meeting|appointment)"], "steps": [{"menu": ["File → New → Event"]}]},
     {"id": "new-contact", "say": "Start a new contact", "phrases": ["(new|add|create) [new] contact"], "steps": [{"menu": ["File → New → Contact"]}]},
     {"id": "new-folder", "say": "Start a new mail folder", "phrases": ["(new|create|add|make) [new] [mail] folder"], "steps": [{"menu": ["File → New → Folder"], "keys": "shift+cmd+n"}]},
-    {"id": "go-mail", "say": "Go to the mail", "phrases": ["[go to|open|show|switch to|back to] (mail|inbox|emails|email|messages)"], "steps": [{"menu": ["View → Go To → Mail"], "keys": "cmd+1"}]},
+    {"id": "go-mail", "say": "Go to the mail", "phrases": ["[go to|open|show|view|switch to|back to] (mail|inbox|emails|email|messages)"], "steps": [{"menu": ["View → Go To → Mail"], "keys": "cmd+1"}]},
     {"id": "go-calendar", "say": "Go to the calendar", "phrases": ["[go to|open|show|switch to] (calendar|schedule|agenda)", "(what is|what's) on (calendar|schedule)"], "steps": [{"menu": ["View → Go To → Calendar"], "keys": "cmd+2"}]},
     {"id": "go-people", "say": "Go to the contacts", "phrases": ["[go to|open|show|switch to] (people|contacts|address book)"], "steps": [{"menu": ["View → Go To → People"]}]},
     {"id": "go-todo", "say": "Go to the tasks", "phrases": ["[go to|open|show|switch to] (to do|todo|tasks|task list|to do list)"], "steps": [{"menu": ["View → Go To → To Do"]}]},

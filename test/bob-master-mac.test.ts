@@ -147,6 +147,12 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
         res.end(JSON.stringify({ message: { content: JSON.stringify({ steps: [step] }) } }));
         return;
       }
+      if (snapshot.links && snapshot.count === 2) {
+        assert.match(snapshot.request, /sea and sky/);
+        assert.deepEqual(snapshot.links.map((item: { title: string }) => item.title), ["Forest", "Sea", "Clouds"]);
+        res.end(JSON.stringify({ message: { content: JSON.stringify({ linkIndices: [2, 1] }) } }));
+        return;
+      }
       if (snapshot.links) {
         assert.equal(snapshot.count, 10);
         assert.equal(snapshot.page, undefined);

@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 
 // A live test: written requests go through the whole of Bob Master on this Mac, in the real apps and with the real
 // models, and what happened is written down. Built only with -D LIVE_TEST by test/bob-master-live/run.sh, never into
@@ -8,6 +9,8 @@ struct LiveStep: Decodable {
     struct Heard: Decodable { let at: Double; let words: String; let final: Bool }
     // Words typed to Bob.
     var say: String?
+    // One recorded call through the configured recognizer, played at its original speed.
+    var recording: String?
     // Words as the recognizer hands them over during a call, each at its time in seconds from the start of the step.
     var hear: [Heard]?
     var approve: Bool?
@@ -21,6 +24,10 @@ struct LiveStep: Decodable {
     var marker: String?
     enum Guide: String, Decodable { case message, highlight, focus }
     var expectGuide: Guide?
+    struct WindowCheck: Decodable { let app: String; let includes: [String] }
+    var requireWindow: WindowCheck?
+    var expectWindow: WindowCheck?
+    var expectMemory: Bool?
 }
 
 @MainActor final class LiveTest {
@@ -59,8 +66,11 @@ struct LiveStep: Decodable {
         out.write(try! JSONSerialization.data(withJSONObject: ["t": t, "event": event, "detail": detail]) + Data("\n".utf8))
     }
 
-    func run(scenario: URL) async {
-        let steps = try! JSONDecoder().decode([LiveStep].self, from: Data(contentsOf: scenario))
+    func run(_ steps: [LiveStep], scenario: URL) async {
+        if let recording = steps.first?.recording {
+            let file = try! AVAudioFile(forReading: URL(fileURLWithPath: recording, relativeTo: scenario.deletingLastPathComponent()))
+            log("audio-duration", String(Double(file.length) / file.processingFormat.sampleRate))
+        }
         var loaded = false
         model.onConfig = { _ in loaded = true }
         model.refresh()
@@ -76,9 +86,23 @@ struct LiveStep: Decodable {
         // The app the person had in front comes back when the test ends.
         let before = NSWorkspace.shared.frontmostApplication
         for step in steps {
-            if let text = step.say { await type(step, text) }
+            if let window = step.requireWindow {
+                guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: window.app).first,
+                      checkWindow(window, app: app) else { log("window-mismatch"); break }
+                log("verified-before", window.app)
+            }
+            if step.recording != nil { await call(step) }
+            else if let text = step.say { await type(step, text) }
             else if let phrases = step.hear { await speak(step, phrases) }
             else if let app = step.probe { await probeWindows(app, raise: step.raise) }
+            if step.expectMemory == true {
+                for _ in 0..<300 where model.learning.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+                guard model.learning.contains("Memory updated.") else { log("missing-memory"); break }
+            }
+            if let window = step.expectWindow {
+                guard checkWindow(window) else { log("window-mismatch"); break }
+                log("verified-window", window.app)
+            }
             if let guide = step.expectGuide {
                 guard checkGuide(guide) else { log("missing-guide"); break }
                 log("guide", guide.rawValue)
@@ -91,6 +115,26 @@ struct LiveStep: Decodable {
             log("front-again", before.localizedName ?? "")
         }
         log("done")
+    }
+
+    // Read the focused document, including fields whose values Bob leaves out of its model input.
+    // Report only the indices of missing expectations. No window text is written to the event log.
+    private func checkWindow(_ check: LiveStep.WindowCheck, app: NSRunningApplication? = NSWorkspace.shared.frontmostApplication) -> Bool {
+        guard let app, app.bundleIdentifier == check.app,
+              let raw = Self.read(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute),
+              CFGetTypeID(raw) == AXUIElementGetTypeID() else { return false }
+        var pending = [raw as! AXUIElement], count = 0
+        var missing = Set(check.includes.indices)
+        while let next = pending.popLast(), count < 3000, !missing.isEmpty {
+            count += 1
+            if Self.read(next, kAXSubroleAttribute) as? String == "AXSecureTextField" { continue }
+            for text in Self.texts(next) {
+                missing = missing.filter { !text.contains(check.includes[$0]) }
+            }
+            pending += (Self.read(next, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+        }
+        if !missing.isEmpty { log("missing-values", String(describing: missing.sorted())) }
+        return missing.isEmpty
     }
 
     // Check the actual AppKit windows without a screenshot or a second copy of the result in the log.
@@ -268,6 +312,26 @@ struct LiveStep: Decodable {
         return true
     }
 
+    private func call(_ step: LiveStep) async {
+        // Starting the clock before microphone setup gives a conservative bound on when speech ends.
+        log("call-start")
+        model.toggleConversation()
+        let start = ContinuousClock.now
+        var worked = false
+        while Self.seconds(start, .now) < (step.limit ?? 90) {
+            try? await Task.sleep(for: .milliseconds(50))
+            if tend(step) { return }
+            if model.busy { worked = true }
+            if worked && !model.busy {
+                log("result", model.result)
+                return
+            }
+            if !model.conversation { break }
+        }
+        log("timeout")
+        model.kill()
+    }
+
     private func type(_ step: LiveStep, _ text: String) async {
         log("say", text)
         model.typing = true
@@ -327,12 +391,20 @@ extension BobMaster {
     // Arguments: node, helper script, Joint Bob's address, data folder, scenario file, output file.
     @MainActor static func liveTest(_ args: [String]) {
         let bridge = MasterBridge(node: args[0], script: args[1], dataDirectory: args[3])
-        let model = MasterModel(bridge: bridge, bobURL: URL(string: args[2])!, microphone: NoVoice())
+        let scenario = URL(fileURLWithPath: args[4])
+        let steps = try! JSONDecoder().decode([LiveStep].self, from: Data(contentsOf: scenario))
+        let microphone: VoiceSource
+        if let recording = steps.first?.recording {
+            microphone = RecordedVoice(URL(fileURLWithPath: recording, relativeTo: scenario.deletingLastPathComponent()))
+        } else {
+            microphone = NoVoice()
+        }
+        let model = MasterModel(bridge: bridge, bobURL: URL(string: args[2])!, microphone: microphone)
         let test = LiveTest(model: model, out: URL(fileURLWithPath: args[5]))
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         Task { @MainActor in
-            await test.run(scenario: URL(fileURLWithPath: args[4]))
+            await test.run(steps, scenario: scenario)
             exit(0)
         }
         app.run()

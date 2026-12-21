@@ -94,7 +94,7 @@ function topicFile(root: string, name: string): string {
 type FileModes = { directory: number; file: number };
 const privateModes: FileModes = { directory: 0o700, file: 0o600 };
 
-function writeAtomically(root: string, file: string, content: string, modes = privateModes): void {
+export function writeAtomically(root: string, file: string, content: string, modes = privateModes): void {
   const base = path.resolve(root);
   const target = path.resolve(file);
   if (!target.startsWith(`${base}${path.sep}`)) throw new Error("Invalid memory file path");

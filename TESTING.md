@@ -297,20 +297,51 @@ What keeps a run safe:
 
 - The test copy is built from the checkout with `LiveTest.swift` (`-D LIVE_TEST`, never in a release)
   and signed with Bob Master's pinned identity, so macOS knows it and raises no prompt. `run.sh` refuses
-  to run when the signature requirement differs from the installed app's, when Bob Master is not
-  installed, and when the person has allowed a kind of action for good, such as **Always allow sending**.
+  to run when the signature requirement differs from the installed app's or Bob Master is missing.
+  The test app creates a private approval store and checks that it starts empty. The person's saved
+  approvals, including **Always allow sending**, cannot approve a test action.
 - `bridge-tap.mjs` stands between the copy and the helper. Pictures are off, since macOS asks about
-  each new program that takes a picture of the screen, and the request that saves a turn is held back,
-  so a run leaves no history and teaches Bob no flow.
+  each new program that takes a picture of the screen. The helper runs with `--live-test` in the results
+  directory. It never records a test turn or learns a flow in the person's data. Memory is isolated in
+  that directory and automatic learning runs only for scenarios that include `expectMemory`.
 - The driver answers Bob's questions: yes to reading a page or a window when the step says
   `"approve": true`, no to anything that sends or buys, and yes to a delete only when the step has a
   `marker` and the item about to go carries it. Use a made-up recipient (`bob-test@example.com`) and a
   marker no real item has.
 - A question of macOS that comes up ends the run. A click by the person pauses Bob and ends the live test.
 
-A scenario is a list of steps: `say` (a typed request) or `hear` (words as the recognizer hands them
-over, each with its time `at` in seconds and whether it is `final`), with `approve`, `marker` and
-`limit` (seconds). With `BOB_LIVE_PLAN=FILE` the steps in that file are carried out for the first request
+A scenario can use `say` for a typed request or `hear` for transcript updates with a time `at` in seconds
+and a `final` flag. Steps also accept `approve`, `marker` and `limit` in seconds. Set `expectNoApproval` to
+fail on any approval request. `expectWindow` checks the focused window of the named application
+against every string in `includes`. For an edit, set `requireWindow` in the same format to check the
+app's focused document before issuing the request. Use synthetic values that identify only the test item.
+
+For a live speech check, start in an app other than TextEdit. With OpenAI live transcription configured,
+use a recording as the first step. Bob streams the audio at its original speed through the configured
+recognizer. The driver checks the last words, the visible highlight and the time TextEdit came forward
+against both the recording duration and the final transcript. This leaves TextEdit open.
+
+```bash
+unset BOB_LIVE_PLAN
+folder=$(mktemp -d)
+say -v Samantha -r 148 -o "$folder/call.aiff" 'In Text Edit, point out the format menu where I can change the style and size of the text in this document.'
+echo '[{"recording":"call.aiff","expectEarlyApp":"TextEdit","expectTranscript":"in this document","expectGuide":"highlight","expectNoApproval":true}]' > "$folder/speech.json"
+sh test/bob-master-live/run.sh "$folder/speech.json" "$folder/results"
+```
+
+For long-term memory, use `test/bob-master-live/scenarios/memory-outlook.json` with a fresh results
+directory, Jev and a memory model. Leave `BOB_LIVE_PLAN` unset. The first step waits for the real
+background review to save a preference. After switching to TextEdit, the next search names no app.
+The test checks the preferred app in the trace and the made-up search phrase in Outlook's window.
+It changes and forgets the preference without opening Apple Mail. It leaves the search in Outlook.
+The encrypted test file is under `bob-master/` inside the results directory.
+
+For a two-turn Outlook check, use `test/bob-master-live/scenarios/outlook-follow-up.json` with a fresh
+test subject in both the request and the window checks. The test creates one unsent draft. Verify the
+recipient, subject and both sentences in the same editor. Never repeat a write after a failure until
+you have checked what appeared in the app.
+
+Leave `BOB_LIVE_PLAN` unset when testing the configured planner. With `BOB_LIVE_PLAN=FILE` the steps in that file are carried out for the first request
 in place of the helper's plan: that is how a flow learned from an earlier run is replayed in a real
 window, since a test never writes into the person's own learned flows. `tap.jsonl` holds everything the helper saw, the text of the person's windows
 included: it is written with mode 600, and `read.mjs` hides every word that is not Bob's own. Say first

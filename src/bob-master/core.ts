@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
+import { memoryModel, preferenceRules, preferredApp, type Preference } from "./memory.js";
 import { z } from "zod";
 import { cleanTopic, rankTopics } from "../control-center/memory-store.js";
 import { save, settingsDatabase, value } from "../settings-store.js";
-import { appAliases, appRoutines, chord, linkSchemes, matchFlow, namedApps, placedFlow, type FlowContext, type FlowMatch } from "./app-flows.js";
+import { appAliases, appRoutines, chord, linkSchemes, matchFlow, namedApps, placedFlow, siteHome, type FlowContext, type FlowMatch } from "./app-flows.js";
 import { browsers, drive, leansOn, saidValues, standardRoutines, type AskJev, type Drive } from "./driver.js";
 import { folders, panes, windowValues, type App, type Routine } from "./driver-questions.js";
 import type { askPlanner, rankCandidates, ProviderConfig } from "./providers.js";
@@ -143,6 +144,8 @@ const normalize = (text: string) => text.trim().toLowerCase().replace(/[.!?]+$/,
 export const masterSettingsSchema = z.strictObject({
   planner: providerSchema.default({ provider: "local" }),
   decision: providerSchema.default({ provider: "local" }),
+  // Omitted follows the planner. "local" turns memory off, including recall.
+  memory: providerSchema.optional(),
   // "openai-live" sends the microphone to OpenAI while Bob listens, so the person chooses it.
   voice: z.enum(["off", "on-device", "system", "openai-live"]).default("on-device"),
   voiceSecretAccountId: z.string().trim().min(1).max(160).optional(),
@@ -172,8 +175,11 @@ export const masterSettingsSchema = z.strictObject({
   if (config.voice === "openai-live" && !config.voiceSecretAccountId) {
     context.addIssue({ code: "custom", path: ["voiceSecretAccountId"], message: "Choose an OpenAI secret for listening" });
   }
-  if (["jev", "laya", "openai-decisions"].includes(config.planner.provider)) {
-    context.addIssue({ code: "custom", path: ["planner"], message: "Choose a model that can generate a plan" });
+  for (const kind of ["planner", "memory"] as const) {
+    const model = config[kind];
+    if (model && ["jev", "laya", "openai-decisions"].includes(model.provider)) {
+      context.addIssue({ code: "custom", path: [kind], message: kind === "planner" ? "Choose a model that can generate a plan" : "Choose a language model to manage memory" });
+    }
   }
 });
 export type MasterSettings = z.output<typeof masterSettingsSchema>;
@@ -320,7 +326,7 @@ function instruction(clause: string): string {
 function spokenCommand(text: string): string {
   let command = "";
   for (const sentence of text.trim().replace(/\s+/g, " ").split(/(?<=[.!?]) /)) {
-    const words = sentence.replace(/[.!?]+$/, "");
+    const words = sentence.replace(/[.!?]+$/, "").replace(/\s+,/g, ",");
     const next = instruction(words);
     if (!next) continue;
     // Dictation ends a sentence at every pause, also in the middle of a request.
@@ -351,6 +357,7 @@ function searchAction(action: string, browser: string | undefined, prior?: Brows
   const oldQuery = onYouTube ? previous?.searchParams.get("search_query")
     : previous?.hostname === "www.google.com" ? previous.searchParams.get("q") : undefined;
   const phrase = action.replace(/ instead$/i, "").replace(/^(find|look for|search for) (?:me|us) (?=\S+ \S)/i, "$1 ")
+    .replace(/^search for (?=(?:on|in) (?:you ?tube|google|the web|there) for )/i, "search ")
     .replace(/^(search for|find|look for) (?:videos?|results?|links?|articles?) (?:in|on) (you ?tube|google|the web) (?:that are )?(?:about|related to|on) /i, "search $2 for ")
     .replace(/^(search(?: (?:you ?tube|google))? for|look for|find) (?:results?|links?|articles?) (?:that are )?(?:about|related to) /i, "$1 ");
   const changeSite = /^(?:(?:in|on|use) )?(you ?tube|google)$/i.exec(phrase);
@@ -454,14 +461,15 @@ function saidSite(address: string, heard: string, browser?: string): BrowserStep
 
 type DesktopApps = z.infer<typeof desktopAppsSchema>;
 
-function directAction(text: string, prior?: BrowserStep, apps: DesktopApps = []): Step | undefined {
+function directAction(text: string, prior?: BrowserStep, apps: DesktopApps = [], mailApp?: string): Step | undefined {
   const command = normalize(text);
   const mail = command.replace(/^open (?:my )?(?:(?:microsoft )?outlook|apple mail),? (?:and |then )?/, "")
     .replace(/ (?:in|on|from|for|across) (?:both|all)(?: of)?(?: my)?(?: outlook)? accounts?$/, "")
     .replace(/ (?:in|on|from) (?:my )?(?:(?:microsoft )?outlook|apple mail)$/, "");
   const checkInbox = /^(?:read|check|show|list)(?: me)? (?:my |the )?(?:(?:latest|recent|new|unread|pending|depending|outlook|microsoft outlook|apple mail) )*(?:e-?mails?|mail|inbox(?:es)?|messages)$/;
   if (checkInbox.test(mail) && /mail|outlook|inbox/.test(command)) {
-    return { kind: "inbox", target: command.includes("apple mail") ? "mail" : "outlook",
+    const apple = command.includes("apple mail") || (!command.includes("outlook") && mailApp === "com.apple.mail");
+    return { kind: "inbox", target: apple ? "mail" : "outlook",
       unread: /\b(?:new|unread|pending|depending)\b/.test(command) };
   }
   const browser = browserAction(text, prior);
@@ -591,7 +599,7 @@ function completion(question: string, text: string) {
   if (question.startsWith("I missed the destination. ")) return "open " + answer;
 }
 
-function directSteps(text: string, prior?: BrowserStep, apps: DesktopApps = []): Step[] | undefined {
+function directSteps(text: string, prior?: BrowserStep, apps: DesktopApps = [], mailApp?: string): Step[] | undefined {
   text = text.replace(/^(open|visit|launch) (.+?),? (search |look for |find )/i, (match, verb, site, action) =>
     webAddress(site) ? verb + " " + site + " and " + action : match);
   // Each joining word is listed once: "and then" is "and" followed by "then". Listing the pair as well
@@ -603,7 +611,7 @@ function directSteps(text: string, prior?: BrowserStep, apps: DesktopApps = []):
   if (parts.length > 16) return;
   const steps: Step[] = [];
   for (const part of parts) {
-    const step = directAction(part, prior, apps);
+    const step = directAction(part, prior, apps, mailApp);
     if (!step) {
       // "Open Excel and Calculator" opens each app it names.
       const listed = /^(?:open|launch|start) (.+)$/i.exec(part)?.[1].split(/,? (?:and then|and|then) |, /)
@@ -647,6 +655,38 @@ function appNames(name: string) {
 // "zoom" is zoom.us.
 let spoken: Record<string, string[]> | undefined;
 const called = (app: { id: string; name: string }) => [...new Set([...appNames(app.name), ...((spoken ??= appAliases())[app.id] ?? [])])];
+
+// Start only at an explicitly named destination. Search terms and the contents of fields can still change.
+export function speechDestination(phrase: string, apps: DesktopApps, settings: MasterSettings, site?: string): Step | undefined {
+  const command = normalize(instruction(phrase)).replace(/[,;]+/g, " ").replace(/\s+/g, " ").trim();
+  const match = /^(open|launch|bring up|switch to|go to|navigate to|visit|in|on|using|search(?: for on| on)?|look on) (?:my |the )?(.+)$/.exec(command);
+  if (!match) return;
+  const words = match[2].split(" ");
+  for (let length = Math.min(words.length, 5); length > 0; length--) {
+    const name = words.slice(0, length).join(" ");
+    const rest = words[length];
+    if (rest && !/^(in|on|using|search|look)/.test(match[1]) && !/^(and|then|to|please)$/.test(rest)) continue;
+    const targets = apps.filter(item => called(item).includes(name));
+    const address = namedSites.get(name) ?? siteHome(name);
+    if (targets.length && address) return;
+    if (targets.length) {
+      const target = targets[0];
+      if (targets.length !== 1 || target.active || !appName.safeParse(target.name).success
+          || !(settings.allowAllApps || settings.allowedApps.includes(target.id))) return;
+      return { kind: "open", target: target.name };
+    }
+    if (address) {
+      const host = new URL(address).hostname.replace(/^www\./, "");
+      if (site === host || site?.endsWith("." + host)) return;
+      return browserStep(address, namedBrowser(command));
+    }
+  }
+}
+
+// Completion of a writing task needs evidence from the editor, even when a menu already opened it.
+export function wantsWriting(text: string) {
+  return /\b(?:write|compose|draft|prepare|finish|complete)\b[^.!?]*\b(?:e-?mails?|messages?|repl(?:y|ies)|letters?|notes?|draft|document|body|content|text)\b/i.test(text);
+}
 
 function appInstruction(text: string, app: string, names = appNames(app)) {
   for (const alias of names) {
@@ -692,6 +732,8 @@ function desktopTarget(text: string, apps: z.infer<typeof desktopAppsSchema>, la
   if (!named.length) named = apps.filter(app => called(app).some(matches));
   if (named.length === 1) return named[0].id;
   if (named.length || !lastApp || !apps.some(app => app.active && app.id === lastApp)) return;
+  // A new search is not necessarily about the site the browser last displayed. Let Jev check the site.
+  if (/^(search for|look for|find) /.test(command) && apps.some(app => app.id === lastApp && app.browser)) return;
   if (/^(search for|look for|find|press|click|select) /.test(command) && !/\b(in|on|using|with) (?!there\b)/.test(command)) return lastApp;
 }
 
@@ -1055,6 +1097,7 @@ function flowRoutines(text: string, sheets: DesktopApps, places: DesktopApps, me
 
 // What the Mac app knows that the rules do not need.
 export interface MacState {
+  preferences?: Preference[];
   // The app in front, by name. The window actions work on its window.
   front?: string;
   // The apps that come with macOS, the same on every Mac. One Bob can work inside has its identifier.
@@ -1149,7 +1192,7 @@ export async function resolveMasterRequest(
 ): Promise<z.infer<typeof replySchema> & { request?: string }> {
   const withValue = /^(.+?) with (.+)$/is.exec(request.trim());
   const text = withValue && /^(?:run|start) /i.test(spokenCommand(withValue[1]))
-    ? spokenCommand(withValue[1]) + " with " + withValue[2] : spokenCommand(request);
+    ? spokenCommand(withValue[1]) + " with " + withValue[2] : spokenCommand(request.replace(/^(?:you know what[?,.! ]+)?(?:never mind|forget (?:it|that))[.,! ]+/i, ""));
   // Names the rule that answers, for the flow view of a request.
   const via = <Result>(name: string, result: Result) => { route?.(name); return result; };
   if (text !== request.trim()) route?.('Read as "' + text + '"');
@@ -1193,8 +1236,13 @@ export async function resolveMasterRequest(
     site: mac?.site?.replace(/^www\./, ""), browser: namedBrowser(text) ?? (lastBrowser ?? prior)?.browser, works: mac?.browser, menu,
     page: mac?.bobPage ? "Joint Bob" : undefined,
     permits: id => config.allowAllApps || config.allowedApps.includes(id) };
-  const builtFlow = (flow: FlowMatch) => via("A built-in flow: " + flow.name,
-    { flow: flow.name, steps: flow.steps, ...(flow.fallback ? { fallback: flow.fallback } : {}) });
+  function builtFlow(flow: FlowMatch) {
+    // A menu can open an empty editor. Only work in that editor can satisfy a writing request.
+    const first = flow.steps[0];
+    const steps = flow.steps.length === 1 && first.kind === "menu" && wantsWriting(text)
+      ? [first, { kind: "operate" as const, target: first.target, goal: text }] : flow.steps;
+    return via("A built-in flow: " + flow.name, { flow: flow.name, steps, ...(flow.fallback ? { fallback: flow.fallback } : {}) });
+  }
   // The wording of a request names a flow or a search and no more. The words it takes from the request, such as what
   // to search for or to play, are Jev's to read: Jev says whether the action is what the person asks for, whether
   // they ask for more than it, and which words each value is. Gives the words to act on, or nothing when the request
@@ -1232,14 +1280,81 @@ export async function resolveMasterRequest(
     const words = await readWords(flow.said);
     return words && flow.said.with(words);
   }
+  // A reference to work in the current editor takes precedence over a standalone "new item" shortcut.
+  // A different recipient, an explicit new item or a change of application must still get its own plan.
+  const priorRequest = [...history].reverse().find(message => message.role === "user")?.text;
+  const editor = apps.find(candidate => candidate.id === lastApp && candidate.active && !candidate.browser);
+  if (editor && places.permits(editor.id) && priorRequest && wantsWriting(priorRequest) &&
+      /^((?:don['’]?t|do not|never) send[^,]*,? )?(?:just |now )?(?:write|draft|compose|finish|continue|fill in|complete) (?:the|this|that|it|my)\b/i.test(text)
+      && !/\b(?:new|another|different|instead|to [^ ]+@)\b/i.test(text)
+      && !namedApps(text, apps).some(candidate => candidate.id !== editor.id)
+      && priorRequest.length + text.length < 5900) {
+    const goal = priorRequest + "\nThe person then said: " + text;
+    return via("Continue writing in the current editor", { request: goal, steps: [{ kind: "operate" as const, target: editor.id, goal }] });
+  }
+  const saved = mac?.preferences ?? [];
+  // Bind defaults to a single installed, permitted app on this Mac. A memory is never an executable target.
+  const choices: DesktopApps = [...places.apps, ...(mac?.open ?? []).filter(app => !places.apps.some(other => other.id === app.id))];
+  const defaults = saved.filter(item => item.key.endsWith("-app")).flatMap(item => {
+    const matches = choices.filter(app => !app.browser && called(app).includes(normalize(item.value)));
+    return matches.length === 1 && places.permits(matches[0].id) ? [{ item, app: matches[0] }] : [];
+  });
+  const preferences = [...saved.filter(item => !item.key.endsWith("-app")), ...defaults.map(choice => choice.item)];
+  const mailApp = defaults.find(({ item }) => item.key === "email-app")?.app.id;
+  const previous = /^open it again$/i.test(text) ? [...history].reverse().find(message => message.role === "user") : undefined;
+  const steps = /^run .+ with /i.test(text) ? undefined : directSteps(previous ? spokenCommand(previous.text) : text, lastBrowser ?? prior, apps, mailApp);
+  // A named app can have its own command to show the inbox. A request to read messages keeps the
+  // local reader and its approval, even when another mail app is in front.
+  const explicit = desktopTarget(text, places.apps) || namedApps(text, places.apps).length;
+  if (steps?.some(step => step.kind === "inbox") && !/\b(?:outlook|apple mail)\b/i.test(text) && saved.some(item => item.key === "email-app")) {
+    if (mailApp !== "com.microsoft.Outlook" && mailApp !== "com.apple.mail") {
+      return via("Local inbox reader", { reply: "I can’t check that inbox here. Name Outlook or Apple Mail to read messages." });
+    }
+    if (steps.length === 1) return via("Local inbox reader", { steps });
+  }
   const asked = matchFlow(text, places);
+  // Let an explicit destination or a standard command stand. A fast probe must not commit to the app in
+  // front if the full request can use a different default. Nothing learned changes a partial speech launch.
+  if (defaults.length && !navigation && !steps && !explicit
+      && !namedBrowser(text) && !requestedWebsites(text).length && !/^run /i.test(text)) {
+    if (mac?.rules || mac?.ahead) return {};
+    if (config.decision.provider === "jev") {
+      const patience = AbortSignal.timeout(1500);
+      const waiting = signal ? AbortSignal.any([signal, patience]) : patience;
+      const ask = services?.jev ?? (async (state, questions) => (await import("./providers.js")).askJev(config.decision, state, questions, waiting));
+      const preferred = await preferredApp(text, defaults.map(choice => choice.item), ask).catch(() => {
+        signal?.throwIfAborted();
+        route?.("Jev could not check app preferences");
+      });
+      const chosen = defaults.find(choice => choice.item === preferred)?.app;
+      if (chosen) {
+        route?.("Preferred app: " + chosen.name);
+        if (/^(?:open|launch|switch to|bring up) (?:my |the )?[\p{L} -]+ (?:app|application)$/iu.test(text) && appName.safeParse(chosen.name).success) {
+          return { steps: [{ kind: "open", target: chosen.name }] };
+        }
+        const flow = await reading(placedFlow(text, chosen.id, places));
+        if (flow) return builtFlow(flow);
+        if (config.planner.provider === "local") return { reply: "Choose a planning model in Settings → Bob Master to work inside apps." };
+        return { steps: [{ kind: "operate", target: chosen.id, goal: text }] };
+      }
+    }
+  }
   // Where both read a place in Joint Bob, its own rules stand: they keep the person's words for the page to resolve.
   const samePlace = navigation?.steps !== undefined && asked?.steps.every(step => step.kind === "bob");
   const named = asked && !samePlace ? await reading(asked) : undefined;
   if (named) return builtFlow(named);
   if (navigation) return via("A place in Joint Bob", navigation);
-  const previous = /^open it again$/i.test(text) ? [...history].reverse().find(message => message.role === "user") : undefined;
-  const steps = /^run .+ with /i.test(text) ? undefined : directSteps(previous ? spokenCommand(previous.text) : text, lastBrowser ?? prior, apps);
+  // The user can name a website's home even while the browser is on a different page of that site.
+  const home = /\b(?:open|go (?:back )?to|navigate to|visit) (?:the )?(?:(?:home(?: ?page)?|website) (?:of|for) (?:the )?)?([^,;.!?]+?)(?:'s)?(?: home(?: ?page)?)?(?:[, ]+(?:and|then) (.+))?$/i.exec(text);
+  if (home && mac?.browser && places.permits(mac.browser) && !/\b(?:not|don['’]?t|never)\s+$/i.test(text.slice(0, home.index))) {
+    const site = siteHome(normalize(home[1]));
+    if (site && home[2] && !namedApps(home[2], apps).length && /^(?:then )?(?:search|look|find|filter|compare|check)\b/i.test(home[2])) {
+      const goal = priorRequest && /\b(?:it|those|them|that|again)\b/i.test(home[2]) && priorRequest.length + text.length < 5900
+        ? priorRequest + "\nThe person then said: " + text : text;
+      return via("Open the named site before working there", { request: goal,
+        steps: [browserStep(site, places.browser), { kind: "operate" as const, target: mac.browser, goal }] });
+    }
+  }
   const command = normalize(text);
   const desktopApps = apps.filter(app => config.allowAllApps
     ? app.active || app.id === lastApp || called(app).some(name => command.includes(name))
@@ -1250,6 +1365,9 @@ export async function resolveMasterRequest(
   // name. The rules and Jev keep to the apps the request is about.
   const openApps = config.allowAllApps && config.planner.provider !== "local"
     ? (mac?.open ?? []).filter(app => !app.browser && !apps.some(known => known.id === app.id)) : [];
+  for (const { app } of defaults) {
+    if (![...desktopApps, ...openApps].some(known => known.id === app.id)) openApps.push(app);
+  }
   // "Excel" on its own is Microsoft Excel.
   const fullName = destinations.filter(app => normalize(app.name) === command);
   const byName = fullName.length ? fullName : destinations.filter(app => called(app).includes(command));
@@ -1447,16 +1565,19 @@ export async function resolveMasterRequest(
       // together with the conversation: left to it, that question opened the search anew, without its date (measured,
       // gpt-realtime-2.1).
       const opened = lastBrowser ?? prior;
-      const samePage = shown && !lastApp && front?.id === mac.browser && opened !== undefined && opened.target !== "default"
-        && new URL(opened.target).hostname === mac.site;
-      if (front && (front.id === lastApp || samePage) && !namesAnotherApp(front.id) && config.planner.provider !== "local") {
+      // The browser's bundle id identifies an app, not a task or a tab. An explicit navigation
+      // request must go through navigation even when the browser already owns the current window.
+      const navigate = /\b(?:go (?:back )?to|navigate to|visit|open (?:the )?(?:home ?page|website))\b/i.test(text);
+      const samePage = shown && !outcome!.text.startsWith("Stopped:") && !navigate && (!lastApp || lastApp === mac.browser) && front?.id === mac.browser
+        && opened !== undefined && opened.target !== "default" && new URL(opened.target).hostname === mac.site;
+      if (front && ((!front.browser && front.id === lastApp) || samePage) && !namesAnotherApp(front.id) && config.planner.provider !== "local") {
         return { request: whole, steps: [{ kind: "operate", target: front.id, goal: whole }] };
       }
     }
     // Jev places the request on the website whose page is in front: Bob works in that page. Words that carry on a
     // request Bob worked on in another app are not for this page, whatever they read like alone.
     onPage = drove.onPage === true && mac.browser !== undefined && front?.id === mac.browser
-      && !(leans && (lastApp || namesAnotherApp(front.id)));
+      && !leans && !namesAnotherApp(front.id);
     if (onPage && config.planner.provider !== "local") {
       return via("Work in the page in front, on " + mac.site,
         { ...(whole ? { request: whole } : {}), steps: [{ kind: "operate", target: mac.browser!, goal: whole ?? text }] });
@@ -1478,7 +1599,10 @@ export async function resolveMasterRequest(
     if (drove.steps.length && !mac.ahead && !leans) taken = drove;
     // A request that only ends like work inside an app is for the planning model.
     elsewhere = drove.within === false;
-    inFront = !drove.steps.length && drove.inside === true && front !== undefined && !inApp && !elsewhere && !leans;
+    // When Jev saw the site but did not place the request there, a generic "inside this app"
+    // answer must not send it straight back to that page.
+    inFront = !drove.steps.length && drove.inside === true && front !== undefined && !(front.browser && mac.site && /^(?:search for|look for|find) /i.test(text))
+      && !inApp && !elsewhere && !leans;
     // Jev places the whole request inside the app in front, and the rules named no other app. A request that goes on
     // in another app, such as "take the links from this sheet and put them in an email", is for the planning model.
     if (inFront && front && !severalApps && (!builtIn || openSearch || misread) && config.planner.provider !== "local") {
@@ -1670,7 +1794,8 @@ export async function resolveMasterRequest(
     onStep!(step);
   }
   const format = streaming ? streamRules : 'Return exactly {"steps":[...]} for actions in order or {"reply":"answer"} for a question. Never rename these fields.';
-  const context = JSON.stringify({ request: whole ?? text, history, browserActions, desktopApps: [...desktopApps, ...openApps],
+  const context = JSON.stringify({ request: whole ?? text, history, browserActions,
+    ...(preferences.length ? { preferences } : {}), desktopApps: [...desktopApps, ...openApps],
     allowedApps: [...allowedApps, ...openApps.map(app => app.id)], ...(mac?.browser ? { browser: mac.browser } : {}),
     ...(mac?.site ? { site: mac.site } : {}), ...(openPage ? { page: openPage } : {}), ...(taken ? { done: taken.done } : {}),
     ...(offered.length ? { flows: offered.map(routine => ({ id: routine.id, does: routine.say,
@@ -1683,7 +1808,7 @@ export async function resolveMasterRequest(
     : "";
   async function fromModel(): Promise<z.infer<typeof replySchema> & { request?: string }> {
     picked = relearned = undefined;
-    const answer = await plan(config.planner, `${format}\n${plannerRules}${twoPages}\n${context}`, signal, true, streaming ? send : undefined);
+    const answer = await plan(config.planner, `${format}\n${plannerRules}${preferences.length ? preferenceRules : ""}${twoPages}\n${context}`, signal, true, streaming ? send : undefined);
     // The model at times writes its plan as text inside a reply: measured with gpt-realtime-2.1 on 1 of 15 made-up
     // requests, and the plan inside was right. Shown to the person, it would be a line of JSON and nothing done.
     const inside = z.object({ reply: z.string().regex(/^\s*\{\s*"steps"\s*:/) }).safeParse(answer);
@@ -1746,7 +1871,15 @@ export async function resolveMasterRequest(
   return flowSteps.length && flowSteps.every(step => fromFlows.has(stepKey(step))) ? answer! : { steps: [window] };
 }
 
-export async function verifyMasterModels(config: MasterSettings, kind: "planner" | "decision"): Promise<string> {
+export async function verifyMasterModels(config: MasterSettings, kind: "planner" | "decision" | "memory"): Promise<string> {
+  if (kind === "memory") {
+    const model = memoryModel(config);
+    if (!model) throw new Error("Choose TypeSafe Jev for verification and a language model for memory.");
+    const { askPlanner } = await import("./providers.js");
+    const result = await askPlanner(model, 'Reply with exactly this JSON object: {"changes":[]}');
+    if (!z.strictObject({ changes: z.array(z.never()).length(0) }).safeParse(result).success) throw new Error("The memory model did not return the expected JSON.");
+    return "Memory model verified.";
+  }
   if (config[kind].provider === "local") return "Built-in commands are ready.";
   const { askPlanner, checkCandidate } = await import("./providers.js");
   if (kind === "planner") {

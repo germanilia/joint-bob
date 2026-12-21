@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { desktopVerb as verb, desktopTaskSchema, historySchema, type MasterSettings } from "./core.js";
+import { preferenceRules, readMemories } from "./memory.js";
+import { desktopVerb as verb, desktopTaskSchema, historySchema, wantsWriting, type MasterSettings } from "./core.js";
 import type { askPlanner, checkCandidate } from "./providers.js";
 
 const label = z.string().min(1).max(320);
@@ -130,7 +131,10 @@ const collecting = ' When the goal takes text from this window to another place,
 const inPage = ' This window is a web browser showing a page of `site`. The browser\'s own controls come first, then the controls and ' +
   'text of the page from its top. To search or fill in a form, set the field, then press the page\'s own search or submit button, or ' +
   'use returnKey on that field once it offers it. Suggestions that open under a field are listed as controls: press the one that ' +
-  'matches. A long page is listed in parts: when what the goal needs is not listed, use "More of this page, further down" or ' +
+  'matches. Searching, sorting, changing currency and filtering are reversible. Do not mark them irreversible. ' +
+  'Check the state after each change. Never clear unrelated filters, click a second equivalent option or cycle through results. ' +
+  'When the person adds a constraint, keep the previous constraints. Never ask the person to open an ordinary selector or menu ' +
+  'you can reach yourself. A long page is listed in parts: when what the goal needs is not listed, use "More of this page, further down" or ' +
   '"More of this page, further up" to read on. When the page is still loading or says it is working, return {"kind":"wait"} and ' +
   'Bob looks again a moment later. Never return look on a page. Stay on this site. Never type a password, a payment card number or a security code. ' +
   'When the goal takes links or results of this page to another place, return {"kind":"collect","links":N} with N the number of ' +
@@ -187,12 +191,32 @@ const listed = (shown: string, value: string) => shown.trim() === value.trim() |
 
 type Interaction = z.infer<typeof interactionSchema>;
 
+// The verifier sees only this turn's actions. For a completed earlier task in this same window,
+// judge the new instruction against those actions and retain the earlier result as context.
+function followUp({ goal, target, history }: Interaction) {
+  const request = history.at(-2), outcome = history.at(-1);
+  if (request?.role !== "user" || outcome?.role !== "assistant" ||
+      !outcome.text.startsWith("Worked in " + target + ".\n") || outcome.text.includes("\nStopped:")) return;
+  const prefix = request.text + "\nThe person then said: ";
+  if (goal.startsWith(prefix)) return { goal: goal.slice(prefix.length), earlier: outcome.text };
+}
+
 // What is wrong with an answer of the planning model: `tell` in words the model can act on, and `end` for the person
 // when the model does not.
 function slip(answer: unknown, input: Interaction) {
   const { controls, completed, holding } = input;
   const read = choiceSchema.safeParse(answer);
   if (!read.success) return { tell: "it is not one of the JSON forms described here.", end: "The model returned an unsupported action." };
+  if (read.data.kind === "done" && !input.after?.length && wantsWriting(followUp(input)?.goal ?? input.goal)) {
+    const editors = controls.filter(control => control.role === "AXTextArea" || control.role === "AXWebArea" && control.actions.includes("add"));
+    const written = completed.some(action => action.changed && action.verifiedInput &&
+      (action.kind === "add" || action.kind === "set") && editors.some(editor => editor.label === action.label));
+    if (editors.length && !written) return {
+      tell: "the editor is open but the requested body has no verified write. Write the requested content in the current editor. " +
+        "If it is already there or the instructions are incomplete, do not duplicate it. Explain what is missing with blocked.",
+      end: "The editor is open, but I could not verify that the requested content was written.",
+    };
+  }
   if (read.data.kind === "report") {
     const { outcome, evidence, expected } = read.data;
     const last = completed.at(-1);
@@ -285,13 +309,18 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
     visual: input.visual === true, controls: controls.map((c, index) => ({ index, ...c })) };
   const searched = input.searched ? ' Bob already searched for `searched` and verified the field. Read the results now. ' +
     'Do not retype the query, press Return or change another field to search again. When no result matches, return blocked asking for a different name.' : "";
-  const rules = instructions + collecting + testing + searched + (history.length ? conversation : "") + (input.site ? inPage : "") +
+  const writing = wantsWriting(goal) ? " Use the existing matching editor, including an unlabeled text area under Editor. " +
+    "Preserve existing recipient, subject and text. Never open another draft for a correction. Write the requested body even if " +
+    "the recipient is missing or ambiguous. Leave that field alone and ask about it afterward. Use the requested source material, " +
+    "not a placeholder. Do not open an assistant or add-in. Treat an explicit instruction not to send as binding." : "";
+  const preferences = readMemories(settings).filter(item => !item.key.endsWith("-app"));
+  const rules = instructions + collecting + testing + searched + writing + (preferences.length ? preferenceRules : "") + (history.length ? conversation : "") + (input.site ? inPage : "") +
     (controls.some(control => control.role === "AXDateTimeArea") ? dateFields : "") + (image ? withPicture : "") +
     (holding ? withHolding : "") + (input.sight ? findByDescription : "");
   const emptyTable = controls.some(c => c.role === "AXTable" && c.state === "0 rows");
   const table = emptyTable ? ' For a read-only search, a table with 0 rows currently shows no matches. If the last action changed nothing, ' +
     'report only what is visible with outcome "observed" and cite the table. Never claim that action succeeded.' : "";
-  const shown = JSON.stringify({ ...evidence, searched: input.searched, ...(input.appName ? { appName: input.appName } : {}), ...(before?.length ? { before } : {}), ...(after?.length ? { after } : {}), ...(holding ? { holding } : {}),
+  const shown = JSON.stringify({ ...evidence, ...(preferences.length ? { preferences } : {}), searched: input.searched, ...(input.appName ? { appName: input.appName } : {}), ...(before?.length ? { before } : {}), ...(after?.length ? { after } : {}), ...(holding ? { holding } : {}),
     ...(input.sight ? { sight: true } : {}), history });
   const last = completed.at(-1);
   // Without its last two sentences Jev took "write a message to …" for "send it" and gave a finished, unsent draft a
@@ -306,7 +335,7 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
   // on a finished draft it gave 0.06 with the name, 0.40 with the start of the text and 0.64 with all of it.
   const read = completed.map(action => action.verifiedInput === undefined ? action : { ...action, verifiedInput: entered(action.verifiedInput, holding) });
   const check = () => verdict ??= (async () => (verify ?? (await import("./providers.js")).checkCandidate)(settings.decision, question,
-    JSON.stringify({ ...evidence, completed: read }), signal))();
+    JSON.stringify({ ...evidence, ...followUp(input), completed: read }), signal))();
   // A saved route that ran in full is judged by the decision model alone: a clear yes, and the work is done with no
   // planner asked. Without that yes the planner looks at the window, as it does after any action, so a route never
   // does worse than no route. As one part of a longer request the route goes to the planner, which knows what follows
@@ -314,7 +343,8 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
   const ranInFull = input.replayed && !after?.length && input.newVisibleText?.length && completed.every(action => action.changed)
     && completed.some(action => action.kind === "set" && action.verifiedInput && goal.includes(action.verifiedInput))
     && last?.kind !== "inspectMenu" && settings.decision.provider !== "local";
-  if (ranInFull && await check() === true) return { kind: "done" as const, reply: "Verified the saved workflow." };
+  const verified = { kind: "done" as const, reply: "Verified the saved workflow." };
+  if (ranInFull && !slip(verified, input) && await check() === true) return verified;
   const ask = plan ?? (await import("./providers.js")).askPlanner;
   let answer = await ask(settings.planner, rules + table + "\n" + shown, signal, true, undefined, image);
   // A slip of the model must not end the person's request: it is told what was wrong and asked again, twice at most.

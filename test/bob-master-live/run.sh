@@ -25,9 +25,7 @@ REAL="$HOME/Applications/Bob Master.app"
 APP="$HOME/Library/Caches/joint-bob-master-live/Bob Master.app"
 [ -f "$PIN" ] && [ -d "$REAL" ] || { echo "Bob Master is not installed on this Mac: not run"; exit 1; }
 if pgrep -f "$APP/Contents/MacOS/BobMaster" > /dev/null; then echo "a test copy is still running: not run"; exit 1; fi
-# The test copy reads the approvals the person saved in the real app. One that allows a kind of action for good
-# (sending, deleting, paying) would let a test do that without a question.
-if /usr/bin/defaults read com.joint-bob.master 2>/dev/null | grep -q '"kind:'; then echo "a kind of action is allowed for good in the real app: not run"; exit 1; fi
+# The LIVE_TEST build checks that its private approval store is empty before any request runs.
 mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || exit 1
 B=$(mktemp -d "${TMPDIR:-/tmp}/bob-master-live-build.XXXXXX")
 if ! /usr/bin/xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -parse-as-library -D LIVE_TEST -o "$B/BobMaster" \
@@ -54,7 +52,8 @@ PLAN=${BOB_LIVE_PLAN:-}
 if [ -n "$PLAN" ]; then
   /usr/bin/python3 -I -c 'import json,sys; assert isinstance(json.load(open(sys.argv[1])), list)' "$PLAN" || { echo "the plan file is no JSON list: not run"; exit 1; }
 fi
-printf '{"cli":"%s","log":"%s","plan":"%s"}\n' "$ROOT/dist/bob-master/cli.js" "$OUT/tap.jsonl" "$PLAN" > "$OUT/tap-config.json"
+MEMORY=$(/usr/bin/python3 -I -c 'import json,sys; print(json.dumps(any(s.get("expectMemory") for s in json.load(open(sys.argv[1])))))' "$SCN") || exit 1
+printf '{"cli":"%s","log":"%s","plan":"%s","memory":%s}\n' "$ROOT/dist/bob-master/cli.js" "$OUT/tap.jsonl" "$PLAN" "$MEMORY" > "$OUT/tap-config.json"
 : > "$OUT/events.jsonl"
 /usr/bin/open -n -g "$APP" --args --live-test "$NODE" "$OUT/bridge-tap.mjs" "$URL" "$DATA" "$SCN" "$OUT/events.jsonl"
 i=0
@@ -71,7 +70,7 @@ const steps = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const events = readFileSync(process.argv[3], "utf8").trim().split("\n").map(line => JSON.parse(line));
 const raw = events.filter(e => e.event === "result").map(e => e.detail);
 const results = raw.map(text => text.replace(/[\u200e\u200f]/g, ""));
-if (events.some(e => ["timeout", "system-dialog", "pause", "missing-guide"].includes(e.event) || (e.event === "config" && e.detail !== "loaded"))) {
+if (events.some(e => ["timeout", "system-dialog", "pause", "missing-guide", "window-mismatch", "missing-memory"].includes(e.event) || (e.event === "config" && e.detail !== "loaded"))) {
   throw new Error("Live test stopped. Check the event log.");
 }
 // The panel can still show the successful first step when work in the app failed.
@@ -80,8 +79,36 @@ const turns = tap.filter(row => row.request?.op === "record");
 if (turns.length < results.length || turns.some(row => row.request.turn.status !== "completed")) {
   throw new Error("Bob Master did not complete every request. Check the event log.");
 }
-for (const [i, step] of steps.filter(s => s.say || s.hear).entries()) {
+if (steps.some(s => s.recording)) {
+  if (tap.some(row => row.replacedBy) || !steps[0].recording || turns.length !== results.length) throw new Error("Expected a complete call with the installed models.");
+  const trace = turns[0].request.turn.trace;
+  if (!trace.some(e => e.text === "Line to OpenAI open") || trace.some(e => e.text.startsWith("Listening through OpenAI stopped"))) {
+    throw new Error("The live call did not use the configured OpenAI recognizer throughout.");
+  }
+  const tail = steps[0].expectTranscript;
+  if (tail && !turns[0].request.turn.request.toLowerCase().includes(tail.toLowerCase())) throw new Error("Incomplete voice request.");
+  const name = steps[0].expectEarlyApp;
+  if (name) {
+    const last = trace.find(e => e.kind === "heard" && e.text === "Phrase");
+    const early = trace.find(e => e.kind === "step" && !e.failed && e.text.includes(name) && e.at + e.ms < last?.at);
+    const start = events.find(e => e.event === "call-start").t;
+    const end = start + Number(events.find(e => e.event === "audio-duration").detail);
+    const front = events.find(e => e.event === "front" && e.detail === name && e.t > start && e.t < end);
+    if (!early || !front) throw new Error("The requested app did not come forward during speech.");
+    console.log("App in front at least", Math.floor((end - front.t) * 1000), "ms before the audio ended,", last.at - early.at - early.ms, "ms before final transcript");
+  }
+}
+for (const [i, step] of steps.filter(s => s.say || s.hear || s.recording).entries()) {
   if (!results[i]) throw new Error("No result in request " + (i + 1));
+  if (step.expectMemory && !tap.some(row => row.id === turns[i].id && row.frame?.memory === "Memory updated.")) {
+    throw new Error("No verified memory update in request " + (i + 1));
+  }
+  if (step.expectPreferredApp && !turns[i].request.turn.trace.some(entry => entry.kind === "route" && entry.detail?.includes("Preferred app: " + step.expectPreferredApp))) {
+    throw new Error("The remembered app was not selected for request " + (i + 1));
+  }
+  if (step.expectNoApproval && turns[i].request.turn.trace.some(entry => entry.kind === "ask")) {
+    throw new Error("Unexpected approval in request " + (i + 1));
+  }
   if (step.expectEvidence !== undefined) {
     const cited = results[i].split("\n").find(line => line.startsWith("Evidence: "));
     if (!cited?.slice("Evidence: ".length).split(" · ").includes(step.expectEvidence)) {

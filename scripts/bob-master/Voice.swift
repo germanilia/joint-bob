@@ -329,8 +329,10 @@ enum VoiceCommand {
     private static let fillers = ["um", "uh", "hmm", "mm", "oh", "ah", "well", "so", "bob", "hey", "hi"]
 
     // Only sounds a person makes before speaking, a stray noise heard as one, or a yes, no or thanks when Bob asked nothing.
-    static func asksNothing(_ text: String, asked: Bool = false) -> Bool {
+    static func asksNothing(_ text: String, asked: Bool = false, retry: Bool = false) -> Bool {
         let words = text.lowercased().split { !$0.isLetter }.map(String.init).filter { !fillers.contains($0) }
+        // A retry after a failed task is a new request. A bare yes never authorizes another attempt.
+        if retry && ["do it", "please do", "go ahead", "go on", "continue", "proceed"].contains(words.joined(separator: " ")) { return false }
         return words.isEmpty || (!asked && (answer(text) != nil || words.allSatisfy { ["thanks", "thank", "you", "please"].contains($0) }))
     }
 

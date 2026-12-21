@@ -104,21 +104,46 @@ struct Step: Codable, Equatable {
         }
         if kind == "set" { return replaces == true ? "replace" : nil }
         guard ["press", "click", "confirm"].contains(kind), !Self.tabRoles.contains(role) else { return nil }
+        // Clearing a search filter only changes the view. Clearing data still requires permission.
+        if name.lowercased().contains(#/(?:^| → )filters? → clear (?:all|filters?)$/#) { return nil }
         return Self.commitFamily(name)
     }
 
     // The kinds a request asks for in its own words, for the one question before Bob starts on it.
     static func asked(in request: String, language: String? = Locale.preferredLanguages.first) -> [String] {
-        guard language?.hasPrefix("en") == true else { return [] }
-        // "In order to" orders nothing, and "check out" is one word here.
-        let said = request.lowercased().replacingOccurrences(of: "in order", with: " ").replacingOccurrences(of: "check out", with: "checkout")
-        let words = Set(said.split { !$0.isLetter }.map(String.init))
-        let named: [(String, Set<String>)] = [
-            ("send", ["send", "post", "publish", "submit", "reply", "forward"]),
-            ("delete", ["delete", "remove", "erase", "trash", "discard", "uninstall"]),
-            ("money", ["buy", "purchase", "pay", "order", "checkout", "subscribe", "donate"]),
-        ]
-        return named.filter { !words.isDisjoint(with: $0.1) }.map(\.0)
+        intent(in: request, language: language).ask
+    }
+
+    // Keep a refusal with its task, even when the person has previously allowed the action for good.
+    // Only a later, affirmative instruction of the same kind can lift it.
+    static func intent(in request: String, language: String? = Locale.preferredLanguages.first) -> (ask: [String], deny: Set<String>) {
+        guard language?.hasPrefix("en") == true else { return ([], []) }
+        let families = ["send": "send", "post": "send", "publish": "send", "submit": "send", "reply": "send", "forward": "send",
+                        "delete": "delete", "remove": "delete", "erase": "delete", "trash": "delete", "discard": "delete", "uninstall": "delete",
+                        "buy": "money", "purchase": "money", "pay": "money", "order": "money", "checkout": "money",
+                        "subscribe": "money", "donate": "money"]
+        let gerunds = ["sending": "send", "posting": "post", "publishing": "publish", "submitting": "submit", "forwarding": "forward",
+                       "deleting": "delete", "removing": "remove", "buying": "buy", "paying": "pay", "ordering": "order"]
+        var asked = Set<String>(), denied = Set<String>()
+        for turn in request.components(separatedBy: "\nThe person then said: ") {
+            let said = turn.lowercased().replacingOccurrences(of: "’", with: "'")
+                .replacingOccurrences(of: "in order", with: " ").replacingOccurrences(of: "check out", with: "checkout")
+            var negative = false, forbid = Set<String>()
+            for part in said.split(whereSeparator: { !$0.isLetter && $0 != "'" }) {
+                let word = String(part)
+                if ["but", "instead", "then"].contains(word) { negative = false }
+                if ["don't", "dont", "not", "never", "without", "no", "avoid"].contains(word) { negative = true }
+                guard let family = families[negative ? gerunds[word] ?? word : word] else { continue }
+                if negative { forbid.insert(family) }
+                else { asked.insert(family); denied.remove(family) }
+            }
+            if said.contains("draft only") || said.contains("leave it unsent") || said.contains("keep it unsent") {
+                forbid.insert("send")
+            }
+            denied.formUnion(forbid)
+            asked.subtract(forbid)
+        }
+        return (requestFamilies.filter(asked.contains), denied)
     }
 
     // The question Bob asks once, before it starts on a request that asks for one of these kinds.
@@ -154,6 +179,9 @@ struct Step: Codable, Equatable {
     static func commitFamily(_ command: String, language: String? = Locale.preferredLanguages.first) -> String? {
         guard language?.hasPrefix("en") == true else { return "other" }
         let words = command.lowercased().split { !$0.isLetter }.map(String.init)
+        // A grouped control's action follows its section name.
+        let label = command.components(separatedBy: " → ").last!.lowercased()
+        if label.contains(#/^(?:(?:book|reserve)(?: now| this(?: .*)?)?|(?:confirm|complete) (?:booking|reservation))$/#) { return "money" }
         return (words.count <= 4 ? words : Array(words.prefix(2))).lazy.compactMap { commitWords[$0] }.first
     }
 
@@ -162,10 +190,13 @@ struct Step: Codable, Equatable {
     // page, and neither does "booking.com", whose own name is left out.
     static func pays(on address: URL?) -> Bool {
         guard let address, let host = address.host else { return false }
-        let parts = host.split(separator: ".").dropLast(2).map(String.init)
-            + address.pathComponents.map { ($0 as NSString).deletingPathExtension }
-        return parts.contains { ["checkout", "checkouts", "payment", "payments", "pay", "billing", "purchase", "buy", "order", "orders",
-                                 "confirm", "confirmation", "book", "booking", "bookings"].contains($0.lowercased()) }
+        // Travel sites also serve search results from a booking subdomain. A booking step in the
+        // path still counts, as does a payment host or a control that actually places a reservation.
+        let domains = host.lowercased().split(separator: ".").dropLast(2)
+        let path = address.pathComponents.map { ($0 as NSString).deletingPathExtension.lowercased() }
+        let payment = ["checkout", "checkouts", "payment", "payments", "pay", "billing", "purchase", "buy", "order", "orders", "confirm", "confirmation"]
+        return domains.contains { payment.contains(String($0)) }
+            || path.contains { payment.contains($0) || ["book", "booking", "bookings"].contains($0) }
     }
 
     // A name in another alphabet says nothing to the English words above.
@@ -616,6 +647,13 @@ struct PasswordRequired: Error {
         return nil
     }
 
+    static func searchQuery(_ url: URL) -> String? {
+        guard let site = searchSite(url) else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQueryItems?
+            .first { $0.name == (site == "YouTube" ? "search_query" : "q") }?.value?
+            .replacingOccurrences(of: "+", with: " ").removingPercentEncoding
+    }
+
     static func sameSite(_ manifest: URL, destination: URL) -> Bool {
         manifest.scheme == destination.scheme && manifest.host == destination.host && manifest.port == destination.port
             && destination.path == "/" && destination.query == nil && destination.fragment == nil
@@ -702,9 +740,7 @@ struct PasswordRequired: Error {
             if webApps.count > 1 { throw MasterError("Several web apps match. Select the intended window or name a browser.") }
         }
         let site = Self.searchSite(url)
-        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQueryItems?
-            .first { $0.name == (site == "YouTube" ? "search_query" : "q") }?.value?
-            .replacingOccurrences(of: "+", with: " ").removingPercentEncoding
+        let query = Self.searchQuery(url)
         let action: String
         if let site, let query { action = "Opened a search on \(site) for “\(query)”" }
         else { action = "Opened \(host)" }

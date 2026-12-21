@@ -1,7 +1,7 @@
 // Stands between the Bob Master test app and its helper. It starts the helper of this checkout, passes each request
 // and each answer on, and writes both to a private log. Two things it changes:
-// - the request that saves a turn is held back, so that a test leaves nothing in the person's history and teaches
-//   Bob no flow;
+// - the helper skips saving history and learning flows. Only memory scenarios learn preferences, always in the
+//   private test folder. The installed app's memory is never read or written.
 // - the settings it hands the test app have pictures off, and a decision to read the window from a picture is
 //   refused, so that a test copy never takes a picture of the screen: macOS asks the person about each new program
 //   that does.
@@ -13,13 +13,19 @@ import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, renameSync } from "node:fs";
 
 const here = new URL(".", import.meta.url).pathname;
-const { cli, log, plan } = JSON.parse(readFileSync(here + "tap-config.json", "utf8"));
+const { cli, log, plan, memory } = JSON.parse(readFileSync(here + "tap-config.json", "utf8"));
 const args = process.argv.slice(2);
 const id = args[args.indexOf("--stream") + 1];
 const began = Date.now();
 const note = entry => appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), id, ms: Date.now() - began, ...entry }) + "\n", { mode: 0o600 });
 
-const child = spawn(process.execPath, [cli, ...args], { stdio: ["pipe", "pipe", "ignore"] });
+// Voice is a continuous binary stream. Pass it straight to the real recognizer without logging audio.
+if (args.includes("--ears")) {
+  const ears = spawn(process.execPath, [cli, ...args], { stdio: ["inherit", "inherit", "ignore"] });
+  const code = await new Promise(resolve => ears.once("exit", resolve));
+  process.exit(code ?? 1);
+}
+const child = spawn(process.execPath, [cli, ...args, "--live-test"], { cwd: here, stdio: ["pipe", "pipe", "ignore"] });
 let input = "", held = false, given = false;
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", chunk => { input += chunk; });
@@ -28,7 +34,7 @@ process.stdin.on("end", () => {
   let request;
   try { request = JSON.parse(input); } catch { request = { unreadable: input.length }; }
   note({ dir: "request", request });
-  if (request.op === "record") {
+  if (request.op === "record" && !memory) {
     held = true;
     child.kill();
     process.stdout.write(`BOB_MASTER ${id} {}\n`, () => process.exit(0));

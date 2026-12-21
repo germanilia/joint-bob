@@ -273,8 +273,13 @@ final class PagePart: NSView {
         first.append("Sea", address: "https://www.youtube.com/watch?v=next")
         first.append("Clouds", address: "https://www.youtube.com/watch?v=last")
         guard first.links.count == 3 else { throw MasterError("Unexpected search navigation or duplicate video") }
-        let top = try await first.selectLinks(goal: "put the top two in Excel", count: 2, pageOrder: true, key: "", bridge: bridge)
+        let top = try await first.selectLinks(goal: "put the top two in Excel", count: 2,
+                                             search: URL(string: "https://www.youtube.com/results")!, key: "", bridge: bridge)
         precondition(top.map(\.title) == ["Forest", "Sea"])
+        let relevant = try await first.selectLinks(goal: "put the first two in a draft", count: 2,
+                                                  search: URL(string: "https://www.youtube.com/results?search_query=sea+and+sky")!,
+                                                  key: config.plannerKey!, bridge: bridge)
+        precondition(relevant.map(\.title) == ["Sea", "Clouds"], "Included an unrelated recommendation or lost page order")
         var videos = PageExcerpt(resultHost: "www.youtube.com", collectViews: true)
         videos.append("Forest", address: "https://www.youtube.com/watch?v=abc&list=related")
         videos.append("1,201 views", address: nil)

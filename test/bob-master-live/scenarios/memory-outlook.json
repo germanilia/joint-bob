@@ -1,0 +1,28 @@
+[
+  {
+    "say": "View my emails in Outlook",
+    "expectMemory": true,
+    "expectWindow": { "app": "com.microsoft.Outlook", "includes": [] },
+    "expectNoApproval": true
+  },
+  {
+    "say": "Open TextEdit",
+    "expectNoApproval": true
+  },
+  {
+    "say": "Find emails about Lavender Quartz WQK",
+    "expectPreferredApp": "Microsoft Outlook",
+    "expectWindow": { "app": "com.microsoft.Outlook", "includes": ["Lavender Quartz WQK"] },
+    "expectNoApproval": true
+  },
+  {
+    "say": "My email app is now Apple Mail",
+    "expect": ["Memory updated."],
+    "expectNoApproval": true
+  },
+  {
+    "say": "Forget that Apple Mail is my email app",
+    "expect": ["Memory updated."],
+    "expectNoApproval": true
+  }
+]

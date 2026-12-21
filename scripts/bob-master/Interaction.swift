@@ -888,6 +888,20 @@ extension Desktop {
         held?.trimmingCharacters(in: .whitespacesAndNewlines) == text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    // Smart quotes, capitalization and line endings can change during typing. Require the entire
+    // insertion and keep the surrounding text. A partial write must never trigger a second attempt.
+    nonisolated static func added(_ text: String, to before: String, now after: String) -> Bool {
+        func plain(_ value: String) -> String {
+            value.lowercased().replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "‘", with: "'")
+                .replacingOccurrences(of: "“", with: "\"").replacingOccurrences(of: "”", with: "\"")
+                .filter { !$0.isWhitespace }
+        }
+        let prior = plain(before), final = plain(after), addition = plain(text)
+        if addition.isEmpty { return after.utf16.count > before.utf16.count && after.contains(text) }
+        guard final.count == prior.count + addition.count else { return false }
+        return final.ranges(of: addition).contains { final.replacingCharacters(in: $0, with: "") == prior }
+    }
+
     // Whether a selection takes in all of a field's text but the blank space at its end.
     nonisolated static func covers(_ selected: CFRange, _ text: String) -> Bool {
         let ending = String(text.reversed().prefix(while: \.isWhitespace)).utf16.count
@@ -968,13 +982,14 @@ extension Desktop {
             let existing = try attribute(element, kAXValueAttribute) as? String ?? ""
             // The person's own caret is kept. A field Bob has to focus first gets the text at its end, or at its top
             // when it starts with an empty line: a new message, with a signature or the mail it answers below.
-            let place = existing.hasPrefix("\n") ? 0 : existing.utf16.count
             let own = try attribute(element, kAXFocusedAttribute) as? Bool == true
+            let caret = own ? try selectedRange(of: element) : nil
+            let place = caret.map { $0.location + $0.length } ?? (existing.hasPrefix("\n") ? 0 : existing.utf16.count)
             if !own {
                 _ = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                 moveCaret(in: element, to: place)
-            } else if let selection = try selectedRange(of: element), selection.length > 0 {
-                moveCaret(in: element, to: selection.location + selection.length)
+            } else if let caret, caret.length > 0 {
+                moveCaret(in: element, to: place)
             }
             // Text is added, never put in the place of what is selected: the field has to show a bare caret first.
             guard try existing.isEmpty || selectedRange(of: element)?.length == 0 else {
@@ -982,23 +997,22 @@ extension Desktop {
             }
             let held = { (try self.attribute(element, kAXValueAttribute) as? String) ?? "" }
             _ = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, value as CFString)
-            if try await settles(page: true, { try held().contains(value) }) { break }
-            // An editor can say yes to the change and show none: the body of a mail in Outlook does. The text is then
-            // typed as keys. The editor may correct what is typed, a quote mark or a capital, so what counts is that
-            // the field has grown by the better part of the text.
+            let inserted = { try Self.added(value, to: existing, now: held()) }
+            if try await settles(page: true, inserted) { break }
+            // An editor can say yes to the change and show none. Only type if the field is still unchanged.
+            guard try held() == existing else { throw Self.notTyped }
             if try await !hasKeys(element) {
                 // A click gives the focus and leaves the caret where it landed: it goes back to where the text belongs.
-                guard !own, try await clickInto(element) else { throw Self.noFocus }
+                // The element's focused flag can be stale. Reacquire and verify the actual keyboard target.
+                guard try await clickInto(element) else { throw Self.noFocus }
                 moveCaret(in: element, to: place)
                 guard try existing.isEmpty || selectedRange(of: element).map({ $0.location == place && $0.length == 0 }) == true else {
                     throw MasterError("Could not place the caret in the text. Click where the text should go and ask again.")
                 }
             }
-            let before = try held().utf16.count
+            guard try held() == existing else { throw Self.notTyped }
             try await typeText(value, into: element)
-            guard try await settles(page: true, { try held().utf16.count - before >= max(1, value.utf16.count / 2) }) else {
-                throw Self.notTyped
-            }
+            guard try await settles(page: true, inserted) else { throw Self.notTyped }
         case "raise":
             // The window comes up in front of the app's other windows and takes the keyboard.
             return AXUIElementPerformAction(element, kAXRaiseAction as CFString) == .success

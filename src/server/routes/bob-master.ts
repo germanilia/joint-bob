@@ -65,7 +65,7 @@ app.put("/api/bob-master/settings", requireAdmin, (request, response) => {
 
 app.post("/api/bob-master/test-model", requireAdmin, async (request, response) => {
   const kind = request.body?.kind;
-  if (kind !== "planner" && kind !== "decision") { sendError(response, 400, "Choose a model to test."); return; }
+  if (kind !== "planner" && kind !== "decision" && kind !== "memory") { sendError(response, 400, "Choose a model to test."); return; }
   try { response.json({ message: await verifyMasterModels(masterSettings(), kind) }); }
   catch (error) { sendError(response, 502, error instanceof Error ? error.message : "Model test failed."); }
 });

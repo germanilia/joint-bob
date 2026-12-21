@@ -551,6 +551,20 @@ export function appRoutines(request: string, context: FlowContext, used: (match:
   });
 }
 
+// Use the declared home page, or just the origin of a site flow. Never interpolate unfinished speech.
+export function siteHome(name: string): string | undefined {
+  const topics = library().filter(topic => topic.sites.length && namesOf(topic).includes(name));
+  if (topics.length !== 1) return;
+  const topic = topics[0];
+  const home = topic.flows.find(flow => flow.id === "home")?.steps[0];
+  for (const step of [home, ...topic.flows.flatMap(flow => flow.steps)]) {
+    if (!step || !("page" in step)) continue;
+    const url = URL.parse(step.page);
+    if (url?.protocol !== "https:" || !topic.sites.includes(url.hostname.replace(/^www\./, ""))) continue;
+    return step === home && !step.page.includes("{{") ? url.href : url.origin + "/";
+  }
+}
+
 // What people call the apps of the library, by identifier: "zoom" is zoom.us.
 export function appAliases(topics?: FlowTopic[]): Record<string, string[]> {
   const aliases: Record<string, string[]> = {};

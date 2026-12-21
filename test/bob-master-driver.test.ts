@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { masterSettingsSchema, resolveMasterRequest, type Step } from "../src/bob-master/core.js";
+import { masterSettingsSchema, resolveMasterRequest, speechDestination, type Step } from "../src/bob-master/core.js";
 import { drive, goneOn, standardRoutines, type AskJev } from "../src/bob-master/driver.js";
 import { longestRun, numbersIn, panes, spans, thresholds } from "../src/bob-master/driver-questions.js";
 
@@ -734,6 +734,11 @@ test("with a web page in front, Jev says whether a request is for that website",
   assert.equal(states.length, 3);
   // The same after Bob worked in that browser, and for a request the rules misread as an app to open.
   assert.deepEqual((await ask(cases, [web("phone cases"), onSite], page, shop, undefined, chrome)).steps, inPage(cases));
+  // The generic app decision is insufficient when the site decision excludes the current shop.
+  const unrelated = "find a quiet hotel near the airport";
+  assert.deepEqual((await ask(unrelated, [{ family: "inside", within: 0.95 }, elsewhere], page, shop,
+    [{ kind: "search", site: "google", query: "quiet hotel near the airport" }], chrome)).steps,
+    [{ kind: "browser", target: "https://www.google.com/search?q=quiet+hotel+near+the+airport" }]);
   const third = "open third result here";
   assert.deepEqual((await ask(third, [{ family: "think" }, onSite], page, shop)).steps, inPage(third));
   // Jev does not place it on the website: the search opens on the web, as before.
@@ -965,4 +970,58 @@ test("a follow-up can take results off the page even when Jev selects that page"
   }, undefined, page, [safari, desktop[0]], undefined, undefined, undefined, [], undefined, undefined,
   { front: "Safari", browser: safari.id, site: "shop.example" });
   assert.deepEqual(result, { request: goal, steps });
+});
+
+test("an unfinished command can only bring forward an unambiguous allowed destination", async () => {
+  const edit = { name: "TextEdit", id: "com.apple.TextEdit", active: false };
+  const apps = [...desktop, edit];
+  const first = (text: string) => speechDestination(text, apps, settings);
+  assert.deepEqual(first("In TextEdit , point out"), { kind: "open", target: edit.name });
+  assert.deepEqual(first("On YouTube search for birds"), { kind: "browser", target: "https://www.youtube.com/" });
+  assert.deepEqual(first("In Google Flights search for a trip"), { kind: "browser", target: "https://www.google.com/travel/flights" });
+  assert.deepEqual(first("On AliExpress find a camera"), { kind: "browser", target: "https://www.aliexpress.com/" });
+  assert.equal(first("email my notes to TextEdit"), undefined);
+  assert.equal(first("open Photosynthesis"), undefined);
+  assert.equal(first("Don't open TextEdit"), undefined);
+  assert.equal(first("In Notes write"), undefined);
+  assert.equal(speechDestination("In TextEdit", apps, { ...settings, allowAllApps: false, allowedApps: [] }), undefined);
+  assert.equal(speechDestination("In TextEdit", apps.concat(edit), settings), undefined);
+  const guided = await resolveMasterRequest("In TextEdit , point out the Format menu", settings, [], noModel, undefined, undefined, apps);
+  assert.equal(guided.steps?.[0]?.kind, "guide");
+});
+
+test("a hesitant search on a named site uses only the requested topic for the email", async () => {
+  const app = { id: "com.microsoft.Outlook", name: "Microsoft Outlook", active: true };
+  const request = "Search for on YouTube for videos about wild birds and put the top ten links in a draft email in Microsoft Outlook. Do not send anything.";
+  const result = await resolveMasterRequest(request, settings, [], noModel, undefined, undefined, [app]);
+  assert.equal(result.steps?.[0].target, "https://www.youtube.com/results?search_query=wild+birds");
+  assert.equal(result.steps?.[1].target, app.id);
+});
+
+test("a follow-up in the last browser still needs a matching page", async () => {
+  const browser = { id: "com.apple.Safari", name: "Safari", active: true, browser: true };
+  const earlier = [{ role: "user" as const, text: "find a direct flight to London" },
+    { role: "assistant" as const, text: "Stopped: Could not make a plan." }];
+  const ask = (text: string, site: string, shown: number, outcome = earlier[1].text) => resolveMasterRequest(text, settings, [earlier[0], {role: "assistant", text: outcome}],
+    { rank: noModel.rank, jev: jev({ follows: 0.96, shown }, { family: "think" }),
+      plan: async () => ({ reply: "Which airport?" }) }, undefined, { kind: "browser", target: "https://" + site + "/" },
+    [browser], browser.id, undefined, undefined, [], undefined, undefined, { front: browser.name, browser: browser.id, site });
+  assert.equal((await ask("Why don't you search for the flights", "shop.example", 0.02)).reply, "Which airport?");
+  assert.equal((await ask("Try the same search again", "shop.example", 0.99)).reply, "Which airport?");
+  assert.equal((await ask("Only show direct flights", "air.example", 0.94, "Worked in com.apple.Safari.\nShowing direct flights")).steps?.[0].kind, "operate");
+  const other = await ask("Go to the home of the Kayak and search for it", "booking.kayak.com", 0.9);
+  assert.equal(other.steps?.[0]?.target, "https://www.kayak.com/");
+  assert.equal(other.steps?.[1]?.kind, "operate");
+});
+
+test("writing in a draft continues the goal instead of starting a second empty item", async () => {
+  const app = { id: "com.microsoft.Outlook", name: "Microsoft Outlook", active: true };
+  const earlier = [{ role: "user" as const, text: "Draft an email to Lane about the hiking trip. Do not send." },
+    { role: "assistant" as const, text: "Worked in com.microsoft.Outlook.\nStopped: Which Lane?" }];
+  for (const request of ["Can you write the email for me", "I added the address, just write the message", "Don't send anything, just write the email"]) {
+    const result = await resolveMasterRequest(request, settings, earlier, { ...noModel, jev: jev({ follows: 0.9 }, { family: "think" }) },
+      undefined, undefined, [app], app.id, undefined, undefined, [], undefined, undefined, { front: app.name });
+    assert.deepEqual(result.steps?.map(step => step.kind), ["operate"]);
+    assert.match(result.request!, /hiking trip/);
+  }
 });

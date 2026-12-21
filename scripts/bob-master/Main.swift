@@ -115,6 +115,7 @@ struct StoppedWork {
     private var approval: CheckedContinuation<Bool, Never>?
     // The kinds of action the person allowed for the request in progress, before Bob started on it.
     private var allowedNow: Set<String> = []
+    private var deniedNow: Set<String> = []
     // Bob took its first picture since it opened.
     private var tookFirstPicture = false
     private var voiceSession = UUID()
@@ -198,7 +199,15 @@ struct StoppedWork {
     init(bridge: MasterBridge, bobURL: URL, microphone: VoiceSource = Microphone()) {
         self.bridge = bridge
         self.microphone = microphone
+        #if LIVE_TEST
+        // A live run must never inherit the person's permanent permissions.
+        let suite = "com.joint-bob.master.live-test." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        precondition(defaults.object(forKey: "approvedSteps." + bridge.dataDirectory) == nil)
+        approvals = SavedApprovals(defaults: defaults, directory: bridge.dataDirectory)
+        #else
         approvals = SavedApprovals(defaults: .standard, directory: bridge.dataDirectory)
+        #endif
         self.bobURL = bobURL
     }
 
@@ -305,6 +314,7 @@ struct StoppedWork {
         sentEarly = work
         working = nil
         allowedNow = []
+        deniedNow = Step.intent(in: text).deny
         turn = Task { await handle(text, planned: planned, early: work, carrying: stopped) }
     }
 
@@ -373,13 +383,15 @@ struct StoppedWork {
     }
 
     private func saveTurn(_ entry: MasterTurn) {
+        learning = ""
         let completed = entry.status == "completed" && !lastRun.isEmpty ? lastRun : nil
         Task {
             do {
                 let saved = try await bridge.request(.init(op: "record", steps: completed, turn: entry))
                 historyWarning = ""
                 // What Bob learned from this request, or why it kept nothing of what it worked out.
-                learning = saved.learned.map { "Learned a flow: " + $0 } ?? saved.notLearned.map { "No flow kept: " + $0 } ?? ""
+                let flow = saved.learned.map { "Learned a flow: " + $0 } ?? saved.notLearned.map { "No flow kept: " + $0 }
+                learning = [saved.memory, flow].compactMap { $0 }.joined(separator: " ")
             } catch { historyWarning = "Could not save this turn in Master Bob." }
         }
     }
@@ -440,8 +452,9 @@ struct StoppedWork {
         // The part in progress, so a failure names it.
         var doing: (kind: String, text: String, start: Date)? = ("route", "Reading the request", started)
         var lines: [String] = []
-        // What Bob did while the person was still speaking comes first.
-        func done() -> String { (work.lines + lines).joined(separator: "\n") }
+        // A guidance card and the panel show the same instruction. Opening the app is still in the trace.
+        var guidance = false
+        func done() -> String { ((guidance ? [] : work.lines) + lines).joined(separator: "\n") }
         var privateOutput = false
         // What Bob had done for the work this request carries on.
         var carriedOn: [String] = []
@@ -536,6 +549,7 @@ struct StoppedWork {
             let desktop = self.desktop(response.config)
             if let reply = response.reply { lines.append(reply) }
             var steps = response.steps ?? []
+            guidance = steps.last?.kind == "guide"
             var tested: Interaction.TestRun?
             // The browser a page of this request opened in. Work inside that page goes there, whichever browser the
             // plan expected.
@@ -565,7 +579,9 @@ struct StoppedWork {
             try await prepareAccess(steps)
             // Sending, deleting and buying that the request asks for in its own words get one question, before Bob
             // starts. Nothing of that kind then asks in the middle of the work.
-            let kinds = Step.asked(in: asked)
+            let intent = Step.intent(in: asked)
+            deniedNow.formUnion(intent.deny)
+            let kinds = intent.ask.filter { !deniedNow.contains($0) }
             // A built-in flow sends, deletes and buys nothing, so it starts without the question. Work in a window and
             // a command the person named can do any of the three.
             let commits = steps.contains { ["operate", "exportLinks"].contains($0.kind) || ($0.kind == "menu" && response.flow == nil) }
@@ -640,7 +656,7 @@ struct StoppedWork {
                         if uncounted > 0 { lines.append("The page showed no view count Bob could read for \(uncounted) of the \(chosen.count) links.") }
                         // Links for a web page are kept: the steps that follow open that page and enter them there.
                         if !Step.Browser.supports(step.target) {
-                            let task = Step(kind: "operate", target: step.target, control: nil, value: nil, ifMissing: nil, goal: text)
+                            let task = Step(kind: "operate", target: step.target, control: nil, value: nil, ifMissing: nil, goal: asked)
                             lines.append(try await workInside(task, then: Array(steps[(index + 1)...])).0)
                         }
                     }
@@ -724,7 +740,7 @@ struct StoppedWork {
                     let place = workedIn.map { ["Worked in \($0)."] } ?? []
                     recall(asked, (place + inside + ["Stopped: " + error.localizedDescription]).joined(separator: "\n"))
                 }
-                if let workedIn { lastApp = workedIn }
+                lastApp = workedIn
                 entry.status = "failed"
                 entry.error = String(error.localizedDescription.prefix(2000))
                 if let doing { flow.note(doing.kind, doing.text, detail: entry.error, since: doing.start, failed: true) }
@@ -815,11 +831,15 @@ struct StoppedWork {
     // planner marked as final that has no name to go by.
     private func covered(_ step: Step) -> Bool {
         if let family = step.approvalFamily { return allowedNow.contains(family) }
-        return step.irreversible == true && Step.windowActions.contains(step.kind) && !allowedNow.isEmpty
+        return step.irreversible == true && Step.windowActions.contains(step.kind) && !allowedNow.isEmpty && deniedNow.isEmpty
     }
 
     private func approve(_ step: Step) async -> Bool {
         do { try await checkpoint(false) } catch { return false }
+        if let family = step.approvalFamily, deniedNow.contains(family) {
+            flow.note("step", "Skipped an action you ruled out", detail: step.progress)
+            return false
+        }
         if step.asksFirst && !approvals.contains(step) && !covered(step) {
             if conversation, speakReplies { speak(step.approvalQuestion) }
             askedAt = Date()
@@ -1368,7 +1388,9 @@ struct StoppedWork {
                       detail: String(format: "No new words for %.1f s and the recognizer left it open: ", sinceWords) + heard.text)
             heard.close()
             nextUtterance(continuing: true)
-        } else if sinceWords >= 0.3 {
+        } else if sinceWords >= 0.3, early.steps.isEmpty {
+            // Once the destination is open, startPart handles further instructions. Don't ask the
+            // planner to interpret the evolving text of an email or a query on every short pause.
             planAhead()
         }
     }
@@ -1382,13 +1404,14 @@ struct StoppedWork {
     // person may still be speaking, so their answer is ready when the request ends.
     private func planAhead() {
         let text = heard.text, words = Self.wordsOnly(text)
-        guard conversation, turn == nil, words != probed, !heard.unfinished, !VoiceCommand.asksNothing(text, asked: bobAsked) else { return }
+        guard conversation, turn == nil, words != probed, !heard.unfinished, !ignorable(text) else { return }
         probed = words
+        let work = early
         probe?.cancel()
         let began = Date()
         probe = Task {
             do {
-                let plan = try await quickPlan(text, ahead: true)
+                let plan = try await quickPlan(text, ahead: true, whileSpeaking: work)
                 guard !Task.isCancelled else { return }
                 ahead = (words, (plan, began, Date()))
             } catch is CancellationError {
@@ -1441,11 +1464,19 @@ struct StoppedWork {
     // What the built-in rules make of the words and, when they find nothing to do, whether the words name a command
     // in the menus of the app in front. Neither waits for a model. Ahead of the pause there is a moment to spare,
     // so Jev is asked too when it decides the standard actions.
-    private func quickPlan(_ text: String, ahead: Bool = false) async throws -> MasterResponse {
+    private func quickPlan(_ text: String, ahead: Bool = false, whileSpeaking work: EarlyWork? = nil) async throws -> MasterResponse {
         let (apps, named, open) = await DesktopApp.available(config, text: text, lastApp: lastApp)
         var request = planRequest(text, apps: apps, named: named, open: open)
         request.probe = true
         var plan = try await bridge.request(request)
+        // Bring the named app or site forward while the rest is still being dictated. Never run a partial
+        // query or a menu action, and never use a result from an old or corrected utterance.
+        if let work, work === early, work.steps.isEmpty, !work.failed, work.task == nil, work.asking == nil,
+           !Task.isCancelled, !heard.settled, turn == nil, pending == nil, pauseReason == nil, carried == nil,
+           (Self.wordsOnly(heard.text) + " ").hasPrefix(Self.wordsOnly(text) + " "),
+           let step = plan.destination, ["open", "browser"].contains(step.kind), let settings = plan.config {
+            carryOut([step], config: settings, work: work)
+        }
         // A menu names its commands in a few words.
         if plan.steps?.isEmpty != false, text.split(separator: " ").count <= 8, AXIsProcessTrusted(),
            let front = NSWorkspace.shared.menuBarOwningApplication,
@@ -1558,7 +1589,11 @@ struct StoppedWork {
     }
 
     // Bob's last reply was a question, so a bare yes or no answers it.
-    private var bobAsked: Bool { history.last.map { $0.role == "assistant" && $0.text.contains("?") } ?? false }
+    private func ignorable(_ text: String) -> Bool {
+        guard let last = history.last, last.role == "assistant" else { return VoiceCommand.asksNothing(text) }
+        let failed = last.text.hasPrefix("Stopped:") || last.text.contains("\nStopped:")
+        return VoiceCommand.asksNothing(text, asked: last.text.contains("?"), retry: failed)
+    }
 
     private func submitTurn() {
         finishing?.cancel()
@@ -1582,7 +1617,7 @@ struct StoppedWork {
             return
         }
         // An open line picks up a stray "hey" or "um". It asks for nothing.
-        if conversation && VoiceCommand.asksNothing(text, asked: bobAsked) {
+        if conversation && ignorable(text) {
             flow.note("heard", "Ignored, these words ask for nothing", detail: text, failed: true)
             draft = ""
             return
@@ -2809,6 +2844,32 @@ struct StoppedWork {
             precondition(Step.asked(in: request, language: "en-US").isEmpty, request + " asked before it started")
         }
         precondition(Step.asked(in: "send it", language: "de-DE").isEmpty)
+        for text in ["I added the address but don't send anything until I review it", "No, I said don’t send it",
+                     "Don't send anything, just write the email", "Draft without sending or deleting it",
+                     "Do not pay or submit the order", "Never publish this", "Save a draft, no sending"] {
+            precondition(Step.asked(in: text, language: "en").isEmpty, "Asked for an explicitly forbidden action: " + text)
+        }
+        let refused = Step.intent(in: "Draft without sending it\nThe person then said: Add a closing.", language: "en")
+        precondition(approvals.contains(sending) && refused.deny.contains(sending.approvalFamily!))
+        precondition(Step.asked(in: "Send the note, but do not delete it", language: "en") == ["send"])
+        precondition(Step.asked(in: "Send it\nThe person then said: don't send", language: "en").isEmpty)
+        precondition(Step.asked(in: "Don't send it\nThe person then said: send it now", language: "en") == ["send"])
+        for url in ["https://booking.travel.example/flights", "https://book.air.example/search", "https://bookings.hotel.example/results"] {
+            var filter = inWindow("press", "AXCheckBox · Stops → Nonstop")
+            filter.paying = Step.pays(on: URL(string: url))
+            precondition(!filter.asksFirst, "A search host was treated as checkout")
+            filter.paying = Step.pays(on: URL(string: url + "/payment"))
+            precondition(filter.asksFirst && filter.approvalFamily == "money")
+        }
+        for label in ["AXCheckBox · Stops → Nonstop", "AXButton · Select currency", "AXLink · Result item 0",
+                      "AXButton · Flight → Search", "AXButton · Filters → Clear all", "AXButton · Filter flights"] {
+            precondition(!inWindow("press", label).asksFirst, label)
+        }
+        for label in ["AXButton · Reserve this room", "AXButton · Fare details → Book now", "AXButton · Results → Confirm reservation",
+                      "AXButton · Book now", "AXButton · Confirm reservation", "AXButton · Pay now", "AXButton · Place order"] {
+            precondition(inWindow("press", label).approvalFamily == "money", label)
+        }
+
         let allowing = Step.allowing(["send", "money"], request: "send it and buy one")
         precondition(allowing.asksFirst && allowing.allowedKinds == ["send", "money"] && !allowing.canRememberApproval
                      && allowing.approvalQuestion == "Allow sending and buying or paying for this request?", allowing.approvalQuestion)
@@ -3142,8 +3203,13 @@ struct StoppedWork {
         precondition(watched.block == "Canal walk\nhttps://www.youtube.com/watch?v=abc\n1.2M views · 3 weeks ago")
         // A list of links takes the view counts the page shows, and goes without them where the page shows too few.
         // A ranking by views does not.
+        precondition(Desktop.searchQuery(URL(string: "https://www.youtube.com/results?search_query=wild+birds")!) == "wild birds")
+        precondition(Desktop.searchQuery(URL(string: "https://www.google.com/search?q=C%2B%2B")!) == "C++")
+        precondition(Desktop.searchQuery(URL(string: "https://other.example/path?q=private")!) == nil)
         var results = PageExcerpt()
         results.links = [watched, PageExcerpt.Link(title: "Lock keeper", url: URL(string: "https://www.youtube.com/watch?v=def")!)]
+        precondition(try! results.selected([1], limit: 1).first?.title == "Lock keeper")
+        precondition((try? results.selected([1], limit: 2)) == nil, "A shortage was filled with an unrelated result")
         precondition(try! results.counted(ranked: false, atLeast: 1, lastLook: true).links.count == 1)
         precondition(try! results.counted(ranked: false, atLeast: 2, lastLook: false).links.count == 1, "Bob stopped looking for counts too early")
         precondition(try! results.counted(ranked: false, atLeast: 2, lastLook: true).links.count == 2, "A list without every count was refused")
@@ -3234,6 +3300,8 @@ struct StoppedWork {
         // "Once that's done," leads into the next instruction, so it stays out of the words Bob starts on.
         precondition(TurnText.cuts("Open Safari. Once that's done, go to GitHub")
                      == [.init(said: "Open Safari", next: "Once that's done, go to GitHub")], "A lead-in was taken for the end of an instruction")
+        precondition(VoiceCommand.asksNothing("Do it") && !VoiceCommand.asksNothing("Do it.", retry: true))
+        precondition(VoiceCommand.asksNothing("Yes.", retry: true) && VoiceCommand.asksNothing("No", retry: true))
         precondition(VoiceCommand.asksNothing("Hey.") && VoiceCommand.asksNothing("Um, Bob") && !VoiceCommand.asksNothing("Hey, open Excel"))
         // A yes, a no or a thank-you asks for something only after Bob asked.
         precondition(VoiceCommand.asksNothing("Okay.") && VoiceCommand.asksNothing("Yes, please.") && VoiceCommand.asksNothing("Thank you.")
@@ -3324,6 +3392,10 @@ struct StoppedWork {
             precondition(paged.moved(to: "com.other").site == "mail.example")
         }
         // A field holds the text it was given also when its editor ends the text with a line break of its own.
+        precondition(Desktop.added("It’s ready.\n", to: "First line\n", now: "First line\nIt's ready.\n"))
+        precondition(!Desktop.added("Bring water and lunch.", to: "Trip.", now: "Trip. Bring water"))
+        precondition(!Desktop.added("Bring water", to: "Bring water", now: "Bring water"))
+        precondition(!Desktop.added("Friday", to: "Saturday", now: "Friday"))
         precondition(Desktop.holds("One\nTwo\n", "One\nTwo") && Desktop.holds(" One", "One") && !Desktop.holds("One Two", "One") && !Desktop.holds(nil, "One"))
         // Bob holds whole entries only, counted the way the helper counts them.
         let carried = Desktop.held(["a", String(repeating: "😀", count: 2998), "bcd"], separator: "\n")
