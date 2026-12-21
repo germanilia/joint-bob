@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.391.0 — 2026-12-21
+
+- Added Google Realtime (Gemini Live) as an optional planner and long-term memory model in Settings → Bob Master, and added Google AI Studio API keys in Settings → Secrets. Existing Google accounts with a Gemini or Google API key also appear.
+- Improved structured responses and latency for OpenAI Realtime and Google Realtime planners by keeping a persistent local bridge worker running, reusing live model connections between turns, pre-warming connections at task start, and capping window screenshots before upload.
+- Reduced wasted work inside apps by skipping extra screenshots after verified text entry and checking existing field edits before redrawing.
+- Fixed live voice recognition stability when speech ends or a stream drops, and preserved spoken timing when a phrase stays open.
+- Updated Bob Master settings copy to reflect browser window screenshots and current confirmation rules.
+- Live Gemini Live API calls, Swift self-tests, and Mac automation fixture tests passed; full end-to-end runs in live Mac apps remain to be run.
+
 ## 2.390.2 — 2026-12-21
 
 - Taking ownership of a conversation between twins can continue when a peer that does not own the conversation denies the ownership check. The current owner's approval and queue safety checks still apply.
