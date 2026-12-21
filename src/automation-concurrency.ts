@@ -35,10 +35,22 @@ interface Waiting { requestId: string; automationId: string; start: () => void }
 export class AutomationGate {
   private readonly held = new Map<string, string>();
   private readonly waiting: Waiting[] = [];
+  private paused = false;
 
   constructor(private readonly limits: RunLimits) {}
 
+  /** Paused runs take the normal durable waiting path even when slots are available. */
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (!paused) this.pump();
+  }
+
+  runningRequests(): string[] {
+    return [...this.held.keys()];
+  }
+
   private mayStart(automationId: string): boolean {
+    if (this.paused) return false;
     const global = this.limits.global();
     if (global > 0 && this.held.size >= global) return false;
     const own = this.limits.perAutomation(automationId);

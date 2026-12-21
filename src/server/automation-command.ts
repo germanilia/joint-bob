@@ -66,7 +66,7 @@ function baseEnvironment(): NodeJS.ProcessEnv {
   return env;
 }
 
-const commandTaskIdentity = (projectId: string, requestId: string) => JSON.stringify(["automation", projectId, requestId]);
+export const commandTaskIdentity = (projectId: string, requestId: string) => JSON.stringify(["automation", projectId, requestId]);
 const commandInput = (data: string, id: string) => path.join(data, "automation-inputs", z.string().uuid().parse(id));
 
 export class AutomationCommandInterrupted extends Error {}

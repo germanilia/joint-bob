@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.391.2 — 2026-12-22
+
+- Automatic updates now wait for automation agents to finish, including jobs still starting on AgentCore. Calls that arrive during installation stay queued and resume after the restart or a failed installation.
+
 ## 2.391.1 — 2026-12-21
 
 - Fixed GitHub pull request links being broken when a saved numeric secret matched part of the pull request number.

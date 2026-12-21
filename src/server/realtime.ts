@@ -13,6 +13,7 @@ import { getHarness, refreshHarnessSessions } from "../harnesses.js";
 import { getProject, listProjects, projectVisible } from "../store.js";
 import { activeTurnRecovery, listPendingUpdateRecoveries, saveUpdateRecoveries, type UpdateRecoveryRecord } from "../update-recovery.js";
 import { UpdateRefusalError } from "../updater.js";
+import { automationBlocksUpdate, automationGate } from "./automation-gate.js";
 import { harnessChatConnections, drainHarnessPromptQueue } from "./harness-chat.js";
 import { disposeHarnessSession, harnessSessionBusy, harnessSessions, refreshHarnessTranscripts, sendHarnessStatus, type SharedHarnessSession } from "./harness-sessions.js";
 import { listProjectSessionsWithReviewState } from "./sessions-helpers.js";
@@ -331,6 +332,7 @@ export function prepareForUpdate(): Promise<number> {
 }
 async function performUpdatePreparation(): Promise<number> {
   flags.updatePreparing = true;
+  automationGate.setPaused(true);
   // Open pages get half a second to show that work will resume, counted from now.
   const shown = new Promise((resolve) => setTimeout(resolve, 500));
   let active: Awaited<ReturnType<typeof activeUpdateRecoveries>>;
@@ -339,6 +341,7 @@ async function performUpdatePreparation(): Promise<number> {
     // Asked before anyone is told. A refusal used to tell every open page that the node was
     // restarting and then drop its connection, each time a deployment found the node busy.
     if ((await listPendingUpdateRecoveries()).length) throw new UpdateRefusalError("Interrupted work is still recovering; wait before updating again");
+    if (automationBlocksUpdate()) throw new UpdateRefusalError("An automation is still working. Wait for it to finish before updating.");
     await activeUpdateRecoveries();
     announced = true;
     broadcastUpdatePreparing();
@@ -348,6 +351,7 @@ async function performUpdatePreparation(): Promise<number> {
   } catch (error) {
     flags.updatePreparing = false;
     flags.updatePreparation = null;
+    automationGate.setPaused(false);
     if (announced) for (const client of webSocketServer.clients) client.close(1012, "Update preparation failed; reconnecting");
     throw error;
   }

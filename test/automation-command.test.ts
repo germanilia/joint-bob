@@ -72,6 +72,9 @@ for (const trigger of ["webhook", "schedule"] as const) test(`restart follows th
     await launched.promise;
     if (task) await startCronScheduler(); else await recoverWebhookRuns();
     assert.equal(automationRunOf(db, id)?.status, task ? "queued" : "running");
+    const { automationBlocksUpdate, automationGate } = await import("../src/server/automation-gate.js");
+    assert.ok(automationGate.runningRequests().includes(id));
+    assert.equal(automationBlocksUpdate(), false, "the supervisor has the original command and can report its outcome after restart");
     writeFileSync(path.join(root, "release"), "");
     const result = await command;
     assert.equal(result.exitCode, 0, String(result));

@@ -12,6 +12,7 @@ import { prepareLocalUpdate } from "../src/update-preparation-client.js";
 import { prepareForUpdate } from "../src/server/realtime.js";
 import { harnessSessionKey, harnessSessions, type SharedHarnessSession } from "../src/server/harness-sessions.js";
 import { flags } from "../src/server/state.js";
+import { automationGate } from "../src/server/automation-gate.js";
 import { nativePiSessionFixture } from "./native-pi-session-fixture.js";
 import { completeUpdateRecovery, listPendingUpdateRecoveries, saveUpdateRecoveries } from "../src/update-recovery.js";
 
@@ -31,6 +32,7 @@ afterEach(async () => {
   flags.updateStopping = false;
   flags.updatePreparing = false;
   flags.updatePreparation = null;
+  automationGate.setPaused(false);
   server.emit("close");
 });
 after(async () => { server.close(); await once(server, "close"); });
@@ -183,4 +185,18 @@ test("a stuck agent abort triggers the bounded service restart", async (context)
   assert.equal(flags.updatePreparing, true);
   assert.equal((await listPendingUpdateRecoveries()).length, 1);
   finishAbort();
+});
+
+test("restart preparation refuses a slot still setting up its agent and reopens the gate", async () => {
+  const { ensureWebhookSchema } = await import("../src/webhooks.js");
+  const db = await clusterV2Database();
+  ensureWebhookSchema(db);
+  const entry = { automationId: "task", requestId: randomUUID() };
+  await automationGate.run(entry, async () => {
+    const response = await signedSelfPrepare();
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error, /automation/i);
+    assert.equal(flags.updatePreparing, false);
+  });
+  assert.equal(await automationGate.run({ ...entry, requestId: randomUUID() }, async () => "started"), "started");
 });

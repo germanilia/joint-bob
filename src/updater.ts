@@ -17,6 +17,7 @@ import { getClusterNode } from "./cluster.js";
 import { signClusterRequest } from "./cluster-protocol.js";
 import { clusterV2Database } from "./cluster-v2-store.js";
 import { isActiveUpdateTwin, listTwinUpdateTargets } from "./twin-updates.js";
+import { automationBlocksUpdate, automationGate } from "./server/automation-gate.js";
 import { harnessUpdateStatus } from "./harness-updater.js";
 import { peerFetch } from "./relay/transport.js";
 
@@ -286,6 +287,22 @@ export function reconcileUpdateJobs(): void {
   }
 }
 
+/** The helper can fail independently of this process. Wake waiting jobs if it never restarts us. */
+function pauseAutomationsForInstall(): void {
+  automationGate.setPaused(true);
+  const check = setInterval(() => {
+    try {
+      reconcileUpdateJobs();
+      if (activeUpdateJob()) return;
+      clearInterval(check);
+      automationGate.setPaused(false);
+    } catch (error) {
+      console.warn("Cannot check the installation while automations wait", error);
+    }
+  }, 5_000);
+  check.unref();
+}
+
 /** Spawns the detached helper that downloads, verifies, and swaps the installation. */
 export function installLocalRelease(release: ReleaseInfo, options: { fromFleetRun?: boolean } = {}): UpdateJob {
   if (!selfUpdateSupported()) throw new UpdateRefusalError("Self-update is only available on an installed node, not a development checkout");
@@ -299,7 +316,9 @@ export function installLocalRelease(release: ReleaseInfo, options: { fromFleetRu
   }
   const active = activeUpdateJob();
   if (active) throw new UpdateRefusalError(`An update to ${active.targetVersion} is already ${active.state}`);
+  if (automationBlocksUpdate()) throw new UpdateRefusalError("An automation is still working. Wait for it to finish before updating.");
   const job = insertJob(release.version);
+  pauseAutomationsForInstall();
   const helperEnv = {
     ...process.env,
     JOINT_BOB_DATA_DIR: dataDir,
@@ -579,14 +598,14 @@ let schedulerTicking = false;
  * its failed job kept the machine on 2.368.39 for six hours while the fix for 2.368.39's broken
  * Settings page and nine more releases came out.
  */
-export function scheduledUpdateStep(input: { last: Pick<UpdateJob, "state" | "error" | "updatedAt"> & { targetVersion?: string } | null; now: number; newer: boolean; turnsRecovering: number; teamWorkRunning: number; teamWaitedMs: number; releasePublishedAt?: string | null; currentVersion?: string }): "backoff" | "nothing" | "settle" | "wait" | "install" {
+export function scheduledUpdateStep(input: { last: Pick<UpdateJob, "state" | "error" | "updatedAt"> & { targetVersion?: string } | null; now: number; newer: boolean; turnsRecovering: number; automationBusy?: boolean; teamWorkRunning: number; teamWaitedMs: number; releasePublishedAt?: string | null; currentVersion?: string }): "backoff" | "nothing" | "settle" | "wait" | "install" {
   const { last } = input;
   const refusedBusy = last?.state === "failed" && /still finishing \d+ conversation turn/.test(last.error ?? "");
   const reachedAnyway = Boolean(last?.targetVersion && input.currentVersion && compareVersions(last.targetVersion, input.currentVersion) <= 0);
   if (last?.state === "failed" && !refusedBusy && !reachedAnyway && input.now - Date.parse(last.updatedAt) < AUTO_FAILURE_BACKOFF_MS) return "backoff";
   if (!input.newer) return "nothing";
   if (releaseSettlesIn(input.releasePublishedAt, input.now) > 0) return "settle";
-  if (input.turnsRecovering > 0) return "wait";
+  if (input.turnsRecovering > 0 || input.automationBusy) return "wait";
   return input.teamWorkRunning > 0 && input.teamWaitedMs < TEAM_WORK_MAX_WAIT_MS ? "wait" : "install";
 }
 
@@ -624,7 +643,7 @@ async function scheduledTick(): Promise<void> {
   const teamWorkRunning = newer && !turnsRecovering ? await runningTeamWorkCount() : 0;
   const now = Date.now();
   if (teamWorkRunning) teamWaitStartedAt ??= now; else teamWaitStartedAt = null;
-  const step = scheduledUpdateStep({ last, now, newer, turnsRecovering, teamWorkRunning, teamWaitedMs: teamWaitStartedAt === null ? 0 : now - teamWaitStartedAt, releasePublishedAt: release?.publishedAt, currentVersion: appVersion() });
+  const step = scheduledUpdateStep({ last, now, newer, turnsRecovering, automationBusy: newer && automationBlocksUpdate(), teamWorkRunning, teamWaitedMs: teamWaitStartedAt === null ? 0 : now - teamWaitStartedAt, releasePublishedAt: release?.publishedAt, currentVersion: appVersion() });
   if (step === "install") { teamWaitStartedAt = null; installLocalRelease(release!); }
   else if (step === "settle") {
     // Looks again when this release has settled; a newer one seen then waits its own turn.
