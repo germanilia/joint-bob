@@ -193,7 +193,11 @@ struct PageExcerpt {
         }
         let response = try await bridge.request(.init(op: "selectLinks", text: request, plannerKey: key,
                                                       linkTitles: links.map(\.title), limit: count))
-        return try selected(response.linkIndices, limit: count)
+        let chosen = try selected(response.linkIndices, limit: count)
+        if chosen.isEmpty && count == nil && resultHost == "www.youtube.com", let topic, !topic.isEmpty {
+            return Array(links.prefix(50))
+        }
+        return chosen
     }
 
     static func field(_ text: String) -> String {
@@ -328,7 +332,9 @@ extension Desktop {
                 }
                 if exporting {
                     if excerpt.links.count < (step.limit ?? 1), delay != delays.last { continue }
-                    return ("", try await excerpt.selectLinks(goal: goal, count: step.limit, search: step.pageOrder == true ? url : nil, key: key, bridge: bridge))
+                    return ("", try await excerpt.selectLinks(goal: goal, count: step.limit,
+                                                              search: step.pageOrder == true || Desktop.searchQuery(url) != nil ? url : nil,
+                                                              key: key, bridge: bridge))
                 }
                 let response = try await bridge.request(.init(op: "readPage", text: goal, page: excerpt.lines,
                                                                plannerKey: key, linkTitles: excerpt.links.map(\.title)))

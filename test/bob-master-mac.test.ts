@@ -160,6 +160,10 @@ test("Mac AX workflows on a newly named app with the real CLI, saved route and r
         res.end(JSON.stringify({ message: { content: JSON.stringify({ linkIndices: [2, 1] }) } }));
         return;
       }
+      if (snapshot.links && snapshot.count === undefined && snapshot.request.includes("no matches")) {
+        res.end(JSON.stringify({ message: { content: JSON.stringify({ linkIndices: [] }) } }));
+        return;
+      }
       if (snapshot.links) {
         assert.equal(snapshot.count, 10);
         assert.equal(snapshot.page, undefined);

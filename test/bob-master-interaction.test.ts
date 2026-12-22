@@ -417,6 +417,14 @@ test("a picture, held text and the steps around it reach the planner, and added 
   assert.deepEqual(await decideInteraction(settings, draft, async () => ({ kind: "collect" })), { kind: "collect" });
   const collected = interactionSchema.parse({ ...draft, completed: [{ kind: "collect", label: "Window text", changed: true }] });
   await assert.rejects(decideInteraction(settings, collected, async () => ({ kind: "collect" })), /same text twice/);
+  let collectRetries = 0;
+  assert.deepEqual(await decideInteraction(settings, collected, async (_config, prompt) => {
+    assert.match(prompt, /Bob just collected text into `holding`\. Do not call collect again/);
+    if (collectRetries++ === 0) return { kind: "collect" };
+    assert.match(prompt, /already collected this page into holding/);
+    return { kind: "done", reply: "Collected" };
+  }), { kind: "done", reply: "Collected" });
+  assert.equal(collectRetries, 2);
   // A web page also gives its links with their addresses, as many as the goal asks for. Another window has no such links.
   const page = interactionSchema.parse({ ...draft, site: "www.youtube.com" });
   assert.deepEqual(await decideInteraction(settings, page, async (_config, prompt) => {

@@ -280,6 +280,10 @@ final class PagePart: NSView {
                                                   search: URL(string: "https://www.youtube.com/results?search_query=sea+and+sky")!,
                                                   key: config.plannerKey!, bridge: bridge)
         precondition(relevant.map(\.title) == ["Sea", "Clouds"], "Included an unrelated recommendation or lost page order")
+        let fallback = try await first.selectLinks(goal: "put links in Excel", count: nil,
+                                                  search: URL(string: "https://www.youtube.com/results?search_query=no+matches")!,
+                                                  key: config.plannerKey!, bridge: bridge)
+        precondition(fallback.map(\.title) == ["Forest", "Sea", "Clouds"], "YouTube search fallback dropped video results")
         var videos = PageExcerpt(resultHost: "www.youtube.com", collectViews: true)
         videos.append("Forest", address: "https://www.youtube.com/watch?v=abc&list=related")
         videos.append("1,201 views", address: nil)

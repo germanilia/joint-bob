@@ -54,7 +54,7 @@ function setupPayload(model: string) {
       model: "models/" + model,
       generationConfig: { responseModalities: ["AUDIO"] },
       systemInstruction: {
-        parts: [{ text: "Call the single tool named in the user prompt with the requested structured answer. Never speak or produce audio." }],
+        parts: [{ text: "You are a structured JSON backend. For every user message, always call the single tool named in the user prompt with the requested structured answer. Never reply with speech or audio alone." }],
       },
       tools: geminiLiveTools(),
     },
@@ -157,6 +157,7 @@ export async function googleRealtimeAnswer(
     },
   };
   let text = "";
+  let nudged = false;
   let abortListener: (() => void) | undefined;
   let receiveListener: ((data: Buffer) => void) | undefined;
   let closeListener: ((code: number, reason: Buffer) => void) | undefined;
@@ -181,6 +182,23 @@ export async function googleRealtimeAnswer(
         if (!part.thought && typeof part.text === "string") text += part.text;
       }
       if (msg.serverContent?.turnComplete) {
+        if (text.trim()) {
+          try {
+            const parsed = output.read(text);
+            if (parsed !== undefined) { resolve(normalizeStructuredArgs(parsed, schema)); return; }
+          } catch (error) { reject(error); return; }
+        }
+        if (!nudged && socket.readyState === WebSocket.OPEN) {
+          nudged = true;
+          text = "";
+          socket.send(JSON.stringify({
+            clientContent: {
+              turns: [{ role: "user", parts: [{ text: `Do not speak. Call ${toolName} once now with the structured JSON result.` }] }],
+              turnComplete: true,
+            },
+          }));
+          return;
+        }
         try { resolve(normalizeStructuredArgs(output.finish(text), schema)); }
         catch (error) { reject(error); }
       }

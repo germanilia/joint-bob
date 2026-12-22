@@ -58,6 +58,22 @@ test("a typed decision provider must identify a single workflow and can abstain"
   } finally { server.closeAllConnections(); server.close(); await once(server, "close"); }
 });
 
+test("matchingLinks falls back to >= 0.5 when no title reaches 0.85, excluding low scores", async () => {
+  const server = createServer(async (request, response) => {
+    const body = await input(request);
+    const scores: Record<string, number> = { option0: 0.62, option1: 0.31, option2: 0.74 };
+    const answers = Object.fromEntries(Object.keys(body.questions as Record<string, unknown>).map(key => [key, { noul: scores[key] }]));
+    response.end(JSON.stringify({ answers }));
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const config = { provider: "laya", endpoint: `http://127.0.0.1:${address.port}` } as const;
+  try {
+    assert.deepEqual(await matchingLinks(config, "skydive houses", ["Tiny house", "Menu", "Cliff house"], 5), [0, 2]);
+  } finally { server.closeAllConnections(); server.close(); await once(server, "close"); }
+});
+
 test("desktop decisions consume complete streamed JSON objects without waiting for the provider to close", async () => {
   const server = createServer(async (request, response) => {
     const body = await input(request);
@@ -186,6 +202,7 @@ test("Realtime WebSocket uses text only, accepts split deltas and stops on cance
       if (input.content[0].text === "drop") return client.terminate();
       if (input.content[0].text === "broke") return client.send(JSON.stringify({ type: "error", error: { type: "insufficient_quota", code: "credit_balance_exhausted" } }));
       if (input.content[0].text === "refused") return client.send(JSON.stringify({ type: "error", error: { type: "invalid_request_error" } }));
+      if (input.content[0].text === "detail") return client.send(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "Unknown parameter: 'response.tools[0].strict'." } }));
       assert.equal(input.content[0].text, "hello");
       for (const delta of ['{"reply":"re', 'ady"}']) client.send(JSON.stringify({ type: "response.function_call_arguments.delta", delta }));
     });
@@ -198,6 +215,7 @@ test("Realtime WebSocket uses text only, accepts split deltas and stops on cance
     // An account without credit is named as the cause. Any other refusal points at the secret and the model.
     await assert.rejects(realtimeAnswer(new WebSocket(url), "broke", AbortSignal.timeout(2000)), /no credits left/);
     await assert.rejects(realtimeAnswer(new WebSocket(url), "refused", AbortSignal.timeout(2000)), /rejected the request/);
+    await assert.rejects(realtimeAnswer(new WebSocket(url), "detail", AbortSignal.timeout(2000)), /rejected the request \(Unknown parameter: 'response\.tools\[0\]\.strict'\.\)/);
   } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
 });
 
@@ -274,20 +292,21 @@ test("Realtime text waits for an object and ignores an incomplete quoted JSON pr
   assert.deepEqual(output.finish(JSON.stringify('{"reply":"ready"}')), { reply: "ready" });
 });
 
-test("OpenAI Realtime uses strict typed schemas, preserves memory null values, and reuses the socket after response.done", async () => {
+test("OpenAI Realtime uses typed schemas without strict, preserves memory null values, and reuses the socket after response.done", async () => {
   const { WebSocket, WebSocketServer } = await import("ws");
   const { realtimeAnswer } = await import("../src/bob-master/realtime.js");
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await once(server, "listening");
   const address = server.address();
   assert(address && typeof address !== "string");
-  const seen: { strict?: boolean; tool?: string; count: number } = { count: 0 };
+  const seen: { hasStrict?: boolean; hasKind?: boolean; tool?: string; count: number } = { count: 0 };
   server.on("connection", client => {
     client.send(JSON.stringify({ type: "session.created" }));
     client.on("message", data => {
       const { response } = JSON.parse(data.toString());
       seen.count++;
-      seen.strict = response.tools[0].strict;
+      seen.hasStrict = "strict" in response.tools[0];
+      seen.hasKind = Boolean(response.tools[0].parameters?.properties?.kind);
       seen.tool = response.tools[0].name;
       const text = response.input[0].content[0].text;
       if (text === "interact") {
@@ -317,7 +336,8 @@ test("OpenAI Realtime uses strict typed schemas, preserves memory null values, a
     assert.deepEqual(first, { kind: "press", index: 1, irreversible: false });
     await ready;
     assert.equal(reused, socket);
-    assert.equal(seen.strict, true);
+    assert.equal(seen.hasStrict, false);
+    assert.equal(seen.hasKind, true);
     const memory = await realtimeAnswer(reused!, "memory", AbortSignal.timeout(2000), undefined, undefined, Promise.resolve(), "memory");
     assert.deepEqual(memory, { changes: [{ key: "email-app", value: null }] });
     assert.equal(seen.count, 2);
@@ -377,5 +397,55 @@ test("Google Realtime uses header auth, AUDIO modality, inlineData images, and t
     await assert.rejects(googleRealtimeAnswer(makeSocket(), "gemini-4-live", "drop", AbortSignal.timeout(2000)), /disconnected/);
     await assert.rejects(googleRealtimeAnswer(makeSocket(), "gemini-4-live", "quota", AbortSignal.timeout(2000)), /quota or billing/i);
     assert.ok(headersSeen.every(key => key === "synthetic-key"));
+  } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
+});
+
+test("Google Realtime nudges once on the same socket after an audio-only turn without a tool call", async () => {
+  const { WebSocket, WebSocketServer } = await import("ws");
+  const { googleRealtimeAnswer } = await import("../src/bob-master/google-realtime.js");
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const url = "ws://127.0.0.1:" + address.port;
+  let connections = 0;
+  server.on("connection", client => {
+    connections++;
+    let mode = "";
+    let turn = 0;
+    client.on("message", data => {
+      const msg = JSON.parse(data.toString());
+      if (msg.setup) {
+        assert.match(msg.setup.systemInstruction.parts[0].text, /structured JSON backend/);
+        client.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      turn++;
+      const text = msg.clientContent.turns[0].parts[0].text as string;
+      if (turn === 1) {
+        mode = text.includes("recover") ? "recover" : "fail";
+        client.send(JSON.stringify({ serverContent: { turnComplete: true } }));
+        return;
+      }
+      assert.equal(turn, 2);
+      assert.match(text, /Call submit_json once now/);
+      if (mode === "recover") {
+        client.send(JSON.stringify({ toolCall: { functionCalls: [{ name: "submit_json", args: { json: '{"steps":[],"reply":"ok"}' } }] } }));
+      } else {
+        client.send(JSON.stringify({ serverContent: { turnComplete: true } }));
+      }
+    });
+  });
+  try {
+    const makeSocket = () => new WebSocket(url, { headers: { "x-goog-api-key": "synthetic-key" } });
+    assert.deepEqual(
+      await googleRealtimeAnswer(makeSocket(), "gemini-4-live", "recover", AbortSignal.timeout(2000), undefined, undefined, undefined, "plan"),
+      { steps: [], reply: "ok" },
+    );
+    await assert.rejects(
+      googleRealtimeAnswer(makeSocket(), "gemini-4-live", "fail", AbortSignal.timeout(2000), undefined, undefined, undefined, "plan"),
+      /complete action/,
+    );
+    assert.equal(connections, 2);
   } finally { for (const client of server.clients) client.terminate(); server.close(); await once(server, "close"); }
 });

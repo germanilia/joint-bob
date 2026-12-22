@@ -14,10 +14,10 @@ function strictObject(properties: Record<string, unknown>, required = Object.key
   return { type: "object", properties, required, additionalProperties: false };
 }
 
-const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Record<string, unknown>; strict: boolean }> = {
+// OpenAI /v1/realtime rejects tools[].strict ("Unknown parameter: 'response.tools[0].strict'."), so keep typed parameters without strict.
+const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Record<string, unknown> }> = {
   interact: {
     description: "Return one next desktop interaction action, report, done, blocked, wait, look, collect, find, or continue.",
-    strict: true,
     parameters: strictObject({
       kind: { type: "string", enum: interactKinds },
       index: { type: ["integer", "null"] },
@@ -34,7 +34,6 @@ const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Re
   },
   guide: {
     description: "Return one short read-only on-screen guidance instruction.",
-    strict: true,
     parameters: strictObject({
       kind: { type: "string", enum: ["guide"] },
       reply: { type: "string" },
@@ -43,7 +42,6 @@ const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Re
   },
   plan: {
     description: "Return either steps to execute or a reply string.",
-    strict: false,
     parameters: {
       type: "object",
       properties: {
@@ -55,7 +53,6 @@ const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Re
   },
   memory: {
     description: "Return long-term memory changes.",
-    strict: true,
     parameters: strictObject({
       changes: {
         type: "array",
@@ -68,7 +65,6 @@ const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Re
   },
   learn: {
     description: "Describe a reusable workflow learned from a completed run, or skip.",
-    strict: false,
     parameters: {
       type: "object",
       properties: {
@@ -82,14 +78,12 @@ const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Re
   },
   selectLinks: {
     description: "Return matching zero-based link indices.",
-    strict: true,
     parameters: strictObject({
       linkIndices: { type: "array", items: { type: "integer" } },
     }),
   },
   readPage: {
     description: "Return a page answer and optional matching linkIndices.",
-    strict: true,
     parameters: strictObject({
       reply: { type: "string" },
       linkIndices: { type: ["array", "null"], items: { type: "integer" } },
@@ -97,7 +91,6 @@ const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Re
   },
   export: {
     description: "Return the verbatim search query and optional quantity phrase, or null fields if ambiguous.",
-    strict: true,
     parameters: strictObject({
       query: { type: ["string", "null"] },
       quantity: { type: ["string", "null"] },
@@ -105,7 +98,6 @@ const openAiSchemas: Record<PlannerSchema, { description: string; parameters: Re
   },
   reply: {
     description: "Return the requested reply object.",
-    strict: true,
     parameters: strictObject({
       reply: { type: "string" },
     }),
@@ -127,7 +119,6 @@ export function openAiToolFor(schema?: PlannerSchema) {
     name: "submit_response",
     description: spec.description,
     parameters: spec.parameters,
-    strict: spec.strict,
   };
 }
 

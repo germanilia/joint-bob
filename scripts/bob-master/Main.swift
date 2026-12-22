@@ -50,6 +50,8 @@ struct StoppedWork {
     let remaining: [Step]
     // The words that stopped it asked for nothing, so it goes on as it was.
     var resumes = false
+    // Follow-up words queued while the app work was running, kept across an interruption.
+    var queued = ""
 
     // What words said during the work do to it once they are complete: "no" or "wait" leave it stopped, a sound that
     // asks for nothing lets it go on, and anything else is added to it.
@@ -1338,7 +1340,10 @@ struct StoppedWork {
         if acted && addsOn && !goesOn { return }
         let earlier = goesOn || Self.sentenceWentOn(acted: acted, restarts: restarts, addsOn: addsOn, sinceSent: sinceSent) ? sentText : ""
         // Work inside an app is stopped, not dropped: these words say what becomes of it once they are complete.
-        let stopped = earlier.isEmpty ? working : nil
+        var stopped = earlier.isEmpty ? working : nil
+        if earlier.isEmpty, !later.isEmpty, let existing = stopped?.queued {
+            stopped?.queued = TurnText.join([existing, later])
+        }
         flow.note("heard", !earlier.isEmpty ? "More words came, so the request starts again"
                   : stopped == nil ? "New words replaced this request" : "New words stopped the work inside the app", detail: words)
         if earlier.isEmpty, stopped == nil { recallStopped("the person spoke again.") }
@@ -1668,6 +1673,10 @@ struct StoppedWork {
             draft = ""
             guard goesOn else { return }
             stopped.resumes = true
+            if !stopped.queued.isEmpty {
+                later = TurnText.join([stopped.queued, later])
+                stopped.queued = ""
+            }
             carried = stopped
             draft = stopped.request
             send()
@@ -1679,16 +1688,20 @@ struct StoppedWork {
             draft = ""
             return
         }
-        draft = text
+        let combined = turn == nil ? TurnText.join([carried?.queued ?? "", text]) : text
+        if turn == nil { carried?.queued = "" }
+        draft = combined
         if reviewingVoice {
             reviewTranscript()
         } else if turn != nil, pending != nil || pauseReason != nil {
             // The task in progress waits for an answer. These words replace it, and work inside an app goes on with them.
             let stopped = working
+            let queued = later
             flow.note("heard", stopped == nil ? "A new request replaced this one while it waited" : "New words stopped the work inside the app", detail: text)
             if stopped == nil { recallStopped("the person asked for something else while Bob waited for an answer.") }
             interrupt()
             carried = stopped
+            draft = TurnText.join([queued, text])
             flow.note("heard", "Said while Bob waited for an answer", detail: text)
             send()
         } else if turn != nil {
@@ -1696,7 +1709,7 @@ struct StoppedWork {
             flow.note("heard", "Kept until the running action finishes", detail: text)
             later = TurnText.join([later, text])
         } else {
-            let ready = planned(text)
+            let ready = planned(combined)
             send(planned: ready)
             // The recognizer closes a phrase at a pause in the middle of a sentence too. What is harmless to repeat
             // runs again as a whole when the sentence goes on after all.
@@ -1751,6 +1764,35 @@ struct StoppedWork {
                 nextUtterance()
             }
         }
+    }
+
+    fileprivate static func verifyQueuedFollowUp() {
+        let model = MasterModel(bridge: MasterBridge(node: "/bin/sh", script: "/usr/bin/true", dataDirectory: ""),
+                                bobURL: URL(string: "http://localhost")!)
+        func seed() {
+            model.conversation = true
+            model.acted = true
+            model.restarts = false
+            model.sinceSent = 10
+            model.turn = Task { try? await Task.sleep(for: .seconds(5)) }
+            model.working = StoppedWork(request: "search YouTube", app: "com.google.Chrome", did: [], remaining: [])
+            model.later = "put them into Excel"
+        }
+        seed()
+        model.startTurn("with all the links")
+        precondition(model.carried?.queued == "put them into Excel" && model.later.isEmpty, "Queued follow-up speech was lost on interruption")
+        model.hear("with all the links.", final: true)
+        model.submitTurn()
+        precondition(model.draft == "put them into Excel with all the links." && model.carried == nil,
+                     "Queued follow-up speech was not combined: " + model.draft)
+        model.kill()
+        seed()
+        model.startTurn("no")
+        precondition(model.carried?.queued == "put them into Excel")
+        model.hear("no.", final: true)
+        model.submitTurn()
+        precondition(model.carried == nil && model.later.isEmpty && model.draft.isEmpty, "Saying no did not drop queued follow-up speech")
+        model.kill()
     }
 
     func acceptSpeech(_ text: String) {
@@ -2719,6 +2761,7 @@ struct StoppedWork {
         precondition(labels.contains { $0.text.localizedCaseInsensitiveContains("Search") && $0.frame.midY < 120 },
                      "Did not locate the search label in the synthetic image")
         precondition(!labels.contains { $0.text.localizedCaseInsensitiveContains("Password") })
+        MasterModel.verifyQueuedFollowUp()
         print("On-device window text checks passed")
         print("Voice overlay checks passed")
     }

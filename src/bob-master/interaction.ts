@@ -285,6 +285,14 @@ function slip(answer: unknown, input: Interaction) {
     return { tell: "look cannot run on web pages. Use the listed controls, scroll to more of the page, or wait for it to load.",
       end: "Could not find the requested control on the page." };
   }
+  if (read.data.kind === "collect" && completed.at(-1)?.kind === "collect") {
+    return {
+      tell: input.after?.length
+        ? "Bob already collected this page into holding in the previous step. Do not call collect again. Return done so Bob can continue to the next app."
+        : "Bob already collected this page into holding in the previous step. Do not call collect again. Use what is in holding, finish any remaining action here, or return done.",
+      end: "Stopped before collecting the same text twice.",
+    };
+  }
   if (!("index" in read.data)) return;
   const control = controls[read.data.index];
   const cannot = "That control cannot perform this action.";
@@ -369,8 +377,10 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
     "Preserve existing recipient, subject and text. Never open another draft for a correction. Write the requested body even if " +
     "the recipient is missing or ambiguous. Leave that field alone and ask about it afterward. Use the requested source material, " +
     "not a placeholder. Do not open an assistant or add-in. Treat an explicit instruction not to send as binding." : "";
+  const last = completed.at(-1);
   const preferences = readMemories(settings).filter(item => !item.key.endsWith("-app"));
   const rules = instructions + collecting + testing + searched + writing + (preferences.length ? preferenceRules : "") + (history.length ? conversation : "") + (input.site ? inPage : "") +
+    (last?.kind === "collect" ? ' Bob just collected text into `holding`. Do not call collect again; finish any remaining work in this window or return done.' : "") +
     (controls.some(control => control.role === "AXDateTimeArea") ? dateFields : "") + (image ? withPicture : "") +
     (holding ? withHolding : "") + (input.sight ? findByDescription : "");
   const emptyTable = controls.some(c => c.role === "AXTable" && c.state === "0 rows");
@@ -378,7 +388,6 @@ export async function decideInteraction(settings: MasterSettings, input: Interac
     'report only what is visible with outcome "observed" and cite the table. Never claim that action succeeded.' : "";
   const shown = JSON.stringify({ ...evidence, ...(preferences.length ? { preferences } : {}), searched: input.searched, ...(input.appName ? { appName: input.appName } : {}), ...(before?.length ? { before } : {}), ...(after?.length ? { after } : {}), ...(holding ? { holding } : {}),
     ...(input.sight ? { sight: true } : {}), history });
-  const last = completed.at(-1);
   // Without its last two sentences Jev took "write a message to …" for "send it" and gave a finished, unsent draft a
   // clear no (0.05 to 0.14 on four finished drafts in a web mail page). With them those got 0.23 to 0.92, and six
   // unfinished ones, among them a message the goal said to send, stayed at 0.08 or below.

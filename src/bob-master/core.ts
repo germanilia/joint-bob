@@ -1554,6 +1554,17 @@ export async function resolveMasterRequest(
       return workflowPlan(flow, run[2]);
     }
   }
+  // The sheet can finish saving as the next phrase arrives. Reuse only a table export from the current page.
+  if (priorRequest && outcome?.role === "assistant" && lastBrowser && /\b(?:spreadsheet|workbook|sheet)\b/i.test(priorRequest)
+      && (outcome.text.startsWith("Stopped before it finished:") || outcome.text.includes("links in Downloads as "))
+      && /^(?:(?:and|also|with|include|add|show|the|their|links?|urls?|titles?) )*(?:views|view (?:counts?|counters?))(?: as well| too)?[.!]?$/i.test(text)) {
+    const combined = spokenCommand(priorRequest) + " " + text;
+    const sheet = resultExport(combined, destinations, lastBrowser);
+    const step = sheet?.steps?.[0];
+    if (sheet?.steps?.length === 1 && step?.kind === "exportLinks" && step.includeViews) {
+      return via("Add view counts to the previous spreadsheet", { request: combined, steps: [step] });
+    }
+  }
   const collection = resultExport(text, destinations, lastBrowser ?? prior);
   // Results that go to a kind of app the request does not name, such as "the email", to one of several apps its
   // words could mean, such as "a new mail in Outlook", or into a web page, such as a new message on a mail website:

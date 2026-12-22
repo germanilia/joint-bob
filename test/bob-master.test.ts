@@ -573,3 +573,17 @@ test("search boundaries preserve the topic and keep quantities out of the URL", 
     assert.equal(output.limit, limit, text);
   }
 });
+
+test("a column added during a spreadsheet export keeps the page, size and destination", async () => {
+  const shown = { kind: "browser", browser: "safari", target: "https://www.youtube.com/results?search_query=boats" } as const;
+  const excel = { id: "com.microsoft.Excel", name: "Microsoft Excel", active: true };
+  const request = "And I want you to take the top 10 videos and put them into an Excel spreadsheet";
+  for (const words of ["With links and view counters", "And also the view counter."]) {
+    const result = await resolveMasterRequest(words, withModels, [
+      { role: "user", text: request }, { role: "assistant", text: "Stopped before it finished: the person spoke again." },
+    ], noModels, undefined, shown, [excel]);
+    assert.equal(result.steps?.length, 1);
+    const step = result.steps![0];
+    assert.ok(step.kind === "exportLinks" && step.target === excel.id && step.limit === 10 && step.includeViews && !step.rankByViews);
+  }
+});

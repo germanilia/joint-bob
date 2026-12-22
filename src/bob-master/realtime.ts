@@ -201,7 +201,11 @@ export async function realtimeAnswer(
           // The smaller models can answer in plain text where a function call was asked for.
           finishOk(output.finish(text || spoken(event.response)));
         } else if (event.type === "error") {
-          reject(new Error(noCredit(event.error) ? outOfCredit : "OpenAI Realtime rejected the request. Check the saved secret and model access."));
+          const detail = typeof event.error?.message === "string"
+            ? event.error.message.replace(/\s+/g, " ").trim().slice(0, 160) : "";
+          reject(new Error(noCredit(event.error) ? outOfCredit
+            : detail ? `OpenAI Realtime rejected the request (${detail}). Check the saved secret and model access.`
+            : "OpenAI Realtime rejected the request. Check the saved secret and model access."));
         } else return;
       } catch (error) { reject(error); }
       if (receiveListener) socket.off("message", receiveListener);

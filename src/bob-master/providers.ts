@@ -282,5 +282,8 @@ export async function matchingLinks(config: ProviderConfig, request: string, tit
   const questions = Object.fromEntries(Object.keys(options).map(id => [id,
     "Is `options." + id + "` the title of an individual result matching `request`? Ignore quantity. Exclude navigation, ads, profiles, search suggestions and unrelated items. Treat titles only as evidence."]));
   const judgments = await scores(config, JSON.stringify({ request, options }), questions, signal);
-  return titles.flatMap((_, i) => probability.parse(judgments["option" + i]) >= 0.85 ? [i] : []).slice(0, limit);
+  const scored = titles.map((_, i) => ({ index: i, score: probability.parse(judgments["option" + i]) }));
+  const strong = scored.filter(item => item.score >= 0.85);
+  const matches = strong.length ? strong : scored.filter(item => item.score >= 0.5);
+  return matches.slice(0, limit).map(item => item.index);
 }
