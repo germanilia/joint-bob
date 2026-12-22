@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.393.1 — 2026-12-22
+
+- Bob Master retries a stalled OpenAI Realtime plan once after eight seconds. Cancelling the request stops the retry.
+- When you name a browser and a search site, Bob Master can open the site while you continue speaking. It waits for the full request before submitting the search.
+
 ## 2.393.0 — 2026-12-22
 
 - AI-DLC automations are no longer tied to GitHub. Choose the code host (GitHub, GitLab or Other) and, separately, the task tool (GitHub Issues, GitLab Issues, Jira, Trello, Linear or Other) in the wizard’s new first step.
