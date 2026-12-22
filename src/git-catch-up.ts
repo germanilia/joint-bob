@@ -40,8 +40,21 @@ async function run(cwd: string, env: NodeJS.ProcessEnv, args: string[], input?: 
   }
 }
 
+const fetches = new Map<string, Promise<unknown>>();
+
+/** Worktree creation and project sync update the same remote refs. Each fetch keeps its own credentials and refspec. */
+export async function serializeGitFetch<T>(cwd: string, fetch: () => Promise<T>): Promise<T> {
+  const root = await fs.realpath(cwd);
+  const previous = fetches.get(root);
+  const pending = previous ? previous.then(fetch, fetch) : fetch();
+  fetches.set(root, pending);
+  try { return await pending; }
+  finally { if (fetches.get(root) === pending) fetches.delete(root); }
+}
+
 async function git(cwd: string, env: NodeJS.ProcessEnv, args: string[], input?: string): Promise<string> {
-  const result = await run(cwd, env, args, input);
+  const executeGit = () => run(cwd, env, args, input);
+  const result = args[0] === "fetch" ? await serializeGitFetch(cwd, executeGit) : await executeGit();
   if (result.code !== 0) throw new Error(`git ${args[0]} failed: ${result.stderr.trim()}`);
   return result.stdout;
 }

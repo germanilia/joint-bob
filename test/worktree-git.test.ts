@@ -7,6 +7,7 @@ import test from "node:test";
 import { createProjectWorktree, WORKTREE_META_DIR, worktreeChanges } from "../src/project-worktrees.ts";
 import { openWorktreePullRequest } from "../src/server/github-pull-request.ts";
 import type { ProjectRecord } from "../src/types.ts";
+import { catchUpGitHead } from "../src/git-catch-up.ts";
 import { exportWorktreeCommit, rebaseWorktreeChanges } from "../src/worktree-git.ts";
 
 const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
@@ -47,6 +48,41 @@ async function push(clone: string, file: string, content: string, message: strin
   git(clone, "push", "-q", "origin", "main");
   return git(clone, "rev-parse", "HEAD");
 }
+
+test("concurrent automation worktrees and project catch-up serialize fetches of the same origin", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "jb-fetch-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const worktrees = path.join(root, "worktrees");
+  const project = { id: "fetch", name: "Fetch", path: path.join(root, "project"), workspaceId: "personal" } as ProjectRecord;
+  await mkdir(project.path);
+  git(project.path, "init", "-q", "-b", "main");
+  await writeFile(path.join(project.path, "app.txt"), "new main\n");
+  git(project.path, "add", "app.txt");
+  git(project.path, "commit", "-qm", "initial");
+  git(project.path, "remote", "add", "origin", project.path);
+  git(project.path, "config", "branch.main.remote", "origin");
+  git(project.path, "config", "branch.main.merge", "refs/heads/main");
+  const main = git(project.path, "rev-parse", "HEAD");
+  const upload = path.join(root, "upload");
+  await writeFile(upload, `#!/bin/sh
+lock="$0.lock"
+mkdir "$lock" || exit 1
+trap 'rmdir "$lock"' EXIT
+sleep 0.3
+git upload-pack "$@"
+`, { mode: 0o755 });
+  git(project.path, "config", "remote.origin.uploadpack", `'${upload}'`);
+
+  const [first, second] = await Promise.all([
+    createProjectWorktree(project, { name: "PR", originMain: true }, worktrees),
+    createProjectWorktree(project, { name: "Alert", originMain: true }, worktrees),
+    catchUpGitHead(project.path, {}),
+  ]);
+  for (const tree of [first, second]) {
+    assert.equal((await worktreeChanges(project.id, tree.id, worktrees)).gitBase, main);
+    assert.equal(await readFile(path.join(tree.path, "app.txt"), "utf8"), "new main\n");
+  }
+});
 
 test("local-finish worktrees include unpublished main commits but exclude dirty project files", async (t) => {
   const { project, worktrees } = await repositories(t);

@@ -5,7 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { runtimeExec } from "./account-runtime.js";
 import { execFile, spawn } from "./subprocess.js";
-import { filesDifferingFromCommit, refreshCheckoutFiles } from "./git-catch-up.js";
+import { filesDifferingFromCommit, refreshCheckoutFiles, serializeGitFetch } from "./git-catch-up.js";
 import { assertOpContained } from "./merge-journal.js";
 
 /* A worktree's history lives in its project's repository, never in the worktree: the worktree
@@ -39,7 +39,7 @@ export interface MergedWorktreeBase {
 
 /** git in the project's repository, as the account that owns it, never prompting. Exit statuses come back; a kill or timeout throws. */
 function projectGit(cwd: string, env: NodeJS.ProcessEnv): Git {
-  return async (args, options = {}) => {
+  const run: Git = async (args, options = {}) => {
     const launch = runtimeExec("git", ["-C", cwd, ...args], { ...process.env, ...env, ...options.env, GIT_TERMINAL_PROMPT: "0" });
     const pending = execute(launch.command, launch.args, { env: launch.env, encoding: "buffer", timeout: options.timeout ?? GIT_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES });
     pending.child.stdin?.on("error", () => undefined);
@@ -53,6 +53,9 @@ function projectGit(cwd: string, env: NodeJS.ProcessEnv): Git {
       throw new Error(`git ${args[0]} failed: ${failure.stderr?.toString().trim() || failure.message}`);
     }
   };
+  return (args, options) => args[0] === "fetch"
+    ? serializeGitFetch(cwd, () => run(args, options))
+    : run(args, options);
 }
 
 async function output(git: Git, args: string[], options?: Parameters<Git>[1]): Promise<string> {
