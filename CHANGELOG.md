@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.391.4 — 2026-12-22
+
+- Fixed OpenAI Realtime rejecting Bob Master requests and made provider errors visible during connection tests.
+- Bob Master can add view counts in a new spreadsheet when you ask while the first one is saving. It keeps the destination and requested number of links.
+- Bob Master keeps queued speech when you resume an interrupted task and can recover when the planner tries to collect the same text twice.
+- Improved search result selection for spoken requests and added one retry when Gemini Live responds with audio alone.
+
 ## 2.391.3 — 2026-12-22
 
 - Bob Auto now scores a newly released Claude model like the newest earlier release of the same family until it has its own scores. Before, a new release could move most Claude turns to the most expensive model.
