@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.393.3 — 2026-12-22
+
+- Stopping a cancelled AgentCore run no longer leaves the worker waiting indefinitely if its connection closes before the process reports an exit. Temporary disconnections still reconnect.
+
 ## 2.393.2 — 2026-12-22
 
 - Automation worktrees and project sync now take turns fetching from the same repository. Different repositories can still fetch in parallel.

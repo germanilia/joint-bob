@@ -374,7 +374,12 @@ export class ExecutorLink {
     this.closed = true;
     try { if (!this.failure) this.send({ t: "bye" }); } catch { /* already failed */ }
     for (const { socket } of this.tunnels.values()) socket.destroy();
-    setTimeout(() => this.ws?.close(), 500).unref();
+    setTimeout(() => {
+      this.ws?.close();
+      // No reconnect follows a deliberate close. Release any waiting stop without inventing an exit code.
+      for (const child of this.children.values()) child.finish(null, null);
+      this.children.clear();
+    }, 500).unref();
   }
 }
 

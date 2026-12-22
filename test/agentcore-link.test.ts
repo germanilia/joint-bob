@@ -94,6 +94,36 @@ test("a run whose connection cannot be restored is cancelled after a few attempt
   } finally { link.close(); executor.stop(); }
 });
 
+test("closing a cancelled AgentCore run releases the stop waiting for a missing exit frame", { timeout: 4000 }, async () => {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const { port } = server.address() as net.AddressInfo;
+  const link = new ExecutorLink("cancel", directTarget(`ws://127.0.0.1:${port}`));
+  try {
+    const requested = new Promise<void>(resolve => server.once("connection", socket => {
+      socket.on("message", raw => {
+        const { t } = JSON.parse(String(raw));
+        if (t === "hello") socket.send(JSON.stringify({ t: "ready", recv: 0 }));
+        if (t === "kill") resolve();
+        if (t === "bye") socket.close();
+      });
+    }));
+    await link.connect();
+    const child = link.spawn("agent", [], { cwd: os.tmpdir(), prepare: noPrepare() });
+    const closed = once(child, "close");
+    const stopping = child.stop();
+    await requested;
+    link.close();
+    await stopping;
+    assert.deepEqual(await closed, [null, null]);
+    await child.stop();
+  } finally {
+    link.close();
+    for (const socket of server.clients) socket.terminate();
+    server.close();
+  }
+});
+
 test("an executor whose owner never returns cancels the run", async () => {
   const executor = await startExecutor({ shared: true, graceMs: 300 });
   const link = new ExecutorLink("run-orphan", directTarget(executor.url), [10_000]);
