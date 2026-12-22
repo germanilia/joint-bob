@@ -299,10 +299,13 @@ function modelEvidence(defaults: RoutingDefaults, model: LiveRoutingModel, relea
   const explicit = defaults.models[model.harness]?.find(entry => entry.provider === model.provider && entry.modelId === evidenceId);
   if (!release || explicit && !explicit.resolvedModelId) return explicit;
   if (!release.family.startsWith("claude-") || model.harness !== "claude" && model.harness !== "kiro") return undefined;
-  return defaults.models.claude?.find(entry => {
-    const resolved = entry.resolvedModelId && releaseOf(entry.resolvedModelId);
-    return resolved && release.family === resolved.family && compareRelease(release, resolved) === 0;
+  // A release the table does not know yet keeps its family's newest earlier scores. Without this every new
+  // Sonnet or Opus counts as inadequate and Bob Auto moves the turn to the most expensive scored tier.
+  const earlier = (defaults.models.claude ?? []).flatMap(entry => {
+    const resolved = entry.resolvedModelId ? releaseOf(entry.resolvedModelId) : undefined;
+    return resolved && release.family === resolved.family && compareRelease(release, resolved) >= 0 ? [{ entry, resolved }] : [];
   });
+  return earlier.sort((left, right) => compareRelease(right.resolved, left.resolved))[0]?.entry;
 }
 
 /** Rank only the authorized execution routes. The catalogue, not the score table, defines membership. */

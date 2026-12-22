@@ -105,6 +105,16 @@ test("a conversation already on a stronger adequate model still moves to the che
   assert.equal(routing.rankAutomaticModels(defaults, "2", [opus, sonnet], null)[0].id, "sonnet");
 });
 
+test("a newer Claude release keeps its family's scores until it has its own", () => {
+  const claude = (id: string, resolved: string) => choice("claude", "claude", id, "subscription", resolved);
+  // Releases far ahead of the shipped defaults, so later score updates do not change what this tests.
+  const models = [claude("fable", "claude-fable-5-2"), claude("opus", "claude-opus-5-99"), claude("sonnet", "claude-sonnet-5-99"), claude("haiku", "claude-haiku-5-5")];
+  const defaults = routing.readRoutingDefaults();
+  // fix: unscored Sonnet and Opus releases left only Fable adequate above level 1.
+  for (const level of ["2", "4", "6", "8"]) assert.equal(routing.rankAutomaticModels(defaults, level, models, null)[0].id, "sonnet", `level ${level}`);
+  assert.equal(routing.rankAutomaticModels(defaults, "10", models, null)[0].id, "opus");
+});
+
 test("a stronger Claude tier never outranks Sonnet at a level where Sonnet is adequate", () => {
   const claude = (id: string, resolved: string) => choice("claude", "claude", id, "subscription", resolved);
   const models = [claude("fable", "claude-fable-5-2"), claude("opus", "claude-opus-5-5"), claude("sonnet", "claude-sonnet-5-5"), claude("haiku", "claude-haiku-5-5")];

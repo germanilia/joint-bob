@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.391.3 — 2026-12-22
+
+- Bob Auto now scores a newly released Claude model like the newest earlier release of the same family until it has its own scores. Before, a new release could move most Claude turns to the most expensive model.
+
 ## 2.391.2 — 2026-12-22
 
 - Automatic updates now wait for automation agents to finish, including jobs still starting on AgentCore. Calls that arrive during installation stay queued and resume after the restart or a failed installation.
