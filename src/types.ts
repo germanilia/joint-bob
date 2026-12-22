@@ -59,6 +59,8 @@ export interface ProjectView extends ProjectRecord {
   hiddenFromOtherNodes?: boolean;
   /** One of a visitor's own projects at home, relayed live and never kept here. */
   live?: { homeNodeId: string };
+  /** True when `.aidlc/config.json` is committed in the project folder. */
+  aidlcEnabled?: boolean;
 }
 
 export type HarnessId = string;

@@ -1,0 +1,251 @@
+import { readFile, realpath } from "node:fs/promises";
+import path from "node:path";
+import { AIDLC_ROLES, type AidlcConfig, type AidlcMergePolicy, type AidlcRoleId, type AidlcWorkType } from "./schema.js";
+
+export interface AidlcSuggestion {
+  workType: Exclude<AidlcWorkType, "auto">;
+  roles: AidlcRoleId[];
+  reason: string;
+}
+
+export interface AidlcLaunchRequest {
+  workType: AidlcWorkType;
+  roles: "auto" | AidlcRoleId[];
+  initialSpecs: string;
+}
+
+export interface AidlcDiffClassificationInput {
+  workType: Exclude<AidlcWorkType, "auto"> | "small_fix";
+  userFacing: boolean;
+  securityRelated: boolean;
+  changedFiles: string[];
+  diffLines: number;
+  ambiguous: boolean;
+}
+
+export interface AidlcClassificationVerdict {
+  decision: "auto_merge" | "needs_human_signoff";
+  reasons: string[];
+}
+
+export interface AidlcHandoffInput {
+  title: string;
+  summary: string;
+  workType: Exclude<AidlcWorkType, "auto">;
+  roles: AidlcRoleId[];
+  artifactPaths: string[];
+  userFacing?: boolean;
+  securityRelated?: boolean;
+}
+
+export interface AidlcHandoffPayload {
+  title: string;
+  labels: string[];
+  body: string;
+  comments: string[];
+  artifacts: Array<{ path: string; bytes: number }>;
+}
+
+const MAX_COMMENT_CHARS = 58_000;
+
+export function suggestAidlcSetup(initialSpecs: string, config: AidlcConfig): AidlcSuggestion {
+  const text = initialSpecs.toLowerCase();
+  const enabled = new Set<string>(config.enabledScopes);
+  const pickType = (candidate: Exclude<AidlcWorkType, "auto">): Exclude<AidlcWorkType, "auto"> =>
+    enabled.has(candidate) ? candidate : (config.enabledScopes[0] as Exclude<AidlcWorkType, "auto">) ?? "feature";
+
+  let workType: Exclude<AidlcWorkType, "auto"> = pickType("feature");
+  let reason = "Defaulted to feature workflow based on general scope.";
+
+  if (/\b(security|auth|oauth|csrf|xss|sql injection|rbac|permission|token|secret|cve|vulnerability)\b/.test(text)) {
+    workType = pickType("security_patch");
+    reason = "Detected security or authentication keywords in initial specs.";
+  } else if (/\b(hotfix|urgent|outage|prod crash|p0|sev1|emergency)\b/.test(text)) {
+    workType = pickType("hotfix");
+    reason = "Detected urgent production hotfix keywords in initial specs.";
+  } else if (/\b(bug|fix|broken|regression|error|crash|fails|failing)\b/.test(text)) {
+    workType = pickType("bugfix");
+    reason = "Detected defect or regression keywords in initial specs.";
+  } else if (/\b(refactor|cleanup|dedupe|extract|rename|simplify|restructure)\b/.test(text)) {
+    workType = pickType("refactor");
+    reason = "Detected internal refactoring keywords in initial specs.";
+  } else if (/\b(terraform|docker|ci|workflow|pipeline|deploy|kubernetes|ecs|infra|github actions)\b/.test(text)) {
+    workType = pickType("infra");
+    reason = "Detected infrastructure or CI pipeline keywords in initial specs.";
+  }
+
+  return { workType, roles: suggestAidlcRoles(workType, initialSpecs, config), reason };
+}
+
+export function suggestAidlcRoles(workType: Exclude<AidlcWorkType, "auto">, initialSpecs: string, config: AidlcConfig): AidlcRoleId[] {
+  const text = initialSpecs.toLowerCase();
+  const pool = new Set<AidlcRoleId>(config.rolesPool);
+  const roles = new Set<AidlcRoleId>();
+  if (pool.has("tech_lead")) roles.add("tech_lead");
+  if (pool.has("qa_reviewer")) roles.add("qa_reviewer");
+  if (workType === "feature" && pool.has("product_pm")) roles.add("product_pm");
+  if ((workType === "feature" || workType === "infra" || /\b(schema|migration|architecture|database)\b/.test(text)) && pool.has("architect")) {
+    roles.add("architect");
+  }
+  if ((workType === "infra" || /\b(deploy|release|pipeline)\b/.test(text)) && pool.has("devops_release")) {
+    roles.add("devops_release");
+  }
+  if (workType === "security_patch" && pool.has("security")) roles.add("security");
+  if (roles.size === 0) roles.add(config.rolesPool[0]);
+
+  return [...roles];
+}
+
+function participantsBlock(launch: AidlcLaunchRequest, suggestion: AidlcSuggestion): string {
+  const describe = (ids: AidlcRoleId[]) => AIDLC_ROLES.filter((role) => ids.includes(role.id)).map((role) => `- ${role.label}: ask about ${role.asks}.`).join("\n");
+  if (launch.roles === "auto") {
+    return `The user has not said who is taking part. Ask that first, before any other question. Suggested for this work:
+${describe(suggestion.roles)}
+Other roles they may name:
+${describe(AIDLC_ROLES.map((role) => role.id).filter((id) => !suggestion.roles.includes(id)))}`;
+  }
+  return `Taking part in this conversation:\n${describe(launch.roles)}`;
+}
+
+export function buildAidlcConversationPrompt(launch: AidlcLaunchRequest, config: AidlcConfig, suggestion: AidlcSuggestion): string {
+  const typeBlock = launch.workType === "auto"
+    ? `Work type: ${suggestion.workType} (classified automatically). ${suggestion.reason}
+Check this against the specs. If another enabled type fits better (${config.enabledScopes.join(", ")}), say so and let the user decide.`
+    : `Work type: ${launch.workType} (chosen by the user). Do not reclassify it.`;
+
+  return `[Joint Bob AI-DLC Session — awslabs/aidlc-workflows]
+Read \`.aidlc/config.json\` and \`.aidlc/workflows/README.md\` first.
+
+${typeBlock}
+
+${participantsBlock(launch, suggestion)}
+
+Initial specs from user:
+${launch.initialSpecs.trim() || "(No initial specs provided yet — ask the user to describe the goal.)"}
+
+Process instructions:
+1. Run the \`awslabs/aidlc-workflows\` Ideation, Inception, and Planning interview for this work type. If AI-DLC is not set up for this agent in the project, \`.aidlc/workflows/upstream.json\` has its source and install command; ask the user before installing it.
+2. Fit the questions to the people taking part. Ask each one only about their own area, in their language, and say which role a question is for. For an area nobody covers, do not ask specialist questions: choose a sensible default, record it as an assumption in the spec, and have the people present confirm the assumptions before Construction.
+3. Save all generated AI-DLC specs and plans inside this workspace under \`.aidlc/intents/<slug>/\`.
+4. STOP before Construction begins and present the per-feature implementation choice:
+   - **Implement locally**: continue Construction here on this machine with user guidance.
+   - **Hand off to automation**: package the workspace AI-DLC artifacts onto a GitHub issue labeled \`${config.labels.handoff}\` and \`${config.labels.aiTask}\` so the Part 2 delivery automation implements, tests, reviews, and applies merge classification.`;
+}
+
+export function evaluateMergeClassification(
+  diff: AidlcDiffClassificationInput,
+  policy: AidlcMergePolicy,
+): AidlcClassificationVerdict {
+  const reasons: string[] = [];
+
+  if (diff.ambiguous && policy.requireHumanSignoffOnAmbiguous) {
+    reasons.push("Change classification is ambiguous; defaulting to human signoff.");
+  }
+  if (diff.userFacing && policy.requireHumanSignoffForUserFacing) {
+    reasons.push("User-facing feature or behavior change requires final human signoff.");
+  }
+  if ((diff.securityRelated || diff.workType === "security_patch") && policy.requireHumanSignoffForSecurity) {
+    reasons.push("Security-related change requires final human signoff.");
+  }
+  const hitProtected = diff.changedFiles.filter((file) =>
+    policy.protectedPaths.some((prefix) => file.startsWith(prefix) || file.includes(`/${prefix}`)),
+  );
+  if (hitProtected.length > 0) {
+    reasons.push(`Touches protected paths: ${hitProtected.join(", ")}.`);
+  }
+  if (diff.changedFiles.length > policy.maxAutoMergeChangedFiles) {
+    reasons.push(`Changed files (${diff.changedFiles.length}) exceed auto-merge limit (${policy.maxAutoMergeChangedFiles}).`);
+  }
+  if (diff.diffLines > policy.maxAutoMergeDiffLines) {
+    reasons.push(`Diff size (${diff.diffLines} lines) exceeds auto-merge limit (${policy.maxAutoMergeDiffLines}).`);
+  }
+
+  const allowed = new Set(policy.autoMergeCategories);
+  const categoryEligible = (
+    (diff.workType === "hotfix" && allowed.has("hotfix")) ||
+    ((diff.workType === "bugfix" || diff.workType === "small_fix") && allowed.has("small_fix")) ||
+    ((diff.workType === "refactor" || diff.workType === "infra") && !diff.userFacing && allowed.has("non_user_facing"))
+  ) && (!diff.securityRelated && allowed.has("non_security"));
+
+  if (!categoryEligible) {
+    reasons.push(`Work type "${diff.workType}" is not eligible for auto-merge under project policy.`);
+  }
+
+  if (reasons.length > 0) {
+    return { decision: "needs_human_signoff", reasons };
+  }
+  return {
+    decision: "auto_merge",
+    reasons: ["Eligible for auto-merge once independent QA approves and targeted tests pass."],
+  };
+}
+
+async function resolveContainedArtifact(workspaceRoot: string, relPath: string): Promise<string> {
+  if (path.isAbsolute(relPath)) {
+    throw new Error(`Artifact path must be relative to workspace: ${relPath}`);
+  }
+  const rootReal = await realpath(workspaceRoot);
+  const candidate = path.resolve(rootReal, relPath);
+  const candidateReal = await realpath(candidate);
+  if (candidateReal !== rootReal && !candidateReal.startsWith(`${rootReal}${path.sep}`)) {
+    throw new Error(`Artifact path resolves outside workspace root: ${relPath}`);
+  }
+  return candidateReal;
+}
+
+export async function buildHandoffIssuePayload(
+  workspaceRoot: string,
+  input: AidlcHandoffInput,
+  config: AidlcConfig,
+): Promise<AidlcHandoffPayload> {
+  const artifacts: Array<{ path: string; bytes: number; content: string }> = [];
+  for (const relPath of input.artifactPaths) {
+    const absPath = await resolveContainedArtifact(workspaceRoot, relPath);
+    const content = await readFile(absPath, "utf8");
+    artifacts.push({ path: relPath, bytes: Buffer.byteLength(content, "utf8"), content });
+  }
+
+  const labels = [
+    config.labels.handoff,
+    config.labels.aiTask,
+    `aidlc:${input.workType}`,
+  ];
+
+  const artifactIndex = artifacts.length
+    ? artifacts.map((item) => `- \`${item.path}\` (${item.bytes} bytes)`).join("\n")
+    : "- (No separate workspace artifact files attached)";
+
+  const body = `## AI-DLC Handoff
+
+- **Work type:** \`${input.workType}\`
+- **Available roles:** ${input.roles.map((role) => `\`${role}\``).join(", ")}
+- **User-facing:** ${input.userFacing ? "yes" : "no / check diff"}
+- **Security-related:** ${input.securityRelated ? "yes" : "no / check diff"}
+
+### Summary
+${input.summary.trim()}
+
+### Attached AI-DLC Artifacts
+${artifactIndex}
+
+<!-- aidlc-handoff:v1 workType=${input.workType} -->`;
+
+  const comments: string[] = [];
+  for (const item of artifacts) {
+    const chunkSize = MAX_COMMENT_CHARS - 256;
+    const totalParts = Math.max(1, Math.ceil(item.content.length / chunkSize));
+    for (let index = 0; index < totalParts; index++) {
+      const slice = item.content.slice(index * chunkSize, (index + 1) * chunkSize);
+      const partSuffix = totalParts > 1 ? ` (part ${index + 1}/${totalParts})` : "";
+      comments.push(`### AI-DLC Artifact: \`${item.path}\`${partSuffix}\n\n\`\`\`markdown\n${slice}\n\`\`\``);
+    }
+  }
+
+  return {
+    title: `[AI-DLC][${input.workType}] ${input.title.trim()}`,
+    labels,
+    body,
+    comments,
+    artifacts: artifacts.map(({ path: artifactPath, bytes }) => ({ path: artifactPath, bytes })),
+  };
+}

@@ -48,7 +48,7 @@ function sendPendingQuickNotePrompt() {
   if (!conversion || conversion.waitingForSettings) return;
   state.pendingQuickNoteConversion = null;
   if (!sendSocket({ type: "prompt", message: conversion.message, images: [], files: [] })) {
-    toast.error("Conversation connected, but the note could not be sent");
+    toast.error("Conversation connected, but its first message could not be sent");
     return;
   }
   Promise.resolve(conversion.onStarted?.()).catch((error) => toast.error(error.message));

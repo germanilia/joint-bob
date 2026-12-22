@@ -44,6 +44,7 @@
     <link rel="stylesheet" href="/workspace-cards.css" />
     <link rel="stylesheet" href="/phone-inbox.css" />
     <link rel="stylesheet" href="/nav-layout.css" />
+    <link rel="stylesheet" href="/aidlc.css" />
     <link rel="stylesheet" href="/paper.css" />
   </head>
   <body class="view-projects ws-column-inbox booting">
@@ -3040,6 +3041,29 @@
             <input id="newSessionNewWorktree" type="checkbox" data-testid="new-session-new-worktree-checkbox" />
             Create in a new worktree
           </label>
+          <div class="aidlc-new-session-section" id="newSessionAidlcSection" hidden data-testid="new-session-aidlc-section">
+            <label class="checkbox-row">
+              <input id="newSessionAidlcCheckbox" type="checkbox" data-testid="new-session-aidlc-checkbox" />
+              Manage this conversation with AI-DLC
+            </label>
+            <p class="muted compact-copy" id="newSessionAidlcRequired" hidden>This project requires AI-DLC for every conversation.</p>
+            <div class="aidlc-new-session-fields" id="newSessionAidlcFields">
+              <label>
+                What do you want to do?
+                <textarea id="newSessionAidlcSpecs" rows="3" placeholder="Describe the feature, bug or goal" data-testid="new-session-aidlc-specs"></textarea>
+              </label>
+              <label>
+                Type of work
+                <select id="newSessionAidlcType" data-testid="new-session-aidlc-type"></select>
+              </label>
+              <p class="aidlc-suggestion-banner" id="newSessionAidlcSuggestion" role="status" data-testid="new-session-aidlc-suggestion"></p>
+              <div class="field-group">
+                <span class="field-label">Who is taking part?</span>
+                <p class="muted compact-copy">Questions are fitted to these people.</p>
+                <div class="aidlc-roles-chips" id="newSessionAidlcRoles" data-testid="new-session-aidlc-roles"></div>
+              </div>
+            </div>
+          </div>
         </section>
         <section class="wizard-panel" data-step="2" data-testid="new-session-panel-2" hidden>
           <div id="newSessionClassification" class="field-group"></div>
@@ -3359,9 +3383,47 @@
         </label>
         <input id="projectMacBasePathInput" name="legacyRemoteBasePath" type="hidden" value="" />
         <p class="muted compact-copy">Projects synchronize automatically. Local .git and node_modules contents stay on this node and are not synced.</p>
+        <label class="checkbox-row">
+          <input id="projectAidlcCheckbox" type="checkbox" data-testid="project-form-aidlc-checkbox" />
+          Set up AI-DLC workflow after creating project
+        </label>
         <div class="dialog-actions">
           <button class="ghost" value="cancel" type="button" id="cancelProjectButton" data-testid="project-form-cancel-button">Cancel</button>
           <button class="primary" value="default" type="submit" data-testid="project-form-save-button">Create project</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="aidlcWizardDialog" data-testid="aidlc-wizard-dialog">
+      <form method="dialog" class="dialog-card aidlc-wizard-card" id="aidlcWizardForm" novalidate>
+        <div class="aidlc-wizard-header">
+          <div>
+            <span class="eyebrow" id="aidlcWizardProjectLabel">AI-DLC</span>
+            <h2 id="aidlcWizardStepTitle">Configure AI-DLC</h2>
+            <p class="muted compact-copy" id="aidlcWizardStepHint"></p>
+          </div>
+          <div class="aidlc-wizard-header-actions">
+            <button type="button" class="ghost" id="aidlcSyncRepoButton" hidden data-testid="aidlc-sync-repo-button">Sync from repo</button>
+            <button type="button" class="ghost" id="aidlcSelectRecommendedButton" data-testid="aidlc-select-recommended">Select all recommended</button>
+          </div>
+        </div>
+        <div class="aidlc-legacy-banner" id="aidlcLegacyBanner" hidden data-testid="aidlc-legacy-banner">
+          <strong>Legacy AI-DLC files detected</strong>
+          <p class="compact-copy">This project already has AI-DLC files: <code id="aidlcLegacyList"></code></p>
+            <p class="compact-copy">Deleting removes these folders with any specs in them. Files Git does not track cannot be recovered.</p>
+          <label class="checkbox-row">
+            <input id="aidlcReplaceLegacyCheckbox" type="checkbox" data-testid="aidlc-replace-legacy-checkbox" />
+            Delete these and start fresh
+          </label>
+        </div>
+        <ol class="wizard-steps" id="aidlcWizardSteps" data-testid="aidlc-wizard-steps"></ol>
+        <div class="aidlc-wizard-body" id="aidlcWizardBody"></div>
+        <div class="aidlc-result-box" id="aidlcWizardResult" hidden data-testid="aidlc-wizard-result"></div>
+        <div class="dialog-actions">
+          <button type="button" class="ghost" id="aidlcWizardCloseButton" data-testid="aidlc-wizard-close">Close</button>
+          <button type="button" class="ghost" id="aidlcWizardBackButton" data-testid="aidlc-wizard-back">Back</button>
+          <button type="button" class="ghost" id="aidlcWizardNextButton" data-testid="aidlc-wizard-next">Next</button>
+          <button type="submit" class="primary" id="aidlcWizardApplyButton" hidden data-testid="aidlc-apply-button">Commit &amp; Sync AI-DLC</button>
         </div>
       </form>
     </dialog>

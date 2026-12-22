@@ -1,7 +1,8 @@
 import { FULL_AUTO, harnessIdFromPath, harnessOption } from "../harness-metadata.js";
 import { api, savePreferencesInBackground } from "./api.js";
+import { newSessionAidlcPrompt, syncNewSessionAidlc } from "./aidlc.js";
 import { classificationPicker } from "./classification.js";
-import { loadHarnesses } from "./chat-controls.js";
+import { loadHarnesses, sendSocket } from "./chat-controls.js";
 import { elements } from "./elements.js";
 import { rememberDraft, restoreDraft } from "./composer.js";
 import { selectProject } from "./project-selection.js";
@@ -142,6 +143,12 @@ function showWizardStep(step) {
   current.focus()?.focus();
 }
 
+/** Sends a new conversation's first message by itself: a worktree still being made queues it, otherwise it goes once the conversation connects. */
+function launchFirstMessage(sessionId, message) {
+  if (state.pendingWorktreeSessions.has(sessionId)) sendSocket({ type: "prompt", message, images: [], files: [] });
+  else state.pendingQuickNoteConversion = { message };
+}
+
 export function addOptimisticSession(sessionId, sessionPath, title, color, classification = null, worktree = undefined) {
   const newSessionPath = sessionPath || "new";
   const harness = state.harnesses.find((candidate) => candidate.newSessionPath === newSessionPath);
@@ -199,6 +206,7 @@ async function openNewSessionNameDialog(sessionPath, defaultTitle, global = fals
     if (state.newSessionDraft === draft && elements.newSessionNameDialog.open) renderNewSessionSecrets();
   }).catch((error) => toast.error(error.message));
   elements.newSessionNameDialog.showModal();
+  syncNewSessionAidlc(state.newSessionDraft.projectId).catch((error) => toast.error(error.message));
   showWizardStep(1);
   try {
     await loadNewSessionNodes();
@@ -265,6 +273,7 @@ projectPicker.onChange((projectId) => {
   if (!state.newSessionDraft || state.newSessionDraft.projectId === projectId) return;
   state.newSessionDraft.projectId = projectId;
   renderNewSessionWorktrees(worktreeChosen ? elements.newSessionWorktreeSelect.value : null);
+  syncNewSessionAidlc(projectId).catch((error) => toast.error(error.message));
   loadNewSessionNodes().catch(error => toast.error(error.message));
 });
 harnessSelect.addEventListener("change", () => {
@@ -394,7 +403,7 @@ for (const marker of elements.newSessionStepList.querySelectorAll(".wizard-step"
 // Enter walks the wizard forward; only the last step, or Cmd/Ctrl+Enter, submits it.
 elements.newSessionNameForm.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || event.isComposing) return;
-  if (event.target instanceof HTMLButtonElement) return;
+  if (event.target instanceof HTMLButtonElement || event.target instanceof HTMLTextAreaElement) return;
   if (event.metaKey || event.ctrlKey || wizardStep === WIZARD_STEPS.length) return;
   event.preventDefault();
   showWizardStep(wizardStep + 1);
@@ -421,6 +430,7 @@ elements.newSessionNameForm.addEventListener("submit", async (event) => {
     const routingScope = draft.fullAuto ? "all" : "harness";
     const sessionId = crypto.randomUUID();
     const projectId = draft.projectId;
+    const aidlcPrompt = await newSessionAidlcPrompt(projectId);
     const privateConversation = visibilitySelect.value === "private";
     if (privateConversation) await api(`/api/projects/${encodeURIComponent(projectId)}/sessions/private-start`, {
       method: "POST",
@@ -460,7 +470,8 @@ elements.newSessionNameForm.addEventListener("submit", async (event) => {
     addOptimisticSession(sessionId, draft.sessionPath, title || draft.defaultTitle, color, label, worktree);
     openSession(draft.sessionPath, title || draft.defaultTitle);
     // openSession first remembers the old composer, which may share the "new" path.
-    if (draft.referenceDraft) {
+    if (aidlcPrompt) launchFirstMessage(sessionId, [aidlcPrompt, draft.referenceDraft].filter(Boolean).join("\n\n"));
+    else if (draft.referenceDraft) {
       state.drafts.set(state.activeSessionPath, draft.referenceDraft);
       restoreDraft();
     }

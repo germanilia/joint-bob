@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { openAidlcWizard } from "./aidlc.js";
 import { elements } from "./elements.js";
 import { renderProjects } from "./project-list.js";
 import { selectProject } from "./project-selection.js";
@@ -144,6 +145,7 @@ elements.projectForm.addEventListener("submit", async (event) => {
     const name = elements.projectNameInput.value.trim();
     const sourcePath = elements.projectSourcePathInput.value.trim();
     const color = selectedProjectColor(elements.newProjectColorSwatches);
+    const setupAidlc = Boolean(document.querySelector("#projectAidlcCheckbox")?.checked);
     const response = await api("/api/projects", {
       method: "POST",
       body: JSON.stringify({
@@ -161,6 +163,7 @@ elements.projectForm.addEventListener("submit", async (event) => {
     state.projects = [response.project, ...state.projects.filter((project) => project.id !== response.project.id)];
     renderProjects();
     await selectProject(response.project.id);
+    if (setupAidlc) await openAidlcWizard(response.project);
   } catch (error) {
     toast.error(error.message);
   }

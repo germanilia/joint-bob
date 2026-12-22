@@ -1,0 +1,236 @@
+.aidlc-wizard-card {
+  width: min(760px, 94vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.aidlc-wizard-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.aidlc-wizard-header-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.aidlc-wizard-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+}
+
+.aidlc-legacy-banner {
+  border: 1px solid var(--warning, #d97706);
+  background: color-mix(in srgb, var(--warning, #d97706) 10%, transparent);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.aidlc-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 10px;
+}
+
+.aidlc-option-card {
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.aidlc-option-card.selected {
+  border-color: var(--accent, #2563eb);
+  background: color-mix(in srgb, var(--accent, #2563eb) 8%, transparent);
+}
+
+.aidlc-option-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.aidlc-option-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.aidlc-option-title input {
+  flex: none;
+  width: auto;
+}
+
+.aidlc-badge {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent, #2563eb) 14%, transparent);
+  color: var(--accent, #2563eb);
+  font-weight: 600;
+}
+
+.aidlc-example {
+  font-size: 12px;
+  opacity: 0.78;
+}
+
+.aidlc-preview-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.aidlc-result-box {
+  border: 1px solid var(--accent, #2563eb);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.aidlc-new-session-section {
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.28));
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.aidlc-new-session-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.aidlc-new-session-fields[hidden] {
+  display: none;
+}
+
+.aidlc-wizard-card.wide {
+  width: min(1000px, 96vw);
+}
+
+.aidlc-flow {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 16px;
+}
+
+.aidlc-flow-lane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.aidlc-flow-lane.off {
+  opacity: 0.7;
+}
+
+.aidlc-flow-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 2.4fr) auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+
+.aidlc-flow-end {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px dashed var(--border, rgba(128, 128, 128, 0.4));
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.aidlc-flow-arrow {
+  padding-top: 10px;
+  opacity: 0.6;
+}
+
+.aidlc-flow-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.aidlc-flow-edit label {
+  align-self: stretch;
+}
+
+.aidlc-automation-card {
+  cursor: default;
+}
+
+.aidlc-automation-card summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.aidlc-automation-card details[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (max-width: 700px) {
+  .aidlc-flow-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .aidlc-flow-arrow {
+    padding: 0;
+    justify-self: center;
+    transform: rotate(90deg);
+  }
+}
+
+.aidlc-automation-schedule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.aidlc-automation-schedule input {
+  width: 110px;
+}
+
+.aidlc-roles-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.aidlc-suggestion-banner {
+  font-size: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent, #2563eb) 9%, transparent);
+}

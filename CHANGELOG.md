@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.392.0 — 2026-12-22
+
+- AI-DLC: run a project’s feature work as a planned process built on awslabs/aidlc-workflows. Set it up for a new or existing project from the project’s menu → AI-DLC.
+- New Conversation in an AI-DLC project has a “Manage this conversation with AI-DLC” box. The work is classified for you, you can change the type, and questions are fitted to the people taking part.
+- The delivery automations are shown as When → what runs → Then, and you can edit their instructions and schedule. Connect each webhook automation to GitHub yourself.
+
 ## 2.391.4 — 2026-12-22
 
 - Fixed OpenAI Realtime rejecting Bob Master requests and made provider errors visible during connection tests.

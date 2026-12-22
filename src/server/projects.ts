@@ -14,6 +14,7 @@ import { sessionWatcher } from "./chat.js";
 import { harnessSessionBusy, harnessSessions } from "./harness-sessions.js";
 import { projectUsage } from "../usage-ledger.js";
 import { workspaceSharingSchema } from "../workspace-sharing.js";
+import { hasProjectAidlcConfig } from "../aidlc/repo-files.js";
 
 interface ProjectListOptions {
   includeSyncStatus?: boolean;
@@ -64,6 +65,7 @@ export async function projectsWithSharedNames(includeSyncStatusOrOptions?: boole
       syncStatus: statuses[project.id] ?? unavailableProjectStatus(project.syncFolderId ? "Loading sync status" : undefined),
       ...(includeUsage ? { usage: usage.get(project.id) } : {}),
       ...(lock ? { lock, lockedElsewhere: lock.nodeId !== local.id } : {}),
+      aidlcEnabled: hasProjectAidlcConfig(project.path),
     };
   });
 }

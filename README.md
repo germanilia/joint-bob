@@ -424,6 +424,20 @@ The editor has five tabs. **Setup** holds what starts it, the name, the project,
 
 Automations and their run history stay in the owner's SQLite database. They are not synchronized as files. Deleting an automation leaves its conversations intact. Scheduled tasks and webhooks of earlier versions became automations when the node first started: their ids, schedules, next runs, histories and webhook addresses are unchanged.
 
+## AI-DLC
+
+AI-DLC runs a project's feature work as a planned process built on [awslabs/aidlc-workflows](https://github.com/awslabs/aidlc-workflows): you plan in a conversation, then either build it there or hand it to automations.
+
+**Set up a project.** Tick **Set up AI-DLC workflow** when creating a project, or open the project's **⋮** menu and choose **AI-DLC**. The wizard asks for roles, work types, delivery modules, merge rules and accounts, and shows every file and automation before you commit. It writes `.aidlc/config.json`, `.aidlc/workflows/` and, with core delivery on, two files in `.github/workflows/`, then commits only those. Push the commit to GitHub so the workflows run. Secret accounts stay in Joint Bob and never enter the repository.
+
+**Start work.** In a configured project, New Conversation offers **Manage this conversation with AI-DLC**. Describe the work and it is classified with the decision model from **Settings → System AI** (by keywords when there is none); you can change the type. Tick who is taking part so each person is only asked about their own area. The interview starts by itself. If the AI-DLC tool is not installed in the project, the agent asks before installing it.
+
+**Automations.** Reopening **AI-DLC** shows each automation as *When → what runs → Then*. Edit its instructions or schedule there and save. Agent and model choices made in the Automations screen are kept.
+
+**You still connect GitHub.** For each webhook automation, open it in **Automations**, choose **New address**, and add that address as a webhook in the GitHub repository. The wizard is for the machine that owns the project, signed in at home.
+
+**Auto-merge** happens only when a pull request has the `aidlc-auto-merge` label, an approval of its latest commit from a second GitHub account with access, a passing targeted-test run for that commit, no protected paths and a size within your limits. A change under `.aidlc/` or `.github/` always waits for a person. Turn on **Allow auto-merge** and branch protection in the repository.
+
 ## Bob Master on Mac
 
 On the Mac running Joint Bob, update to the latest release and choose **Settings → Bob Master → Open Bob Master**. The release includes the companion for Apple Silicon and Intel Macs running macOS 13 or later. First open places Bob Master in `~/Applications`. After an update, choose **Open Bob Master** again. It replaces an older running copy and confirms the version in Settings and the Bob menu. Use the Bob menu or press **Control–Option–B** to open the panel. Type **Open Spotify**, **Open Bob**, or **Show my running tasks**. You can also say the full name of an allowed installed app, such as **Microsoft Excel**, or name a settings section, such as **Take me to voice settings**.

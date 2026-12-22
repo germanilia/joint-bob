@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import test from "node:test";
+import { api, seedDevEnvironment, signIn, startDevNode, stopDevNode } from "./dev-nodes.js";
+
+const execFileAsync = promisify(execFile);
+
+test("AI-DLC server API covers catalog, preview, apply, repo commit, managed automations, sync, legacy wipe, suggest, launch-prompt, and handoff", { timeout: 120_000 }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "jb-aidlc-srv-"));
+  const environment = await seedDevEnvironment(root, 1);
+  const node = environment.nodes[0];
+  const server = await startDevNode(environment, node);
+  t.after(async () => {
+    try { await stopDevNode(server); }
+    finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  const session = await signIn(environment, node);
+
+  // 1. Catalog returns roles, work types, modules, recommended config
+  const catalogRes = await api<{
+    roles: Array<{ id: string }>;
+    workTypes: Array<{ id: string }>;
+    modules: Array<{ id: string }>;
+    recommended: Record<string, unknown>;
+  }>(node, session, "GET", "/aidlc/catalog");
+  assert.equal(catalogRes.status, 200);
+  assert.ok(catalogRes.body.roles.length >= 6);
+  assert.ok(catalogRes.body.workTypes.some((item) => item.id === "auto"));
+  assert.equal(catalogRes.body.modules.length, 5);
+
+  // 2. Pick a seeded project and initialize git + seed legacy AI-DLC files
+  const projectsRes = await api<{ projects: Array<{ id: string; name: string; path: string; aidlcEnabled?: boolean }> }>(node, session, "GET", "/projects");
+  assert.equal(projectsRes.status, 200);
+  const project = projectsRes.body.projects[0];
+  assert.equal(project.aidlcEnabled, false);
+
+  await execFileAsync("git", ["init", "-b", "main"], { cwd: project.path });
+  await execFileAsync("git", ["config", "user.email", "test@example.test"], { cwd: project.path });
+  await execFileAsync("git", ["config", "user.name", "Test User"], { cwd: project.path });
+  await writeFile(path.join(project.path, ".aidlc-version"), "2.5.64\n", "utf8");
+  await mkdir(path.join(project.path, "aidlc-docs"), { recursive: true });
+  await writeFile(path.join(project.path, "aidlc-docs", "aidlc-state.md"), "legacy", "utf8");
+  await execFileAsync("git", ["add", "."], { cwd: project.path });
+  await execFileAsync("git", ["commit", "-m", "chore: seed legacy"], { cwd: project.path });
+
+  // 3. GET project AI-DLC detects legacy files
+  const statusBefore = await api<{ enabled: boolean; legacyDetected: boolean; legacyPaths: string[] }>(
+    node, session, "GET", `/projects/${encodeURIComponent(project.id)}/aidlc`,
+  );
+  assert.equal(statusBefore.status, 200);
+  assert.equal(statusBefore.body.enabled, false);
+  assert.equal(statusBefore.body.legacyDetected, true);
+  assert.ok(statusBefore.body.legacyPaths.includes(".aidlc-version"));
+
+  // 4. Preview returns files to write & legacy paths to delete
+  const previewRes = await api<{ filesToWrite: Array<{ path: string }>; pathsToDelete: string[]; automationsCount: number }>(
+    node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/preview`,
+    { config: catalogRes.body.recommended, replaceLegacy: true },
+  );
+  assert.equal(previewRes.status, 200);
+  assert.ok(previewRes.body.filesToWrite.some((file) => file.path === ".aidlc/config.json"));
+  assert.ok(previewRes.body.pathsToDelete.includes(".aidlc-version"));
+  assert.equal(previewRes.body.automationsCount, 5);
+
+  // 5. Apply writes files, deletes legacy, commits to Git, creates managed automations
+  const applyRes = await api<{
+    enabled: boolean;
+    repo: { committed: boolean; commitSha: string | null; deletedPaths: string[]; writtenPaths: string[] };
+    reconcile: { createdCount: number; updatedCount: number; deletedCount: number; newAddresses: number };
+    managedAutomations: Array<{ slotKey: string; webhook: { enabled: boolean } }>;
+  }>(
+    node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/apply`,
+    {
+      config: catalogRes.body.recommended,
+      bindings: { repoSlug: "example/demo", implementerGithubAccountId: null, reviewerGithubAccountId: null, notificationsAccountId: null, engine: null },
+      replaceLegacy: true,
+      commit: true,
+    },
+  );
+  assert.equal(applyRes.status, 200);
+  assert.equal(applyRes.body.enabled, true);
+  assert.equal(applyRes.body.repo.committed, true);
+  assert.ok(applyRes.body.repo.commitSha);
+  assert.ok(applyRes.body.repo.deletedPaths.includes(".aidlc-version"));
+  assert.equal(applyRes.body.reconcile.createdCount, 5);
+  assert.equal(applyRes.body.managedAutomations.length, 5);
+
+  // Project list now reports aidlcEnabled: true
+  const projectsAfter = await api<{ projects: Array<{ id: string; aidlcEnabled?: boolean }> }>(node, session, "GET", "/projects");
+  assert.equal(projectsAfter.body.projects.find((item) => item.id === project.id)?.aidlcEnabled, true);
+
+  // 6. Manual edit to .aidlc/config.json + POST /sync updates managed automations cleanly
+  const configPath = path.join(project.path, ".aidlc", "config.json");
+  const edited = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown> & { modules: Record<string, { enabled: boolean }> };
+  edited.modules.selfHealing.enabled = false;
+  edited.modules.incidentIntake.enabled = true;
+  await writeFile(configPath, JSON.stringify(edited, null, 2), "utf8");
+
+  const syncRes = await api<{ reconcile: { createdCount: number; deletedCount: number }; managedAutomations: Array<{ slotKey: string }> }>(
+    node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/sync`, {},
+  );
+  assert.equal(syncRes.status, 200);
+  assert.equal(syncRes.body.reconcile.createdCount, 1);
+  assert.equal(syncRes.body.reconcile.deletedCount, 2);
+  assert.ok(syncRes.body.managedAutomations.some((item) => item.slotKey === "incident.error_intake"));
+
+  // 7. Auto-suggest and launch prompt
+  const suggestRes = await api<{ workType: string; roles: string[]; reason: string }>(
+    node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/suggest`,
+    { initialSpecs: "Fix broken login redirect bug on Safari" },
+  );
+  assert.equal(suggestRes.status, 200);
+  assert.equal(suggestRes.body.workType, "bugfix");
+
+  const promptRes = await api<{ prompt: string }>(
+    node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/launch-prompt`,
+    { workType: "auto", roles: "auto", initialSpecs: "Add keyboard shortcut help modal" },
+  );
+  assert.equal(promptRes.status, 200);
+  assert.match(promptRes.body.prompt, /awslabs\/aidlc-workflows/);
+  assert.match(promptRes.body.prompt, /Implement locally/i);
+
+  // 8. Handoff payload packaging + path traversal 400
+  await mkdir(path.join(project.path, ".aidlc", "intents", "demo"), { recursive: true });
+  await writeFile(path.join(project.path, ".aidlc", "intents", "demo", "spec.md"), "# Spec\nDetails here.\n", "utf8");
+
+  const handoffRes = await api<{ payload: { title: string; labels: string[]; comments: string[] } }>(
+    node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/handoff`,
+    {
+      title: "Keyboard shortcut modal",
+      summary: "Planned modal spec",
+      workType: "feature",
+      roles: ["tech_lead", "qa_reviewer"],
+      artifactPaths: [".aidlc/intents/demo/spec.md"],
+    },
+  );
+  assert.equal(handoffRes.status, 200);
+  assert.ok(handoffRes.body.payload.labels.includes("aidlc-handoff"));
+  assert.equal(handoffRes.body.payload.comments.length, 1);
+
+  const traversalRes = await api<{ error: string }>(
+    node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/handoff`,
+    {
+      title: "Escape",
+      summary: "Bad",
+      workType: "bugfix",
+      roles: ["tech_lead"],
+      artifactPaths: ["../../etc/passwd"],
+    },
+  );
+  assert.equal(traversalRes.status, 400);
+});

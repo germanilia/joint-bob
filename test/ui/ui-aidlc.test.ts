@@ -1,0 +1,232 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import test from "node:test";
+import { nativeUiFixture } from "./native-ui-fixture.js";
+
+function ensureGitRepo(dir: string): void {
+  if (existsSync(path.join(dir, ".git"))) return;
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  execFileSync("git", ["config", "user.name", "E2E Test"], { cwd: dir });
+  execFileSync("git", ["config", "user.email", "e2e@example.com"], { cwd: dir });
+  execFileSync("git", ["add", "-A"], { cwd: dir });
+  execFileSync("git", ["commit", "-q", "-m", "initial", "--allow-empty"], { cwd: dir });
+}
+
+test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and legacy replacement", { timeout: 120_000 }, async (t) => {
+  const { page, environment, node } = await nativeUiFixture(t);
+  await page.setViewportSize({ width: 1740, height: 1200 });
+
+  const pageErrors: string[] = [];
+  const failedApiCalls: string[] = [];
+  const sentPrompts: string[] = [];
+  page.on("websocket", (socket) => socket.on("framesent", ({ payload }) => {
+    const text = String(payload);
+    if (text.startsWith("{") && JSON.parse(text).type === "prompt") sentPrompts.push(JSON.parse(text).message);
+  }));
+  const waitForPrompts = async (count: number) => {
+    const deadline = Date.now() + 30_000;
+    while (sentPrompts.length < count && Date.now() < deadline) await page.waitForTimeout(100);
+    await page.waitForTimeout(500);
+    assert.equal(sentPrompts.length, count, "AI-DLC sends its first message by itself, once");
+  };
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  page.on("response", (response) => {
+    const url = response.url();
+    if (url.includes("/api/") && response.status() >= 400) {
+      failedApiCalls.push(`${response.status()} ${url}`);
+    }
+  });
+
+  // Seed legacy AI-DLC files in the first seeded project so we can test wipe & replace later.
+  const legacyProject = node.projects[0];
+  await mkdir(path.join(legacyProject.path, "aidlc-docs"), { recursive: true });
+  await writeFile(path.join(legacyProject.path, ".aidlc-version"), "0.1.0-legacy\n", "utf8");
+  await writeFile(path.join(legacyProject.path, "aidlc-docs", "aidlc-state.md"), "# legacy state\n", "utf8");
+  ensureGitRepo(legacyProject.path);
+
+  // Sign in.
+  await page.goto(node.url, { waitUntil: "domcontentloaded" });
+  await page.getByTestId("login-username-input").fill(environment.username);
+  await page.getByTestId("login-password-input").fill(environment.password);
+  await page.getByTestId("login-submit-button").click();
+  await page.locator(".project-card").first().waitFor({ state: "visible" });
+
+  // 1. New project opt-in -> AI-DLC customization wizard opens automatically.
+  await page.getByTestId("project-create-button").click();
+  await page.getByTestId("project-form-name-input").fill("Aidlc E2E App");
+  await page.getByTestId("project-form-aidlc-checkbox").check();
+  await page.getByTestId("project-form-save-button").click();
+
+  const wizard = page.getByTestId("aidlc-wizard-dialog");
+  await wizard.waitFor({ state: "visible" });
+
+  // One-click Select all recommended.
+  await page.getByTestId("aidlc-select-recommended").click();
+  await page.getByTestId("aidlc-roles-list").waitFor({ state: "visible" });
+
+  // Walk steps 1 -> 6 verifying every step renders cleanly.
+  await page.getByTestId("aidlc-wizard-next").click();
+  await page.getByTestId("aidlc-scopes-list").waitFor({ state: "visible" });
+
+  await page.getByTestId("aidlc-wizard-next").click();
+  await page.getByTestId("aidlc-modules-list").waitFor({ state: "visible" });
+
+  await page.getByTestId("aidlc-wizard-next").click();
+  await page.getByTestId("aidlc-merge-policy").waitFor({ state: "visible" });
+
+  await page.getByTestId("aidlc-wizard-next").click();
+  await page.getByTestId("aidlc-identities").waitFor({ state: "visible" });
+
+  await page.getByTestId("aidlc-wizard-next").click();
+  // Only automations of enabled modules are offered; change one of each kind.
+  await page.getByTestId("aidlc-automation-core.pr_reviewer").waitFor({ state: "visible" });
+  assert.equal(await page.getByTestId("aidlc-automation-releases.notes").count(), 0, "a module that is off shows no automations");
+  await page.getByTestId("aidlc-automation-enabled-self_healing.pipeline_fixer").uncheck();
+  await page.getByTestId("aidlc-automation-edit-core.pr_reviewer").locator("summary").click();
+  await page.getByTestId("aidlc-automation-prompt-core.pr_reviewer").fill("Always check the changelog.");
+  await page.getByTestId("aidlc-automation-edit-self_healing.stale_pr_cleanup").locator("summary").click();
+  await page.getByTestId("aidlc-automation-schedule-self_healing.stale_pr_cleanup").fill("12");
+  await page.getByTestId("aidlc-automation-schedule-self_healing.stale_pr_cleanup").press("Tab");
+  if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/automations.png` });
+
+  await page.getByTestId("aidlc-wizard-next").click();
+  const preview = page.getByTestId("aidlc-preview-panel");
+  await preview.waitFor({ state: "visible" });
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[data-testid="aidlc-preview-panel"]');
+    return Boolean(el && el.textContent?.includes(".aidlc/config.json"));
+  });
+  const previewText = await preview.innerText();
+  assert.match(previewText, /\.aidlc\/config\.json/);
+  assert.match(previewText, /\.github\/workflows\/aidlc-targeted-tests\.yml/);
+  assert.match(previewText, /\.github\/workflows\/aidlc-merge-gate\.yml/);
+
+  // Apply AI-DLC setup.
+  await page.getByTestId("aidlc-apply-button").click();
+  const resultBox = page.getByTestId("aidlc-wizard-result");
+  await resultBox.waitFor({ state: "visible" });
+  const resultText = await resultBox.innerText();
+  assert.match(resultText, /4 managed automations synced/);
+  await page.getByTestId("aidlc-wizard-close").click();
+  await wizard.waitFor({ state: "hidden" });
+
+  // Verify .aidlc/config.json exists on disk in the newly created project.
+  const projectPath = (await page.locator("#projectPath").innerText()).trim();
+  const configPath = path.join(projectPath, ".aidlc", "config.json");
+  assert.ok(existsSync(configPath), `Expected ${configPath} to exist on disk`);
+  const writtenConfig = JSON.parse(await readFile(configPath, "utf8"));
+  assert.equal(writtenConfig.version, 1);
+  assert.equal(writtenConfig.upstream.repository, "awslabs/aidlc-workflows");
+
+  assert.equal(writtenConfig.automations["self_healing.pipeline_fixer"].enabled, false);
+  assert.equal(writtenConfig.automations["core.pr_reviewer"].prompt, "Always check the changelog.");
+  assert.equal(writtenConfig.automations["self_healing.stale_pr_cleanup"].schedule.intervalHours, 12);
+
+  // Reopening a configured project lands on the flow, where one automation is changed and saved.
+  const newProjectMenu = page.locator(".project-card", { hasText: "Aidlc E2E App" }).first().locator("..").getByTestId("project-menu-button");
+  await newProjectMenu.click();
+  await page.getByTestId("project-aidlc-button").click();
+  await page.getByTestId("aidlc-automation-core.pr_reviewer").waitFor({ state: "visible" });
+  assert.equal(await page.getByTestId("aidlc-automation-status-core.pr_reviewer").innerText(), "Running");
+  await page.getByTestId("aidlc-automation-edit-core.issue_implementer").locator("summary").click();
+  await page.getByTestId("aidlc-automation-prompt-core.issue_implementer").fill("Implement the issue and add a changelog line.");
+  if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/flow.png` });
+  await page.getByTestId("aidlc-apply-button").click();
+  await resultBox.waitFor({ state: "visible" });
+  assert.equal(JSON.parse(await readFile(configPath, "utf8")).automations["core.issue_implementer"].prompt, "Implement the issue and add a changelog line.");
+  await page.getByTestId("aidlc-wizard-close").click();
+  await wizard.waitFor({ state: "hidden" });
+
+  // 2a. New conversation wizard -> Skip AI-DLC escape hatch starts normal conversation.
+  const newChatBtn = page.getByTestId("session-create-button");
+  await newChatBtn.waitFor({ state: "visible" });
+  await page.waitForFunction(() => !(document.querySelector('[data-testid="session-create-button"]') as HTMLButtonElement | null)?.disabled);
+  await newChatBtn.click();
+
+  const aidlcSection = page.getByTestId("new-session-aidlc-section");
+  await aidlcSection.waitFor({ state: "visible" });
+  await page.getByTestId("new-session-aidlc-checkbox").uncheck();
+  await page.locator("#newSessionAidlcFields").waitFor({ state: "hidden" });
+  await page.getByTestId("new-session-name-input").fill("Direct chat test");
+  await page.getByTestId("new-session-name-start-button").click();
+  await page.getByTestId("new-session-name-dialog").waitFor({ state: "hidden" });
+
+  assert.equal(await page.locator("#messageInput").inputValue(), "");
+
+  // 2b. New conversation wizard -> Use AI-DLC with Auto type & roles + initial specs.
+  await newChatBtn.click();
+  await aidlcSection.waitFor({ state: "visible" });
+  await page.getByTestId("new-session-name-input").fill("Fix login token bug");
+  await page.getByTestId("new-session-aidlc-specs").fill("Fix urgent login crash when refresh token expires");
+
+  // Classified automatically, then overridden by the person.
+  const typeSelect = page.getByTestId("new-session-aidlc-type");
+  await page.waitForFunction(() => document.querySelector('[data-testid="new-session-aidlc-type"] option[value="auto"]')?.textContent === "Automatic: Security patch");
+  await typeSelect.selectOption("hotfix");
+  assert.match(await page.getByTestId("new-session-aidlc-suggestion").innerText(), /You chose Hotfix\. Automatic suggestion: Security patch/);
+  await page.getByTestId("new-session-aidlc-role-product_pm").check();
+  assert.equal(await page.getByTestId("new-session-aidlc-roles-auto").isChecked(), false);
+  if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/conversation.png` });
+
+  assert.deepEqual(sentPrompts, [], "an unmanaged conversation sends nothing by itself");
+  await page.getByTestId("new-session-name-start-button").click();
+  await page.getByTestId("new-session-name-dialog").waitFor({ state: "hidden" });
+  await page.locator("#messages").getByText("Joint Bob AI-DLC Session").first().waitFor({ state: "visible" });
+  // A new worktree queues the message until it is ready, so it shows before it is sent.
+  await waitForPrompts(1);
+  assert.match(sentPrompts[0], /Work type: hotfix \(chosen by the user\)/);
+  assert.match(sentPrompts[0], /Product \/ PM: ask about/);
+  assert.match(sentPrompts[0], /Fix urgent login crash/);
+  assert.equal(await page.locator("#messageInput").inputValue(), "");
+
+  // 2c. In the project folder, with nothing chosen: the agent asks who is taking part.
+  await newChatBtn.click();
+  await aidlcSection.waitFor({ state: "visible" });
+  await page.getByTestId("new-session-new-worktree-checkbox").uncheck();
+  await page.getByTestId("new-session-aidlc-specs").fill("Add a CSV export button");
+  await page.getByTestId("new-session-name-start-button").click();
+  await page.getByTestId("new-session-name-dialog").waitFor({ state: "hidden" });
+  await waitForPrompts(2);
+  assert.match(sentPrompts[1], /Work type: feature \(classified automatically\)/);
+  assert.match(sentPrompts[1], /has not said who is taking part/);
+
+  // 3. Existing project with legacy AI-DLC -> open Project menu -> AI-DLC -> wipe & replace.
+  const teamToggle = page.locator("#teamSidebarToggle");
+  if (await teamToggle.isVisible() && await teamToggle.getAttribute("aria-expanded") === "true") {
+    await teamToggle.click();
+  }
+  await page.getByTestId("project-list-search-input").fill(legacyProject.name);
+  const legacyMenuBtn = page.locator(`[data-project-id="${legacyProject.id}"] [data-testid="project-menu-button"]`);
+  await legacyMenuBtn.waitFor({ state: "visible" });
+  await legacyMenuBtn.click();
+  await page.getByTestId("project-aidlc-button").click();
+
+  await wizard.waitFor({ state: "visible" });
+  await page.getByTestId("aidlc-legacy-banner").waitFor({ state: "visible" });
+  assert.equal(await page.getByTestId("aidlc-replace-legacy-checkbox").isChecked(), false, "deleting is never preselected");
+  await page.getByTestId("aidlc-replace-legacy-checkbox").check();
+
+  await page.getByTestId("aidlc-step-7").click();
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[data-testid="aidlc-preview-panel"]');
+    return Boolean(el && el.textContent?.includes(".aidlc-version"));
+  });
+  const legacyPreviewText = await preview.innerText();
+  assert.match(legacyPreviewText, /\.aidlc-version/);
+  assert.match(legacyPreviewText, /aidlc-docs/);
+
+  await page.getByTestId("aidlc-apply-button").click();
+  await resultBox.waitFor({ state: "visible" });
+  const legacyResultText = await resultBox.innerText();
+  assert.match(legacyResultText, /AI-DLC committed/);
+
+  assert.equal(existsSync(path.join(legacyProject.path, ".aidlc-version")), false);
+  assert.equal(existsSync(path.join(legacyProject.path, "aidlc-docs")), false);
+  assert.equal(existsSync(path.join(legacyProject.path, ".aidlc", "config.json")), true);
+
+  assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+  assert.deepEqual(failedApiCalls, [], `Unexpected failed API calls: ${failedApiCalls.join("; ")}`);
+});

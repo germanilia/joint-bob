@@ -2,6 +2,7 @@
 // board's project filter and pages instead of scrolling. Toggling and deleting go through /api/control-center/automations.
 // Scheduled tasks and webhooks are automations with their own full editor (automation-editor.js); Bob reports keep a compact form here.
 import { api } from "./api.js";
+import { openAidlcWizard } from "./aidlc.js";
 import { closeAutomationEditor, mountAutomationEditor, openAutomationEditor, prefetchAutomationOptions } from "./automation-editor.js";
 import { onPageWake, pageActive } from "./paced.js";
 import { automationAlerts, createAutomationFilters, createAutomationFlowView, renderCharacterAvatar } from "./automation-flow.js";
@@ -9,7 +10,7 @@ import { isControlCenterOpen, saveControlCenter, refreshControlCenter } from "./
 import { createControlViewElement, registerControlView, showControlView } from "./control-views.js";
 import { setMobileView } from "./layout.js";
 import { createFittedList, makeButton, makeNode, makeTwoStepButton } from "./relay-ui.js";
-import { toast } from "./shell.js";
+import { chooseOption, toast } from "./shell.js";
 import { state } from "./state.js";
 
 const BASE = "/api/control-center/automations";
@@ -406,7 +407,26 @@ function openAutomation(row) {
 
 function editRow(row) {
   if (row.kind === "bob") return openForm(row);
-  return openAutomation(row).catch((error) => toast.error(error.message));
+  return editAutomation(row).catch((error) => toast.error(error.message));
+}
+
+/** An AI-DLC automation's instructions and schedule live in the project's AI-DLC settings; a save there overwrites them here. */
+async function editAutomation(row) {
+  const project = state.projects.find((item) => row.projectIds.includes(item.id) && item.aidlcEnabled && item.locallyOwned !== false);
+  if (!project) return openAutomation(row);
+  const { managedAutomations } = await api(`/api/projects/${encodeURIComponent(project.id)}/aidlc`);
+  const managed = managedAutomations.find((item) => item.webhookId === row.id);
+  if (!managed) return openAutomation(row);
+  const choice = await chooseOption({
+    eyebrow: "AI-DLC automation",
+    title: row.name,
+    options: [
+      { value: "flow", label: "Instructions and schedule", hint: "Opens the project's AI-DLC flow. Saved in the repository." },
+      { value: "settings", label: "Agent, model and address", hint: "Opens the automation editor. AI-DLC keeps these." },
+    ],
+  });
+  if (choice === "flow") return openAidlcWizard(project, { slotKey: managed.slotKey });
+  if (choice === "settings") return openAutomation(row);
 }
 
 /** The compact editor for Bob's reports. */

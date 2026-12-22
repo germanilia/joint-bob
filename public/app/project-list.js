@@ -1,4 +1,5 @@
 import { api, savePreferencesInBackground } from "./api.js";
+import { openAidlcWizard } from "./aidlc.js";
 import { openAutomationsFor } from "./control-automations.js";
 import { teamNameForProject } from "./control-team.js";
 import { elements } from "./elements.js";
@@ -361,6 +362,7 @@ function projectMenuItems(project) {
     { label: "Git repositories", icon: "folder", testid: "project-git-button", onSelect: () => { void openProjectGit(project); } },
     { label: "GitHub issues", icon: "github", testid: "project-issues-button", onSelect: () => openProjectIssues(project.id) },
     { label: "Automations", icon: "refresh", testid: "project-automations-button", onSelect: () => openAutomationsFor(project.id) },
+    ...(project.locallyOwned !== false ? [{ label: "AI-DLC", icon: "sliders", testid: "project-aidlc-button", onSelect: () => openAidlcWizard(project).catch((error) => toast.error(error.message)) }] : []),
     { label: "Project knowledge", icon: "file", testid: "project-knowledge-button", onSelect: () => openProjectKnowledge(project.id) },
     { label: "Skills & tools", icon: "sliders", testid: "project-resources-button", onSelect: () => openResources({ scope: "project", projectId: project.id }) },
     ...(project.locallyOwned !== false ? [{

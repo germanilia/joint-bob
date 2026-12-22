@@ -1,0 +1,375 @@
+import { z } from "zod";
+import { scheduleSchema } from "../schedule.js";
+
+export const AIDLC_ROLE_IDS = [
+  "tech_lead",
+  "qa_reviewer",
+  "product_pm",
+  "architect",
+  "devops_release",
+  "security",
+] as const;
+export type AidlcRoleId = (typeof AIDLC_ROLE_IDS)[number];
+
+export const AIDLC_WORK_TYPE_IDS = [
+  "auto",
+  "feature",
+  "bugfix",
+  "hotfix",
+  "refactor",
+  "infra",
+  "security_patch",
+] as const;
+export type AidlcWorkType = (typeof AIDLC_WORK_TYPE_IDS)[number];
+
+export const AIDLC_SCOPE_IDS = [
+  "feature",
+  "bugfix",
+  "hotfix",
+  "refactor",
+  "infra",
+  "security_patch",
+  "mvp",
+  "enterprise",
+] as const;
+export type AidlcScopeId = (typeof AIDLC_SCOPE_IDS)[number];
+
+export const AIDLC_HARNESS_IDS = [
+  "claude",
+  "kiro",
+  "codex",
+  "cursor",
+  "opencode",
+  "copilot",
+  "pi",
+] as const;
+export type AidlcHarnessTarget = (typeof AIDLC_HARNESS_IDS)[number];
+
+export const AIDLC_AUTO_MERGE_CATEGORIES = [
+  "hotfix",
+  "small_fix",
+  "non_user_facing",
+  "non_security",
+] as const;
+export type AidlcAutoMergeCategory = (typeof AIDLC_AUTO_MERGE_CATEGORIES)[number];
+
+export const AIDLC_MODULE_IDS = [
+  "coreDelivery",
+  "selfHealing",
+  "opsReliability",
+  "incidentIntake",
+  "releases",
+] as const;
+export type AidlcModuleId = (typeof AIDLC_MODULE_IDS)[number];
+
+export const AIDLC_AUTOMATION_SLOTS = [
+  "core.issue_implementer",
+  "core.pr_reviewer",
+  "self_healing.pipeline_fixer",
+  "self_healing.stale_pr_cleanup",
+  "ops.reliability_digest",
+  "incident.error_intake",
+  "releases.scheduled_promotion",
+  "releases.notes",
+] as const;
+export type AidlcAutomationSlot = (typeof AIDLC_AUTOMATION_SLOTS)[number];
+
+/** What a project changes about one automation. Anything left out keeps the built-in behaviour. */
+const automationSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  /** Replaces the built-in instructions. */
+  prompt: z.string().trim().min(1).max(20_000).optional(),
+  schedule: scheduleSchema.optional(),
+}).strict();
+
+const moduleOverrideSchema = z.object({
+  enabled: z.boolean(),
+  instructionsOverride: z.string().trim().max(20_000).optional(),
+  scheduleCron: z.string().trim().max(120).optional(),
+  maxConcurrent: z.number().int().min(0).max(20).optional(),
+}).strict();
+
+/** A GitHub label name. Labels are written into generated files, so quotes and line breaks are refused. */
+const label = z.string().trim().min(1).max(60).regex(/^[A-Za-z0-9][A-Za-z0-9 ._:/-]*$/, "Use letters, digits, spaces and . _ : / -");
+
+export const aidlcMergePolicySchema = z.object({
+  autoMergeCategories: z.array(z.enum(AIDLC_AUTO_MERGE_CATEGORIES)).default([
+    "hotfix",
+    "small_fix",
+    "non_user_facing",
+    "non_security",
+  ]),
+  requireHumanSignoffForUserFacing: z.boolean().default(true),
+  requireHumanSignoffForSecurity: z.boolean().default(true),
+  requireHumanSignoffOnAmbiguous: z.boolean().default(true),
+  protectedPaths: z.array(z.string().trim().min(1).max(200)).max(100).default([
+    "migrations/",
+    "auth/",
+    "security/",
+    ".github/workflows/",
+  ]),
+  maxAutoMergeChangedFiles: z.number().int().min(1).max(200).default(12),
+  maxAutoMergeDiffLines: z.number().int().min(10).max(5000).default(400),
+}).strict();
+
+export type AidlcMergePolicy = z.infer<typeof aidlcMergePolicySchema>;
+
+export const aidlcConfigSchema = z.object({
+  version: z.literal(1),
+  upstream: z.object({
+    repository: z.literal("awslabs/aidlc-workflows"),
+    channel: z.enum(["latest", "pinned"]).default("latest"),
+  }).strict(),
+  harnesses: z.array(z.enum(AIDLC_HARNESS_IDS)).min(1),
+  rolesPool: z.array(z.enum(AIDLC_ROLE_IDS)).min(1),
+  enabledScopes: z.array(z.enum(AIDLC_SCOPE_IDS)).min(1),
+  defaultDepth: z.enum(["minimal", "standard", "comprehensive"]).default("standard"),
+  allowSkipPerConversation: z.boolean().default(true),
+  modules: z.object({
+    coreDelivery: moduleOverrideSchema,
+    selfHealing: moduleOverrideSchema,
+    opsReliability: moduleOverrideSchema,
+    incidentIntake: moduleOverrideSchema,
+    releases: moduleOverrideSchema,
+  }).strict(),
+  automations: z.partialRecord(z.enum(AIDLC_AUTOMATION_SLOTS), automationSettingsSchema).default({}),
+  mergePolicy: aidlcMergePolicySchema,
+  identities: z.object({
+    implementerRole: z.string().trim().min(1).max(80).default("implementer_github"),
+    reviewerRole: z.string().trim().min(1).max(80).default("reviewer_github"),
+    notificationsRole: z.string().trim().min(1).max(80).default("notifications"),
+  }).strict(),
+  labels: z.object({
+    handoff: label.default("aidlc-handoff"),
+    aiTask: label.default("ai-task"),
+    needsDecision: label.default("needs-decision"),
+    keepOpen: label.default("keep-open"),
+    releaseHold: label.default("release-hold"),
+    prodError: label.default("prod-error"),
+  }).strict(),
+}).strict();
+
+export type AidlcConfig = z.infer<typeof aidlcConfigSchema>;
+
+export interface AidlcCatalogRole {
+  id: AidlcRoleId;
+  label: string;
+  /** What the interview asks this person about. */
+  asks: string;
+  recommended: boolean;
+  summary: string;
+  example: string;
+}
+
+export interface AidlcCatalogWorkType {
+  id: AidlcWorkType;
+  label: string;
+  recommended: boolean;
+  summary: string;
+  example: string;
+}
+
+export interface AidlcCatalogModule {
+  id: AidlcModuleId;
+  label: string;
+  recommended: boolean;
+  summary: string;
+  example: string;
+  automations: string[];
+}
+
+export const AIDLC_ROLES: AidlcCatalogRole[] = [
+  {
+    id: "tech_lead",
+    label: "Tech Lead / Dev",
+    asks: "technical constraints, trade-offs, existing code to reuse, and approval of the plan",
+    recommended: true,
+    summary: "Owns technical trade-offs, plan approvals, and final signoff when specialized roles are absent.",
+    example: "Solo dev or small team: missing PM/Architect gates collapse cleanly onto Tech Lead.",
+  },
+  {
+    id: "qa_reviewer",
+    label: "QA / Reviewer",
+    asks: "acceptance tests, edge cases, regression risk, and what evidence proves the change works",
+    recommended: true,
+    summary: "Verifies test evidence, selects targeted CI tests, and reviews PRs independently.",
+    example: "PR review bot checks diffs and runs targeted tests under a separate GitHub App identity.",
+  },
+  {
+    id: "product_pm",
+    label: "Product / PM",
+    asks: "the problem, the users, scope, priorities, and acceptance criteria, in product language without code detail",
+    recommended: false,
+    summary: "Refines user stories, acceptance criteria, and user-facing product signoff.",
+    example: "New customer-facing workflow: PM answers product scope questions during Ideation.",
+  },
+  {
+    id: "architect",
+    label: "Architect",
+    asks: "domain boundaries, data model and migrations, integration contracts, and scaling",
+    recommended: false,
+    summary: "Reviews domain boundaries, data migrations, and cross-service contracts.",
+    example: "Database schema redesign: Architect reviews domain design and migration safety.",
+  },
+  {
+    id: "devops_release",
+    label: "DevOps / Release",
+    asks: "environments, deployment order, rollback, monitoring, and release timing",
+    recommended: false,
+    summary: "Owns CI/CD pipelines, deployment gates, and scheduled production releases.",
+    example: "Enabling scheduled prod promotions with release-hold safety guards.",
+  },
+  {
+    id: "security",
+    label: "Security",
+    asks: "access rules, sensitive data, threats, secrets, and compliance requirements",
+    recommended: false,
+    summary: "Reviews authentication, permissions, secrets handling, and compliance risk.",
+    example: "OAuth or RBAC change: forces security review and blocks auto-merge.",
+  },
+];
+
+export const AIDLC_WORK_TYPES: AidlcCatalogWorkType[] = [
+  {
+    id: "auto",
+    label: "Auto (Suggest from specs)",
+    recommended: true,
+    summary: "Analyzes initial specs and proposes the matching AI-DLC scope before starting.",
+    example: "Paste a brief note and let AI-DLC recommend Feature vs Bugfix vs Hotfix.",
+  },
+  {
+    id: "feature",
+    label: "Feature",
+    recommended: true,
+    summary: "Full ideation, inception, design, and planning for new user-facing capability.",
+    example: "Add organization-level billing export with CSV download.",
+  },
+  {
+    id: "bugfix",
+    label: "Bugfix",
+    recommended: true,
+    summary: "Focused reproduction, root-cause plan, and regression tests.",
+    example: "Webhook retry skips payload headers on timeout.",
+  },
+  {
+    id: "hotfix",
+    label: "Hotfix",
+    recommended: true,
+    summary: "Minimal fast-path fix eligible for auto-merge once verified.",
+    example: "Guard null pointer crashing checkout callback in prod.",
+  },
+  {
+    id: "refactor",
+    label: "Refactor",
+    recommended: true,
+    summary: "Internal restructuring with behavior preserved and verified by tests.",
+    example: "Split monolithic sync module into typed state and transport files.",
+  },
+  {
+    id: "infra",
+    label: "Infra / CI",
+    recommended: false,
+    summary: "Deployment, container, Terraform, or CI workflow changes.",
+    example: "Add targeted Playwright shard to PR quality gates.",
+  },
+  {
+    id: "security_patch",
+    label: "Security patch",
+    recommended: false,
+    summary: "Vulnerability remediation with mandatory human signoff before merge.",
+    example: "Tighten webhook HMAC timing check and rotate verification path.",
+  },
+];
+
+export const AIDLC_MODULES: AidlcCatalogModule[] = [
+  {
+    id: "coreDelivery",
+    label: "Core delivery loop",
+    recommended: true,
+    summary: "Issue implementer in worktrees, independent QA PR reviewer, targeted CI tests, and classification merge gate.",
+    example: "Hand off a planned feature -> GitHub issue -> PR -> independent QA review -> auto-merge or needs-decision.",
+    automations: ["AI-DLC Issue Implementer", "AI-DLC PR Reviewer"],
+  },
+  {
+    id: "selfHealing",
+    label: "Self-healing & hygiene",
+    recommended: true,
+    summary: "Failed CI pipeline fixer and scheduled stale PR cleanup.",
+    example: "Targeted test fails on PR -> fixer diagnoses logs and pushes a tested fix without weakening tests.",
+    automations: ["AI-DLC Failed Pipeline Fixer", "AI-DLC Stale PR Cleanup"],
+  },
+  {
+    id: "opsReliability",
+    label: "Built-in ops reliability",
+    recommended: true,
+    summary: "Native webhook recovery sweep, stuck automation alarm, heartbeat, and pending-decisions digest.",
+    example: "Replaces loose ~/.local/share/jb-ops scripts with managed scheduled checks and decision digests.",
+    automations: ["AI-DLC Ops Reliability & Digest"],
+  },
+  {
+    id: "incidentIntake",
+    label: "Incident intake",
+    recommended: false,
+    summary: "Prod and dev error webhooks deduplicated by SHA-256 fingerprint into one GitHub issue per incident.",
+    example: "Backend exception hits webhook -> deduplicates via fp-<hash> -> routes fix or flags needs-decision.",
+    automations: ["AI-DLC Error Alert Intake"],
+  },
+  {
+    id: "releases",
+    label: "Releases & promotion",
+    recommended: false,
+    summary: "Scheduled production promotion honoring release-hold plus dev/prod release notes.",
+    example: "Promotes dev-verified main commit twice daily after full regression unless release-hold is open.",
+    automations: ["AI-DLC Scheduled Release", "AI-DLC Release Notes"],
+  },
+];
+
+export function recommendedAidlcConfig(): AidlcConfig {
+  return aidlcConfigSchema.parse({
+    version: 1,
+    upstream: { repository: "awslabs/aidlc-workflows", channel: "latest" },
+    harnesses: ["claude", "kiro", "codex", "cursor", "pi"],
+    rolesPool: ["tech_lead", "qa_reviewer"],
+    enabledScopes: ["feature", "bugfix", "hotfix", "refactor", "infra", "security_patch"],
+    defaultDepth: "standard",
+    allowSkipPerConversation: true,
+    modules: {
+      coreDelivery: { enabled: true },
+      selfHealing: { enabled: true },
+      opsReliability: { enabled: true },
+      incidentIntake: { enabled: false },
+      releases: { enabled: false },
+    },
+    mergePolicy: {
+      autoMergeCategories: ["hotfix", "small_fix", "non_user_facing", "non_security"],
+      requireHumanSignoffForUserFacing: true,
+      requireHumanSignoffForSecurity: true,
+      requireHumanSignoffOnAmbiguous: true,
+      protectedPaths: ["migrations/", "auth/", "security/", ".github/workflows/"],
+      maxAutoMergeChangedFiles: 12,
+      maxAutoMergeDiffLines: 400,
+    },
+    identities: {
+      implementerRole: "implementer_github",
+      reviewerRole: "reviewer_github",
+      notificationsRole: "notifications",
+    },
+    labels: {
+      handoff: "aidlc-handoff",
+      aiTask: "ai-task",
+      needsDecision: "needs-decision",
+      keepOpen: "keep-open",
+      releaseHold: "release-hold",
+      prodError: "prod-error",
+    },
+  });
+}
+
+export function aidlcCatalog() {
+  return {
+    roles: AIDLC_ROLES,
+    workTypes: AIDLC_WORK_TYPES,
+    modules: AIDLC_MODULES,
+    recommended: recommendedAidlcConfig(),
+  };
+}
