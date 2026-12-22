@@ -2,6 +2,8 @@
 
 ## 2.393.1 — 2026-12-22
 
+- Updated Hono to 4.13.26 to fix URL handling in its AWS Lambda adapters.
+
 - Bob Master retries a stalled OpenAI Realtime plan once after eight seconds. Cancelling the request stops the retry.
 - When you name a browser and a search site, Bob Master can open the site while you continue speaking. It waits for the full request before submitting the search.
 
