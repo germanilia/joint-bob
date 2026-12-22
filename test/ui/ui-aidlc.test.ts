@@ -207,9 +207,13 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   await wizard.waitFor({ state: "visible" });
   await page.getByTestId("aidlc-legacy-banner").waitFor({ state: "visible" });
   assert.equal(await page.getByTestId("aidlc-replace-legacy-checkbox").isChecked(), false, "deleting is never preselected");
+  assert.equal(await page.getByTestId("aidlc-step-existing").innerText(), "1 · Existing AI-DLC files");
   await page.getByTestId("aidlc-replace-legacy-checkbox").check();
+  await page.getByTestId("aidlc-wizard-next").click();
+  await page.getByTestId("aidlc-roles-list").waitFor({ state: "visible" });
+  assert.equal(await page.getByTestId("aidlc-legacy-banner").isVisible(), false, "the deletion choice stays on its own step");
 
-  await page.getByTestId("aidlc-step-7").click();
+  await page.getByTestId("aidlc-step-preview").click();
   await page.waitForFunction(() => {
     const el = document.querySelector('[data-testid="aidlc-preview-panel"]');
     return Boolean(el && el.textContent?.includes(".aidlc-version"));

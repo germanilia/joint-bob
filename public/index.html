@@ -3407,16 +3407,16 @@
             <button type="button" class="ghost" id="aidlcSelectRecommendedButton" data-testid="aidlc-select-recommended">Select all recommended</button>
           </div>
         </div>
+        <ol class="wizard-steps" id="aidlcWizardSteps" data-testid="aidlc-wizard-steps"></ol>
         <div class="aidlc-legacy-banner" id="aidlcLegacyBanner" hidden data-testid="aidlc-legacy-banner">
-          <strong>Legacy AI-DLC files detected</strong>
-          <p class="compact-copy">This project already has AI-DLC files: <code id="aidlcLegacyList"></code></p>
+          <strong>This project already has AI-DLC files</strong>
+          <code id="aidlcLegacyList"></code>
             <p class="compact-copy">Deleting removes these folders with any specs in them. Files Git does not track cannot be recovered.</p>
           <label class="checkbox-row">
             <input id="aidlcReplaceLegacyCheckbox" type="checkbox" data-testid="aidlc-replace-legacy-checkbox" />
             Delete these and start fresh
           </label>
         </div>
-        <ol class="wizard-steps" id="aidlcWizardSteps" data-testid="aidlc-wizard-steps"></ol>
         <div class="aidlc-wizard-body" id="aidlcWizardBody"></div>
         <div class="aidlc-result-box" id="aidlcWizardResult" hidden data-testid="aidlc-wizard-result"></div>
         <div class="dialog-actions">

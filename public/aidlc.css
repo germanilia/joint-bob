@@ -38,6 +38,11 @@
   gap: 6px;
 }
 
+#aidlcLegacyList {
+  max-height: 30vh;
+  overflow-y: auto;
+}
+
 .aidlc-card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));

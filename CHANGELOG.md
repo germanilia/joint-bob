@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.392.1 — 2026-12-22
+
+- AI-DLC setup: the notice about existing AI-DLC files is now its own first step, so it no longer covers the other steps.
+
 ## 2.392.0 — 2026-12-22
 
 - AI-DLC: run a project’s feature work as a planned process built on awslabs/aidlc-workflows. Set it up for a new or existing project from the project’s menu → AI-DLC.

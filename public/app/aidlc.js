@@ -5,14 +5,17 @@ import { toast } from "./shell.js";
 import { state } from "./state.js";
 
 const STEPS = [
-  { id: 1, title: "Default roles pool", hint: "Choose which human roles exist on this project. Missing roles collapse cleanly onto Tech Lead or automated QA." },
-  { id: 2, title: "AWS AI-DLC scopes", hint: "Pick which awslabs/aidlc-workflows scopes are enabled and the default planning depth." },
-  { id: 3, title: "Delivery modules", hint: "Toggle which Part 2 automation modules run after handoff. You adjust each automation in step 6." },
-  { id: 4, title: "Merge classification", hint: "Decide what auto-merges after independent QA review and passing tests vs what stops for final human signoff." },
-  { id: 5, title: "Identities & secrets", hint: "Bind logical roles to Joint Bob secret accounts. Secrets stay in Joint Bob and never enter Git. Auto-merge needs a separate reviewer account, because GitHub refuses a self-approval." },
-  { id: 6, title: "Automations", hint: "How work moves through this project. Press Edit on any automation to change when it runs or what it does, then save." },
-  { id: 7, title: "Preview & commit", hint: "Review the exact repo files and managed automations before committing into the project repository." },
+  { key: "roles", title: "Default roles pool", hint: "Choose which human roles exist on this project. Missing roles collapse cleanly onto Tech Lead or automated QA." },
+  { key: "scopes", title: "AWS AI-DLC scopes", hint: "Pick which awslabs/aidlc-workflows scopes are enabled and the default planning depth." },
+  { key: "modules", title: "Delivery modules", hint: "Toggle which Part 2 automation modules run after handoff. You adjust each automation in the Automations step." },
+  { key: "merge", title: "Merge classification", hint: "Decide what auto-merges after independent QA review and passing tests vs what stops for final human signoff." },
+  { key: "identities", title: "Identities & secrets", hint: "Bind logical roles to Joint Bob secret accounts. Secrets stay in Joint Bob and never enter Git. Auto-merge needs a separate reviewer account, because GitHub refuses a self-approval." },
+  { key: "automations", title: "Automations", hint: "How work moves through this project. Press Edit on any automation to change when it runs or what it does, then save." },
+  { key: "preview", title: "Preview & commit", hint: "Review the exact repo files and managed automations before committing into the project repository." },
 ];
+
+/** Shown first, and only when the project already holds AI-DLC files. */
+const EXISTING_STEP = { key: "existing", title: "Existing AI-DLC files", hint: "Decide whether to delete the AI-DLC files already in this project, or keep them." };
 
 const wizardDialog = document.querySelector("#aidlcWizardDialog");
 const wizardForm = document.querySelector("#aidlcWizardForm");
@@ -44,19 +47,34 @@ function deepClone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+function wizardSteps() {
+  return wizardState.legacyDetected ? [EXISTING_STEP, ...STEPS] : STEPS;
+}
+
+function stepIndex() {
+  return wizardSteps().findIndex((step) => step.key === wizardState.step);
+}
+
+function moveStep(offset) {
+  const next = wizardState && wizardSteps()[stepIndex() + offset];
+  if (!next) return;
+  wizardState.step = next.key;
+  renderWizardStep().catch((error) => toast.error(error.message));
+}
+
 function renderStepMarkers() {
-  wizardStepsEl.replaceChildren(...STEPS.map((step) => {
+  wizardStepsEl.replaceChildren(...wizardSteps().map((step, index) => {
     const li = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
     button.className = "wizard-step";
-    button.dataset.step = String(step.id);
-    button.dataset.testid = `aidlc-step-${step.id}`;
-    button.textContent = `${step.id} · ${step.title}`;
-    button.classList.toggle("active", step.id === wizardState.step);
-    button.classList.toggle("done", step.id < wizardState.step);
+    button.dataset.step = step.key;
+    button.dataset.testid = `aidlc-step-${step.key}`;
+    button.textContent = `${index + 1} · ${step.title}`;
+    button.classList.toggle("active", step.key === wizardState.step);
+    button.classList.toggle("done", index < stepIndex());
     button.addEventListener("click", () => {
-      wizardState.step = step.id;
+      wizardState.step = step.key;
       renderWizardStep().catch((error) => toast.error(error.message));
     });
     li.append(button);
@@ -444,7 +462,7 @@ function automationCard(automation, moduleOn) {
   const accounts = document.createElement("div");
   accounts.className = "aidlc-example";
   const labels = automation.secretAccountIds.map((id) => secretAccounts.find((account) => account.id === id)?.label ?? id);
-  accounts.textContent = labels.length ? `Uses: ${labels.join(", ")}` : "No account bound. Choose one in step 5.";
+  accounts.textContent = labels.length ? `Uses: ${labels.join(", ")}` : "No account bound. Choose one in Identities & secrets.";
   edit.append(summary, ...(automation.schedule ? [automationScheduleRow(automation)] : []), automationPrompt(automation, paint), accounts);
   paint();
   card.append(head, description, edit);
@@ -487,8 +505,8 @@ function flowLane(module, automations) {
     const names = { hotfix: "hotfixes", small_fix: "small bug fixes", non_user_facing: "changes users do not see" };
     const merging = wizardState.config.mergePolicy.autoMergeCategories.map((id) => names[id]).filter(Boolean);
     merge.textContent = merging.length
-      ? `Merging: ${merging.join(", ")} can merge by themselves. Everything else waits for your signoff (change in step 4).`
-      : "Merging: everything waits for your signoff (change in step 4).";
+      ? `Merging: ${merging.join(", ")} can merge by themselves. Everything else waits for your signoff (change in Merge classification).`
+      : "Merging: everything waits for your signoff (change in Merge classification).";
     lane.append(merge);
   }
   return lane;
@@ -545,25 +563,28 @@ async function renderPreviewStep(container) {
 
 async function renderWizardStep() {
   if (!wizardState) return;
-  const stepMeta = STEPS[wizardState.step - 1];
-  wizardStepTitle.textContent = stepMeta.title;
-  wizardStepHint.textContent = stepMeta.hint;
+  const steps = wizardSteps();
+  const index = stepIndex();
+  wizardStepTitle.textContent = steps[index].title;
+  wizardStepHint.textContent = steps[index].hint;
   renderStepMarkers();
-  wizardBackBtn.disabled = wizardState.step === 1;
-  wizardNextBtn.hidden = wizardState.step === STEPS.length;
+  const last = index === steps.length - 1;
+  wizardBackBtn.disabled = index === 0;
+  wizardNextBtn.hidden = last;
   // A configured project can save from any step; a new one reviews the preview first.
-  wizardApplyBtn.hidden = !wizardState.enabled && wizardState.step !== STEPS.length;
+  wizardApplyBtn.hidden = !wizardState.enabled && !last;
   wizardApplyBtn.textContent = wizardState.enabled ? "Save changes" : "Commit & Sync AI-DLC";
-  wizardForm.classList.toggle("wide", wizardState.step === 6);
+  wizardForm.classList.toggle("wide", wizardState.step === "automations");
+  wizardLegacyBanner.hidden = wizardState.step !== "existing";
   wizardBody.replaceChildren();
 
-  if (wizardState.step === 1) renderRolesStep(wizardBody);
-  else if (wizardState.step === 2) renderScopesStep(wizardBody);
-  else if (wizardState.step === 3) renderModulesStep(wizardBody);
-  else if (wizardState.step === 4) renderMergePolicyStep(wizardBody);
-  else if (wizardState.step === 5) renderIdentitiesStep(wizardBody);
-  else if (wizardState.step === 6) await renderAutomationsStep(wizardBody);
-  else await renderPreviewStep(wizardBody);
+  if (wizardState.step === "roles") renderRolesStep(wizardBody);
+  else if (wizardState.step === "scopes") renderScopesStep(wizardBody);
+  else if (wizardState.step === "modules") renderModulesStep(wizardBody);
+  else if (wizardState.step === "merge") renderMergePolicyStep(wizardBody);
+  else if (wizardState.step === "identities") renderIdentitiesStep(wizardBody);
+  else if (wizardState.step === "automations") await renderAutomationsStep(wizardBody);
+  else if (wizardState.step === "preview") await renderPreviewStep(wizardBody);
 }
 
 export async function openAidlcWizard(project, { slotKey = null } = {}) {
@@ -583,11 +604,10 @@ export async function openAidlcWizard(project, { slotKey = null } = {}) {
     managed: status.managedAutomations,
     openSlot: slotKey,
     // A configured project opens on the automations map, the part people come back to change.
-    step: status.enabled ? 6 : 1,
+    step: status.enabled ? "automations" : status.legacyDetected ? "existing" : "roles",
   };
   wizardProjectLabel.textContent = `AI-DLC · ${project.name}`;
   wizardSyncRepoBtn.hidden = !status.enabled;
-  wizardLegacyBanner.hidden = !status.legacyDetected;
   // These folders can hold a current install and its specs, so deleting them is always the person's own choice.
   wizardReplaceLegacy.checked = false;
   wizardLegacyList.textContent = status.legacyPaths.join(", ");
@@ -623,17 +643,9 @@ wizardSyncRepoBtn.addEventListener("click", async () => {
   }
 });
 
-wizardBackBtn.addEventListener("click", () => {
-  if (!wizardState || wizardState.step <= 1) return;
-  wizardState.step -= 1;
-  renderWizardStep().catch((error) => toast.error(error.message));
-});
+wizardBackBtn.addEventListener("click", () => moveStep(-1));
 
-wizardNextBtn.addEventListener("click", () => {
-  if (!wizardState || wizardState.step >= STEPS.length) return;
-  wizardState.step += 1;
-  renderWizardStep().catch((error) => toast.error(error.message));
-});
+wizardNextBtn.addEventListener("click", () => moveStep(1));
 
 wizardCloseBtn.addEventListener("click", () => wizardDialog.close());
 
@@ -654,7 +666,7 @@ wizardForm.addEventListener("submit", async (event) => {
     wizardState.enabled = true;
     wizardState.legacyDetected = false;
     wizardState.managed = result.managedAutomations;
-    wizardLegacyBanner.hidden = true;
+    if (wizardState.step === "existing") wizardState.step = "automations";
     wizardReplaceLegacy.checked = false;
     wizardSyncRepoBtn.hidden = false;
     state.projects = state.projects.map((item) => item.id === wizardState.project.id ? { ...item, aidlcEnabled: true } : item);
