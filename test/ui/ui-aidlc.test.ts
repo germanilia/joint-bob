@@ -63,8 +63,30 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   const wizard = page.getByTestId("aidlc-wizard-dialog");
   await wizard.waitFor({ state: "visible" });
 
+  // Code and tasks can be in different tools; the wizard follows the choice.
+  await page.getByTestId("aidlc-code-provider").selectOption("gitlab");
+  await page.getByTestId("aidlc-tasks-provider").selectOption("jira");
+  await page.getByTestId("aidlc-step-merge").click();
+  assert.match(await page.getByTestId("aidlc-merge-by-person").innerText(), /you merge every merge request/);
+  await page.getByTestId("aidlc-step-automations").click();
+  await page.getByText("fill in where the Jira tasks are").first().waitFor({ state: "visible" });
+  assert.deepEqual(failedApiCalls.splice(0).map((call) => call.split(" ")[0]), ["400"], "unfinished settings are refused once");
+  await page.getByTestId("aidlc-step-connections").click();
+  await page.getByTestId("aidlc-tasks-location").fill("APP");
+  if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/connections.png` });
+  await page.getByTestId("aidlc-step-identities").click();
+  await page.getByTestId("aidlc-binding-tasks").waitFor({ state: "visible" });
+  await page.getByTestId("aidlc-step-automations").click();
+  await page.getByTestId("aidlc-automation-edit-core.issue_implementer").locator("summary").click();
+  assert.match(await page.getByTestId("aidlc-automation-connect-core.issue_implementer").innerText(), /Jira .*GitLab /);
+  if (process.env.AIDLC_SHOTS) await page.screenshot({ path: `${process.env.AIDLC_SHOTS}/mixed-flow.png` });
+  await page.getByTestId("aidlc-step-connections").click();
+  await page.getByTestId("aidlc-code-provider").selectOption("github");
+  await page.getByTestId("aidlc-tasks-provider").selectOption("github");
+
   // One-click Select all recommended.
   await page.getByTestId("aidlc-select-recommended").click();
+  await page.getByTestId("aidlc-wizard-next").click();
   await page.getByTestId("aidlc-roles-list").waitFor({ state: "visible" });
 
   // Walk steps 1 -> 6 verifying every step renders cleanly.
@@ -210,7 +232,7 @@ test("AI-DLC E2E: project opt-in wizard, per-feature conversation launch, and le
   assert.equal(await page.getByTestId("aidlc-step-existing").innerText(), "1 · Existing AI-DLC files");
   await page.getByTestId("aidlc-replace-legacy-checkbox").check();
   await page.getByTestId("aidlc-wizard-next").click();
-  await page.getByTestId("aidlc-roles-list").waitFor({ state: "visible" });
+  await page.getByTestId("aidlc-code-provider").waitFor({ state: "visible" });
   assert.equal(await page.getByTestId("aidlc-legacy-banner").isVisible(), false, "the deletion choice stays on its own step");
 
   await page.getByTestId("aidlc-step-preview").click();

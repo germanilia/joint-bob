@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { codeHost, taskTracker } from "./connectors.js";
 import { aidlcConfigSchema, type AidlcConfig } from "./schema.js";
 
 const execFileAsync = promisify(execFile);
@@ -103,11 +104,13 @@ Upstream methodology source: https://github.com/awslabs/aidlc-workflows (${confi
 3. Collapse missing roles onto \`tech_lead\` or automated QA rather than blocking progress.
 4. At the end of Planning, before Construction begins, stop and offer the per-feature implementation choice:
    - **Implement locally**: continue Construction guided in this session.
-   - **Hand off to automation**: create a GitHub issue labeled \`${config.labels.handoff}\` and \`${config.labels.aiTask}\` carrying all generated workspace AI-DLC artifacts.
+   - **Hand off to automation**: create a ${taskTracker(config.connections).item} labeled \`${config.labels.handoff}\` and \`${config.labels.aiTask}\` carrying all generated workspace AI-DLC artifacts.
 
 ## Part 2: Automated delivery and merge classification
 
-- **Auto-merge eligible** (after independent QA approval and passing targeted tests): ${autoCategories}.
+- ${codeHost(config.connections).hasMergeGate
+    ? `**Auto-merge eligible** (after independent QA approval and passing targeted tests): ${autoCategories}.`
+    : `**No auto-merge**: a person merges every ${codeHost(config.connections).change}, after independent QA approval and passing targeted tests.`}
 - **Final human signoff required**: ${[
     config.mergePolicy.requireHumanSignoffForUserFacing ? "user-facing features or behavior changes" : null,
     config.mergePolicy.requireHumanSignoffForSecurity ? "security-related changes" : null,
@@ -231,6 +234,10 @@ jobs:
 `;
 }
 
+function usesMergeGate(config: AidlcConfig): boolean {
+  return config.modules.coreDelivery.enabled && codeHost(config.connections).hasMergeGate;
+}
+
 export function buildAidlcRepoPlan(config: AidlcConfig, legacyPaths: string[], replaceLegacy: boolean): AidlcRepoPlan {
   const validated = aidlcConfigSchema.parse(config);
   const filesToWrite: AidlcRepoFileEntry[] = [
@@ -256,7 +263,7 @@ export function buildAidlcRepoPlan(config: AidlcConfig, legacyPaths: string[], r
     },
   ];
 
-  if (validated.modules.coreDelivery.enabled) {
+  if (usesMergeGate(validated)) {
     filesToWrite.push(
       {
         path: ".github/workflows/aidlc-targeted-tests.yml",
@@ -286,9 +293,9 @@ async function isGitRepo(projectPath: string): Promise<boolean> {
   }
 }
 
-/** Workflows this feature wrote earlier for a module that is now off. */
+/** Workflows this feature wrote earlier that the current settings no longer use. */
 export async function retiredAidlcWorkflows(projectPath: string, config: AidlcConfig): Promise<string[]> {
-  if (config.modules.coreDelivery.enabled) return [];
+  if (usesMergeGate(config)) return [];
   const present = CORE_WORKFLOW_PATHS.filter((rel) => existsSync(path.join(projectPath, rel)));
   const ours = await Promise.all(present.map(async (rel) => (await readFile(path.join(projectPath, rel), "utf8")).includes(MANAGED_MARKER)));
   return present.filter((_rel, index) => ours[index]);

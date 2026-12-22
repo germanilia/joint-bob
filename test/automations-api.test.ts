@@ -71,6 +71,7 @@ test("one automation is created, run, switched between a schedule and a webhook,
     assert.match(hook.body.secret, /^[A-Za-z0-9_-]{43}$/);
     assert.equal(hook.body.automation.nextRun, null);
     assert.equal((await fetch(`${node.url}/hooks/${hook.body.secret}`, { method: "POST", body: "{}" })).status, 202, "the webhook accepts a call");
+    for (const secret of [hook.body.secret, "x".repeat(43)]) assert.equal((await fetch(`${node.url}/hooks/${secret}`, { method: "HEAD" })).status, 200, "a test call passes and tells nothing about the address");
     assert.equal((await fetch(`${node.url}/hooks/${"x".repeat(43)}`, { method: "POST", body: "{}" })).status, 404);
 
     // One list holds both.

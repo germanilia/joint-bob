@@ -10,7 +10,7 @@ import { aidlcCatalog, aidlcConfigSchema, recommendedAidlcConfig } from "../src/
 import { applyAidlcRepoPlan, buildAidlcRepoPlan, detectLegacyAidlc, readProjectAidlcConfig } from "../src/aidlc/repo-files.js";
 import { DatabaseSync } from "node:sqlite";
 import { createAutomation, deleteWebhook, listWebhooks, updateAutomation, webhookInputSchema } from "../src/webhooks.js";
-import { getProjectAidlcBindings, reconcileProjectAidlcAutomations, setProjectAidlcBindings, type AidlcAutomationCommands } from "../src/aidlc/automations.js";
+import { describeAidlcAutomations, getProjectAidlcBindings, reconcileProjectAidlcAutomations, setProjectAidlcBindings, type AidlcAutomationCommands } from "../src/aidlc/automations.js";
 import { classifyAidlcWork } from "../src/aidlc/classify.js";
 import { buildAidlcConversationPrompt, buildHandoffIssuePayload, evaluateMergeClassification, suggestAidlcSetup } from "../src/aidlc/launch.js";
 
@@ -122,8 +122,8 @@ test("reconcileProjectAidlcAutomations creates, updates idempotently preserving 
 
   setProjectAidlcBindings(db, project.id, {
     repoSlug: "example-org/app",
-    implementerGithubAccountId: "11111111-1111-4111-8111-111111111111",
-    reviewerGithubAccountId: "22222222-2222-4222-8222-222222222222",
+    implementerAccountId: "11111111-1111-4111-8111-111111111111",
+    reviewerAccountId: "22222222-2222-4222-8222-222222222222",
     notificationsAccountId: null,
     engine: "claude",
   });
@@ -335,8 +335,8 @@ test("changing or clearing a bound account takes back the earlier one and keeps 
   const project = { id: "p-accounts", name: "Accounts" };
   const config = recommendedAidlcConfig();
   const [first, second, added] = ["1", "2", "3"].map((digit) => `${digit.repeat(8)}-1111-4111-8111-111111111111`);
-  const bind = (implementerGithubAccountId: string | null) => setProjectAidlcBindings(db, project.id, {
-    repoSlug: null, implementerGithubAccountId, reviewerGithubAccountId: null, notificationsAccountId: null, engine: null,
+  const bind = (implementerAccountId: string | null) => setProjectAidlcBindings(db, project.id, {
+    repoSlug: null, implementerAccountId, reviewerAccountId: null, tasksAccountId: null, notificationsAccountId: null, engine: null,
   });
   const implementer = async () => (await reconcileProjectAidlcAutomations(db, project, config, commands(db)))
     .automations.find((item) => item.slotKey === "core.issue_implementer")!.webhook;
@@ -440,4 +440,54 @@ jq -r "\${@: -1}" "$data.json"
     assert.equal(result.merged, false, String(reason));
     assert.match(result.stdout, reason);
   }
+});
+
+test("code and tasks can live in different tools, and only GitHub gets the merge gate", async (t) => {
+  const connections = { code: { provider: "gitlab", notes: "" }, tasks: { provider: "jira", location: "APP", notes: "Use the Story type." } };
+  const config = aidlcConfigSchema.parse({ ...recommendedAidlcConfig(), connections });
+  const [code, tasks] = ["1", "2"].map((digit) => `${digit.repeat(8)}-1111-4111-8111-111111111111`);
+  const db = new DatabaseSync(":memory:");
+  const project = { id: "p-mixed", name: "Mixed" };
+  setProjectAidlcBindings(db, project.id, { repoSlug: "team/app", implementerAccountId: code, reviewerAccountId: null, tasksAccountId: tasks, notificationsAccountId: null, engine: null });
+  const { automations } = await reconcileProjectAidlcAutomations(db, project, config, commands(db));
+  for (const { webhook } of automations) {
+    assert.match(webhook.context, /GitLab, repository team\/app/);
+    assert.match(webhook.context, /Jira, APP.*Use the Story type\./);
+    assert.deepEqual(webhook.secretAccountIds, [code, tasks]);
+  }
+  const reviewer = automations.find((item) => item.slotKey === "core.pr_reviewer")!.webhook;
+  assert.match(reviewer.context, /Never merge and never turn on automatic merging: a person merges every merge request/);
+  assert.doesNotMatch(reviewer.context, /aidlc-auto-merge/);
+  const described = describeAidlcAutomations(project, config, getProjectAidlcBindings(db, project.id));
+  assert.deepEqual(described.find((item) => item.slotKey === "core.issue_implementer")!.connect.map((place) => place.split(" ")[0]), ["Jira", "GitLab"]);
+  assert.match(buildAidlcConversationPrompt({ workType: "feature", roles: "auto", initialSpecs: "x" }, config, suggestAidlcSetup("x", config)), /onto a Jira issue labeled/);
+  db.close();
+
+  // Moving a project off GitHub takes the GitHub-only workflows out of the repository.
+  const dir = await mkdtemp(path.join(os.tmpdir(), "jb-aidlc-gitlab-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await initGitRepo(dir);
+  const workflow = path.join(dir, ".github", "workflows", "aidlc-merge-gate.yml");
+  await applyAidlcRepoPlan(dir, recommendedAidlcConfig());
+  assert.equal(existsSync(workflow), true);
+  await applyAidlcRepoPlan(dir, config);
+  assert.equal(existsSync(workflow), false);
+});
+
+test("unfinished connections are refused, and settings saved before they existed still mean GitHub", () => {
+  const { connections, ...earlier } = recommendedAidlcConfig();
+  assert.deepEqual(aidlcConfigSchema.parse(earlier).connections, connections);
+  assert.equal(connections.code.provider, "github");
+  const refused = (next: unknown, reason: RegExp) => assert.throws(() => aidlcConfigSchema.parse({ ...earlier, connections: next }), reason);
+  refused({ tasks: { provider: "trello" } }, /fill in where the Trello tasks are/);
+  refused({ code: { provider: "gitlab" } }, /fill in where the GitHub Issues tasks are/);
+  refused({ tasks: { provider: "other" } }, /describe how to reach your task tool/);
+  assert.ok(aidlcConfigSchema.parse({ ...earlier, connections: { code: { provider: "gitlab" }, tasks: { provider: "gitlab" } } }));
+
+  const db = new DatabaseSync(":memory:");
+  db.exec("CREATE TABLE aidlc_project_bindings(project_id TEXT PRIMARY KEY, repo_slug TEXT, implementer_account_id TEXT, reviewer_account_id TEXT, notifications_account_id TEXT, engine TEXT, updated_at TEXT NOT NULL)");
+  db.exec("INSERT INTO aidlc_project_bindings(project_id, repo_slug, updated_at) VALUES('p', 'o/r', 'now')");
+  assert.equal(getProjectAidlcBindings(db, "p").repoSlug, "o/r");
+  assert.equal(getProjectAidlcBindings(db, "p").tasksAccountId, null);
+  db.close();
 });

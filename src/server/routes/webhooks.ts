@@ -80,6 +80,8 @@ function flatHeaders(request: IncomingMessage): Record<string, string> {
 }
 
 async function handleHook(request: IncomingMessage, response: ServerResponse, secret: string): Promise<void> {
+  // Trello and others test an address with HEAD before they use it. The answer is the same for any address.
+  if (request.method === "HEAD") { request.resume(); reply(response, 200, ""); return; }
   if (request.method !== "POST") { request.resume(); reply(response, 405, "Webhooks accept POST only", { Allow: "POST" }); return; }
   if (!flags.startupReady) { request.resume(); reply(response, 503, "Starting up; try again shortly", { "Retry-After": "10" }); return; }
   const database = await clusterV2Database();

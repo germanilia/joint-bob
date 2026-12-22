@@ -77,7 +77,7 @@ test("AI-DLC server API covers catalog, preview, apply, repo commit, managed aut
     node, session, "POST", `/projects/${encodeURIComponent(project.id)}/aidlc/apply`,
     {
       config: catalogRes.body.recommended,
-      bindings: { repoSlug: "example/demo", implementerGithubAccountId: null, reviewerGithubAccountId: null, notificationsAccountId: null, engine: null },
+      bindings: { repoSlug: "example/demo", implementerAccountId: null, reviewerAccountId: null, tasksAccountId: null, notificationsAccountId: null, engine: null },
       replaceLegacy: true,
       commit: true,
     },

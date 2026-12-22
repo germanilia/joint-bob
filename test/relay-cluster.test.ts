@@ -208,6 +208,7 @@ test("relay-only machines share exactly what their clusters allow, and the relay
       assert.equal(call.status, 202, call.text);
     });
     assert.equal((await throughGateway(r.port, relayHost, "GET", hookPath)).status, 405, "webhooks accept POST only");
+    assert.equal((await throughGateway(r.port, relayHost, "HEAD", hookPath)).status, 200, "a sender may test the address first");
     assert.equal((await throughGateway(r.port, relayHost, "POST", `/hooks/${names.get(a.nodeId)}/${hook.body.secret.slice(1)}x`, {})).status, 404, "a wrong secret finds nothing");
     assert.equal((await throughGateway(r.port, relayHost, "POST", `/hooks/nobody/${hook.body.secret}`, {})).status, 404, "an unknown machine finds nothing");
     await eventually(async () => {

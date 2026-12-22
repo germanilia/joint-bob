@@ -845,6 +845,8 @@ export class RelayServer {
    */
   private handleWebhook(request: IncomingMessage, response: ServerResponse, hook: { name: string; secret: string }): void {
     const plain = (status: number, text: string, headers: Record<string, string> = {}): void => { response.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...headers }).end(text); };
+    // Senders such as Trello test an address with HEAD before they use it. The answer is the same for any address.
+    if (request.method === "HEAD") { plain(200, ""); return; }
     if (request.method !== "POST") { plain(405, "Webhooks accept POST only", { Allow: "POST" }); return; }
     const machine = relayMachineByName(this.db, hook.name);
     if (!machine || machine.status !== "admitted" || !this.servesMachine(machine.nodeId)) { plain(404, "Not found"); return; }

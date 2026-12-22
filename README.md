@@ -428,15 +428,17 @@ Automations and their run history stay in the owner's SQLite database. They are 
 
 AI-DLC runs a project's feature work as a planned process built on [awslabs/aidlc-workflows](https://github.com/awslabs/aidlc-workflows): you plan in a conversation, then either build it there or hand it to automations.
 
-**Set up a project.** Tick **Set up AI-DLC workflow** when creating a project, or open the project's **⋮** menu and choose **AI-DLC**. The wizard asks for roles, work types, delivery modules, merge rules and accounts, and shows every file and automation before you commit. It writes `.aidlc/config.json`, `.aidlc/workflows/` and, with core delivery on, two files in `.github/workflows/`, then commits only those. Push the commit to GitHub so the workflows run. Secret accounts stay in Joint Bob and never enter the repository.
+**Set up a project.** Tick **Set up AI-DLC workflow** when creating a project, or open the project's **⋮** menu and choose **AI-DLC**. The wizard asks where code and tasks are, then for roles, work types, delivery modules, merge rules and accounts, and shows every file and automation before you commit. It writes `.aidlc/config.json`, `.aidlc/workflows/` and, with core delivery on and the code on GitHub, two files in `.github/workflows/`, then commits only those. Push the commit. Secret accounts stay in Joint Bob and never enter the repository.
+
+**Code and tasks in any tool.** The first step chooses the code host (GitHub, GitLab or Other) and, separately, the task tool (GitHub Issues, GitLab Issues, Jira, Trello, Linear or Other). For **Other**, describe in the notes how to reach it. GitLab and Jira have their own secret account types; Trello (`TRELLO_API_KEY`, `TRELLO_TOKEN`) and Linear (`LINEAR_API_KEY`) use a Custom account. The notes are saved in the repository, so never put a secret there. Update every machine that shares the project before you save these settings: older versions cannot read them.
 
 **Start work.** In a configured project, New Conversation offers **Manage this conversation with AI-DLC**. Describe the work and it is classified with the decision model from **Settings → System AI** (by keywords when there is none); you can change the type. Tick who is taking part so each person is only asked about their own area. The interview starts by itself. If the AI-DLC tool is not installed in the project, the agent asks before installing it.
 
 **Automations.** Reopening **AI-DLC** shows each automation as *When → what runs → Then*. Edit its instructions or schedule there and save. Agent and model choices made in the Automations screen are kept.
 
-**You still connect GitHub.** For each webhook automation, open it in **Automations**, choose **New address**, and add that address as a webhook in the GitHub repository. The wizard is for the machine that owns the project, signed in at home.
+**You still connect the tools.** For each webhook automation, open it in **Automations**, choose **New address**, and add that address where the automation's **Edit** panel in the wizard says, for example in the repository's and in Jira's webhook settings. The wizard is for the machine that owns the project, signed in at home.
 
-**Auto-merge** happens only when a pull request has the `aidlc-auto-merge` label, an approval of its latest commit from a second GitHub account with access, a passing targeted-test run for that commit, no protected paths and a size within your limits. A change under `.aidlc/` or `.github/` always waits for a person. Turn on **Allow auto-merge** and branch protection in the repository.
+**Auto-merge** works only on GitHub; elsewhere you merge every approved change yourself. It happens only when a pull request has the `aidlc-auto-merge` label, an approval of its latest commit from a second GitHub account with access, a passing targeted-test run for that commit, no protected paths and a size within your limits. A change under `.aidlc/` or `.github/` always waits for a person. Turn on **Allow auto-merge** and branch protection in the repository.
 
 ## Bob Master on Mac
 

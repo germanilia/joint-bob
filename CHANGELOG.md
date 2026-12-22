@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.393.0 — 2026-12-22
+
+- AI-DLC automations are no longer tied to GitHub. Choose the code host (GitHub, GitLab or Other) and, separately, the task tool (GitHub Issues, GitLab Issues, Jira, Trello, Linear or Other) in the wizard’s new first step.
+- Each webhook automation shows where to add its address. Webhook addresses now pass the check Trello makes before it uses one; a relay needs this update too.
+- Automatic merging still works only on GitHub. Elsewhere you merge every approved change yourself.
+
 ## 2.392.1 — 2026-12-22
 
 - AI-DLC setup: the notice about existing AI-DLC files is now its own first step, so it no longer covers the other steps.

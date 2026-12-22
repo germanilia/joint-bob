@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { scheduleSchema } from "../schedule.js";
+import { CODE_HOST_IDS, CODE_HOSTS, TASK_TRACKER_IDS, TASK_TRACKERS, taskTracker, tasksShareCodeAccount } from "./connectors.js";
 
 export const AIDLC_ROLE_IDS = [
   "tech_lead",
@@ -89,7 +90,7 @@ const moduleOverrideSchema = z.object({
   maxConcurrent: z.number().int().min(0).max(20).optional(),
 }).strict();
 
-/** A GitHub label name. Labels are written into generated files, so quotes and line breaks are refused. */
+/** A label name. Labels are written into generated files, so quotes and line breaks are refused. */
 const label = z.string().trim().min(1).max(60).regex(/^[A-Za-z0-9][A-Za-z0-9 ._:/-]*$/, "Use letters, digits, spaces and . _ : / -");
 
 export const aidlcMergePolicySchema = z.object({
@@ -114,8 +115,29 @@ export const aidlcMergePolicySchema = z.object({
 
 export type AidlcMergePolicy = z.infer<typeof aidlcMergePolicySchema>;
 
+/** Where the project's code and tasks are. Notes reach the automations' instructions and the repository, so never a secret. */
+const connectionsSchema = z.object({
+  code: z.object({
+    provider: z.enum(CODE_HOST_IDS).default("github"),
+    notes: z.string().trim().max(4000).default(""),
+  }).strict().prefault({}),
+  tasks: z.object({
+    provider: z.enum(TASK_TRACKER_IDS).default("github"),
+    location: z.string().trim().max(300).default(""),
+    notes: z.string().trim().max(4000).default(""),
+  }).strict().prefault({}),
+}).strict().superRefine((connections, context) => {
+  const { code, tasks } = connections;
+  if (code.provider === "other" && !code.notes) context.addIssue({ code: "custom", path: ["code", "notes"], message: "Code & tasks: describe how to reach your code host" });
+  if (tasks.provider === "other" && !tasks.notes) context.addIssue({ code: "custom", path: ["tasks", "notes"], message: "Code & tasks: describe how to reach your task tool" });
+  if (tasks.provider !== "other" && !tasks.location && !tasksShareCodeAccount(connections)) {
+    context.addIssue({ code: "custom", path: ["tasks", "location"], message: `Code & tasks: fill in where the ${taskTracker(connections).label} tasks are` });
+  }
+});
+
 export const aidlcConfigSchema = z.object({
   version: z.literal(1),
+  connections: connectionsSchema.prefault({}),
   upstream: z.object({
     repository: z.literal("awslabs/aidlc-workflows"),
     channel: z.enum(["latest", "pinned"]).default("latest"),
@@ -193,7 +215,7 @@ export const AIDLC_ROLES: AidlcCatalogRole[] = [
     asks: "acceptance tests, edge cases, regression risk, and what evidence proves the change works",
     recommended: true,
     summary: "Verifies test evidence, selects targeted CI tests, and reviews PRs independently.",
-    example: "PR review bot checks diffs and runs targeted tests under a separate GitHub App identity.",
+    example: "PR review bot checks diffs and runs targeted tests under a separate account.",
   },
   {
     id: "product_pm",
@@ -286,8 +308,8 @@ export const AIDLC_MODULES: AidlcCatalogModule[] = [
     id: "coreDelivery",
     label: "Core delivery loop",
     recommended: true,
-    summary: "Issue implementer in worktrees, independent QA PR reviewer, targeted CI tests, and classification merge gate.",
-    example: "Hand off a planned feature -> GitHub issue -> PR -> independent QA review -> auto-merge or needs-decision.",
+    summary: "Implements tasks in worktrees, reviews every change independently, runs targeted tests and applies your merge rules.",
+    example: "Hand off a planned feature -> task -> change -> independent QA review -> merged or waiting for you.",
     automations: ["AI-DLC Issue Implementer", "AI-DLC PR Reviewer"],
   },
   {
@@ -310,7 +332,7 @@ export const AIDLC_MODULES: AidlcCatalogModule[] = [
     id: "incidentIntake",
     label: "Incident intake",
     recommended: false,
-    summary: "Prod and dev error webhooks deduplicated by SHA-256 fingerprint into one GitHub issue per incident.",
+    summary: "Prod and dev error webhooks deduplicated by SHA-256 fingerprint into one task per incident.",
     example: "Backend exception hits webhook -> deduplicates via fp-<hash> -> routes fix or flags needs-decision.",
     automations: ["AI-DLC Error Alert Intake"],
   },
@@ -370,6 +392,8 @@ export function aidlcCatalog() {
     roles: AIDLC_ROLES,
     workTypes: AIDLC_WORK_TYPES,
     modules: AIDLC_MODULES,
+    codeHosts: CODE_HOSTS,
+    taskTrackers: TASK_TRACKERS,
     recommended: recommendedAidlcConfig(),
   };
 }

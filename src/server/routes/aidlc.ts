@@ -108,6 +108,13 @@ async function mayConfigure(project: ProjectRecord, request: Request, response: 
   return true;
 }
 
+/** Settings the wizard sent that are not complete yet: answered with what is missing. Sends the refusal itself. */
+function refusedSettings(error: unknown, response: Response): boolean {
+  if (!(error instanceof z.ZodError)) return false;
+  sendError(response, 400, error.issues[0].message);
+  return true;
+}
+
 /** Only what the wizard shows: an automation's address and sender list stay out. */
 function managedSummary(automations: ReturnType<typeof listManagedAidlcAutomations>) {
   return automations.map(({ slotKey, webhookId, webhook }) => ({ slotKey, webhookId, webhook: { enabled: webhook.enabled } }));
@@ -167,6 +174,7 @@ app.post("/api/projects/:projectId/aidlc/preview", async (request, response, nex
       automations: describeAidlcAutomations(project, body.config, bindings),
     });
   } catch (error) {
+    if (refusedSettings(error, response)) return;
     next(error);
   }
 });
@@ -189,6 +197,7 @@ app.post("/api/projects/:projectId/aidlc/apply", async (request, response, next)
     (await projectAudience(project.id))({ type: "projectsChanged" });
     response.json({ enabled: true, config: body.config, bindings, repo, ...saved });
   } catch (error) {
+    if (refusedSettings(error, response)) return;
     if (error instanceof AidlcRepoError) { sendError(response, 409, error.message); return; }
     next(error);
   }

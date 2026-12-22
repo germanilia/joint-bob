@@ -1,5 +1,6 @@
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
+import { describeTasks, taskTracker } from "./connectors.js";
 import { AIDLC_ROLES, type AidlcConfig, type AidlcMergePolicy, type AidlcRoleId, type AidlcWorkType } from "./schema.js";
 
 export interface AidlcSuggestion {
@@ -129,7 +130,7 @@ Process instructions:
 3. Save all generated AI-DLC specs and plans inside this workspace under \`.aidlc/intents/<slug>/\`.
 4. STOP before Construction begins and present the per-feature implementation choice:
    - **Implement locally**: continue Construction here on this machine with user guidance.
-   - **Hand off to automation**: package the workspace AI-DLC artifacts onto a GitHub issue labeled \`${config.labels.handoff}\` and \`${config.labels.aiTask}\` so the Part 2 delivery automation implements, tests, reviews, and applies merge classification.`;
+   - **Hand off to automation**: package the workspace AI-DLC artifacts onto a ${taskTracker(config.connections).item} labeled \`${config.labels.handoff}\` and \`${config.labels.aiTask}\` so the Part 2 delivery automation implements, tests, reviews, and applies merge classification. ${describeTasks(config.connections)} If this conversation has no account for it, ask the user to attach one.`;
 }
 
 export function evaluateMergeClassification(

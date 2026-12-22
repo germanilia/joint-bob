@@ -5,11 +5,12 @@ import { toast } from "./shell.js";
 import { state } from "./state.js";
 
 const STEPS = [
+  { key: "connections", title: "Code & tasks", hint: "Choose where this project keeps its code and where its tasks are. They can be two different tools." },
   { key: "roles", title: "Default roles pool", hint: "Choose which human roles exist on this project. Missing roles collapse cleanly onto Tech Lead or automated QA." },
   { key: "scopes", title: "AWS AI-DLC scopes", hint: "Pick which awslabs/aidlc-workflows scopes are enabled and the default planning depth." },
   { key: "modules", title: "Delivery modules", hint: "Toggle which Part 2 automation modules run after handoff. You adjust each automation in the Automations step." },
   { key: "merge", title: "Merge classification", hint: "Decide what auto-merges after independent QA review and passing tests vs what stops for final human signoff." },
-  { key: "identities", title: "Identities & secrets", hint: "Bind logical roles to Joint Bob secret accounts. Secrets stay in Joint Bob and never enter Git. Auto-merge needs a separate reviewer account, because GitHub refuses a self-approval." },
+  { key: "identities", title: "Identities & secrets", hint: "Choose the Joint Bob secret accounts the automations sign in with. Secrets stay in Joint Bob and never enter Git. Give the reviewer its own account, because code hosts refuse or ignore a self-approval." },
   { key: "automations", title: "Automations", hint: "How work moves through this project. Press Edit on any automation to change when it runs or what it does, then save." },
   { key: "preview", title: "Preview & commit", hint: "Review the exact repo files and managed automations before committing into the project repository." },
 ];
@@ -80,6 +81,87 @@ function renderStepMarkers() {
     li.append(button);
     return li;
   }));
+}
+
+function codeHost() {
+  return wizardState.catalog.codeHosts.find((host) => host.id === wizardState.config.connections.code.provider);
+}
+
+function taskTracker() {
+  return wizardState.catalog.taskTrackers.find((tracker) => tracker.id === wizardState.config.connections.tasks.provider);
+}
+
+/** Tasks kept on the code host use the implementer's account. */
+function tasksShareCodeAccount() {
+  const { code, tasks } = wizardState.config.connections;
+  return code.provider === tasks.provider && code.provider !== "other";
+}
+
+function field(labelText, control, testid) {
+  const label = document.createElement("label");
+  label.textContent = labelText;
+  control.dataset.testid = testid;
+  label.append(control);
+  return label;
+}
+
+function connectionNotes(connection, required, testid) {
+  const notes = document.createElement("textarea");
+  notes.rows = 3;
+  notes.maxLength = 4000;
+  notes.value = connection.notes;
+  notes.placeholder = required ? "Its address and API, the variables its account has, and how to propose or update things there" : "Anything the automations should know, such as board columns or issue types";
+  notes.addEventListener("input", () => { connection.notes = notes.value; });
+  return field(`${required ? "How to reach it" : "Notes for the automations (optional)"} — saved in the repository, never put a secret here`, notes, testid);
+}
+
+function connectionSelect(options, connection, onChange) {
+  const select = document.createElement("select");
+  select.append(...options.map((option) => new Option(option.label, option.id)));
+  select.value = connection.provider;
+  select.addEventListener("change", () => {
+    connection.provider = select.value;
+    onChange();
+    renderWizardStep().catch((error) => toast.error(error.message));
+  });
+  return select;
+}
+
+function renderConnectionsStep(container) {
+  const { code, tasks } = wizardState.config.connections;
+  const { bindings } = wizardState;
+  const section = (title, ...rows) => {
+    const box = document.createElement("section");
+    box.className = "aidlc-connection";
+    box.append(Object.assign(document.createElement("strong"), { textContent: title }), ...rows);
+    return box;
+  };
+
+  const repository = document.createElement("input");
+  repository.value = bindings.repoSlug ?? "";
+  repository.placeholder = codeHost().repositoryPlaceholder;
+  repository.addEventListener("input", () => { bindings.repoSlug = repository.value.trim() || null; });
+  // Another tool needs other accounts, so the ones chosen for the previous tool are let go.
+  const codeRows = [
+    field("Code host", connectionSelect(wizardState.catalog.codeHosts, code, () => { bindings.implementerAccountId = null; bindings.reviewerAccountId = null; }), "aidlc-code-provider"),
+    field("Repository (empty: the project's own remote)", repository, "aidlc-repo-slug-input"),
+    connectionNotes(code, code.provider === "other", "aidlc-code-notes"),
+  ];
+  if (!codeHost().hasMergeGate) {
+    codeRows.push(Object.assign(document.createElement("p"), { className: "muted compact-copy", textContent: `Automatic merging works only on GitHub. Here you merge every ${codeHost().change} yourself after the reviewer approves it.` }));
+  }
+
+  const location = document.createElement("input");
+  location.value = tasks.location;
+  location.placeholder = taskTracker().locationPlaceholder;
+  location.addEventListener("input", () => { tasks.location = location.value.trim(); });
+  container.append(
+    section("Code", ...codeRows),
+    section("Tasks",
+      field("Task tool", connectionSelect(wizardState.catalog.taskTrackers, tasks, () => { bindings.tasksAccountId = null; tasks.location = ""; }), "aidlc-tasks-provider"),
+      field(taskTracker().locationLabel, location, "aidlc-tasks-location"),
+      connectionNotes(tasks, tasks.provider === "other", "aidlc-tasks-notes")),
+  );
 }
 
 function renderRolesStep(container) {
@@ -228,6 +310,14 @@ function renderModulesStep(container) {
 }
 
 function renderMergePolicyStep(container) {
+  if (!codeHost().hasMergeGate) {
+    const note = document.createElement("p");
+    note.className = "aidlc-suggestion-banner";
+    note.dataset.testid = "aidlc-merge-by-person";
+    note.textContent = `Nothing merges by itself on ${codeHost().label}: you merge every ${codeHost().change} after the reviewer approves it.`;
+    container.append(note);
+    return;
+  }
   const wrap = document.createElement("div");
   wrap.dataset.testid = "aidlc-merge-policy";
   wrap.style.display = "grid";
@@ -282,13 +372,14 @@ function renderMergePolicyStep(container) {
   container.append(wrap);
 }
 
-function accountSelect(labelText, testid, currentValue, onChange) {
+function accountSelect(labelText, testid, currentValue, onChange, providers = []) {
   const row = document.createElement("label");
   row.textContent = labelText;
   const select = document.createElement("select");
   select.dataset.testid = testid;
   select.append(new Option("(Not bound yet)", ""));
   for (const account of secretAccounts) {
+    if (providers.length && !providers.includes(account.provider) && account.id !== currentValue) continue;
     select.append(new Option(`${account.label} (${account.provider})`, account.id));
   }
   select.value = currentValue ?? "";
@@ -303,20 +394,19 @@ function renderIdentitiesStep(container) {
   wrap.style.display = "grid";
   wrap.style.gap = "10px";
 
-  const repoRow = document.createElement("label");
-  repoRow.textContent = "GitHub repository (owner/repo, optional)";
-  const repoInput = document.createElement("input");
-  repoInput.value = wizardState.bindings.repoSlug ?? "";
-  repoInput.placeholder = "org/repository";
-  repoInput.dataset.testid = "aidlc-repo-slug-input";
-  repoInput.addEventListener("input", () => { wizardState.bindings.repoSlug = repoInput.value.trim() || null; });
-  repoRow.append(repoInput);
-
+  const { bindings } = wizardState;
+  const host = codeHost();
+  const tracker = taskTracker();
   wrap.append(
-    repoRow,
-    accountSelect("Implementer GitHub identity (role: implementer_github)", "aidlc-binding-implementer", wizardState.bindings.implementerGithubAccountId, (val) => { wizardState.bindings.implementerGithubAccountId = val; }),
-    accountSelect("Independent QA reviewer GitHub identity (role: reviewer_github)", "aidlc-binding-reviewer", wizardState.bindings.reviewerGithubAccountId, (val) => { wizardState.bindings.reviewerGithubAccountId = val; }),
-    accountSelect("Notifications account (role: notifications, optional)", "aidlc-binding-notifications", wizardState.bindings.notificationsAccountId, (val) => { wizardState.bindings.notificationsAccountId = val; }),
+    accountSelect(`${host.label}: account that writes the code (${host.accountHint})`, "aidlc-binding-implementer", bindings.implementerAccountId, (val) => { bindings.implementerAccountId = val; }, host.accountProviders),
+    accountSelect(`${host.label}: separate account that reviews it`, "aidlc-binding-reviewer", bindings.reviewerAccountId, (val) => { bindings.reviewerAccountId = val; }, host.accountProviders),
+  );
+  if (!tasksShareCodeAccount()) {
+    wrap.append(accountSelect(`${tracker.label}: account for the tasks (${tracker.accountHint})`, "aidlc-binding-tasks", bindings.tasksAccountId, (val) => { bindings.tasksAccountId = val; }, tracker.accountProviders));
+  }
+  wrap.append(
+    accountSelect("Notifications (optional)", "aidlc-binding-notifications", bindings.notificationsAccountId, (val) => { bindings.notificationsAccountId = val; }),
+    Object.assign(document.createElement("p"), { className: "muted compact-copy", textContent: "Missing an account? Add it in Settings → Secrets, then reopen this wizard." }),
   );
   container.append(wrap);
 }
@@ -324,6 +414,8 @@ function renderIdentitiesStep(container) {
 function loadPreview() {
   return api(`/api/projects/${encodeURIComponent(wizardState.project.id)}/aidlc/preview`, {
     method: "POST",
+    // The step itself shows what is still missing.
+    quietStatuses: [400],
     body: JSON.stringify({
       config: wizardState.config,
       bindings: wizardState.bindings,
@@ -463,7 +555,11 @@ function automationCard(automation, moduleOn) {
   accounts.className = "aidlc-example";
   const labels = automation.secretAccountIds.map((id) => secretAccounts.find((account) => account.id === id)?.label ?? id);
   accounts.textContent = labels.length ? `Uses: ${labels.join(", ")}` : "No account bound. Choose one in Identities & secrets.";
-  edit.append(summary, ...(automation.schedule ? [automationScheduleRow(automation)] : []), automationPrompt(automation, paint), accounts);
+  const connect = document.createElement("div");
+  connect.className = "aidlc-example";
+  connect.dataset.testid = `aidlc-automation-connect-${automation.slotKey}`;
+  connect.textContent = `Add its address in: ${automation.connect.join("; ")}.`;
+  edit.append(summary, ...(automation.schedule ? [automationScheduleRow(automation)] : []), automationPrompt(automation, paint), accounts, ...(automation.connect.length ? [connect] : []));
   paint();
   card.append(head, description, edit);
   return card;
@@ -504,7 +600,9 @@ function flowLane(module, automations) {
     merge.className = "aidlc-example";
     const names = { hotfix: "hotfixes", small_fix: "small bug fixes", non_user_facing: "changes users do not see" };
     const merging = wizardState.config.mergePolicy.autoMergeCategories.map((id) => names[id]).filter(Boolean);
-    merge.textContent = merging.length
+    merge.textContent = !codeHost().hasMergeGate
+      ? `Merging: you merge every ${codeHost().change} yourself.`
+      : merging.length
       ? `Merging: ${merging.join(", ")} can merge by themselves. Everything else waits for your signoff (change in Merge classification).`
       : "Merging: everything waits for your signoff (change in Merge classification).";
     lane.append(merge);
@@ -521,7 +619,7 @@ async function renderAutomationsStep(container) {
   const { automations } = await loadPreview();
   const start = document.createElement("p");
   start.className = "aidlc-suggestion-banner";
-  start.textContent = "It starts in a conversation: you plan the work, choose Hand off, and it becomes a GitHub issue that these automations pick up.";
+  start.textContent = `It starts in a conversation: you plan the work, choose Hand off, and it becomes a ${taskTracker().item} that these automations pick up.`;
   map.replaceChildren(start, ...wizardState.catalog.modules.map((module) => flowLane(module, automations.filter((item) => item.moduleId === module.id))));
 }
 
@@ -578,13 +676,19 @@ async function renderWizardStep() {
   wizardLegacyBanner.hidden = wizardState.step !== "existing";
   wizardBody.replaceChildren();
 
-  if (wizardState.step === "roles") renderRolesStep(wizardBody);
+  if (wizardState.step === "connections") renderConnectionsStep(wizardBody);
+  else if (wizardState.step === "roles") renderRolesStep(wizardBody);
   else if (wizardState.step === "scopes") renderScopesStep(wizardBody);
   else if (wizardState.step === "modules") renderModulesStep(wizardBody);
   else if (wizardState.step === "merge") renderMergePolicyStep(wizardBody);
   else if (wizardState.step === "identities") renderIdentitiesStep(wizardBody);
-  else if (wizardState.step === "automations") await renderAutomationsStep(wizardBody);
-  else if (wizardState.step === "preview") await renderPreviewStep(wizardBody);
+  else if (wizardState.step === "automations" || wizardState.step === "preview") {
+    try { await (wizardState.step === "automations" ? renderAutomationsStep : renderPreviewStep)(wizardBody); }
+    catch (error) {
+      // The server refuses unfinished settings; its message says which step to complete.
+      wizardBody.replaceChildren(Object.assign(document.createElement("p"), { className: "aidlc-suggestion-banner", textContent: error.message }));
+    }
+  }
 }
 
 export async function openAidlcWizard(project, { slotKey = null } = {}) {
@@ -604,7 +708,7 @@ export async function openAidlcWizard(project, { slotKey = null } = {}) {
     managed: status.managedAutomations,
     openSlot: slotKey,
     // A configured project opens on the automations map, the part people come back to change.
-    step: status.enabled ? "automations" : status.legacyDetected ? "existing" : "roles",
+    step: status.enabled ? "automations" : status.legacyDetected ? "existing" : "connections",
   };
   wizardProjectLabel.textContent = `AI-DLC · ${project.name}`;
   wizardSyncRepoBtn.hidden = !status.enabled;
@@ -619,7 +723,7 @@ export async function openAidlcWizard(project, { slotKey = null } = {}) {
 
 wizardSelectRecommendedBtn.addEventListener("click", () => {
   if (!wizardState) return;
-  wizardState.config = deepClone(wizardState.catalog.recommended);
+  wizardState.config = { ...deepClone(wizardState.catalog.recommended), connections: wizardState.config.connections };
   toast("Applied all recommended AI-DLC defaults");
   renderWizardStep().catch((error) => toast.error(error.message));
 });
@@ -679,12 +783,12 @@ wizardForm.addEventListener("submit", async (event) => {
     wizardResultBox.append(headline);
     if (result.repo.committed) {
       const push = document.createElement("p");
-      push.textContent = "The commit is local. Push it to GitHub so the workflow files take effect.";
+      push.textContent = "The commit is local. Push it so the rest of the team and the automations have it.";
       wizardResultBox.append(push);
     }
     if (result.reconcile.newAddresses) {
       const note = document.createElement("p");
-      note.textContent = `Created ${result.reconcile.newAddresses} webhook triggers (open each in Automations, use New address, and add it in GitHub Webhooks).`;
+      note.textContent = `Created ${result.reconcile.newAddresses} webhook triggers (open each in Automations, use New address, and add it where its Edit panel here says).`;
       wizardResultBox.append(note);
     }
     toast("AI-DLC configured for project");
