@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.393.2 — 2026-12-22
+
+- Automation worktrees and project sync now take turns fetching from the same repository. Different repositories can still fetch in parallel.
+- Scheduled commands can look up attached accounts and load initialized settings while SQLite is busy. New indexes shorten conversation cleanup and queued prompt maintenance.
+
 ## 2.393.1 — 2026-12-22
 
 - Updated Hono to 4.13.26 to fix URL handling in its AWS Lambda adapters.

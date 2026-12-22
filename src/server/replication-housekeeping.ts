@@ -51,6 +51,8 @@ interface RecentEventPayload { recent: unknown; updatedAt: string }
 function ensureHousekeepingSchema(db: DatabaseSync): void {
   ensureHubSchema(db);
   db.exec(`CREATE INDEX IF NOT EXISTS replication_outbox_expiry ON replication_outbox(entity_type, created_at);
+    CREATE INDEX IF NOT EXISTS replication_outbox_queued_prompts ON replication_outbox(entity_type, created_at)
+      WHERE entity_type='conversation.queue' AND operation='upsert';
     CREATE INDEX IF NOT EXISTS cluster_v2_relay_log_expiry ON cluster_v2_relay_log(${RELAY_TYPE}, ${RELAY_CREATED});`);
 }
 

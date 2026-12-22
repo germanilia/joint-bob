@@ -13,7 +13,8 @@ function database(): DatabaseSync {
   db.exec(`CREATE TABLE IF NOT EXISTS ntfy_agent_tokens (
     token_hash TEXT PRIMARY KEY, project_id TEXT NOT NULL, engine TEXT NOT NULL,
     conversation_id TEXT NOT NULL, expires_at INTEGER NOT NULL
-  ); CREATE INDEX IF NOT EXISTS ntfy_agent_tokens_expiry ON ntfy_agent_tokens(expires_at);`);
+  ); CREATE INDEX IF NOT EXISTS ntfy_agent_tokens_expiry ON ntfy_agent_tokens(expires_at);
+    CREATE INDEX IF NOT EXISTS ntfy_agent_tokens_conversation ON ntfy_agent_tokens(project_id, conversation_id);`);
   return db;
 }
 

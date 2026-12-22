@@ -20,7 +20,9 @@ export function settingsDatabase(): DatabaseSync {
   if (database) return database;
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   database = openNodeDatabase(databasePath);
-  database.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+  // Scheduled commands run out of process and can wait for maintenance without blocking the server.
+  const busyTimeout = process.env.JOINT_BOB_AUTOMATION_RUN_ID ? 20_000 : 5000;
+  database.exec(`PRAGMA busy_timeout = ${busyTimeout}; PRAGMA journal_mode = WAL;`);
   database.exec(`
     CREATE TABLE IF NOT EXISTS node_settings (
       key TEXT PRIMARY KEY,
@@ -34,22 +36,24 @@ export function settingsDatabase(): DatabaseSync {
       occurrences INTEGER NOT NULL
     );
   `);
-  const seed = database.prepare("INSERT OR IGNORE INTO node_settings (key, value, is_secret, updated_at) VALUES (?, ?, 0, ?)");
-  const now = new Date().toISOString();
-  seed.run("projects.homePath", defaultManagedHome(), now);
   ensureAuditSchema(database);
-  // Enable existing nodes once; later user choices survive restarts.
+  const migration = "migration.newConversationWorktreeDefaultOn";
+  const limits = "migration.conversationLimitsDefault";
+  const exists = database.prepare("SELECT 1 FROM node_settings WHERE key = ?");
+  if (exists.get("projects.homePath") && exists.get(migration) && exists.get(limits)) return database;
+
+  // Recheck under the write lock so concurrent first starts preserve the user's choices.
   database.exec("BEGIN IMMEDIATE");
   try {
-    const migration = "migration.newConversationWorktreeDefaultOn";
-    if (!database.prepare("SELECT 1 FROM node_settings WHERE key = ?").get(migration)) {
+    database.prepare("INSERT OR IGNORE INTO node_settings (key, value, is_secret, updated_at) VALUES (?, ?, 0, ?)")
+      .run("projects.homePath", defaultManagedHome(), new Date().toISOString());
+    if (!exists.get(migration)) {
       save(database, "newConversationWorktree", "true");
       save(database, migration, "true");
     }
     // Conversation limits were off unless set; every Settings save wrote "unlimited" without anyone choosing it. Once, they
     // become this machine's defaults; a limit someone set stays, and switching one off later stays off.
-    const limits = "migration.conversationLimitsDefault";
-    if (!database.prepare("SELECT 1 FROM node_settings WHERE key = ?").get(limits)) {
+    if (!exists.get(limits)) {
       const defaults = defaultConversationLimits();
       const stored = database.prepare("SELECT value FROM node_settings WHERE key = ?");
       for (const [name, value] of [["conversationCpuLimitCores", defaults.cpuCores], ["conversationMemoryLimitGb", defaults.memoryGb]] as const) {

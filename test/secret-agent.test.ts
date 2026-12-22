@@ -18,6 +18,43 @@ setup.close();
 const secrets = await import("../src/secrets.js");
 const agent = await import("../src/secret-agent.js");
 
+test("conversation cleanup locates only the deleted conversation's agent grants by index", async () => {
+  const { browserAgentEnvironment, revokeBrowserAgentTokens } = await import("../src/browser-agent.js");
+  const { ntfyAgentEnvironment, revokeNtfyAgentTokens } = await import("../src/ntfy-agent.js");
+  const db = openNodeDatabase(path.join(root, "node.db"));
+  try {
+    for (const [table, issue, revoke] of [
+      ["browser_agent_tokens", browserAgentEnvironment, revokeBrowserAgentTokens],
+      ["ntfy_agent_tokens", ntfyAgentEnvironment, revokeNtfyAgentTokens],
+    ] as const) {
+      issue("project-a", "pi", "old");
+      issue("project-b", "pi", "old");
+      issue("project-a", "pi", "other");
+      revoke("project-a", "old");
+      const plan = db.prepare(`EXPLAIN QUERY PLAN DELETE FROM ${table} WHERE project_id=? AND conversation_id=?`).get("project-a", "old");
+      assert.match(String(plan?.detail), /SEARCH .*\(project_id=\? AND conversation_id=\?\)/);
+      const remaining = db.prepare(`SELECT project_id, conversation_id FROM ${table} ORDER BY project_id`).all();
+      assert.deepEqual(remaining.map(row => [row.project_id, row.conversation_id]), [["project-a", "other"], ["project-b", "old"]]);
+    }
+  } finally { db.close(); }
+});
+
+test("a scheduled health check can open initialized settings while another process writes", async () => {
+  const { reliabilityDatabase } = await import("../src/provider-profiles/pool-health.js");
+  const db = reliabilityDatabase();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import { reliabilityDatabase } from "./dist/provider-profiles/pool-health.js";
+      const db = reliabilityDatabase();
+      console.log(db.prepare("PRAGMA busy_timeout").get().timeout);
+    `], { env: { HOME: root, PI_WEB_DATA_DIR: root, JOINT_BOB_AUTOMATION_RUN_ID: randomUUID() }, encoding: "utf8", timeout: 7500 });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(Number(result.stdout) > 11_400);
+    assert.equal(db.prepare("PRAGMA busy_timeout").get()?.timeout, 5000);
+  } finally { db.exec("ROLLBACK"); }
+});
+
 test("selects only attached accounts for one command without exposing values in metadata", async () => {
   try {
     const one = await secrets.saveSecretAccount({ label: "Dev AWS", provider: "aws", variables: [
@@ -45,6 +82,20 @@ test("selects only attached accounts for one command without exposing values in 
     assert.equal(selected.values.AWS_SECRET_ACCESS_KEY, "synthetic-prod-secret");
     assert.ok(selected.removeNames.includes("AWS_SESSION_TOKEN"));
     assert.equal(agent.secretAgentAccountEnvironment(token, one.id).values.AWS_ACCESS_KEY_ID, "synthetic-dev-id");
+
+    const writer = openNodeDatabase(path.join(root, "node.db"));
+    writer.exec("BEGIN IMMEDIATE");
+    try {
+      const accounts = spawnSync(process.execPath, [cli, "list"], {
+        env: { HOME: root, PI_WEB_DATA_DIR: root, JOINT_BOB_SECRET_TOKEN: token }, encoding: "utf8",
+      });
+      assert.equal(accounts.status, 0, accounts.stderr);
+      assert.match(accounts.stdout, /Dev AWS/);
+      assert.doesNotMatch(accounts.stdout, /synthetic-/);
+    } finally {
+      writer.exec("ROLLBACK");
+      writer.close();
+    }
 
     // The CLI adds the selected values to its child process, not to stdout or its parent.
     const child = spawnSync(process.execPath, [cli, "run", two.id, "--", process.execPath, "-e", "process.stdout.write(String(process.env.AWS_ACCESS_KEY_ID === 'synthetic-prod-id' && process.env.AWS_SECRET_ACCESS_KEY === 'synthetic-prod-secret' && !process.env.AWS_SESSION_TOKEN))"], {

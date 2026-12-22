@@ -27,6 +27,7 @@ function db(): DatabaseSync {
     if (schema.sql.includes("engine IN ('pi', 'claude')")) database.exec(`BEGIN; ALTER TABLE browser_agent_tokens RENAME TO browser_agent_tokens_old; CREATE TABLE browser_agent_tokens (token_hash TEXT PRIMARY KEY, project_id TEXT NOT NULL, engine TEXT NOT NULL, conversation_id TEXT NOT NULL, expires_at INTEGER NOT NULL); INSERT INTO browser_agent_tokens SELECT token_hash, project_id, engine, conversation_id, expires_at FROM browser_agent_tokens_old; DROP TABLE browser_agent_tokens_old; CREATE INDEX browser_agent_tokens_expiry ON browser_agent_tokens(expires_at); COMMIT;`);
     const columns = (database.prepare("PRAGMA table_info(browser_agent_tokens)").all() as unknown as Array<{ name: string }>).map(({ name }) => name);
     if (!columns.includes("credentials_encrypted")) database.exec("ALTER TABLE browser_agent_tokens ADD COLUMN credentials_encrypted TEXT");
+    database.exec("CREATE INDEX IF NOT EXISTS browser_agent_tokens_conversation ON browser_agent_tokens(project_id, conversation_id)");
   }
   database.prepare("DELETE FROM browser_agent_tokens WHERE expires_at <= ?").run(Date.now());
   return database;

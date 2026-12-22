@@ -26,6 +26,11 @@ function db(): DatabaseSync {
     const columns = database.prepare("PRAGMA table_info(secret_agent_tokens)").all() as Array<{ name: string }>;
     if (!columns.some((column) => column.name === "account_ids")) database.exec("ALTER TABLE secret_agent_tokens ADD COLUMN account_ids TEXT");
   }
+  return database;
+}
+
+function issuanceDatabase(): DatabaseSync {
+  const database = db();
   database.prepare("DELETE FROM secret_agent_tokens WHERE expires_at <= ?").run(Date.now());
   return database;
 }
@@ -45,7 +50,7 @@ export function secretAgentIdentity(token: string): { projectId: string; convers
 export function secretAgentEnvironment(projectId: string, engine: HarnessId, sessionId: string): NodeJS.ProcessEnv {
   if (!projectId || !isHarnessId(engine) || !sessionId) throw new Error("Secret agent requires a project and session identity");
   const token = randomBytes(32).toString("hex");
-  db().prepare("INSERT INTO secret_agent_tokens (token_hash, project_id, engine, session_id, expires_at) VALUES (?, ?, ?, ?, ?)")
+  issuanceDatabase().prepare("INSERT INTO secret_agent_tokens (token_hash, project_id, engine, session_id, expires_at) VALUES (?, ?, ?, ?, ?)")
     .run(createHash("sha256").update(token).digest("hex"), projectId, engine, sessionId, Date.now() + lifetime);
   return {
     JOINT_BOB_SECRET_CLI: fileURLToPath(new URL("../bin/joint-bob-secret.mjs", import.meta.url)),
@@ -57,7 +62,7 @@ export function secretCommandEnvironment(projectId: string, requestId: string, a
   if (!projectId || !requestId) throw new Error("Secret command requires a project and request identity");
   const token = randomBytes(32).toString("hex");
   const tokenHash = createHash("sha256").update(token).digest("hex");
-  db().prepare("INSERT INTO secret_agent_tokens (token_hash, project_id, engine, session_id, expires_at, account_ids) VALUES (?, ?, ?, ?, ?, ?)")
+  issuanceDatabase().prepare("INSERT INTO secret_agent_tokens (token_hash, project_id, engine, session_id, expires_at, account_ids) VALUES (?, ?, ?, ?, ?, ?)")
     .run(tokenHash, projectId, "command", requestId, Date.now() + lifetime, accountIds.length ? JSON.stringify(accountIds) : null);
   return {
     env: {

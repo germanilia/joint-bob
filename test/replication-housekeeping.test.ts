@@ -179,6 +179,11 @@ test("a sent or removed queued prompt drops the events that carried its text; it
 
   const result = await housekeepReplication(db, NOW);
 
+  const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT rowid, event_id, entity_key, created_at FROM replication_outbox WHERE entity_type='conversation.queue' AND created_at<?
+    AND (created_at, rowid)>(?, ?) AND operation='upsert' AND rowid<(SELECT max(rowid) FROM replication_outbox) ORDER BY created_at, rowid LIMIT ?`)
+    .all(old, "", 0, 500).map(row => row.detail).join("\n");
+  assert.match(plan, /SEARCH replication_outbox USING INDEX replication_outbox_queued_prompts/);
+  assert.doesNotMatch(plan, /TEMP B-TREE/);
   const kept = [sentRemoval, sentToday, waiting, settings];
   assert.deepEqual(ids(db, "SELECT event_id id FROM replication_outbox"), [...kept.map((entry) => entry.outbox), newest].sort());
   assert.deepEqual(ids(db, "SELECT event_id id FROM cluster_v2_relay_log"), kept.map((entry) => entry.relay).sort());
