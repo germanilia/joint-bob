@@ -587,3 +587,31 @@ test("a column added during a spreadsheet export keeps the page, size and destin
     assert.ok(step.kind === "exportLinks" && step.target === excel.id && step.limit === 10 && step.includeViews && !step.rankByViews);
   }
 });
+
+test("a stalled OpenAI Realtime plan gets one fresh attempt without replaying actions or cancellation", async t => {
+  const settings = masterSettingsSchema.parse({ planner: { provider: "openai-realtime", model: "gpt-realtime", secretAccountId: "fixture" } });
+  const ask = (signal: AbortSignal, plan: typeof import("../src/bob-master/providers.js").askPlanner) =>
+    resolveMasterRequest("Prepare a draft with this file attached", settings, [], { ...noModels, plan }, signal);
+  const timeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", () => timeout(10));
+  const outer = new AbortController();
+  let attempts = 0;
+  const result = await ask(outer.signal, async (_config, _prompt, signal, _stream, issue) => {
+    assert.equal(issue, undefined);
+    if (++attempts === 1) {
+      assert.notEqual(signal, outer.signal);
+      await new Promise(resolve => setTimeout(resolve, 25));
+      signal!.throwIfAborted();
+    }
+    assert.equal(signal, outer.signal);
+    return { reply: "Which app?" };
+  });
+  assert.equal(result.reply, "Which app?");
+  assert.equal(attempts, 2);
+  await assert.rejects(ask(outer.signal, async () => {
+    attempts++;
+    outer.abort();
+    outer.signal.throwIfAborted();
+  }), /aborted/i);
+  assert.equal(attempts, 3);
+});

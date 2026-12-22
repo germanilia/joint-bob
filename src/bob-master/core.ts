@@ -1565,6 +1565,17 @@ export async function resolveMasterRequest(
       return via("Add view counts to the previous spreadsheet", { request: combined, steps: [step] });
     }
   }
+  // Once the speaker has moved on, open the named site in the requested browser.
+  // The full request still supplies the search terms.
+  if (mac?.part) {
+    const prefix = launchBrowser.exec(text) ?? inBrowser.exec(text);
+    if (prefix && /^(?:search|look on) /i.test(text.slice(prefix[0].length))) {
+      const site = speechDestination(text.slice(prefix[0].length), apps, config, mac.site);
+      if (site?.kind === "browser") {
+        return via("Open the search site while listening", { steps: [browserStep(site.target, prefix[1] ?? site.browser)] });
+      }
+    }
+  }
   const collection = resultExport(text, destinations, lastBrowser ?? prior);
   // Results that go to a kind of app the request does not name, such as "the email", to one of several apps its
   // words could mean, such as "a new mail in Outlook", or into a web page, such as a new message on a mail website:
@@ -1983,7 +1994,16 @@ export async function resolveMasterRequest(
     : "";
   async function fromModel(): Promise<z.infer<typeof replySchema> & { request?: string }> {
     picked = relearned = undefined;
-    const answer = await plan(config.planner, `${format}\n${plannerRules}${preferences.length ? preferenceRules : ""}${twoPages}\n${context}`, signal, true, streaming ? send : undefined, undefined, streaming ? undefined : "plan");
+    const requestPlan = (deadline?: AbortSignal) => plan(config.planner, `${format}\n${plannerRules}${preferences.length ? preferenceRules : ""}${twoPages}\n${context}`, deadline, true, streaming ? send : undefined, undefined, streaming ? undefined : "plan");
+    // Realtime returns a whole plan before any step can run. Leave room in the CLI's 20 seconds
+    // for a fresh connection if the first socket stalls. Never retry an interrupted request.
+    const first = config.planner.provider === "openai-realtime" ? AbortSignal.timeout(8_000) : undefined;
+    const deadline = first && signal ? AbortSignal.any([first, signal]) : first ?? signal;
+    const answer = await requestPlan(deadline).catch(error => {
+      if (!first?.aborted || signal?.aborted || error !== first.reason) throw error;
+      progress?.("The planner is taking longer than usual. Retrying on a new connection…");
+      return requestPlan(signal);
+    });
     // The model at times writes its plan as text inside a reply: measured with gpt-realtime-2.1 on 1 of 15 made-up
     // requests, and the plan inside was right. Shown to the person, it would be a line of JSON and nothing done.
     const inside = z.object({ reply: z.string().regex(/^\s*\{\s*"steps"\s*:/) }).safeParse(answer);

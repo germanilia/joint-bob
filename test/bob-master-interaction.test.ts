@@ -307,8 +307,13 @@ test("companion CLI plans a finished part of a sentence only once Jev says the p
     saveMasterSettings(masterSettingsSchema.parse({ decision: { provider: "jev" } }));
     assert.deepEqual((await send(part, [], jev)).steps, [{ kind: "bob", target: "bob-master-settings" }]);
     assert.deepEqual(asked.map(call => [call.state, Object.keys(call.questions)]), [[{ said: part.text, next: part.rest }, ["further"]]]);
+    const search = { ...part, text: "I want you to open my Chrome browser, search YouTube for videos about Siberian Huskies",
+      rest: "and then put links into a spreadsheet" };
+    assert.deepEqual((await send(search, [], jev)).steps, [{ kind: "browser", browser: "chrome", target: "https://www.youtube.com/" }]);
+    asked.length = 0;
     // Words that may still belong to the instruction before them start nothing.
     further = 0.4;
+    assert.equal((await send(search, [], jev)).steps, undefined);
     const waiting = await send({ ...part, rest: "page" }, [], jev);
     assert.deepEqual([waiting.steps, waiting.route], [undefined, ["The person may still be saying this part"]]);
     // Without Jev nobody says whether the person has gone on, so the part waits for the end of the request.
