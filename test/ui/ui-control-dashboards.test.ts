@@ -416,3 +416,39 @@ test("dashboard review reads live GitHub content and posts only a person's expli
   assert.equal(await closePR.count(), 0, "a closed PR must lose its close link after reloading");
   assert.equal(writes.length, 2);
 });
+
+test("both dashboard viewers fetch shared results without offering a local AI run", { timeout: 90_000 }, async (t) => {
+  const fixture = await signedIn(t, false);
+  const { page } = fixture;
+  const data = board(fixture);
+  const project = data.projects[0];
+  const id = await makeDashboard(page, { kind: "project", id: project.id }, project.id, "Title: Shared", true);
+  await mockBoard(page, data);
+  let publication = 1;
+  await page.route(new RegExp(`/api/dashboards/${id}([/?]|$)`), async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/refresh")) {
+      publication++;
+      return route.fulfill({ status: 202, json: {} });
+    }
+    if (path.endsWith("/frame")) return route.fulfill({ contentType: "text/html", body: `<p>Published ${publication}</p>` });
+    const response = await route.fetch();
+    const body = await response.json();
+    Object.assign(body.dashboard, { origin: "received", refreshFromOwner: true, refreshMethod: "ai", publishedAt: `2026-12-23T10:0${publication}:00Z` });
+    return route.fulfill({ json: body });
+  });
+  await page.getByTestId("projects-open-control-center-button").click();
+  await page.getByTestId("control-tab-dashboards").click();
+  await page.locator(`[data-testid="control-dashboard-card"][data-id="${id}"]`).click();
+  for (const prefix of ["control-dashboard", "dashboard"]) {
+    const frame = page.frameLocator(`[data-testid="${prefix}-frame"]`);
+    await frame.getByText(`Published ${publication}`).waitFor();
+    const refresh = page.getByTestId(prefix + "-refresh");
+    assert.equal(await refresh.innerText(), "Refresh from owner");
+    assert.equal(await page.getByTestId("control-dashboard-ai-note").count(), 0);
+    const next = publication + 1;
+    await refresh.click();
+    await frame.getByText(`Published ${next}`).waitFor();
+    if (prefix === "control-dashboard") await page.getByTestId("control-dashboard-full").click();
+  }
+});

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.402.1 — 2026-12-23
+
+- Choose **Refresh from owner** on a shared dashboard to fetch the latest published results. The script stays on the owner's machine. If that machine is offline, the last successful snapshot stays visible. Dashboards that need your credentials still refresh locally.
+- The owner can publish a project dashboard when a scheduled command succeeds. Automatic refresh is limited to the approved script version selected on that machine.
+
 ## 2.402.0 — 2026-12-23
 
 - Bob Master works faster inside apps and web pages. It reads a large window, such as Outlook's, in about a quarter of the time, and fills in a form, types a sum or enters a search in one go, where it used to decide on every step by itself.

@@ -185,7 +185,7 @@ function renderStatus() {
     pill.classList.add(dashboard.lastRefresh ? "good" : "idle");
     pill.append(el("span", "dashboard-dot"), document.createTextNode(describeRefresh(dashboard.lastRefresh, "Refreshed") || (dashboard.saved ? "Not refreshed yet" : "Draft")));
   }
-  const method = dashboard.refreshMethod === "ai" ? "AI refresh" : dashboard.refreshMethod === "script" ? "Script, no AI" : "";
+  const method = dashboard.refreshFromOwner ? "" : dashboard.refreshMethod === "ai" ? "AI refresh" : dashboard.refreshMethod === "script" ? "Script, no AI" : "";
   statusNode.replaceChildren(pill, ...(method ? [el("span", "dashboard-method", method)] : []));
 }
 
@@ -193,7 +193,7 @@ function renderActions() {
   const dashboard = view.detail?.dashboard;
   const actions = [];
   if (dashboard?.saved && view.mode === "view") {
-    actions.push(button("Refresh", "dashboard-refresh", () => startRefresh("live"), { icon: "refresh", primary: true, disabled: Boolean(dashboard.running) || !dashboard.approved }));
+    actions.push(button(dashboard.refreshFromOwner ? "Refresh from owner" : "Refresh", "dashboard-refresh", () => startRefresh("live"), { icon: "refresh", primary: true, disabled: Boolean(dashboard.running) || !dashboard.approved }));
     if (dashboard.origin === "own") {
       actions.push(button("Edit", "dashboard-edit", () => { view.mode = "creator"; render(); }, { icon: "pencil" }));
       if (dashboard.entity?.kind !== "account") {
@@ -302,11 +302,11 @@ function renderView() {
   if (dashboard.origin === "received" && !dashboard.approved) parts.push(approvalBanner());
   if (dashboard.lastRefresh && !dashboard.lastRefresh.ok) {
     parts.push(el("p", "dashboard-error", `The last refresh failed: ${dashboard.lastRefresh.error}. The data shown is from the last good refresh.`));
-    if (view.detail.runLog) parts.push(runLogDetails(view.detail.runLog));
+    if (!dashboard.refreshFromOwner && view.detail.runLog) parts.push(runLogDetails(view.detail.runLog));
   }
-  if (dashboard.publishedAt) parts.push(el("p", "dashboard-note", `Showing results published by ${dashboard.ownerNodeId} at ${new Date(dashboard.publishedAt).toLocaleString()}.`));
+  if (dashboard.publishedAt) parts.push(el("p", "dashboard-note", `Showing the owner’s results from ${new Date(dashboard.publishedAt).toLocaleString()}.`));
   notices.replaceChildren(...parts);
-  const key = `${dashboard.definitionDigest}:${dashboard.lastRefresh?.at ?? ""}:${dashboard.approved}`;
+  const key = `${dashboard.definitionDigest}:${dashboard.publishedAt ?? ""}:${dashboard.lastRefresh?.at ?? ""}:${dashboard.approved}`;
   bindDashboardGitHub(frame, dashboard);
   if (key !== view.live.key) { view.live.key = key; setFrameSource(frame, false); }
   stage.querySelector(".dashboard-activity-strip")?.remove();
